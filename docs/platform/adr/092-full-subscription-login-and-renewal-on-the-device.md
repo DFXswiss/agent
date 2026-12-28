@@ -3,6 +3,7 @@
 Status: Accepted (2026-11-25)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): login and renewal run in the central executor, not on a runner device of the platform; devices of an organization keep this decision until D-538-1 (§6).
 Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): §5 - the hub keeps the block of a refused access, moves the session and writes the audit row `renewed`; the runner reports the refusal and renews only the ordered access.
+Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): a token file is no access any more, so §5 holds for records only.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
@@ -104,6 +105,8 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
   with `relogin: "renewal_refused"` – only while the current record still holds the refused refresh token (after a
   `version_conflict` it reads the record again; a newer login or renewal is never marked); the record is then "not
   logged in" and the overview and `subscriptions list` show "log in again".
+  Another record that took the place of the refused one is left as it is, also with the same refresh token: its access
+  token may still work, and a dead refresh token shows by the record's own renewal, at the cost of one more request.
   Other 4xx/5xx, a malformed answer or a
   network error → retry after 60 s (`RETRY_S`), until a valid answer or `invalid_grant`.
   An answer with a usable
@@ -121,6 +124,16 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
   A device of an organization keeps this rule.)
 - **Log out** (`subscriptions logout`) drops `token` **and** `refresh_token` (and `relogin`), so no device renews a
   logged-out subscription.
+- **One claim per renewal** (added by #3714): the election can move while a device asks the provider, or between its reading and its renewal, and two requests with the same refresh token can end the login.
+  So the elected device claims the renewal at the hub right before the request (`POST /v1/device/renewal-claims`, `agent_hub.credentials.claims`), for the version it opened and for either agent program, primary and further records alike.
+  Nobody else gets a claim on the record for 15 minutes, also not on a version that was only sealed again; then the elected device may take over.
+  The device of a claim may write its renewal for 7 days whatever the election says by then, so a renewal that waited for the hub wins over the mark `relogin` of the device that took over.
+  Without a claim the provider is not asked, and nothing is reported of the login.
+  Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.
+- **Nothing between the answer and the store** (added by #3714): from the provider's answer to the row nothing runs that may fail but the storing itself, for both agent programs.
+  The key is read before the request, and the mark of a renewal after a `401` follows in a transaction of its own.
+- **A stop of the daemon cancels no renewal under way**: the request and the storing of its answer go on for as long as the stop lasts (`agent_runner.lifecycle.SUPERVISOR_STOP_S`, 7 s), and no request begins while the daemon stops.
+  An answer that comes later than that is lost with the process, because a stop ends within 10 s (05-runner.md section 1.1).
 - **Never** is a login of another computer read, copied or renewed: the runner renews only records created by a
   login on a platform device (kind `oauth_login`).
 
@@ -131,7 +144,7 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
 - Sessions (shared subscriptions, ADR-090 §3) get only `token`, the access token – never the refresh token.
   A renewal
   is a new record version: every device that uses the subscription re-reads it (`credentials` hint) and provisions the
-  bound sessions anew before the old token expires (as for a renewed token file).
+   bound sessions anew before the old token expires.
   "Without an interruption" did not
   hold: the provider revokes the former access token with the renewal itself, not at its expiry – see §5.
 
@@ -140,6 +153,9 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
 status `relogin` (with `next`: `subscriptions login --id …`) for a record the device could not renew; for a further
 record, `not_logged_in`, `login_needed` and `check_needed` also name `next`.
 The web overview (KOR-68) shows a record without token as "not logged in" with "Log in now".
+(Amended 2026-12-28, owner order of 2026-12-27, pull request #3721: `plan` is shown for a login of every provider and is never null.
+A Claude record holds the plan; a ChatGPT login's access token names it (claim `chatgpt_plan_type`), as of the token's last renewal, and names no tier.
+A login that names no plan has the type `unknown`.)
 
 ### 5. Addendum (HOT-26): a session survives the renewal of its access
 **Finding.**
@@ -149,8 +165,8 @@ The runner
 provisioned the new token right after (`credential_renewed`), but the session stood still until a person wrote
 "continue".
 The provider revokes the former access token **at the moment of the renewal**, so every renewal hits
-every session that still holds the former token – on the measuring device and elsewhere, for the full logins of §2 as
-for the operator's token files that are replaced from outside.
+every session that still holds the former token – on the measuring device and elsewhere, for the full logins of §2 (until 2026-12-27 also for
+the operator's token files that were replaced from outside).
 
 **Decision.**
 A refused access is one more cause of the existing fallback flow (ADR-081 §4, step `model_fallback`),
@@ -205,8 +221,7 @@ it with the exchange, and the exchange alone yields the new token.
 Requests that are in flight at that moment, and
 every session on another device (it learns of the new version through the `credentials` hint and the next refresh of
 the pool, seconds later), can still be refused – the continuation above is the net for them.
-The same holds for a
-token file the operator replaces from outside (the runner sees the file only after the replacement) and for the
+The same holds for the
 owner's own subscription.
 (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §6, 2026-12-14: a refusal of a further subscription names the record version the session's gateway held, so the hub blocks nothing for a refusal of the former token once the renewed version is written, and blocks only the former version for one that arrives before the write.)
 The marks live in memory only: a daemon restarted between refusal and continuation leaves

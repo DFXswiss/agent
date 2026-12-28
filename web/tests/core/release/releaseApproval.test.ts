@@ -34,10 +34,10 @@ import {
   counted,
   findProposal,
   isReleasePull,
+  isReleaseTarget,
   listApprovals,
   loadReleasePull,
   type Proposal,
-  releaseTarget,
   RENEWABLE,
   renewable,
   send,
@@ -76,6 +76,7 @@ async function targetOf(by: Device, changes: Partial<DeployTarget> = {}): Promis
     deviceKem: by.kem.publicKey,
     readerKem: reader.publicKey,
     ask: [],
+    asked: 0,
     version: 1,
     createdBy: ME,
     createdAt: '2026-12-19T09:00:00.000Z',
@@ -147,14 +148,14 @@ describe('the release pull request', () => {
   it('takes only an opened, live target of agent-core/agent-hub', async () => {
     const by = await device();
     const good = await targetOf(by);
-    expect(releaseTarget([good])).toBe(good);
+    expect(isReleaseTarget(good)).toBe(true);
     const secret = good.secret!;
     for (const other of [
       { retiredAt: '2026-12-19T10:00:00.000Z' },
       { secret: null },
       { secret: { ...secret, release: false } },
     ]) {
-      expect(releaseTarget([await targetOf(by, other)])).toBeNull();
+      expect(isReleaseTarget(await targetOf(by, other))).toBe(false);
     }
   });
 });
@@ -243,6 +244,8 @@ describe('approval requests', () => {
       reason: 'key_not_allowlisted',
     });
     expect(approvalOf(request()).reason).toBeNull();
+    // an older hub names no act of the person
+    expect([approvalOf(request()).ownAct, approvalOf(request({ own_act: true })).ownAct]).toEqual([false, true]);
     client.on(`GET /v1/workgroups/${WG}/release-approvals`, () => ({}));
     expect(await failure(() => listApprovals(context, WG, 2274))).toBe('unavailable');
   });
@@ -268,6 +271,7 @@ describe('approval requests', () => {
     ['a pull below one', request({ pull: 0 })],
     ['a GitHub approval out of form', request({ github_approval: { state: 'given', reason: null, at: null } })],
     ['approvals that are no list', request({ approvals: {}, count: 0 })],
+    ['an own act that is no flag', request({ own_act: 'merge' })],
     ['a count above the approvals', request({ count: 2 })],
     ['a negative count', request({ count: -1 })],
     ['a reason out of form', request({ reason: 'Not A Code' })],
@@ -592,6 +596,45 @@ describe('one approval', () => {
     // no device can give it: the approval goes without
     await send(context, signed, async () => null);
     expect('review' in (client.of(route).at(-1)!.body as object)).toBe(false);
+  });
+
+  it("sends the person's own act in place of an exception and a GitHub approval, and never without it", async () => {
+    const { client, hub, context, proposal: shown, auth, first } = await ready();
+    const own = { act: 'merge', conditions: ['checks_red'] } as const;
+    const signed = await sign(context, auth.credentials, {
+      wg: WG,
+      proposal: shown,
+      key: first,
+      rpId: RP,
+      origin: ORIGIN,
+      own,
+    });
+    expect(signed.own).toEqual(own);
+    const route = `POST /v1/workgroups/${WG}/release-approvals`;
+    // no executor takes the merge: nothing goes, and the entry is not posted again
+    const lost = (await send(context, signed, () => Promise.reject(new HubError('unavailable', 503))).catch(
+      (caught: unknown) => caught,
+    )) as SendFailed;
+    expect(lost).toBeInstanceOf(SendFailed);
+    expect(client.of(route)).toHaveLength(0);
+    hub.approve = () => ({ ...answered(shown, [first.fingerprint]), own_act: true });
+    const request = await send(context, lost.signed, async () => ({ header: { id: '1' } }) as never);
+    expect(request.ownAct).toBe(true);
+    const body = client.of(route)[0]!.body as Record<string, unknown>;
+    expect(body.act).toEqual({ passed_over: ['checks_red'], request: { header: { id: '1' } } });
+    expect('review' in body || 'exception' in body).toBe(false);
+    // a rollout writes nothing on GitHub
+    const rollout = { ...signed, own: { act: 'rollout', conditions: ['merged_on_github'] } } as const;
+    await send(context, rollout, async () => null);
+    expect((client.of(route)[1]!.body as Record<string, unknown>).act).toEqual({
+      passed_over: ['merged_on_github'],
+      request: null,
+    });
+    // an earlier merge of the hub that ended does not count as this rollout
+    const merge = (state: string) =>
+      ({ ...approvalOf(answered(shown, [first.fingerprint])), mergeRequest: { state, reason: null } }) as never;
+    expect(counted(rollout, merge('refused'))).toBe(false);
+    expect(counted(rollout, merge('merged'))).toBe(true);
   });
 
   it('knows a request that may be approved again, by which key, and that it did not count that approval yet', async () => {

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-subscription-put.request.json",
   "title": "PUT /v1/device/subscriptions/{id} request",
-  "description": "A user's further subscription record written by a device while answering a claude.login request of that user (request_id), or without request_id re-sealed under the owner's current CK epoch when the stored version is under an older one (ADR-090 sections 1 and 2). Also an organization's further openai_subscription record (ADR-1882, amendment of 2026-12-24): with request_id of a program.login whose slot is this ID, a new one only while the switch org_program_subscriptions is on; the primary one is written through PUT /v1/device/credentials/{owner}/openai_subscription.",
+  "description": "A user's further subscription record written by a device while answering a claude.login request of that user (request_id), or without request_id re-sealed under the owner's current CK epoch when the stored version is under an older one (ADR-090 sections 1 and 2). Also an organization's further openai_subscription record (ADR-1882, amendment of 2026-12-24): with request_id of a program.login whose slot is this ID, a new one only while the switch org_program_subscriptions is on; a person's further openai_subscription record is written the same way (amendment of 2026-12-27); the primary one is written through PUT /v1/device/credentials/{owner}/openai_subscription.",
   "type": "object",
   "properties": {
     "owner_id": {
@@ -16,6 +16,18 @@
     },
     "request_id": {
       "$ref": "../common.json#/$defs/uuid"
+    },
+    "address": {
+      "$ref": "objects.json#/$defs/owner_subscription_address",
+      "description": "ADR-1892 section 6e: always with request_id (without it 400 request_invalid, pointer /address, detail.reason address_required): the account's address sealed under the owner's credential key of the record's epoch; without request_id optional, the stored one stays"
+    },
+    "addresses": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "objects.json#/$defs/sealed_subscription_address"
+      },
+      "description": "ADR-1892 section 6e: the same address sealed for the organizations the device acts in, stored with the record; with request_id the owning organization always (else 400 request_invalid, pointer /addresses, detail.reason address_required); each organization once; one that is no target of the writer is left out"
     }
   },
   "required": [

@@ -21,14 +21,13 @@ from agent_hub.models import limits
 from agent_hub.models.quotas import further_usage, is_fable
 from agent_hub.subscriptions import summary as hub_summary
 
-from .fakes.account_views import grant_inviter, platform_entry
 from .fakes.subscriptions import KIND, add, list_rows, state_of
 from .hubfake import HubFake, Json, User
 from .test_subscriptions import _shared_row, body, sealed
 
 FIXTURES = Path(__file__).resolve().parents[3] / "contracts" / "fixtures" / "api" / "subscriptions-summary.response"
 ANSWER: Json = json.loads((FIXTURES / "valid" / "fixed-readings.json").read_text())
-PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNOPENED = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 7))
+PRIMARY, POOL, NAMED, VIEW, SKIPPED, UNOPENED, SPENT = (f"0193002d-0000-7000-8000-0000000000a{n}" for n in range(1, 8))
 
 
 def added(n: int) -> str:
@@ -42,18 +41,6 @@ ORG = "01930001-0000-7000-8000-0000000000aa"
 """An organization the user is not a member of."""
 
 
-def own_org(hub: HubFake, account: User) -> str:
-    """The user's own (private) organization."""
-    return next(org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None)
-
-
-def operator(hub: HubFake, account: User, org: str | None = None) -> None:
-    """The platform log grants the user the role `operator` and an organization (the user's own by default) the
-    operator's subscriptions."""
-    grant_inviter(hub, account.id, "operator")
-    platform_entry(hub, type="org_operator_subscriptions", org=org or own_org(hub, account), granted=True)
-
-
 def seed(hub: HubFake, account: User) -> None:
     """The records of the fixture with their names; the one the hub skipped does not verify here either."""
     primary = sealed(hub, account, body(name="Main"), record_id=PRIMARY)
@@ -63,6 +50,7 @@ def seed(hub: HubFake, account: User) -> None:
         (NAMED, "seat-a", {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}),
         (VIEW, "Look", {"pool": False, "orgs": []}),
         (UNOPENED, "alpha", {"pool": True, "orgs": []}),
+        (SPENT, "seat-b", {"pool": True, "orgs": []}),
     ):
         add(hub, account.id, sealed(hub, account, body(name=name, use=use), record_id=record))
     add(hub, account.id, sealed(hub, account, body(name="Forged"), record_id=SKIPPED, key=b"\x01" * 32))
@@ -114,10 +102,7 @@ def _settle(variant: Json, section: Json) -> None:
     group["subscriptions"] = section["subscriptions"]
 
 
-FILE = "operator:seat-c"
-"""A token file its device reports used up without a release (`limited_files`: `exhausted`, `until` null)."""
-
-SOURCES = ("record", "operator", "shared")
+SOURCES = ("record", "program", "shared")
 """The order of the hub's rows by source (`subscription_rows`)."""
 
 
@@ -125,22 +110,16 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
     """Shape a subscription of the hub's answer in both variants as the hub sends one it names in `held` (`held_of` over
     the rows of `subscriptions[]`; `outlook` holds only one with a figure, `_part`): verified and read, not usable at
     0 % (`account_free`), counted in its section (`category`, for one that is not in the answer yet), whose figures
-    follow (`_settle`). Blocked (`blocked`): a record or a shared one `exhausted` (`usage_of` of its
-    `further_state`/`own_usage` with the block) with the release the hub's rule gives for its listed windows and the
-    block alone (`blocked_usage`; the block itself has no end, and the stubs give the row no other limit), the same as
-    the figure's `at`; a token file `other` with its entry `blocked` and no release (`file_row`). Not usable without a
-    known end (`unknown_release`, only `FILE`): a token file whose entry is `exhausted` without `until` (`file_row`:
-    `exhausted`, no release) and whose window, also its part for Fable, is not used up, so `outlook` finds no reset that
-    frees it in either variant. A new row goes where the hub puts it (`subscription_rows`: the records, newest change
-    first, then the token files by label, then the shared ones), and its section keeps the order of the rows; a token
-    file's entry and item agree as `operator_entry`, `file_row` and `subscription()` give them (a file that is not
-    exhausted with an `until` is released at the reset of its fullest window).
+    follow (`_settle`). Blocked (`blocked`): `exhausted` (`usage_of` of its `further_state`/`own_usage` with the block)
+    with the release the hub's rule gives for its listed windows and the block alone (`blocked_usage`; the block itself
+    has no end, and the stubs give the row no other limit), the same as the figure's `at`. A new row goes where the hub
+    puts it (`subscription_rows`: the records, newest change first, then the shared ones), and its section keeps the
+    order of the rows.
 
     These are the only fields it shapes: the row of `subscriptions[]` (its place, `verdict`, `unreadable`, `state`,
-    `release`, `figure`, for a token file `entry` and, for `FILE`, `factors`) and its section (its `subscriptions` and
-    every total with its group, `_settle`). The variant's `orders` and `history` and every line of `preview` (`x`,
-    `values`, `milestones`, `held`) stay as they are (the record that does not verify, `SKIPPED`, is never held). A
-    test that names held keys sets `held` itself, and
+    `release`, `figure`) and its section (its `subscriptions` and every total with its group, `_settle`). The variant's
+    `orders` and `history` and every line of `preview` (`x`, `values`, `milestones`, `held`) stay as they are (the
+    record that does not verify, `SKIPPED`, is never held). A test that names held keys sets `held` itself, and
     `milestones` where it asserts a category's line; the tool's tests assert no other of these fields of an answer
     `hold` shaped: they sort by name (no `orders`), and of `history --preview` they assert only `held`, never the points
     (`values`)."""
@@ -148,46 +127,26 @@ def hold(answer: Json, key: str, *, source: str = "record", category: str = "vie
         rows: list[Json] = variant["subscriptions"]
         items = {item["key"]: item for item in rows}
         if key not in items:
-            template = json.loads(json.dumps(items["operator:seat-b" if source == "operator" else VIEW]))
+            template = json.loads(json.dumps(items[VIEW]))
             items[key] = {**template, "key": key, "source": source, "category": category}
-            rank = SOURCES.index(source)
-            later = (
-                index
-                for index, row in enumerate(rows)
-                if SOURCES.index(row["source"]) > rank
-                or (source == "operator" and row["source"] == "operator" and row["key"] > key)
-            )
-            rows.insert(0 if source == "record" else next(later, len(rows)), items[key])
+            rows.insert(0 if source == "record" else len(rows), items[key])
         item = items[key]
         figure = {"free_percent": 0.0, "usable": False, "at": None}
-        endless = key == FILE
-        state = "other" if item["source"] == "operator" and not endless else "exhausted"
-        item.update(verdict="verified", unreadable=False, state=state, release=None, figure=figure)
-        if "entry" in item:
-            entry = {**item["entry"], "label": key.removeprefix("operator:"), "state": "blocked"}
-            if endless:
-                window = {"binds": True, "free": 50.0, "reset": False, "used_percent": 50.0}
-                item["factors"] = [{**window, "resets_at": entry["resets_at"], "window": "fullest"}]
-                entry.update(state="exhausted", until=None, used_percent=50.0, free_percent=50.0)
-                # its part for Fable as `operator_entry` gives it for the same window: not used up, no release
-                entry["fable"] = {"used_percent": 50.0, "resets_at": entry["resets_at"], "release": None}
-            entry["release_at"] = entry["resets_at"]
-            item["entry"] = entry
+        item.update(verdict="verified", unreadable=False, state="exhausted", release=None, figure=figure)
         section = next(found for found in variant["sections"] if found["category"] == item["category"])
         parts = {part["key"]: part for part in section["subscriptions"]}
         part = parts.get(key, {"key": key, "provider": item["provider"]})
         parts[key] = {**part, "free_percent": 0.0, "left": None}
         order = [row["key"] for row in rows]
         section["subscriptions"] = sorted(parts.values(), key=lambda part: order.index(part["key"]))
-    # the release of a blocked record or shared one, once both variants hold its row (its listed reading is the one
-    # reading of both, `listed_reading`)
+    # the release of the blocked one, once both variants hold its row (its listed reading is the one reading of both,
+    # `listed_reading`)
     for name in ("general", "fable"):
         variant = answer[name]
         item = next(found for found in variant["subscriptions"] if found["key"] == key)
-        if item["source"] != "operator":
-            reading = listed_reading(answer, key)
-            release = _release(blocked_usage([] if reading is None else reading["windows"], answer["at"], name))
-            item.update(release=release, figure={**item["figure"], "at": release})
+        reading = listed_reading(answer, key)
+        release = _release(blocked_usage([] if reading is None else reading["windows"], answer["at"], name))
+        item.update(release=release, figure={**item["figure"], "at": release})
         section = next(found for found in variant["sections"] if found["category"] == item["category"])
         _settle(variant, section)
 
@@ -213,17 +172,14 @@ def _release(usage: Json) -> str | None:
 
 def requested(answer: Json, needs: dict[str, Json]) -> list[str]:
     """The keys the hub names in `owner_requests` beside the rows of `answer` (`owner_keys` over `Row.asks`): every own
-    record it verifies whose need of the list (`needs`) names a blocker and every token file that cannot be read, in the
-    order of `subscriptions[]` (the same in both variants); never a shared one."""
+    record it verifies whose need of the list (`needs`) names a blocker, in the order of `subscriptions[]` (the same in
+    both variants); never a shared one."""
     return [
         row["key"]
         for row in answer["general"]["subscriptions"]
-        if (
-            row["source"] == "record"
-            and row["verdict"] == "verified"
-            and needs.get(row["key"], {}).get("blocker") is not None
-        )
-        or (row["source"] == "operator" and not row["entry"]["readable"])
+        if row["source"] == "record"
+        and row["verdict"] == "verified"
+        and needs.get(row["key"], {}).get("blocker") is not None
     ]
 
 
@@ -235,17 +191,15 @@ def _items(answer: Json, key: str) -> list[Json]:
 def listed_reading(answer: Json, key: str, *, device: bool = True) -> Json | None:
     """The reading of `key` in `GET /v1/me/subscriptions` beside `answer`: the one reading both variants of its item
     come from (`rows_for` and `usage.shared_rows` read one reading per subscription, the summary reads the same,
-    `reading_of`). None when the item has no measurement (`measured_at` null) or carries a token file's reading
-    (`by_file`: a record named like a token file takes the file's reading only when it has none of its own,
-    `subscription_rows`). Else `fetched_at` is the item's `measured_at`, `unreadable` its `unreadable`, and the windows
-    are every window either variant names - the counted ones (`factors`) and the others (`uncounted`) of the general
-    variant, which leaves out the week of Fable, and the counted ones of the variant `fable`, which keeps it -, each as
-    the list names a window (`window`, `used_percent`, `resets_at`, `severity` null), ordered by name as the hub orders
-    the primary record's. `device`: with the measuring device (an own record); a shared one's reading comes without it
-    (`without_device`)."""
+    `reading_of`). None when the item has no measurement (`measured_at` null). Else `fetched_at` is the item's
+    `measured_at`, `unreadable` its `unreadable`, and the windows are every window either variant names - the counted
+    ones (`factors`) and the others (`uncounted`) of the general variant, which leaves out the week of Fable, and the
+    counted ones of the variant `fable`, which keeps it -, each as the list names a window (`window`, `used_percent`,
+    `resets_at`, `severity` null), ordered by name as the hub orders the primary record's. `device`: with the measuring
+    device (an own record); a shared one's reading comes without it (`without_device`)."""
     items = _items(answer, key)
     first = items[0]
-    if first["measured_at"] is None or first["by_file"]:
+    if first["measured_at"] is None:
         return None
     windows: dict[str, Json] = {}
     for item in items:
@@ -326,8 +280,8 @@ def _assert_record_state(item: Json, reading: Json | None, at: str, variant: str
 def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
     """The list of the fake hub (`state_of(hub)`) and `answer` come from the same readings, as the hub sends them: in
     both variants every own record and every shared subscription of `answer` has the list reading the hub makes its
-    item from - none for an item without a measurement or with a token file's reading (`by_file`), else one from which
-    the hub's own functions give exactly the item's `measured_at`, `unreadable`, `factors` and `uncounted` -; a shared
+    item from - none for an item without a measurement, else one from which the hub's own functions
+    give exactly the item's `measured_at`, `unreadable`, `factors` and `uncounted` -; a shared
     one's comes without the measuring device, and its `state` and `fable_state` give the item's `state` and `release`
     (`usage_of`); a verified own record's `state` and `release` are the ones the hub's functions give for its listed
     windows with or without a block (`_assert_record_state`: the stubs keep no other limit that would exhaust a record
@@ -355,8 +309,7 @@ def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
     assert now is not None
     for fable in (False, True):
         for item in answer["fable" if fable else "general"]["subscriptions"]:
-            if item["source"] == "operator":
-                continue
+            assert item["by_file"] is False, item["key"]  # required by older clients, never true
             if item["source"] == "shared":
                 row = shared[item["key"]]
                 reading = row["reading"]
@@ -366,11 +319,11 @@ def assert_list_pair(answer: Json, hub: HubFake, account: User) -> None:
                 assert (usage.state, hub_summary.when(usage.release)) == (item["state"], item["release"]), item["key"]
             else:
                 reading = found.readings.get(account.id if item["key"] == PRIMARY else item["key"])
-                if item["verdict"] == "verified" and not item["by_file"]:
+                if item["verdict"] == "verified":
                     _assert_record_state(item, reading, answer["at"], "fable" if fable else "general")
             if item["state"] == "exhausted" and item["figure"] is not None:
                 assert item["figure"]["at"] == item["release"], item["key"]
-            if item["measured_at"] is None or item["by_file"]:
+            if item["measured_at"] is None:
                 assert reading is None, item["key"]
                 continue
             assert reading is not None, item["key"]
@@ -397,21 +350,15 @@ def _item_row(item: Json, *, blocked: bool) -> hub_summary.Row:
         if item["state"] is None
         else hub_summary.Usage(item["state"], None, hub_summary.ms(item["release"])),
         fable_usage=None,
-        fable_windows=None,
-        name=None,
-        entry=None,
-        by_file=item["by_file"],
         blocked=blocked,
     )
 
 
-def assert_files_and_held(answer: Json) -> None:
-    """In both variants: every token file's item is exactly the one the hub's own functions make of its `entry`
-    (`file_row`, `for_fable`, `subscription()`: its state, release, figure, factors and every other field), and its row
-    is held by the hub's `outlook` exactly when `held` of the preview names it, with that reason. Every record or shared
-    one `held` names is held by `outlook` for that reason, from the row of its item (`_item_row`): one named `blocked`
-    has a part (`_part`: verified, read, readable, a figure) - why it is blocked is a limit the fake does not keep -,
-    one named `unknown_release` is not usable without a release and without a used-up counted window that resets."""
+def assert_held(answer: Json) -> None:
+    """In both variants every record or shared one `held` of the preview names is held by the hub's `outlook` for that
+    reason, from the row of its item (`_item_row`): one named `blocked` has a part (`_part`: verified, read, readable, a
+    figure) - why it is blocked is a limit the fake does not keep -, one named `unknown_release` is not usable without a
+    release and without a used-up counted window that resets."""
     now = hub_summary.ms(answer["at"])
     assert now is not None
     for name in ("general", "fable"):
@@ -423,24 +370,20 @@ def assert_files_and_held(answer: Json) -> None:
             for key in item.get("subscriptions", [])
         }
         for item in variant["subscriptions"]:
-            if item["source"] == "operator":
-                row = hub_summary.for_fable([hub_summary.file_row(item["entry"])], name == "fable")[0]
-                assert hub_summary.subscription(row, now) == item, (name, item["key"])
-            elif item["key"] in held:
-                row = _item_row(item, blocked=held[item["key"]] == hub_summary.HELD_BLOCKED)
-            else:
+            if item["key"] not in held:
                 continue
+            row = _item_row(item, blocked=held[item["key"]] == hub_summary.HELD_BLOCKED)
             found = hub_summary.outlook(row, now)
-            assert (None if found is None else found.held) == held.get(item["key"]), (name, item["key"])
+            assert (None if found is None else found.held) == held[item["key"]], (name, item["key"])
 
 
 def assert_hub_order(answer: Json, hub: HubFake | None = None, account: User | None = None) -> None:
-    """What the hub's order allows in both variants: the rows by source (`SOURCES`), the token files by label; every
+    """What the hub's order allows in both variants: the rows by source (`SOURCES`); every
     section's parts and every list of `held` keep the order of the rows (`held_of` walks them). With the fake hub and
     its user (`hub`, `account`; every test but the robustness ones) also the list beside it: `owner_requests` is exactly
     the keys `requested` gives from the needs of the list, in the order of the rows, with their number, and the
-    readings of the list are those of the answer (`assert_list_pair`); and every token file's row and every row `held`
-    names are the hub's (`assert_files_and_held`).
+    readings of the list are those of the answer (`assert_list_pair`); and every row `held` names is the hub's
+    (`assert_held`).
 
     Not checked here: why a record or a shared one is blocked (a limit, of which the fake keeps none); whether `outlook`
     holds a record or a shared one that `held` does not name; the totals and headlines of the sections; `orders`; the
@@ -450,32 +393,27 @@ def assert_hub_order(answer: Json, hub: HubFake | None = None, account: User | N
         keys = requested(answer, state_of(hub).needs)
         assert answer["owner_requests"] == {"count": len(keys), "subscriptions": keys}
         assert_list_pair(answer, hub, account)
-        assert_files_and_held(answer)
+        assert_held(answer)
     for variant in (answer["general"], answer["fable"]):
         rows = variant["subscriptions"]
         order = [row["key"] for row in rows]
         assert [SOURCES.index(row["source"]) for row in rows] == sorted(SOURCES.index(row["source"]) for row in rows)
-        files = [row["key"] for row in rows if row["source"] == "operator"]
-        assert files == sorted(files)
         lists = [[part["key"] for part in section["subscriptions"]] for section in variant["sections"]]
         lists += [item.get("subscriptions", []) for line in variant["preview"]["lines"] for item in line["held"]]
         for keys in lists:
             assert keys == sorted(keys, key=order.index), keys
 
 
-def beside(hub: HubFake, account: User, answer: Json, *, grant: bool = True) -> None:
+def beside(hub: HubFake, account: User, answer: Json) -> None:
     """The answer of `GET /v1/me/subscriptions` the hub gives beside the summary `answer`: both are built from the same
-    records, token files and `usable_by` (`agent_hub.subscriptions.summary`, ADR-788). The caller holds the role
-    `operator` with a granted organization (`operator`), so the summary may list token files. Every own record of the
-    summary gets the reading its item comes from (`listed_reading`; the primary record's under its owner): none for one
-    without a measurement or with a token file's reading (`by_file`). Every row of source `shared` is a row of
+    records and `usable_by` (`agent_hub.subscriptions.summary`, ADR-788). Every own record of the summary gets the
+    reading its item comes from (`listed_reading`; the primary record's under its owner): none for one without a
+    measurement. Every row of source `shared` is a row of
     `shared`, usable through the pool, with its reading without the measuring device and the `state` and `fable_state`
     the hub derives from it (`listed_state`; `hold`'s blocked one: not usable, with the release `blocked_usage` gives).
     The fake list names no `state` of an own record (the tool reads none). The summary's `owner_requests` is the hub's
     from the same rows and the needs of the list (`requested`), so the pair passes `assert_hub_order`; call it once the
-    needs are set (`grant` false for a later answer of the same test: the platform log grants the role once)."""
-    if grant:
-        operator(hub, account)
+    needs are set."""
     found = state_of(hub)
     keys = requested(answer, found.needs)
     answer["owner_requests"] = {"count": len(keys), "subscriptions": keys}
@@ -484,12 +422,12 @@ def beside(hub: HubFake, account: User, answer: Json, *, grant: bool = True) -> 
         if item["source"] == "record":
             found.readings[account.id if item["key"] == PRIMARY else item["key"]] = listed_reading(answer, item["key"])
         elif item["source"] == "shared":
-            # the hub's address of a pool's row in an organization without a platform operator as a member
+            # the address of a pool's row sealed for an organization the caller is no member of: it does not open here
             row: dict[str, Any] = _shared_row(
                 item["key"],
                 listed_reading(answer, item["key"], device=False),
                 pool=True,
-                address={"sealed": None, "missing": "outside"},
+                address={"sealed": {"org_id": added(9), "epoch": 1, "sealed": "A" * 86}},
             )
             row.update(
                 state=listed_state(answer, item["key"], fable=False),

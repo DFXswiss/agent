@@ -67,6 +67,7 @@ afterEach(cleanup);
 /** Each restored text: the source that shows it, the test id of its (i) there and its catalog key. */
 const RESTORED: readonly (readonly [source: string, testId: string, key: string])[] = [
   ['src/ui/screens/wg-settings/AutoMergeSection.tsx', 'wg-settings.auto-merge.info', 'wg-settings.auto-merge.intro'],
+  ['src/ui/screens/wg-settings/HubLeadsSection.tsx', 'wg-settings.hub-leads.info', 'wg-settings.hub-leads.intro'],
   ['src/ui/screens/wg-settings/MacBookingSection.tsx', 'wg-settings.mac.info', 'wg-settings.mac.intro'],
   ['src/ui/screens/wg-settings/MergeFields.tsx', 'wg-settings.merge.info', 'wg-settings.merge.hint'],
   ['src/ui/screens/wg-settings/WgSettingsScreen.tsx', 'wg-settings.protected.info', 'wg-settings.protected.hint'],
@@ -103,8 +104,8 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
   ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.info', 'repos.open.intro'],
   ['src/ui/screens/open-pulls/OpenPullsScreen.tsx', 'open-pulls.person.info', 'repos.open.person.hint'],
   ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'open-pulls.section.info', 'pulls.one.differ'],
-  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'pulls.all.info', 'pulls.every.linked.intro'],
-  ['src/ui/screens/open-pulls/OnePullsPage.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
+  ['src/ui/screens/open-pulls/LinkedPulls.tsx', 'pulls.all.info', 'pulls.every.linked.intro'],
+  ['src/ui/screens/open-pulls/LinkedPulls.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
   ['src/ui/screens/open-pulls/EveryOpenPull.tsx', 'pulls.every.release.info', 'pulls.every.release.intro'],
   ['src/ui/screens/pulls/PullsObligationsScreen.tsx', 'pulls.obligations.info', 'pulls.obligations.intro'],
   ['src/ui/pulls/AutoMerge.tsx', 'pulls.auto-merge.info', 'pulls.auto-merge.intro'],
@@ -227,7 +228,7 @@ const RESTORED: readonly (readonly [source: string, testId: string, key: string]
     'identities.company.private.about',
   ],
   ['src/ui/screens/members/AccessParts.tsx', 'members.accounts.info', 'members.accounts.restricted.note'],
-  ['src/ui/settings/sections/credentials/ProgramLogin.tsx', 'openai-login.info', 'credentials.program-login.stored'],
+  ['src/ui/settings/sections/credentials/LoginFlow.tsx', 'openai-login.info', 'credentials.program-login.stored'],
 ];
 
 /** The (i) several pages share through a component of their own: its name; every other one is written as `<Info …>`. */
@@ -235,6 +236,9 @@ const SHARED: Readonly<Record<string, string>> = {
   'src/ui/screens/costs/value/ValueScreen.tsx': 'ValueInfo',
   'src/ui/screens/costs/value/ValueSubscriptionsScreen.tsx': 'ValueInfo',
 };
+
+/** The file whose previews hand their text to the one (i) of their shared frame (`Preview`, `info`). */
+const PREVIEWS = 'src/ui/screens/open-pulls/LinkedPulls.tsx';
 
 /** The (i) with the text of `textKey` in the reader's locale, as a page shows it. */
 function Probe({ textKey }: { readonly textKey: string }) {
@@ -351,6 +355,13 @@ describe('Info', () => {
 describe('the restored explanations', () => {
   it.each(RESTORED)('%s shows %s behind the (i) %s', (source, testId, key) => {
     const text = readSource(source);
+    if (source === PREVIEWS) {
+      const frames = text.split('<Preview\n').slice(1);
+      const frame = frames.find((part) => part.includes(`testId="${testId.replace(/\.info$/, '')}"`));
+      expect(frame, `${testId} in ${source}`).toContain(`info={t('${key}')}`);
+      expect(text).toMatch(/<Info topic=\{title\} testId=\{`\$\{testId\}\.info`\}>\s*\{info\}\s*<\/Info>/);
+      return;
+    }
     // the text is a child of the (i) of its place, not a sentence of the page
     const tag = SHARED[source] ?? 'Info';
     const at = text.indexOf(tag === 'Info' ? `testId="${testId}"` : `<${tag} `);

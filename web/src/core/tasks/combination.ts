@@ -19,10 +19,13 @@
 //   (`device_runtime`, `credential`, `relay`, `feature_off`; `subagents`, `profile`, `restore` for a session the further
 //   programs do not run yet, ADR-1027 section 13) from a refused send (the error's `detail.reason`) or a session row
 //   that waits or failed with that reason (`combination_detail`); a refused send may also name `owner_decision_open`.
+// - `missesAccess`: a task that found no model access and continues once its owner logs in, of either program.
 // - `offered` / `heldFor`: whether the hub lets a row be chosen now (its `held`, e.g. `owner_decision_open` for the
 //   subscription logins awaiting the owner's decision) - the client keeps no list of such rows.
-// - The migrated default (`currentAccess`): Claude Code with the creator's current access, which the hub resolves at
-//   each task's creation; a composer left on it sends no combination.
+// - The migrated default (`currentAccess`): the creator's current access, from which the hub chooses program, family
+//   and kind at each task's creation; a composer left on it sends no combination. `automatic`: the hub says that it
+//   chooses the program of a task without a combination (`agent_program_choice`), whatever default is stored, so a
+//   model of either program may go with such a task. A hub that does not say so refuses a model of the second one.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -33,11 +36,18 @@ import type { OrgModels } from './models';
 
 export const MULTI_AGENT = 'multi_agent';
 
-/** The program a task of a hub without ADR-1027 runs (and the only one with a terminal of its own). */
+/** The program a task of a hub without ADR-1027 runs. */
 export const CLAUDE_CODE = 'claude-code';
+
+/** Whether the agent program runs every session type (the hub's `combinations.FULL_PROGRAMS`, ADR-1027 section 13): an
+ *  orchestrator session runs only such a program, and the hub refuses another one. */
+export const fullProgram = (program: string): boolean => program === CLAUDE_CODE || program === 'codex-app-server';
 
 /** The failure reason of a session whose combination cannot run (ADR-1027 section 6). */
 export const COMBINATION_UNAVAILABLE = 'combination_unavailable';
+
+/** The failure reason of a session without a pinned combination that found no model access (ADR-079). */
+export const MODEL_ACCESS_UNAVAILABLE = 'model_access_unavailable';
 
 /** The details of `combination_unavailable` the catalog names (the session's `combination_detail`, and the refusal's
  *  `detail.reason`, which may also be `owner_decision_open`); any other is shown with the generic text. */
@@ -72,11 +82,13 @@ export interface AgentRow extends AgentTriple {
 }
 
 /** What `GET /v1/workgroups/{wg}` says about agents: the default (a full combination, null from a hub without one or
- *  for the migrated default), whether the default is the migrated one - Claude Code with the creator's current access,
- *  resolved by the hub at each task's creation (`currentAccess`) - and the allowed rows. */
+ *  for the migrated default), whether the default is the migrated one - the creator's current access,
+ *  from which the hub chooses the program at each task's creation (`currentAccess`) -, whether the hub chooses among
+ *  both programs (`automatic`: its `agent_program_choice`; false from an older hub) - and the rows. */
 export interface AgentSetup {
   readonly default: Combination | null;
   readonly currentAccess: boolean;
+  readonly automatic: boolean;
   readonly combinations: readonly AgentRow[];
 }
 
@@ -122,7 +134,8 @@ export function rowOf(value: unknown): AgentRow | null {
 /** The row may be chosen now: the hub holds it back for no reason (`held` null). */
 export const offered = (row: AgentRow): boolean => row.held === null;
 
-/** The migrated default of the contract: a program with `provider_family` and `access_kind` null. */
+/** The migrated default of the contract: `agent_program` `auto` (`claude-code` from an older hub) with
+ *  `provider_family` and `access_kind` null. */
 const migrated = (value: unknown): boolean =>
   isRecord(value) && isText(value.agent_program) && value.provider_family === null && value.access_kind === null;
 
@@ -139,6 +152,7 @@ export function parseAgentSetup(body: unknown): AgentSetup {
   return {
     default: combinationOf(body.agent_default),
     currentAccess: migrated(body.agent_default),
+    automatic: body.agent_program_choice === true,
     combinations,
   };
 }
@@ -186,11 +200,47 @@ export function combinationBody(combination: Combination): Combination {
 /** The pinned combination of a task row (null from a hub without ADR-1027 or a malformed value). */
 export const taskCombination = (row: TaskRow): Combination | null => combinationOf(row.combination);
 
-/** The task runs another program than Claude Code (only with a pinned combination that says so). */
-export function otherProgram(row: TaskRow): boolean {
-  const pinned = taskCombination(row);
-  return pinned !== null && pinned.agent_program !== CLAUDE_CODE;
+/** The agent program a task runs: the pinned one, else the first. */
+export const programOf = (row: TaskRow): string => taskCombination(row)?.agent_program ?? CLAUDE_CODE;
+
+/** Whether the task's page has the tab that shows its text protocol as the agent's terminal does (`?tab=terminal`):
+ *  for every program that runs in a terminal, so not for the third (ADR-544); its sessions are followed in the chat. */
+export const terminalTab = (row: TaskRow): boolean => fullProgram(programOf(row));
+
+/** The pinned accesses a login of the task's owner gives, of either agent program (`agent_hub.sessions.model_kinds`). */
+const LOGIN_FAMILIES: readonly string[] = ['claude', 'openai'];
+const LOGIN_KINDS: readonly string[] = ['subscription', 'api_key'];
+
+/** The task's failed main session found no model access, and the task continues once its owner stores one: without a
+ *  pinned combination `model_access_unavailable`, with one `combination_unavailable` with the detail `credential`. */
+export function missesAccess(task: TaskRow, main: Parameters<typeof sessionDetail>[0]): boolean {
+  if (main.state_reason === MODEL_ACCESS_UNAVAILABLE) return true;
+  const pinned = taskCombination(task);
+  return (
+    sessionDetail(main) === 'credential' &&
+    pinned !== null &&
+    LOGIN_FAMILIES.includes(pinned.provider_family) &&
+    LOGIN_KINDS.includes(pinned.access_kind)
+  );
 }
+
+/** What continues a task without model access: a login of the kind, or for `platform` (DFX access) no login at all. */
+export type AskedAccess = 'subscription' | 'api_key' | 'platform';
+
+/** The access to ask for: the kind of the task's pin, without a pin what `settings` prefer (those of its owner; `null`
+ *  for a viewer who does not own the task, as the hub tells nobody else the owner's preference). */
+export function askedAccess(task: TaskRow, settings: unknown): AskedAccess {
+  const pinned = taskCombination(task);
+  const kind = pinned === null ? isRecord(settings) && settings.model_access : pinned.access_kind;
+  return kind === 'api_key' || kind === 'platform' ? kind : 'subscription';
+}
+
+/** The text of the link that leads to the asked access, the same in the chat's card and on the start page. */
+export const CONNECT_KEY: Readonly<Record<AskedAccess, string>> = {
+  subscription: 'task.chat.model-access.connect',
+  api_key: 'task.chat.model-access.connect.key',
+  platform: 'task.chat.model-access.connect.platform',
+};
 
 /** The provider families of the model list of a hub that names no family per model (before ADR-1027). */
 export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];
@@ -198,6 +248,10 @@ export const LEGACY_FAMILIES: readonly string[] = ['claude', 'openrouter'];
 /** A family of the first program: the models a task without a known family may take (`familyModels` of it offers
  *  the catalog's models, never those of a relayed family, which the hub refuses for such a task). */
 export const FIRST_FAMILY = 'claude';
+
+/** The family of the second program, whose models the hub also takes for a task whose program it chooses
+ *  (`AgentSetup.automatic`): the model then decides the program. */
+export const SECOND_FAMILY = 'openai';
 
 /**
  * The models of `list` that belong to `family`, as the hub names them (`provider_family` of each model, sent while the
@@ -213,6 +267,14 @@ export function familyModels(list: OrgModels, family: string): OrgModels {
   if (!named) return first ? list : { ...list, models: [], withheld: [] };
   if (first) return { ...list, models: list.models.filter((item) => LEGACY_FAMILIES.includes(item.family ?? '')) };
   return { ...list, models: list.models.filter((item) => item.family === family), withheld: [] };
+}
+
+/** The models of `list` for a task whose program the hub chooses: those of both programs, in the hub's order. */
+export function automaticModels(list: OrgModels): OrgModels {
+  const first = familyModels(list, FIRST_FAMILY);
+  const second = familyModels(list, SECOND_FAMILY);
+  const kept = new Set([...first.models, ...second.models]);
+  return { ...first, models: list.models.filter((item) => kept.has(item)) };
 }
 
 /** The `detail` of a `combination_unavailable` failure: a known detail, else null (the generic text). */

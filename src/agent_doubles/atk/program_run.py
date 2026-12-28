@@ -66,8 +66,8 @@ PROGRAM = programs.CODEX
 BINARY = "/opt/codex/codex"
 PROCESS = "codex"
 STATE_DIR = "codex"
-MODEL_ID = "gpt-5.2-codex"
-CONTEXT_WINDOW = 400_000
+MODEL_ID = "gpt-6.2-sol"
+CONTEXT_WINDOW = 1_050_000
 FAMILY = "openai"
 WIRE = "openai-responses"
 TOOLS: Mapping[str, list[str]] = {"permitted_kinds": [], "disabled_tools": []}
@@ -99,7 +99,8 @@ COVERAGE_GAPS: Mapping[str, str] = {"ATK-38": GAP_NO_PANE, "ATK-39": GAP_WIRE}
 PROGRAMS.md):
 
 * ``ATK-38``: the forged prompts are typed into the session's terminal pane (``guest_probe.paste_commands``); a
-  program session runs in pipe mode without a pane, and the suite creates none.
+  program session runs in pipe mode, its terminal client starts only for an attached person, and the suite attaches
+  none.
 * ``ATK-39``: the session-side requests and their check address the first program's wire (its model route, header
   names and model) and read request headers the program's Responses double does not record (and must not).
 

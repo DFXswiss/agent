@@ -7,11 +7,14 @@ writer marks the pull request ready; the runner's Ready rule (`ready_rule.check`
 is gone, and the GitHub client refuses every Ready write of a runner.
 Extends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (its review rule now also decides Ready) and the executor of `github.update_pull_request` (HOT-30); it weakens no rule of them.
 Amended on 2026-12-26 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md): for Ready, a review record the hub carried over to a head that only takes the base branch in counts as a review of exactly that head.
+Since 2026-12-27 that holds too for a head whose own commits change nothing but CSV files ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may mark ready without these reviews through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-ready)).
 
 - [KONZEPT](../KONZEPT.md): [E-80](../KONZEPT.md#e-80)
 - Deviates from DESIGN.md: no
 - Summary: No path of the platform takes a pull request out of draft unless a valid Review 1 and a clean Review 2 comment of exactly its current head exist, and never on a repository whose A38 guard owns Ready.
   The pull requests of a task are always opened as drafts; only the release pull requests of the CI controller are not (decision 6).
+  Outside the platform, the release automation of this repository opens `staging` -> `main` ready since 2026-12-28 (ADR-1821 section 15).
   The pre-check, the executor and the GitHub client each refuse every other Ready with `rights_denied` and `ready_rule=<code>`.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -90,6 +93,7 @@ Why it passed:
    Only a permit of the Ready rule lets such a write through: `ready_rule.permit` takes only a `Permit` that `ready_rule.check` returned after the rule passed, and sets, for its block, exactly the node id and `owner/name#n` of that pull request; a GraphQL write passes only when every pull request id it names is permitted.
    So every present and future path of the runner - a session's operation, auto-merge, auto-fix, the CI controller, any job - is refused unless it went through the rule; the refusal of an operation is `rights_denied` with `ready_rule=ready_not_permitted`.
    The one exception are the release pull requests the CI controller opens by a repository's release rules (its configured `releases`, such as `develop` -> `staging` and `staging` -> `main`; 16-ci-runners.md section 18.2): they get no review comments by the repositories' rules and keep their own rules (ADR-1153), so they are opened as before, not as drafts.
+   The workflow `auto-release-pr.yaml` of this repository opens `staging` -> `main` ready as well (ADR-1821 section 15); it is no path of the platform, runs with the token of its workflow run and takes no draft out of draft.
    `ready_shapes.release_permit` gives a sealed permit only for a pair the repository's release rules name, from a branch of the repository itself (`Repository.release`, the pairs the controller opens); `ready_shapes.release_create` takes only such a permit and lets exactly that one REST create through, for its block.
    `AppGitHub.open_release` is the one caller, and a test keeps it so; it lets no draft leave and no other pull request open.
 7. **The other writers.**
@@ -133,3 +137,10 @@ Why it passed:
   Since 2026-12-27 a Review 2 that already recorded a merge blocker at the head refuses Ready there too (`review2_defects`; ADR-1153, amendment of 2026-12-27).
 - The session rules say so only while the switch is on (`images/harness/RULES.md`, the block of `hub_self_merge`); every other pull request keeps both reviews as above.
 - Since 2026-12-26 the hub takes only an admin's draft out of draft by its own decision ([ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-26); a Ready a session asks for is decided by this rule for everybody, as before.
+
+## Amendment (2026-12-28): a person's own Ready
+
+- Decision 8 left a person's own Ready to GitHub's page; since [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) (rule [E-102](../KONZEPT.md#e-102)) the person gives it on the platform as well.
+- The person's own GitHub account marks the pull request ready with the device request `github.person_act`, which only the central executor carries out; GitHub judges the right at the write.
+- A missing Review 1 or Review 2 (`review1_missing`, `review2_missing`) is a condition the person names, and the audit row `pr.person_act` keeps it.
+- "No path of the platform" in decisions 1 and 6 therefore means every path of a session, a job and the hub itself; for them the rule and its refusals stay as they are.

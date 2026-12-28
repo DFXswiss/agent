@@ -5,6 +5,7 @@ Status: Proposed (2026-12-12, the owner's order of the same day); amends [ADR-09
 [ADR-641](641-choose-the-model-of-every-task.md) §1 and §2 (the organization's role models, section 4).
 Meets [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) as section 7 decides (the owner,
 2026-12-13).
+Section 7 (b) amended by pull request #3390: an orchestrator session runs on the first and the second agent program.
 Amended 2026-12-26 by [ADR-796](796-calm-pages.md#amendment-2026-12-26-explanations-stand-behind-the-i-symbol): what each of the three choices does (section 5) and where each value of the setting applies (sections 4 and 5) stand behind the i symbol.
 
 - [KONZEPT](../KONZEPT.md): [E-82](../KONZEPT.md#e-82), [E-81](../KONZEPT.md#e-81), [E-65](../KONZEPT.md#e-65), [Idee 42](../KONZEPT.md#k-idee-42), [Idee 43](../KONZEPT.md#k-idee-43), [E-58](../KONZEPT.md#e-58)
@@ -334,18 +335,12 @@ run, so the owner decided how they meet:
   The organization's role model of section
   4 applies only when the task gets no model from the person or from that default (`agent_hub.tasks.service
   ._role_model` runs after `_pin_for_new_task`).
-- **(b) An orchestrator session runs only the first agent program, Claude Code** - exactly like ADR-1027's rule for a
-  captured task, an analysis and the hosted orchestrator (its section 13, `first_only`).
-  Reason: the computed profile
-  `task_orchestrator` is a rights profile and the orchestrator works through subagents, and a further program runs
-  neither yet (ADR-1027 §13, details `profile` and `subagents`), so such a task could do nothing.
-  `POST /v1/tasks`
-  with `orchestrator` (named or the organization's preselection) and another `agent_program` is `400 request_invalid`
-  at `/agent_program`, and a workgroup default of another program gives it the first program; `PUT
-  /v1/tasks/{task}/handling` makes no task pinned to another program an orchestrator task (`409
-  combination_unavailable` with `detail.reason` `profile`, ADR-1027's detail of such a session).
-  `session` and `todo`
-  work with any program.
+- **(b) An orchestrator session runs the first and the second agent program** - exactly like a captured task, an analysis, a window and the hosted orchestrator (ADR-1027 section 13; amended by pull request #3390).
+  The computed profile `task_orchestrator` narrows the platform tools and the program's own tools of either program, and its subagents are sessions of the task's program.
+  One exception: where the hub chose the task's program, a subagent that names no model may run the other one of the two, by the hub's choice ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5, "One choice across both agent programs").
+  `POST /v1/tasks` with `orchestrator` (named or the organization's preselection) and the third `agent_program` is `400 request_invalid` at `/agent_program`, and a workgroup default of the third program gives it the creator's current access chosen among the first and the second program ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 5).
+  `PUT /v1/tasks/{task}/handling` makes no task pinned to the third program an orchestrator task (`409 combination_unavailable` with `detail.reason` `profile`, ADR-1027's detail of such a session).
+  `session` and `todo` work with any program.
 - **(c) A model the hub chooses fits the task's combination.**
   A role model, and the executor model of an
   orchestrator task's subagent, is stored only where the task's combination allows it (`combinations.model_allowed`,

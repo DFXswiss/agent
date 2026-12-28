@@ -1,0 +1,156 @@
+// U-WEB-ui-every-open-screen (ADR-1516 section 12): the preview of ten on the one page "Pull Requests" and the list page
+// "Every open pull request" (`/o/:org/pulls/open`) in jsdom against the core task world and a fake hub. The page asks
+// the hub for ten rows and leads to the list page with the hub's total and the chosen filters; the list page reads its
+// pages while scrolling, keeps its rows when a page fails and says when it shows a part.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { MAX_PAGES } from '../../src/ui/screens/open-pulls/EveryOpenScreen';
+import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
+import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
+import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { mount } from './chat-world';
+import { readOn } from './reach';
+
+const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
+
+afterEach(() => cleanup());
+
+const id = (n: number) => `0190f000-0000-7000-8000-${String(n).padStart(12, '0')}`;
+
+/** One row of the hub's answer. */
+const row = (n: number) => ({
+  id: id(n),
+  repo: 'Example-Org/App',
+  number: n,
+  title: `Pull ${n}`,
+  author: 'someone',
+  draft: false,
+  base: 'develop',
+  release: false,
+  created_at: '2026-12-20T08:00:00.000Z',
+  updated_at: '2026-12-22T09:00:00.000Z',
+  changed_at: '2026-12-22T09:05:00.000Z',
+  state: 'review',
+  blockers: [],
+  task: null,
+  task_hidden: false,
+  person_id: null,
+  next: 'author',
+  work: { kind: 'idle', step: 'no_task', unknown: null, by: null, since: null, until: null, overdue: false },
+});
+
+const NOTHING = { total: 0, uncounted: 0, pulls: [], more: false, next: null };
+
+/** The fake hub: `answer` for the feature pull requests, no release pull request; the queries it was asked. */
+function serve(t: TaskWorld, answer: (query: URLSearchParams) => unknown): URLSearchParams[] {
+  act(() =>
+    t.store.update('config', (config) => ({
+      ...config,
+      config: { ...config.config, features: { pulls_one_page: true, pulls_stale_by_person: true } } as never,
+    })),
+  );
+  const asked: URLSearchParams[] = [];
+  t.client.on(`GET /v1/orgs/${t.org}/pull-overview`, () => ({ repos: ['Example-Org/App'], set_at: null }));
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => ({
+    repos: [{ repo: 'Example-Org/App', open: 137 }],
+    repos_total: 1,
+    total: 137,
+    uncounted: 0,
+  }));
+  t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null, total: 0 }));
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
+    const query = new URL(target, 'https://hub.example').searchParams;
+    if (query.get('kind') === 'release') return NOTHING;
+    asked.push(query);
+    return answer(query);
+  });
+  return asked;
+}
+
+describe('the preview on the one page', () => {
+  it('asks for ten rows and leads to the list page with the total and the chosen filters', async () => {
+    const t = await taskWorld();
+    const asked = serve(t, () => ({
+      total: 137,
+      uncounted: 0,
+      pulls: Array.from({ length: 10 }, (_, index) => row(index + 1)),
+      more: true,
+      next: id(10),
+    }));
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&ostate=red&osort=oldest`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(10));
+    expect(asked.every((query) => query.get('limit') === '10' && query.get('after') === null)).toBe(true);
+    const all = within(feature).getByTestId('pulls.every.feature.overview.show-all');
+    expect(all).toHaveTextContent('137');
+    const target = new URL(all.getAttribute('href')!, 'https://hub.example');
+    expect(target.pathname).toBe(`/o/${t.org}/pulls/open`);
+    expect(target.searchParams.get('ostate')).toBe('red');
+    expect(target.searchParams.get('sort')).toBe('oldest');
+    // the same view on the list page: the hub gets the same filter and order, without the limit of the preview
+    await act(() => router.navigate(`${target.pathname}${target.search}`));
+    await screen.findByTestId('pulls.open.rows');
+    const query = asked.at(-1)!;
+    expect([query.get('state'), query.get('sort'), query.get('limit')]).toEqual(['red', 'oldest', null]);
+  });
+
+  it('has no link where the ten rows are the whole list', async () => {
+    const t = await taskWorld();
+    serve(t, () => ({ total: 1, uncounted: 0, pulls: [row(1)], more: false, next: null }));
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    const feature = await screen.findByTestId('pulls.every.feature');
+    await waitFor(() => expect(within(feature).getAllByTestId('pulls.every.row')).toHaveLength(1));
+    expect(within(feature).queryByTestId('pulls.every.feature.overview.show-all')).toBeNull();
+  });
+});
+
+describe('the list page', () => {
+  it('states the total of the hub, reads on while scrolling and says when it shows a part', async () => {
+    const t = await taskWorld();
+    const asked = serve(t, (query) => {
+      const after = query.get('after');
+      const page = after === null ? 1 : Number(after.slice(-4)) + 1;
+      return { total: 100, uncounted: 0, pulls: [row(page)], more: true, next: id(page) };
+    });
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1));
+    expect(screen.getByTestId('pulls.open.total')).toHaveAttribute('data-total', '100');
+    // no default: an address without a person and an age asks for everyone and every age
+    expect(asked[0]!.toString()).toBe('');
+    for (let pages = 2; pages <= MAX_PAGES; pages += 1) {
+      readOn('pulls.open.rows');
+      await waitFor(() => expect(screen.getByTestId('pulls.open.rows')).toHaveAttribute('data-total', String(pages)));
+      // the first page is not read again for the second
+      if (pages === 2) expect(asked.map((query) => query.get('after'))).toEqual([null, id(1)]);
+    }
+    expect(screen.getByTestId('pulls.open.capped')).toHaveTextContent(String(MAX_PAGES));
+  }, 30_000);
+
+  it('names the number of a filter of the hub alone, and "x of y" once the search narrows its rows', async () => {
+    const t = await taskWorld();
+    serve(t, () => ({ total: 2, uncounted: 0, pulls: [row(1), row(2)], more: false, next: null }));
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?ostate=red`);
+    expect(await screen.findByTestId('pulls.open.count')).toHaveTextContent(/^2 entries$/);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Pull 2' } });
+    expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1);
+    expect(screen.getByTestId('pulls.open.count')).toHaveTextContent(/^1 of 2 entries$/);
+  });
+
+  it('keeps the rows when a further page fails, and reads it again with "Try again"', async () => {
+    const t = await taskWorld();
+    let fail = true;
+    serve(t, (query) => {
+      if (query.get('after') === null) return { total: 2, uncounted: 0, pulls: [row(1)], more: true, next: id(1) };
+      if (fail) throw new Error('down');
+      return { total: 2, uncounted: 0, pulls: [row(2)], more: false, next: null };
+    });
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1));
+    readOn('pulls.open.rows');
+    await screen.findByTestId('pulls.open.rows.retry');
+    expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1);
+    fail = false;
+    readOn('pulls.open.rows');
+    await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(2));
+  });
+});

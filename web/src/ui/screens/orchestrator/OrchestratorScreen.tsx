@@ -45,6 +45,9 @@ import { errorCode } from '../../shell/errors';
 import { HOSTED_PATH, ownTaskTarget, shownOf } from '../../../core/agents/hosted-task';
 import { inward } from '../../../core/org/unique-name';
 import { useStore } from '../../hooks/useStore';
+import { programOf } from '../../../core/tasks/combination';
+import { loadTask } from '../../../core/tasks/send';
+import { useCombinationText } from '../../composer/AgentChoice';
 import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
 import '../../../core/i18n/lazy/hosted';
@@ -59,6 +62,8 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 const pageLocks = (): HostedLocks | undefined => (navigator as { locks?: HostedLocks }).locks;
 /** How often a held page reads the orchestrator's status again. */
 export const HELD_POLL_MS = 15_000;
+/** The step of the start that names the agent program. */
+const AGENT_STARTING = 'agent_starting';
 /** The pause reasons of a session that the error catalog (`core/i18n/errors.*.json`) has no words for; they have their
  * own (`hosted.reason.<reason>`). Every other reason - each session failure reason and each scheduling reason of a
  * task - is said with the error catalog's words (`error(code)`, as the session and countdown views say them); a code
@@ -94,7 +99,9 @@ export function goesOn(held: Held, next: HostedStatus): boolean {
   );
 }
 
-function StatusLines({ status }: { readonly status: HostedStatus }) {
+/** The hub's status in words. `program`: the name of the agent program the orchestrator's task runs, null until the page
+ *  has read the task (then the step says "the agent program"). */
+function StatusLines({ status, program }: { readonly status: HostedStatus; readonly program: string | null }) {
   const { t, locale } = useI18n();
   const now = useNow(false);
   const options = { locale, timeZone: localTimeZone(), now };
@@ -106,7 +113,9 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
       </p>
       {status.step !== null && (
         <p className="text-sm text-gray-700" data-testid="hosted.state.step" data-step={status.step}>
-          {t(`hosted.session.${status.step}`)}
+          {status.step === AGENT_STARTING && program === null
+            ? t('hosted.session.agent_starting.unknown')
+            : t(`hosted.session.${status.step}`, { program: program ?? '' })}
         </p>
       )}
       {status.reason !== null && (
@@ -266,6 +275,18 @@ export function OrchestratorScreen() {
   // "Back" of its terminal tab: the start page of the org selected in this tab, never the orchestrator's private org
   const active = useStore((state) => state.session.activeOrg, app.store);
   const back = active === null ? APP_START : startTarget(active);
+  // the link to its terminal tab bears the name of the agent program it runs, as the tab does, and so does the step in
+  // which that program starts; the orchestrator's status names no program, so the page reads the task for that step
+  // (until the task is known, both say "agent program" without a name)
+  const { program } = useCombinationText();
+  const task = start.ready?.taskId ?? target;
+  const shownRow = useStore((state) => (task === null ? null : (state.tasks.tasks[task] ?? null)), app.store);
+  const agent = shownRow === null ? null : program(programOf(shownRow));
+  const shown = held?.held ?? start.status;
+  const unnamed = shownRow === null && shown?.step === AGENT_STARTING ? task : null;
+  useEffect(() => {
+    if (unnamed !== null) loadTask(app.tasks, unnamed).catch(() => undefined);
+  }, [app, unnamed]);
 
   // the design's orchestrator page (the prototype): the head with the state and its action, the card "Orchestrators"
   // with the one orchestrator as a summary (no list to choose from), then the conversation - or, while it starts, the
@@ -331,7 +352,7 @@ export function OrchestratorScreen() {
           frame(
             'running',
             <Link className={QUIET} to={{ search: '?tab=terminal' }} replace data-testid="hosted.terminal">
-              {t('hosted.terminal')}
+              {agent === null ? t('hosted.terminal.unknown') : t('hosted.terminal', { program: agent })}
             </Link>,
             <div className="min-w-0" data-testid="hosted.conversation">
               <ChatTab orgId={orgId} taskId={taskId} />
@@ -341,7 +362,6 @@ export function OrchestratorScreen() {
       </div>
     );
   }
-  const shown = start.held?.held ?? start.status;
   // the state of the page in one word with its ring (the design's head): starting, waiting for the person or the
   // platform, or failed
   const state: PageState = start.failed !== null ? 'failed' : start.held !== null ? 'waiting' : 'starting';
@@ -379,7 +399,7 @@ export function OrchestratorScreen() {
                 {t(`hosted.step.${start.step}`)}
               </p>
             )}
-            {shown !== null && <StatusLines status={shown} />}
+            {shown !== null && <StatusLines status={shown} program={agent} />}
           </div>
         ) : (
           <div

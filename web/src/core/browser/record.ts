@@ -2,8 +2,9 @@
 // `browser.action` events, read newest first with `GET /v1/scopes/{wg}/events?before=…&kinds=browser.action&session=…`
 // (03-api.md section 4: descending `scope_seq` below `before`, `next_before` while older ones exist).
 //
-// Opening reads only the newest page of `RECORD_PAGE` events (`pull`); older pages are read on demand when the view
-// reaches the end of what it holds (`older`), so opening costs the same for any length of record. What is kept:
+// Opening reads only the newest page (`pull`; as many events as the view asks for: ten beside other content, more on
+// the list page of the record); older pages are read on demand when the view reaches the end of what it holds
+// (`older`), so opening costs the same for any length of record. What is kept:
 //
 // - every read entry (`RecordEntry`); an action carries no picture (the hub stores no images), and the former picture
 //   fields of an older stored event are left out when it is read (`shape.ts`);
@@ -11,8 +12,8 @@
 //   (re)connect `pull` reads the newest page again, and further pages back only until it meets what it already holds
 //   (the actions missed while disconnected);
 // - entries are de-duplicated by `scope_seq`; an entry that cannot be verified, or whose body does not follow the
-//   contract, stays as a neutral row with its code (never dropped, never shown as content); a verified event of
-//   another session or kind is not part of the record.
+//   contract, stays as a neutral row with its code (never dropped, never shown as content); a verified event of another
+//   session or kind is not part of the record.
 //
 // One read at a time; a failed one is tried again after `RETRY_MS`; `stop()` ends every timer and ignores answers still
 // under way.
@@ -23,8 +24,8 @@ import { isRecord } from '../registry';
 import type { EventEntry } from '../store/slices/events';
 import { ACTION_KIND, type BrowserAction, parseBrowserAction } from './shape';
 
-/** Events per page. */
-export const RECORD_PAGE = 20;
+/** Events per page, where the view names no number. */
+export const RECORD_PAGE = 10;
 /** Delay before a failed page is read again. */
 export const RETRY_MS = 5000;
 
@@ -66,9 +67,6 @@ interface Page {
   readonly events: StoredEvent[];
   readonly next_before: number | null;
 }
-
-/** The message key of the window's position: without the total while older entries are still to be read. */
-export const rangeKey = (more: boolean): string => (more ? 'browser.record.range.more' : 'browser.record.range');
 
 /** `before` of the newest page: above every `scope_seq`. */
 export const NEWEST = Number.MAX_SAFE_INTEGER;
@@ -122,6 +120,7 @@ export class ActionRecord {
   readonly #context: RecordContext;
   readonly #target: RecordTarget;
   readonly #timers: Timers;
+  readonly #size: number;
   readonly #listeners = new Set<() => void>();
   #state: RecordState = { entries: [], loading: false, more: false, error: null };
   /** `before` of the next older page: undefined before the first page, null when nothing older exists. */
@@ -131,7 +130,8 @@ export class ActionRecord {
   #timer: unknown = null;
   #stopped = false;
 
-  constructor(context: RecordContext, target: RecordTarget) {
+  constructor(context: RecordContext, target: RecordTarget, size: number = RECORD_PAGE) {
+    this.#size = size;
     this.#context = context;
     this.#target = target;
     this.#timers = context.timers ?? SYSTEM_TIMERS;
@@ -175,7 +175,7 @@ export class ActionRecord {
 
   /** One page below `before`: its read entries and `next_before`. */
   async #page(before: number): Promise<{ readonly read: EventEntry[]; readonly next: number | null }> {
-    const page = await this.#context.client.request('GET', recordTarget(this.#target, before));
+    const page = await this.#context.client.request('GET', recordTarget(this.#target, before, this.#size));
     if (!isPage(page)) throw new HubError('unavailable', 200);
     const items = page.events.filter((item) => item.scope_seq < before);
     return { read: await this.#context.read(this.#target.org, this.#target.wg, items), next: page.next_before };

@@ -308,9 +308,9 @@ def test_the_volume_bound_is_counted_once_over_the_union_of_the_sets(
 
 def judged(desk: Desk, walk: reach.Walk) -> reach.Subscriptions:
     """What the placement reads for a session of the private organization over both devices."""
-    devices = [desk.scene.device.id, desk.scene.other_device.id]
+    devices, now = [desk.scene.device.id, desk.scene.other_device.id], desk.hub.clock()
     with desk.hub.pool.connection() as connection:
-        return reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices, private=True)
+        return reach.subscriptions(connection, desk.org, desk.scene.writer.id, walk, devices, now=now, private=True)
 
 
 @pytest.mark.parametrize(
@@ -331,7 +331,7 @@ def test_the_records_of_each_organization_count_on_the_devices_the_decision_take
     found = judged(scene, walk)
     assert found.served == {device: frozenset(), other_device: frozenset({record})}
     assert found.fetched == ({record: f"{org}:{walk.own_kind}"} if primary else {})
-    assert (found.own, found.own_kind, found.files) == (None, walk.own_kind, walk.program is None)
+    assert (found.own, found.own_kind) == (None, walk.own_kind)
     assert reaches(scene) == [False, True]
     own = released(scene, scene.org) if walk.program is None else program_record(scene, scene.org, "org")
     holds_key(scene, scene.org, device)
@@ -346,8 +346,9 @@ def test_a_view_without_a_device_counts_what_some_device_serves(scene: Desk, wal
     record = offered(scene, walk, admin_org(scene))
 
     def seen(*, on: bool = True) -> tuple[list[str], object]:
+        writer, now = scene.scene.writer.id, scene.hub.clock()
         with scene.hub.pool.connection() as connection:
-            found = reach.subscriptions(connection, scene.org, scene.scene.writer.id, walk, private=on)
+            found = reach.subscriptions(connection, scene.org, writer, walk, now=now, private=on)
         return [item for item, _owner in found.released], found.served
 
     assert seen() == ([record], None)
@@ -357,9 +358,9 @@ def test_a_view_without_a_device_counts_what_some_device_serves(scene: Desk, wal
 
 
 @JUDGED
-def test_the_operators_token_files_serve_only_the_program_they_are_logins_of(scene: Desk, walk: reach.Walk) -> None:
-    """The private-only device reports token files of the operator, logins of the first program: the decision may
-    serve a session of that program from them, never one of the second."""
+def test_a_leftover_snapshot_of_token_files_serves_neither_program(scene: Desk, walk: reach.Walk) -> None:
+    """A token file is no subscription (ADR-538, amended 2026-12-27): a snapshot an earlier hub kept of the private-only
+    device serves a session of neither program."""
     offered(scene, walk, admin_org(scene))
     scene.execute(
         "INSERT INTO hub.operator_quota (device_id, at, snapshot, received_at) VALUES (%s, %s, %s::jsonb, %s)",
@@ -368,7 +369,7 @@ def test_the_operators_token_files_serve_only_the_program_they_are_logins_of(sce
         json.dumps([{"name": "max-01"}]),
         scene.hub.clock(),
     )
-    assert reaches(scene) == [walk.program is None, True]
+    assert reaches(scene) == [False, True]
 
 
 def test_a_further_record_of_an_admin_organization_counts_where_the_runner_opens_it(scene: Desk) -> None:
@@ -380,8 +381,9 @@ def test_a_further_record_of_an_admin_organization_counts_where_the_runner_opens
 
     def viewed() -> tuple[tuple[str, str], ...]:
         """The same without a device, as a view reads it."""
+        writer, now = scene.scene.writer.id, scene.hub.clock()
         with scene.hub.pool.connection() as connection:
-            return reach.subscriptions(connection, scene.org, scene.scene.writer.id, SECOND, private=True).released
+            return reach.subscriptions(connection, scene.org, writer, SECOND, now=now, private=True).released
 
     assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset()}
     assert viewed() == ()

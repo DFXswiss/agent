@@ -426,7 +426,7 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
-    # the own combination of a review subagent of the second program (ADR-1882): written once, never changed, so
+    # the own combination of a subagent (ADR-1882; ADR-1027 section 5): written once, never changed, so
     # append-only - its migration grants the writer only SELECT and INSERT, and the rebuild does not lock it
     TableRule("session_combination", SESSION_ROWS, append_only=True),
     # the tasks whose Review 2 fell back to the base's model, with the reason (ADR-1882 amendment of 2026-12-23):
@@ -505,6 +505,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
     # the auto-merge switch of a workgroup and its merge account (ADR-695 section 10)
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
+    # whether the hub leads the pull requests of a workgroup (ADR-1417, the owner's order of 2026-12-28)
+    TableRule("wg_hub_leads", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
     # merge grants, merge requests and the merge freeze (ADR-1660)
@@ -533,6 +535,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("release_exception", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the GitHub approval each release approval ordered (20261224102037_release_review)
     TableRule("release_review", "wg_id = ANY(%(wgs)s)"),
+    # the acts of a person on GitHub, the named accounts and their rights (20261228123000_person_acts)
+    TableRule("person_act", ORG_ROWS),
+    TableRule("github_account", USER_ROWS),
+    TableRule("github_right", ORG_ROWS),
     TableRule("release_approval_again", "wg_id = ANY(%(wgs)s)", append_only=True),
     # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary)
     TableRule("release_canary", "wg_id = ANY(%(wgs)s)"),
@@ -652,6 +658,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_use", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),
     TableRule("subscription_account", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # HOT-39, ADR-081 section 8
     TableRule("subscription_need", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # SUB-NEED, 05-runner.md 10.6a
+    TableRule("subscription_failure", "owner_id = ANY(%(users)s) OR owner_id = %(org)s"),  # ADR-1892 section 6d
     # the transfer jobs of subscriptions between the org's users and the org, with their items (ADR-1892); every item of
     # a job of the org moves a record between the org and one of its users, so the org is its old or its new owner,
     # read from the item itself (no subquery per row and file)
@@ -849,6 +856,14 @@ _MIRROR_EXCLUDED = (
 EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
+    "renewal_claim": (
+        "runtime state: a device's claim on a renewal at the provider, good for 15 min (ADR-092 section 2); a device"
+        " claims anew before its next renewal"
+    ),
+    "quota_unopened": (
+        "runtime state: a record a device could not open for its reading, counted for an hour (ADR-1027 section 2); the"
+        " device reports it again"
+    ),
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
     "request_picture": (
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
@@ -887,6 +902,10 @@ EXCLUDED: Mapping[str, str] = {
     "subscription_usage_hour": (
         "the sums of subscription_usage per UTC hour (migration 20261225031248_subscription_usage_hour), derived: the"
         " trigger of subscription_usage fills them again from the restored rows"
+    ),
+    "core_pull_next": (
+        "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
+        " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
     "fleet_answer": (
         "the newest answer of the platform overview the hub built (migration 20261226085904_fleet_answer), derived:"

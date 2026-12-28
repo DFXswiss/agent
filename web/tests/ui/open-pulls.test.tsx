@@ -69,12 +69,19 @@ const PAGES = [
   { path: '/o/:org/w/:wg/pulls', element: <p data-testid="wg-pulls">workgroup</p> },
 ];
 
-function serveCounts(t: TaskWorld, answer: () => unknown = () => COUNTS) {
+/** The hub's answer of `target`: with `limit` the first repositories of the setting and the number of all. */
+function limited(target: string, answer: { readonly repos: readonly unknown[] }) {
+  const limit = new URL(target, 'https://hub.example').searchParams.get('limit');
+  if (limit === null) return answer;
+  return { ...answer, repos: answer.repos.slice(0, Number(limit)), repos_total: answer.repos.length };
+}
+
+function serveCounts(t: TaskWorld, answer: () => { readonly repos: readonly unknown[] } = () => COUNTS) {
   const state = { reads: 0, fail: false };
-  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+  t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, (_body: unknown, target: string) => {
     state.reads += 1;
     if (state.fail) throw new HubError('unavailable', 503);
-    return answer();
+    return limited(target, answer());
   });
   return state;
 }
@@ -87,6 +94,7 @@ describe('the page "Open pull requests"', () => {
     expect([page.to, page.category]).toEqual(['/o/:org/pulls', 'work']);
     expect(page.also).toEqual(
       expect.arrayContaining([
+        '/o/:org/pulls/open',
         '/o/:org/pulls/repos',
         '/o/:org/pulls/repos/:owner/:name',
         '/o/:org/open-pulls',
@@ -102,6 +110,7 @@ describe('the page "Open pull requests"', () => {
     const paths = screenRoutes().map((route) => route.path);
     for (const path of [
       '/o/:org/pulls',
+      '/o/:org/pulls/open',
       '/o/:org/pulls/repos',
       '/o/:org/pulls/repos/:owner/:name',
       '/o/:org/open-pulls',
@@ -175,6 +184,29 @@ describe('the page "Open pull requests"', () => {
     expect(state.reads).toBe(reads + 1);
   });
 
+  it('gives the heading and the history chart the full content column, the table the 680 px column (ADR-3757)', async () => {
+    const t = await taskWorld();
+    serveCounts(t);
+    mount(t, PAGES, `/o/${t.org}/pulls`);
+    await screen.findByTestId('open-pulls.table');
+    const page = screen.getByTestId('open-pulls');
+    const top = screen.getByTestId('open-pulls.top');
+    const history = screen.getByTestId('open-pulls.history');
+    expect(top).toContainElement(history);
+    expect(top).toContainElement(screen.getByRole('heading', { level: 1 }));
+    expect(top.parentElement).toBe(page);
+    expect(top).toHaveClass('w-full');
+    // no maximum width, margin or padding between the chart and the page's content column
+    for (let node = history.parentElement; node !== null && node !== page; node = node.parentElement)
+      expect(node.className).not.toMatch(/(^|\s)([\w-]+:)*(max-w-|m[xlrse]?-(?!0(\s|$))|p[xlrse]-)/);
+    // the 680 px column holds the table and stands apart from the chart, below it
+    const column = screen.getByTestId('open-pulls.overview').closest<HTMLElement>('.max-w-\\[680px\\]');
+    expect(column).not.toBeNull();
+    expect(column).not.toContainElement(history);
+    expect(top.contains(column)).toBe(false);
+    expect(top.compareDocumentPosition(column!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it('says that it reads before the first answer, and a dash for a total the hub does not hold', async () => {
     const t = await taskWorld();
     let release: (() => void) | null = null;
@@ -182,7 +214,13 @@ describe('the page "Open pull requests"', () => {
       `GET /v1/orgs/${t.org}/pulls/open-counts`,
       () =>
         new Promise((resolve) => {
-          release = () => resolve({ repos: [{ repo: 'example-org/unread', open: null }], total: null, uncounted: 1 });
+          release = () =>
+            resolve({
+              repos: [{ repo: 'example-org/unread', open: null }],
+              repos_total: 1,
+              total: null,
+              uncounted: 1,
+            });
         }),
     );
     mount(t, PAGES, `/o/${t.org}/pulls`);
@@ -220,11 +258,11 @@ describe('the page "Open pull requests"', () => {
           return new Promise((resolve, reject) => {
             release = () =>
               succeeds
-                ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 })
+                ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], repos_total: 1, total: 1, uncounted: 0 })
                 : reject(new HubError('unavailable', 503));
           });
         }
-        return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
+        return { repos: [{ repo: 'example-org/new', open: 2 }], repos_total: 1, total: 2, uncounted: 0 };
       });
       mount(t, PAGES, `/o/${t.org}/pulls`);
       await waitFor(() => expect(release).not.toBeNull());
@@ -280,13 +318,14 @@ describe('the page "Open pull requests"', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       oldCalls += 1;
       return new Promise((resolve) => {
-        release = () => resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 });
+        release = () =>
+          resolve({ repos: [{ repo: 'example-org/old', open: 1 }], repos_total: 1, total: 1, uncounted: 0 });
       });
     });
     let newCalls = 0;
     t.client.on(`GET /v1/orgs/${other}/pulls/open-counts`, () => {
       newCalls += 1;
-      return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
+      return { repos: [{ repo: 'example-org/new', open: 2 }], repos_total: 1, total: 2, uncounted: 0 };
     });
     const { router } = mount(t, PAGES, `/o/${t.org}/pulls`);
     await waitFor(() => expect(release).not.toBeNull());
@@ -317,7 +356,7 @@ describe('the page "Open pull requests"', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       calls += 1;
       return new Promise((resolve, reject) => {
-        release = () => (succeeds ? resolve(COUNTS) : reject(new HubError('unavailable', 503)));
+        release = () => (succeeds ? resolve({ ...COUNTS, repos_total: 3 }) : reject(new HubError('unavailable', 503)));
       });
     });
     mount(t, PAGES, `/o/${t.org}/pulls`);
@@ -343,6 +382,8 @@ describe('the page "Open pull requests"', () => {
     const all = screen.getByTestId('open-pulls.overview.show-all');
     expect(all).toHaveTextContent('Show all 50');
     expect(all).toHaveAttribute('href', `/o/${t.org}/pulls/repos`);
+    // the landing page asks the hub for ten repositories only
+    expect(t.client.calls.filter((call) => /open-counts\?limit=10$/.test(call.target))).toHaveLength(1);
     fireEvent.click(all);
     // the sub-page: the way back, its heading, the number of rows, the search and every repository in its order
     const back = await screen.findByTestId('open-pulls.all.back');
@@ -541,9 +582,10 @@ describe('the fallback read of "Open pull requests"', () => {
     let calls = 0;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       calls += 1;
-      if (calls > 1) return COUNTS;
+      const answer = { ...COUNTS, repos_total: 3 };
+      if (calls > 1) return answer;
       return new Promise((resolve) => {
-        release = () => resolve(COUNTS);
+        release = () => resolve(answer);
       });
     });
     mount(t, PAGES, `/o/${t.org}/pulls`);
@@ -1144,6 +1186,7 @@ describe('the filter by responsible person', () => {
           { repo: 'example-org/app', open: app },
           { repo: 'example-org/lib', open: lib },
         ],
+        repos_total: 2,
         total: app + lib,
         uncounted: 0,
       };

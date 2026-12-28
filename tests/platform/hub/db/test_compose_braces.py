@@ -116,6 +116,8 @@ OTHER_BRACES = {
     # the routes of a model credential write named in a comment and the empty array default of the raised tasks of the
     # model retry mark (ADR-2431)
     "20261224160512_model_retry_due": "`PUT /v1/device/credentials/{owner}/{kind}`",
+    # the empty object a mark of the model retry starts from (ADR-2431)
+    "20261227164632_model_retry_kinds": "kinds jsonb NOT NULL DEFAULT '{}'",
     "20261224090004_pull_record_pull_head": "`GET /v1/device/core-reviews/{owner}/{name}/{head}`",
     "20261224090137_subscription_address_head": "`PUT /v1/subscriptions/{id}/addresses`",
     "20261224093002_device_vm_queue_task": '`[{"task_id": <task>}]`',
@@ -146,6 +148,8 @@ OTHER_BRACES = {
     # the routes of a task's CI runs and of its history, named in the comments of their indexes (ADR-1191)
     "20261227055624_event_ci_runs": "`GET /v1/tasks/{task}/ci-runs`",
     "20261227094623_task_history_indexes": "`GET /v1/tasks/{task}/history`",
+    # the route that sets whether the hub leads a workgroup, named in a comment (ADR-3398, #3661)
+    "20261228084800_wg_hub_leads": "`PUT /v1/workgroups/{wg}/hub-leads`",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

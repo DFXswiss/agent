@@ -12,7 +12,8 @@
 // A subscription of the caller lists every person and the total; one of the caller's workspace (`workspace`, ADR-896:
 // another owner's the caller's sessions may use through the caller's organizations) every person of those
 // organizations' use and the total; any other subscription of another owner the caller used lists the caller's own row
-// only (`total` null). Numbers only, no content. A malformed answer is `unavailable`; a malformed
+// only (`total` null). An entry of another owner carries its address sealed for one of the caller's organizations
+// (`address`, ADR-1892 section 6e); else numbers only, no content. A malformed answer is `unavailable`; a malformed
 // subscription, person or session row is left out (nothing is shown twice). Asked for one subscription
 // (`&subscription=`, ADR-103 section 8), the hub lists per person every session that used it in the span (`bySession`,
 // ADR-103 section 5; without that parameter none): session and task, whether the caller reads
@@ -31,6 +32,7 @@ import type { RequestsContext } from '../requests/client';
 import { ordered } from './orders';
 import { formatCompactCount } from '../i18n/format';
 import type { Locale } from '../i18n/locale';
+import { hubAddress, type SealedAddress } from './addresses';
 
 export const PERIODS = ['five_hour', 'week', 'range'] as const;
 export type UsagePeriod = (typeof PERIODS)[number];
@@ -86,6 +88,9 @@ export interface Measured {
 export interface SubscriptionUsage {
   readonly subscriptionId: string;
   readonly ownerId: string;
+  /** The address of another owner's subscription, sealed for one of the caller's organizations; null for an own one,
+   *  whose record the caller opens. */
+  readonly address: SealedAddress | null;
   readonly primary: boolean;
   /** The provider family (`claude`, `openai`): `providerName` names it; null when the hub names none (an older one). */
   readonly provider: string | null;
@@ -234,6 +239,7 @@ function subscription(value: unknown): SubscriptionUsage | null {
   return {
     subscriptionId: value.subscription_id,
     ownerId: value.owner_id,
+    address: value.own ? null : hubAddress(value.address),
     primary: value.primary === true,
     // an older hub names none, whatever program the record is of: never guessed
     provider: typeof value.provider === 'string' ? value.provider : null,

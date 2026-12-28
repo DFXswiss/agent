@@ -42,9 +42,11 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 | Agent tool, MCP `set_task_mode` | the person's agent outside the platform, or the person's hosted orchestrator (ADR-1528) | the same routes | `tool` |
 | Sentence | a session, with a quote of the verified instruction of its turn | operation `task.mode` → `PUT /v1/device/tasks/{task}/modes/{mode}` | `sentence` |
 | Passing on | an agent paired inside a session of a task that has the mode (`passes_on`), for a task it created | the person routes | `inherited` |
-| Hub | the hub itself, only `coordinator` (`hub_leads_pulls`, below) | none (`agent_hub.coordinator.enrol`) | `hub` |
+| Hub | the hub itself, only `coordinator` (the workgroup's setting `hub_leads`, below) | none (`agent_hub.coordinator.enrol`) | `hub` |
 
-- While the switch `hub_leads_pulls` is on, the hub switches `coordinator` on for the responsible task of every open pull request in a core repository, unless a person switched it off there ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The hub leads every pull request").
+- In a workgroup whose setting `hub_leads` is on, the hub switches `coordinator` on for the responsible task of every open pull request in a core repository, unless a person switched it off there ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addenda "The hub leads every pull request" and "Whether the hub leads is a setting of the workgroup").
+  An admin of the organization switches the setting on the workgroup's settings page, with `agent-platform wg hub-leads --wg <wg_id> --on|--off` or with `PUT /v1/workgroups/{wg}/hub-leads` (03-api.md); without a row it is off.
+  Switched off, the hub switches no further mode on there, and the modes it switched on stay on until a person switches them off.
   It then drives every open pull request of the task by that pull request's own facts and in parallel ([ADR-3486](../adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)).
 - An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
   on the person routes for anything else.
@@ -114,6 +116,10 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
   The reason `merge_unknown` names a wait without a review job while GitHub's merge state of the head is not current,
   for at most 15 minutes (ADR-1417, addendum of 2026-12-23).
   Only two heads wait so (ADR-1417, addendum "A review needs no fresh read"): one whose last answer was a conflict, for which the session then merges the base, and one without any answer, whose review the hub then orders.
+  A finished pull request waits with `person_merge` when only a person can make it Ready or merge it, and with `earlier_open` while an earlier one of its line `Merge order` is open (ADR-3371).
+  What a session can remove is a job `ask` at once, and `ready_pending` or `merge_pending` lasts at most one hour before that job comes, counted after the quiet time of a link where there is one.
+  The wait of a pull request for a person (`agent_hub.personwaits`) holds only Ready and the merge: every job before them comes as without it, and the finished head waits with `person_wait` (ADR-3398).
+  While the hub leads, a hand-back ends once the hub can lead the pull request, and until then it is ordered again while nobody works on it (ADR-3398).
   The reasons `review_late` and `light_late` name a review job, or a start of the light checks, that has not come 15 minutes after nothing else was left to wait for; both are errors of the hub.
   Such a wait, as every wait above, never hands a pull request back (ADR-1417, "The hand-back").
   The reason is that a pull request the machine drives is never a candidate of the hand-back (`store._DRIVEN`).

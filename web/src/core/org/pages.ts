@@ -20,6 +20,13 @@ export const LIMIT = 100;
 /** The largest page the hub serves (the device lists use it: a presence poll re-reads the loaded range). */
 export const LIMIT_MAX = 200;
 
+/** The hub counts the entries of a list exactly up to here; one more says "more than" that. */
+export const COUNTED_MAX = 10_000;
+
+/** The hub's number of the entries of a list, null when it names none; above `COUNTED_MAX` it says "more than" that. */
+export const countedTotal = (value: unknown): number | null =>
+  Number.isSafeInteger(value) && (value as number) >= 0 ? (value as number) : null;
+
 /** One page of a list. */
 export interface ListPage<T> {
   readonly rows: T[];
@@ -27,6 +34,8 @@ export interface ListPage<T> {
   readonly nextBefore: string | null;
   /** The hub cut its unpaged answer at its cap (only an unpaged answer says so). */
   readonly truncated: boolean;
+  /** The hub's number of the whole list; null or absent: none it names. */
+  readonly total?: number | null | undefined;
 }
 
 /** A page as the hub sent it: the named array's items (for the caller's own check) and the paging fields. */
@@ -56,7 +65,8 @@ function hubPage(body: unknown, key: string): HubPage {
 
 /**
  * The page of `path` below `before` (null: the newest), at most `limit` items of the array `key`; on an old hub the
- * whole list (module comment). The caller checks the items (`unavailable` for a body without the array).
+ * whole list (module comment). The caller checks the items (`unavailable` for a body without the array). `more` holds
+ * further parameters of the route.
  */
 export async function readHubPage(
   client: Client,
@@ -64,9 +74,10 @@ export async function readHubPage(
   key: string,
   before: string | null,
   limit: number,
+  more: Readonly<Record<string, string>> = {},
 ): Promise<HubPage> {
   if (!unpaged.has(client)) {
-    const params = new URLSearchParams();
+    const params = new URLSearchParams(more);
     if (before !== null) params.set('before', before);
     params.set('limit', String(limit));
     try {
@@ -83,7 +94,7 @@ export async function readHubPage(
 
 /**
  * The first `count` pages of a list (at least one), following `nextBefore`, each row once; stops at the end. `pages`
- * is how many were read – the range a later re-read covers.
+ * is how many were read – the range a later re-read covers -, `total` the number the last of them names.
  */
 export async function readPages<T>(
   read: (before: string | null) => Promise<ListPage<T>>,
@@ -100,7 +111,7 @@ export async function readPages<T>(
     truncated ||= page.truncated;
     pages += 1;
   }
-  return { rows, nextBefore: page.nextBefore, truncated, pages };
+  return { rows, nextBefore: page.nextBefore, truncated, total: page.total, pages };
 }
 
 /** `older` appended to `loaded`, without rows `loaded` already holds (a row moved between two pages). */

@@ -4,13 +4,15 @@
 // holds for every other chat kind in large numbers (`mixed`: 1 500 long messages, 1 500 tool calls - their facts and
 // line counts, an event keeps no content since 2026-12-12 -, 1 000 subagent messages). Bounds
 // and measurements: `docs/platform/decisions/HOT-05.md`. Time bounds are multiplied by the slowdown of the tab
-// calibrated in the run (`e2e/volume/speed.ts`, ADR-086 §4), so a busy test device does not fail them; element and row
-// bounds are not, so a real regression still does. Every measurement is printed (`HOT-05 …`) for the report.
+// calibrated in the run (`e2e/volume/speed.ts`, ADR-086 §4), and a time over its bound is reported and fails no test
+// (ADR-3753, `helpers/time-report.ts`); element and row bounds are not scaled, so a real regression still fails. Every
+// measurement is printed (`HOT-05 …`) for the report.
 import { devices, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { childSession, type SessionEvent, sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
+import { over, reportTimes } from '../helpers/time-report.ts';
 import { slowdown } from '../volume/speed.ts';
 
 /** File events, an ordinary item after every `RUN` files (1 000 rows: more than the rendered window of 100). */
@@ -39,6 +41,8 @@ const MAX_BURST_BUSY = 0.5;
 const BATCH_INTERVAL_MS = 1000;
 /** Time until the composer shows typed text. */
 const MAX_INPUT_MS = 2000;
+/** How long the composer may take to show typed text before the test counts it as hanging (no time bound, ADR-3753). */
+const HANG_MS = 30_000;
 
 function events(offset: number): SessionEvent[] {
   const list: SessionEvent[] = [];
@@ -116,9 +120,8 @@ async function usable(page: Page, label: string, files = true): Promise<void> {
   const prompt = page.getByTestId('chat.composer.prompt');
   const typed = Date.now();
   await prompt.fill(`still usable ${label}`);
-  await expect(prompt).toHaveValue(`still usable ${label}`, { timeout: MAX_INPUT_MS * slow });
+  await expect(prompt).toHaveValue(`still usable ${label}`, { timeout: Math.max(HANG_MS, MAX_INPUT_MS * slow) });
   const input = Date.now() - typed;
-  expect(input).toBeLessThan(MAX_INPUT_MS * slow);
   // scrolling moves the page: after a turn of the wheel upwards an earlier row is at the top of the viewport. Not
   // `scrollY`: rows above that render for the first time (`content-visibility: auto`) grow from their placeholder
   // height, and the browser's scroll anchoring then raises `scrollY` to keep what the user sees in place (HOT-15).
@@ -138,13 +141,14 @@ async function usable(page: Page, label: string, files = true): Promise<void> {
   // the input moves the page: a state, waited for as long as the slowed-down tab may need
   await page.mouse.wheel(0, -1500);
   await expect
-    .poll(async () => (await view()).top, { timeout: Math.max(30_000, MAX_INPUT_MS * slow) })
+    .poll(async () => (await view()).top, { timeout: Math.max(HANG_MS, MAX_INPUT_MS * slow) })
     .toBeLessThan(bottom.top);
   console.log(`HOT-15 ${label}: scrolled up from ${JSON.stringify(bottom)} to ${JSON.stringify(await view())}`);
   if (files) {
     await page.getByTestId('chat.files').first().scrollIntoViewIfNeeded();
     await page.getByTestId('chat.files.toggle').first().click();
     await expect(page.getByTestId('chat.files.list').first().getByTestId('chat.file')).toHaveCount(RUN);
+    await expect(page.getByTestId('chat.files').first().getByTestId('chat.files.show-all')).toHaveCount(0);
     await page.getByTestId('chat.files.toggle').first().click();
   }
   // quiet window: the main thread is not kept busy
@@ -157,7 +161,10 @@ async function usable(page: Page, label: string, files = true): Promise<void> {
       `slowdown ${quiet.toFixed(2)}`,
   );
   expect(end.nodes).toBeLessThan(files ? MAX_NODES : MAX_NODES_RICH);
-  expect(end.busy).toBeLessThan(MAX_IDLE_BUSY_MS * quiet);
+  reportTimes(`HOT-05 ${label}`, [
+    ...over('input', input, MAX_INPUT_MS * slow),
+    ...over('busy in 2 s', end.busy, MAX_IDLE_BUSY_MS * quiet),
+  ]);
 }
 
 /** Opens a task with a working main session; returns its session ID. */
@@ -211,8 +218,11 @@ async function burst(
       `max frame gap ${Math.round(gap)} ms, max nodes ${Math.max(nodes, after.nodes)}, rows ${await rows(page)}, ` +
       `slowdown ${slow.toFixed(2)}`,
   );
-  expect(gap).toBeLessThan(maxGap * slow);
-  expect(busy).toBeLessThan(Math.min(0.9, MAX_BURST_BUSY * slow));
+  const busyBound = Math.min(0.9, MAX_BURST_BUSY * slow);
+  reportTimes(`HOT-05 ${label} live`, [
+    ...over('max frame gap', gap, maxGap * slow),
+    ...(busy < busyBound ? [] : [`busy ${Math.round(busy * 100)} % ≥ ${Math.round(busyBound * 100)} %`]),
+  ]);
   expect(Math.max(nodes, after.nodes)).toBeLessThan(maxNodes);
   // the window: far more rows than rendered
   expect(await rows(page)).toBeGreaterThan(await page.getByTestId('chat.item').count());

@@ -6,27 +6,44 @@ monitoring counts the time, the login is read and renewed again soon, and the fi
 need. A `403` of the usage endpoint proves no dead login: it reports no need.
 
 Every test runs the pollers of the task `quota` for the subscriptions of the first program, a person's primary one
-(`PRIMARY`) and the further ones, and for the records of the second one, of a person and of an organization, against one
-transport that plays both provider endpoints."""
+(`PRIMARY`) and the further ones, and for the records of the second one, a person's primary and further one
+(`PROGRAM_FURTHER`) and an organization's, against one transport that plays both provider endpoints.
+
+The parts below: one device at a time renews (`quota.claims`), an answered renewal is kept whatever fails after it
+(`quota.renewal`, step 3), and a record that stays closed is named to the hub (`quota.unopened`)."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
+import contextlib
+import io
+import re
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import pytest
 
-from agent_runner.credentials import cache, subscriptions
-from agent_runner.quota import need, program_quota, program_renewal
-from agent_runner.quota.further import FurtherPoller
-from agent_runner.quota.renewal import EARLY_RETRY_S, RETRY_S
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S, SubscriptionPoller
+from agent_cli.pg import create_database, drop_database
+from agent_runner.credentials import cache, program_records, subscriptions
+from agent_runner.crypto.ids import uuid7
+from agent_runner.quota import claims, need, program_quota, program_renewal, refusals, renewal, unopened
+from agent_runner.quota.further import FurtherPoller, owners
+from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RETRY_S
+from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
+from agent_runner.reconcile import state
 from agent_runner.sessions.records import time_text
+from agent_runner.store.migrate import migrate
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
+from agent_runner.sync.http import HubTransportError
+from tests.platform.contracts.harness import Contracts
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, kit_env
+from ..credentials.kit import ALICE, Env, kit_env, make_record
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub
 from .test_program_quota import USAGE, quota_items
 
@@ -34,6 +51,9 @@ NOW = 1_000_000.0
 DAY = 86_400.0
 PRIMARY = "first-primary"
 """The `kind` of a scene for a person's primary record of the first program."""
+PROGRAM_FURTHER = "second-further"
+"""The `kind` of a scene for a person's further record of the second program, which a hub names from
+`program_records.PERSONAL_API` on."""
 USAGE_URL = "https://usage.example.test/api/oauth/usage"
 FIRST_WINDOWS = {
     "five_hour": {"utilization": 12.0, "resets_at": "2027-01-01T00:00:00+00:00"},
@@ -51,6 +71,10 @@ class Provider:
     forbidden: set[str] = field(default_factory=set)
     during: Callable[[], object] | None = None
     """What happens at the hub while the next renewal is under way."""
+    reading: Callable[[], object] | None = None
+    """What happens at the hub while the next reading is under way."""
+    empty: bool = False
+    """The usage document names no window."""
     renewals: list[Answer] = field(default_factory=list)
     broken: Answer | None = None
     """The answer to every renewal while it is set."""
@@ -83,10 +107,15 @@ class Provider:
             raise httpx.ConnectError("down", request=request)
         token = request.headers["authorization"].removeprefix("Bearer ")
         self.reads.append(token)
+        if self.reading is not None:
+            happens, self.reading = self.reading, None
+            happens()
         if token in self.refused:
             return httpx.Response(401, json={"error": {"type": "authentication_error"}})
         if token in self.forbidden:
             return httpx.Response(403, json={"error": {"type": "permission_error"}})
+        if self.empty:
+            return httpx.Response(200, json={})
         return httpx.Response(200, json=USAGE if request.url.host == "chatgpt.com" else FIRST_WINDOWS)
 
     def client(self) -> httpx.AsyncClient:
@@ -108,6 +137,10 @@ class Scene:
     """The hub takes the renewal of a first-program primary login."""
     central: bool = True
     """This device is a central executor."""
+    named: bool = True
+    """The hub names this device for the owner in `quota_poll_owners`."""
+    claims: bool = False
+    """The hub gives the claims of the renewals and takes the records a device could not open."""
     first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
@@ -131,16 +164,22 @@ class Scene:
 
     @property
     def record_kind(self) -> str:
-        return PROGRAM_KIND if self.kind == PROGRAM_KIND else KIND
+        return record_kind(self.kind)
 
     @property
     def primary(self) -> bool:
         return is_primary(self.kind, self.owner)
 
-    def store_login(self, body: dict[str, object], version: int) -> None:
+    def store_login(self, body: dict[str, object], version: int, *, epoch: int = 1) -> None:
         """The hub stores another login under the ID of the record."""
         self.hub.add(
-            body, owner=self.owner, kind=self.record_kind, primary=self.primary, version=version, record_id=self.id
+            body,
+            owner=self.owner,
+            kind=self.record_kind,
+            primary=self.primary,
+            version=version,
+            epoch=epoch,
+            record_id=self.id,
         )
 
     async def notice(self) -> None:
@@ -151,16 +190,18 @@ class Scene:
             await subscriptions.fetch(self.env.context, self.id, self.record_kind)
 
     async def tick(self, at: float) -> None:
-        section = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
-        desired = {"quota_poll_owners": [self.owner], "subscriptions": section}
+        section: dict[str, object] = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
+        if self.claims:
+            section["renewal_claims"] = True
+        desired = {"quota_poll_owners": [self.owner] if self.named else [], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
-            return
-        if self.kind == KIND:
+        elif self.kind == KIND:
             await self.further.tick(desired, at)
-            return
-        await self.renewing.tick(desired, at)
-        await self.program.tick(desired, at)
+        else:
+            await self.renewing.tick(desired, at)
+            await self.program.tick(desired, at)
+        await unopened.refused(self.env.context, desired, owners(desired), at)
 
     async def items(self) -> list[tuple[bool, str | None]]:
         """`(it carries windows, the cause of its need)` of every item sent, all of this record."""
@@ -176,8 +217,22 @@ class Scene:
 Body = Callable[[Scene, Provider], Awaitable[None]]
 EVERY_LOGIN = pytest.mark.parametrize(
     ("kind", "owner"),
-    [(PRIMARY, ALICE), (KIND, ALICE), (KIND, ORG_A), (PROGRAM_KIND, ALICE), (PROGRAM_KIND, ORG_A)],
-    ids=["first-primary", "first-person", "first-organization", "second-person", "second-organization"],
+    [
+        (PRIMARY, ALICE),
+        (KIND, ALICE),
+        (KIND, ORG_A),
+        (PROGRAM_KIND, ALICE),
+        (PROGRAM_FURTHER, ALICE),
+        (PROGRAM_KIND, ORG_A),
+    ],
+    ids=[
+        "first-primary",
+        "first-person",
+        "first-organization",
+        "second-primary",
+        "second-person",
+        "second-organization",
+    ],
 )
 PASSING = pytest.mark.parametrize(
     "failure",
@@ -194,8 +249,13 @@ PASSING = pytest.mark.parametrize(
 
 
 def is_primary(kind: str, owner: str) -> bool:
-    """A person holds one record of the second program, the primary one."""
+    """A person's record of the second program is the primary one, unless the scene is `PROGRAM_FURTHER`."""
     return kind == PRIMARY or (kind == PROGRAM_KIND and owner == ALICE)
+
+
+def record_kind(kind: str) -> str:
+    """The kind of the record a scene of `kind` measures."""
+    return PROGRAM_KIND if kind in (PROGRAM_KIND, PROGRAM_FURTHER) else KIND
 
 
 def login_of(kind: str, label: str) -> dict[str, object]:
@@ -205,7 +265,7 @@ def login_of(kind: str, label: str) -> dict[str, object]:
         "refresh_token": f"refresh-{label}",
         "expires_at": time_text(NOW + 30 * DAY),
         "kind": "oauth_login",
-        **({"email": None, "scopes": ["user:profile"]} if kind != PROGRAM_KIND else {"account_id": "acct-1"}),
+        **({"email": None, "scopes": ["user:profile"]} if record_kind(kind) == KIND else {"account_id": "acct-1"}),
     }
 
 
@@ -216,11 +276,12 @@ def run(dsn: str, kind: str, owner: str, body: Body, *, login: dict[str, object]
             env.hub.renewers.add(owner)
             env.context.config.claude_token_url = "https://token.example.test/oauth/token"
             env.context.config.claude_oauth_client_id = "client"
-            hub = SubscriptionHub(env.hub, state_api=program_quota.RECORDS_API).install()
-            stored = PROGRAM_KIND if kind == PROGRAM_KIND else KIND
-            record = hub.add(login or login_of(kind, "0"), owner=owner, kind=stored, primary=is_primary(kind, owner))
+            api = program_records.PERSONAL_API if kind == PROGRAM_FURTHER else program_quota.RECORDS_API
+            hub = SubscriptionHub(env.hub, state_api=api).install()
+            stored, primary = record_kind(kind), is_primary(kind, owner)
+            record = hub.add(login or login_of(kind, "0"), owner=owner, kind=stored, primary=primary)
             provider = Provider(refused={"access-0"})
-            scene = Scene(env, hub, provider, kind, owner, record)
+            scene = Scene(env, hub, provider, kind, owner, record, api)
             if kind == PRIMARY:
                 await scene.notice()
             await body(scene, provider)
@@ -284,18 +345,18 @@ def test_an_outage_of_the_token_endpoint_never_takes_the_login_out_of_service(
 
 
 @EVERY_LOGIN
-def test_a_login_that_stays_refused_is_renewed_once_and_then_only_after_a_day(
+def test_a_login_that_stays_refused_is_read_every_round_and_renewed_again_only_after_a_day(
     store_dsn: str, kind: str, owner: str
 ) -> None:
     async def body(scene: Scene, provider: Provider) -> None:
         provider.refused |= {"access-1", "access-2"}
         for at in range(int(NOW), int(NOW + 3600), 30):
             await scene.tick(float(at))
-        assert (provider.asked, provider.reads) == (1, ["access-0", "access-1"])
-        assert await scene.causes() == ["renewal_failed"]
-        await scene.tick(NOW + 30 + UNAVAILABLE_S)
-        await scene.tick(NOW + 60 + UNAVAILABLE_S)
-        assert (provider.asked, provider.reads[2:]) == (2, ["access-1", "access-2"])
+        assert (provider.asked, provider.reads) == (1, ["access-0", *4 * ["access-1"]])
+        assert set(await scene.causes()) == {"renewal_failed"}
+        await scene.tick(NOW + 30 + REFUSED_AGAIN_S)
+        await scene.tick(NOW + 60 + REFUSED_AGAIN_S)
+        assert (provider.asked, provider.reads[5:]) == (2, ["access-1", "access-2"])
 
     run(store_dsn, kind, owner, body)
 
@@ -308,13 +369,13 @@ def test_a_403_of_the_usage_endpoint_reports_no_need_and_asks_for_no_renewal(
         provider.refused, provider.forbidden = set(), {"access-0"}
         for at in range(int(NOW), int(NOW + 3600), 30):
             await scene.tick(float(at))
-        assert (provider.asked, provider.reads) == (0, ["access-0"])
-        items = await scene.items()  # the renewal of the second program reports the need with an item of its own
-        assert (set(items), len(items)) == ({(False, None)}, 2 if kind == PROGRAM_KIND else 1)
+        assert (provider.asked, provider.reads) == (0, 4 * ["access-0"])
+        items = await scene.items()  # the renewal of the second program reports the need once with an item of its own
+        assert (set(items), len(items)) == ({(False, None)}, 5 if scene.record_kind == PROGRAM_KIND else 4)
         [(record, since, wanted)] = need.unmeasurable(scene.env.context)
         assert (record, since, wanted.cause) == (scene.id, NOW, "token_refused")
         provider.forbidden.clear()
-        await scene.tick(NOW + UNAVAILABLE_S)
+        await scene.tick(NOW + 3600)
         assert (True, None) in await scene.items()
         assert need.unmeasurable(scene.env.context) == []
 
@@ -328,7 +389,7 @@ def test_a_403_withdraws_no_need_the_provider_proved_before(store_dsn: str, kind
         await scene.tick(NOW)
         assert await scene.causes() == ["renewal_failed"]
         provider.refused, provider.forbidden = set(), {"access-0"}
-        await scene.tick(NOW + UNAVAILABLE_S)
+        await scene.tick(NOW + POLL_S)
         assert provider.reads == ["access-0", "access-0"]
         reports = [item for item in await quota_items(scene.env) if "family" not in item]
         assert reports[-1]["need"]["cause"] == "renewal_failed"
@@ -355,6 +416,32 @@ def test_a_newer_login_that_wins_over_a_refused_renewal_is_not_reported(store_ds
 
 
 @EVERY_LOGIN
+def test_a_new_login_that_does_not_open_is_not_judged_by_the_one_before(store_dsn: str, kind: str, owner: str) -> None:
+    """A login without a refresh token ends soon, and a new one is stored under a key this device does not hold. The end
+    of the old one is no need of the new one: the hub would count it for that (`agent_hub.models.access.LOGIN_CAUSES`)
+    and cross from an own login to the organization's subscriptions without a consent."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        ends = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3600)}
+        del ends["refresh_token"]
+        scene.store_login(ends, 2)
+        if kind == PRIMARY:
+            await scene.notice()
+        await scene.tick(NOW)
+        assert await scene.causes() == ["token_expiring"]
+        before = await scene.items()
+        scene.store_login(login_of(kind, "new"), 3, epoch=2)
+        if kind == PRIMARY:
+            await scene.notice()
+        for at in range(int(NOW + POLL_S), int(NOW + 7200), 300):
+            await scene.tick(float(at))
+        assert await scene.items() == before
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
 def test_a_need_stays_while_the_renewal_fails_for_a_passing_reason_and_ends_with_the_next_reading(
     store_dsn: str, kind: str, owner: str
 ) -> None:
@@ -364,7 +451,7 @@ def test_a_need_stays_while_the_renewal_fails_for_a_passing_reason_and_ends_with
         await scene.tick(NOW + 1)  # the renewed login is refused as well
         assert await scene.causes() == ["renewal_failed"]
         before = await scene.items()
-        again = NOW + 1 + UNAVAILABLE_S
+        again = NOW + 1 + REFUSED_AGAIN_S
         provider.renewals.append(httpx.ConnectError)
         await scene.tick(again)
         assert await scene.items() == before  # neither withdrawn nor reported again
@@ -396,3 +483,650 @@ def test_a_renewal_the_provider_refuses_is_reported_at_once(
         assert (record, since <= NOW + 1) == (scene.id, True)
 
     run(store_dsn, kind, owner, body)
+
+
+# U-RUN-quota (ADR-092 section 2, 05-runner.md section 10.6; `quota.claims`): one device at a time renews a subscription
+# login at the provider, for either agent program, a person's or an organization's, primary or further.
+#
+# Two devices with a store each share one hub and one provider that replaces the refresh token with every renewal and
+# refuses one it has seen. Their rounds overlap while the election moves from the one to the other: whichever of them
+# asks the provider, it is asked once and the login stays. A hub without claims, a refusal and a broken connection are
+# cases of their own.
+
+ASKS_THE_STATE = claims.named_now
+"""The real reading of an older hub's election, taken before the suites' fixture replaces it."""
+REFRESH = re.compile(rb"refresh-\w+")
+Round = Callable[[], Awaitable[None]]
+
+
+@dataclass
+class Rotating(Provider):
+    """A provider that takes every refresh token once; `meanwhile` runs while the next renewal is under way, `between`
+    after the next reading was refused and before its answer arrives."""
+
+    seen: list[bytes] = field(default_factory=list)
+    twice: list[bytes] = field(default_factory=list)
+    meanwhile: Round | None = None
+    between: Round | None = None
+
+    async def answer(self, request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            found = self.handler(request)
+            if self.between is not None:
+                happens, self.between = self.between, None
+                await happens()
+            return found
+        [token] = REFRESH.findall(request.content)
+        if token in self.seen:
+            self.twice.append(token)
+            return httpx.Response(400, json={"error": "invalid_grant"})
+        self.seen.append(token)
+        if self.meanwhile is not None:
+            happens, self.meanwhile = self.meanwhile, None
+            await happens()
+        return self.handler(request)
+
+    def client(self) -> httpx.AsyncClient:
+        return httpx.AsyncClient(transport=httpx.MockTransport(self.answer))
+
+
+@dataclass
+class Election:
+    """The hub of both devices: whom it elects, and the claims it gives (`agent_hub.credentials.claims`)."""
+
+    elected: str = "a"
+    held: str | None = None
+    asked: list[tuple[str, int, bool]] = field(default_factory=list)
+    """`(device, version, claimed)` of every claim, in order."""
+    failure: tuple[int, dict[str, Any]] | None = None
+    states: int = 0
+
+    def install(self, env: Env, hub: SubscriptionHub, device: str, owner: str) -> None:
+        original = env.hub.route
+
+        def route(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+            path = urlsplit(target).path
+            if (method, path) == ("POST", claims.TARGET):
+                env.hub.check("api/device-renewal-claims-post.request.json", body)
+                if self.failure is not None:
+                    return self.failure
+                version = hub.served[body["subscription_id"]].record["header"]["version"]
+                claimed = self.elected == device and body["version"] == version and self.held in (None, device)
+                self.asked.append((device, body["version"], claimed))
+                if claimed:
+                    self.held = device
+                answer = {"claimed": claimed}
+                env.hub.check("api/device-renewal-claims-post.response.json", answer)
+                return 200, answer
+            status, found = original(method, target, body)
+            if (method, path) == ("GET", "/v1/device/state") and status == 200:
+                self.states += 1
+                found = {**found, "quota_poll_owners": [owner] if self.elected == device else []}
+            return status, found
+
+        env.hub.route = route  # type: ignore[method-assign]
+
+
+@dataclass
+class Pair:
+    """Two devices that read the same login."""
+
+    a: Scene
+    b: Scene
+    provider: Rotating
+    election: Election
+
+    async def moved(self) -> None:
+        """The election names the other device, which makes a whole round at once."""
+        self.election.elected = "b"
+        await self.b.tick(NOW + 1)
+
+
+@contextlib.asynccontextmanager
+async def _pair(dsns: tuple[str, str], kind: str, owner: str, *, announced: bool) -> AsyncIterator[Pair]:
+    provider, election = Rotating(refused={"access-0"}), Election()
+    async with kit_env(dsns[0]) as first, kit_env(dsns[1]) as second:
+        scenes: list[Scene] = []
+        stored = record_kind(kind)
+        api = program_records.PERSONAL_API if kind == PROGRAM_FURTHER else program_quota.RECORDS_API
+        record = ""
+        for name, env in (("a", first), ("b", second)):
+            await env.add_ck(owner=owner)
+            env.hub.renewers.add(owner)
+            env.context.config.claude_token_url = "https://token.example.test/oauth/token"
+            env.context.config.claude_oauth_client_id = "client"
+            hub = SubscriptionHub(env.hub, state_api=api).install()
+            if scenes:  # one hub: both devices read and write the same records
+                hub.served, env.hub.records = scenes[0].hub.served, scenes[0].env.hub.records
+            else:
+                record = hub.add(login_of(kind, "0"), owner=owner, kind=stored, primary=is_primary(kind, owner))
+            election.install(env, hub, name, owner)
+            scenes.append(Scene(env, hub, provider, kind, owner, record, api, claims=announced))
+            if kind == PRIMARY:
+                await scenes[-1].notice()
+        yield Pair(scenes[0], scenes[1], provider, election)
+
+
+@pytest.fixture
+def two_stores(store_dsn: str, runner_pg_admin: str) -> Iterator[tuple[str, str]]:
+    name = "t_run_" + uuid.uuid4().hex[:12]
+    other = create_database(runner_pg_admin, name)
+    assert migrate(other).status == "applied"
+    yield store_dsn, other
+    drop_database(runner_pg_admin, name)
+
+
+def duo(
+    dsns: tuple[str, str], kind: str, owner: str, body: Callable[[Pair], Awaitable[None]], *, announced: bool = True
+) -> None:
+    async def main() -> None:
+        async with _pair(dsns, kind, owner, announced=announced) as pair:
+            await body(pair)
+
+    asyncio.run(main())
+
+
+@EVERY_LOGIN
+def test_a_renewal_under_way_keeps_the_newly_elected_device_from_asking(
+    two_stores: tuple[str, str], kind: str, owner: str
+) -> None:
+    """The election moves while the first device's request is at the provider. The other device reads the refused login
+    and wants to renew it as well: the hub gives it no claim. The first device writes its renewal, the other reads
+    it."""
+
+    async def body(pair: Pair) -> None:
+        pair.provider.meanwhile = pair.moved
+        await pair.a.tick(NOW)
+        assert pair.election.asked == [("a", 1, True), ("b", 1, False)]
+        assert (pair.provider.asked, pair.provider.twice) == (1, [])
+        assert await pair.b.causes() == []  # nothing is known of the login: no need, and it stays in service
+        assert pair.a.hub.served[pair.a.id].record["header"]["version"] == 2
+        await pair.b.notice()
+        await pair.b.tick(NOW + EARLY_RETRY_S[0] + 1)
+        await pair.b.tick(NOW + EARLY_RETRY_S[0] + 2)
+        assert pair.provider.reads[-1] == "access-1"
+        assert (True, None) in await pair.b.items()
+        assert (pair.provider.asked, pair.provider.twice) == (1, [])
+
+    duo(two_stores, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_refusal_read_before_the_election_moved_renews_nothing_after_it(
+    two_stores: tuple[str, str], kind: str, owner: str
+) -> None:
+    """The first device gets the `401` of a round it began while it was elected; the other one renewed the login in
+    between. The first one asks the provider for nothing."""
+
+    async def body(pair: Pair) -> None:
+        pair.provider.between = pair.moved
+        await pair.a.tick(NOW)
+        assert [found for found in pair.election.asked if found[2]] == [("b", 1, True)]
+        assert (pair.provider.asked, pair.provider.twice) == (1, [])
+        assert await pair.a.causes() == []
+        assert pair.a.hub.served[pair.a.id].record["header"]["version"] == 2
+
+    duo(two_stores, kind, owner, body)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("failure", [(503, {"error": "unavailable"}), (403, {"error": "forbidden"})])
+def test_an_unanswered_claim_is_a_passing_failure(
+    two_stores: tuple[str, str], kind: str, owner: str, failure: tuple[int, dict[str, Any]]
+) -> None:
+    async def body(pair: Pair) -> None:
+        pair.election.failure = failure
+        await pair.a.tick(NOW)
+        assert (pair.provider.asked, await pair.a.items()) == (0, [])
+        assert f"runner.renewal renewal_not_claimed id={pair.a.id} version=1 error=" in pair.a.env.log()
+        pair.election.failure = None
+        await pair.a.tick(NOW + EARLY_RETRY_S[0])
+        await pair.a.tick(NOW + EARLY_RETRY_S[0] + EARLY_RETRY_S[1])
+        assert (pair.provider.asked, pair.election.asked) == (1, [("a", 1, True)])
+
+    duo(two_stores, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_an_older_hub_is_asked_for_its_election_right_before_the_renewal(
+    two_stores: tuple[str, str], monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """Mixed operation, a new runner and a hub without claims: the state of the round named this device, the one the hub
+    answers now names the other. No renewal, and none on a state that does not come; the elected device renews."""
+    monkeypatch.setattr(claims, "named_now", ASKS_THE_STATE)
+
+    async def body(pair: Pair) -> None:
+        pair.provider.between = pair.moved
+        await pair.a.tick(NOW)
+        assert (pair.provider.asked, pair.provider.twice, pair.election.asked) == (1, [], [])
+        assert pair.a.hub.served[pair.a.id].record["header"]["version"] == 2
+        assert pair.election.states >= 1
+
+    duo(two_stores, kind, owner, body, announced=False)
+
+
+@EVERY_LOGIN
+def test_a_state_an_older_hub_does_not_answer_renews_nothing(
+    two_stores: tuple[str, str], monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    monkeypatch.setattr(claims, "named_now", ASKS_THE_STATE)
+
+    async def body(pair: Pair) -> None:
+        async def broken(*_args: Any, **_options: Any) -> None:
+            raise HubTransportError("down")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(state, "fetch_state", broken)
+            await pair.a.tick(NOW)
+        assert (pair.provider.asked, await pair.a.items()) == (0, [])
+
+    duo(two_stores, kind, owner, body, announced=False)
+
+
+@pytest.mark.parametrize(
+    ("answer", "after", "expected"),
+    [
+        ({"claimed": True}, 0.0, True),
+        ({"claimed": True}, claims.USE_S - 1, True),
+        ({"claimed": True}, claims.USE_S, False),  # the device slept: another one may have taken the claim over
+        ({"claimed": True}, -1.0, False),  # its clock was set back
+        ({"claimed": False}, 0.0, False),
+        ({}, 0.0, False),
+        ({"claimed": 1}, 0.0, False),
+    ],
+)
+def test_a_claim_is_used_at_once_or_not_at_all(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], after: float, expected: bool
+) -> None:
+    clock = [NOW]
+    sent: list[tuple[str, str, Any]] = []
+
+    async def request(method: str, target: str, body: Any) -> dict[str, Any]:
+        sent.append((method, target, body))
+        clock[0] += after
+        return answer
+
+    sync = SimpleNamespace(wall=lambda: clock[0], client=SimpleNamespace(request=request))
+    context = SimpleNamespace(log=SimpleNamespace(write=lambda _text: None, flush=lambda: None))
+    monkeypatch.setattr(claims, "runtime", lambda _context: sync)
+    desired = {"subscriptions": {claims.FLAG: True}}
+    assert asyncio.run(claims.allowed(context, desired, owner="o", record_id="r", version=3)) is expected
+    assert sent == [("POST", claims.TARGET, {"owner_id": "o", "subscription_id": "r", "version": 3})]
+    # a device that is not enrolled has no hub to ask
+    monkeypatch.setattr(claims, "runtime", lambda _context: None)
+    assert not asyncio.run(claims.allowed(context, desired, owner="o", record_id="r", version=3))
+    monkeypatch.setattr(claims, "named_now", ASKS_THE_STATE)
+    assert not asyncio.run(claims.allowed(context, None, owner="o", record_id="r", version=3))
+
+
+@pytest.mark.parametrize(
+    ("desired", "expected"),
+    [
+        (None, False),
+        ({}, False),
+        ({"subscriptions": None}, False),
+        ({"subscriptions": {"api": 11}}, False),
+        ({"subscriptions": {"renewal_claims": 1}}, False),
+        ({"subscriptions": {"renewal_claims": True}}, True),
+    ],
+)
+def test_the_hub_that_gives_claims_says_so(desired: dict[str, Any] | None, expected: bool) -> None:
+    assert claims.announced(desired) is expected
+
+
+# U-RUN-quota (ADR-092 section 2, 05-runner.md section 10.6; `quota.renewal`, step 3): once the provider answered a
+# renewal, the row of the store is the only copy of the new login. Whatever fails after that - the mark of a renewal
+# after a `401`, the write to the hub, the end of the connection, the end of the daemon - the login is stored and
+# reaches the hub without another request to the provider. What sealing needs is read before the request. One rule for
+# every login of either agent program.
+
+SOON = 600
+"""Longer than every pause after a failed try together with the early tries of a reading."""
+
+
+async def passed(scene: Scene, start: int, end: int) -> None:
+    for at in range(start, end, 30):
+        await scene.tick(NOW + at)
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("follow_up", ["mark", "write", "connection"])
+def test_a_renewal_whose_follow_up_fails_keeps_the_new_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, follow_up: str
+) -> None:
+    closed: list[bool] = []
+
+    async def broken(*_args: Any, **_options: Any) -> Any:
+        raise RuntimeError("follow-up")
+
+    def closing(provider: Provider) -> httpx.AsyncClient:
+        class Closing(httpx.MockTransport):
+            async def aclose(self) -> None:
+                if provider.asked and not closed:
+                    closed.append(True)
+                    raise RuntimeError("connection")
+
+        return httpx.AsyncClient(transport=Closing(provider.handler))
+
+    if follow_up == "connection":
+        monkeypatch.setattr(Provider, "client", closing)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        with monkeypatch.context() as patch:
+            if follow_up == "mark":
+                patch.setattr(refusals, "note_renewed", broken)
+            if follow_up == "write":
+                patch.setattr(cache, "put_renewal", broken)
+                patch.setattr(subscriptions, "put_sealed", broken)
+            with contextlib.suppress(RuntimeError):  # it ends the round of the first program's poller
+                await scene.tick(NOW)
+        assert provider.asked == 1
+        await passed(scene, 30, SOON)
+        assert provider.asked == 1
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
+        assert provider.reads[-1] == "access-1"
+        assert await scene.causes() == []
+        assert closed == ([True] if follow_up == "connection" else [])
+        noted = "runner.renewal renewal_not_noted" in scene.env.log()
+        assert noted is (follow_up == "mark")
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_key_that_is_missing_is_found_before_the_provider_is_asked(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    async def missing(*_args: Any, **_options: Any) -> Any:
+        raise cache.CredentialUnavailable("key_missing")
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(cache, "sealer", missing)
+            await scene.tick(NOW)
+        assert (provider.asked, await scene.items()) == (0, [])
+        assert "stage=key reason=key_missing" in scene.env.log()
+        await passed(scene, 30, SOON)
+        assert (provider.asked, provider.reads[-1]) == (1, "access-1")
+        assert await scene.causes() == []
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_stop_during_the_request_keeps_the_new_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    asked, answers = asyncio.Event(), asyncio.Event()
+
+    def waiting(provider: Provider) -> httpx.AsyncClient:
+        async def handler(request: httpx.Request) -> httpx.Response:
+            if request.method != "GET":
+                asked.set()
+                await answers.wait()
+            return provider.handler(request)
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(Provider, "client", waiting)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        task = asyncio.create_task(scene.tick(NOW))
+        await asked.wait()
+        task.cancel()
+        await asyncio.wait([task], timeout=0.05)
+        assert not task.done()
+        answers.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert provider.asked == 1
+        scene.start()
+        await passed(scene, 30, SOON)
+        assert provider.asked == 1
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
+        assert provider.reads[-1] == "access-1"
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_no_request_begins_while_the_daemon_stops(store_dsn: str, kind: str, owner: str) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.env.context.stopping = asyncio.Event()
+        scene.env.context.stopping.set()
+        await scene.tick(NOW)
+        assert provider.asked == 0
+        assert "reason=stopping" in scene.env.log()
+        scene.env.context.stopping.clear()
+        await passed(scene, 30, SOON)
+        assert (provider.asked, provider.reads[-1]) == (1, "access-1")
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_the_storing_ends_although_its_task_is_cancelled(fails: bool) -> None:
+    log = io.StringIO()
+
+    async def main() -> None:
+        begun, goes_on = asyncio.Event(), asyncio.Event()
+        stored: list[bool] = []
+
+        async def storing() -> None:
+            begun.set()
+            await goes_on.wait()
+            if fails:
+                raise RuntimeError("store")
+            stored.append(True)
+
+        task = asyncio.create_task(renewal.to_end(SimpleNamespace(log=log), storing()))
+        await begun.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        goes_on.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert stored == ([] if fails else [True])
+        assert ("renewal_failed_at_stop error=RuntimeError" in log.getvalue()) is fails
+
+    asyncio.run(main())
+
+
+# U-RUN-quota (ADR-1027 section 2, 05-runner.md section 10.6; `quota.unopened`): the elected device says which record it
+# repeatedly cannot open, so the hub can elect one that opens it. The same for every login of either agent program: its
+# key may still arrive (`AFTER_S`), a record that stays closed is named once an hour, and a new version, a record that
+# opens and an older hub end it. A record the device refuses while it fetches it is never cached; it counts the same.
+
+STEP = 60
+
+
+async def reported(scene: Scene) -> list[dict[str, Any]]:
+    return [item for item in await quota_items(scene.env) if "unopened" in item]
+
+
+async def rounds(scene: Scene, start: float, end: float) -> None:
+    for at in range(int(start), int(end), STEP):
+        await scene.tick(float(at))
+
+
+@EVERY_LOGIN
+def test_a_record_that_stays_closed_is_named_with_its_version_once_an_hour(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        scene.claims = True
+        scene.store_login(login_of(kind, "0"), 2, epoch=2)  # sealed for a key this device does not have
+        await scene.notice()
+        await rounds(scene, NOW, NOW + unopened.AFTER_S)
+        assert await reported(scene) == []  # the key of a new version may only arrive with the next synchronisation
+        end = NOW + unopened.AFTER_S + 1200  # the longest time between two tries of a poller is 900 s
+        await rounds(scene, NOW + unopened.AFTER_S, end)
+        [item] = await reported(scene)
+        assert (item["owner_id"], item["subscription_id"], item["unopened"]) == (owner, scene.id, 2)
+        assert set(item) == {"owner_id", "subscription_id", "unopened", "fetched_at"}
+        Contracts.load().validate("outbox/item.json", {"origin_seq": 1, "item_kind": "quota", "body": item})
+        await rounds(scene, end, end + unopened.AGAIN_S + 900)
+        assert [found["unopened"] for found in await reported(scene)] == [2, 2]
+        assert provider.reads == []
+        # a new version that opens: read at once, and nothing is reported any more
+        scene.store_login(login_of(kind, "new"), 3)
+        await scene.notice()
+        later = end + unopened.AGAIN_S + 960
+        await rounds(scene, later, later + 2 * unopened.AGAIN_S)
+        assert provider.reads[0] == "access-new"
+        assert len(await reported(scene)) == 2
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_an_older_hub_gets_no_report(store_dsn: str, kind: str, owner: str) -> None:
+    async def body(scene: Scene, _provider: Provider) -> None:
+        scene.store_login(login_of(kind, "0"), 2, epoch=2)
+        await scene.notice()
+        await rounds(scene, NOW, NOW + 3000)
+        assert await reported(scene) == []
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("version", [2, 3])
+def test_the_first_failure_counts_per_version(version: int) -> None:
+    """A device the duty comes back to says at its first try that the same version still does not open; another version
+    gets its time again."""
+
+    class Context:
+        pass
+
+    context = Context()
+    unopened._failing(context)["r"] = unopened.Failing(2, NOW)
+
+    async def failed() -> float:
+        await unopened.failed(context, None, owner="o", record_id="r", version=version, now=NOW + 5000)
+        return unopened._failing(context)["r"].since
+
+    assert asyncio.run(failed()) == (NOW if version == 2 else NOW + 5000)
+    asyncio.run(unopened.failed(context, None, owner="o", record_id="r", version=1, now=NOW + 6000))
+    unopened.opened(context, "r", 1)  # the older version this device still caches says nothing about the newer one
+    assert unopened._failing(context)["r"].version == version
+    unopened.opened(context, "r", version)
+    assert unopened._failing(context) == {}
+
+
+def refuse(scene: Scene, reason: str) -> None:
+    """The hub's record of the scene is one this device refuses."""
+    record = scene.hub.served[scene.id].record
+    if reason == "signature_invalid":
+        record["sig"] = make_record({"token": "other"})["sig"]
+    else:
+        record["header"] = {**record["header"], "author": uuid7()}
+
+
+@EVERY_LOGIN
+@pytest.mark.parametrize("reason", ["signature_invalid", "wrap_unauthorized"])
+@pytest.mark.parametrize("held", [False, True], ids=["never-cached", "older-one-cached"])
+def test_a_record_refused_while_it_is_fetched_is_named_as_one_that_stays_closed(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, *, reason: str, held: bool
+) -> None:
+    async def refreshed(_poller: SubscriptionPoller) -> bool:
+        return True
+
+    monkeypatch.setattr(SubscriptionPoller, "_refresh_logs", refreshed)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        context = scene.env.context
+        provider.refused = set()
+        scene.claims = True
+        if held:
+            await scene.notice()
+        elif scene.primary:
+            await cache.purge(context, owner, scene.record_kind)
+        scene.store_login(login_of(kind, "0"), 2)
+        refuse(scene, reason)
+        with contextlib.suppress(cache.RecordRefused):
+            await scene.notice()
+        await rounds(scene, NOW, NOW + unopened.AFTER_S)
+        assert await reported(scene) == []
+        end = NOW + unopened.AFTER_S + 1200
+        await rounds(scene, NOW + unopened.AFTER_S, end)
+        [item] = await reported(scene)
+        assert (item["owner_id"], item["subscription_id"], item["unopened"]) == (owner, scene.id, 2)
+        assert f"code={reason}" in scene.env.log()
+        assert set(provider.reads) <= ({"access-0"} if held else set())
+        # a new version that verifies: fetched with the next round, read, and nothing is reported any more
+        scene.store_login(login_of(kind, "new"), 3)
+        await rounds(scene, end, end + 2 * unopened.AGAIN_S)
+        assert provider.reads[-1] == "access-new"
+        assert len(await reported(scene)) == 1
+        assert (cache.refused(context), unopened._failing(context)) == ({}, {})
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_refused_record_of_an_owner_the_hub_names_another_device_for_is_not_counted(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    async def body(scene: Scene, _provider: Provider) -> None:
+        scene.claims, scene.named = True, False
+        scene.store_login(login_of(kind, "0"), 2)
+        refuse(scene, "signature_invalid")
+        for at in (NOW, NOW + 1000):
+            with pytest.raises(cache.RecordRefused):
+                await scene.notice()
+            await scene.tick(at)
+        assert (await reported(scene), unopened._failing(scene.env.context)) == ([], {})
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND])
+def test_a_cached_login_is_read_while_the_logs_are_not_reached(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The newer version was refused; the older one, which opens here, is read whether the newer one can be judged again
+    or not."""
+
+    async def not_reached(_poller: SubscriptionPoller) -> bool:
+        return False
+
+    monkeypatch.setattr(SubscriptionPoller, "_refresh_logs", not_reached)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        await scene.notice()
+        scene.store_login(login_of(kind, "1"), 2)
+        refuse(scene, "signature_invalid")
+        with pytest.raises(cache.RecordRefused):
+            await scene.notice()
+        await scene.tick(NOW)
+        assert provider.reads == ["access-0"]
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@pytest.mark.parametrize("kind", cache.KINDS)
+def test_only_a_refused_subscription_login_is_counted(kind: str) -> None:
+    context = type("Context", (), {})()
+    cache.refused(context)[ALICE, kind] = cache.Refusal(ALICE, "r", 2)
+    asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
+    assert ("r" in unopened._failing(context)) is (kind in SUBSCRIPTION_KINDS)
+
+
+@pytest.mark.parametrize(
+    ("record", "code"),
+    [
+        (None, "header_invalid"),
+        ({"header": {"id": "x"}}, "header_invalid"),
+        (make_record({"token": "t"}, owner=uuid7()), "header_invalid"),  # the record of somebody else
+        (make_record({"token": "t"}), "version_conflict"),  # older than the cached one, which opens
+    ],
+)
+def test_a_record_that_names_no_failure_of_this_device_is_not_kept(record: object, code: str) -> None:
+    context = type("Context", (), {})()
+    cache.note_refused(context, ALICE, ALICE, "github", record, code=code)
+    assert cache.refused(context) == {}

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/deploy-targets-list.request.json",
   "title": "GET /v1/workgroups/{wg}/deploy-targets request",
-  "description": "Query: one page of the workgroup's deploy targets, newest first, retired ones included; before the ID of the last target of the previous page, limit 1 to 50 (default 20). total true: the first page also names how many targets the workgroup has (contracts/changes/LISTS-RELEASE.md).",
+  "description": "Query: one page of the workgroup's deploy targets, newest first, retired ones included; before the ID of the last target of the previous page, limit 1 to 50 (default 20). total true: the first page also names how many targets the workgroup has (contracts/changes/LISTS-RELEASE.md). people 1 to 20: ask of each target holds at most that many people and ask_total says how many there are (contracts/changes/LISTS-REST.md).",
   "type": "object",
   "properties": {
     "before": {
@@ -15,6 +15,10 @@
     "total": {
       "type": "string",
       "const": "true"
+    },
+    "people": {
+      "type": "string",
+      "pattern": "^([1-9]|1[0-9]|20)$"
     }
   },
   "additionalProperties": false

@@ -25,7 +25,7 @@ from agent_runner import bulkio, lifecycle, registry, sealfile
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.runplace import shutdown
 from agent_runner.runplace import target as placed_target
-from agent_runner.runplace.source import CANCEL, GONE, WORK_START, Source
+from agent_runner.runplace.source import CANCEL, GONE, MAY_HAVE_RUN, WORK_START, Source
 from agent_runner.runplace.target import CUT_OFF, Target
 from agent_runner.runplace.wiring import TARGET_ATTRIBUTE
 from agent_runner.sync.http import HubTransportError
@@ -228,23 +228,36 @@ def test_a_placed_run_whose_session_ended_over_the_restart_is_cancelled(scene: d
     assert hub.cancels == ["operation_ended"]
 
 
-@pytest.mark.parametrize("case", ["record", "unplaced"])
-def test_a_placed_run_nobody_can_follow_ends_with_the_restart_and_its_attempt(
-    scene: dict[str, Device], case: str
+def test_a_placed_run_the_hub_places_no_more_is_not_started_again_after_the_restart(scene: dict[str, Device]) -> None:
+    """The switch went off while the runner restarted. Red before: the operation's next attempt ran the command a
+    second time, on the session's own device."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        new.served = lambda _context: False
+        await new.reconcile()
+        return await new.execute(again())
+
+    result = restarted(scene, hub, at="running", then=then)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", MAY_HAVE_RUN)
+    assert hub.cancels == ["operation_ended"]
+    assert scene[DEVICE_A].world.started == []
+    assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "vm_lost")]
+
+
+def test_a_placed_run_whose_record_cannot_be_read_ends_with_the_restart_and_its_attempt(
+    scene: dict[str, Device],
 ) -> None:
-    """A record this runner cannot read, or a hub that places no run of this device any more."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
     runs_on(scene)
 
     async def then(_old: Runs, new: Runs, _source: Source) -> OperationFailed:
         assert new.keep is not None
-        if case == "record":
-            begun = await new.keep.get(runkeep.BEGUN, TASK, OP)
-            assert begun is not None
-            del begun["digest"]
-            await new.keep.put(runkeep.BEGUN, TASK, OP, begun)
-        else:
-            new.served = lambda _context: False
+        begun = await new.keep.get(runkeep.BEGUN, TASK, OP)
+        assert begun is not None
+        del begun["digest"]
+        await new.keep.put(runkeep.BEGUN, TASK, OP, begun)
         await new.reconcile()
         with pytest.raises(OperationFailed) as failed:
             await new.execute(again())
@@ -255,6 +268,379 @@ def test_a_placed_run_nobody_can_follow_ends_with_the_restart_and_its_attempt(
     assert (failed.code, failed.retryable, failed.message) == ("workvm_unavailable", True, testrun.RESTARTED)
     assert hub.cancels == ["operation_ended"]
     assert rows(scene[DEVICE_A], "SELECT state, result->>'reason' FROM runner.test_run") == [("error", "restart")]
+
+
+@pytest.mark.parametrize(("record", "lasted"), [("unreadable", 0), ("missing", 5000), ("never written", 0)])
+def test_a_placed_run_that_ended_with_the_restart_never_starts_again_on_the_device_of_its_session(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, record: str, lasted: int
+) -> None:
+    """The run ends `restart` for want of its record, and by the operation's next attempt the switch is off. Red before:
+    that attempt ran the command a second time, on the session's own device; then its answer lost the resources and the
+    duration the run's row has. Only the look at the runs of the runner before (`reconcile`) measures that duration
+    (`lasted`); a run that ends without a result of its target has 0 there."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    write = runkeep._write
+
+    def full(*_args: Any) -> None:
+        raise OSError("full")
+
+    if record == "never written":
+        monkeypatch.setattr(runkeep, "_write", full)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        assert new.keep is not None
+        monkeypatch.setattr(runkeep, "_write", write)
+        if record == "unreadable":
+            begun = await new.keep.get(runkeep.BEGUN, TASK, OP)
+            assert begun is not None
+            del begun["digest"]
+            await new.keep.put(runkeep.BEGUN, TASK, OP, begun)
+        elif record == "missing":
+            new.keep.path(TASK, OP, runkeep.BEGUN).unlink()
+        scene[DEVICE_A].world.now += timedelta(seconds=5)
+        await new.reconcile()
+        with pytest.raises(OperationFailed) as failed:
+            await new.execute(again())
+        assert (failed.value.retryable, failed.value.message) == (True, testrun.RESTARTED)
+        new.served = lambda _context: False
+        return await new.execute(again())
+
+    result = restarted(scene, hub, at="running", then=then)
+    assert (result["state"], result["reason"], result["tail"]) == ("error", "vm_lost", MAY_HAVE_RUN)
+    assert scene[DEVICE_A].world.started == []
+    ((run_id, stored, resources),) = rows(scene[DEVICE_A], "SELECT run_id, result, resources FROM runner.test_run")
+    assert (run_id, stored["reason"], stored["duration_ms"]) == (result["run_id"], "restart", lasted)
+    assert resources["cpus"] == PARAMS["cpus"]  # ADR-390 section 6: every run says its resources
+    assert (result["resources"], result["duration_ms"]) == (resources, lasted)
+
+
+def next_runner(devices: dict[str, Device], before: Runs) -> Runs:
+    """One more runner of A over the same store and files."""
+    a = devices[DEVICE_A]
+    runs = runs_of(a, before.placed)
+    runs.keep = runkeep.Folder(directory=a.world.tmp / "run-files", log=a.world.logs.append)
+    runs.cancel_placement, runs.close_ticket = before.cancel_placement, before.close_ticket
+    return runs
+
+
+@pytest.mark.parametrize("places", [False, True])
+@pytest.mark.parametrize("taken", [again, ctx], ids=["taken up", "tried again"])
+def test_a_placed_run_that_ended_never_runs_again_when_its_result_could_not_be_kept(
+    scene: dict[str, Device], monkeypatch: pytest.MonkeyPatch, taken: Callable[[], OperationContext], places: bool
+) -> None:
+    """The runner restarts between the record of the run's result and the end of its operation, and only the run's row
+    has the result. Red before: with the switch off by then the command ran a second time, on the session's own device;
+    with it on (`places`) the operation failed, although the result was there."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+    write = runkeep._write
+
+    def full(part: Any, *args: Any) -> None:
+        if ".result" in part.name:
+            raise OSError("full")
+        write(part, *args)
+
+    monkeypatch.setattr(runkeep, "_write", full)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        await new.reconcile()
+        await ends(scene)
+        assert (await new.execute(again()))["tail"] == PYTEST_PASS.decode()
+        last = next_runner(scene, new)
+        last.served = lambda _context: places
+        assert await last.reconcile() == 0
+        return await last.execute(taken())
+
+    result = restarted(scene, hub, at="running", then=then)
+    assert (result["state"], result["exit_code"], result["reason"]) == ("passed", 0, None)
+    assert result["tail"] == testrun.OUTPUT_LOST
+    assert (scene[DEVICE_A].world.started, len(scene[DEVICE_B].world.started)) == ([], 1)
+    assert (len(hub.attempts), len(hub.tickets)) == (1, 1)
+    assert rows(scene[DEVICE_A], "SELECT run_id, state FROM runner.test_run") == [(result["run_id"], "passed")]
+
+
+def test_a_kept_result_is_the_end_of_a_placed_run_whose_row_does_not_know_it_yet(scene: dict[str, Device]) -> None:
+    """The runner died between the two writes, and the switch is off by the next start. Red before: the result was
+    replaced by `vm_lost`."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> dict[str, Any]:
+        await new.reconcile()
+        await ends(scene)
+        await new.execute(again())
+        async with new.store.db.connection() as conn:
+            await conn.execute("UPDATE runner.test_run SET state = 'running', ended_at = NULL, result = NULL")
+        last = next_runner(scene, new)
+        last.served = lambda _context: False
+        assert await last.reconcile() == 1
+        return await last.execute(again())
+
+    result = restarted(scene, hub, at="running", then=then)
+    assert (result["state"], result["tail"]) == ("passed", PYTEST_PASS.decode())
+    assert (scene[DEVICE_A].world.started, hub.cancels) == ([], [])
+    assert rows(scene[DEVICE_A], "SELECT state, result->>'state' FROM runner.test_run") == [("passed", "passed")]
+
+
+ATTEMPT = "0193000a-0000-7000-8000-0000000000c1"
+SIZED = {"declared": None, "cpus": 2, "reason": "requested", "message": "No resource declaration - 2 CPU / 4 GiB."}
+
+
+def after(
+    device: Device,
+    *earlier: tuple[str | None, dict[str, Any] | None],
+    apart: int = 1,
+    lost: int | None = None,
+    states: str = "",
+    snapshot: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """The operation's answer on a device whose runs the hub places no more, after its `earlier` runs: the attempt the
+    hub had named and the result of the row. The clock reads `apart` seconds more at each one. The runner kept the
+    result of the run `lost`, which a restart ended, and with it the record `snapshot` of the workspace. `states` has a
+    digit per run, whose repetition is the digest of its workspace; without it all runs had the same one."""
+    operation(device)
+    with psycopg.connect(device.world.dsn, autocommit=True) as conn:
+        for index, (placement, result) in enumerate(earlier):
+            at = START + timedelta(seconds=index * apart)
+            conn.execute(
+                "INSERT INTO runner.test_run (run_id, operation_id, session_id, task_id, org_id, wg_id, kind, command,"
+                " cwd, cpus, timeout_seconds, digest, state, started_at, ended_at, result, placement_id, resources)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 'unit', 'pytest -q', '/workspace', 2, 60, %s, 'error', %s, %s,"
+                " %s::jsonb, %s, %s::jsonb)",
+                (
+                    f"tr-{index:012x}",
+                    *(OP, SESSION, TASK, WG, WG, (states[index] if states else "0") * 64, at, at),
+                    None if result is None else json.dumps({"run_id": f"tr-{index:012x}", "state": "error", **result}),
+                    placement,
+                    json.dumps(SIZED),
+                ),
+            )
+
+    async def main() -> dict[str, Any]:
+        async with stores({DEVICE_A: device}):
+            runs = runs_of(device, lambda _context: None)
+            runs.served = lambda _context: False
+            if lost is not None:
+                runs.keep = runkeep.Folder(directory=device.world.tmp / "run-files", log=device.world.logs.append)
+                ended = {"run_id": f"tr-{lost:012x}", "reason": "restart", "tail": "collected 3 items"}
+                assert await runs.keep.put(runkeep.LOST, TASK, OP, ended)
+                if snapshot is not None:
+                    assert await runs.keep.put(runkeep.SNAPSHOT, TASK, OP, snapshot)
+                runs.settled.set()
+            return await runs.execute(ctx())
+
+    return asyncio.run(main())
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        [(ATTEMPT, {"reason": "start_failed", "unstarted": True})],
+        [(None, {"reason": "restart"})],
+        [(ATTEMPT, {"reason": "restart", "unstarted": True}), (OP, {"reason": "start_failed", "unstarted": True})],
+    ],
+    ids=["proven", "never placed", "every one proven"],
+)
+def test_an_operation_whose_command_cannot_have_started_elsewhere_still_runs_on_the_device_of_its_session(
+    scene: dict[str, Device], earlier: list[tuple[str | None, dict[str, Any] | None]]
+) -> None:
+    """Each earlier run is proven never to have started, or ended with a restart before the hub named an attempt."""
+    assert after(scene[DEVICE_A], *earlier)["state"] == "passed"
+    assert len(scene[DEVICE_A].world.started) == 1
+
+
+PROVEN = (OP, {"reason": "start_failed", "unstarted": True})
+PASSED = {"state": "passed", "exit_code": 0, "reason": None}
+
+
+@pytest.mark.parametrize("apart", [1, 0, -1], ids=["clock set back", "equal times", "in order"])
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        (PASSED, ("passed", 0, None, testrun.OUTPUT_LOST)),
+        ({"reason": "restart"}, ("error", None, "vm_lost", MAY_HAVE_RUN)),
+    ],
+    ids=["ended", "may have started"],
+)
+def test_no_time_of_a_run_hides_an_earlier_one_that_may_have_started(
+    scene: dict[str, Device], stored: dict[str, Any], expected: tuple[Any, ...], apart: int
+) -> None:
+    """One run may have started and one is proven unstarted. The clock may have been set back between them, so neither
+    the times nor the random run IDs say which was the later one. Red before for the first two orders: the proven one
+    counted alone, and the command ran a second time, on the session's own device."""
+    result = after(scene[DEVICE_A], (ATTEMPT, stored), PROVEN, apart=apart)
+    assert (result["state"], result["exit_code"], result["reason"], result["tail"]) == expected
+    assert result["run_id"] == "tr-000000000000"
+    assert scene[DEVICE_A].world.started == []
+
+
+def test_several_results_of_an_operation_answer_nothing(scene: dict[str, Device]) -> None:
+    """The hub gives one start per operation, so two results contradict it: neither is told as the operation's."""
+    result = after(scene[DEVICE_A], (ATTEMPT, PASSED), (OP, PASSED))
+    assert (result["state"], result["exit_code"], result["reason"]) == ("error", None, "vm_lost")
+    assert result["tail"] == MAY_HAVE_RUN
+    assert scene[DEVICE_A].world.started == []
+
+
+@pytest.mark.parametrize(
+    ("other", "expected"),
+    [((OP, {"reason": "restart", "duration_ms": 9}), (0, 0, None)), (PROVEN, (7, 3, SIZED))],
+    ids=["may have started as well", "proven unstarted"],
+)
+def test_an_answer_for_a_run_that_may_have_started_keeps_its_figures_and_claims_no_order(
+    scene: dict[str, Device], other: tuple[str, dict[str, Any]], expected: tuple[Any, ...]
+) -> None:
+    """The row of the only run that may have started gives the figures; of several, none speaks for the operation. The
+    clock may have been set back, so nothing says that the named run followed the one the restart ended. Red before:
+    the figures were 0 and missing, and the answer said that the platform started the ended run again as the other."""
+    figures = {"duration_ms": 7, "ready_ms": 3}
+    result = after(scene[DEVICE_A], (ATTEMPT, {"reason": "restart", **figures}), other, lost=1)
+    assert (result["run_id"], result["reason"], result["exit_code"]) == ("tr-000000000000", "vm_lost", None)
+    assert (result["duration_ms"], result["ready_ms"], result.get("resources")) == expected
+    head, tail = result["tail"].split("\n", 1)
+    assert head.endswith("Run tr-000000000001 of this operation was ended by a restart of the runner (reason restart).")
+    assert "collected 3 items" in tail
+    assert "new run" not in tail
+    assert tail.endswith(MAY_HAVE_RUN)
+    assert scene[DEVICE_A].world.started == []
+
+
+UNPROVEN = (ATTEMPT, {"reason": "restart"})
+
+
+@pytest.mark.parametrize("apart", [1, -1], ids=["in order", "clock set back"])
+@pytest.mark.parametrize(
+    ("other", "states", "snapshot", "note"),
+    [
+        (UNPROVEN, "01", None, testrun.UNSURE),
+        (UNPROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, testrun.UNSURE),
+        (UNPROVEN, "10", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, testrun.UNSURE),
+        (UNPROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNSURE),
+        (UNPROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        (PROVEN, "11", {"digest": "1" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        # the record of a later attempt, which exported once more and ended before it had a row
+        (UNPROVEN, "11", {"digest": "2" * 64, "anew": True, "requested": None}, testrun.UNCHECKED),
+        (UNPROVEN, "11", {"digest": "1" * 64, "anew": True}, testrun.UNCHECKED),  # of a runner before `requested`
+        (UNPROVEN, "11", {"digest": "2" * 64, "anew": True}, None),
+        (UNPROVEN, "00", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, None),
+        (UNPROVEN, "00", None, None),
+        (PROVEN, "10", {"digest": "0" * 64, "anew": False, "requested": "0" * 64}, testrun.UNSURE),
+        (PROVEN, "01", {"digest": "1" * 64, "anew": True, "requested": "0" * 64}, None),
+    ],
+)
+def test_an_answer_for_runs_that_may_have_started_says_of_none_on_which_workspace_it_ran(
+    scene: dict[str, Device],
+    *,
+    other: tuple[str, dict[str, Any]],
+    states: str,
+    snapshot: dict[str, Any] | None,
+    note: str | None,
+    apart: int,
+) -> None:
+    """The named run is only the one with the smallest random ID, and nothing says that its command started. Red before:
+    where its digest was another one than the requested, or than the one of the run with the earliest time, the answer
+    said that it ran on the session's workspace; where only the other run's was, it said nothing. Red before as well:
+    where nobody knew the requested workspace, it said that the runs did not all have it."""
+    result = after(scene[DEVICE_A], UNPROVEN, other, apart=apart, lost=1, states=states, snapshot=snapshot)
+    assert (result["run_id"], result["reason"]) == ("tr-000000000000", "vm_lost")
+    said = [text for text in (testrun.ANEW, testrun.UNSURE, testrun.UNCHECKED) if text in result["tail"]]
+    assert said == ([] if note is None else [note])
+    assert result["tail"].endswith(MAY_HAVE_RUN)
+    assert scene[DEVICE_A].world.started == []
+
+
+def test_the_only_run_that_may_have_started_is_given_its_workspace_without_a_word_that_it_ran(
+    scene: dict[str, Device],
+) -> None:
+    """Its row says `vm_lost`, so the answer knows the run and its workspace, but not whether its command started. Red
+    before: the answer said that it ran on the session's workspace."""
+    snapshot = {"digest": "1" * 64, "anew": True, "requested": "0" * 64}
+    lost_vm = (ATTEMPT, {"reason": "vm_lost"})
+    result = after(scene[DEVICE_A], lost_vm, PROVEN, lost=1, states="10", snapshot=snapshot)
+    assert (result["run_id"], result["reason"]) == ("tr-000000000000", "vm_lost")
+    assert testrun.ANEW in result["tail"]
+    assert " ran " not in result["tail"]
+    assert result["tail"].endswith(MAY_HAVE_RUN)
+    assert scene[DEVICE_A].world.started == []
+
+
+@pytest.mark.parametrize("places", [False, True])
+def test_an_operation_tried_again_answers_with_the_kept_result_of_its_placed_run(
+    scene: dict[str, Device], places: bool
+) -> None:
+    """Its row says that it ended, its sealed result is there, and the attempt is no resumed one."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+    runs_on(scene)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> tuple[dict[str, Any], dict[str, Any]]:
+        await new.reconcile()
+        await ends(scene)
+        first = await new.execute(again())
+        last = next_runner(scene, new)
+        last.served = lambda _context: places
+        assert await last.reconcile() == 0
+        return first, await last.execute(ctx())
+
+    first, second = restarted(scene, hub, at="running", then=then)
+    assert (second["state"], second["tail"]) == ("passed", PYTEST_PASS.decode())
+    assert second["run_id"] == first["run_id"]
+    assert (scene[DEVICE_A].world.started, len(scene[DEVICE_B].world.started)) == ([], 1)
+    assert (len(hub.attempts), len(hub.tickets)) == (1, 1)
+    assert rows(scene[DEVICE_A], "SELECT run_id, state FROM runner.test_run") == [(first["run_id"], "passed")]
+
+
+def test_an_operation_with_an_unproven_run_is_still_placed_again_by_the_hub(scene: dict[str, Device]) -> None:
+    """The usual case with the switch on: the first run lost its record before its command started, the hub places the
+    operation again, and the later run's result is the one answer."""
+    hub = FakeHub(choose=lambda refused: DEVICE_B)
+
+    async def then(_old: Runs, new: Runs, _source: Source) -> tuple[dict[str, Any], dict[str, Any]]:
+        assert new.keep is not None
+        new.keep.path(TASK, OP, runkeep.BEGUN).unlink()
+        await new.reconcile()
+        with pytest.raises(OperationFailed):
+            await new.execute(again())
+        hub.by_operation.clear()  # as the hub: an attempt that ended before its start stands in no new one's way
+        first = await new.execute(ctx())
+        last = next_runner(scene, new)
+        await last.reconcile()
+        assert last.keep is not None
+        last.keep.path(TASK, OP, runkeep.RESULT).unlink()
+        return first, await last.execute(ctx())
+
+    first, second = restarted(scene, hub, at="placed", then=then)
+    assert (first["state"], second["state"], second["run_id"]) == ("passed", "passed", first["run_id"])
+    assert second["tail"].endswith(testrun.OUTPUT_LOST)  # after the note about the run the restart ended
+    assert (len(hub.attempts), scene[DEVICE_A].world.started) == (2, [])
+    assert len(scene[DEVICE_B].world.started) == 1
+    assert sorted(rows(scene[DEVICE_A], "SELECT result->>'reason' FROM runner.test_run"), key=str) == [
+        ("restart",),
+        (None,),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("stored", "reason", "tail"),
+    [
+        (None, "vm_lost", MAY_HAVE_RUN),
+        ({"reason": "restart"}, "vm_lost", MAY_HAVE_RUN),
+        ({"reason": "start_failed"}, "vm_lost", MAY_HAVE_RUN),
+        ({"reason": "vm_lost"}, "vm_lost", MAY_HAVE_RUN),
+        ({"reason": "transfer_failed"}, "transfer_failed", testrun.OUTPUT_LOST),
+        ({"reason": "of a later runner"}, "of a later runner", testrun.OUTPUT_LOST),
+    ],
+    ids=["no result", "restart", "start_failed", "vm_lost", "transfer_failed", "unknown"],
+)
+def test_an_operation_whose_command_may_have_started_elsewhere_never_runs_on_the_device_of_its_session(
+    scene: dict[str, Device], stored: dict[str, Any] | None, reason: str, tail: str
+) -> None:
+    """Whatever its earlier run ended with: only a proof that the command never started lets it run. Red before for
+    every reason but `restart` and `vm_lost`."""
+    result = after(scene[DEVICE_A], (ATTEMPT, stored))
+    assert (result["run_id"], result["state"]) == ("tr-000000000000", "error")
+    assert (result["reason"], result["tail"]) == (reason, tail)
+    assert scene[DEVICE_A].world.started == []
 
 
 @pytest.mark.parametrize("meanwhile", [False, True])

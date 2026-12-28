@@ -1,9 +1,10 @@
-"""An organization's subscriptions of the second agent program by record ID (ADR-1882 as amended on 2026-12-24).
+"""The subscriptions of the second agent program by record ID (ADR-1882 as amended on 2026-12-24 and 2026-12-27).
 
-An organization holds one primary `openai_subscription` record and further ones. This device keeps the primary one where
-it always was, in `runner.credential_cache` under the organization and the kind (`cache.py`; it is unique there), and
-every further one by its ID in `runner.subscription_cache` (`subscriptions.py`), as the first program's further
-subscriptions. No record takes the place of another, and a caller that names a record ID gets exactly that record:
+An organization and a person alike hold at most one primary `openai_subscription` record and further ones. This device
+keeps the primary one where it always was, in `runner.credential_cache` under the organization and the kind (`cache.py`;
+it is unique there), and every further one by its ID in `runner.subscription_cache` (`subscriptions.py`), as the first
+program's further subscriptions. No record takes the place of another, and a caller that names a record ID gets exactly
+that record:
 
 - `opened(context, org, kind, record_id)`: `(header, body)` of exactly the record `record_id` of the organization, for
   one use, whichever of the two places holds it. A cached further record is opened from the cache; else the primary one
@@ -12,15 +13,21 @@ subscriptions. No record takes the place of another, and a caller that names a r
   `CredentialUnavailable`: `missing` when the organization holds no primary record and the hub does not know the ID,
   else the reason why it does not open - `invalid` also when the hub refuses a read or cannot be reached, so an order is
   refused `unreadable` and the hub decides again. Never another record.
+- `person(context, owner, record_id)`: the opened body of a person's further record another person's session may be
+  ordered on, from the cache or read once by its ID; the caller checks the release and the sealed use
+  (`model.ordered`, `relay.resolver`). Never a primary record, never one of another owner than `owner`.
 - `held(conn, owner, kind, record_id)`: this device caches that record for that owner - a local read only.
-- `sync(context, owner, desired)`: the organization's further records follow the hub's list (`subscriptions.sync_owner`)
-  on its change notice; nothing towards a hub below `API`, which does not know the list of the kind, and nothing for a
-  person, who holds one record of it.
+- `sync(context, owner, desired)`: the owner's further records follow the hub's list (`subscriptions.sync_owner`) on its
+  change notice; nothing towards a hub that does not list them (`API` for an organization, `PERSONAL_API` for a
+  person).
 - `reread(context, owner, desired)`: what a change notice of an owner re-reads (the hint `credentials` and the reconcile
   step `credentials`). The hub keeps one notice per owner and kind, and both the list of the further records and the
   read of the primary one clear it. So the list comes first, and the primary record is read only once the list was: a
   list that failed, or a hub whose level this device does not know yet (`desired` None), leaves the notice, and the next
   reconcile reads both again - as the first program's list, the only read that clears its notice for an organization.
+  For a person the list comes first too; a list that failed, or one not asked because this device has no state of the
+  hub yet, notes the owner for the next round (`cache.unread`), since the read of the primary record clears the same
+  notice.
   A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
   owner (`cache.unread`) until a round read everything.
 - `reread_regularly(context, org)`: the same list without a notice, on every device that holds the organization's key
@@ -28,6 +35,9 @@ subscriptions. No record takes the place of another, and a caller that names a r
   before the device read it. The primary record is read only when the list names another ID or version of it than this
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
+  Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
+  written as that device writes a renewal.
+  Both writers behind it store no login without its account's address (`addresses`, ADR-1892 section 6e).
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
   request names neither the record nor its words, as an older client's.
 """
@@ -47,21 +57,24 @@ from agent_runner.crypto.log.wraps import CRED
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import newest_held
+from agent_runner.quota import program_account
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = subscriptions.PROGRAM_KIND
 API = 9
 """`subscriptions.api` from which the hub lists an organization's records of the second program by ID, answers and takes
 each by its ID and keeps the need of each (`agent_hub.subscriptions.device_state.API`)."""
+PERSONAL_API = 11
+"""`subscriptions.api` from which a person may hold further records of the second program at the hub."""
 
 Opened = tuple[dict[str, Any], dict[str, Any]]
 
 
-def api(desired: Mapping[str, Any] | None) -> bool:
-    """The hub announces `subscriptions.api >= API` in its device state."""
+def api(desired: Mapping[str, Any] | None, level: int = API) -> bool:
+    """The hub announces `subscriptions.api >= level` in its device state."""
     found = None if desired is None else desired.get("subscriptions")
     version = found.get("api") if isinstance(found, Mapping) else None
-    return isinstance(version, int) and not isinstance(version, bool) and version >= API
+    return isinstance(version, int) and not isinstance(version, bool) and version >= level
 
 
 async def is_org(context: Any, owner: str) -> bool:
@@ -82,8 +95,8 @@ async def holding(context: Any) -> list[str]:
 
 
 async def sync(context: Any, owner: str, desired: Mapping[str, Any] | None) -> bool:
-    """The organization's further records as the hub lists them (module docstring); False when nothing was read."""
-    if not api(desired) or not await is_org(context, owner):
+    """The owner's further records as the hub lists them (module docstring); False when nothing was read."""
+    if not api(desired) or not (api(desired, PERSONAL_API) or await is_org(context, owner)):
         return False
     return await subscriptions.sync_owner(context, owner, KIND)
 
@@ -92,9 +105,14 @@ async def reread(context: Any, owner: str, desired: Mapping[str, Any] | None) ->
     """Re-read every record of an owner whose change the hub noticed (module docstring)."""
     if desired is not None:
         cache.unread(context).discard(owner)  # a read of this round that fails notes the owner again
+    org = await is_org(context, owner)
+    if not org and desired is None:
+        cache.unread(context).add(owner)  # the level of the hub is unknown: the list is asked with the next round
+    elif not org and api(desired, PERSONAL_API):
+        await sync(context, owner, desired)
     await identities.refresh(context, owner)
     await subscriptions.sync_owner(context, owner)
-    if desired is None or not await is_org(context, owner):
+    if desired is None or not org:
         return
     if api(desired) and not await sync(context, owner, desired):
         return
@@ -153,6 +171,23 @@ async def _further(context: Any, found: subscriptions.Subscription) -> Opened:
         return cast(dict[str, Any], found.record["header"]), dict(body)
 
 
+async def person(context: Any, owner: str, record_id: str) -> tuple[int, dict[str, Any]]:
+    """`(version, body)` of the further record `record_id` of the person `owner` (module docstring); else
+    `CredentialUnavailable`: `missing` when the hub does not know it or it is no such record, `invalid` when it does not
+    open or the hub gave none."""
+    async with session(context.pool) as conn:
+        found = await subscriptions.cached(conn, record_id, KIND)
+    if found is None:
+        try:
+            found = await subscriptions.fetch(context, record_id, KIND)
+        except (RecordRefused, HubRefusal, HubTransportError):
+            raise CredentialUnavailable("invalid") from None
+    if found is None or found.owner != owner or found.primary:
+        raise CredentialUnavailable("missing")
+    async with subscriptions.opened(context, found) as body:
+        return found.version, dict(body)
+
+
 async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
     async with session(context.pool) as conn:
         cached = await subscriptions.cached(conn, record_id, kind)
@@ -204,33 +239,50 @@ async def _store_primary(
     record_id: str | None,
     fields: Mapping[str, object],
     *,
-    request_id: str,
+    request_id: str | None,
+    same_account: bool,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
-    """The login of an owner's primary record; with `record_id` only while the primary record is that one."""
+    """The login of an owner's primary record; with `record_id` only while the primary record is that one, and with
+    `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`)."""
+    kind = KIND
 
     async def slot() -> tuple[int, str, Mapping[str, object]]:
         kept: dict[str, object] = {}
+        other = False
         try:
-            record = await cache.fetch(context, owner, KIND)
+            record = await cache.fetch(context, owner, kind)
             if record is None:
                 version, current = 0, uuid7()
             else:
                 version, current = int(record["header"]["version"]), str(record["header"]["id"])
-                previous = await cache.open_record(context, owner, KIND, record)
+                previous = await cache.open_record(context, owner, kind, record)
                 try:
-                    kept = subscriptions.kept_fields(KIND, previous, fields)
+                    kept = subscriptions.kept_fields(kind, previous, fields)
+                    other = same_account and program_account.other_account(previous, fields)
                 finally:
                     previous.clear()
         except (CredentialUnavailable, RecordRefused):
+            if same_account:
+                raise CredentialUnavailable("invalid") from None  # whose login it is stays unknown
             # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
-            version, current = await cache.current_slot(context, owner, KIND)
+            version, current = await cache.current_slot(context, owner, kind)
+        if other:
+            raise CredentialUnavailable("refused", subscriptions.OTHER_ACCOUNT)
         if record_id is not None and current != record_id:
             raise CredentialUnavailable("refused", "not_found")
         return version, current, {**kept, **fields}
 
-    return await cache.put(context, owner, KIND, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    if request_id is not None:
+        return await cache.put(context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    for _attempt in range(cache.PUT_ATTEMPTS):
+        version, current, body = await slot()
+        sealed = await cache.seal(context, owner, kind, current, version=version, body=body)
+        stored = await cache.put_renewal(context, owner, kind, sealed, version)
+        if stored is not None:
+            return stored
+    raise CredentialUnavailable("refused", "version_conflict")
 
 
 async def store_login(
@@ -238,20 +290,21 @@ async def store_login(
     owner: str,
     record_id: str | None,
     fields: Mapping[str, object],
-    request_id: str,
+    request_id: str | None,
     *,
+    same_account: bool = False,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
     """Store a login as the owner's record `record_id`, a further one or the primary one; without an ID as the primary
-    one (module docstring). The stored version. `name`, `note`, `use` and - for the same account - `email` of the record
-    stay unless `fields` names them."""
+    one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same account - the
+    address of the record stay unless `fields` names them. With `same_account` a login of another account than the
+    record's former one is refused (`subscriptions.OTHER_ACCOUNT`)."""
+    how: dict[str, Any] = {"same_account": same_account, "delays": delays, "sleep": sleep}
     if record_id is not None:
         try:
-            return await subscriptions.store_login(
-                context, owner, record_id, fields, request_id, kind=KIND, delays=delays, sleep=sleep
-            )
+            return await subscriptions.store_login(context, owner, record_id, fields, request_id, kind=KIND, **how)
         except CredentialUnavailable as unavailable:
             if unavailable.code != "primary":
                 raise
-    return await _store_primary(context, owner, record_id, fields, request_id=request_id, delays=delays, sleep=sleep)
+    return await _store_primary(context, owner, record_id, fields, request_id=request_id, **how)

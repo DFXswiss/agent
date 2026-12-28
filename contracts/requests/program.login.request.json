@@ -2,38 +2,156 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/requests/program.login.request.json",
   "title": "device request body program.login",
-  "description": "Plaintext body of the device request kind program.login inside the HPKE ciphertext (04-crypto.md section 4.5). The owner decision of 2026-12-14 (ADR-1027 section 3, amendment): the subscription login of the second agent program, routed like claude.login - to the device the client chose for a subscription login (the central executor where one exists, else a runner device); the device runs the program's device-code login and stores the result as the owner's openai_subscription record under CK. A request kind of its own so that the hub sees in the signed header which login it routes; model.login stays the held family's login. owner (ADR-1882 as amended on 2026-12-21, ADR-1892): the organization whose subscription of the second program is logged in; the device stores it as the organization's openai_subscription record under the organization's credential key. subscription_id (ADR-1882, amendment of 2026-12-24): the record to fill, sent only to a device that announced model.program_records; name and note: taken for a new record, for an existing one only when given.",
-  "type": "object",
-  "properties": {
-    "kind": {
-      "type": "string",
-      "const": "openai_subscription"
+  "description": "Plaintext body of the device request kind program.login inside the HPKE ciphertext (04-crypto.md section 4.5). The owner decision of 2026-12-14 (ADR-1027 section 3, amendment): the subscription login of the second agent program, routed like claude.login - to the device the client chose for a subscription login (the central executor where one exists, else a runner device); the device runs the program's device-code login and stores the result as the owner's openai_subscription record under CK. A request kind of its own so that the hub sees in the signed header which login it routes; model.login stays the held family's login. owner (ADR-1882 as amended on 2026-12-21, ADR-1892): the organization whose subscription of the second program is logged in; the device stores it as the organization's openai_subscription record under the organization's credential key. subscription_id (ADR-1882, amendment of 2026-12-24): the record to fill, sent only to a device that announced model.program_records; name and note: taken for a new record, for an existing one only when given. mode, email, account, extended, vnc and mailbox (the owner's order of 2026-12-27: one login for both programs) as in claude.login.request.json, sent only to a device that announced login.program_options; follow-up requests (header follows set): {click} and {relay: true} as there - the program takes no pasted code, so there is no {code}.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "const": "openai_subscription"
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "manual",
+            "automatic"
+          ],
+          "description": "manual (also when absent, as every client before 2026-12-27 asks): the person confirms at the address with the code; automatic: the platform confirms with the mailbox in a login sandbox (05-runner.md section 11.3)"
+        },
+        "owner": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the organization that holds the subscription (ADR-1882 as amended, ADR-1892): the sender is an active admin of it, the device holds its credential key"
+        },
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the subscription the login fills (ADR-1882, amendment of 2026-12-24), the organization's one or the sender's own (amendment of 2026-12-27): a stored one, or a new ID that creates a further one; the same ID as the slot of the request (POST /v1/device-requests); absent: the owner's primary record"
+        },
+        "name": {
+          "type": "string",
+          "description": "the owner's label of the subscription (no control character)",
+          "pattern": "^[^\u0000-\u001f]+$",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "description": "the owner's remark: what the subscription is for (no line break)",
+          "pattern": "^[^\u0000-\u001f]+$",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "email": {
+          "type": "string",
+          "pattern": "^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63}){0,8}$",
+          "maxLength": 254
+        },
+        "account": {
+          "type": "object",
+          "description": "data of a new account at the provider (registration); used only when the provider asks for it, never stored",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "full name (no control character)",
+              "pattern": "^[^\u0000-\u001f]+$",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "birth_date": {
+              "type": "string",
+              "description": "date of birth YYYY-MM-DD",
+              "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
+            },
+            "consents": {
+              "type": "array",
+              "description": "consents the owner gave explicitly: terms (terms of use and privacy policy), age (confirmation of the minimum age), marketing (product e-mails); only these boxes are ever ticked (each at most once, checked by the clients and the runner)",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "terms",
+                  "age",
+                  "marketing"
+                ]
+              },
+              "maxItems": 3
+            }
+          },
+          "required": [
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "extended": {
+          "type": "boolean",
+          "const": true,
+          "description": "the client understands the responses of an extended login (step verify, authorize.reason, the stages mail_code_received, registered and verified); without it the device sends none of them and a check for humans falls back to the address and the code at once"
+        },
+        "vnc": {
+          "type": "boolean",
+          "const": true,
+          "description": "the client opens a VNC connection when a check for humans waits (ADR-106): the device then answers needs_human first"
+        },
+        "mailbox": {
+          "$ref": "../credentials/mailbox.json#/$defs/mailbox",
+          "description": "the subscription's own mailbox (automatic with subscription_id only): the login reads its codes there and the device stores it in the record; an IMAP password alone, checked by the runner"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
     },
-    "owner": {
-      "$ref": "../common.json#/$defs/uuid",
-      "description": "the organization that holds the subscription (ADR-1882 as amended, ADR-1892): the sender is an active admin of it, the device holds its credential key"
+    {
+      "type": "object",
+      "properties": {
+        "click": {
+          "type": "object",
+          "description": "a click of the owner into the newest picture of the human check: fractions of its width and height",
+          "properties": {
+            "x": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "y": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false
+        },
+        "owner": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the organization that owns the subscription (ADR-1892): the sender is an active admin of it, the device holds its credential key; follow-up requests repeat it"
+        }
+      },
+      "required": [
+        "click"
+      ],
+      "additionalProperties": false
     },
-    "subscription_id": {
-      "$ref": "../common.json#/$defs/uuid",
-      "description": "the subscription of the organization the login fills (ADR-1882, amendment of 2026-12-24): a stored one, or a new ID that creates a further one; the same ID as the slot of the request (POST /v1/device-requests); absent: the owner's primary record"
-    },
-    "name": {
-      "type": "string",
-      "description": "the owner's label of the subscription (no control character)",
-      "pattern": "^[^\u0000-\u001f]+$",
-      "minLength": 1,
-      "maxLength": 64
-    },
-    "note": {
-      "type": "string",
-      "description": "the owner's remark: what the subscription is for (no line break)",
-      "pattern": "^[^\u0000-\u001f]+$",
-      "minLength": 1,
-      "maxLength": 500
+    {
+      "type": "object",
+      "properties": {
+        "relay": {
+          "type": "boolean",
+          "const": true,
+          "description": "give the automation up: the device answers authorize with the address and the code"
+        },
+        "owner": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the organization that owns the subscription (ADR-1892): the sender is an active admin of it, the device holds its credential key; follow-up requests repeat it"
+        }
+      },
+      "required": [
+        "relay"
+      ],
+      "additionalProperties": false
     }
-  },
-  "required": [
-    "kind"
-  ],
-  "additionalProperties": false
+  ]
 }

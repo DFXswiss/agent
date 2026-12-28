@@ -38,7 +38,7 @@
   facts of it yet (`policy.FACTS_PENDING`) refuses nothing - no fact of the head failed. The request goes back to
   `queued` without an attempt, with the reason `facts_pending`, and is looked at in the executor's passes, at least
   `FACTS_RECHECK_SECONDS` apart (`_wait_queued`), without holding back a younger request of its base (`_claim`,
-  `PENDING_PER_BASE`): it is claimed and assessed again once the kept facts of its head are fresh (`hubfacts.fresh`),
+  `PENDING_PER_BASE`): it is claimed and assessed again once the kept facts of its head decide (`hubfacts.decidable`),
   or at once when its head, base, state or authority changed, so `revalidate` ends it (`_still_pending`); the reader
   builds the facts of a pull request a live request names first (`agent_hub.automerge.hubfacts.due`). Only a request
   older than `FACTS_WAIT_SECONDS` ends `assessment_failed` with the blocker `facts_pending`; a release request waits
@@ -156,14 +156,15 @@ _EXPIRED = (
     f" WHERE state = 'running' AND lease_until < %(now)s RETURNING {C}"
 )
 _DUE = (
-    "q.state = 'queued' AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
+    "q.state = 'queued' AND q.person_act IS NULL AND (q.looked_at IS NULL OR q.looked_at < %(recheck)s"
     " OR (q.cancel_requested AND q.looked_at < q.updated_at))"
     " AND (q.enqueued_at IS NOT NULL OR NOT EXISTS (SELECT 1 FROM hub.merge_freeze f WHERE f.org_id = q.org_id"
     " AND f.frozen))"
 )
 """A queued request a pass may take: not one looked at within `RECHECK_SECONDS` - one waiting in the merge queue, or
 one whose writer could not begin (`UNWRITTEN`) - unless a cancel came after that look, and none of a frozen
-organization but those in the merge queue, which the pass takes out of it (module docstring, "In the merge queue")."""
+organization but those in the merge queue, which the pass takes out of it (module docstring, "In the merge queue").
+Never a merge the person's own account writes (`person_act`, ADR-3726), which `agent_hub.personacts.settle` ends."""
 _SINCE = "CASE WHEN q.enqueued_at IS NULL THEN q.created_at ELSE q.looked_at END"
 _RANK = f"(q.enqueued_at IS NOT NULL), {_SINCE}"
 """The order of the queue: the oldest request that does not wait in the merge queue, else the enqueued one looked at
@@ -425,7 +426,7 @@ of `hub.core_pull` and the primary key of `hub.core_pull_facts`)."""
 def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
     """The request waits for the hub's facts of its head (`policy.FACTS_PENDING`), its wait has not run out
     (`FACTS_WAIT_SECONDS`), its authority holds, the reader's row still holds its pinned state, and the kept facts are
-    not yet fresh as the assessor judges them (`hubfacts.fresh`, whatever time the build began - Review 2 of #2043: a
+    not yet fresh as the assessor judges them (`hubfacts.decidable`, whenever the build began - Review 2 of #2043: a
     build begun before the request went back is kept with that earlier time): it is not claimed again, so a wait of many
     passes writes one `claimed` and one `requeued` row. Anything else claims it at once, so it is assessed on the fresh
     facts, or `revalidate` ends a request whose head moved, whose pull request ended or whose authority went (Review 1
@@ -449,7 +450,7 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     ).fetchone()
     if found is None or found[0] is not True:
         return False
-    fresh = hubfacts.fresh(tuple(found[1:11]), now, records=review_columns.records())
+    fresh = hubfacts.decidable(tuple(found[1:11]), now, records=review_columns.records())
     if row[REASON] == policy.REVIEW_PENDING:
         review = release_review.of_merge(connection, row[ID])
         return not _review_moved(row, review, found[5] if fresh else None)

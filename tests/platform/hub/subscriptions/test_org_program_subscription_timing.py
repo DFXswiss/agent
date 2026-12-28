@@ -28,7 +28,7 @@ second program and its 200 subscriptions sealed again, over the key holders of t
 single request), and in one request (`.../credentials/rotate`) with the most records that takes. Every route is also
 taken from the hub's own figures (`agent_hub.http.timing`, the measure of ADR-1191 section 2), with the longest
 statement of its requests; the bound holds for both figures of every route. The release of the record by the one rule
-of the organization's subscriptions (`access.org_released`, `access.released_owners`: `eligible_owners` at the volume)
+of the organization's subscriptions (`access._served`, `access.released_owners`: `eligible_owners` at the volume)
 is measured on its own, without any relay."""
 
 from __future__ import annotations
@@ -40,7 +40,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import review_child
+from agent_hub.agents import combinations, review_child
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import ORG_PROGRAM_SUBSCRIPTIONS
 from agent_hub.http import timing
@@ -55,6 +55,7 @@ from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE
 from tests.platform.hub.seeding import storing
 from tests.platform.hub.subscriptions import test_org_owned as first_program
+from tests.platform.hub.subscriptions.outcome_support import all_measured
 from tests.platform.hub.subscriptions.test_org_owned import _key_epoch, _online
 from tests.platform.hub.subscriptions.test_org_owned_timing import (
     _HOLDER_WRAPS,
@@ -135,6 +136,7 @@ def _volume(studio: Studio, owner: Any, record_id: str) -> None:
     values = {"device": scene.device.id, "org": studio.org, "now": studio.hub.clock(), "record": record_id}
     with owner.transaction():
         owner.execute(_OTHER_RECORDS, {**values, "count": RECORDS})
+        all_measured(owner.execute)  # listed only with an outcome (ADR-1892 section 6d)
         owner.execute(_OTHER_LIMITS, {**values, "count": LIMITS})
         owner.execute(_DEVICES, {**values, "count": HOLDERS})
         owner.execute(_PRESENCE, values)
@@ -143,7 +145,7 @@ def _volume(studio: Studio, owner: Any, record_id: str) -> None:
         owner.execute("UPDATE hub.device SET features = array_append(features, 'login.program')")
     owner.execute(
         "ANALYZE hub.credential, hub.access_limit, hub.device, hub.org_member, hub.wg_device, hub.device_presence,"
-        " hub.key_wrap"
+        " hub.key_wrap, hub.subscription_failure, hub.subscription_use"
     )
 
 
@@ -159,9 +161,9 @@ def _slowest_run(call: Callable[[], object]) -> float:
 
 def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch) -> dict[str, float]:
     """The statements the access decision of a session pinned to the second program adds (`access.org_record` over
-    `ORG_RECORD`, the release by the one rule `access.org_released`, module docstring) and the whole decision of check
-    H4b for a reviewer of the preferred model (`review_child.decide` with the task's organization: the organization's
-    record first, then the owner's own)."""
+    `ORG_RECORD`, the release by the one rule `access.released_owners`, module docstring) and the whole decision of
+    check H4b for a reviewer of the preferred model (`review_child.decide` with the task's organization: the owner's own
+    record first, then the organization's)."""
     _accepted(monkeypatch, accepted=True)
     org, device, owner = UUID(studio.org), UUID(executor.id), UUID(studio.scene.writer.id)
     features = studio.hub.config.features
@@ -194,10 +196,11 @@ def _statements(studio: Studio, executor: Actor, monkeypatch: pytest.MonkeyPatch
             platform=None,
             now=studio.hub.clock(),
             root_key=root,
+            pinned=combinations.find(combinations.CODEX, combinations.OPENAI, combinations.SUBSCRIPTION),
         )
-        assert access.org_released(connection, facts)
-        found["access decision: access.org_released (the one rule of the organization's subscriptions)"] = _slowest_run(
-            lambda: access.org_released(connection, facts)
+        assert access._served(connection, facts, org)
+        found["access decision: access._served (the organization's record and its release)"] = _slowest_run(
+            lambda: access._served(connection, facts, org)
         )
 
         def decide() -> object:
@@ -429,8 +432,8 @@ def _pinned_session(studio: Studio, record_id: str) -> str:
 
 def _member_routes(studio: Studio, member: Actor, session: str) -> dict[str, float]:
     """The routes of a member of the organization that ask `shared.usable_by`, which names the organization's record
-    since the amendment of 2026-12-23 (one more statement, `shared.ORG_PROGRAM`, and one more row): every single
-    request measured (`slowest`)."""
+    since the amendment of 2026-12-23 (one more row of the one statement `shared.RELEASED`): every single request
+    measured (`slowest`)."""
     from datetime import timedelta  # noqa: PLC0415
 
     from agent_hub.crypto.encoding import format_time  # noqa: PLC0415

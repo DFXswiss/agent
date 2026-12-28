@@ -5,14 +5,15 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import pairwise
 from typing import Any
 from uuid import UUID
 
 import pytest
 
-from agent_hub.coordinator import light
+from agent_hub.coordinator import light, machine
+from agent_hub.prflow import measured, store, unled
 from agent_hub.prflow import plan as planner
-from agent_hub.prflow import store
 from agent_hub.prflow.events import View, fold, parse
 from agent_hub.prflow.plan import Assessment, Done, intent_key, plan
 from agent_hub.prflow.routes import Chain, classify
@@ -68,6 +69,27 @@ def kinds(
 
 def test_review_1_is_ordered_first() -> None:
     assert kinds(view(), assessment(review1="missing", light="missing", review2="missing")) == ["review_1", "status"]
+
+
+@pytest.mark.parametrize("review1", ["missing", "invalid"])
+def test_a_head_without_a_change_gets_no_review_1_until_it_has_one(review1: Any) -> None:
+    """Red before: a head that added nothing to its base got an order for a Review 1 the coordinator never gives. What
+    was recorded meanwhile holds back no later order: neither at a new head nor at the same one once it has a change."""
+    empty = assessment(review1=review1, light="missing", review2="missing", ready_allowed=False, merge_allowed=False)
+    empty = replace(empty, unchanged=True)
+    waiting = plan(view(), empty, FULL, Done(), now=NOW, budget=10)
+    assert [intent.kind for intent in waiting.intents] == ["status"]
+    assert waiting.explanation == planner.NO_CHANGE == machine.NO_CHANGE_YET
+    done = Done(keys=frozenset(intent.key for intent in waiting.intents), status=planner.NO_CHANGE, status_writes=1)
+    changed = replace(empty, unchanged=False)
+    pushed = view(head_sha=OLD), replace(changed, head_sha=OLD)
+    for current, found in ((view(), changed), pushed):
+        assert kinds(current, found, done=done) == ["review_1", "status"]
+        assert plan(current, found, FULL, done, now=NOW, budget=10).explanation == f"review1_{review1}"
+    # what comes before the reviews still does, and a review that is there counts whatever the count says
+    assert kinds(view(conflict=True), empty) == ["conflict", "status"]
+    assert kinds(view(), assessment(review1="defects", unchanged=True)) == ["fix_review", "status"]
+    assert kinds(view(), assessment(light="missing", unchanged=True)) == ["ci_dispatch", "status"]
 
 
 def test_review_1_defects_are_fixed_before_anything_else() -> None:
@@ -232,6 +254,17 @@ def test_the_heavy_runs_come_after_green_light_checks_and_before_review_2() -> N
     assert kinds(view(), assessment(heavy_rows_open=True, light="failed")) == ["ci_rerun", "status"]
 
 
+def test_a_refused_row_is_fixed_and_its_reasons_are_the_explanation() -> None:
+    """ADR-3374: no re-run, no Review 2 and no Ready; before the light checks passed, they say what the head waits for,
+    and their start goes out."""
+    refused: dict[str, Any] = {"heavy_rows_open": True, "ignores_refused": ("ignore_own_task", "ignore_task_closed")}
+    rows = assessment(review2="missing", **refused)
+    [fix, status] = plan(view(), rows, FULL, Done(), now=NOW, budget=10).intents
+    assert (fix.kind, fix.key) == ("fix_checks", intent_key(REPO, 7, HEAD, "fix_checks", planner.HEAVY_ROWS))
+    assert status.detail["description"] == "heavy_test_rows:ignore_own_task,ignore_task_closed"
+    assert kinds(view(), assessment(light="missing", **refused)) == ["ci_dispatch", "status"]
+
+
 def test_a_red_light_check_is_rerun_once_then_fixed() -> None:
     """ADR-1467 section 2: the fix comes only for a newer red attempt or after the wait, never on the old red run."""
     verdict = assessment(light="failed", review2="missing")
@@ -262,11 +295,21 @@ def test_a_live_write_has_a_key_no_shadow_record_stands_for() -> None:
     assert kinds(fork, verdict, done=shadow) == []
     assert "ci_approve" in kinds(fork, verdict, done=replace(shadow, live=True))
     assert "ci_approve" not in kinds(fork, verdict, done=Done(live=True, keys=frozenset({_key("ci_approve")})))
-    # a marked start and the planner's own `ready` keep their keys: each has a path of its own
+    # a marked start keeps its key: it has a path of its own
     missing = assessment(light="missing", review2="missing")
     marked = [plan(view(), missing, FULL, Done(records=True, live=live), now=NOW, budget=9) for live in (False, True)]
     starts = [[intent.key for intent in found.intents if intent.kind == "ci_dispatch"] for found in marked]
     assert starts[0] == starts[1] != []
+
+
+def test_a_draft_hold_is_a_record_with_one_key_whether_or_not_the_hub_writes() -> None:
+    """Review 2 of #3240: no write of a hold is bound to the Ready it was judged on, so `prflow.live` carries out none:
+    the record of before stands while the hub writes, and none gets a further attempt."""
+    held = assessment(holds=("draft_hold:held",))
+    assert "draft_hold" not in planner.CARRIED
+    plans = [plan(view(draft=False), held, FULL, Done(live=live), now=NOW, budget=9) for live in (False, True)]
+    [plain, live] = [[i.key for i in found.intents if i.kind == "draft_hold"] for found in plans]
+    assert plain == live == [intent_key(REPO, 7, HEAD, "draft_hold", "0")]
 
 
 def test_a_lost_live_write_gets_its_next_attempt_and_the_attempts_end() -> None:
@@ -327,7 +370,6 @@ def test_the_wait_after_attempts_that_never_left_the_hub_grows_to_its_bound() ->
     [
         ("ci_approve", assessment(fork_approval_allowed=True, light="pending"), view(fork=True)),
         ("status", assessment(light="pending"), view()),
-        ("draft_hold", assessment(holds=("draft_hold:held",)), view(draft=False)),
         ("ci_rerun", assessment(light="failed", review2="missing"), view()),
         ("ci_dispatch", assessment(light="missing", review2="missing"), view()),
     ],
@@ -392,6 +434,117 @@ def test_a_start_the_rate_limit_refused_is_repeated_a_bounded_number_of_times(
                 started.append(minute)
     assert started == minutes
     assert len(started) <= planner.LIMITED_TRIES + 2
+
+
+Attempt = tuple[planner.Intent, datetime, str]
+"""A recorded start, when, and what became of it: `unsent`, `expired`, `stale`, `limited`, or `done` without a run."""
+ENDS = ("unsent", "expired", "stale", "limited", "done")
+OFFSETS = (0, 1, 2, 4, 8, 10, 16, 30, 60)
+"""The minutes after a start at which something can follow it: the waits, `CI_WAIT_SECONDS` and `store.LIVE_WINDOW`."""
+
+
+def _recorded(attempts: list[Attempt], now: datetime) -> Any:
+    """The attempts as `store._DONE` reads them at `now`."""
+    kept = Kept()
+    for intent, at, end in attempts:
+        late = at <= now - store.LIVE_WINDOW
+        ran = at if end != "expired" or late else None
+        good = end in ("limited", "done") or (end == "expired" and not late)
+        row = (intent.key, intent.kind, HEAD, dict(intent.detail), at, ran, good, store.LIVE)
+        kept.rows.append((*row, end == "unsent", False, end == "limited"))
+    return kept
+
+
+def _follows(repo: str, attempts: list[Attempt]) -> tuple[planner.Intent, datetime]:
+    """What the passes after the last attempt plan first: the next start, or the question `ci_lost`."""
+    current, missing = view(repo=repo), assessment(light="missing", review2="missing")
+    pull = store.Pull(UUID(int=1), UUID(int=2), repo, None, current, light_seen=False)
+    last = attempts[-1][1] if attempts else NOW
+    for minutes in OFFSETS:
+        now = last + timedelta(minutes=minutes)
+        done = store.read_done(_recorded(attempts, now), pull, now, records=True)
+        for intent in plan(current, missing, FULL, done, now=now, budget=9).intents:
+            if planner.hub_starts(intent) or intent.detail.get("reason") == "ci_lost":
+                return intent, now
+    pytest.fail(f"{repo}: nothing follows {[(intent.kind, end) for intent, _, end in attempts]}")
+
+
+def _after(repo: str, *ends: str) -> tuple[list[Attempt], str]:
+    """The starts that ended `ends`, one after the other, and the kind of what follows them."""
+    attempts: list[Attempt] = []
+    for end in ends:
+        intent, at = _follows(repo, attempts)
+        assert planner.hub_starts(intent), (len(attempts), end)
+        attempts.append((intent, at, end))
+    return attempts, _follows(repo, attempts)[0].kind
+
+
+BOTH = pytest.mark.parametrize("repo", ["DFXswiss/agent", "DFXswiss/app"])
+
+
+@BOTH
+def test_every_sequence_of_lost_starts_ends_in_a_start_a_recovery_or_the_question(
+    monkeypatch: pytest.MonkeyPatch, repo: str
+) -> None:
+    """Every sequence there is, with smaller budgets and at most one unsent start, which uses up nothing. Red before: a
+    refusal by the limit as the last of `TRIES`, and `TRIES` starts that expired, left the head in silence."""
+    tries, limited = 2, 2
+    monkeypatch.setitem(planner.standing_key.__kwdefaults__ or {}, "tries", tries)
+    monkeypatch.setattr(store, "LIMITED_TRIES", limited)
+    waiting: list[list[Attempt]] = [[]]
+    asked: set[tuple[str, ...]] = set()
+    while waiting:
+        attempts = waiting.pop()
+        ends = tuple(end for _, _, end in attempts)
+        intent, at = _follows(repo, attempts)
+        if intent.kind == "ask":
+            asked.add(ends)
+            continue
+        assert len(ends) < 2 * tries + limited + 2, ends  # one spent start of each kind, one unsent
+        waiting += [[*attempts, (intent, at, end)] for end in ENDS if end != "unsent" or end not in ends]
+    assert {("expired", "stale"), ("expired", "limited", "unsent", "stale")} <= asked
+    recovers = repo == "DFXswiss/app"
+    assert (("done",) in asked, ("done", "done") in asked) == (not recovers, recovers)
+    assert (("done", "expired", "limited", "limited", "expired") in asked) is recovers
+    assert (("limited",) * 3 in asked, ("limited",) * 4 in asked) == (not recovers, recovers)
+
+
+@BOTH
+def test_a_refusal_by_the_limit_after_starts_that_expired_is_repeated(repo: str) -> None:
+    """The dispatcher was down for a day, then the quota was used up. Red before: the refusal took the last of `TRIES`
+    and counted as not carried out, so nothing followed it, also with the quota back."""
+    expired = ["expired"] * (planner.TRIES - 1)
+    attempts, follows = _after(repo, *expired, "limited")
+    assert follows == "ci_dispatch"
+    assert _follows(repo, attempts)[1] - attempts[-1][1] == timedelta(minutes=1)
+    assert _after(repo, *expired, "limited", "expired")[1] == "ask"
+    assert _after(repo, "limited", *expired)[1] == "ci_dispatch"
+
+
+def test_a_recovery_refused_by_the_limit_after_others_that_expired_is_repeated() -> None:
+    expired = ["expired"] * (planner.TRIES - 1)
+    assert _after("DFXswiss/app", "done", *expired, "limited")[1] == "ci_recover"
+    assert _after("DFXswiss/app", "done", *expired, "expired")[1] == "ask"
+
+
+@pytest.mark.parametrize("dispatches", range(planner.LIMITED_TRIES + 1))
+@pytest.mark.parametrize("between", ["done", "expired"])
+def test_the_waits_after_the_limit_outlast_the_hourly_quota_however_they_are_shared(
+    dispatches: int, between: str
+) -> None:
+    """Red before: three refusals of the dispatch and three of its recovery waited 14 minutes in all."""
+    ends = [*["limited"] * dispatches, between, *["limited"] * (planner.LIMITED_TRIES - dispatches), "done"]
+    attempts, _ = _after("DFXswiss/app", *ends)
+    waits = [after[1] - at for (_, at, end), after in pairwise(attempts) if end == "limited"]
+    assert [wait / timedelta(minutes=1) for wait in waits] == [1, 2, 4, 8, 16, 30]
+
+
+def test_the_question_of_a_head_without_a_review_is_kept_and_nothing_else_of_a_person() -> None:
+    """`measured` and `unled`: red before, their heads ended in silence once every start was lost."""
+    lost = planner.Intent("ask", "a", HEAD, {"reason": "ci_lost"})
+    other = planner.Intent("ask", "b", HEAD, {"reason": "light_unreadable"})
+    start, review = planner.Intent("ci_dispatch", "c", HEAD), planner.Intent("review_1", "d", HEAD)
+    assert measured.kept([lost, other, start, review]) == unled.kept([lost, other, start, review]) == (lost, start)
 
 
 def test_a_status_that_never_left_the_hub_does_not_count_toward_the_limit_of_a_head() -> None:
@@ -803,8 +956,9 @@ def test_a_chain_names_each_branch_once() -> None:
 
 
 def test_a_light_run_only_its_time_limit_ended_is_started_once_more_while_the_hub_leads() -> None:
-    """ADR-1661, amended 2026-12-24 (switch `hub_leads_pulls`): one `ci_recover` of its own per head and cycle, also
-    where the other retries are a person's (DFXswiss/agent); then the wait for it, then the fix as before."""
+    """ADR-1661, amended 2026-12-24 (while the hub leads, `hub.wg_hub_leads`): one `ci_recover` of its own per head
+    and cycle, also where the other retries are a person's (DFXswiss/agent); then the wait for it, then the fix as
+    before."""
     current = view(repo="DFXswiss/agent")
     limited = assessment(light="failed", light_timed_out=True)
     leading = Done(leads=True, records=True)

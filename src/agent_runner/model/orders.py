@@ -10,7 +10,7 @@ The hub decides which model access a session runs on; this device carries the or
   when that is used up (`former`, `why`, `former_until` of `cause.former`; ADR-818 section 6: the fields the
   continuation sentence of `model.fallback` is rendered from, and nothing else). `label` is the access label of
   `model.access` (`subscription`, `api_key`, `operator`, `platform`), `entry` the name of the pool entry of a
-  subscription of the organization (`sub-<record ID>` or the file's name).
+  subscription of the organization (`sub-<record ID>`, or the name of a token file an older hub orders).
 - `parse(value)`: the order of a verified hub answer; the hub is untrusted, so every field the runner uses is checked
   and anything else raises `ValueError` (a malformed session entry fails the reconcile step, a malformed registration
   answer is retried). Fields the runner does not use are read past: a later hub may add some.
@@ -310,6 +310,9 @@ class Memory:
     versions: dict[str, Version] = field(default_factory=dict)
     cpus: dict[str, int] = field(default_factory=dict)
     """The size of a new VM the registration answer named for a child (`child_vm_cpus`, ADR-1085)."""
+    programs: dict[str, tuple[str, Any]] = field(default_factory=dict)
+    """The agent program the registration answer named for a child, with the hub's decision for it (`child_program`,
+    ADR-1027; a `sessions.desired.Program`)."""
 
 
 def memory(context: Any) -> Memory:
@@ -355,6 +358,23 @@ def remembered_cpus(context: Any, session_id: str) -> int | None:
     return None if context is None else memory(context).cpus.get(session_id)
 
 
+def remember_program(context: Any, session_id: str, program: tuple[str, Any]) -> None:
+    """Keep the agent program the registration answer named for a child (`child_program`, ADR-1027), as
+    `remember_cpus` keeps its size: the child starts before a device state lists it with its program."""
+    if context is None:
+        return
+    found = memory(context).programs
+    found.pop(session_id, None)
+    found[session_id] = program
+    while len(found) > MAX_CHILDREN:
+        del found[next(iter(found))]
+
+
+def remembered_program(context: Any, session_id: str) -> tuple[str, Any] | None:
+    """The agent program a registration answer named for the child, None without one: the first program."""
+    return None if context is None else memory(context).programs.get(session_id)
+
+
 def remembered(context: Any, session_id: str) -> Order | None:
     """The order a registration answer named for the child, None without one."""
     return None if context is None else memory(context).children.get(session_id)
@@ -372,6 +392,7 @@ def drop(context: Any, session_id: str) -> None:
         memory(context).children.pop(session_id, None)
         memory(context).models.pop(session_id, None)
         memory(context).cpus.pop(session_id, None)
+        memory(context).programs.pop(session_id, None)
 
 
 def _entries(desired: Mapping[str, Any] | None) -> set[str]:
@@ -396,9 +417,10 @@ def forget(context: Any, keep: set[str], desired: Mapping[str, Any] | None = Non
         del found.children[stale]
         found.models.pop(stale, None)
     # the size of a child's new VM (ADR-1085, kept until the device state lists the child): the listed entry's
-    # `vm_cpus` counts from then on, and a child that ended starts no VM any more
-    for stale in [session for session in found.cpus if session in listed_now or session in ended]:
-        del found.cpus[stale]
+    # `vm_cpus` counts from then on, and a child that ended starts no VM any more; its agent program alike (ADR-1027)
+    for kept_child in (found.cpus, found.programs):
+        for stale in [session for session in kept_child if session in listed_now or session in ended]:
+            del kept_child[stale]
     for kept in (found.reported, found.held, found.refusals, found.versions):
         for stale in [session for session in kept if session not in keep]:
             del kept[stale]

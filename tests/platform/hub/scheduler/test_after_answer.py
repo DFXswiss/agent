@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import secrets
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -45,13 +46,27 @@ from agent_hub.sessions import model_retry, taskstate
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.placement.test_placement import grant_operator
+from tests.platform.hub.scheduler.access_cases import FIRST, PROGRAMS, Case, fail_again, lacking, started
 from tests.platform.hub.scheduler.test_capacity_refusal import mains
 from tests.platform.hub.scheduler_hold import held
 from tests.platform.hub.sessions.test_overflowed_of import _generic_plan
 from tests.platform.hub.tasks.support import Desk, hints
 
-MODEL_KIND = "anthropic_api_key"
-"""The model credential the owner stores (`model_retry.MODEL_KINDS`); the scene's owner holds none."""
+MODEL_KIND = FIRST.kind
+"""The model credential the owner stores (`model_kinds.MODEL_KINDS`); the scene's owner holds none."""
+_program: list[Case] = [FIRST]
+"""The agent program the helpers of the test drive (`access`): its tasks, their failure and the stored credential."""
+
+
+@pytest.fixture(params=list(PROGRAMS.values()), ids=list(PROGRAMS))
+def access(request: pytest.FixtureRequest) -> Iterator[Case]:
+    """The test runs once per agent program."""
+    _program[0] = request.param
+    yield request.param
+    _program[0] = FIRST
+
+
+both_programs = pytest.mark.usefixtures("access")
 
 
 def device_of(desk: Desk, session: str) -> str | None:
@@ -119,8 +134,8 @@ def test_a_placement_choice_without_a_device_keeps_the_reason(desk: Desk, publis
     assert hints(published, kind="session.start") == []
 
 
-def model_record(desk: Desk, record: str, version: int) -> dict[str, Any]:
-    """Version `version` of the owner's model credential `MODEL_KIND`, sealed under the owner's `CK` epoch 1 and signed
+def model_record(desk: Desk, record: str, version: int, kind: str = MODEL_KIND) -> dict[str, Any]:
+    """Version `version` of the owner's model credential `kind`, sealed under the owner's `CK` epoch 1 and signed
     by the owner's identity (as `tests/platform/hub/credentials/support.Desk.record`)."""
     writer = desk.scene.writer
     desk.execute(
@@ -132,7 +147,7 @@ def model_record(desk: Desk, record: str, version: int) -> dict[str, Any]:
     fields = credential_format.new_header(
         id=record,
         owner=writer.id,
-        kind=MODEL_KIND,
+        kind=kind,
         version=version,
         epoch=1,
         author=writer.id,
@@ -145,22 +160,25 @@ def model_record(desk: Desk, record: str, version: int) -> dict[str, Any]:
 
 
 def put_credential(desk: Desk, record: str, version: int) -> None:
-    body = {"record": model_record(desk, record, version), "expected_version": version - 1}
-    response = desk.scene.writer.browser.put(f"/v1/me/credentials/{MODEL_KIND}", json=body)
+    kind = _program[0].kind
+    body = {"record": model_record(desk, record, version, kind), "expected_version": version - 1}
+    response = desk.scene.writer.browser.put(f"/v1/me/credentials/{kind}", json=body)
     assert response.status_code == 200, response.text
 
 
 def failed(desk: Desk) -> tuple[str, str]:
     """A task whose main session failed for want of model access before it delivered its prompt."""
-    task, first = desk.started()
+    task, first = started(desk, _program[0])
     on = desk.scene.device if device_of(desk, first) == desk.scene.device.id else desk.scene.other_device
     desk.walk(first, "vm_assigning", device=on)
     desk.hub.clock.advance(1)
-    desk.transition(first, "failed", model_retry.REASON, device=on)
-    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("failed", model_retry.REASON)
+    lacking(desk, _program[0], first)
+    desk.transition(first, "failed", _program[0].reason, device=on)
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("failed", _program[0].reason)
     return task, first
 
 
+@both_programs
 def test_a_model_credential_leaves_its_attempts_for_the_worker(desk: Desk, published: MemoryPublisher) -> None:
     tasks = [failed(desk) for _ in range(2)]
     published.clear()
@@ -184,6 +202,28 @@ def test_a_model_credential_leaves_its_attempts_for_the_worker(desk: Desk, publi
     assert {hint["session_id"] for hint in hints(published, kind="session.start")} == attempts
 
 
+@both_programs
+def test_a_repeat_of_the_stored_bytes_is_no_new_login(desk: Desk) -> None:
+    """The attempt after a login failed again, for the same reason: the same request sent once more stores nothing and
+    starts nothing. The same login stored again on purpose is a version of its own, so the task gets its attempt."""
+    task, _first = failed(desk)
+    desk.hub.clock.advance(1)
+    kind, record = _program[0].kind, uuid7()
+    body = {"record": model_record(desk, record, 1, kind), "expected_version": 0}
+    put = desk.scene.writer.browser.put
+    assert put(f"/v1/me/credentials/{kind}", json=body).json() == {"version": 1}
+    scheduler_signals.wait()
+    [_lost, (attempt, *_rest)] = mains(desk, task)
+    fail_again(desk, _program[0], task, attempt)
+    desk.hub.clock.advance(1)
+    assert put(f"/v1/me/credentials/{kind}", json=body).json() == {"version": 1}
+    scheduler_signals.wait()
+    assert (len(mains(desk, task)), desk.task(task)["state"]) == (2, "failed")
+    put_credential(desk, record, 2)
+    scheduler_signals.wait()
+    assert len(mains(desk, task)) == 3
+
+
 def marks(desk: Desk) -> list[tuple[str, bool, int]]:
     """`(owner, open, writes)` of every row of `hub.model_retry_due`."""
     return [
@@ -194,10 +234,11 @@ def marks(desk: Desk) -> list[tuple[str, bool, int]]:
     ]
 
 
+@both_programs
 def test_a_model_credential_creates_a_bounded_number_and_the_worker_the_rest(
     desk: Desk, published: MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The write itself reads, locks and continues at most `IN_REQUEST` tasks, oldest failure first, and marks the write
+    """The write itself locks and continues at most `IN_REQUEST` tasks, oldest failure first, and marks the write
     in its own transaction; the scheduler's worker creates the others right after the answer by the same rules, then
     places every one, and marks the row done."""
     count = model_retry.IN_REQUEST + 2
@@ -214,7 +255,7 @@ def test_a_model_credential_creates_a_bounded_number_and_the_worker_the_rest(
     desk.hub.clock.advance(1)
     with held():
         put_credential(desk, uuid7(), 1)
-        # the request read and locked only the tasks it continued: its cost does not grow with the owner's failures
+        # the request locked only the tasks it continued: its cost does not grow with the owner's failures
         assert locked == tasks[: model_retry.IN_REQUEST]
         assert [len(mains(desk, task)) for task in tasks] == [2] * model_retry.IN_REQUEST + [1] * 2
         assert [desk.task(task)["state"] for task in tasks[model_retry.IN_REQUEST :]] == ["failed"] * 2
@@ -231,6 +272,7 @@ def test_a_model_credential_creates_a_bounded_number_and_the_worker_the_rest(
     assert [len(mains(desk, task)) for task in tasks] == [2] * count
 
 
+@both_programs
 def test_a_write_that_leaves_nothing_writes_no_mark(desk: Desk) -> None:
     """At most `IN_REQUEST` tasks: the write continues every one itself and writes no mark."""
     tasks = [failed(desk)[0] for _ in range(model_retry.IN_REQUEST)]
@@ -259,6 +301,7 @@ def no_worker(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)
 
 
+@both_programs
 def test_attempts_the_worker_never_created_are_created_by_the_job(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, cursor: None
 ) -> None:
@@ -288,6 +331,7 @@ def due_rows(desk: Desk) -> list[tuple[Any, ...]]:
     return desk.rows("SELECT owner_id, written_at, done_at, writes FROM hub.model_retry_due ORDER BY owner_id")
 
 
+@both_programs
 def test_the_worker_continues_nothing_for_an_owner_without_an_open_mark(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -324,6 +368,7 @@ def test_the_worker_continues_nothing_for_an_owner_without_an_open_mark(
     assert due_rows(desk) == kept
 
 
+@both_programs
 @pytest.mark.parametrize("moved", ["rotation", "transfer"])
 def test_a_credential_change_that_is_no_write_starts_no_attempt(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, cursor: None, moved: str
@@ -338,11 +383,13 @@ def test_a_credential_change_that_is_no_write_starts_no_attempt(
     tasks = [failed(desk)[0] for _ in range(count)]
     at = desk.hub.clock.advance(1)
     stored = at - timedelta(hours=1) if moved == "rotation" else at
+    record = uuid7()
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, false)",
-        uuid7(),
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, true)",
+        record,
         desk.scene.writer.id,
+        _program[0].kind,
         b"ct",
         b"s" * 64,
         stored,
@@ -359,7 +406,7 @@ def test_a_credential_change_that_is_no_write_starts_no_attempt(
     assert marks(desk) == []
     no_worker(monkeypatch)
     desk.hub.clock.advance(1)
-    put_credential(desk, uuid7(), 1)
+    put_credential(desk, record, 2)
     scheduler_signals.wait()
     jobs.sweep(context)
     scheduler_signals.wait()
@@ -367,6 +414,7 @@ def test_a_credential_change_that_is_no_write_starts_no_attempt(
     assert marks(desk) == [(desk.scene.writer.id, False, 0)]
 
 
+@both_programs
 def test_a_task_whose_attempt_fails_on_the_worker_does_not_stop_the_others(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cursor: None
 ) -> None:
@@ -400,6 +448,7 @@ def test_a_task_whose_attempt_fails_on_the_worker_does_not_stop_the_others(
     assert marks(desk) == [(desk.scene.writer.id, False, 0)]
 
 
+@both_programs
 def test_the_job_passes_over_a_task_the_rules_refuse_and_an_attempt_that_failed_again(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, cursor: None
 ) -> None:
@@ -431,9 +480,7 @@ def test_the_job_passes_over_a_task_the_rules_refuse_and_an_attempt_that_failed_
     # the attempt of `due` ends failed for the same reason (written as data: the platform's own attempts of HOT-51 gave
     # up): it was created after the marked write, so it waits for the next write
     attempt = mains(desk, due[0])[1][0]
-    ended = "UPDATE hub.{} SET state = 'failed', state_reason = %s WHERE id = %s"
-    desk.execute(ended.format("session"), model_retry.REASON, attempt)
-    desk.execute(ended.format("task"), model_retry.REASON, due[0])
+    fail_again(desk, _program[0], due[0], attempt)
     assert [model_retry.catch_up(context) for _ in range(3)] == [0, 0, 0]
     assert len(mains(desk, due[0])) == 2
     assert len(mains(desk, refused[0])) == 1
@@ -509,6 +556,7 @@ START = str(UUID(int=0))
 """`after_id` of a mark whose cursor is at the start."""
 
 
+@both_programs
 def test_the_worker_continues_a_bounded_batch_per_pass_from_the_marks_cursor(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -525,9 +573,9 @@ def test_the_worker_continues_a_bounded_batch_per_pass_from_the_marks_cursor(
     attempts: list[str] = []
     real_attempt, real_pass = model_retry._attempt, model_retry.continue_later
 
-    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         attempts.append(str(task_id))
-        return real_attempt(context, owner, task_id, session_id)
+        return real_attempt(context, owner, task_id, session_id, serves)
 
     def one_pass(context: Any, owner: UUID) -> int:
         before = len(attempts)
@@ -548,6 +596,7 @@ def test_the_worker_continues_a_bounded_batch_per_pass_from_the_marks_cursor(
     assert cursor_of(desk) == (False, 0, found[4][0], ())
 
 
+@both_programs
 def test_a_write_during_a_pass_keeps_the_mark_open_from_the_start(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The race safety of the mark across bounded passes: a pass moves the cursor and closes the mark only while
     `writes` is the one it read. A write during a pass resets the cursor itself, and the pass then changes nothing; the
@@ -576,11 +625,12 @@ def test_a_write_during_a_pass_keeps_the_mark_open_from_the_start(desk: Desk, mo
     # a third write lands during the next pass: the pass moves nothing, the mark stays open at the start
     real = model_retry._attempt
 
-    def written(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def written(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         with desk.hub.pool.connection() as connection:
-            connection.execute(model_retry.MARK_SQL, (owner, desk.hub.clock()))
+            now = desk.hub.clock()
+            connection.execute(model_retry.MARK_SQL, (owner, now, _program[0].kind, now))
         monkeypatch.setattr(model_retry, "_attempt", real)
-        return real(context, owner, task_id, session_id)
+        return real(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "_attempt", written)
     assert model_retry.continue_later(context, owner) == 0
@@ -616,14 +666,15 @@ def spied(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     attempts: list[str] = []
     real = model_retry._attempt
 
-    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         attempts.append(str(task_id))
-        return real(context, owner, task_id, session_id)
+        return real(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "_attempt", attempt)
     return attempts
 
 
+@both_programs
 def test_a_task_whose_attempt_keeps_raising_is_retried_alone_with_a_back_off(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, cursor: None
 ) -> None:
@@ -698,6 +749,7 @@ def _rewritten(desk: Desk, monkeypatch: pytest.MonkeyPatch, record: str, found: 
     assert [continued(desk, task) for task, _session in found] == [True, True, False, False, True]
 
 
+@both_programs
 def test_a_full_list_of_raising_tasks_stops_the_walk_until_the_back_off(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -733,6 +785,7 @@ def test_a_full_list_of_raising_tasks_stops_the_walk_until_the_back_off(
     assert cursor_of(desk) == (False, 0, found[3][0], ())
 
 
+@both_programs
 def test_a_write_during_a_retry_keeps_the_mark_the_write_reset(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The race safety of the retry: it changes the mark only while `writes` is the one it read, so a write during it
     keeps its reset - the cursor at the start, no raised task, no back-off."""
@@ -750,9 +803,10 @@ def test_a_write_during_a_retry_keeps_the_mark_the_write_reset(desk: Desk, monke
     assert cursor_of(desk) == (True, 0, found[1][0], (broken,))
     real = model_retry._attempt
 
-    def written(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
-        desk.execute(model_retry.MARK_SQL, owner, desk.hub.clock())
-        return real(context, owner, task_id, session_id)
+    def written(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
+        now = desk.hub.clock()
+        desk.execute(model_retry.MARK_SQL, owner, now, _program[0].kind, now)
+        return real(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "_attempt", written)
     later(desk, model_retry.RETRY_BACKOFF.total_seconds())
@@ -761,6 +815,7 @@ def test_a_write_during_a_retry_keeps_the_mark_the_write_reset(desk: Desk, monke
     assert backoff_of(desk) == (0, None)
 
 
+@both_programs
 def test_the_cursor_only_moves_forward(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """Hint 2 of Review 1 at 8c3b007: a pass of the job and one of the worker overlap; the slower one read the cursor
     before the other moved it on, and its update never moves the cursor back."""
@@ -776,11 +831,11 @@ def test_the_cursor_only_moves_forward(desk: Desk, monkeypatch: pytest.MonkeyPat
     real = model_retry._attempt
     overlapping: list[int] = []
 
-    def overlapped(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def overlapped(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         monkeypatch.setattr(model_retry, "_attempt", real)
         # the other pass runs twice meanwhile: the same two tasks first, then the next two
         overlapping.extend(model_retry.continue_later(context, owner) for _ in range(2))
-        return real(context, owner, task_id, session_id)
+        return real(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "_attempt", overlapped)
     # the slower pass finds its two tasks continued by the other, and leaves the cursor past the fourth
@@ -793,6 +848,7 @@ def test_the_cursor_only_moves_forward(desk: Desk, monkeypatch: pytest.MonkeyPat
     assert all(continued(desk, task) for task, _session in found)
 
 
+@both_programs
 def test_an_attempt_created_after_the_marked_write_is_passed_over(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """A task whose newest main session was created after the marked write (an attempt that failed again for the same
     reason) is passed over without a transaction of its own and keeps no mark open."""
@@ -809,11 +865,11 @@ def test_an_attempt_created_after_the_marked_write_is_passed_over(desk: Desk, mo
     assert all(continued(desk, task) for task, _session in found)
     # the attempt fails again for the same reason (written as data), and the mark is open again from the start
     late = found[1][0]
-    ended = "UPDATE hub.{} SET state = 'failed', state_reason = %s WHERE id = %s"
-    desk.execute(ended.format("session"), model_retry.REASON, mains(desk, late)[1][0])
-    desk.execute(ended.format("task"), model_retry.REASON, late)
+    fail_again(desk, _program[0], late, mains(desk, late)[1][0])
     desk.execute(
-        "UPDATE hub.model_retry_due SET done_at = NULL, after_at = DEFAULT, after_id = DEFAULT WHERE owner_id = %s",
+        "UPDATE hub.model_retry_due SET done_at = NULL, after_at = DEFAULT, after_id = DEFAULT,"
+        " kinds = pg_catalog.jsonb_build_object(%s::text, written_at) WHERE owner_id = %s",
+        _program[0].kind,
         owner,
     )
     passed: list[str] = []
@@ -824,9 +880,10 @@ def test_an_attempt_created_after_the_marked_write_is_passed_over(desk: Desk, mo
     assert len(mains(desk, late)) == 2
 
 
+@both_programs
 def test_the_reads_of_the_owners_failed_tasks_take_the_partial_index(desk: Desk) -> None:
-    """`FAILED_SQL` and `DUE_SQL` name the state and the reason as constants, so even a prepared statement's generic
-    plan reads `task_model_access_failed` (hub migration `20261224160513_task_model_access_failed`) and none of the
+    """`FAILED_SQL` and `DUE_SQL` name the state and the reasons as constants, so even a prepared statement's generic
+    plan reads `task_access_failed` (hub migration `20261227164633_task_access_failed`) and none of the
     owner's other tasks; the job's read of the marks takes `model_retry_due_open`."""
     task, _session = failed(desk)
     owner = desk.scene.writer.id
@@ -834,13 +891,13 @@ def test_the_reads_of_the_owners_failed_tasks_take_the_partial_index(desk: Desk)
         # a retry reads only the tasks that raised, by their primary key (defect of Review 1 at 8c3b007)
         raised_plan = _generic_plan(connection, model_retry.RAISED_SQL, (([task], "uuid[]"), (owner, "uuid")))
         plans = [
-            _generic_plan(connection, model_retry.FAILED_SQL, ((owner, "uuid"), (model_retry.IN_REQUEST + 1, "int"))),
+            _generic_plan(connection, model_retry.FAILED_SQL, ((owner, "uuid"), (model_retry.RETRY_BATCH + 1, "int"))),
             _generic_plan(
                 connection, model_retry.DUE_SQL, ((owner, "uuid"), (owner, "uuid"), (owner, "uuid"), (21, "int"))
             ),
         ]
         marks_plan = _generic_plan(connection, model_retry.CATCH_UP_SQL, ((model_retry._FIRST, "uuid"), (20, "int")))
-    assert all("task_model_access_failed" in plan for plan in plans), plans
+    assert all("task_access_failed" in plan for plan in plans), plans
     # the cursor of `DUE_SQL` is a condition of the index scan, so the read starts at it (finding 1 at 30a48f7)
     assert any("Index Cond" in line and "state_at" in line for line in plans[1].splitlines()), plans[1]
     assert "model_retry_due_open" in marks_plan, marks_plan
@@ -1038,6 +1095,7 @@ def test_a_main_session_whose_worker_never_ran_is_placed_by_the_job(desk: Desk, 
     assert desk.task(task)["state"] == "starting"
 
 
+@both_programs
 def test_a_model_credential_without_a_device_shows_the_reason(desk: Desk) -> None:
     """The failure stays visible: no device is online when the worker places the attempt, so the task gets the reason
     a new task gets in the same state (the same rule)."""

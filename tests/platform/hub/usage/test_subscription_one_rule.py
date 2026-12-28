@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import secrets
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -23,7 +23,9 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models.choice import shared_with
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import accounts, shared, store
+from tests.platform.hub.models.test_access import _sealed
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_usage import _record, _use
 
@@ -105,7 +107,26 @@ def _other_kind(meter: Meter, owner: Actor, org: str) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    seen(meter.hub)
     _use(meter, record, owner, orgs=[org])
+    return record
+
+
+def _signed(meter: Meter, owner: Actor) -> str:
+    """A further record `owner` signed: the model picker counts only one the hub's verdict verifies."""
+    record, now = new_id(), meter.hub.clock()
+    header, ct, sig = _sealed(cast(Any, meter), record, owner.id)
+    meter.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, %s, false)",
+        record,
+        owner.id,
+        header,
+        ct,
+        sig,
+        now,
+        now,
+    )
     return record
 
 
@@ -115,9 +136,9 @@ def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter)
     second = _second_org(meter, stranger)
     _left(meter, stranger)
     # still released: shared with the organization by an active member, the operator's pool by the operator
-    named = _record(meter, reader, primary=False)
+    named = _signed(meter, reader)
     _use(meter, named, reader, orgs=[org])
-    pooled = _record(meter, admin, primary=False)
+    pooled = _signed(meter, admin)
     _use(meter, pooled, admin, pool=True)
     # (a) its owner left the organization its use names; the device still holds the owner's key through another one
     left = _record(meter, stranger, primary=False)
@@ -226,7 +247,7 @@ def test_an_organization_the_log_does_not_grant_gets_no_pool(meter: Meter) -> No
     assert _listed(writer) == _placed(meter, [org], platform, org) == set()
     with meter.hub.pool.connection() as connection:
         assert shared_with(connection, UUID(org), platform, meter.hub.clock()) == []
-        assert shared.released_in(connection, [], platform) == []
+        assert shared.released_in(connection, [], platform, kinds=shared.KINDS) == []
 
 
 def test_a_platform_device_is_told_the_pool_by_the_rule(meter: Meter) -> None:
@@ -237,7 +258,7 @@ def test_a_platform_device_is_told_the_pool_by_the_rule(meter: Meter) -> None:
     _use(meter, pooled, admin, pool=True)
     _platform(meter, operator=admin, granted=True)
     told = meter.state(device)["subscriptions"]
-    assert (told["api"], told["shared"]) == (10, [])  # a device of an organization: no pool (10: multi_agent on)
+    assert (told["api"], told["shared"]) == (11, [])  # a device of an organization: no pool (11: multi_agent on)
     meter.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", device.id)
     told = meter.state(device)["subscriptions"]
     assert told["shared"] == [{"subscription_id": pooled, "owner_id": admin.id, "orgs": [org]}]
@@ -288,7 +309,7 @@ def test_a_subscription_no_session_may_use_makes_no_duplicate(meter: Meter) -> N
 def test_the_rule_answers_each_organization_it_is_asked_for() -> None:
     """`Release.orgs`: the named organizations and those of the pool, once each, sorted."""
     first, second = "01930001-0000-7000-8000-000000000001", "01930001-0000-7000-8000-000000000002"
-    release = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM, (second,), (first, second))
+    release = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM[0], (second,), (first, second))
     assert release.orgs() == [first, second]
-    found: Any = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM, (), ())
+    found: Any = shared.Release(UUID(int=1), UUID(int=2), shared.FIRST_PROGRAM[0], (), ())
     assert found.orgs() == []

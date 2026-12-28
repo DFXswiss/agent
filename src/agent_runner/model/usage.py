@@ -79,7 +79,7 @@ from psycopg import AsyncConnection
 from agent_runner.billing import state as billing
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import access, limits, merge, operator, orders, relay, retry, revocation, served
+from agent_runner.model import access, merge, operator, orders, relay, retry, revocation, served
 from agent_runner.prompts import hub_queue
 from agent_runner.quota import after_limit
 from agent_runner.sessions.journal import ANSWERED, MAX_COUNT, JournalRecordInvalid, context_fact
@@ -212,8 +212,9 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
             item["at"] = record.ts
     if hub_queue.api(journal.env.desired):
         item["triggered_by"] = await acting.stamp(conn, session)
+    served_by = await served.of_request(conn, journal.env.desired, session, body)
     if served.api(journal.env.desired):
-        item.update(await served.of_request(conn, journal.env.desired, session, body))
+        item.update(served_by)
     await merge.add(conn, journal.env, item)
     remembered.last[session.id] = (item["context_used_tokens"], item["context_window_tokens"])
     _foreign(journal.env, session, body.get("status"), body.get("model"))
@@ -232,16 +233,17 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     # refusal did not end the turn, and its time is forgotten
     retry.note(journal.env, session.id, body.get("retry_after"), _order_of(journal.env, session.id))
     retry.answered(journal.env, session.id, body.get("status"), body.get("retry_after"))
+    # measurement only: after a `429` the quota of the subscription that served this request - not of what the session
+    # runs on by now (`model.served`) - is read at once and reported (ADR-818 section 10); the gateway's own `429` of
+    # the daily budget is no limit of the provider, so no read is brought forward for it
+    if not relayed and body.get(orders.GATEWAY_REFUSAL) is not True:
+        after_limit.observe(journal.env, body.get("status"), after_limit.key_of(served_by[served.FIELD]))
     if session.model_access == "subscription" and not relayed:
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None
         # the binding only names the entry the session's gateway was provisioned from
         bound = await operator.bound(context, session.id, conn)
         label = "subscription" if bound is None else access.OPERATOR
-        # measurement only: after a `429` the quota of this access is read at once and reported (ADR-818 section 10);
-        # the gateway's own `429` of the daily budget is no limit of the provider, so no read is brought forward for it
-        if body.get(orders.GATEWAY_REFUSAL) is not True:
-            after_limit.observe(journal.env, body.get("status"), limits.access_key(journal.env, session, bound))
         seen = revocation.Seen(body.get("status"), stamp, label, body.get("refusal"), body.get("model"))
         revocation.observe(journal.env, session, seen)
     provider = item["last_provider"]

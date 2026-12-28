@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_platform/errors.py",
+  "why": "Next steps after an error speak of the first or the second program.",
+  "found": {
+    "term": 4
+  }
+}

@@ -13,9 +13,10 @@ connection that has not ended). An organization that owns subscriptions (ADR-189
 those that hold its credential key now (`eligibility.ORG_KEY_HOLDER`: its active devices assigned to one of its
 workgroups with a wrap of the key's current epoch); its key is never sealed for the platform key, so a central executor
 measures it only while it is one of these devices. Of these,
-the device with the smallest ID polls. The answer is computed on every read, so the duty moves to the next device as
-soon as the polling device's heartbeat is older than the online window, and back when it returns; a device that is not
-online itself polls for nobody. `poll_owners(connection, device, now, window)` gives the owners of one device, sorted.
+the device with the newest runner polls, among equals the one with the smallest ID (below). The answer is computed on
+every read, so the duty moves to the next device as soon as the polling device's heartbeat is older than the online
+window, and back when it returns; a device that is not online itself polls for nobody. `poll_owners(connection, device,
+now, window)` gives the owners of one device, sorted.
 
 **Among central executors only** (rule E-62, ADR-538 section 2 and section 7 step P2; ADR-090 section 4): `central`
 names the central executors that take the measurement (`agent_hub.central.store.measuring`: named in a valid central
@@ -32,11 +33,27 @@ while `central` is empty: without a central executor nothing changes.
 The same rule decides which `quota` items the hub accepts (`agent_hub.usage.outbox`) and which device renews a further
 subscription (`agent_hub.subscriptions.routes`): only the polling device may report an owner's windows.
 
-**The second program's quota** (`reads_family`; decision of 2026-12-22, variant B, ADR-1027): the quota of the owner's
-login of the second program is read only by a central executor that takes the measurement, never by a device that
-provides VMs (rule E-62; decision A of KONZEPT E-78 allows no further extension). The device that reads it is the
-polling device above when that device is such an executor; otherwise no device is elected for it - also for every
-owner while `central` is empty. The election of the first program's subscription stays as above.
+**One election for both programs** (ADR-1027 section 2, ADR-1882): the device elected for an owner reads the quota of
+every subscription of the owner, of the first and of the second program (`quota.family`), and renews them. One login is
+excepted: a person's primary full login of `claude_subscription` is renewed only by a central executor (ADR-1882,
+"Built: the need of every login"; 05-runner.md section 10.6), so an elected runner device only reads it. No program has
+an election, a candidate or a refusal of its own; without an eligible central executor both share the election among the
+online devices and leave it together (KONZEPT part D, "E-95").
+
+**The newest runner first**: without an eligible central executor the online device with the newest runner
+(`hub.device.runner_version`, an unknown version last) polls, among equals the one with the smallest ID, for every owner
+alike. A runner from before the release that reads both programs outside a central executor reads the first one alone
+and would leave the owner's second program unread for as long as it held the duty; its version is lower than that of
+every runner that reads both, so it holds the duty only while no online device of the owner has such a runner. Among
+central executors the smallest ID decides alone: each reads both programs since the reading exists.
+
+**A device that cannot open a record steps back**: a device that repeatedly fails to open a record it is elected for
+says so (`quota.unopened`, `hub.quota_unopened`, `opened_failed`). Of the candidates above the one with the fewest such
+records of the owner polls, then the newest runner and the smallest ID as before. A failure counts for `UNOPENED_S` and
+only while the record has the version that did not open, so the duty returns with a new version or after that time. It
+changes no candidate: with an eligible central executor only the online central executors are asked, one that fails
+included, and an owner whose candidates all fail keeps the order of before. The renewal stays with one device while the
+duty moves (`agent_hub.credentials.claims`).
 """
 
 from __future__ import annotations
@@ -77,7 +94,7 @@ _ONLINE = (
 )
 _USER_ELIGIBLE = (
     "SELECT a.user_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
-    " d.device_id = ANY(%(central)s::uuid[]) AS central,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central, dv.runner_version,"
     + _ONLINE.format(device="d.device_id")
     + " FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
@@ -95,17 +112,21 @@ _ORG_ELIGIBLE = (
     # devices assigned to one of its workgroups with a wrap of its current epoch; no organization's key is sealed for
     # the platform key, so a central executor measures an organization only while it is one of these devices
     "SELECT DISTINCT w.org_id AS owner_id, d.device_id, dv.kind = 'platform' AS platform,"
-    " d.device_id = ANY(%(central)s::uuid[]) AS central,"
+    " d.device_id = ANY(%(central)s::uuid[]) AS central, dv.runner_version,"
     + _ONLINE.format(device="d.device_id")
     + ORG_KEY_HOLDER
     + " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = w.org_id AND c.kind = ANY(%(kinds)s::text[]))"
 )
+UNOPENED_S = 3600
+"""How long a record a device could not open counts against it (module docstring)."""
+_UNOPENED = (
+    "(SELECT count(*) FROM hub.credential uc JOIN hub.quota_unopened u ON u.credential_id = uc.id"
+    " AND u.version = uc.version WHERE uc.owner_id = x.owner_id AND uc.kind = ANY(%(kinds)s::text[])"
+    " AND u.device_id = x.device_id AND u.failed_at > %(unopened)s)"
+)
 _ELIGIBLE_OWNERS = (
-    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.online FROM ("
-    + _USER_ELIGIBLE
-    + " UNION "
-    + _ORG_ELIGIBLE
-    + ") x WHERE {owner}"
+    "SELECT x.owner_id, x.device_id, x.platform, x.central, x.runner_version, x.online,"
+    f" {_UNOPENED} AS unopened FROM (" + _USER_ELIGIBLE + " UNION " + _ORG_ELIGIBLE + ") x WHERE {owner}"
 )
 """The credentials of an owner are one probe of the index `credential_owner_kinds` (owner_id, kind) (hub migration
 `20261217172331_quota_push_indexes`): without it the read scanned every stored credential (100,000 rows at the volume
@@ -133,12 +154,15 @@ every device, and not at all without one (ADR-1191: the election over every owne
 took up to 22 ms of `GET /v1/device/state` on one core); the answer is the same."""
 OWNERS = "x.owner_id = ANY(%(owners)s::uuid[])"
 # Per owner: with an eligible central executor only the online central executors are candidates, without one every
-# online eligible device; the candidate with the smallest ID polls.
+# online eligible device; of the candidates the one with the fewest records it could not open polls, without a central
+# executor then the newest runner, then the smallest ID.
 _POLL = (
     "SELECT e.owner_id FROM ({eligible}) e GROUP BY e.owner_id"
     " HAVING CASE WHEN bool_or(e.central)"
-    " THEN min(e.device_id::text) FILTER (WHERE e.online AND e.central)"
-    " ELSE min(e.device_id::text) FILTER (WHERE e.online) END = %(device)s ORDER BY e.owner_id"
+    " THEN (array_agg(e.device_id::text ORDER BY e.unopened, e.device_id::text)"
+    " FILTER (WHERE e.online AND e.central))[1]"
+    " ELSE (array_agg(e.device_id::text ORDER BY e.unopened, e.runner_version DESC NULLS LAST, e.device_id::text)"
+    " FILTER (WHERE e.online))[1] END = %(device)s ORDER BY e.owner_id"
 )
 _POLL_OWNERS = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=OWNERS))
 _POLL_OWNER = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=ONE_OWNER))
@@ -155,6 +179,7 @@ def _params(
     return {
         "kinds": list(kinds),
         "since": now - timedelta(seconds=window),
+        "unopened": now - timedelta(seconds=UNOPENED_S),
         "owner": None if owner is None else str(owner),
         "central": sorted({str(UUID(str(item))) for item in central}),
     }
@@ -201,23 +226,19 @@ def polls_for(
     return bool(poll_owners(connection, device_id, now, window, owner_id, central=central, kinds=kinds))
 
 
-def reads_family(
-    connection: Connection,
-    device_id: UUID | str,
-    owner_id: UUID | str,
-    now: datetime,
-    window: int,
-    *,
-    central: Iterable[UUID | str] = (),
-    kinds: Sequence[str] = SUBSCRIPTION_KINDS,
-) -> bool:
-    """The device reads the quota of the owner's login of the second program now (module docstring, "The second
-    program's quota"): it is one of the central executors that take the measurement and the device that polls the
-    owner. With no such executor no device is elected, and nothing is read from the database for it."""
-    listed = {str(UUID(str(item))) for item in central}
-    if str(UUID(str(device_id))) not in listed:
-        return False
-    return polls_for(connection, device_id, owner_id, now, window, central=listed, kinds=kinds)
+def opened_failed(
+    connection: Connection, *, record: UUID, owner: UUID, device: UUID, version: int, now: datetime
+) -> None:
+    """Keep that the device could not open the owner's record at `version`; nothing for a record that has another
+    version by now or belongs to another owner."""
+    connection.execute(
+        "INSERT INTO hub.quota_unopened (credential_id, device_id, version, failed_at)"
+        " SELECT c.id, %s, c.version, %s FROM hub.credential c WHERE c.id = %s AND c.owner_id = %s AND c.version = %s"
+        " AND c.kind = ANY(%s::text[])"
+        " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
+        " failed_at = EXCLUDED.failed_at",
+        (device, now, record, owner, version, list(SUBSCRIPTION_KINDS)),
+    )
 
 
 def central_for(

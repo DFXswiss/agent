@@ -8,7 +8,7 @@
 // and memoizes the rows with `sameItem` (a projection builds new objects, the comparison is on the content); the
 // actions come from `EntryContext` (stable while the board's writer right and directory are unchanged). The Markdown
 // is parsed only once the row comes near the viewport (`Near`).
-import { createContext, lazy, Suspense, useContext, useState } from 'react';
+import { createContext, lazy, Suspense, useContext, useEffect, useState } from 'react';
 import { sendErrorCode } from '../../core/tasks/send';
 import {
   type BoardEntry,
@@ -48,6 +48,8 @@ export interface EntryActions {
   readonly onEdit: (entry: BoardEntry, text: string) => Promise<void>;
   readonly onDelete: (entry: BoardEntry) => Promise<void>;
   readonly onHistory: (entry: BoardEntry) => void;
+  /** A person began to edit the entry here (`on`), or ended it: the search of the page keeps it meanwhile. */
+  readonly onEditing?: (id: string, on: boolean) => void;
 }
 
 /** The actions of the board's rows (provided by the board). */
@@ -106,6 +108,12 @@ function Entry({ entry, actions }: { readonly entry: BoardEntry; readonly action
   const { t } = useI18n();
   const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const { onEditing } = actions;
+  useEffect(() => {
+    if (!editing || onEditing === undefined) return;
+    onEditing(entry.id, true);
+    return () => onEditing(entry.id, false);
+  }, [editing, onEditing, entry.id]);
   const changeable = actions.writer && !entry.deleted && !editing && !confirm;
   return (
     <>
@@ -195,6 +203,9 @@ export function EntryItem({ item }: { readonly item: BoardItem }) {
 
 /** The key of a board item (stable across projections). */
 export const itemKey = (item: BoardItem): string => item.key;
+
+/** The canvas of the notes: side by side as far as the width allows. */
+export const NOTES = 'grid grid-cols-1 items-start gap-4 sm:grid-cols-[repeat(auto-fill,minmax(14rem,1fr))]';
 
 // the design's sticky note: radius 8, a 1 px line on the surface; the row menu opens beyond the note, so the note
 // keeps no paint containment of the list's rows

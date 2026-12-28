@@ -285,8 +285,8 @@ The order is WP-00 first, then the packages without an ADR-538 dependency, then 
 
 ### WP-24  Quota measurement, renewal and the credential caches: the hub names who measures and when
 - items: MQ-47, MQ-48, MQ-49, MQ-50, MQ-51, MQ-52, CR-06, CR-07, CR-09, CR-11, CR-12
-- files: `src/agent_runner/credentials/cache.py`, `src/agent_runner/credentials/subscriptions.py`, `src/agent_runner/quota/further.py`, `src/agent_runner/quota/need.py`, `src/agent_runner/quota/openrouter.py`, `src/agent_runner/quota/operator.py`, `src/agent_runner/quota/reader.py`, `src/agent_runner/quota/renewal.py`, `src/agent_runner/quota/tasks.py`, `src/agent_hub/subscriptions/need.py`,
-  `src/agent_hub/subscriptions/store.py`, `src/agent_hub/subscriptions/device_state.py`, `src/agent_hub/subscriptions/jobs.py`, `src/agent_hub/credentials/records.py`
+- files: `src/agent_runner/credentials/cache.py`, `src/agent_runner/credentials/subscriptions.py`, `src/agent_runner/quota/further.py`, `src/agent_runner/quota/need.py`, `src/agent_runner/quota/openrouter.py`, `src/agent_runner/quota/own_logins.py`, `src/agent_runner/quota/reader.py`, `src/agent_runner/quota/renewal.py`, `src/agent_runner/quota/tasks.py`,
+  `src/agent_hub/subscriptions/need.py`, `src/agent_hub/subscriptions/store.py`, `src/agent_hub/subscriptions/device_state.py`, `src/agent_hub/subscriptions/jobs.py`, `src/agent_hub/credentials/records.py`
 - hub decides: the hub names the measuring central executor per owner and pool entry and the time of the next measurement, renewal or re-seal (`quota_poll_owners[]` with `next_at`, or the job itself), judges what an unmeasurable subscription needs, starts a login at the provider only as its own decision,
   and resolves write conflicts of a record by its version rule (`epoch` and `attempts` named in the answer); the device-side caches and their reconciliation are removed with ADR-538 P6
 - depends on: WP-00, WP-21, WP-26, ADR-538 P2, ADR-538 P5 (MQ-52, CR-12), ADR-538 P6 (CR-07, CR-09)

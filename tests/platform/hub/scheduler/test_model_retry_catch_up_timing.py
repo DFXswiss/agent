@@ -1,14 +1,17 @@
 """U-HUB-scheduler (timing, ADR-1191, ADR-2431): the reads of the attempts after a model credential stay within 100 ms
 per statement whatever the history: the credential write's read of the owner's failed tasks (`model_retry.FAILED_SQL`,
-at most `IN_REQUEST + 1` rows), and the job `scheduler.reschedule` (`model_retry.catch_up`) when nothing is due and when
-a write's mark is due.
+at most `RETRY_BATCH + 1` rows), and the job `scheduler.reschedule` (`model_retry.catch_up`) when nothing is due and
+when a write's mark is due.
+
+The test runs once per agent program: the tasks that are not pinned and fail `model_access_unavailable`, and tasks
+pinned to the second program that fail `combination_unavailable`, each with the credential that serves them.
 
 The scene, chosen, not read from production (production records how often a task fails for want of model access, not
 this history):
 
 - `OWNER_TASKS` further tasks of the owner, idle or closed (the owner's history the write's read must not go through);
 - `HISTORIC` tasks of `HISTORIC_OWNERS` other owners that failed for want of model access and stayed failed, each with
-  a failed main session (entries of the partial index `task_model_access_failed` of other owners);
+  a failed main session (entries of the partial index `task_access_failed` of other owners);
 - `DONE_MARKS` done marks of other owners in `hub.model_retry_due` (credential writes whose tasks were continued);
 - `REFUSED` tasks of the owner that failed for want of model access before the real ones, each newest main session
   stopped by a person, so the rules refuse every attempt (`retry.planned`): an owner with many due tasks, all of them
@@ -53,6 +56,8 @@ from agent_hub.sessions import model_retry, taskstate
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.test_admin_private_access_timing import BOUND
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler import access_cases
+from tests.platform.hub.scheduler.access_cases import PROGRAMS, Case
 from tests.platform.hub.scheduler.test_after_answer_timing import ROOM
 from tests.platform.hub.seeding import seeding
 from tests.platform.hub.tasks.support import Desk
@@ -91,11 +96,11 @@ _HISTORY_SEED = (
     # the other owners' tasks that failed for want of model access, and their failed main sessions
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, state_reason, created_at, state_at, last_activity_at)"
     " SELECT md5('mf-t' || g)::uuid, %(org)s, %(wg)s, md5('mf-o' || (g %% %(historic_owners)s))::uuid, 'failed',"
-    " 'model_access_unavailable', %(at)s - make_interval(secs => g), %(at)s - make_interval(secs => g), %(at)s"
+    " %(reason)s, %(at)s - make_interval(secs => g), %(at)s - make_interval(secs => g), %(at)s"
     " FROM generate_series(1, %(historic)s) g",
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, state_reason, created_at, ended_at)"
     " SELECT md5('mf-s' || g)::uuid, md5('mf-t' || g)::uuid, %(org)s, %(wg)s,"
-    " md5('mf-o' || (g %% %(historic_owners)s))::uuid, 0, 'failed', 'model_access_unavailable',"
+    " md5('mf-o' || (g %% %(historic_owners)s))::uuid, 0, 'failed', %(reason)s,"
     " %(at)s - make_interval(secs => g), %(at)s - make_interval(secs => g) FROM generate_series(1, %(historic)s) g",
     # the done marks of other owners
     "INSERT INTO hub.model_retry_due (owner_id, written_at, done_at, writes)"
@@ -104,12 +109,12 @@ _HISTORY_SEED = (
     # the owner's tasks that failed for want of model access before the due ones, each newest main session stopped by
     # a person (`session.control` `stop`): every attempt the rules refuse (`retry.planned`)
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, state_reason, created_at, state_at, last_activity_at)"
-    " SELECT md5('mr-t' || g)::uuid, %(org)s, %(wg)s, %(owner)s, 'failed', 'model_access_unavailable',"
+    " SELECT md5('mr-t' || g)::uuid, %(org)s, %(wg)s, %(owner)s, 'failed', %(reason)s,"
     " %(at)s - make_interval(secs => g), %(at)s - make_interval(secs => g), %(at)s"
     " FROM generate_series(1, %(refused)s) g",
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, state_reason, created_at, ended_at)"
     " SELECT md5('mr-s' || g)::uuid, md5('mr-t' || g)::uuid, %(org)s, %(wg)s, %(owner)s, 0, 'failed',"
-    " 'model_access_unavailable', %(at)s - make_interval(secs => g), %(at)s - make_interval(secs => g)"
+    " %(reason)s, %(at)s - make_interval(secs => g), %(at)s - make_interval(secs => g)"
     " FROM generate_series(1, %(refused)s) g",
     "INSERT INTO hub.audit (seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id,"
     " target_kind, target_id, detail, prev_hash, hash)"
@@ -117,6 +122,15 @@ _HISTORY_SEED = (
     " 'session.control', 'ok', %(org)s, %(wg)s, md5('mr-t' || g)::uuid, md5('mr-s' || g)::uuid, 'session',"
     " md5('mr-s' || g)::uuid::text, '{\"action\": \"stop\"}'::jsonb, md5('mr-p' || g) || md5('mr-q' || g),"
     " md5('mr-h' || g) || md5('mr-j' || g) FROM generate_series(1, %(refused)s) g",
+    # a task of the second program is pinned, and the decision of its session names what it is missing
+    "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+    " SELECT id, %(program)s, %(family)s, %(kind)s, %(at)s FROM hub.task"
+    " WHERE state = 'failed' AND state_reason = %(reason)s AND %(program)s::text IS NOT NULL"
+    " ON CONFLICT (task_id) DO NOTHING",
+    "INSERT INTO hub.session_access (session_id, seq, cause, applied, decided_at)"
+    ' SELECT id, 1, \'{"trigger": "start", "detail": "credential"}\'::jsonb, false, %(at)s FROM hub.session'
+    " WHERE state = 'failed' AND state_reason = %(reason)s AND %(program)s::text IS NOT NULL"
+    " ON CONFLICT (session_id) DO UPDATE SET cause = EXCLUDED.cause",
 )
 
 
@@ -129,12 +143,12 @@ def statements(monkeypatch: pytest.MonkeyPatch) -> timing.Timings:
     return found
 
 
-def _scene(desk: Desk, database: HubDatabase) -> list[tuple[str, str]]:
+def _scene(desk: Desk, database: HubDatabase, case: Case) -> list[tuple[str, str]]:
     """The scene of the module docstring; the owner's model credential is stored after the due tasks failed, as data,
     so no path continued them and no mark is open yet."""
     desk.online(desk.scene.device, ROOM)
     desk.offline(desk.scene.other_device)
-    started = [desk.started() for _ in range(TASKS)]
+    started = [access_cases.started(desk, case) for _ in range(TASKS)]
     sessions = [session for _, session in started]
     for _task, session in started:
         desk.walk(session, "vm_assigning")
@@ -146,20 +160,21 @@ def _scene(desk: Desk, database: HubDatabase) -> list[tuple[str, str]]:
             " s.device_id, 0, 'failed', CASE WHEN n %% 2 = 0 THEN %s ELSE 'agent_exited' END, s.agent_kind,"
             " s.created_at - make_interval(secs => n), s.created_at - make_interval(secs => n)"
             " FROM hub.session s CROSS JOIN generate_series(1, %s) n WHERE s.id = ANY(%s::uuid[])",
-            (model_retry.REASON, HISTORY, uuid_array(sessions)),
+            (case.reason, HISTORY, uuid_array(sessions)),
         )
     desk.execute(
         "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = ANY(%s::uuid[])",
-        model_retry.REASON,
+        case.reason,
         uuid_array(sessions),
     )
     at = desk.hub.clock.advance(1)
     desk.execute(
         "UPDATE hub.task SET state = 'failed', state_reason = %s, state_at = %s WHERE id = ANY(%s::uuid[])",
-        model_retry.REASON,
+        case.reason,
         at,
         [task for task, _ in started],
     )
+    program, family, kind = case.pin or (None, None, None)
     [(org, wg)] = desk.rows("SELECT org_id, wg_id FROM hub.task WHERE id = %s", started[0][0])
     # the history as the test server's superuser, outside the hub's measure, then a quiet database
     with database.admin() as admin:
@@ -179,20 +194,26 @@ def _scene(desk: Desk, database: HubDatabase) -> list[tuple[str, str]]:
                     "done_marks": DONE_MARKS,
                     "refused": REFUSED,
                     "audits": int(head[0]),
+                    "reason": case.reason,
+                    "program": program,
+                    "family": family,
+                    "kind": kind,
                 },
             )
     at = desk.hub.clock.advance(1)
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
-        " is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, true)",
+        " is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, true)",
         uuid7(),
         desk.scene.writer.id,
+        case.kind,
         b"ct",
         b"s" * 64,
         at,
         at,
     )
     quiet(database, "hub.task", "hub.session", "hub.model_retry_due", "hub.credential", "hub.audit")
+    quiet(database, "hub.session_access")
     return started
 
 
@@ -237,16 +258,14 @@ def _passes(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, int]]:
     return found
 
 
-def _volume(desk: Desk, owner: str) -> tuple[int, int, int, int]:
+def _volume(desk: Desk, owner: str, case: Case) -> tuple[int, int, int, int]:
     """The scene as the test reads it: the owner's tasks, the tasks that failed for want of model access, such main
     sessions and the done marks, each asserted against the module docstring."""
     [(owned,)] = desk.rows("SELECT count(*) FROM hub.task WHERE owner_id = %s", owner)
-    [(entries,)] = desk.rows(
-        "SELECT count(*) FROM hub.task WHERE state = 'failed' AND state_reason = %s", model_retry.REASON
-    )
+    [(entries,)] = desk.rows("SELECT count(*) FROM hub.task WHERE state = 'failed' AND state_reason = %s", case.reason)
     [(failed_sessions,)] = desk.rows(
         "SELECT count(*) FROM hub.session WHERE depth = 0 AND state = 'failed' AND state_reason = %s",
-        model_retry.REASON,
+        case.reason,
     )
     [(done,)] = desk.rows("SELECT count(*) FROM hub.model_retry_due WHERE done_at IS NOT NULL")
     assert owned == TASKS + OWNER_TASKS + REFUSED
@@ -292,19 +311,20 @@ def _ms(values: list[float]) -> str:
 
 
 @pytest.mark.timeout(2400)
+@pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
 def test_the_reads_after_a_credential_stay_within_100_ms(
-    desk: Desk, migrated_db: HubDatabase, statements: timing.Timings, monkeypatch: pytest.MonkeyPatch
+    desk: Desk, migrated_db: HubDatabase, statements: timing.Timings, monkeypatch: pytest.MonkeyPatch, case: Case
 ) -> None:
-    started = _scene(desk, migrated_db)
+    started = _scene(desk, migrated_db, case)
     tasks = [task for task, _ in started]
     owner = desk.scene.writer.id
-    owned, entries, failed_sessions, done = _volume(desk, owner)
+    owned, entries, failed_sessions, done = _volume(desk, owner, case)
 
-    # 1. the credential write's read of the owner's failed tasks: at most `IN_REQUEST + 1` rows, from the index
-    write_reads, found = _timed(desk, model_retry.FAILED_SQL, (owner, model_retry.IN_REQUEST + 1))
-    assert len(found) == model_retry.IN_REQUEST + 1
+    # 1. the credential write's read of the owner's failed tasks: at most `RETRY_BATCH + 1` rows, from the index
+    write_reads, found = _timed(desk, model_retry.FAILED_SQL, (owner, model_retry.RETRY_BATCH + 1))
+    assert len(found) == model_retry.RETRY_BATCH + 1
     # the oldest failures first: tasks of the `REFUSED`
-    assert {str(task) for task, _session in found} <= _refused(desk, model_retry.IN_REQUEST + 1)
+    assert {str(task) for task, *_rest in found} <= _refused(desk, model_retry.RETRY_BATCH + 1)
 
     # 2. the job with nothing due: no open mark
     context: Any = desk.hub.app.state.hub
@@ -319,7 +339,7 @@ def test_the_reads_after_a_credential_stay_within_100_ms(
 
     # 3. a credential write's mark due (the worker never ran): the job continues the owner's tasks and places them
     at = desk.hub.clock.advance(1)
-    desk.execute("INSERT INTO hub.model_retry_due (owner_id, written_at) VALUES (%s, %s)", owner, at)
+    desk.execute(model_retry.MARK_SQL, owner, at, case.kind, at)
     limit = model_retry.RETRY_BATCH + 1
     due_reads, middle_reads = _due_reads(desk, owner)
     passes = _passes(monkeypatch)
@@ -343,9 +363,9 @@ def test_the_reads_after_a_credential_stay_within_100_ms(
     heaviest_worker = max(worker, key=lambda item: item.largest)
     per_pass = sorted(count for _owner, count in passes)
     print(
-        f"ADR-2431 model_retry: owner {owned} tasks, {entries} tasks failed for want of model access"
+        f"ADR-2431 model_retry of {case.kind}: owner {owned} tasks, {entries} tasks failed for want of model access"
         f" ({failed_sessions} such main sessions), {done} done marks;"
-        f" the write's read (FAILED_SQL, limit {model_retry.IN_REQUEST + 1}) slowest {max(write_reads) * 1000:.1f} ms"
+        f" the write's read (FAILED_SQL, limit {model_retry.RETRY_BATCH + 1}) slowest {max(write_reads) * 1000:.1f} ms"
         f" of {READS} ({_ms(write_reads)});"
         f" nothing due: the job's read of the marks alone slowest {max(mark_reads) * 1000:.1f} ms ({_ms(mark_reads)}),"
         f" {READS} runs of the job, {sum(i.count for i in idle)} statements, largest {largest_idle * 1000:.1f} ms;"
@@ -370,18 +390,20 @@ def test_the_reads_after_a_credential_stay_within_100_ms(
     over = [(item.shape.text, round(item.largest * 1000, 1)) for item in job + worker if item.largest >= BOUND]
     assert over == []
     assert model_retry.catch_up(context) == 0
-    _raising(desk, context, sweep, tasks, monkeypatch)
+    _raising(desk, context, sweep, tasks, monkeypatch=monkeypatch, case=case)
 
 
-def _raising(desk: Desk, context: Any, sweep: Any, tasks: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
+def _raising(
+    desk: Desk, context: Any, sweep: Any, tasks: list[str], *, monkeypatch: pytest.MonkeyPatch, case: Case
+) -> None:
     """Part 4 (defect of Review 1 at 8c3b007): the `TASKS` fail again for want of model access (as data, as the scene
     wrote them), a new write marks the owner due for `REFUSED + TASKS` tasks, and the attempt of the oldest of them
     raises on every try. The walk goes through every due task once, the job's runs during the back-off read the mark
     only, each retry tries the raising task alone, and after `MAX_RETRIES` retries it is given up and the mark done."""
     owner = desk.scene.writer.id
-    broken, tries, attempted = _fail_again(desk, tasks, monkeypatch)
+    broken, tries, attempted = _fail_again(desk, tasks, monkeypatch, case)
     at = desk.hub.clock.advance(1)
-    desk.execute(model_retry.MARK_SQL, owner, at)
+    desk.execute(model_retry.MARK_SQL, owner, at, case.kind, at)
     measured = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", measured)
     passes = _passes(monkeypatch)
@@ -423,14 +445,14 @@ def _raising(desk: Desk, context: Any, sweep: Any, tasks: list[str], monkeypatch
     worker = [item for item in statements if item.owner == WORKER]
     per_walk = sorted(count for _owner, count in walk)
     print(
-        f"ADR-2431 model_retry with one task raising on every attempt: a mark due for {REFUSED + TASKS} tasks;"
-        f" the walk: {len(walk)} passes in {walked:.1f} s, every due task once, statements per pass largest"
-        f" {per_walk[-1]}, median {per_walk[len(per_walk) // 2]}; {READS} runs of the job during the back-off,"
-        f" statements per pass {sorted({count for _owner, count in waiting})}; {model_retry.MAX_RETRIES} retries"
-        f" ({len(retried)} passes, statements per pass {[count for _owner, count in retried]}), the raising task"
-        f" tried {len(tries)} times, then given up and the mark done; all job statements {sum(i.count for i in job)},"
-        f" largest {max(i.largest for i in job) * 1000:.1f} ms; all worker statements {sum(i.count for i in worker)},"
-        f" largest {max(i.largest for i in worker) * 1000:.1f} ms"
+        f"ADR-2431 model_retry of {case.kind} with one task raising on every attempt: a mark due for"
+        f" {REFUSED + TASKS} tasks; the walk: {len(walk)} passes in {walked:.1f} s, every due task once, statements per"
+        f" pass largest {per_walk[-1]}, median {per_walk[len(per_walk) // 2]}; {READS} runs of the job during the"
+        f" back-off, statements per pass {sorted({count for _owner, count in waiting})}; {model_retry.MAX_RETRIES}"
+        f" retries ({len(retried)} passes, statements per pass {[count for _owner, count in retried]}), the raising"
+        f" task tried {len(tries)} times, then given up and the mark done; all job statements"
+        f" {sum(i.count for i in job)}, largest {max(i.largest for i in job) * 1000:.1f} ms; all worker"
+        f" statements {sum(i.count for i in worker)}, largest {max(i.largest for i in worker) * 1000:.1f} ms"
     )
     assert len(walk) == -(-(REFUSED + TASKS) // model_retry.RETRY_BATCH)
     assert per_walk[-1] <= PASS_STATEMENTS
@@ -442,7 +464,9 @@ def _raising(desk: Desk, context: Any, sweep: Any, tasks: list[str], monkeypatch
     assert over == []
 
 
-def _fail_again(desk: Desk, tasks: list[str], monkeypatch: pytest.MonkeyPatch) -> tuple[str, list[str], list[str]]:
+def _fail_again(
+    desk: Desk, tasks: list[str], monkeypatch: pytest.MonkeyPatch, case: Case
+) -> tuple[str, list[str], list[str]]:
     """The scene of part 4: the `TASKS`' attempts and tasks failed again for want of model access (as data), and the
     attempt of the oldest due task raising on every try; that task, its tries and every attempt from now on."""
     at = desk.hub.clock.advance(1)
@@ -456,12 +480,13 @@ def _fail_again(desk: Desk, tasks: list[str], monkeypatch: pytest.MonkeyPatch) -
     ]
     desk.execute(
         "UPDATE hub.session SET state = 'failed', state_reason = %s WHERE id = ANY(%s::uuid[])",
-        model_retry.REASON,
+        case.reason,
         newest,
     )
+    access_cases.lacking(desk, case, *(str(session) for session in newest))
     desk.execute(
         "UPDATE hub.task SET state = 'failed', state_reason = %s, state_at = %s WHERE id = ANY(%s::uuid[])",
-        model_retry.REASON,
+        case.reason,
         at,
         tasks,
     )
@@ -476,9 +501,9 @@ def _fail_again(desk: Desk, tasks: list[str], monkeypatch: pytest.MonkeyPatch) -
             raise RuntimeError("deadlock detected")
         return real_lock(connection, task_id)
 
-    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID) -> int | None:
+    def attempt(context: Any, owner: UUID, task_id: UUID, session_id: UUID, serves: Any) -> int | None:
         attempted.append(str(task_id))
-        return real_attempt(context, owner, task_id, session_id)
+        return real_attempt(context, owner, task_id, session_id, serves)
 
     monkeypatch.setattr(model_retry, "lock_task", lock)
     monkeypatch.setattr(model_retry, "_attempt", attempt)

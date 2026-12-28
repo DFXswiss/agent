@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-hub-leads.response.json",
+  "title": "GET /v1/workgroups/{wg}/hub-leads response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/hub-leads (ADR-1417 addendum The hub leads every pull request, the owner's order of 2026-12-28): whether the hub leads the pull requests of the workgroup - on, it switches the working mode coordinator on for the tasks whose open pull requests nobody leads and decides them as a hub that leads; without a row enabled is false and the other fields are null.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "set_by": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "set_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "enabled",
+    "set_by",
+    "set_at"
+  ],
+  "additionalProperties": false
+}

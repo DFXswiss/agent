@@ -662,6 +662,7 @@ describe('the to-dos of a task', () => {
       rows: [],
       nextAfter: null,
       openTodos: 0,
+      total: null,
     });
   });
 
@@ -734,6 +735,13 @@ describe('the to-dos of a task', () => {
     expect(page).toMatchObject({ nextAfter: 3, openTodos: 3 });
     await readTaskTodos(t.context, t.org, t.wg, TASK, 3);
     expect(t.client.of(`GET /v1/tasks/${TASK}/todos`).at(-1)!.target).toBe(`/v1/tasks/${TASK}/todos?after=3`);
+    // a page of ten, with the hub's number of every to-do
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => ({ ...todosAnswer([], 0), total: 12 }));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, 3, 10)).total).toBe(12);
+    expect(t.client.calls.at(-1)!.target).toBe(`/v1/tasks/${TASK}/todos?after=3&limit=10`);
+    // an older hub names no number
+    t.client.on(`GET /v1/tasks/${TASK}/todos`, () => todosAnswer([], 0));
+    expect((await readTaskTodos(t.context, t.org, t.wg, TASK, null, 10)).total).toBeNull();
   });
 
   it('takes no task.todo_add of another operation or type as the text of a to-do', async () => {

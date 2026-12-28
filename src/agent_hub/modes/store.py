@@ -3,8 +3,9 @@
 Every write goes through `switch_on` or `switch_off` in the caller's transaction (the task locked by the caller), and
 the only callers are the three ways of ADR-098 section 3: the person routes and task creation (`modes.routes`,
 `tasks.service`: ways `web`, `tool`, `inherited`), the device route of an executing `task.mode` (way `sentence`), the
-revocation when a chooser loses `wg:write` (`modes.signals`) and, for the mode `coordinator` alone and only while the
-switch `hub_leads_pulls` is on, the hub's enrolment (`coordinator.enrol`, way `hub`). A test holds this list closed
+revocation when a chooser loses `wg:write` (`modes.signals`) and, for the mode `coordinator` alone and only for a task
+of a workgroup whose setting `coordinator.hubleads` is on, the hub's enrolment (`coordinator.enrol`, way `hub`). A test
+holds this list closed
 (no default, E-19).
 
 - `switch_on`: a mode that is on already is answered unchanged (no audit); otherwise the row becomes `on` with the
@@ -42,7 +43,8 @@ ON, OFF = "on", "off"
 WEB, TOOL, SENTENCE, INHERITED = "web", "tool", "sentence", "inherited"
 HUB_WAY = "hub"
 """The way of the mode `coordinator` the hub itself switches on for the task of an open pull request while it leads
-every one (switch `hub_leads_pulls`, `agent_hub.coordinator.enrol`, ADR-098 addendum of 2026-12-24): no person's
+every one of its workgroup (`agent_hub.coordinator.hubleads`, `agent_hub.coordinator.enrol`, ADR-098 addendum of
+2026-12-24): no person's
 choice, recorded with the task's owner."""
 PERSON, SESSION, CHOOSER_LEFT = "person", "session", "chooser_left"
 _COLUMNS = "mode, version, chosen_by, way, origin_task, changed_at"

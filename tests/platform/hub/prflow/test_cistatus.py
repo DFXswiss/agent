@@ -8,10 +8,12 @@ The writer (`StatusWriter`) against a fake provider."""
 
 from __future__ import annotations
 
+import ast
 import dataclasses
 import json
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -25,8 +27,9 @@ from agent_hub.coordinator import light, machine
 from agent_hub.coordinator import store as coordinator
 from agent_hub.coordinator.writes import RATE_LIMITED, SENT
 from agent_hub.crypto.ids import uuid7
+from agent_hub.dfx_app import provider
 from agent_hub.dfx_app.provider import DfxAppError
-from agent_hub.prflow import cistatus, routes
+from agent_hub.prflow import cistatus, live, plan, ready_writer, routes
 from agent_hub.prflow.cistatus import Entry, StatusWriter
 from agent_hub.pulls import derive
 from tests.platform.hub.conftest import FixedClock
@@ -109,26 +112,47 @@ def _run(
     flow: str = FLOW,
     event: str | None = "workflow_dispatch",
     attempt: int = 1,
+    branch: str | None = "feature",
+    title: str | None = None,
 ) -> None:
-    """The run as the mirror keeps its newest delivery."""
+    """The run as the mirror keeps its newest delivery; with a `title` that delivery is stored as well."""
+    seq = 1
+    if title is not None:
+        seq = run * 10 + attempt
+        body = json.dumps({"action": status, "workflow_run": {"id": run, "display_title": title}}).encode()
+        owner.execute(
+            "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, headers, body, size, digest,"
+            " received_at) VALUES (%s, %s, %s, 'workflow_run', '{}', %s, %s, %s, %s) ON CONFLICT DO NOTHING",
+            (seq, f"invented-{seq}", uuid7(), body, len(body), b"\x00" * 32, at),
+        )
     owner.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
-        " conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at, source)"
-        " VALUES (%s, %s, %s, %s, %s, 1, %s, %s, '{}', %s, %s, %s, %s, 1, now(), now(), 'delivery')"
+        " conclusion, linked_numbers, created_at, event, owner, fact_digest, seq, as_of, written_at, source,"
+        " head_branch) VALUES (%s, %s, %s, %s, %s, 1, %s, %s, '{}', %s, %s, %s, %s, %s, now(), now(), 'delivery',"
+        " %s)"
         " ON CONFLICT (id, attempt, owner) DO UPDATE SET status = EXCLUDED.status, conclusion = EXCLUDED.conclusion",
-        (run, MIRROR_ID, head, attempt, flow, status, conclusion, at, event, REPO.split("/")[0], b"\x00" * 32),
+        (
+            *(run, MIRROR_ID, head, attempt, flow, status, conclusion, at, event, REPO.split("/")[0], b"\x00" * 32),
+            *(seq, branch),
+        ),
     )
 
 
 def _started(
-    owner: Connection, repo: UUID, at: datetime, *outcomes: str, head: str = HEAD, kind: str = "ci_dispatch"
+    owner: Connection,
+    repo: UUID,
+    at: datetime,
+    *outcomes: str,
+    head: str = HEAD,
+    kind: str = "ci_dispatch",
+    number: int = 7,
 ) -> None:
     """A start of the light checks the hub recorded, with its outcomes."""
     key = UUID(str(uuid7())).hex * 2
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
-        " VALUES (%s, %s, %s, 7, %s, %s, %s, 'live', '{\"records\": \"true\"}', %s)",
-        (uuid7(), ORG, repo, head, kind, key, at),
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'live', '{\"records\": \"true\"}', %s)",
+        (uuid7(), ORG, repo, number, head, kind, key, at),
     )
     for outcome in outcomes:
         owner.execute(
@@ -151,10 +175,30 @@ def _push(owner: Connection, repo: UUID, head: str) -> None:
     owner.execute("UPDATE hub.core_pull SET head_sha = %s, review1_on_head = false WHERE repo_id = %s", (head, repo))
 
 
+def _second(owner: Connection) -> None:
+    """The pull request 8 at `NEXT`, else as the pull request 7."""
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, 8, title, author, draft, state, base, 'other', %s, created_at, now(), class, counted, merge_ready,"
+        " release, now(), written_by FROM hub.core_pull",
+        (uuid7(), NEXT),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT repo_id, 8, org_id, %s, base_ref, facts, true, now(), now() FROM hub.core_pull_facts",
+        (NEXT,),
+    )
+
+
 def _pass(
-    pool: Pool, now: datetime, writer: Posting, known: Mapping[str, routes.Chain] | None = None
+    pool: Pool,
+    now: datetime,
+    writer: Posting,
+    known: Mapping[str, routes.Chain] | None = None,
+    pace: live.Pace | None = None,
 ) -> dict[str, int]:
-    return cistatus.run_pass(pool, now, writer, origin=ORIGIN, known=CHAIN if known is None else known)
+    return cistatus.run_pass(pool, now, writer, origin=ORIGIN, known=CHAIN if known is None else known, pace=pace)
 
 
 def _shown(pool: Pool, now: datetime) -> tuple[str, str, str]:
@@ -164,6 +208,12 @@ def _shown(pool: Pool, now: datetime) -> tuple[str, str, str]:
     [(sha, entry)] = writer.posts
     assert sha == HEAD
     return entry.state, entry.description, entry.url
+
+
+@pytest.fixture(autouse=True)
+def _none_due(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No head waits since another test."""
+    monkeypatch.setattr(cistatus, "_DUE", {})
 
 
 @pytest.fixture
@@ -483,18 +533,7 @@ def test_one_pass_reads_no_more_than_its_pages(
 ) -> None:
     monkeypatch.setattr(cistatus, "PAGE", 1)
     monkeypatch.setattr(cistatus, "PAGES", 1)
-    owner.execute(
-        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
-        " repo_id, 8, title, author, draft, state, base, 'other', %s, created_at, now(), class, counted, merge_ready,"
-        " release, now(), written_by FROM hub.core_pull",
-        (uuid7(), NEXT),
-    )
-    owner.execute(
-        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) SELECT repo_id, 8, org_id, %s, base_ref, facts, true, now(), now() FROM hub.core_pull_facts",
-        (NEXT,),
-    )
+    _second(owner)
     assert _shown(hub_pool, clock())[2] == PAGE_URL
     monkeypatch.setattr(cistatus, "PAGES", 2)
     writer = Posting()
@@ -569,7 +608,7 @@ def test_a_carried_review_is_named_and_the_head_still_needs_its_own_run(clock: F
 def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.MonkeyPatch) -> None:
     """The baseline carry (ADR-1525) keeps Review 1 for a head the reader has no review of."""
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
-    row += [None, None, None, None, None, None, None, None, 0, None, [], None]
+    row += [None, None, None, None, None, None, None, 0, None, None, False, False, None]
     row += ["no_defect", True, None, None, None, None, None]
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
@@ -579,6 +618,65 @@ def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.Mo
     found = cistatus._eligible(row, CHAIN[REPO])
     assert found is not None
     assert (found.review1, found.carried) == ("clean", False)
+    at = datetime(2026, 12, 28, tzinfo=UTC)
+    row[17:20], row[26:28] = [at, at, ["claimed", "refused:limited_github_403"]], [True, True]
+    found = cistatus._eligible(row, CHAIN[REPO])
+    assert found is not None
+    assert found.start is not None
+    assert (found.start.last, found.start.repeats) == (True, False)
+    row[26] = False  # of an earlier open cycle: the reopened pull request waits for a start of its own
+    found = cistatus._eligible(row, CHAIN[REPO])
+    assert found is not None
+    assert found.start is None
+
+
+OWN_ROW: dict[str, Any] = {"check_details": {"ignores": [["hub/pull request flow", "ignore_own_task"]]}}
+"""The kept facts of #3760 and #3762 on 2026-12-28: the pull request ignores a row for its own task."""
+
+
+def test_the_entry_names_a_refused_row_and_its_reason_in_every_state(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: "the start is due" and later "passed", while nothing said why the head is not merged. The state stays
+    the one of the light checks, and the words go once the row is accepted."""
+    now, named = clock(), "; ignore_own_task: hub/pull request flow"
+    _reviewed(owner, repo)
+    _facts(owner, repo, **OWN_ROW)
+    assert _shown(hub_pool, now) == ("pending", f"the start is due{named}", PAGE_URL)
+    assert _pass(hub_pool, now, Posting()) == {}  # posted once
+    _started(owner, repo, now, "claimed", "done")
+    assert _shown(hub_pool, now)[:2] == ("pending", f"started, waits for the run{named}")
+    _run(owner, 901, "completed", now, conclusion="success")
+    assert _shown(hub_pool, now) == ("success", f"passed{named}", _run_url(901))
+    _facts(owner, repo)
+    assert _shown(hub_pool, now)[:2] == ("success", "passed")
+
+
+def test_a_refused_row_is_named_at_once_where_the_head_would_have_no_entry(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Before Review 1 while the task works, and where the page lists the runs by itself; facts of an earlier head and
+    an entry that did not read name nothing."""
+    task = _task(owner, repo)
+    _coordinated(owner, task, _kept_state(clock, step=machine.QUICK, wait_reason=machine.QUICK_RUNNING))
+    _facts(owner, repo, head=NEXT, **OWN_ROW)
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    _facts(owner, repo, check_details={"ignores": [["a.csv", "ignore_unread"]]})
+    assert _pass(hub_pool, clock(), Posting()) == {}
+    _facts(owner, repo, **OWN_ROW)
+    said = "not started: no clean Review 1 yet; ignore_own_task: hub/pull request flow"
+    assert _shown(hub_pool, clock()) == ("pending", said, PAGE_URL)
+    owner.execute("DELETE FROM hub.core_head_light")
+    _run(owner, 901, "completed", clock(), conclusion="success", event="pull_request")
+    assert _shown(hub_pool, clock())[:2] == ("success", "passed; ignore_own_task: hub/pull request flow")
+
+
+def test_a_long_row_is_cut_and_the_reason_and_the_number_of_the_others_stay() -> None:
+    rows = [("r" * 300, "ignore_task_closed"), ("b", "ignore_unnamed"), ("c", "ignore_too_far")]
+    said = cistatus._with_refused(Entry("failure", "f" * 140, PAGE_URL), rows).description
+    assert len(said) == cistatus.DESCRIPTION_MAX
+    assert "; ignore_task_closed: r" in said
+    assert said.endswith("r… (+2 more)")
 
 
 def test_a_head_that_moves_during_the_run_leaves_the_run_to_its_own_entry(
@@ -609,37 +707,118 @@ def test_a_start_of_the_head_before_that_ran_on_the_next_one_says_nothing_about_
     _push(owner, repo, NEXT)
     _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
     _pass(hub_pool, now, writer)
-    assert writer.posts == [(NEXT, Entry("pending", UNLED, PAGE_URL))]
-    # a run by hand later counts, and so does one the head's own start explains
-    later = now + cistatus.MOVED + timedelta(seconds=1)
-    _run(owner, 902, "completed", later, conclusion="failure", head=NEXT)
-    _pass(hub_pool, later, writer)
+    waits = Entry("pending", "waits for the run of ci.yml", _run_url(901), 901)
+    assert writer.posts == [(NEXT, waits)]
+    # one start makes one run: a second red one in those two minutes proves that one of them is the head's
+    _run(owner, 902, "completed", now + timedelta(seconds=9), conclusion="failure", head=NEXT)
+    _pass(hub_pool, now, writer)
     assert writer.posts[-1] == (NEXT, Entry("failure", "failed: ci.yml", _run_url(902), 902))
-    head = _head(start=cistatus.Start(now, now, ("claimed",)), other_start=now)
-    own = cistatus.Run(903, "ci.yml", "completed", "failure", now, "workflow_dispatch")
-    assert cistatus.of_runs(head, [own]) == Entry("failure", "failed: ci.yml", _run_url(903), 903)
-    stray = dataclasses.replace(head, start=None)
-    assert cistatus.of_runs(stray, [own]) is None
-    for counted in (dataclasses.replace(own, conclusion="success"), dataclasses.replace(own, created_at=None)):
-        assert cistatus.of_runs(stray, [counted]) is not None
-    # one start sends one run of a workflow: the next one was started by hand, and so was one the page lists by itself
-    by_hand = dataclasses.replace(own, id=904, created_at=now + timedelta(seconds=30))
-    assert cistatus.of_runs(stray, [by_hand, own]) == Entry("failure", "failed: ci.yml", _run_url(904), 904)
-    assert cistatus.of_runs(stray, [dataclasses.replace(own, event="push")]) is not None
+    # and one by hand later counts by itself
+    later = now + cistatus.MOVED + timedelta(seconds=1)
+    _run(owner, 903, "completed", later, conclusion="failure", head=NEXT)
+    _pass(hub_pool, later, writer)
+    assert writer.posts[-1] == (NEXT, Entry("failure", "failed: ci.yml", _run_url(903), 903))
 
 
-@pytest.mark.parametrize(("conclusion", "state"), [("failure", "failure"), ("cancelled", "error")])
-def test_a_later_run_that_is_not_green_never_hides_behind_an_earlier_green_one(
-    clock: FixedClock, conclusion: str, state: str
+@pytest.mark.parametrize("named", [HEAD, NEXT])
+def test_a_title_that_names_the_commit_decides_alone_whose_run_it_is(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, named: str
 ) -> None:
-    """Also within the two minutes after a start of another head, where the first run that fails is left out."""
+    now, writer = clock(), Posting()
+    _started(owner, repo, now, "claimed", "done")
+    _push(owner, repo, NEXT)
+    at, title = now + timedelta(seconds=3), f'platform-pr-check "light" for {named}'
+    _run(owner, 901, "completed", at, conclusion="failure", head=NEXT, title=title)
+    _pass(hub_pool, now, writer)
+    failed, waits = Entry("failure", "failed: ci.yml", _run_url(901), 901), Entry("pending", UNLED, PAGE_URL)
+    assert writer.posts == [(NEXT, failed if named == NEXT else waits)]
+
+
+def _dispatched(run: int, conclusion: str | None, at: datetime | None, **change: Any) -> cistatus.Run:
+    """A run of a start or by hand that ended, or still goes without a `conclusion`."""
+    status = "in_progress" if conclusion is None else "completed"
+    return cistatus.Run(run, "ci.yml", status, conclusion, at, "workflow_dispatch", "feature", **change)
+
+
+def test_whose_run_it_is(clock: FixedClock) -> None:
+    """The rule in the order of the module docstring."""
+    now, stray = clock(), frozenset({"a"})
+    red = _dispatched(901, "failure", now, strays=stray)
+    assert cistatus.own(red, HEAD) is None
+    assert cistatus.own(dataclasses.replace(red, strays=frozenset()), HEAD) is True
+    assert cistatus.own(dataclasses.replace(red, names=HEAD), HEAD) is True
+    assert cistatus.own(dataclasses.replace(red, names=NEXT), HEAD) is False
+    # no dispatch made it, or an attempt of it succeeded
+    assert cistatus.own(dataclasses.replace(red, event="push", names=NEXT), HEAD) is True
+    assert cistatus.own(dataclasses.replace(red, succeeded=True, names=NEXT), HEAD) is True
+    # without its time nothing tells which starts may have made it
+    assert cistatus.own(_dispatched(901, "failure", None), HEAD) is None
+    assert cistatus.of_runs(_head(), [_dispatched(901, "failure", None)]) == Entry(
+        "pending", "waits for the run of ci.yml", _run_url(901), 901
+    )
+
+
+def test_a_run_whose_starts_ran_nothing_is_not_in_doubt_and_a_title_with_one_commit_is_read(clock: FixedClock) -> None:
+    """`_traced` with the answers of its two statements."""
     now = clock()
-    green = cistatus.Run(901, "ci.yml", "completed", "success", now + timedelta(seconds=5), "workflow_dispatch")
-    later = cistatus.Run(902, "ci.yml", "completed", conclusion, now + timedelta(seconds=60), "workflow_dispatch")
-    for before in (green, dataclasses.replace(green, created_at=now - timedelta(minutes=5))):
-        found = cistatus.of_runs(_head(other_start=now), [later, before])
-        assert found is not None
-        assert (found.state, found.run_id) == (state, 902)
+    runs = [dataclasses.replace(_dispatched(number, "failure", now), names=None) for number in range(901, 907)]
+    titles = {901: HEAD, 902: f"{HEAD} {NEXT}", 903: HEAD[1:], 904: HEAD + "a", 905: "light", 906: "light"}
+    outcomes = {902: ["claimed", "done"], 903: ["claimed", "stale"], 904: ["claimed", "refused:limited_github_403"]}
+    outcomes[905] = ["claimed"]
+    asked: list[Any] = []
+
+    def execute(statement: str, params: Mapping[str, Any]) -> Any:
+        asked.append((statement, params["ids"]))
+        if statement == cistatus._TITLES:
+            told = [(run, f'"display_title":"for {title}","x":"{NEXT}"'.encode()) for run, title in titles.items()]
+            return SimpleNamespace(fetchall=lambda: told)
+        return SimpleNamespace(fetchall=lambda: [(run, f"start {run}", now, ends) for run, ends in outcomes.items()])
+
+    found = cistatus._traced(SimpleNamespace(execute=execute), [(_head(), run, run.id) for run in runs])
+    assert asked == [(cistatus._TITLES, list(range(901, 907))), (cistatus._STRAYS, list(range(902, 907)))]
+    assert [run.names for _, run in found] == [HEAD, None, None, None, None, None]
+    assert [cistatus.own(run, HEAD) for _, run in found] == [True, None, True, True, None, True]
+
+
+def test_a_run_in_doubt_is_claimed_only_where_every_possible_answer_says_the_same(clock: FixedClock) -> None:
+    now, one, two = clock(), frozenset({"a"}), frozenset({"a", "b"})
+
+    def shown(*runs: cistatus.Run) -> tuple[str, int | None]:
+        entry = cistatus.of_runs(_head(), runs)
+        assert entry is not None
+        return entry.state, entry.run_id
+
+    def at(run: int, conclusion: str | None, strays: frozenset[str] = frozenset()) -> cistatus.Run:
+        return _dispatched(run, conclusion, now + timedelta(seconds=run - 900), strays=strays)
+
+    assert shown(at(901, "failure", one)) == ("pending", 901)
+    assert shown(at(901, "failure", one), at(902, "timed_out", one)) == ("failure", 902)
+    assert shown(at(901, "failure", two), at(902, "failure", one)) == ("pending", 902)
+    assert shown(at(901, "failure", one), at(902, None, one)) == ("pending", 902)
+    assert shown(at(901, None, one), at(902, "failure", one), at(903, "failure", one)) == ("failure", 903)
+    # beside a run that is surely the head's
+    assert shown(at(901, "success"), at(902, "failure", one), at(903, "failure", one)) == ("failure", 903)
+    assert shown(at(901, "failure"), at(902, "failure", one)) == ("failure", 901)
+    assert shown(at(901, "success"), at(902, "failure", one)) == ("pending", 902)
+    assert shown(at(901, "failure", one), at(902, "success")) == ("success", 902)
+
+
+@pytest.mark.parametrize("conclusion", ["failure", "cancelled"])
+def test_a_later_run_that_is_not_green_never_hides_behind_an_earlier_green_one(
+    clock: FixedClock, conclusion: str
+) -> None:
+    """Also one in doubt: the entry then claims neither."""
+    now = clock()
+    green = _dispatched(901, "success", now + timedelta(seconds=5))
+    later = _dispatched(902, conclusion, now + timedelta(seconds=60))
+    found = cistatus.of_runs(_head(), [later, green])
+    assert found is not None
+    assert (found.state, found.run_id) == ("failure" if conclusion == "failure" else "error", 902)
+    doubted = dataclasses.replace(later, strays=frozenset({"a"}))
+    waits = Entry("pending", "waits for the run of ci.yml", _run_url(902), 902)
+    assert cistatus.of_runs(_head(), [doubted, green]) == waits
+    ended = Entry("error", "ended without a result: ci.yml", _run_url(902), 902)
+    assert cistatus.of_runs(_head(left=True), [doubted, green]) == ended
 
 
 def test_a_run_by_hand_that_is_run_again_and_fails_shows_its_failure(
@@ -737,12 +916,423 @@ def test_a_workflow_whose_start_was_refused_ends_the_entry_of_the_other_one(cloc
     assert cistatus.desired(head, [green], late, PAGE_URL) == ended
 
 
-def test_a_start_refused_before_any_request_ends_the_entry_of_several_workflows_at_once(clock: FixedClock) -> None:
+@pytest.mark.parametrize("code", ["not_found", "cross_tenant", "permission_missing", "platform_ci"])
+def test_a_start_refused_before_any_request_ends_the_entry_of_several_workflows_at_once(
+    clock: FixedClock, code: str
+) -> None:
     now = clock()
-    start = cistatus.Start(now, now, ("claimed", "refused:not_found"))
+    start = cistatus.Start(now, now, ("claimed", f"refused:{code}"))
     head = _head(repo="DFXswiss/agent", review1="clean", workflows=("ci.yml", "static.yml"), start=start)
     entry = cistatus.desired(head, [], now, PAGE_URL)
-    assert entry == Entry("error", "not started: the start was refused (not_found)", PAGE_URL)
+    assert entry == Entry("error", f"not started: the start was refused ({code})", PAGE_URL)
+
+
+CLIENT = frozenset(
+    {
+        *("_repo_parts", "role", "_client", "_scope", "_installation_on", "_grant", "_token", "_current_further"),
+        *("_fresh", "verify"),
+    }
+)
+"""The functions of the provider that make the client of a start, before its first request."""
+
+
+def test_every_lasting_refusal_of_the_client_of_a_start_is_known() -> None:
+    """Read from the provider's code, so a new refusal there is not forgotten here."""
+    tree = ast.parse(Path(provider.__file__).read_text(encoding="utf-8"))
+    makers = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in CLIENT]
+    assert {node.name for node in makers} == CLIENT
+    refusals = [
+        call.args[0]
+        for maker in makers
+        for call in ast.walk(maker)
+        if isinstance(call, ast.Call) and call.args and ast.unparse(call.func) in ("DfxAppError", "self._refuse")
+    ]
+    codes = {
+        text.value
+        for refusal in refusals
+        for text in ast.walk(refusal)
+        if isinstance(text, ast.Constant) and isinstance(text.value, str)
+    }
+    # a start has no authorization of a person, and GitHub answers `unauthorized` to a request itself as well
+    others = {"authorization_missing", "authorization_mismatch", "unauthorized"}
+    assert codes - ready_writer.TRANSIENT - others == cistatus.NO_CLIENT
+
+
+@pytest.mark.parametrize(("name", "minutes"), [("DFXswiss/agent", 0), ("DFXswiss/app", 15.1)])
+def test_the_last_refusal_by_the_rate_limit_ends_as_a_start_that_no_attempt_follows(
+    clock: FixedClock, name: str, minutes: float
+) -> None:
+    """Red before: it counted as one that is planned again, so the entry waited 35 minutes for nothing."""
+    now = clock()
+    start = cistatus.Start(now, now, ("claimed", "refused:limited_github_403"), last=True)
+    workflows = ("ci.yml", "static.yml")
+    head = _head(repo=name, review1="clean", workflows=workflows, start=start)
+    entry = cistatus.desired(head, [], now + timedelta(minutes=minutes), PAGE_URL)
+    assert entry == Entry("error", "not started: the start was refused (limited_github_403)", PAGE_URL)
+    if minutes:
+        entry = cistatus.desired(head, [], now + timedelta(minutes=15), PAGE_URL)
+        assert entry is not None
+        assert entry.state == "pending"  # its one recovery may still come
+    again = dataclasses.replace(head, start=dataclasses.replace(start, last=False))
+    entry = cistatus.desired(again, [], now + timedelta(minutes=35), PAGE_URL)
+    assert entry is not None
+    assert entry.state == "pending"
+
+
+def test_a_start_that_was_never_sent_ends_the_entry_only_once_no_attempt_follows(clock: FixedClock) -> None:
+    now, late = clock(), clock() + timedelta(hours=2)
+    for start in (cistatus.Start(now, None, ()), cistatus.Start(now, now, ("stale",))):
+        head = _head(repo="DFXswiss/agent", review1="clean", start=start)
+        assert cistatus.desired(head, [], late, PAGE_URL) == Entry("pending", "the start is due", PAGE_URL)
+        given_up = dataclasses.replace(head, start=dataclasses.replace(start, last=True))
+        said = "not started: the hub could not send the start"
+        assert cistatus.desired(given_up, [], late, PAGE_URL) == Entry("error", said, PAGE_URL)
+
+
+def test_an_entry_that_ended_without_a_run_keeps_its_words_until_a_run_shows(clock: FixedClock) -> None:
+    now = clock()
+    for kept in (
+        Entry("error", cistatus.UNRUN, PAGE_URL),
+        Entry("error", "not started: the start was refused (github_403)", PAGE_URL),
+    ):
+        head = _head(left=True, kept=kept)
+        assert cistatus.desired(head, [], now, PAGE_URL) == kept
+        green = cistatus.Run(901, "ci.yml", "completed", "success", now, "workflow_dispatch")
+        assert cistatus.desired(head, [green], now, PAGE_URL) == Entry("success", "passed", _run_url(901), 901)
+
+
+def _behind_row(kept: Entry) -> list[Any]:
+    """A row of `cistatus.BEHIND`."""
+    row = [ORG, uuid7(), 7, REPO, HEAD, ["ci.yml"], MIRROR_ID, "invented-org", kept.state, kept.description, kept.url]
+    return [*row, kept.run_id, 0, None, None, 7, False]
+
+
+def test_a_head_left_behind_leaves_out_what_it_left_out_while_it_was_open(clock: FixedClock) -> None:
+    now = clock()
+    waits, runs = Entry("pending", UNLED, PAGE_URL), Entry("pending", "runs", _run_url(901), 901)
+    ended, failed = Entry("error", cistatus.UNRUN, PAGE_URL), Entry("failure", "failed: ci.yml", _run_url(901), 901)
+    red = _dispatched(901, "failure", now + timedelta(seconds=3))
+    foreign, doubted = dataclasses.replace(red, names=NEXT), dataclasses.replace(red, strays=frozenset({"a"}))
+
+    def shown(kept: Entry, *found: cistatus.Run) -> Entry | None:
+        head = cistatus._left(_behind_row(kept))
+        assert head is not None
+        return cistatus.desired(head, found, now, PAGE_URL)
+
+    for kept in (waits, ended, runs):
+        assert shown(kept, foreign) == ended
+        assert shown(kept, red) == failed
+        assert shown(kept, doubted) == Entry("error", "ended without a result: ci.yml", _run_url(901), 901)
+    # an entry whose run the mirror lost stays as it is
+    assert shown(runs) is None
+    assert shown(runs, dataclasses.replace(foreign, id=902)) is None
+
+
+@pytest.mark.parametrize("ran", [False, True])
+def test_a_start_of_the_head_before_says_nothing_about_a_pull_request_that_ended(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, ran: bool
+) -> None:
+    """Sent for `HEAD`, it runs on `NEXT` and is refused there, before or after the entry ended without a run."""
+    now, writer = clock(), Posting()
+
+    def refused() -> None:
+        at = now + timedelta(seconds=3)
+        _run(owner, 901, "completed", at, conclusion="failure", head=NEXT, title=f"platform-pr-check for {HEAD}")
+
+    _started(owner, repo, now, "claimed", "done")
+    _push(owner, repo, NEXT)
+    if ran:
+        refused()
+    _pass(hub_pool, now, writer)
+    _ended(owner, now)
+    late = now + cistatus.NO_RUN
+    _pass(hub_pool, late, writer)
+    refused()
+    assert _pass(hub_pool, late, writer) == {}
+    ended = Entry("error", cistatus.UNRUN, PAGE_URL)
+    assert writer.posts == [(NEXT, Entry("pending", UNLED, PAGE_URL)), (NEXT, ended)]
+    # its own run counts, whenever it arrives
+    _run(owner, 902, "completed", now, conclusion="failure", head=NEXT, title=f"platform-pr-check for {NEXT}")
+    _pass(hub_pool, late, writer)
+    assert writer.posts[-1] == (NEXT, Entry("failure", "failed: ci.yml", _run_url(902), 902))
+
+
+@pytest.mark.parametrize("case", [(7, False), (8, False), (7, True), (8, True)])
+def test_the_run_of_one_pull_request_shows_whichever_of_two_with_its_commit_closes_first(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, case: tuple[int, bool]
+) -> None:
+    """The pull request 7 started a run on `HEAD` that really fails; 8 sent a start for `NEXT`, moved to `HEAD`, and
+    its own run was refused there. Red before: once 8 closed first, its start hid the failure of 7's run."""
+    (first, titled), now, writer = case, clock(), Posting()
+    _second(owner)
+    _started(owner, repo, now, "claimed", "done")
+    _run(owner, 901, "in_progress", now, title=f"check for {HEAD}" if titled else None)
+    assert _pass(hub_pool, now, writer) == {"done": 2}
+    _started(owner, repo, now, "claimed", "done", head=NEXT, number=8)
+    owner.execute("UPDATE hub.core_pull SET head_sha = %s WHERE number = 8", (HEAD,))
+    for number in (7, 8):
+        closed = now if number == first else now + timedelta(seconds=20)
+        owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE number = %s", (closed, number))
+    _run(owner, 901, "completed", now, conclusion="failure", title=f"check for {HEAD}" if titled else None)
+    if titled:  # without a title the refused run of 8 is in doubt, and nothing is claimed beside it
+        at = now + timedelta(seconds=9)
+        _run(owner, 902, "completed", at, conclusion="failure", branch="other", title=f"check for {NEXT}")
+    _pass(hub_pool, now + cistatus.NO_RUN + timedelta(seconds=20), writer)
+    assert writer.posts[-1] == (HEAD, Entry("failure", "failed: ci.yml", _run_url(901), 901))
+
+
+@pytest.mark.parametrize("case", [((), False), ((), True), (("claimed", "stale"), False), (("claimed", "stale"), True)])
+def test_a_start_of_the_head_that_was_never_sent_does_not_make_a_foreign_run_its_own(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, case: tuple[tuple[str, ...], bool]
+) -> None:
+    """Red before: such a start of `HEAD` counted as one that explains the run of `NEXT`'s start on it."""
+    (outcomes, ended), now, writer = case, clock(), Posting()
+    _started(owner, repo, now - timedelta(minutes=30), *outcomes)
+    _pass(hub_pool, now, writer)
+    _started(owner, repo, now, "claimed", "done", head=NEXT)
+    _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure")
+    if ended:
+        _ended(owner, now)
+        now += cistatus.NO_RUN
+    _pass(hub_pool, now, writer)
+    assert "failure" not in [entry.state for _, entry in writer.posts]
+    said = ("error", "ended without a result: ci.yml") if ended else ("pending", "waits for the run of ci.yml")
+    assert writer.posts[-1] == (HEAD, Entry(*said, _run_url(901), 901))
+
+
+def test_a_run_by_hand_before_a_push_and_a_return_never_brings_the_failure_of_the_run_in_between(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """The entry of `HEAD` is older than the start of `NEXT`, whose run lands on `HEAD` again; then the head is pushed
+    over. Red before: the time of that entry was taken for the time the head was left."""
+    now, writer = clock(), Posting()
+    _run(owner, 901, "in_progress", now)
+    _pass(hub_pool, now, writer)
+    now += timedelta(minutes=5)
+    _started(owner, repo, now, "claimed", "done", head=NEXT)
+    _run(owner, 902, "completed", now + timedelta(seconds=9), conclusion="failure")
+    _push(owner, repo, "3" * 40)
+    _run(owner, 901, "completed", now, conclusion="cancelled")
+    _pass(hub_pool, now, writer)
+    said = [entry for sha, entry in writer.posts if sha == HEAD]
+    ended = Entry("error", "ended without a result: ci.yml", _run_url(902), 902)
+    assert said == [Entry("pending", "runs", _run_url(901), 901), ended]
+
+
+def test_the_first_write_of_a_head_that_failed_is_tried_again_after_the_pull_request_ended(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: it left a row without a state, which no scan of the heads left behind read."""
+    now = clock()
+    _run(owner, 901, "completed", now, conclusion="success")
+    assert _pass(hub_pool, now, Posting("held:unreachable")) == {"held:unreachable": 1}
+    _ended(owner, now)
+    late = now + cistatus.NO_RUN
+    assert _pass(hub_pool, late, Posting("held:unreachable")) == {"held:unreachable": 1}
+    assert _pass(hub_pool, late, Posting()) == {}  # not before its time
+    late += timedelta(seconds=60)
+    assert _shown(hub_pool, late) == ("success", "passed", _run_url(901))
+    assert _pass(hub_pool, late, Posting()) == {}
+
+
+def test_a_head_pushed_over_while_its_run_goes_ends_with_that_run_alone(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """The run of `HEAD`'s start lands on `NEXT` before one by hand there; a third head's start changes nothing."""
+    now, writer, third = clock(), Posting(), "3" * 40
+    _started(owner, repo, now, "claimed", "done")
+    _push(owner, repo, NEXT)
+    later = now + timedelta(minutes=3)
+    _run(owner, 902, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
+    _run(owner, 901, "in_progress", later, head=NEXT)
+    _pass(hub_pool, later, writer)
+    assert writer.posts == [(NEXT, Entry("pending", "runs", _run_url(901), 901))]
+    _push(owner, repo, third)
+    _started(owner, repo, now + timedelta(minutes=5), "claimed", "done", head=third)
+    _run(owner, 901, "completed", later, conclusion="cancelled", head=NEXT)
+    _pass(hub_pool, now + timedelta(minutes=5), writer)
+    ended = Entry("error", "ended without a result (cancelled): ci.yml", _run_url(901), 901)
+    assert [entry for sha, entry in writer.posts if sha == NEXT][1:] == [ended]
+
+
+def test_a_failed_write_of_a_pull_request_that_ended_is_tried_again(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: the entry stayed red for good when the write of the green second attempt failed before the merge."""
+    now = clock()
+    _run(owner, 901, "completed", now, conclusion="failure")
+    assert _shown(hub_pool, now)[0] == "failure"
+    _run(owner, 901, "completed", now, conclusion="success", attempt=2)
+    assert _pass(hub_pool, now, Posting("held:unreachable")) == {"held:unreachable": 1}
+    _ended(owner, now)
+    late = now + cistatus.NO_RUN
+    assert _shown(hub_pool, late) == ("success", "passed", _run_url(901))
+    assert _pass(hub_pool, late, Posting()) == {}
+
+
+def test_every_page_of_the_heads_left_behind_is_read(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three heads pushed over at one time, a page of one: the first two still go, and the last one's end is posted."""
+    now, heads = clock(), [f"{number:040x}" for number in (1, 2, 3)]
+    for number, head in enumerate(heads, start=901):
+        _push(owner, repo, head)
+        _run(owner, number, "in_progress", now, head=head)
+        assert _pass(hub_pool, now, Posting()) == {"done": 1}
+    _ended(owner, now)
+    _run(owner, 903, "completed", now, conclusion="success", head=heads[2])
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    writer = Posting()
+    assert _pass(hub_pool, now, writer) == {"done": 1}
+    assert writer.posts == [(heads[2], Entry("success", "passed", _run_url(903), 903))]
+
+
+def _ended(owner: Connection, now: datetime) -> None:
+    owner.execute("UPDATE hub.core_pull SET state = 'merged', closed_at = %s", (now,))
+
+
+@pytest.mark.parametrize("flows", [(FLOW,), (FLOW, OTHER_FLOW)])
+def test_a_run_that_arrives_after_the_entry_ended_takes_its_place_for_a_day(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, flows: tuple[str, ...]
+) -> None:
+    """Red before: only a waiting entry was followed. With two workflows the run of one of them is there."""
+    now = clock()
+    _facts(owner, repo, flows=flows)
+    if len(flows) > 1:
+        _run(owner, 900, "completed", now, conclusion="success", flow=OTHER_FLOW)
+    assert _shown(hub_pool, now)[0] == "pending"
+    _ended(owner, now)
+    late = now + timedelta(minutes=10)
+    assert _shown(hub_pool, late)[0] == "error"
+    assert _pass(hub_pool, late, Posting()) == {}
+    _run(owner, 901, "completed", now, conclusion="failure")
+    assert _pass(hub_pool, now + cistatus.FOLLOW + timedelta(seconds=1), Posting()) == {}
+    shown = _shown(hub_pool, now + cistatus.FOLLOW - timedelta(seconds=1))
+    assert shown == ("failure", "failed: ci.yml", _run_url(901))
+
+
+def test_every_page_of_the_pull_requests_that_ended_is_read(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two that closed at one time, a page of one: the run of the second one still takes the place of its entry."""
+    now = clock()
+    _second(owner)
+    assert _pass(hub_pool, now, Posting()) == {"done": 2}
+    _ended(owner, now)
+    late = now + timedelta(minutes=10)
+    assert _pass(hub_pool, late, Posting()) == {"done": 2}
+    _run(owner, 902, "completed", now, conclusion="success", head=NEXT)
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    writer = Posting()
+    assert _pass(hub_pool, late, writer) == {"done": 1}
+    assert writer.posts == [(NEXT, Entry("success", "passed", _run_url(902), 902))]
+
+
+def test_no_number_of_ended_entries_keeps_a_waiting_one_or_a_late_run_from_its_turn(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two that closed at one time, and a pass that reads one row of each scan. Red before: the first one stayed in the
+    query once its end was posted, and every pass began with it, so the second one waited for good."""
+    now, writer = clock(), Posting()
+    _second(owner)
+    assert _pass(hub_pool, now, Posting()) == {"done": 2}
+    _ended(owner, now)
+    late = now + cistatus.NO_RUN
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    monkeypatch.setattr(cistatus, "PAGES", 1)
+    monkeypatch.setattr(cistatus, "_AFTER", {})
+    for _ in range(4):
+        _pass(hub_pool, late, writer)
+    second = PAGE_URL.removesuffix("7") + "8"
+    said = [(HEAD, Entry("error", cistatus.UNRUN, PAGE_URL)), (NEXT, Entry("error", cistatus.UNRUN, second))]
+    assert writer.posts == said
+    for run, head in ((901, HEAD), (902, NEXT)):
+        _run(owner, run, "completed", now, conclusion="success", head=head)
+    for _ in range(3):
+        _pass(hub_pool, late, writer)
+    green = {(sha, entry.state, entry.run_id) for sha, entry in writer.posts[2:]}
+    assert (len(writer.posts), green) == (4, {(HEAD, "success", 901), (NEXT, "success", 902)})
+
+
+@pytest.mark.parametrize("pages", [1, 2])
+def test_a_scan_longer_than_a_pass_goes_on_in_the_next_one(
+    clock: FixedClock, monkeypatch: pytest.MonkeyPatch, pages: int
+) -> None:
+    """Three rows of one time that stay in every scan, a page of one: each pass goes on after the row the one before
+    ended with, and begins anew behind the last. Red before: every pass read the same first rows."""
+    now, repo = clock(), UUID(str(uuid7()))
+    rows = []
+    for number in (1, 2, 3):
+        row = _behind_row(Entry("error", cistatus.UNRUN, PAGE_URL))
+        row[1], row[4], row[14], row[15] = repo, f"{number:040x}", now - timedelta(hours=1), number
+        rows.append(row)
+    monkeypatch.setattr(cistatus, "PAGE", 1)
+    monkeypatch.setattr(cistatus, "PAGES", pages)
+    monkeypatch.setattr(cistatus, "_AFTER", {})
+    seen: dict[str, list[int]] = {}
+
+    def behind(_pool: Any, statement: str, params: Mapping[str, Any]) -> tuple[Any, list[Any]]:
+        assert params["at"] >= params["since"]
+        after = (params["at"], params["repo"], params["number"], params["head"])
+        page = [row for row in rows if (row[14], row[1], row[15], row[4]) > after][: params["limit"]]
+        seen.setdefault(statement, []).extend(row[15] for row in page)
+        return page, [(cistatus._left(row), []) for row in page]
+
+    monkeypatch.setattr(cistatus, "_behind", behind)
+    for _ in range(8 // pages):
+        list(cistatus._past_heads(None, now))
+    assert seen == {statement: [1, 2, 3, 1, 2, 3] for statement in cistatus.BEHIND}
+    list(cistatus._past_heads(None, now))
+    list(cistatus._past_heads(None, now + timedelta(days=2)))  # the kept position is older than what is followed
+
+
+def test_the_read_tells_the_last_refusal_by_the_rate_limit_from_one_that_is_repeated(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Counted as `store._lost_limited` counts: the starts of both kinds, of this head, cycle and reason alone."""
+    now, refused = clock(), ("claimed", "refused:limited_github_403")
+    _reviewed(owner, repo)
+    for tried in range(plan.LIMITED_TRIES):
+        kind = "ci_recover" if tried % 2 else "ci_dispatch"
+        _started(owner, repo, now + timedelta(seconds=tried), *refused, kind=kind)
+    _started(owner, repo, now, *refused, head=NEXT)
+    late = now + timedelta(minutes=16)
+    assert _shown(hub_pool, late)[0] == "pending"
+    _started(owner, repo, now + timedelta(seconds=plan.LIMITED_TRIES), *refused)
+    assert _shown(hub_pool, late)[0] == "error"
+
+
+def test_the_read_ends_a_start_that_was_never_sent_once_the_question_was_asked(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now = clock()
+    _reviewed(owner, repo)
+    _started(owner, repo, now)
+    late = now + timedelta(minutes=70)
+    assert _shown(hub_pool, late)[:2] == ("pending", "the start is due")
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+        " VALUES (%s, %s, %s, 7, %s, 'ask', %s, 'shadow', %s, %s)",
+        (uuid7(), ORG, repo, HEAD, "e" * 64, json.dumps({"reason": "ci_lost"}), now + timedelta(minutes=61)),
+    )
+    assert _shown(hub_pool, late)[:2] == ("error", "not started: the hub could not send the start")
+
+
+def test_a_reopened_pull_request_waits_for_a_start_of_its_own(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """Red before: the refused start of the cycle before kept its `error` at the same head."""
+    now = clock()
+    _reviewed(owner, repo)
+    _started(owner, repo, now, "claimed", "refused:github_422")
+    late = now + timedelta(minutes=16)
+    assert _shown(hub_pool, late)[0] == "error"
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " VALUES (%s, %s, %s, 7, %s, 'reopened', 'open', 'reconcile')",
+        (uuid7(), ORG, repo, late),
+    )
+    assert _shown(hub_pool, late)[:2] == ("pending", "the start is due")
 
 
 @pytest.mark.parametrize("state", ["merged", "closed"])
@@ -777,7 +1367,7 @@ def test_a_failed_start_of_the_head_before_that_may_have_reached_github_leaves_i
     _push(owner, repo, NEXT)
     _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
     _pass(hub_pool, now, writer)
-    assert [(sha, entry.state, entry.run_id) for sha, entry in writer.posts] == [(NEXT, "pending", None)]
+    assert [(sha, entry.state, entry.run_id) for sha, entry in writer.posts] == [(NEXT, "pending", 901)]
 
 
 @pytest.mark.parametrize(
@@ -805,20 +1395,26 @@ def test_a_start_of_the_head_before_leaves_a_run_out_only_where_it_may_have_star
     _push(owner, repo, NEXT)
     _run(owner, 901, "completed", now + timedelta(seconds=3), conclusion="failure", head=NEXT)
     _pass(hub_pool, now, writer)
-    failed, waits = Entry("failure", "failed: ci.yml", _run_url(901), 901), Entry("pending", UNLED, PAGE_URL)
+    missing = ("ci.yml", "static.yml")[:flows]
+    waits = Entry("pending", f"waits for the run of {', '.join(missing)}", _run_url(901), 901)
+    failed = Entry("failure", "failed: ci.yml", _run_url(901), 901)
     assert writer.posts == [(NEXT, failed if shows else waits)]
 
 
-def test_a_run_by_hand_right_after_a_start_that_ran_on_its_own_head_shows(
+def test_a_run_by_hand_right_after_a_start_of_the_head_before_shows_once_it_succeeded(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
+    """The run on the head before may be one by hand as well, so it does not prove whose the next one is."""
     now, writer = clock(), Posting()
     _started(owner, repo, now, "claimed", "done")
     _run(owner, 901, "completed", now + timedelta(seconds=2), conclusion="failure")
     _push(owner, repo, NEXT)
     _run(owner, 902, "in_progress", now + timedelta(seconds=40), head=NEXT)
     _pass(hub_pool, now, writer)
-    assert writer.posts == [(NEXT, Entry("pending", "runs", _run_url(902), 902))]
+    _run(owner, 902, "completed", now + timedelta(seconds=40), conclusion="success", head=NEXT)
+    _pass(hub_pool, now, writer)
+    waits = Entry("pending", "waits for the run of ci.yml", _run_url(902), 902)
+    assert writer.posts == [(NEXT, waits), (NEXT, Entry("success", "passed", _run_url(902), 902))]
 
 
 def test_a_run_by_hand_shows_in_the_same_entry_also_without_a_review(
@@ -1063,8 +1659,39 @@ def test_a_head_left_behind_is_followed_when_github_may_say_that_its_run_goes(
     assert [entry for _, entry in writer.posts[1:]] == [runs, failed, failed]
 
 
-def test_the_rate_limit_ends_the_pass_and_keeps_nothing(
-    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("why", [RATE_LIMITED, cistatus.LATER])
+def test_the_first_entry_of_a_head_without_a_turn_still_comes_after_the_pull_request_ended(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, why: str
+) -> None:
+    """Red before: the rate limit, or a pass without room, left no row, so no scan of the ended ones found the head."""
+    now, pace = clock(), live.Pace()
+    _run(owner, 901, "completed", now, conclusion="success")
+    if why == cistatus.LATER:
+        pace.hold(now + live.HOLD)
+    assert _pass(hub_pool, now, Posting(RATE_LIMITED), pace=pace) == {why: 1}
+    found = owner.execute("SELECT state, tries, next_at, failure FROM hub.core_head_light").fetchall()
+    assert found == [(None, 0, None, why)]  # not the head's own failure: no try is used up, no wait begins
+    assert _pass(hub_pool, now, Posting(), pace=pace) == {"later": 1}  # the hold of the pass before
+    _ended(owner, now)
+    late = now + cistatus.NO_RUN
+    assert _shown(hub_pool, late) == ("success", "passed", _run_url(901))
+    assert _pass(hub_pool, late, Posting()) == {}
+
+
+def test_the_rate_limit_neither_uses_up_a_try_of_an_open_head_nor_lengthens_its_wait(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now = clock()
+    assert _pass(hub_pool, now, Posting("held:unreachable")) == {"held:unreachable": 1}
+    now += cistatus.RETRY_FIRST
+    assert _pass(hub_pool, now, Posting(RATE_LIMITED)) == {RATE_LIMITED: 1}
+    assert owner.execute("SELECT tries FROM hub.core_head_light").fetchall() == [(1,)]
+    assert _pass(hub_pool, now, Posting("held:unreachable")) == {"held:unreachable": 1}  # at once, but for the hold
+    assert owner.execute("SELECT next_at FROM hub.core_head_light").fetchone() == (now + 2 * cistatus.RETRY_FIRST,)
+
+
+def test_the_rate_limit_ends_the_pass_and_only_notes_the_heads(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
 ) -> None:
     owner.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
@@ -1082,9 +1709,11 @@ def test_the_rate_limit_ends_the_pass_and_keeps_nothing(
     writer = Posting(RATE_LIMITED)
     assert _pass(hub_pool, clock(), writer) == {RATE_LIMITED: 1}
     assert [sha for sha, _ in writer.posts] == [HEAD]  # the run before the wait, whatever the numbers
-    assert owner.execute("SELECT count(*) FROM hub.core_head_light").fetchone() == (0,)
-    monkeypatch.setattr(cistatus, "POSTS", 1)
-    assert _pass(hub_pool, clock(), writer) == {"done": 1, "later": 1}
+    kept = "SELECT head_sha, state, tries, next_at, failure FROM hub.core_head_light"
+    noted = {(HEAD, None, 0, None, RATE_LIMITED), (NEXT, None, 0, None, cistatus.LATER)}
+    assert set(owner.execute(kept).fetchall()) == noted
+    one = live.Pace(burst=live.ENTRY_KEEP + 1)
+    assert _pass(hub_pool, clock(), writer, pace=one) == {"done": 1, "later": 1}
     assert _pass(hub_pool, clock(), writer) == {"done": 1}
     assert [sha for sha, _ in writer.posts] == [HEAD, HEAD, NEXT]
 
@@ -1111,6 +1740,7 @@ def test_the_job_runs_where_the_hub_starts_the_checks_and_keeps_the_mirror(
 ) -> None:
     writer = Posting()
     monkeypatch.setattr(cistatus, "WRITER", [writer])
+    monkeypatch.setattr(live, "PACE", [live.Pace()])
     monkeypatch.setattr("agent_hub.prflow.jobs.chains", lambda: CHAIN)
     needed = {
         features.HUB_PR_ORCHESTRATION,

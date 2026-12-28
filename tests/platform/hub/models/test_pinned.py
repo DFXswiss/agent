@@ -15,6 +15,7 @@ import dataclasses
 import logging
 from collections.abc import Callable
 from datetime import timedelta
+from importlib.resources import files
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -67,6 +68,7 @@ CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "
 CODEX_LOGIN = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
 GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
 CLAUDE_KEY = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
+CLAUDE_LOGIN = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "subscription"}
 RELAY_FAILED = {"trigger": "start", "reason": "combination_unavailable", "detail": "relay"}
 
 
@@ -142,9 +144,9 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
     desk, scene = _desk(keys), keys.bill.scene
     _obeying(keys)
     found = _workgroup(keys)
-    # the migrated default (ADR-1027 section 5): the first program with the creator's current access
+    # the migrated default (ADR-1027 section 5): the hub chooses the program with the creator's current access
     assert found["agent_default"] == {
-        "agent_program": "claude-code",
+        "agent_program": "auto",
         "provider_family": None,
         "access_kind": None,
         "model_id": None,
@@ -152,6 +154,7 @@ def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> Non
         "set_at": None,
     }
     assert found["agent_combinations"] == combinations.published()
+    assert found["agent_program_choice"] is True
     assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]  # the migration wrote no row
     first, _session = desk.started()
     # the creator holds no record and the organization no subscription nor DFX access: `auto` starts on `subscription`;
@@ -225,16 +228,78 @@ def _record(keys: Keys, owner: str, kind: str) -> None:
     )
 
 
+RETIRED_DEFAULT = "20261228145812_wg_default_refused_model"
+"""The migration that takes the second program's retired model out of the workgroup defaults of its subscription."""
+
+
+def test_a_stored_default_of_a_subscription_loses_the_model_that_subscription_refuses(
+    keys: Keys, owner: psycopg.Connection[Any]
+) -> None:
+    """The migration `20261228145812_wg_default_refused_model`, run as it is: a workgroup default of the second
+    program's subscription that names `gpt-5.2-codex` - a model the provider refuses for that sign-in, so every new task
+    inheriting it failed at its start, and is refused at `/model_id` once the hub reads the access kinds of the family's
+    models - keeps its combination and loses its model, with the former value in the row history. A default of the API
+    key with that model, one of the subscription with another model, and one of the first program stay as they are."""
+    org = keys.org
+    rows_before = [
+        (new_id(), "codex-app-server", "openai", "subscription", "gpt-5.2-codex"),
+        (new_id(), "codex-app-server", "openai", "api_key", "gpt-5.2-codex"),
+        (new_id(), "codex-app-server", "openai", "subscription", "gpt-6.3-astra"),
+        (new_id(), "codex-app-server", "openai", "subscription", None),
+        (new_id(), "claude-code", "claude", "subscription", SUBSCRIPTION_MODEL),
+    ]
+    for wg, program, family, kind, model in rows_before:
+        keys.execute(
+            "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind, model_id,"
+            " set_by, set_at) VALUES (%s, %s, %s, %s, %s, %s, NULL, %s)",
+            wg,
+            org,
+            program,
+            family,
+            kind,
+            model,
+            T0,
+        )
+    text = files("agent_hub.db").joinpath("migrations", f"{RETIRED_DEFAULT}.sql").read_text(encoding="utf-8")
+    owner.execute(text[text.index("UPDATE hub.wg_agent_default") :])
+    found = dict(keys.rows("SELECT wg_id::text, model_id FROM hub.wg_agent_default WHERE org_id = %s", org))
+    assert found == {
+        rows_before[0][0]: None,
+        rows_before[1][0]: "gpt-5.2-codex",
+        rows_before[2][0]: "gpt-6.3-astra",
+        rows_before[3][0]: None,
+        rows_before[4][0]: SUBSCRIPTION_MODEL,
+    }
+    # the combination stays, and the row history keeps the model the default named before (E-66)
+    assert _pinned_default(keys, rows_before[0][0]) == ("codex-app-server", "openai", "subscription")
+    kept = keys.rows(
+        "SELECT old_values ->> 'model_id' FROM hub.row_history WHERE table_name = 'wg_agent_default' AND op = 'update'"
+    )
+    assert kept == [("gpt-5.2-codex",)]
+    # run again, it changes nothing
+    owner.execute(text[text.index("UPDATE hub.wg_agent_default") :])
+    assert dict(keys.rows("SELECT wg_id::text, model_id FROM hub.wg_agent_default WHERE org_id = %s", org)) == found
+
+
+def _pinned_default(keys: Keys, wg: str) -> tuple[Any, ...]:
+    [row] = keys.rows(
+        "SELECT agent_program, provider_family, access_kind FROM hub.wg_agent_default WHERE wg_id = %s", wg
+    )
+    return tuple(row)
+
+
 def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1027 section 5 (the reading of owner requirement 7): no member loses the access they run on today - each
     new task stores its creator's current access by the rules of ADR-818 section 2, and keeps it."""
     desk, scene = _desk(keys), keys.bill.scene
-    hub, wg, org = keys.hub, UUID(scene.wg), UUID(desk.org)
+    hub, wg, org = keys.hub, UUID(scene.wg), desk.org
     writer, reader = scene.writer, scene.reader
 
     def current(user: str) -> Combination:
         with hub.pool.connection() as connection:
-            return defaults.current_access(connection, UUID(user), org, hub.config.platform_root_key)
+            found, model = defaults.for_creator(connection, wg, UUID(user), hub.config.platform_root_key)
+        assert model is None
+        return found
 
     platform = Combination("claude-code", "openrouter", "platform")
     # nothing at all: `auto` starts on the subscription step
@@ -242,18 +307,20 @@ def test_the_migrated_default_takes_the_creators_current_access(keys: Keys, monk
     # the organization holds DFX access (a live DFX key) and no subscription: `auto` runs on DFX access
     _dfx(keys)
     assert current(writer.id) == platform
-    # ... unless the organization's subscriptions serve it (released for it, or the operator's)
-    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: ["a release"])
+    # ... unless the organization's subscriptions serve it (the one rule releases one for it)
+    released = _further(keys, reader.id, 20)
     assert current(writer.id) == ALLOWED[0]
-    monkeypatch.setattr(defaults, "released_in", lambda *_args, **_kwargs: [])
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", released)
+    assert current(writer.id) == platform
 
     class Granted:
         @staticmethod
         def operator_subscribed(found: str) -> bool:
-            return found == str(org)
+            return found == org
 
+    # the grant of the operator's pool alone serves nobody: no subscription in the pool, no release (ADR-538)
     monkeypatch.setattr(defaults, "platform_state", lambda *_args: Granted())
-    assert current(writer.id) == ALLOWED[0]
+    assert current(writer.id) == platform
     monkeypatch.undo()
     assert current(writer.id) == platform
     # an own API key, then an own subscription come first (the walk of `auto`)
@@ -321,6 +388,58 @@ def test_a_request_names_its_own_combination_or_is_refused(keys: Keys) -> None:
         assert refused.status_code == 400, extra
         assert refused.json()["detail"]["pointers"] == pointers
     assert keys.rows("SELECT count(*) FROM hub.task_combination") == [(1,)]
+
+
+@pytest.mark.parametrize(
+    ("default", "model", "pinned"),
+    [
+        # a model of the second program under a default of the first one, and the other way round
+        (CLAUDE_KEY, "gpt-5.2-codex", ("codex-app-server", "openai", "api_key")),
+        (CODEX_LOGIN, SUBSCRIPTION_MODEL, ("claude-code", "claude", "subscription")),
+        (CLAUDE_LOGIN, "gpt-6.2-sol", ("codex-app-server", "openai", "subscription")),
+    ],
+)
+def test_a_model_of_the_other_program_decides_the_program_of_a_new_task_under_an_admin_default(
+    keys: Keys, default: dict[str, str], model: str, pinned: tuple[str, str, str]
+) -> None:
+    """`pinning.of_model` (ADR-1027 section 5, amendment of 2026-12-28): a request that names only a model of the other
+    program's family gets the row of that family with the default's access kind, as a request naming that combination
+    does - the workgroup's default program is no reason to refuse it, for both programs alike."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, default).status_code == 200
+    task = new_id()
+    response = scene.writer.browser.post(
+        "/v1/tasks",
+        json={"task_id": task, "wg_id": desk.wg, "events": desk.task_events(scene.writer, task), "model_id": model},
+    )
+    assert response.status_code == 200, response.text
+    assert _pinned(keys, task) == [pinned]
+    assert response.json()["task"]["combination"]["model_id"] == model
+
+
+def test_a_model_no_row_of_the_defaults_access_kind_runs_is_refused_at_the_model(keys: Keys) -> None:
+    """The model decides the family, the default keeps the access kind: a model that kind of its family does not run - a
+    retired model of the second program on a subscription - is `400 request_invalid` at `/model_id`, never a task
+    pinned elsewhere."""
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys, "agent.codex-app-server")
+    for default in (CODEX_LOGIN, CLAUDE_LOGIN):
+        assert _put(keys, default).status_code == 200
+        fresh = new_id()
+        refused = scene.writer.browser.post(
+            "/v1/tasks",
+            json={
+                "task_id": fresh,
+                "wg_id": desk.wg,
+                "events": desk.task_events(scene.writer, fresh),
+                "model_id": "gpt-5.2-codex",
+            },
+            **NO_CONTRACT,
+        )
+        assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid"), default
+        assert refused.json()["detail"] == {"pointers": ["/model_id"]}
+    assert keys.rows("SELECT count(*) FROM hub.task_combination") == [(0,)]
 
 
 def test_the_combination_never_changes_and_the_model_stays_inside_it(keys: Keys) -> None:
@@ -640,12 +759,13 @@ def test_a_relayed_family_the_logs_bar_is_asked_for_no_record_and_no_relay(
     # the columns of `access.SESSION` in their order
     row = (
         *(org, owner, device, 0, "auto", None, False, False, True, None, False, True, task, None, None, False, None),
-        *(logs, *pin, profile, False, "normal", False),
+        *(logs, *pin, profile, False, "normal", False, False, [None, None, None]),
     )
     connection: Any = SimpleNamespace(execute=lambda *_args: SimpleNamespace(fetchone=lambda: row))
     facts = access_module.facts_of(connection, session, T0, b"")
     assert facts is not None
-    assert facts.pinned == Combination(*pin)
+    assert facts.pinned is not None
+    assert (facts.pinned.program, facts.pinned.family, facts.pinned.kind) == pin
     assert facts.logs is logs
     assert facts.unavailable == (combinations.PROFILE if profile else None)
     assert (facts.relay_record, facts.relay_served) == (not logs, not logs)
@@ -724,7 +844,7 @@ def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(key
 def test_the_second_program_walks_its_own_record_under_ck_like_the_first(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, body: dict[str, str], kind: str
 ) -> None:
-    """A task pinned to the second program's family walks the one own step of its pinned kind (`program_step`): the
+    """A task pinned to the second program's family walks the one own step of its pinned kind (`own_step`): the
     owner's record `openai_<kind>` in `hub.credential`, which every device holding the owner's `CK` opens. Without it
     `credential`; with it the order names the pinned kind from the own record - no central executor, no relay, no
     record of the central store is asked, and nothing else (a Claude record, the organization's subscription, DFX
@@ -784,25 +904,23 @@ def test_the_second_programs_family_keeps_its_access_once_the_task_read_producti
 
         read = dataclasses.replace(facts, logs=True)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
-        kept = access_module._program_order(connection, read, reader)
-        assert kept is not None
+        kept = access_module._walked(connection, read, reader, None, None)
         assert (kept.kind, kept.source) == (body["access_kind"], "own")
         assert not access_module._logs_bar(read)
 
-        def never(*_args: Any) -> Any:
+        def never(*_args: Any, **_names: Any) -> Any:
             raise AssertionError("no record is read once the task has read production logs")
 
-        # a family outside the closed list fails closed exactly as before the amendment
+        # a family outside the closed list fails closed exactly as before the amendment, also for the hosted
+        # orchestrator, whose walk takes the organization's subscriptions alone (`pooled`)
         monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
-        monkeypatch.setattr(access_module, "program_step", never)
-        monkeypatch.setattr(access_module, "org_program_step", never)
+        monkeypatch.setattr(access_module, "own_step", never)
+        monkeypatch.setattr(access_module, "_program_reads", never)
         reader = access_module.Reader(connection, read, hub.config.model_catalog, read.org)
         assert access_module._logs_bar(read)
-        assert access_module._program_order(connection, read, reader) == Order(reason=access_module.QUOTA)
-        # no step was read (`Reader.program`), so the former access is judged fail closed (`Reader._former_program`)
-        assert reader.program == {}
-        # the first program's session is not this rule's (its walk keeps its own, `walk` with `logs`)
-        assert access_module._program_order(connection, dataclasses.replace(read, pinned=None), reader) is None
+        for hosted in (None, read.org):
+            assert access_module._walked(connection, read, reader, hosted, None) == Order(reason=access_module.QUOTA)
+        assert reader.seen == {}  # no step was read
 
 
 def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -> None:
@@ -818,7 +936,7 @@ def test_the_second_programs_record_of_the_other_kind_never_counts(keys: Keys) -
 
 def test_the_second_programs_record_the_device_cannot_open_waits_like_the_first(keys: Keys) -> None:
     """An own record the session's device cannot open (it holds no `CK` of the owner): not usable now, tried again
-    after `RECHECK` - exactly the first program's rule (`_own_record`)."""
+    after `RECHECK` - exactly the first program's rule (`_shut_until`)."""
     desk = _desk(keys)
     _obeying(keys, "agent.codex-app-server")
     assert _put(keys, CODEX_KEY).status_code == 200
@@ -1049,7 +1167,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # no other that runs it no device is named and the child waits (rule E-92: never a full device, `placement.Waits`)
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
-    keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
+    keys.execute("UPDATE hub.device SET features = features || ARRAY['capacity.move', 'child.program']")
     # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
     monkeypatch.setattr(
         child_placement,
@@ -1137,10 +1255,6 @@ def test_effective_and_the_request_rules() -> None:
     assert not pinning.NONE.names_combination
 
 
-GOOGLE_KEY = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "api_key"}
-TERMINAL = pinning.TERMINAL_WINDOW
-
-
 def test_a_captured_task_and_an_analysis_run_the_first_and_the_second_program(keys: Keys) -> None:
     """The owner's decision of 2026-12-14 (ADR-1027): a captured task takes a workgroup default of the second program
     and may name it; the third program it names is refused at `/agent_program`, and a default of the third program
@@ -1173,7 +1287,8 @@ def test_a_captured_task_and_an_analysis_run_the_first_and_the_second_program(ke
     # a task that is started takes the default's program as before
     started = desk.create(writer)
     assert started.json()["task"]["combination"] == {**GOOGLE_KEY, "model_id": None}
-    # an analysis takes the same rule (`limited`, `defaults.within`); a window has a test of its own below
+    # an analysis takes the same rule (`limited`, `defaults.within`); a window, a task handled by an orchestrator
+    # session and the hosted orchestrator: `test_session_types`
     hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
     named_codex = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
     named_google = pinning.Requested(dict(GOOGLE_KEY), frozenset(GOOGLE_KEY))
@@ -1193,59 +1308,6 @@ def test_a_captured_task_and_an_analysis_run_the_first_and_the_second_program(ke
         assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
         codex_pin = combinations.find(*CODEX_KEY.values())
         assert defaults.within(connection, wg, user, root, combinations.FULL_PROGRAMS) == (codex_pin, None)
-        assert defaults.within(connection, wg, user, root, pinning.WINDOW_PROGRAMS) == (ALLOWED[0], None)
-        assert _put(keys, {**CLAUDE_KEY, "model_id": None}).status_code == 200
-        assert defaults.within(connection, wg, user, root, pinning.WINDOW_PROGRAMS) == (ALLOWED[1], None)
-
-
-def test_a_window_of_the_agent_tool_runs_only_the_first_program(keys: Keys) -> None:
-    """A window (`start`, E-56, ADR-544: the person types into the first program's terminal): the second and the third
-    program have no terminal frontend - naming one is `409 combination_unavailable` with the reason `terminal_window`,
-    an unknown program `400` at `/agent_program`, and a default of another program gives it the first program."""
-    desk, writer = _desk(keys), keys.bill.scene.writer
-    assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
-
-    def window(**extra: Any) -> Any:
-        task = new_id()
-        events = desk.task_events(writer, task)[:1]
-        body = {"task_id": task, "wg_id": desk.wg, "events": events, "start": True, **extra}
-        return writer.browser.post("/v1/tasks", json=body)
-
-    opened = window()
-    assert opened.status_code == 200, opened.text
-    # it starts its agent now, so it takes the organization's role model of its handling, which the first program's
-    # combination allows (ADR-1012 section 7 (a) and (c)); a captured task gets none before its first agent
-    assert opened.json()["task"]["combination"] == {**ALLOWED[0].as_json(ROLE_MODEL)}
-    for named in (CODEX_KEY, GOOGLE_KEY):
-        refused = window(**named)
-        assert refused.status_code == 409, refused.text
-        assert (refused.json()["error"], refused.json()["detail"]) == ("combination_unavailable", {"reason": TERMINAL})
-    first = window(**CLAUDE_KEY)
-    assert first.status_code == 200, first.text
-    hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
-    unknown = pinning.Requested({**CLAUDE_KEY, "agent_program": "x"}, frozenset(CLAUDE_KEY))
-    with hub.pool.connection() as connection, pytest.raises(HubError) as error:
-        pinning.for_new_task(connection, wg, unknown, None, catalog, creator=_creator(keys), window=True)
-    assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
-
-
-def test_a_task_handled_by_an_orchestrator_session_runs_only_the_first_program(keys: Keys) -> None:
-    """The owner's decision of 2026-12-13 (`first_only`, kept with the decision of 2026-12-14): another program such a
-    task names is `400 request_invalid` at `/agent_program` - no `terminal_window`, it is no window - and a default of
-    another program gives it the first program."""
-    assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
-    hub, wg, catalog, creator = keys.hub, UUID(keys.bill.scene.wg), keys.hub.config.model_catalog, _creator(keys)
-    with hub.pool.connection() as connection:
-        found = pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, first_only=True)
-        assert found[0] == ALLOWED[0]
-        for named in (CODEX_KEY, GOOGLE_KEY):
-            requested = pinning.Requested(dict(named), frozenset(named))
-            with pytest.raises(HubError) as error:
-                pinning.for_new_task(connection, wg, requested, None, catalog, creator=creator, first_only=True)
-            assert (error.value.code, error.value.detail) == ("request_invalid", {"pointers": ["/agent_program"]})
-        claude = pinning.Requested(dict(CLAUDE_KEY), frozenset(CLAUDE_KEY))
-        named_first = pinning.for_new_task(connection, wg, claude, None, catalog, creator=creator, first_only=True)
-        assert named_first[0] == combinations.find(*CLAUDE_KEY.values())
 
 
 @pytest.mark.parametrize(("program", "family"), [("claude-code", "claude"), ("codex-app-server", "openai")])
@@ -1291,19 +1353,10 @@ def test_a_session_of_the_third_program_never_becomes_the_main_orchestrator(keys
     assert (error.value.code, error.value.detail) == ("orchestrator_unavailable", {"reason": "program"})
 
 
-def test_the_hosted_orchestrator_is_never_pinned(keys: Keys) -> None:
-    hub, wg = keys.hub, UUID(keys.bill.scene.wg)
-    catalog = hub.config.model_catalog
-    named = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
-    creator = _creator(keys)
-    with hub.pool.connection() as connection:
-        hosted = pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, creator=creator, orchestrator=True)
-        assert hosted == (None, None)
-        with pytest.raises(HubError) as error:
-            pinning.for_new_task(connection, wg, named, None, catalog, creator=creator, orchestrator=True)
-        assert error.value.detail == {"pointers": ["/agent_program"]}
+def test_a_task_without_a_pin_takes_any_offered_model(keys: Keys) -> None:
+    with keys.hub.pool.connection() as connection:
         assert pinning.of_task(connection, new_id()) is None
-        pinning.check_model(connection, UUID(new_id()), catalog, DEEPSEEK)  # a task without a pin: any model
+        pinning.check_model(connection, UUID(new_id()), keys.hub.config.model_catalog, DEEPSEEK)
     assert isinstance(Combination("a", "b", "c"), Combination)
 
 
@@ -1371,7 +1424,7 @@ def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its
     # a subagent on another device: only a device that runs the program, else it stays with its parent
     # (every candidate eligible, and only a device other than the parent's with room; both runners take part in the
     # moves, `capacity.move`, ADR-1284 decision 6)
-    keys.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
+    keys.execute("UPDATE hub.device SET features = features || ARRAY['capacity.move', 'child.program']")
     # both placement branches ask the batched room (`with_room`) once: only the issuer's device has room, in order
     monkeypatch.setattr(
         child_placement,

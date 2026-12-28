@@ -65,6 +65,7 @@ class Outside(App):
 
     repo = REPO.lower()
     number = NUMBER
+    base = BASE
 
     def __init__(self) -> None:
         super().__init__()
@@ -80,10 +81,6 @@ class Outside(App):
             "head": {"ref": "feature/own", "sha": NEWER, **head},
             "base": {"ref": base, "repo": {"default_branch": default}},
         }
-
-    def compared(self, sha: str, merge_base: str, *files: dict[str, Any], status: str = "diverged") -> None:
-        super().compared(sha, merge_base, *files, status=status)
-        self.answers[f"compare/{BASE}...{sha}"] = self.answers.pop(f"compare/develop...{sha}")
 
 
 class Scope:
@@ -209,6 +206,21 @@ def test_a_carried_review1_starts_the_light_checks_only_where_the_hub_acts(ops: 
     assert len(carried(ops)) == 4
 
 
+def test_a_head_that_only_adds_a_csv_file_keeps_both_reviews_and_its_light_checks_start(ops: Ops) -> None:
+    """ADR-3588: the row of a measurement is a commit of the branch's own and no change."""
+    _task, session = kept(ops)
+    moved(ops, session)
+    app = Outside()
+    added = file("docs/new.csv", "@@ -0,0 +1 @@\n+a", "added")
+    app.commit(NEWER, HEAD, files=(added,))
+    app.compared(NEWER, OLD_BASE, file(), added)
+    app.entries |= {("docs/new.csv", ref): None for ref in (OLD_BASE, HEAD)}
+    assert judge(ops, app, Pace(), switches=features.Switches("local", frozenset(features.FEATURES))) == 2
+    assert comparisons(ops) == [(1, HEAD, "lists", None, True, True), (2, HEAD, "lists", None, True, True)]
+    assert words(ops) == (0, 0)
+    assert ops.desk.rows("SELECT light_head FROM hub.pull_record_pull") == [(NEWER,)]
+
+
 def test_another_own_change_lapses_and_names_why(ops: Ops) -> None:
     _task, session = kept(ops)
     moved(ops, session)
@@ -318,8 +330,8 @@ def many(ops: Ops) -> Ops:
     return ops
 
 
-def test_the_statements_stay_far_below_their_limit_with_many_pull_requests(many: Ops) -> None:
-    """ADR-1191: each statement goes by an index and answers far below 100 ms."""
+def test_the_statements_go_by_an_index_with_many_pull_requests(many: Ops) -> None:
+    """ADR-1191: each statement goes by an index; its execution time is printed and judged by no test (ADR-3753)."""
     ops, org = many, str(many.desk.org)
     now = ops.hub.clock()
     params = {"org": org, "since": now - review_carry.OUTSIDE_WINDOW, "limit": review_carry.OUTSIDE_MAX}
@@ -334,6 +346,6 @@ def test_the_statements_stay_far_below_their_limit_with_many_pull_requests(many:
             plan = "\n".join(line[0] for line in connection.execute("EXPLAIN (ANALYZE) " + query, values).fetchall())
             assert "Seq Scan on pull_record_pull" not in plan, plan
             assert "Seq Scan on pull_record " not in plan, plan
-            assert float(plan.rsplit("Execution Time: ", 1)[1].split()[0]) < 100, plan
+            print(f"Execution Time: {plan.rsplit('Execution Time: ', 1)[1].split()[0]} ms")
         assert len(review_carry.due_outside(connection, UUID(org), now)) == review_carry.OUTSIDE_MAX
     assert timedelta(days=1) == review_carry.OUTSIDE_WINDOW

@@ -12,8 +12,9 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import holds, hubfacts, review_columns
+from agent_hub.automerge import holds, hubfacts, ignores, review_columns
 from agent_hub.automerge.rules import checks, draft_hold
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.operations import readying
@@ -75,6 +76,37 @@ def test_the_rows_of_the_heavy_runs_are_no_light_check(red: bool, state: str, li
     unjudged = facts.assessment_of(draft, NOW, {checks.LIGHT_ALONE: {"red": red, "checks": state, "rows": "pending"}})
     assert unjudged.light == ("failed" if red else "pending")  # a missing verdict lets nothing pass
     assert (unjudged.heavy_rows_open, unjudged.heavy_rows_unjudged) == (False, True)
+
+
+@pytest.mark.parametrize("rows_open", [False, True])
+@pytest.mark.parametrize(
+    ("red", "state", "missing", "light"),
+    [
+        (False, "success", False, "passed"),
+        (False, "pending", False, "pending"),
+        (False, "pending", True, "missing"),
+        (True, "failure", False, "failed"),
+    ],
+)
+def test_a_refused_row_is_no_light_check(*, red: bool, state: str, missing: bool, light: str, rows_open: bool) -> None:
+    """ADR-3374 with ADR-3478: the verdict holds Ready and the merge and is named, and the light checks are judged
+    without it. Red before: `failed` in each case, so a re-run of green checks was planned and no start was."""
+    kept: dict[str, Any] = {checks.LIGHT_ALONE: {"red": red, "checks": state, "rows": "failure"}} if rows_open else {}
+    built = hubfacts.Built(HEAD, "develop", {"checks": state, "red_checks": red, **kept}, hubfacts.Checked(True))
+    after = ignores.with_reasons(built, [["web", ignores.OWN], ["hub", ignores.CLOSED], ["web 2", ignores.OWN]]).facts
+    draft = replace(CLASSED, checks=after["checks"], red_checks=after["red_checks"], light_missing=missing, draft=True)
+    found = facts.assessment_of(draft, NOW, after)
+    assert (found.light, found.heavy_rows_open, found.heavy_rows_unjudged) == (light, True, False)
+    assert found.ignores_refused == (ignores.OWN, ignores.CLOSED)
+    assert (found.ready_allowed, found.merge_allowed) == (False, False)
+
+
+def test_an_entry_that_did_not_read_holds_the_head_and_names_no_refusal() -> None:
+    built = hubfacts.Built(HEAD, "develop", {"checks": "success", "red_checks": False}, hubfacts.Checked(True))
+    after = ignores.with_reasons(built, [["a.csv", ignores.UNREAD]]).facts
+    found = facts.assessment_of(replace(CLASSED, checks=after["checks"], red_checks=False), NOW, after)
+    assert (found.light, found.heavy_rows_open, found.heavy_rows_unjudged) == ("pending", False, True)
+    assert (found.ignores_refused, found.merge_allowed) == ((), False)
 
 
 def test_an_unread_timeline_is_no_hold_and_sends_nothing_back_to_draft() -> None:
@@ -207,6 +239,23 @@ def test_the_assessor_reads_fresh_facts_of_exactly_the_head(owner: psycopg.Conne
     assert (found.head_sha, found.merge_allowed) == (HEAD, True)
 
 
+@pytest.mark.parametrize("records", [False, True])
+def test_a_head_the_reader_counts_no_changed_file_of_is_unchanged(
+    owner: psycopg.Connection[Any], records: bool
+) -> None:
+    """Red before: nothing told the planner what the coordinator waits for. A count of another head says nothing."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    owner.execute(RECORDED, (pull.repo_id,))
+    for count, head, expected in ((None, None, False), (0, HEAD, True), (0, "b" * 40, False), (1, HEAD, False)):
+        owner.execute(
+            "UPDATE hub.core_pull SET changed_files = %s, changed_files_head = %s WHERE repo_id = %s AND number = 7",
+            (count, head, pull.repo_id),
+        )
+        found = facts.FactsAssessor(records=records).assess(owner, pull)
+        assert found is not None
+        assert found.unchanged is expected, (count, head)
+
+
 def test_the_assessor_reads_the_fork_approval_the_build_kept(owner: psycopg.Connection[Any]) -> None:
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     found = facts.FactsAssessor().assess(owner, pull)
@@ -317,12 +366,9 @@ def test_the_hub_s_own_status_coming_back_keeps_the_facts_fresh_and_writes_no_se
     assert facts.FactsAssessor().assess(owner, pull) is None
 
 
-def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_counts_in_the_rollup(
-    owner: psycopg.Connection[Any],
-) -> None:
-    """Review 1 of #1674 (migration 20261218204032_core_pull_changed_ci): the hand-off keeps the status `agent/hub` in
-    the pull request's CI rollup, as GitHub's rollup shows it, and that change of `ci` alone moves no `changed_at`, so
-    the facts stay fresh, also where a rollup change turns the class; a real check status still moves it."""
+def test_the_hub_s_own_statuses_through_the_webhook_hand_off_change_nothing(owner: psycopg.Connection[Any]) -> None:
+    """The hand-off stores both statuses and leaves them out of the CI rollup (`derive.HUB_STATUSES`; Review 2 of #3240
+    for `agent/hub`), so neither moves the class nor `changed_at` and the facts stay fresh; a real check status does."""
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     # the seed's repository lists no counting base, so the hand-off derives `counted` false; an update that leaves
     # `read_at` keeps `changed_at` where it is
@@ -350,21 +396,13 @@ def test_the_hub_s_own_status_through_the_webhook_hand_off_moves_no_change_but_c
         return str(found[0]), str(found[1]), found[2]
 
     before = row()
-    # the entry of the light checks (ADR-2915) is stored but is no part of the rollup, whatever it says
-    for seq, state in ((11, "pending"), (12, "failure"), (13, "success")):
-        deliver("agent/light-checks", state, seq)
-        assert row() == before
-    stored = owner.execute("SELECT conclusion FROM hub.core_check WHERE name = 'agent/light-checks'").fetchall()
-    assert stored == [("success",)]
-    # the first appearance of the hub's status (always `success`) changes the rollup once: counted as GitHub counts
-    # it, and nothing moved
-    deliver("agent/hub", "success", 1)
-    assert row() == ("success", before[1], before[2])
-    assert facts.FactsAssessor().assess(owner, pull) is not None
-    # even an explanation of a later state, were it posted as a failure, would move nothing: the class follows the
-    # rollup and is no change of its own
-    deliver("agent/hub", "failure", 3)
-    assert row() == ("failure", "red", before[2])
+    assert before[0] == "none"
+    for number, context in enumerate(("agent/light-checks", "agent/hub"), start=1):
+        for seq, state in enumerate(("pending", "failure", "success"), start=10 * number):
+            deliver(context, state, seq)
+            assert row() == before
+        kept = owner.execute("SELECT conclusion FROM hub.core_check WHERE name = %s", (context,)).fetchall()
+        assert kept == [("success",)]
     assert facts.FactsAssessor().assess(owner, pull) is not None
     deliver("ci/lint", "failure", 2)
     assert row()[2] > before[2]
@@ -483,8 +521,11 @@ def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
     columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
     assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
+    unchanged = f", {coordinator.UNCHANGED}"
+    assert columns.endswith(unchanged)
+    columns = columns.removesuffix(unchanged) + ", " + review_columns.COLUMNS
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"
-    assert columns + ", " + review_columns.COLUMNS + scope + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
+    assert columns + scope + unchanged + " FROM hub.core_pull p " + rest == facts._FACTS_RECORDED
     off, on = hubfacts._KEPT_MANY, hubfacts._KEPT_MANY_RECORDED
     assert "review" not in off.replace(holds.FACTS, "").split(" FROM ", 1)[0]
     assert (
@@ -803,7 +844,7 @@ def _hub_ready(owner: psycopg.Connection[Any], pull: store.Pull, seconds: int, o
 def test_the_hub_s_own_ready_is_undone_only_for_a_hold_its_request_had_not_judged(
     owner: psycopg.Connection[Any], events: Any, readies: Any, *, expected: bool | None
 ) -> None:
-    """The one hold the hub writes over its own Ready, decided from its own records (`facts._judged`), and what the
+    """The one hold the hub plans over its own Ready, decided from its own records (`facts._judged`), and what the
     planner makes of it: a `draft_hold` for exactly that case."""
     pull = _seed(owner, built_ago=timedelta(seconds=1))
     _facts_set(owner, [pull.repo_id], {"draft_hold": "held", hubfacts.READY_HOLD: draft_hold.ready_hold(events)})
@@ -857,7 +898,7 @@ def test_a_person_s_ready_the_timeline_misses_together_with_the_draft_before_it_
 ) -> None:
     """The to-do of #2801: GitHub's timeline names neither the draft set after the older Ready of a bot or the hub nor
     the person's Ready after that. The reader recorded both, so who took the pull request out of draft is unknown: no
-    `draft_hold` is planned, and one recorded before waits without a claim."""
+    `draft_hold` is planned."""
     pull = _held_again(owner, by)
     now = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
     known = {pull.full_name.lower(): Chain.of(["develop", "main"])}
@@ -872,15 +913,13 @@ def test_a_person_s_ready_the_timeline_misses_together_with_the_draft_before_it_
         assert rows is not None
         return int(rows[0])
 
-    row: tuple[Any, ...] = (ORG, pull.repo_id, 7, HEAD, "draft_hold", "recorded-before", {}, now)
-    owner.execute("UPDATE hub.core_pull SET node_id = 'PR_node' WHERE repo_id = %s", (pull.repo_id,))
-    found = live._revalidated(owner, row, facts.FactsAssessor(), now)
-    assert isinstance(found, live.Write)  # without the reader's changes the older Ready is the newest: held back
+    before = facts.FactsAssessor().assess(owner, pull)
+    assert before is not None
+    assert before.send_back is True  # without the reader's changes the older Ready is the newest
     _changes(owner, pull, (2, "false"), (600, "true"), (900, "false"))
     assessed = facts.FactsAssessor().assess(owner, pull)
     assert assessed is not None
     assert (assessed.holds, assessed.send_back) == (("draft_hold:held",), None)
-    assert live._revalidated(owner, row, facts.FactsAssessor(), now) == live.DEFERRED
     assert holds() == 0
 
 
@@ -967,6 +1006,25 @@ def test_a_head_is_timed_out_only_when_the_time_limit_ended_every_red_check(owne
     assert limited() == ()
 
 
+def _led(owner: psycopg.Connection[Any], repo_id: UUID, number: int) -> None:
+    """The pull request's responsible task is one of a workgroup that leads its pull requests (`hub.wg_hub_leads`,
+    `store.Pull.leads`)."""
+    task, wg = uuid7(), uuid7()
+    owner.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, org_id, %s, %s, 'working', now(), now(), now() FROM hub.core_repo WHERE id = %s",
+        (task, wg, uuid7(), repo_id),
+    )
+    owner.execute(
+        "UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s AND number = %s", (task, repo_id, number)
+    )
+    owner.execute(
+        "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)"
+        " SELECT %s, org_id, true, %s, now() FROM hub.core_repo WHERE id = %s",
+        (wg, uuid7(), repo_id),
+    )
+
+
 def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix(
     owner: psycopg.Connection[Any],
 ) -> None:
@@ -983,13 +1041,12 @@ def test_the_passes_start_a_timed_out_light_run_once_more_and_then_order_the_fix
     )
     known = {record_only.full_name.lower(): Chain.of(["develop", "main"])}
     start = owner.execute("SELECT now()").fetchone()[0]  # type: ignore[index]
+    _led(owner, record_only.repo_id, 7)
 
-    def planned(waited: int, *, leads: bool = True) -> list[tuple[str, str | None, str]]:
+    def planned(waited: int) -> list[tuple[str, str | None, str]]:
         now = start + timedelta(seconds=waited)
         assessor = facts.FactsAssessor(records=True)
-        jobs.decide(
-            owner, record_only.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=True, leads=leads
-        )
+        jobs.decide(owner, record_only.repo_id, 7, now=now, known=known, budget=10, assessor=assessor, records=True)
         rows = owner.execute(
             "SELECT kind, detail->>'reason', mode FROM hub.core_pull_intent WHERE repo_id = %s"
             " AND kind <> 'status' AND recorded_at = %s ORDER BY kind",

@@ -154,7 +154,7 @@ describe('the token use per hour of the workspace', () => {
       /the tokens of every session of this workspace, on any subscription or access/,
     );
     expect(screen.getByTestId('subscriptions.hours.note.text')).toHaveTextContent(
-      /“Who used how much” counts subscriptions only, in every workspace: API keys, the DFX model access and token files appear only here/,
+      /“Who used how much” counts subscriptions only, in every workspace: API keys and the DFX model access appear only here, as does earlier use of a device's token file/,
     );
     cleanup();
   });
@@ -339,10 +339,10 @@ describe('the token use per hour of the workspace', () => {
     );
     expect(within(section).getByTestId('subscriptions.hours.total')).toHaveTextContent('5M');
     expect(within(section).queryByTestId('subscriptions.hours.failed')).toBeNull();
-    // the next refresh fails and the one after it recovers
+    // the next refresh fails, with a refusal that is not asked again (`ordered`), and the one after it recovers
     act(() => vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(open).toHaveLength(3));
-    await act(async () => open[2]!.reject(new HubError('unavailable', 503)));
+    await act(async () => open[2]!.reject(new HubError('forbidden', 403)));
     expect(within(section).getByTestId('subscriptions.hours.failed')).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(REFRESH_MS));
     await waitFor(() => expect(open).toHaveLength(4));
@@ -361,7 +361,8 @@ describe('the token use per hour of the workspace', () => {
     });
     t.client.on(ROUTE(t.org), async () => {
       await gate;
-      if (fail) throw new HubError('unavailable', 503);
+      // a refusal, which the read does not ask again (`ordered`)
+      if (fail) throw new HubError('forbidden', 403);
       const hours = answer(t.me.id).hours.map((hour) => ({ ...hour, tokens: 0 }));
       return { ...answer(t.me.id), total: 0, people: [], categories: [], hours };
     });
@@ -369,10 +370,7 @@ describe('the token use per hour of the workspace', () => {
     const section = await screen.findByTestId('subscriptions.hours');
     expect(within(section).getByTestId('subscriptions.hours.loading')).toBeInTheDocument();
     release();
-    expect(await within(section).findByTestId('subscriptions.hours.failed')).toHaveAttribute(
-      'data-code',
-      'unavailable',
-    );
+    expect(await within(section).findByTestId('subscriptions.hours.failed')).toHaveAttribute('data-code', 'forbidden');
     fail = false;
     fireEvent.click(within(section).getByTestId('subscriptions.hours.reload'));
     expect(await within(section).findByTestId('monitoring.chart.empty')).toBeInTheDocument();

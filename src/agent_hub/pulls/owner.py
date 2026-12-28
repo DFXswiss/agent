@@ -41,7 +41,8 @@ older read (`read_at`, never the time of a read that failed), else `current`; th
 `markers` as far as they are known.
 The number of the markers was counted by the read itself (`hub.core_skip_read.markers`), never by a request; it is
 `waiting` once the branch has a newer head. The rows of a list whose file is gone are ignored nowhere: neither the table
-nor `skipped` counts or shows them.
+nor `skipped` counts or shows them. With `limit` the table holds only its first rows; their number is
+`totals.repos` either way.
 
 Every statement of an answer reads the same state of the database: the caller opens the transaction as `REPEATABLE READ`
 (`agent_hub.pulls.routes`), so a list written meanwhile never makes a count differ from its rows.
@@ -569,10 +570,18 @@ def _repos(connection: Connection, params: Mapping[str, Any]) -> list[Any]:
 
 
 def overview(
-    connection: Connection, org: UUID, user: UUID, owner: str, *, now: datetime, records: bool = False
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    owner: str,
+    *,
+    now: datetime,
+    records: bool = False,
+    limit: int | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/github/{owner}` (module docstring) for the member `user`, `owner` in lower case; `records` is
-    the switch `records_decide` (`review_source.params`)."""
+    the switch `records_decide` (`review_source.params`), `limit` the rows of the table of the ignored, all without
+    it."""
     params = {**_params(org, owner, now), **review_source.params(records), "limit": IGNORED_MAX}
     rows = _repos(connection, params)
     lists = _lists_of(rows, connection.execute(LIST_COUNTS, params).fetchall())
@@ -587,7 +596,7 @@ def overview(
         "totals": totals,
         "missing": {"repos": int(rows[0][10]), **missing},
         "ignored": [_entry(row, readable) for row in connection.execute(IGNORED, params).fetchall()],
-        "ignored_by_repo": _table(repos, good, _markers(connection, rows, params)),
+        "ignored_by_repo": _table(repos, good, _markers(connection, rows, params))[:limit],
         "repos": repos,
     }
 

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-person-acts-post.response.json",
+  "title": "POST /v1/orgs/{org}/person-acts response",
+  "description": "Body of a successful response to POST /v1/orgs/{org}/person-acts: the stored act.",
+  "type": "object",
+  "properties": {
+    "act": {
+      "$ref": "objects.json#/$defs/person_act"
+    }
+  },
+  "required": [
+    "act"
+  ],
+  "additionalProperties": false
+}

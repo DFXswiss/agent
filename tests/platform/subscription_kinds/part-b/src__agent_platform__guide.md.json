@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_platform/guide.md",
+  "why": "The guide describes the commands of each program apart.",
+  "found": {
+    "kind": 1,
+    "text": 3
+  }
+}

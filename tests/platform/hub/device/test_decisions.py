@@ -1,6 +1,7 @@
 """The device state's `decisions` (ADR-820, rule E-76, work package WP-00; `agent_hub.device.decisions`): the former
 device settings, stored per field as the platform default, a default per device kind and an override per device, sent in
-the form of the contract, within 100 ms per request (ADR-1191)."""
+the form of the contract; the 100 ms per request (ADR-1191) is judged by the measurement of the response times, no test
+(ADR-3753)."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import vm_size
+from agent_hub.agents import session_decisions
 from agent_hub.config import parse_model_catalog
 from agent_hub.device import decisions
 from agent_hub.models import decisions as model_decisions
@@ -25,8 +27,6 @@ from tests.platform.hub.device.test_state import PLATFORM_DECISIONS
 from tests.platform.hub.orgs.support import World
 
 REPO_ROOT = Path(__file__).resolve().parents[4]
-BUDGET_S = 0.1
-"""Every request and statement within 100 ms (ADR-1191, the owner's rule of priority 1)."""
 
 
 def _whole(fleet: Fleet, device: str) -> dict[str, Any]:
@@ -359,16 +359,18 @@ def test_the_registries_of_the_later_packages(fleet: Fleet) -> None:
         for point in (DECISION_FIELDS, SESSION_DECISION_FIELDS, OPERATION_DECISION_FIELDS):
             decisions.configure(point)
     # as discovered: the fields of WP-00, the first program's default models (decisions/CLI-355.md decision 9) and the
-    # guest changes of the models (its amendment of 2026-12-23), no session or operation field yet
+    # guest changes of the models (its amendment of 2026-12-23), the guest change of a window (ADR-544) as the one
+    # session field, and no operation field yet
     found = sorted(decisions.providers(DECISION_FIELDS))
     assert found == sorted([*decisions.FIELDS, model_decisions.FIELD, model_decisions.GUEST_CHANGES])
-    assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == {}
+    assert dict(decisions.providers(SESSION_DECISION_FIELDS)) == session_decisions.FIELDS
     assert dict(decisions.providers(OPERATION_DECISION_FIELDS)) == {}
 
 
-def test_the_read_stays_within_100_ms_with_many_devices_and_overrides(fleet: Fleet, migrated_db: HubDatabase) -> None:
-    """ADR-1191: one statement per device state, three index lookups; measured with 2,000 other devices' overrides
-    (8,000 rows, in a transaction that is rolled back, so no device row is needed for them)."""
+def test_the_read_goes_by_an_index_with_many_devices_and_overrides(fleet: Fleet, migrated_db: HubDatabase) -> None:
+    """ADR-1191: one statement per device state, three index lookups; with 2,000 other devices' overrides (8,000 rows,
+    in a transaction that is rolled back, so no device row is needed for them). Its time is printed and judged by no
+    test (ADR-3753)."""
     device = _platform(fleet)
     _write(fleet, "idle.session_s", 3600, device_id=UUID(device))
     with migrated_db.connect(migrated_db.owner_role) as connection, connection.transaction(force_rollback=True):
@@ -395,7 +397,7 @@ def test_the_read_stays_within_100_ms_with_many_devices_and_overrides(fleet: Fle
             worst = max(worst, time.perf_counter() - started)
         assert row is not None
         assert decisions.resolve([(str(i[0]), i[1], int(i[2])) for i in row[2]])["idle.session_s"] == 3600
-    assert worst < BUDGET_S, worst
+    print(f"the read of the decisions among 8,000 overrides: the slowest of 20 {worst * 1000:.2f} ms")
 
 
 def test_the_hub_keeps_no_number_of_vms_of_an_enrollment() -> None:

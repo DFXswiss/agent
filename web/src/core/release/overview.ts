@@ -1,22 +1,29 @@
 // What the release pull request `staging` -> `main` of DFXswiss/agent brings, as the hub answers it, and the one
 // function that decides whether its page offers the approval (ADR-1821 section 12).
 //
-// - `loadOverview`: `GET /v1/workgroups/{wg}/release-overview?repo=&number=` in its strict form, from the Agent API
-//   alone. The hub answers what it read of exactly the current head and the current head of `main`, or nothing
-//   (`brings` null) - never what belongs to another head.
+// - `loadOverview`: `GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=` in its strict form, from the Agent
+//   API alone: at most `limit` entries of each list and how many there are (`totals`). The short list of the checks
+//   begins with those that did not pass, then those an exception must name. The hub answers what it read of exactly the
+//   current head and the current head of `main`, or nothing (`brings` null) - never what belongs to another head.
+// - `loadPart`: one page of one list of it (`?part=&before=`), in the order of the overview; `loadEntries` reads the
+//   lists of the list page one after the other. A page of the checks also says whole what a person confirms
+//   (`confirm.ts`).
 // - `lockOf`: exactly one reason why the approval is locked, null when it is offered: first what only the page knows (a
 //   closed pull request, an expired proposal, no overview, a proposal of another head or base), then the hub's own
 //   `lock`, which `POST release-approvals` refuses with as well. Only the locks of the checks (`CHECK_LOCKS`) give way,
 //   only where the hub says that this person may except them (`exception`: an admin of the organization, no check
 //   GitHub itself requires), and only to an exception that names every check the hub holds open for this head, none in a
 //   worse state than the person saw (`covers`); where the person may not, the hub's reason for that is the one shown.
+// - `ownOffer`: what the person may do with their own GitHub account past every lock that does not make the proposed
+//   text wrong (ADR-3726): merge the release as GitHub lets them, or roll out one that was merged on GitHub.
 import { isPlainObject } from '../encoding/json';
 import { HubError } from '../net/signedFetch';
+import { type GithubRight, isOffer, isRight, type Offer } from '../personacts/acts';
 import type { RequestsContext } from '../requests/client';
 import { RELEASE_REPOSITORY } from './releaseText';
 
-type Context = Pick<RequestsContext, 'client'>;
-const invalid = (): never => {
+export type Context = Pick<RequestsContext, 'client'>;
+export const invalid = (): never => {
   throw new HubError('unavailable', 200);
 };
 
@@ -66,6 +73,11 @@ export interface Brings {
   readonly switches: readonly string[];
 }
 
+/** What the person may do with their own GitHub account, with what they pass over (ADR-1821 section 16). */
+export interface OwnRelease extends Offer<'merge' | 'rollout'> {
+  readonly right: GithubRight;
+}
+
 export interface ReleaseOverview {
   readonly head: string;
   readonly base: string | null;
@@ -79,7 +91,31 @@ export interface ReleaseOverview {
   readonly exception: Exceptable | null;
   /** The hub's one reason why the release takes no approval now, null for none. */
   readonly lock: string | null;
+  /** Null from an older hub. */
+  readonly own: OwnRelease | null;
 }
+
+/** How many entries each list of the short overview has, as the hub counts them; 0 for what it has not read. */
+export interface Totals {
+  /** Every check of the head. */
+  readonly checks: number;
+  /** The checks that failed, are missing or run. */
+  readonly notPassed: number;
+  /** The checks an exception must name (`open`). */
+  readonly open: number;
+  /** The checks GitHub itself requires and that did not pass (`exception.checks`). */
+  readonly required: number;
+  readonly migrations: number;
+  readonly switches: number;
+}
+
+/** The overview with at most `limit` entries of each list (the pull requests have `brings.pullsTotal`). */
+export interface ShownOverview extends ReleaseOverview {
+  readonly totals: Totals;
+}
+
+/** What the overview says of the checks: what a person confirms (`openChecks`), whole on every page of the checks. */
+export type Checks = Pick<ReleaseOverview, 'head' | 'checks' | 'checksState' | 'open' | 'exception' | 'lock'>;
 
 const SHA = /^[0-9a-f]{40}$/;
 const CODE = /^[a-z_]{1,40}$/;
@@ -134,18 +170,20 @@ function bringsOf(value: Record<string, unknown>): Brings | null {
   };
 }
 
-/** The strict form of the hub's answer for pull request `number`; `unavailable` for any other form. */
-export function overviewOf(value: unknown, number: number): ReleaseOverview {
+/** The commits an answer for pull request `number` is about. */
+export function pairOf(value: unknown, number: number) {
   if (!isPlainObject(value) || value.pull !== number) return invalid();
-  const { head, base, lock, checks_state: state } = value;
+  const { head, base } = value;
   if (typeof head !== 'string' || !SHA.test(head)) return invalid();
   if (base !== null && (typeof base !== 'string' || !SHA.test(base))) return invalid();
+  return { answer: value, head, base };
+}
+
+export function checksOf(value: Record<string, unknown>): Omit<Checks, 'head'> {
+  const { lock, checks_state: state } = value;
   if (lock !== null && (typeof lock !== 'string' || !CODE.test(lock))) return invalid();
   if (!(CHECKS_STATES as readonly unknown[]).includes(state)) return invalid();
   return {
-    head,
-    base,
-    brings: bringsOf(value),
     checks: listOf(value.checks, checkOf),
     checksState: state as ChecksState,
     open: listOf(value.open, text),
@@ -154,10 +192,129 @@ export function overviewOf(value: unknown, number: number): ReleaseOverview {
   };
 }
 
-export async function loadOverview(context: Context, wg: string, number: number): Promise<ReleaseOverview> {
-  const query = new URLSearchParams({ repo: RELEASE_REPOSITORY, number: String(number) });
-  const path = `/v1/workgroups/${encodeURIComponent(wg)}/release-overview?${query.toString()}`;
-  return overviewOf(await context.client.request('GET', path), number);
+const isOwn = isOffer(['merge', 'rollout']);
+
+function ownOf(value: unknown): OwnRelease | null {
+  if (value === undefined) return null;
+  return isOwn(value) && isRight((value as Partial<OwnRelease>).right) ? (value as OwnRelease) : invalid();
+}
+
+/** The strict form of the hub's answer for pull request `number`; `unavailable` for any other form. */
+export function overviewOf(value: unknown, number: number): ReleaseOverview {
+  const { answer, head, base } = pairOf(value, number);
+  return { head, base, brings: bringsOf(answer), ...checksOf(answer), own: ownOf(answer.own) };
+}
+
+/** The totals of an answer with `limit`: none is below what the answer lists. */
+function totalsOf(answer: Record<string, unknown>, overview: ReleaseOverview): Totals {
+  const { checks_total: checks, checks_not_passed: notPassed, open_total: open } = answer;
+  const { migrations_total: migrations, switches_total: switches } = answer;
+  const { brings, exception } = overview;
+  if (!count(checks, overview.checks.length) || !count(open, overview.open.length)) return invalid();
+  if (!count(notPassed, 0) || notPassed > checks) return invalid();
+  const required = exception === null ? 0 : (answer.exception as Record<string, unknown>).checks_total;
+  if (!count(required, exception?.checks.length ?? 0)) return invalid();
+  const known = { checks, notPassed, open, required };
+  if (brings === null) {
+    return migrations === null && switches === null ? { ...known, migrations: 0, switches: 0 } : invalid();
+  }
+  if (!count(migrations, brings.migrations.length) || !count(switches, brings.switches.length)) return invalid();
+  return { ...known, migrations, switches };
+}
+
+type Page = Readonly<Record<string, string>>;
+export const read = (context: Context, wg: string, number: number, page: Page): Promise<unknown> => {
+  const query = new URLSearchParams({ repo: RELEASE_REPOSITORY, number: String(number), ...page });
+  return context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/release-overview?${query.toString()}`);
+};
+
+/** The first `limit` entries of each list with the totals. */
+export async function loadOverview(
+  context: Context,
+  wg: string,
+  number: number,
+  limit: number,
+): Promise<ShownOverview> {
+  const answer = await read(context, wg, number, { limit: String(limit) });
+  const overview = overviewOf(answer, number);
+  return { ...overview, totals: totalsOf(answer as Record<string, unknown>, overview) };
+}
+
+/** The lists of the overview, as the hub pages them, in the order of the list page. */
+export const PARTS = ['checks', 'pulls', 'migrations', 'switches'] as const;
+export type Part = (typeof PARTS)[number];
+
+/** One entry of the overview with its list. */
+export type Entry =
+  | { readonly part: 'checks'; readonly check: ReleaseCheck }
+  | { readonly part: 'pulls'; readonly pull: ReleasePullItem }
+  | { readonly part: 'migrations'; readonly migration: Migration }
+  | { readonly part: 'switches'; readonly name: string };
+
+/** One page of one list. */
+export interface PartPage {
+  readonly head: string;
+  readonly base: string | null;
+  readonly part: Part;
+  readonly entries: readonly Entry[];
+  /** How many the list has, 0 for one the hub has not read. */
+  readonly total: number;
+  /** Whether the hub read what the commit brings; the checks it knows without that. */
+  readonly known: boolean;
+  /** The hub's place of the next page of this list, null at its end. */
+  readonly next: string | null;
+}
+
+function entriesOf(part: Part, value: unknown): Entry[] {
+  switch (part) {
+    case 'checks':
+      return listOf(value, checkOf).map((check) => ({ part, check }));
+    case 'pulls':
+      return listOf(value, pullOf).map((pull) => ({ part, pull }));
+    case 'migrations':
+      return migrationsOf(value).map((migration) => ({ part, migration }));
+    case 'switches':
+      return listOf(value, text).map((name) => ({ part, name }));
+  }
+}
+
+/** The page of the list `part` behind the hub's place `before`, at most `limit` entries. */
+export async function loadPart(
+  context: Context,
+  wg: string,
+  number: number,
+  { part, before, limit }: { readonly part: Part; readonly before: string | null; readonly limit: number },
+): Promise<PartPage> {
+  const page = { part, limit: String(limit), ...(before !== null && { before }) };
+  const { answer, head, base } = pairOf(await read(context, wg, number, page), number);
+  const { read_at: readAt, total, next_before: next } = answer;
+  if (answer.part !== part || (readAt !== null && (typeof readAt !== 'string' || !TIME.test(readAt)))) return invalid();
+  if (next !== null && (typeof next !== 'string' || next === '')) return invalid();
+  const known = readAt !== null;
+  if (part !== 'checks' && !known) {
+    if (answer[part] !== null || total !== null || next !== null) return invalid();
+    return { head, base, part, entries: [], total: 0, known, next };
+  }
+  const entries = entriesOf(part, answer[part]);
+  if (!count(total, entries.length)) return invalid();
+  return { head, base, part, entries, total, known, next };
+}
+
+/** The first page at the place `at` that has entries: the lists `parts` follow one another, and what the hub has not
+ *  read of the commit ends them. `at` and `next` name a list and the hub's place in it (`<part>:<before>`). */
+export async function loadEntries(
+  context: Context,
+  wg: string,
+  number: number,
+  { parts, at, limit }: { readonly parts: readonly Part[]; readonly at: string | null; readonly limit: number },
+): Promise<PartPage> {
+  const [name = '', before = ''] = (at ?? `${parts[0]}:`).split(':');
+  const part = name as Part;
+  const page = await loadPart(context, wg, number, { part, before: before === '' ? null : before, limit });
+  const following = page.known ? parts[parts.indexOf(part) + 1] : undefined;
+  const next = page.next !== null ? `${part}:${page.next}` : following === undefined ? null : `${following}:`;
+  if (page.entries.length > 0 || next === null) return { ...page, next };
+  return loadEntries(context, wg, number, { parts, at: next, limit });
 }
 
 /** GitHub's page of a check run. */
@@ -166,14 +323,14 @@ export const checkUrl = (run: number): string => `https://github.com/${RELEASE_R
 /** One excepted check with the state the page showed, as `POST release-approvals` takes it. */
 export type ExceptedCheck = Pick<ReleaseCheck, 'name' | 'state'>;
 
-/** The checks a person saw when they ticked the box, for exactly one head. */
+/** The checks a person saw as a whole when they confirmed them, for exactly one head. */
 export interface Exception {
   readonly head: string;
   readonly checks: readonly ExceptedCheck[];
 }
 
 /** The checks an exception must name now, each with its state. */
-export const openChecks = (overview: ReleaseOverview): ExceptedCheck[] =>
+export const openChecks = (overview: Pick<Checks, 'checks' | 'open'>): ExceptedCheck[] =>
   overview.checks.filter((check) => overview.open.includes(check.name)).map(({ name, state }) => ({ name, state }));
 
 /** `now` is the check the person saw, in the same state or a better one (the order of `CHECK_STATES`). */
@@ -182,12 +339,16 @@ const stillSeen = (now: ExceptedCheck, seen: readonly ExceptedCheck[]): boolean 
 
 /** Whether the person may give an exception now and `exception` names every check that is open now, for exactly this
  *  head: a further open check, one that got worse since (a running one that failed), a new head or a lost right takes
- *  the tick away; one that passed or runs again since does not. */
-export function covers(exception: Exception | null, overview: ReleaseOverview): boolean {
+ *  the confirmation away; one that passed or runs again since does not. Of a short overview the first open checks,
+ *  the worst ones, are compared and the number of all of them; the hub compares every one (`exception_mismatch`). */
+export function covers(exception: Exception | null, overview: ReleaseOverview & Partial<ShownOverview>): boolean {
   if (exception === null || overview.exception?.reason !== null || exception.head !== overview.head) return false;
   const open = openChecks(overview);
   return (
-    open.length > 0 && open.length === overview.open.length && open.every((now) => stillSeen(now, exception.checks))
+    open.length > 0 &&
+    open.length === overview.open.length &&
+    (overview.totals?.open ?? open.length) <= exception.checks.length &&
+    open.every((now) => stillSeen(now, exception.checks))
   );
 }
 
@@ -203,7 +364,7 @@ export function lockOf(input: {
   /** The commits the device's proposal names. */
   readonly head: string;
   readonly base: string;
-  readonly overview: ReleaseOverview | null;
+  readonly overview: (ReleaseOverview & Partial<ShownOverview>) | null;
   readonly exception: Exception | null;
 }): string | null {
   const { overview } = input;
@@ -214,4 +375,24 @@ export function lockOf(input: {
   if (overview.base !== null && overview.base !== input.base) return 'stale_base';
   if (overview.lock === null || !CHECK_LOCKS.includes(overview.lock)) return overview.lock;
   return covers(input.exception, overview) ? null : (overview.exception?.reason ?? overview.lock);
+}
+
+/** The person's own act beside a proposal, null when none is offered (module comment): not for a text that expired or
+ *  names another head or base. A merge is offered where a lock holds the approval, or to a person without a merge grant
+ *  of the platform (`granted` false); a rollout once the release was merged on GitHub. */
+export function ownOffer(input: {
+  readonly open: boolean;
+  readonly expired: boolean;
+  readonly head: string;
+  readonly base: string;
+  readonly overview: ReleaseOverview | null;
+  readonly lock: string | null;
+  readonly granted: boolean;
+}): OwnRelease | null {
+  const { overview, open, granted, lock } = input;
+  const own = overview?.own ?? null;
+  if (own === null || own.refusal !== null || input.expired || overview!.head !== input.head) return null;
+  if (own.act === 'rollout') return open ? null : own;
+  const moved = overview!.base !== null && overview!.base !== input.base;
+  return open && !moved && (lock !== null || !granted) ? own : null;
 }

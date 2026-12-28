@@ -20,11 +20,13 @@ import psycopg
 import pytest
 
 from agent_hub import features
+from agent_hub.automerge.rules import checks
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import dispatch, jobs, start, store
+from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.prflow.live import Write, WriteRefused
-from agent_hub.prflow.plan import LIMITED_TRIES
+from agent_hub.prflow.plan import LIMITED_TRIES, TRIES
 from agent_hub.records.store import Finding
 from tests.platform.hub.prflow.test_dispatch import Dispatching
 from tests.platform.hub.prflow.test_shadow import Pool
@@ -106,6 +108,17 @@ def lead(owner: psycopg.Connection[Any], scene: Scene) -> None:
         "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
         " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'created', 'operation', now())",
         (uuid7(), scene.org, scene.repo, NUMBER, scene.task, scene.session, uuid7()),
+    )
+
+
+def led(owner: psycopg.Connection[Any], scene: Scene, *, enabled: bool = True) -> None:
+    """The scene's task is responsible for the pull request, and its workgroup leads its pull requests (`enabled`) or
+    not (`hub.wg_hub_leads`, `store.Pull.leads`)."""
+    owner.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", (scene.task, scene.repo))
+    owner.execute(
+        "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, %s, %s, now())"
+        " ON CONFLICT (wg_id) DO UPDATE SET enabled = EXCLUDED.enabled",
+        (scene.wg, scene.org, enabled, uuid7()),
     )
 
 
@@ -347,6 +360,28 @@ def _pull(owner: psycopg.Connection[Any], scene: Scene) -> store.Pull:
     return pull
 
 
+def test_a_pull_request_is_led_only_while_the_workgroup_of_its_responsible_task_leads(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """`store.Pull.leads` (the owner's order of 2026-12-28, `hub.wg_hub_leads`): the setting of the workgroup of the
+    pull request's responsible task; a pull request without a responsible task is not led, whatever any workgroup
+    says."""
+    scene = _scene(writer, owner, AGENT)
+    owner.execute("UPDATE hub.core_pull SET responsible_task = NULL WHERE repo_id = %s", (scene.repo,))
+    owner.execute(
+        "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, now())",
+        (scene.wg, scene.org, uuid7()),
+    )
+    assert _pull(owner, scene).leads is False  # no responsible task
+    led(owner, scene)
+    assert _pull(owner, scene).leads is True
+    led(owner, scene, enabled=False)
+    assert _pull(owner, scene).leads is False
+    led(owner, scene)
+    owner.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", (uuid7(), scene.task))
+    assert _pull(owner, scene).leads is False  # its task's workgroup has no row: off
+
+
 def test_the_kept_facts_answer_only_what_cannot_go_out_of_date(
     writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
 ) -> None:
@@ -439,6 +474,158 @@ def test_a_missing_start_is_an_error_only_where_a_start_belongs(
         assert start.overdue(owner, pull, chain, other, late) is None, changes
 
 
+REFUSED: dict[str, Any] = {"checks": "failure", "red_checks": True}
+"""The facts of a head that ignores a row of the test runs for its own task (`agent_hub.automerge.ignores`)."""
+
+
+def _refused(owner: psycopg.Connection[Any], scene: Scene, *missing: str, **changes: Any) -> None:
+    """The build of #3760 at 768e2763d and #3762 at a988033ca (2026-12-28): an ignored row is refused, so the facts
+    say that a check failed, while the required workflows `missing` have no run of the head at all."""
+    _facts(owner, scene, **{**REFUSED, **changes})
+    more = {
+        checks.LIGHT_ALONE: {"red": True, "checks": "failure", "rows": "failure"},
+        checks.LIFECYCLE_OPEN: {"missing": [*missing, "check"], "running": [], "read": True},
+        "check_details": {"not_started": [], "helpers": [], "time_limit": [], "ignores": [["web", "ignore_own_task"]]},
+    }
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s", (json.dumps(more), scene.repo)
+    )
+
+
+def _outcomes(owner: psycopg.Connection[Any], scene: Scene) -> list[str]:
+    rows = owner.execute(
+        "SELECT r.outcome FROM hub.core_pull_intent i JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id"
+        " AND r.key = i.key WHERE i.repo_id = %s AND i.kind = 'ci_dispatch' ORDER BY r.ran_at, r.outcome",
+        (scene.repo,),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def _canceller(owner: psycopg.Connection[Any], scene: Scene) -> None:
+    """The one check run of every such head: the canceller's skipped `nothing to run`."""
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'ci cancel', 'cancel older runs / nothing to run',"
+        " 'completed', 'skipped', 77, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+
+
+@pytest.mark.parametrize("refused", ["before the record", "after the record"])
+def test_a_red_fact_that_is_no_light_check_never_ends_the_start_of_a_head_without_a_light_run(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    refused: str,
+) -> None:
+    """#3760 and #3762 on 2026-12-28: the start is planned in the transaction of the record, whose own row makes the
+    facts stale, and carried out on the fresh ones of the next build. The only check run is the canceller's skipped
+    one. Red before: the start ended `stale`, and the fix of checks that never ran followed instead."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _canceller(owner, scene)
+    if refused == "before the record":
+        _refused(owner, scene, *LIGHT)
+    else:
+        _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    assert _dispatches(owner) == 1  # planned with the record
+    _refused(owner, scene, *LIGHT)  # the build that follows the record
+    dispatcher = Dispatching(listed=LISTED)
+    assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=120)) == [scene.org]
+    assert [(write.kind, write.head_sha) for write in dispatcher.writes] == [("ci_dispatch", HEAD)]
+    assert "stale" not in _outcomes(owner, scene)
+    assert _asked(owner, scene) == []
+
+
+def test_a_head_that_lost_its_starts_gets_the_next_one_without_a_person(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub from before ended the start `stale`: the first pass plans the next one, which goes out."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) SELECT gen_random_uuid(), org_id,"
+        " key, 'stale', %s FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'ci_dispatch'",
+        (now, scene.repo),
+    )
+    _refused(owner, scene, *LIGHT)
+    dispatcher = Dispatching(listed=LISTED)
+    assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=30, last=240)) == [scene.org]
+    assert _dispatches(owner) == 2
+    assert len(dispatcher.writes) == 1
+
+
+def test_a_head_that_moved_shortly_before_its_record_gets_its_own_start(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#3762: the push 0b354467b -> a988033ca. The facts are still those of the head before when the record comes, and
+    the next build refuses the row the push ignored."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene, "moved")
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    assert _dispatches(owner) == 1
+    _refused(owner, scene, *LIGHT)
+    dispatcher = Dispatching(listed=LISTED)
+    assert list(_passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=240)) == [scene.org]
+    assert [write.head_sha for write in dispatcher.writes] == [HEAD]
+
+
+def test_a_refused_row_does_not_hide_a_start_that_never_came(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the failed state read as "no start belongs", so `light_not_started` was never recorded."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    _refused(owner, scene, *LIGHT)
+    held = Dispatching("no_provider", listed=LISTED)
+    assert _passes(hub_pool, now, monkeypatch, held, first=0, last=180) == {}
+    assert _asked(owner, scene) == ["light_not_started"]
+
+
+def test_only_a_head_without_any_light_run_is_missing_beside_a_red_fact(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]
+) -> None:
+    """A light check that ran and failed stays failed: a run the reader saw, one of several workflows that ran, runs
+    that did not read, and a repository whose light checks the platform runs itself."""
+    scene = _scene(writer, owner, AGENT)
+
+    def light(pull: store.Pull) -> str | None:
+        found = FactsAssessor(records=True).assess(owner, pull)
+        assert found is None or (found.merge_allowed, found.ready_allowed) == (False, False)
+        return None if found is None else found.light
+
+    _refused(owner, scene, *LIGHT)
+    pull = _pull(owner, scene)
+    assert light(pull) == "missing"
+    assert light(replace(pull, light_seen=True)) == "failed"
+    assert light(replace(pull, view=replace(pull.view, repo="DFXswiss/backend"))) == "failed"
+    _refused(owner, scene)  # its workflow has a run; only the check is missing
+    assert light(pull) == "failed"
+    _refused(owner, scene, *LIGHT, light_missing=False)
+    assert light(pull) == "failed"
+    for name, value in (
+        (checks.LIFECYCLE_OPEN, {"missing": LIGHT, "running": [], "read": False}),
+        (checks.LIFECYCLE_OPEN, None),
+        (inputs.KEY, None),
+        (inputs.KEY, {"config": {}}),
+        (inputs.KEY, {"config": {"lifecycle": {}}}),
+        (inputs.KEY, {"config": {"lifecycle": {"required_workflows": [*LIGHT, ".github/workflows/other.yml"]}}}),
+    ):
+        _refused(owner, scene, *LIGHT)
+        owner.execute(
+            "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+            (json.dumps({name: value}), scene.repo),
+        )
+        assert light(pull) == "failed", (name, value)
+
+
 def test_a_failing_start_leaves_the_rest_of_the_pass(
     writer: psycopg.Connection[Any],
     owner: psycopg.Connection[Any],
@@ -517,15 +704,15 @@ def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
     monkeypatch: pytest.MonkeyPatch,
     repo: str,
 ) -> None:
-    """The start on kept facts and the second start after a time limit (`plan.TIME_LIMIT`, switch `hub_leads_pulls`)
-    together: the second start waits while the facts are out of date instead of being spent as stale, goes out once with
-    the next fresh facts, and no later pass starts the head again, on fresh facts or on kept ones."""
-    on = features.Switches(
-        "local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION, features.HUB_LEADS_PULLS})
-    )
+    """The start on kept facts and the second start after a time limit (`plan.TIME_LIMIT`, while the workgroup of the
+    responsible task leads its pull requests, `hub.wg_hub_leads`) together: the second start waits while the facts are
+    out of date instead of being spent as stale, goes out once with the next fresh facts, and no later pass starts the
+    head again, on fresh facts or on kept ones."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
     monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
     now = datetime.now(UTC)
     scene = _scene(writer, owner, repo)
+    led(owner, scene)
     _facts(owner, scene)
     decide(writer, review(scene, at=now), on, now=now)
     dispatcher = Dispatching(listed=LISTED)
@@ -564,6 +751,54 @@ def test_a_run_its_time_limit_ended_is_started_exactly_once_more(
         red(state)
         _passes(hub_pool, now, monkeypatch, dispatcher, first=1530, last=2400)
     assert sent() == [("ci_dispatch", None), ("ci_recover", "time_limit")]
+
+
+@pytest.mark.parametrize("change", ["off", "unled"])
+def test_a_second_start_planned_while_the_hub_led_is_stale_once_it_no_longer_leads(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """The second start after a time limit (`plan.TIME_LIMIT`) is planned while the workgroup of the responsible task
+    leads; between the plan and the claim the setting goes off (`off`) or the pull request loses its responsible task
+    (`unled`): the claim's check reads the pull request again and drops the start as stale (`live._revalidated`), on
+    fresh facts as well. Only that start: the first start went out before."""
+    on = features.Switches("local", frozenset({features.RECORDS_DECIDE, features.HUB_PR_ORCHESTRATION}))
+    monkeypatch.setitem(globals(), "FLOW", on)  # the passes of this module read it
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, AGENT)
+    led(owner, scene)
+    _facts(owner, scene)
+    decide(writer, review(scene, at=now), on, now=now)
+    dispatcher = Dispatching(listed=LISTED)
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=0, last=60)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'unit', 'completed', 'cancelled', 41, now())",
+        (uuid7(), scene.org, scene.repo, HEAD),
+    )
+    _facts(owner, scene, checks="failure", red_checks=True, light_missing=False)
+    owner.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || %s WHERE repo_id = %s",
+        (json.dumps({"check_details": {"not_started": [], "helpers": [], "time_limit": [41]}}), scene.repo),
+    )
+    at = now + timedelta(seconds=120)
+    jobs.sweep(SimpleNamespace(pool=hub_pool, clock=lambda: at, config=SimpleNamespace(features=on)))
+    planned = owner.execute(
+        "SELECT count(*) FROM hub.core_pull_intent WHERE repo_id = %s AND kind = 'ci_recover'"
+        " AND detail ->> 'reason' = 'time_limit'",
+        (scene.repo,),
+    ).fetchone()
+    assert planned == (1,)  # planned while the hub led
+    if change == "off":
+        led(owner, scene, enabled=False)
+    else:
+        owner.execute("UPDATE hub.core_pull SET responsible_task = NULL WHERE repo_id = %s", (scene.repo,))
+    _passes(hub_pool, now, monkeypatch, dispatcher, first=150, last=1500)
+    assert [write.kind for write in dispatcher.writes] == ["ci_dispatch"]
 
 
 class Refusing(Dispatching):
@@ -667,6 +902,58 @@ def test_starts_the_rate_limit_keeps_refusing_end_after_a_bounded_number(
     assert _kinds(owner) == {"ci_dispatch": LIMITED_TRIES + 1, **({"ci_recover": 1} if recovered else {})}
     assert len(dispatcher.answers) == 30 - LIMITED_TRIES - 1 - recovered
     assert "ci_lost" in _asked(owner, scene)
+
+
+@pytest.mark.parametrize("repo", [AGENT, APP])
+def test_a_refusal_by_the_rate_limit_after_starts_that_expired_is_sent_once_the_quota_is_back(
+    writer: psycopg.Connection[Any],
+    owner: psycopg.Connection[Any],
+    hub_pool: Pool,
+    monkeypatch: pytest.MonkeyPatch,
+    repo: str,
+) -> None:
+    """The hub sent nothing for a day, and the quota was used up at the last of `plan.TRIES`. Red before: the refusal
+    took that one, and neither a start nor a recovery nor the question followed."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, repo)
+    decide(writer, review(scene, at=now), FLOW, now=now)
+    _facts(owner, scene)
+    last = _expired(hub_pool, now, TRIES)
+    assert _dispatches(owner) == TRIES
+    begun = _passes(hub_pool, last, monkeypatch, Refusing(_quota()), first=30, last=240)
+    assert set(begun) == {scene.org}
+    assert _kinds(owner) == {"ci_dispatch": TRIES + 1}
+    assert "ci_lost" not in _asked(owner, scene)
+
+
+def _expired(pool: Pool, begin: datetime, times: int) -> datetime:
+    """`times` passes from `begin` on without the job that sends the starts, each after the start of the one before
+    expired; when the last one ran."""
+    step = store.LIVE_WINDOW + timedelta(minutes=1)
+    for number in range(times):
+        at = begin + number * step
+        jobs.sweep(SimpleNamespace(pool=pool, clock=lambda at=at: at, config=SimpleNamespace(features=FLOW)))
+    return begin + (times - 1) * step
+
+
+@pytest.mark.parametrize("led", [True, False])
+@pytest.mark.parametrize("state", ["current", "aged"])
+def test_the_question_follows_once_every_start_expired(
+    writer: psycopg.Connection[Any], owner: psycopg.Connection[Any], hub_pool: Pool, *, led: bool, state: str
+) -> None:
+    """Also for a pull request no task leads and without a review (`prflow.unled`), and on facts that are never built
+    again. Red before: silence."""
+    now = datetime.now(UTC)
+    scene = _scene(writer, owner, APP)
+    if led:
+        lead(owner, scene)
+        decide(writer, review(scene, at=now), FLOW, now=now)
+    _facts(owner, scene, state)
+    last = _expired(hub_pool, now, TRIES)
+    assert "ci_lost" not in _asked(owner, scene)
+    _expired(hub_pool, last, 3)
+    assert _kinds(owner) == {"ci_dispatch": TRIES}
+    assert _asked(owner, scene).count("ci_lost") == 1
 
 
 def test_two_hub_processes_send_a_repeated_start_once(

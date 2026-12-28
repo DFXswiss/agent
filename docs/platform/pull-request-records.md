@@ -336,13 +336,14 @@ For both:
 ### A review carried over to a later head
 
 A review record stays valid at a head that only takes the base branch in and leaves the pull request's own change as it was reviewed ([ADR-2930](adr/2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)); that decision says what counts as the same change.
-It also stays valid when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files ([ADR-3478](adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
+It also stays valid when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files that are plain data files ([ADR-3588](adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
 
 - `agent_hub.pulls.review_carry` compares the heads in the hub's reader, never in a request: every two seconds it takes at most five open pull requests whose newest review record without a merge blocker names another head than theirs, of the listed, coordinated core repositories and as many of the others.
   It runs while `records_decide` is on, for every repository whose reviews are records, only for a pull request that always went into the repository's working branch and never for a release pull request.
   Outside the core repositories it needs `pull_records_all_repositories`, which gives such a pull request its row and its records, but not `pull_records_outside_hub`.
 - `hub.pull_record_comparison` keeps one row per head and run: the reviewed head, both merge bases, the proof or the reason of the lapse, and the tip of the base it read (`kept_base`) where GitHub's history names no change of the base ([ADR-3099](adr/3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
   A read GitHub fails on for a while is tried again; three refusals of another kind are the reason `unreadable`.
+  So is an answer that names another commit than the asked one, or two that contradict each other.
 - A proven comparison adds a record of the kind `carried_review` in the same transaction, with the run, passes, models, session and auto-merge class of the review and without findings, and writes the row of `hub.core_review` and the review columns as a review of the head does.
   Outside the core repositories there is neither; the record itself is what the answers and the hub's Ready and merge read.
   A review of the head itself goes before it.
@@ -410,18 +411,22 @@ This part is built and active without a switch.
   A planned start still follows for an hour (`store.LIVE_WINDOW`) but its last minute (`live.MARGIN`) as soon as the hub can send it.
   One that never left the hub for a reason that passes by itself is then planned again, and so is, at most six times, one GitHub refused for its rate limit before it accepted any request of it.
   A lasting refusal such as `not_found`, `cross_tenant` or a missing permission uses the start up ([ADR-1661](adr/1661-the-hub-orchestrates-pull-request-events-and-the-employee-write-path.md), "A lost start of the light checks").
-  The recovery and the question `ci_lost` follow only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run.
+  The recovery follows only a start that was sent, or used up by a lasting refusal or the last of those repetitions, and brought no run; the question `ci_lost` is recorded when the recovery brought none either, or when every attempt of one of them was lost.
+  DFXswiss/agent has no recovery, so there `ci_lost` also follows a start that was used up in the same way, or that was sent and brought no run.
+  When every attempt of the start was lost, the question needs no fresh facts of the head either.
+  It is a record alone: no code sends it to a person.
   The workflow that listens for the comment ends with the comments, in the one activation.
   The rule itself does not change: no check with a runner before Review 1 of the current head, except where the rule names an exception, such as a pull request no task leads.
 - The stored decision of the pull request is recomputed by the next cycle of the job that recomputes it today, which assesses every open pull request of a coordinated repository in every cycle; nothing is queued, because the job needs no queue, and the transaction of the record assesses nothing.
   Every assessment by the kept facts of a head, the stored decision, the merge executor's assessor, the hub's flow and auto-merge's decision of a task link, takes Review 1 and Review 2 from the review columns, never from the comments the facts were built from.
   The review columns count only a review of exactly the head, so the guard's carry of an earlier review to a head that only changed Markdown does not apply to a head the record decides: it waits for its own reviews.
-  They count a review the hub carried over to a head that only takes the base branch in, whose record is a row at that head (section "A review carried over to a later head").
+  They count a review the hub carried over to a head that only takes the base branch in or changes only CSV files, whose record is a row at that head (section "A review carried over to a later head").
   The one other carry they count is the carry of the visual baselines ([ADR-1525](adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)), by the visual review records (section "The visual review as a record").
   Nothing stands for a missing Review 2: the authors who need one review waive no Review 2 for a merge ([ADR-1153](adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), only for Ready.
   Like a parsed review comment, the record's review row makes the kept facts of the head stale until the reader reads the pull request again and builds them after that read; until then the decision names the missing facts.
   Nothing on GitHub changes with a record, so no delivery asks for that read: after its commit the record puts the pull request into the central reader's queue, and that enqueue is all the request does for it (DFXswiss/agent#2477).
   The start of the light checks is held back only by a run of a light workflow of the repository that was not skipped; the canceller's skipped `cancel older runs / ... / nothing to run` on every head is none (DFXswiss/agent#2477).
+  A red fact of the head that is no light check, such as a row of the test runs the pull request may not ignore ([ADR-3374](adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)), holds Ready and the merge but never the start: while no required light workflow has a run of the head, its light checks count as missing, not as failed.
 - The sessions of the pull request are told through the events they already read: the change rows of the pull request and its frame.
 - The claim that reserves the one review comment of a head becomes the uniqueness of the record row, for every pull request whose records the hub stores; elsewhere the claim stays.
 - Auto-merge takes the class a review confirms from the clear half of its record, never from a comment: while `records_decide` is off it reads the line `Auto-merge class confirmed: <class>` from the comment's text, which the hub cannot read in a sealed half.
@@ -516,6 +521,8 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
   Every employee works and merges through the platform, where the stored decision binds.
 - An admin can merge on GitHub by hand; that is intended and is no gap of this concept.
   The hub learns of such a merge through its delivery, as of every other.
+- Whoever may merge on GitHub may do it on the pull request's page of the platform as well, through their own GitHub account ([ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
+  The stored decision binds the hub and the sessions; there it shows the person the conditions to name.
 
 ### Repositories that run a guard workflow
 
@@ -1289,7 +1296,7 @@ The comments of every coordinated repository end together with `records_decide` 
   Built: `review.verdict` gives the role `reviewed` (`src/agent_runner/contexts/involvement.py:86`).
 - `.github/workflows/ci-after-review-1.yml:68` and `.github/workflows/ci-after-review-1.yml:92`: the CI gate runs on every new comment and dispatches the light checks for a defect-free Review 1 comment of a trusted poster ([no CI before Review 1](adr/902-no-ci-before-review-1.md)).
   Replaced by: the hub's job `ci_dispatch` on the Review 1 record; the workflow ends.
-  While the switch `hub_leads_pulls` is on, a light run that only its time limit ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
+  For a pull request whose responsible task belongs to a workgroup with the setting `hub_leads` on (ADR-1417, addendum of 2026-12-28), a light run that only its time limit ended is started once more as well (`ci_recover` with the reason `time_limit`, ADR-1661).
   Precondition: the switch `records_decide`, in the one activation, which also starts the light checks on the record.
   Built: the hub's job `prflow.dispatch` starts them on the record while the switch is on (pull request #2441).
   Built: nothing of the platform starts the gate while the record decides (pull request #2440, the entry below; the CI controller already starts it no more, `_gate` at `src/agent_runner/ci/controller.py:1588`).
@@ -1317,7 +1324,7 @@ The comments of every coordinated repository end together with `records_decide` 
 - `src/agent_hub/github_echo.py:443`: the hub recognises a comment the platform wrote when its `issue_comment` delivery comes back.
   Replaced by: nothing for records, of which no write is left; it stays for the writes that remain.
   Precondition: the switch `records_decide`, in the one activation.
-- `src/agent_hub/prflow/triggers.py:87` and `src/agent_hub/prflow/triggers.py:220`: the inventory of triggers names the review comment as evidence and the `issue_comment` event as a start of the CI gate.
+- `src/agent_hub/prflow/triggers.py:87` and `src/agent_hub/prflow/triggers.py:221`: the inventory of triggers names the review comment as evidence and the `issue_comment` event as a start of the CI gate.
   The entry of `issue_comment` names `.github/workflows/ci-after-review-1.yml`.
   Replaced by: an evidence entry that names the record; when the CI gate workflow ends, its file leaves the entries of the inventory.
   The release gate has no `issue_comment` trigger; it reads the release records people write when it runs (section "What stays on GitHub").
@@ -1389,7 +1396,7 @@ Each kind is built behind its own switch, and every kind starts in the one activ
   Precondition: the start of the kind `notice`, the switch `pull_records_notice`, with `records_decide` (section "Closing and notice records"); there the notice names `CLOSE_RECORDED` instead.
 - The release gate reads the release review record and the Cloudflare security review record from comments of listed recorders, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires.
   An administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
-  At `.github/workflows/platform-release-gate.yml:237` and `.github/workflows/platform-release-gate.yml:239`.
+  At `.github/workflows/platform-release-gate.yml:257` and `.github/workflows/platform-release-gate.yml:261`.
   A record counts only when a listed recorder wrote it as a person, never through an App.
   Replaced by: nothing; the gate keeps reading the records people write by hand (section "What stays on GitHub"), and the `release` record keeps the result of the reviews a person started on the platform.
   Precondition: none of the platform; a replacement of the gate is the decision of the repository's admins.

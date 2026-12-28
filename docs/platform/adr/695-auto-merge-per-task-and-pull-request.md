@@ -11,6 +11,8 @@ The device codes `review_rule=<code>` (`review_head_mismatch`, `review2_missing`
 Changed by [ADR-1939](1939-the-hub-decides-and-writes-ready.md) (2026-12-21, WP-29b of ADR-1932): the Ready step of §10 point 8 is the hub's own write - it decides Ready from its own facts and its writer marks the draft ready -, and no device is ordered, except - where the hub cannot write for the organization - a runner of version 7 or later without `ready.hub`.
 Amended by ADR-1932 (#2104): a runner below 7 or of an unknown version gets no `ready` order.
 Amended on 2026-12-22 by pull request #2083 (§10 point 9): the hub also decides a finished link itself, without a device's report.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), for sections 3 and 4: the conditions hold the hub's own merges and those a session asks for.
+What stays with a person, a protected path, a fork or a release, the person merges on the platform too, through their own GitHub account and past each open condition they name; an `off` of a link is one of them.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -428,6 +430,7 @@ Each pass builds the changes first, then up to 24 of all after its reads, four a
 A pull request that cannot be merged as it is is built again after eight minutes instead of five.
 A build that failed after the last change is not built again for a minute (`hubfacts.FAILED_RETRY_S`), so the second call of a pass does not read it again.
 The reader measures what waits and logs an error for a head whose change waits longer than two minutes (`hubfacts.LATE_S`).
+Amendment of 2026-12-28: the open release pull request `staging` -> `main` of DFXswiss/agent is due without a link and has the rank of a live merge request ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15).
 Amendment of 2026-12-26 (#2864 and its follow-up): the facts of a pull request with two clean reviews of its head are renewed once they are older than seven minutes (`hubfacts.RENEW_S`), in turns with the changes of others: every second build puts such a renewal before them.
 Where Review 2 follows the merge by the setting of the repository and base (`agent_hub.automerge.mergerules`), a clean Review 1 alone is enough for the renewal.
 A pull request that cannot be merged as it is and did not change, for example with a failed check or a conflict, is renewed after eight minutes instead (`hubfacts.REBUILD_UNMERGEABLE_S`).

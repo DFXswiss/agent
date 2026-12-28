@@ -14,11 +14,16 @@ from collections.abc import Mapping
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from typing import Any
+from uuid import UUID
 
 import httpx
 
+from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.subaddress import SEALED_BYTES
+from agent_hub.subscriptions import addresses
 from tests.platform.hub.costs.support import Costs
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions import outcome_support
 
 MONTH_US = 30 * 86_400 * 1_000_000
 
@@ -67,9 +72,12 @@ class Value:
             session,
         )
 
-    def subscription(self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription") -> str:
-        """A further record of `owner` (default `writer`), created at `created`; one of the second program is a
-        person's only one, the primary (`credential_primary_check`)."""
+    def subscription(
+        self, created: datetime, owner: Actor | None = None, kind: str = "claude_subscription", *, measured: bool = True
+    ) -> str:
+        """A further record of `owner` (default `writer`), created at `created`, with an outcome of its measurement
+        unless `measured` is off (ADR-1892 section 6d); of the second program the person's
+        primary one."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -83,7 +91,28 @@ class Value:
             created,
             kind == "openai_subscription",
         )
+        if measured:
+            outcome_support.measured(self.costs.execute, record)
         return record
+
+    def address(self, record: str) -> str:
+        """A sealed address of the record for the organization, as long as each one is (random: the hub opens none)."""
+        sealed = b64u_encode(secrets.token_bytes(SEALED_BYTES))
+        self.costs.execute(
+            "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
+            " record_version) VALUES (%s, %s, 1, %s, 'written', %s, %s, 1)",
+            record,
+            self.org,
+            sealed,
+            self.scene.admin.id,
+            self.costs.now(),
+        )
+        return sealed
+
+    def hidden(self, record: str) -> None:
+        """The record's address in every organization ended."""
+        with self.costs.hub.pool.connection() as connection, connection.transaction():
+            addresses.clear(connection, UUID(record), self.costs.now())
 
     def use(self, record: str, *orgs: str, pool: bool = False) -> None:
         """The record's use mirror names `orgs` (and the operator's pool with `pool`)."""
@@ -138,9 +167,13 @@ class Value:
             self.scene.admin.id,
         )
 
-    def record(self, kind: str, created: datetime, owner: Actor | None = None) -> str:
+    def record(
+        self, kind: str, created: datetime, owner: Actor | None = None, *, primary: bool = True, measured: bool = True
+    ) -> str:
         """A subscription record of `kind`, created at `created`, in a form both kinds have: a further one of the
-        organization (counted by the ownership), or the primary one of `owner` (counted while it served)."""
+        organization (counted by the ownership), or the primary one of `owner` (counted while it served), without
+        `primary` a further one (counted by its use); with an outcome of its measurement unless `measured` is off, as
+        `subscription`."""
         record = new_id()
         self.costs.execute(
             "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
@@ -153,8 +186,10 @@ class Value:
             secrets.token_bytes(64),
             created,
             created,
-            owner is not None,
+            owner is not None and primary,
         )
+        if measured:
+            outcome_support.measured(self.costs.execute, record)
         return record
 
     # --- the routes ---

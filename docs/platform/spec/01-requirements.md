@@ -479,7 +479,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b1](../KONZEPT.md#k-6-b1)
   - Requirement: … and synchronised encrypted to the hub with minimal delay.
   - Decision / interpretation: Outbox push on every new item; hints over WebSocket.
-    The model-access state of a device (observed limits, operator subscription snapshots, the per-device DFX key's spend) follows the same outbox, plaintext metadata only ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md)).
+     The model-access state of a device (observed limits, the per-device DFX key's spend) follows the same outbox, plaintext metadata only ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md)).
   - Comp: RUN, HUB
   - Spec: 03 §6
   - Tests: E2E-14, PERF-03
@@ -502,7 +502,7 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
   - Ref: [§6 b2](../KONZEPT.md#k-6-b2)
   - Requirement: Covered: Claude subscriptions and available quotas, as far as technically readable.
   - Decision / interpretation: Usage endpoint polled per subscription credential (≥ 900 s); `quota_snapshot`.
-    The operator's subscriptions are polled too (`operator_quota`); per organization the own and the operator's subscriptions with remaining quota and next release, or honestly "not readable" with the last observed limit time,
+     The operator's subscriptions are polled like every further subscription; per organization the own subscription with remaining quota and next release, or honestly "not readable" with the last observed limit time, and whether the organization may use the operator's pool,
     on the pages "My subscriptions" and "Model access" (ADR-642) and as `agent-platform quotas --org` ([ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6); the one count of the subscriptions is the provider line of "My subscriptions" ([ADR-091](../adr/091-subscriptions-at-a-glance.md) §3b).
   - Comp: RUN, HUB, WEB
   - Spec: 02 §2.8, 03 §4.3, 05 §10.6–§10.8
@@ -1309,7 +1309,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-07](../KONZEPT.md#e-07)
   - Rule (short): Operator subscriptions for approved organizations.
   - Status: gebaut
-  - Where: [ADR-052](../adr/052-operator-subscriptions.md)
+  - Where: [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 5a, [ADR-090](../adr/090-every-subscription-logged-in-centrally.md) (until 2026-12-27 also [ADR-052](../adr/052-operator-subscriptions.md))
 - ID: E-08
   - Ref: [E-08](../KONZEPT.md#e-08)
   - Rule (short): Work VM on request in which everything is allowed.
@@ -1437,6 +1437,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     merges and releases the platform) becomes a working mode of the platform that is chosen per session or task – by a sentence in the prompt, in the web client or with the agent tool – never forced and never on by default, and is then carried out completely;
     the accesses these need (Apple signing, server access, mailboxes, subscriptions) move along without asking, services on the computer that do not come from this repository stay out.
     The one exception to "never on by default" is `coordinator`, preselected where the organization's setting names it, still the creating person's choice ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The chosen default" and "The default is a setting").
+    A second one is the hub's own switch-on of `coordinator` for the tasks with an open pull request in a workgroup whose setting `hub_leads` an admin of the organization switched on, off by default ([ADR-1417](../adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md) addenda "The hub leads every pull request" and "Whether the hub leads is a setting of the workgroup").
   - Status: offen
   - Where: [ADR-098](../adr/098-working-modes.md) (KOR-72; build packages in its §9)
 - ID: E-33
@@ -1706,11 +1707,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-75
   - Ref: [E-75](../KONZEPT.md#e-75)
   - Rule (short): Every member of a workspace sees the whole use of the workspace's subscriptions (another owner's subscription the member's sessions may use through one of the member's organizations, including the operator's pool granted to it) by the sessions of those organizations: the total, every person with their name and their sessions;
-    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category and provider; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's token files included (as pool), per person or per access kind.
+    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category and provider; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's pool included, per person or per access kind.
     Subscriptions outside the workspace keep the member's own use only; another organization's use of a pool subscription stays hidden.
   - Status: gebaut
   - Where: [ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md): `agent_hub.subscriptions.usage` (`workspace`), `agent_hub.subscriptions.hours` (`lines`), the web's "Who used how much" and `HoursChart`, `agent-platform subscriptions usage` and `hours`;
-    the operator's token files have no rows of use there (amended by ADR-896 §8: `agent_hub.subscriptions.tokens`, `hub.token_usage`, the web's `WorkspaceHoursChart` and `agent-platform subscriptions workspace-hours` count every session of the active workspace on any access, token files as pool)
+    since ADR-896 §8 `agent_hub.subscriptions.tokens`, `hub.token_usage`, the web's `WorkspaceHoursChart` and `agent-platform subscriptions workspace-hours` count every session of the active workspace on any access (as pool also the token files of the time until 2026-12-27)
 - ID: E-76
   - Ref: [E-76](../KONZEPT.md#e-76)
   - Rule (short): A device of the platform (the runner on its host and the guest agent in each of its VMs) contains no logic beyond carrying out what the hub gives it: every choice, ranking, estimate, fallback, retry policy, admission or refusal by a rule of its own, schedule, election and every time limit or threshold that is policy is made centrally and sent as a result;
@@ -1769,7 +1770,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The models of the three roles (orchestrator, executor, single session) are a setting of each organization; a new organization starts with DFX's setting.
   - Status: teilweise
   - Where: [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md): `agent_hub.handling`, the computed built-in profile `task_orchestrator` (`agent_hub.profiles`), the guest's withheld file tools; behind the feature switch `task_handling` (`src/agent_hub/features.json`);
-    with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs only the first program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
+    with the agent programs of E-81 (ADR-1012 §7) an orchestrator session runs the first and the second program, a workgroup default combination with a model precedes the role model, and a role model applies only where the task's combination allows it
 - ID: E-83
   - Ref: [E-83](../KONZEPT.md#e-83)
   - Rule (short): The hub itself monitors every core repository of `docs/a38.md` continuously and without a manual step, with a read-only GitHub App of its own: every change of a pull request is in its database at once, always current, and it answers how many are open and which have a merge conflict within 100 ms; no other device reads GitHub for it.
@@ -1886,6 +1887,21 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
     The rollout was carried out on 2026-12-24 (#2367), and `claude-opus-5-6` is the default.
   - Status: built
   - Where: [decisions/CLI-355.md](../decisions/CLI-355.md) decision 9, amendment of 2026-12-23; [ADR-1012](../adr/1012-task-handling-to-do-session-or-orchestrator.md) (amendment of 2026-12-23); `agent_hub.handling.settings.DEFAULTS`, `agent_hub.config.ModelCatalog.guest_changes`, `agent_hub.models.decisions`, `agent_runner.sessions.start.known_model`
+- ID: E-100
+  - Ref: [E-100](../KONZEPT.md#e-100)
+  - Rule (short): The subscriptions of all agent programs are treated the same in every part of the platform: no path, right, limit, state, text or figure exists for one program only, and a technical difference of a provider stays behind the same commands, routes, states and screens.
+  - Status: offen
+  - Where: [ADR-3383](../adr/3383-one-registry-names-the-subscription-kinds.md): `contracts/subscriptions/kinds.json`, `scripts/subscription_kinds.py`; what is still to be repaired stands in `tests/platform/subscription_kinds/`
+- ID: E-101
+  - Ref: [E-101](../KONZEPT.md#e-101)
+  - Rule (short): agent.dfx.swiss shows only data that lies in the central database of the hub exactly as it is shown: nothing a page shows is computed or fetched from another system when the page asks for it, neither by the client nor by the hub; the hub computes and fetches in the background and stores the result.
+  - Status: offen
+  - Where: `CONTRIBUTING.md` ("Priority 1 owner rules", "The frontend shows what the database holds"), `REVIEW.md` ("A page shows only what the database holds")
+- ID: E-102
+  - Ref: [E-102](../KONZEPT.md#e-102)
+  - Rule (short): Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss, the bypass of a check as an administrator included; the platform is never stricter than GitHub for carrying out merges and comparable actions.
+  - Status: built
+  - Where: [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md): `agent_hub.personacts`, `agent_runner.github.person_act`; `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act")
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

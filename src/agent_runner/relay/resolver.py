@@ -18,7 +18,10 @@
   `model.hosted.private_served`, ADR-1907) serves as well, opened the same way with that organization's credential key
   and only when its cached record is the ordered one. The executor's cache of the records follows the organization's
   change notice and list like that of every device that holds the organization's key
-  (`credentials.program_records.reread`, `reread_regularly`; ADR-1882 as amended on 2026-12-23 and 2026-12-24).
+  (`credentials.program_records.reread`, `reread_regularly`; ADR-1882 as amended on 2026-12-23 and 2026-12-24). Its
+  sealed use must allow the organization too, and a record without one does (`sealed_use`). A person's record of the
+  family that is released for the organization serves by the rule of the first program below (`_of_person`, `_shared`;
+  amendment of 2026-12-27).
 - `shared` (`subscription`) of the first program: the further subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
   organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while
@@ -27,9 +30,9 @@
   admin's private organization while the hub's switch `admin_private_accesses` is on, an organization its owner is an
   active admin of by this executor's verified logs counts as well (`served`, `model.hosted.private_served`, ADR-1907);
   the sealed use must still allow it.
-- `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: the operator's token files are
-  replaced by further subscriptions with `use: pool`, which the central executor writes from the operator's central
-  secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
+- `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: a token file is no subscription
+  any more; further subscriptions with `use: pool` replaced them, which the central executor writes from the operator's
+  central secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
 - `platform`: the platform key from the operator's central secret (`platform_key`, `relay.secrets`), never a file.
 - ADR-1027 (`program_families.KINDS`): `own` `api_key` of the family `google` - the owner's record sealed only to the
   central executors (`central_models.records`), its provider's base as the upstream.
@@ -157,8 +160,8 @@ class ExecutorResolver:
         record = (listed.access or {}).get("subscription_id")
         if not isinstance(record, str):
             return orders.ORDER_INVALID
-        if kind == ORG_KIND:
-            found = await self._organization(listed.org_id, record)
+        if kind == ORG_KIND and not await self._of_person(listed, record, kind):
+            found = await self._organization(listed.org_id, record, kind)
             if not isinstance(found, str):
                 return found
             # for an admin's private organization the record of an organization its owner is an active admin of by
@@ -166,46 +169,66 @@ class ExecutorResolver:
             # only when its cached record is exactly the ordered one; the session's own organization comes first, and
             # nothing else is asked once it serves
             for org in sorted(self.served(listed.org_id, listed.owner_id)):
-                other = await self._organization(org, record)
+                other = await self._organization(org, record, kind)
                 if not isinstance(other, str):
                     return other
-            return found
-        return await self._shared(record, listed)
+            # read by its ID meanwhile (`program_records.opened`): a person's released record goes on below
+            if not await self._of_person(listed, record, kind):
+                return found
+        return await self._shared(record, listed, kind)
 
-    async def _organization(self, org: str, record_id: str) -> families.Secret | str:
+    async def _of_person(self, listed: books.Listed, record_id: str, kind: str) -> bool:
+        """This executor caches the record of the second program for an owner that is none of the organizations the
+        session may be served for: a person who released it (module docstring)."""
+        async with store_session(self.context.pool) as conn:
+            found = await subscriptions.cached(conn, record_id, kind)
+        return found is not None and found.owner not in {
+            listed.org_id,
+            *self.served(listed.org_id, listed.owner_id),
+        }
+
+    async def _organization(self, org: str, record_id: str, kind: str) -> families.Secret | str:
         """The organization's subscription of the second program (module docstring, ADR-1882 as amended on
         2026-12-21 and 2026-12-24): its `openai_subscription` record `record_id`, opened by that ID with the
-        organization's credential key only when this executor holds it; anything else is `unreadable` -
-        never another record, never the owner's own."""
+        organization's credential key only when this executor holds it and only while its sealed use allows the
+        organization (`sealed_use`; a record without a use allows it); anything else is `unreadable` - never another
+        record, never the owner's own."""
         try:
-            async with program_records.opened(self.context, org, ORG_KIND, record_id) as (_header, body):
+            async with program_records.opened(self.context, org, kind, record_id) as (_header, body):
                 # a login without its account carries no secret (`provision.owner_secret`): its injection needs both
-                secret = provision.owner_secret(ORG_KIND, body)
-                account = provision.owner_account(ORG_KIND, body)
+                secret = provision.owner_secret(kind, body)
+                account = provision.owner_account(kind, body)
+                allowed = self.sealed(org, body.get("use"), org)
         except cache.CredentialUnavailable:
             return orders.UNREADABLE
+        if not allowed:
+            return orders.SEALED_USE
         if secret is None:
             return orders.UNREADABLE
         return families.Secret(secret, {"owner_id": org, provision.ACCOUNT_FIELD: account})
 
-    async def _record(self, record_id: str) -> subscriptions.Subscription | str:
-        """The further subscription `record_id`, cached or fetched; the reason when there is none to open."""
+    async def _record(self, record_id: str, kind: str) -> subscriptions.Subscription | str:
+        """The further subscription `record_id` of `kind`, cached or fetched; the reason when there is none to open."""
         async with store_session(self.context.pool) as conn:
-            found = await subscriptions.cached(conn, record_id)
+            found = await subscriptions.cached(conn, record_id, kind)
         try:
             if found is None:
-                found = await subscriptions.fetch(self.context, record_id)
+                found = await subscriptions.fetch(self.context, record_id, kind)
         except Exception:
             return orders.UNREADABLE
         return orders.ABSENT if found is None or found.primary else found
 
-    async def _shared(self, record_id: str, listed: books.Listed) -> families.Secret | str:
-        found = await self._record(record_id)
+    async def _shared(self, record_id: str, listed: books.Listed, kind: str) -> families.Secret | str:
+        """A further subscription of either program by the runner's one rule of the sealed use."""
+        found = await self._record(record_id, kind)
         if isinstance(found, str):
             return found
         try:
             async with subscriptions.opened(self.context, found) as body:
-                token, use, expires = body.get("token"), body.get("use"), body.get("expires_at")
+                # `owner_secret` gives none for a further record of the first program (it is no own access)
+                token = provision.owner_secret(kind, body) if kind == ORG_KIND else body.get("token")
+                use, expires = body.get("use"), body.get("expires_at")
+                account = provision.owner_account(kind, body)
         except cache.CredentialUnavailable:
             return orders.RECORD_INVALID
         # the session's organization, and for an admin's private organization those its owner is an active admin of
@@ -218,4 +241,9 @@ class ExecutorResolver:
             reason = orders.SEALED_USE
         elif _expired(expires, self.now()):
             reason = orders.TOKEN_EXPIRED
-        return families.Secret(str(token), {"owner_id": found.owner}) if reason is None else reason
+        if reason is not None:
+            return reason
+        fields = {"owner_id": found.owner}
+        if account is not None:
+            fields[provision.ACCOUNT_FIELD] = account
+        return families.Secret(str(token), fields)

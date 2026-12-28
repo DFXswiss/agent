@@ -46,9 +46,12 @@ NEXT: dict[str, str] = {
         "for a new connection; on an account of an agent alone its agent confirms again with "
         "`agent-platform agents confirm`."
     ),
-    "claude_login_missing": "Claude Code is not logged in on this computer; run `agent-platform claude setup-token`.",
+    "claude_login_missing": (
+        "Claude Code is not logged in on this computer; run `agent-platform claude setup-token --email <address>`."
+    ),
     "claude_login_expired": (
-        "Use Claude Code once, then run `agent-platform claude sync`, or run `agent-platform claude setup-token`."
+        "Use Claude Code once, then run `agent-platform claude sync`, or run "
+        "`agent-platform claude setup-token --email <address>`."
     ),
     "claude_cli_missing": "Install Claude Code (the `claude` program) or set AGENT_PLATFORM_CLAUDE.",
     "claude_account_unreadable": (
@@ -56,11 +59,11 @@ NEXT: dict[str, str] = {
         "nothing was stored; run `agent-platform claude sync` again in a few minutes."
     ),
     "subscription_duplicate_account": (
-        "This computer's Claude Code is signed in with an account that is already a subscription of one of your "
-        "organizations, so it is not stored as an own subscription (it would spend the same quota twice and first). "
-        "Nothing to do: the organization's subscription serves your sessions. An own subscription needs another "
-        "account in Claude Code; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is "
-        "removed with `agent-platform subscriptions remove --id <id>`."
+        "The account of this login (this computer's Claude Code, or the token you pasted) is already a subscription of "
+        "one of your organizations, so it is not stored as an own subscription (it would spend the same quota twice "
+        "and first). Nothing to do: the organization's subscription serves your sessions. An own subscription needs "
+        "another account; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is removed "
+        "with `agent-platform subscriptions remove --id <id>`."
     ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "
@@ -68,9 +71,9 @@ NEXT: dict[str, str] = {
         "`printf '%s' \"$TOKEN\" | agent-platform github connect --token -`."
     ),
     "setup_token_failed": (
-        "Run `agent-platform claude setup-token` again and ask the user to authorize in the browser. Without a person: "
-        "`agent-platform claude connect` takes this computer's Claude Code login, or store an API key "
-        "(`agent-platform credentials set-api-key`)."
+        "Run `agent-platform claude setup-token --email <address>` again and ask the user to authorize in the browser. "
+        "Without a person: `agent-platform claude connect` takes this computer's Claude Code login, or store an API "
+        "key (`agent-platform credentials set-api-key`)."
     ),
     "no_org": "Create an organization (`agent-platform org create`) or name an existing one.",
     "no_device": (
@@ -183,7 +186,7 @@ NEXT: dict[str, str] = {
         "reads it instead. `--anyway` sends the instruction without this check."
     ),
     "ssh_missing": (
-        "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "
+        "This computer has no `ssh`, which the window of a cloud task needs to reach its session: macOS has it at "
         "/usr/bin/ssh; elsewhere install the OpenSSH client and run the command again. The task on agent.dfx.swiss is "
         "not affected."
     ),
@@ -316,7 +319,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "renewal_due"): (
         "The access token of this login is renewed soon, and a renewal during the move would leave the moved record "
         "with a refresh token the provider has replaced; no job was started: run `agent-platform subscriptions "
-        "transfer --org <org_id> --program` again after `retry_after` (the dry run with `--dry-run` shows when)."
+        "transfer --org <org_id>` with the same `--program` or `--id <subscription_id>` again after `retry_after` (the "
+        "dry run with `--dry-run` shows when)."
     ),
     ("invalid_argument", "renewal_due_job"): (
         "The access token of this login became due for its renewal while the move ran, so its item stays pending in "
@@ -342,8 +346,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "login to another organization."
     ),
     ("invalid_argument", "program_missing"): (
-        "You hold no own subscription login of the second agent program to move (`agent-platform subscriptions list`); "
-        "nothing was changed."
+        "You hold no own ChatGPT subscription login to move (`agent-platform subscriptions list`); nothing was changed."
     ),
     ("invalid_argument", "same_account"): (
         "The organization already holds a subscription of this account (`subscription_id`), and two logins of one "
@@ -356,18 +359,39 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "and kept its name and note. The other one is unchanged. Sign in with another account, and end this login at "
         "`revoke_at` if you no longer need it."
     ),
-    ("invalid_argument", "program_org"): (
-        "A new subscription of the second agent program beside your own one belongs to an organization: name it with "
-        "`--for-org <org_id>` (you are an admin of it). Your own one is logged in with `agent-platform program login`."
+    ("invalid_argument", "login_target"): (
+        "Name one login: `--id <subscription_id>` starts one, `--request <request_id>` follows one that runs (with "
+        "`--code` the code of a Claude subscription's login on stdin)."
     ),
-    ("invalid_argument", "program_options"): (
-        "The second agent program signs in with its own code in the browser, so the options of the first program's "
-        "login do not go with it (`--automatic`, `--email`, `--vnc`, `--org`, a mailbox, a registration): leave them "
-        "out. `--name`, `--note`, `--device` and `--wait` do."
+    ("invalid_argument", "login_code"): (
+        "This login takes no code from here: its user enters the code it shows at its address, and it ends by itself. "
+        "Follow it with `agent-platform subscriptions login --request <request_id> --wait 120`."
     ),
-    ("invalid_argument", "first_program_only"): (
-        "Only a subscription of the first agent program has a use and an own mailbox; this one is of the second "
-        "program and serves its organization. `rename`, `note`, `login`, `logout` and `remove` take it by its ID."
+    ("invalid_argument", "email_required"): (
+        "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
+        "again with `--email <address>`, the address the account signs in with. Nothing was sent."
+    ),
+    ("invalid_argument", "login_unnamed"): (
+        "Neither the provider nor this computer's Claude Code names the e-mail address of its login, and no "
+        "subscription is stored without it: sign Claude Code in again (`claude`, then `/login`), then run the command "
+        "again. Nothing was stored."
+    ),
+    ("invalid_argument", "address_unknown"): (
+        "Nobody names the account of this subscription from before, and the members it is released to see it by its "
+        "e-mail address: log it in once, which stores the address (`agent-platform subscriptions login --id "
+        "<subscription_id>`), then run the command again. Nothing was changed."
+    ),
+    ("hub_refused", "address_required"): (
+        "The hub stores no subscription without its account's e-mail address, and this request brought none for its "
+        "owner or an organization whose members see it. Run the command again with `--email "
+        "<address>` where it has the option, or log the subscription in again; if it stays, update this tool. Nothing "
+        "was stored."
+    ),
+    ("hub_refused", "address_key_missing"): (
+        "The current member key of the organization `org_id` is not here, or its log does not verify, so the "
+        "subscription's e-mail address cannot be sealed for its members, and no subscription is stored without it. "
+        "Another member's client hands the key on: run the command again later. If it stays, an admin rotates the key. "
+        "Nothing was stored."
     ),
     ("hub_refused", "claim_held"): (
         "Another orchestrator of your user (`holder`) runs the passes until `until`: run none now. Take them once the "
@@ -399,19 +423,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "never `hosted`, the hosted orchestrator's."
     ),
     ("hub_refused", "first_program_full"): (
-        "The new owner already holds the most further subscriptions of the first agent program; nothing was stored. "
-        "Remove one (`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
+        "The new owner already holds the most further Claude subscriptions; nothing was stored. Remove one "
+        "(`agent-platform subscriptions remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "second_program_full"): (
-        "The organization already holds the most further subscriptions of the second agent program; nothing was "
-        "stored. Remove one (`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform "
-        "subscriptions remove --id <subscription_id>`), then run the command again."
+        "The organization already holds the most further ChatGPT subscriptions; nothing was stored. Remove one "
+        "(`agent-platform subscriptions org --org <org_id>` lists them, `agent-platform subscriptions "
+        "remove --id <subscription_id>`), then run the command again."
     ),
     ("hub_refused", "program_exists"): (
-        "The new owner already holds a subscription login of the second agent program, so nothing was moved. A person "
-        "holds one: to take one back, first move or remove your own (`agent-platform subscriptions list`). An "
-        "organization holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
-        "environment."
+        "The new owner already holds a ChatGPT subscription login, so nothing was moved. An organization "
+        "holds several only on a hub with `org_program_subscriptions` on, which the platform switches per "
+        "environment. A person holds several on every hub since 2026-12-27; on an older one first move or remove your "
+        "own (`agent-platform subscriptions list`)."
     ),
     ("hub_refused", "not_moved_by_you"): (
         "The hub moves a subscription of an organization back only to the person whose move brought it there, so "
@@ -419,13 +443,13 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`agent-platform subscriptions org --org <org_id>` lists what the organization holds."
     ),
     ("hub_refused", "program_further_off"): (
-        "The hub does not take a login for this subscription: it was removed, or a further subscription of the second "
-        "agent program is not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
+        "The hub does not take a login for this subscription: it was removed, or a further ChatGPT subscription is "
+        "not possible here yet (`org_program_subscriptions` is off, which the platform switches per "
         "environment). Nothing was sent; `agent-platform subscriptions org --org <org_id>` lists the ones there are."
     ),
     ("hub_refused", "program_device_outdated"): (
-        "The device's runner keeps only one subscription of the second agent program per organization, so nothing was "
-        "sent to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
+        "The device's runner keeps only one ChatGPT subscription per owner, so nothing was sent "
+        "to it: name an updated device with `--device <device_id>` (`agent-platform device list`), or run the "
         "command again once the device is updated."
     ),
     ("invalid_argument", "provider_sign_in"): (
@@ -770,7 +794,7 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "(repeatable), for example `--project my-app-prd --project my-app-stg`."
     ),
     ("invalid_argument", "vnc_target"): (
-        "Name exactly one screen: `--login <request_id>` (a Claude login waiting for a check for humans), "
+        "Name exactly one screen: `--login <request_id>` (a login waiting for a check for humans), "
         "`--session <session_id>` or `--task <task_id>` (an open platform browser), or `--mac <session_id>` (the "
         "dedicated Mac of a session)."
     ),
@@ -830,8 +854,14 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "multi_agent_off"): (
         "The choice of agent program, provider family and access kind is switched off on this hub, or the hub does not "
-        "have it yet; nothing was changed. Every task runs on the first agent program as before. It is switched per "
+        "have it yet; nothing was changed. Every task runs on Claude Code as before. It is switched per "
         "environment by the platform, not by a setting of yours: run the command again once it is switched on."
+    ),
+    ("hub_refused", "combination_fixed"): (
+        "A task keeps the agent program, provider family and access kind it was created with for its whole life, also "
+        "before its first turn; its model changes only to one of the same family and access kind "
+        "(`agent-platform models --org <org_id>`). Nothing was changed. For a model of another program, create a new "
+        "task with it (`agent-platform task create --wg <wg_id> --model <model_id> ...`)."
     ),
     ("hub_refused", "task_handling_off"): (
         "Task handling (to-do only, one session or an orchestrator session, and the organization's role models) is "

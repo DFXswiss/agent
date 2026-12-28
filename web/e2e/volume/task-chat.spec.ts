@@ -2,8 +2,9 @@
 // files and file groups, denied hooks, status items, operation cards and results, subagent items, work-VM jobs and
 // states, test runs, browser sessions) plus items at the event bound and very long lines; the scaling check against a
 // task with 1 000 items per kind.
+import { reportTimes } from '../helpers/time-report.ts';
 import { expect, orgPath, test } from './fixtures.ts';
-import { BUDGET, isShown, type Measurement, record } from './budget.ts';
+import { BUDGET, type Measurement, record } from './budget.ts';
 import { knownGap, UNSEEDABLE } from './gaps.ts';
 import { measureHere, openView } from './views.ts';
 
@@ -32,8 +33,8 @@ export const COVERS = [
   'route:/o/:org/t/:task',
   'tab:chat',
   'list:task.chat',
-  'list:task.queue',
   'list:chat.files',
+  'route:/o/:org/t/:task/sessions/:session/files',
   'chat:browser.state',
   'chat:countdown',
   'chat:file-group',
@@ -70,6 +71,8 @@ test.describe.configure({ mode: 'serial' });
 
 let small: Measurement | null = null;
 let bigResult: Measurement | null = null;
+/** The list page of the first run of file changes the chat of the volume task shows ("Show all" of the group). */
+let filesHref: string | null = null;
 
 test('scale:chat.1000', async ({ volume }, info) => {
   knownGap(info, 'scale:chat.1000');
@@ -85,7 +88,6 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
   const view = chatView(orgPath(volume.data, `/t/${volume.data.big_task}`), 'route:/o/:org/t/:task', [
     'tab:chat',
     'list:task.chat',
-    'list:task.queue',
   ]);
   const since = await volume.open(view.path);
   const page = volume.page;
@@ -123,10 +125,14 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
     );
     if (grouped) await group.click({ timeout: 10_000 }).catch(() => undefined);
     await expect
-      .poll(() => isShown(page, 'list:chat.files'), { timeout: 15_000 })
+      .poll(() => page.getByTestId('chat.files.list').first().isVisible(), { timeout: 15_000 })
       .toBe(true)
       .catch(() => undefined);
-    if (await isShown(page, 'list:chat.files')) shown.push('list:chat.files');
+    filesHref = await page
+      .getByTestId('chat.files.show-all')
+      .first()
+      .getAttribute('href', { timeout: 5_000 })
+      .catch(() => null);
     if ((await page.getByTestId('chat.item.subagent').count()) > 0) shown.push('chat:subagent');
     ownTime = Date.now() - waited;
   }
@@ -140,16 +146,29 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
     }
   }
   record(big, shown);
-  const missing = [...KINDS.map((kind) => `chat:${kind}`), 'chat:subagent', 'list:chat.files'].filter(
+  const missing = [...KINDS.map((kind) => `chat:${kind}`), 'chat:subagent'].filter(
     (id) => !shown.includes(id) && !(id in UNSEEDABLE),
   );
   expect.soft(missing, 'chat kinds not rendered in the volume task').toEqual([]);
   bigResult = big;
 });
 
+// the files of one run, behind "Show all" of its row in the chat
+test('route:/o/:org/t/:task/sessions/:session/files', async ({ volume }, info) => {
+  expect(filesHref, 'a run of more than ten files in the chat of the volume task').not.toBeNull();
+  await openView(volume, info, {
+    id: 'route:/o/:org/t/:task/sessions/:session/files',
+    path: filesHref!,
+    ready: (page) => page.getByTestId('chat.files.page.rows'),
+    primary: (page) => page.getByTestId('chat.files.page.back'),
+    also: ['list:chat.files'],
+  });
+});
+
 test('scale:chat', async ({ volume: _volume }, info) => {
-  // 10 times the items may cost at most twice the heap and three times the time until usable (or at most a second
-  // more: sub-second times are mostly noise of the shared device); both are hard bounds (ADR-086 §4)
+  // 10 times the items may cost at most twice the heap (a hard bound, ADR-086 §4) and three times the time until usable
+  // (or at most a second more: sub-second times are mostly noise of the shared device); the time is reported and fails
+  // no test (ADR-3753, `helpers/time-report.ts`)
   expect(small, 'the 1 000-item chat was measured').not.toBeNull();
   expect(bigResult, 'the 10 000-item chat was measured').not.toBeNull();
   const [low, high] = [small!, bigResult!];
@@ -159,12 +178,12 @@ test('scale:chat', async ({ volume: _volume }, info) => {
   console.log(
     `KOR-35 ${info.project.name} scale:chat: time factor ${time.toFixed(2)} (+${extra} ms), heap factor ${heap.toFixed(2)}`,
   );
-  record({ ...high, id: 'scale:chat', violations: [] });
-  expect
-    .soft(
-      time <= BUDGET.maxTimeScalingFactor || extra <= BUDGET.scalingSlackMs,
-      `time factor ${time.toFixed(2)} (+${extra} ms) 10 000 / 1 000 items per kind`,
-    )
-    .toBe(true);
+  const factor = `time factor ${time.toFixed(2)} (+${extra} ms) 10 000 / 1 000 items per kind`;
+  const overTime =
+    time <= BUDGET.maxTimeScalingFactor || extra <= BUDGET.scalingSlackMs
+      ? []
+      : [`${factor} > ${BUDGET.maxTimeScalingFactor}`];
+  record({ ...high, id: 'scale:chat', violations: [], overTime });
+  reportTimes(`KOR-35 ${info.project.name} scale:chat`, overTime, info);
   expect.soft(heap, 'heap factor 10 000 / 1 000 items per kind').toBeLessThanOrEqual(BUDGET.maxScalingFactor);
 });

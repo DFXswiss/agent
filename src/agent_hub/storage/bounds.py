@@ -239,8 +239,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_sample": (
             "retention",
-            "one reading per token file and 5-minute bucket, 90 days, the newest of each file a device lists whatever"
-            " its age (subscriptions.prune_history); pruned and replaced readings are kept in row_history",
+            "the readings of the token files of earlier, 90 days (subscriptions.prune_history), written no more since"
+            " 20261227165119_no_token_files; pruned readings are kept in row_history",
         ),
         "subscription_step": (
             "retention",
@@ -251,8 +251,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step": (
             "retention",
-            "one row per device, token file, step length and step, kept as subscription_step"
-            " (20261224091001_subscription_step)",
+            "empty since 20261227165119_no_token_files and used by no code of this release (a token file is no"
+            " subscription); written only by the previous hub code after a rollback",
         ),
         "subscription_course": (
             "retention",
@@ -263,8 +263,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_course": (
             "retention",
-            "one row per device, token file and step length, kept as subscription_course"
-            " (20261226203500_subscription_course)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "subscription_step_gap": (
             "retention",
@@ -274,7 +273,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step_gap": (
             "retention",
-            "the same per device's sample of a token file (20261226092037_subscription_step_gap)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "subscription_newest": (
             "entity",
@@ -284,8 +283,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_newest": (
             "entity",
-            "at most two rows per device and token file: the figures of its newest sample read and never read; they go"
-            " with those samples (subscriptions.prune_history, 20261224221700_subscription_newest)",
+            "empty since 20261227165119_no_token_files, as operator_step",
         ),
         "ceremony": (
             "retention",
@@ -306,6 +304,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " next response or the request's end (ADR-100 amendment of 2026-12-12)",
         ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
+        "renewal_claim": ("latest", "one row per subscription record and device that renewed it (ADR-092)"),
+        "quota_unopened": ("latest", "one row per subscription record and device that could not open it (ADR-1027)"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": (
             "record",
@@ -499,11 +499,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "quota_snapshot": ("latest", "the newest quota reading per owner"),
         "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
         "quota_limit": ("latest", "the limit per owner"),
-        "operator_quota": ("latest", "the newest operator quota per device"),
+        "operator_quota": (
+            "latest",
+            "empty since 20261227165119_no_token_files, its last rows kept in row_history: a token file is no"
+            " subscription; written only by the previous hub code after a rollback, one row per device",
+        ),
         "subscription_quota": ("latest", "the newest reading per subscription"),
         "subscription_use": ("latest", "the current use per subscription"),
         "subscription_account": ("latest", "one row per subscription account"),
         "subscription_need": ("latest", "one row per subscription record while it needs something (SUB-NEED)"),
+        "subscription_failure": ("latest", "one row per subscription record whose measurement gave no reading"),
         "subscription_transfer": ("entity", "one row per transfer job an admin started (ADR-1892)"),
         "subscription_transfer_item": ("entity", "one row per record of a transfer job, at most 200 (ADR-1892)"),
         "org_rotation_record": (
@@ -513,8 +518,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "subscription_address": (
             "record",
-            "the sealed addresses of a subscription per organization, appended by a writer only where one is missing"
-            " or another and by a person's login with a new account, append-only (ADR-1892 section 6c)",
+            "the sealed addresses of a subscription per organization, appended with the record's creation and"
+            " login and by a writer where one is due, append-only (ADR-1892 sections 6c and 6e)",
         ),
         "subscription_address_head": (
             "latest",
@@ -533,7 +538,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "session_access": ("latest", "one row per session: its current model access order (ADR-818)"),
         "session_combination": (
             "entity",
-            "at most one per session: the own combination of a review subagent of the second program (ADR-1882)",
+            "at most one per session: the own combination of a subagent (ADR-1882; ADR-1027 section 5)",
         ),
         "review2_fallback": (
             "record",
@@ -728,6 +733,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "at most one per pull request of a core repository, its stored decision (E-93, ADR-1869 part 1)",
         ),
+        "core_pull_next": ("entity", "at most one per core pull request, its next step as shown (ADR-3368)"),
         "core_head_light": ("record", "one per head of a pull request whose light checks the hub starts (PR-2915)"),
         "core_review": ("record", "one per A38 review comment on a pull request of a core repository (ADR-1137)"),
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
@@ -940,6 +946,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (E-66, #1831)",
         ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
+        "wg_hub_leads": ("entity", "one per workgroup an admin set whether the hub leads its pull requests (ADR-1417)"),
         "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
         "merge_grant": ("entity", "the merge grants an admin set for a workgroup, at most 200 open (ADR-1660)"),
         "merge_request": (
@@ -1004,6 +1011,9 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "orchestrator_passes": ("latest", "one per user: the schedule and the open pass of the hosted orchestrator"),
         "orchestrator_watch": ("entity", "one per user and task the user's orchestrators watch or watched (E-66)"),
+        "person_act": ("entity", "one per act of a person on GitHub through their own account (ADR-3726)"),
+        "github_account": ("latest", "one per user: the GitHub account of their own record (ADR-3726)"),
+        "github_right": ("latest", "one per named account and coordinated repository (ADR-3726)"),
         "release_request": (
             "entity",
             "one per release text of DFXswiss/agent a person approved, a few per staging head (ADR-1821)",

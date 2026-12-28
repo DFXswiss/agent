@@ -35,6 +35,7 @@ from agent_platform import (
     githubhooks,
     handling,
     hostbridge,
+    hubleads,
     identities,
     inbox,
     issuetypes,
@@ -144,6 +145,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     orguniquename.register,
     pulls.register,
     automerge.register,
+    hubleads.register,  # after `automerge`: `wg hub-leads` follows `wg auto-merge` and `wg merge-orders`
     mergerequests.register,
     prmerge.register,  # after `pulls`: `pr merge` joins its group
     workflowruns.register,

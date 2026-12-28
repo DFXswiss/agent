@@ -11,23 +11,27 @@ import errno
 import json
 import os
 import queue
+import subprocess
 import threading
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 
-from agent_guest import contexts, files, harness, orchestrator, relay, sessions
+from agent_guest import contexts, files, harness, orchestrator, relay, sessions, turn_rules
+from agent_guest.codex_terminal import Typed
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator
-from agent_guest.prompts import PromptRegistry
+from agent_guest.prompts import PromptRegistry, withdraw
 from agent_guest.sandbox import unit
 from agent_guest.state import Session
+from agent_guest.transcript import Record
 from tests.platform.guest.orchestrator.conftest import PAIRING_ID, FakeTool
-from tests.platform.guest.sessions.conftest import SESSION
+from tests.platform.guest.sessions.conftest import LIMITS, SESSION, request
 from tests.platform.guest.sessions.test_codex_lifecycle import (
     FOLLOW_UP,
     FakeTransport,
@@ -37,6 +41,7 @@ from tests.platform.guest.sessions.test_codex_lifecycle import (
     wait_for,
 )
 from tests.platform.guest.sessions.test_codex_lifecycle import enable as enable_program
+from tests.platform.guest.sessions.test_restart import restarted as restarted_manager
 
 THREAD = "019b1e2a-7c00-7000-8000-00000000c0de"
 RENEWED = "019b1e2a-7c00-7000-8000-00000000c0df"
@@ -47,6 +52,8 @@ REVIEW = {"name": "review", "operations": ["github.comment"], "reads": "task"}
 SENTENCE = "Your orchestrator tools are ready."
 HANDED = "01a1ee56-5e00-7001-8f1b-340691d99f02"
 QUEUED = "01a1ee56-5e00-7001-8f1b-340691d99f03"
+OTHER = "01a1ee56-5e00-7003-8f1b-340691d99f0f"
+"""A further session, behind ``SESSION`` in the list."""
 
 
 @pytest.fixture(autouse=True)
@@ -63,17 +70,21 @@ def rollouts_of_this_user(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         contexts, "rollout", lambda base, thread, _uid, *, strict=False: real(base, thread, os.getuid(), strict=strict)
     )
+    opened = contexts._open_rollout
+    monkeypatch.setattr(contexts, "_open_rollout", lambda base, relative, _uid: opened(base, relative, os.getuid()))
 
 
 def rollout_file(home: Path, thread: str) -> Path:
     return home / "sessions/2026/12/26" / f"rollout-2026-12-26T10-00-00-{thread}.jsonl"
 
 
-def had_a_turn(home: Path, thread: str) -> None:
-    """The program writes the rollout of a thread with its first turn, never before."""
+def had_a_turn(home: Path, thread: str, text: str = "Hello.") -> None:
+    """The program writes the rollout of a thread with its first turn, never before: each prompt as a user message."""
     path = rollout_file(home, thread)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("{}\n")
+    payload = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": text}]}
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(json.dumps({"type": "response_item", "payload": payload}, ensure_ascii=False) + "\n")
 
 
 class ThreadTransport(FakeTransport):
@@ -105,7 +116,7 @@ class ThreadTransport(FakeTransport):
             return
         if method == "turn/start":
             self.requests.append(value)
-            had_a_turn(self.home, self.thread)
+            had_a_turn(self.home, self.thread, value["params"]["input"][0]["text"])
             self.turn += 1
             turn = f"turn-{self.turn}"
             self._send({"id": value["id"], "result": {"turn": {"id": turn}}})
@@ -135,12 +146,14 @@ class ThreadLauncher:
     answer: str | None = None
     listed: Any = None
     processes: list[ThreadProcess] = field(default_factory=list)
+    commands: list[list[str]] = field(default_factory=list)
     home: Path = field(default_factory=Path)
     """The program's state directory (``enable``)."""
 
     def __call__(self, argv: Sequence[str], env: Mapping[str, str]) -> ThreadProcess:
         fresh = RENEWED if self.processes else THREAD
         process = ThreadProcess(ThreadTransport(self.home, self.listed, self.answer, fresh))
+        self.commands.append(list(argv))
         self.processes.append(process)
         return process
 
@@ -224,9 +237,12 @@ def test_a_resume_continues_the_thread_and_the_first_prompt_carries_the_notice(
     wait_for(lambda: len(records(context, "session.output")) == 1)
     [resume] = [value for value in launcher.requests() if value.get("method") == "thread/resume"]
     assert resume["params"]["threadId"] == THREAD
-    assert "path" not in resume["params"]  # the pinned version refuses it without an experimental API (Review 2)
+    assert "path" not in resume["params"]  # the program finds the thread by its ID alone
     [initialize] = [value for value in launcher.requests() if value.get("method") == "initialize"]
-    assert initialize["params"] == {"clientInfo": {"name": "agent-guest", "version": "1"}}  # no capabilities
+    assert initialize["params"] == {
+        "clientInfo": {"name": "agent-guest", "version": "1"},
+        "capabilities": {"experimentalApi": True},  # what the session's terminal client needs
+    }
     assert not [value for value in launcher.requests() if value.get("method") == "thread/start"]
     [first] = turns(launcher)
     assert sessions.CONTINUED_SENTENCE in first  # the notice of a resume into a new sandbox, once
@@ -624,13 +640,64 @@ def test_a_reload_without_a_next_worker_takes_no_more_prompts(
     if end == "raised":
         with pytest.raises(OSError, match="no process"):
             manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE)
+        assert failures(context) == ["agent_exited"]
     else:
         assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False
-        assert state_of(context) == end
+    assert state_of(context) == ("stopped" if end == "stopped" else "failed")
     assert manager._reloading == {}
     refused()
     assert len(launcher.processes) == 1
     assert len(turns(launcher)) == before
+
+
+def failures(context: ControlContext) -> list[Any]:
+    return [record.get("reason") for record in records(context, "session.state") if record["state"] == "failed"]
+
+
+def set_state(context: ControlContext, state: str) -> None:
+    session = context.state.session(SESSION)
+    assert session is not None
+    context.state.save_session(replace(session, state=state))
+
+
+@pytest.mark.parametrize("end", ["turned", "unwritten", "closing"])
+def test_a_reload_that_leaves_no_worker_ends_the_session(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """`test_reload.test_a_replacement_that_ends_without_a_next_run_leaves_no_running_session` has the same for the
+    first program: ``agent_exited``, but at the end of the control process the next one finds the session."""
+    launcher = started(manager, context)
+    events: list[str] = []
+    real_stop_unit = manager.system.stop_unit
+
+    def meanwhile(name: str) -> None:
+        monkeypatch.setattr(manager.system, "stop_unit", real_stop_unit)
+        if end == "turned":
+            set_state(context, "working")
+        if end == "closing":
+            manager._closed.set()
+            raise OSError("read-only file system")
+        real_stop_unit(name)
+
+    def unwritten(_session_id: str, _sentence: str) -> None:
+        raise OSError("read-only file system")
+
+    monkeypatch.setattr(manager.system, "stop_unit", meanwhile)
+    monkeypatch.setattr(manager, "_emit", lambda event, _sid: events.append(event))
+    if end == "turned":
+        assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is False
+    else:
+        monkeypatch.setattr(manager, "_add_notice", unwritten)
+        with pytest.raises(OSError, match="read-only"):
+            manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE)
+    manager._closed.clear()  # the fixture closes the manager itself
+    assert (manager._reloading, manager._codex) == ({}, {})
+    assert len(launcher.processes) == 1
+    if end == "closing":
+        assert (state_of(context), failures(context), events) == ("idle", [], [])
+    else:
+        assert (state_of(context), failures(context)) == ("failed", ["agent_exited"])
+        assert events == ["agent_ended", "agent_ended"]
 
 
 class SteppedLock:
@@ -654,14 +721,14 @@ class SteppedLock:
         self.release()
 
 
-class SteppedQueue(queue.Queue[tuple[str, str] | None]):
+class SteppedQueue(queue.Queue[tuple[str, str] | Typed | None]):
     """A queue whose first release of its mutex once ``armed`` lets the old worker's ``get`` take what is at the head
     then (``taken``): the moment between two steps of a drain that would take the prompts one at a time."""
 
     def __init__(self) -> None:
         super().__init__()
         self.armed = False
-        self.taken: list[tuple[str, str] | None] = []
+        self.taken: list[tuple[str, str] | Typed | None] = []
         self.mutex = cast(Any, SteppedLock(self._step))
         self.not_empty = threading.Condition(self.mutex)
         self.not_full = threading.Condition(self.mutex)
@@ -701,7 +768,7 @@ def test_the_old_workers_get_during_the_drain_takes_the_end_mark_and_the_order_s
 
     def hand_back_then_stop(name: str) -> None:
         # the old worker hands back a prompt it took (`_codex_turn` sees its stop), as its loop would
-        for taken in [prompt for prompt in steps.taken if prompt is not None]:
+        for taken in [prompt for prompt in steps.taken if isinstance(prompt, tuple)]:
             manager._codex_turn(SESSION, spy, taken, old)  # type: ignore[arg-type]
         real_stop_unit(name)
 
@@ -749,7 +816,9 @@ def test_a_worker_checks_its_stop_and_accepts_a_prompt_under_the_lock(
     held: list[bool] = []
     decide = PromptRegistry.decide
 
-    def watched(registry: PromptRegistry, session_id: str, text: str, prompt_id: str | None = None) -> Any:
+    def watched(
+        registry: PromptRegistry, session_id: str, text: str, prompt_id: str | None = None, stage: Any = None
+    ) -> Any:
         def try_lock() -> None:
             free = manager._lock.acquire(blocking=False)
             if free:
@@ -759,7 +828,7 @@ def test_a_worker_checks_its_stop_and_accepts_a_prompt_under_the_lock(
         probe = threading.Thread(target=try_lock)
         probe.start()
         probe.join()
-        return decide(registry, session_id, text, prompt_id=prompt_id)
+        return decide(registry, session_id, text, prompt_id=prompt_id, stage=stage)
 
     monkeypatch.setattr(PromptRegistry, "decide", watched)
     PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Now.", None)
@@ -827,8 +896,8 @@ def test_a_worker_told_to_stop_leaves_the_unit_to_the_one_that_stopped_it(
 
 @dataclass
 class Moved:
-    """A moved orchestrator: its session resumed without its prompt, so it is ``idle`` on a thread that has had no turn;
-    the real orchestrator over the real session manager with a fake agent tool, its background kept in ``pending``."""
+    """A moved orchestrator: its session started without its prompt, so it waits on a thread that has had no turn; the
+    real orchestrator over the real session manager with a fake agent tool, its background kept in ``pending``."""
 
     manager: sessions.SessionManager
     context: ControlContext
@@ -842,7 +911,7 @@ class Moved:
         body.pop("initial_prompt")
         self.manager.create(body)
         assert self.manager.start(SESSION) is True
-        wait_for(lambda: state_of(self.context) == "idle")
+        wait_for(lambda: state_of(self.context) == "prompt_delivering")
         self.orch = orchestrator.install(
             self.context,
             Orchestrator(
@@ -888,7 +957,7 @@ def test_a_moved_orchestrator_without_a_turn_runs_again_on_a_new_thread_and_keep
     moved.submit(QUEUED, "Queued.")
     old = moved.held(waiting=1)
     assert turns(launcher) == []
-    moved.pending.pop()()  # the reload between turns: the held prompt keeps the session `idle`
+    moved.pending.pop()()  # the reload before the first turn: the held prompt keeps the session waiting
     assert old.thread is not None
     assert not old.thread.is_alive()
     wait_for(lambda: moved.session().claude_session_id == RENEWED)
@@ -950,7 +1019,7 @@ def test_an_interrupt_and_a_stop_reach_a_session_whose_prompt_is_held(moved: Mov
 def test_a_program_that_ends_while_a_prompt_is_held_fails_the_session(moved: Moved) -> None:
     moved.orch.import_state(SESSION, STATE)
     moved.submit(FOLLOW_UP, "Go on.")
-    moved.held()
+    moved.held().started -= sessions.START_WINDOW_SECONDS
     moved.launcher.processes[-1].transport.close()
     wait_for(lambda: state_of(moved.context) == "failed")
     assert records(moved.context, "session.state")[-1]["reason"] == "agent_exited"
@@ -1045,3 +1114,662 @@ def test_the_strict_search_for_a_rollout_raises_what_it_cannot_tell(
         assert contexts.rollout(base, THREAD, uid, strict=True) is None
     finally:
         os.close(base)
+
+
+# -- a restart of the control process -------------------------------------------------------------------------------
+
+
+def restarted(manager: sessions.SessionManager, launcher: ThreadLauncher) -> sessions.SessionManager:
+    """The control process stops and starts again: its workers and the program end with it, the journal stays."""
+    manager.close()
+    again = restarted_manager(manager)
+    enable(again, launcher)
+    return again
+
+
+def resumed(launcher: ThreadLauncher) -> list[tuple[str, str | None]]:
+    """How the newest process of the program was asked to open its conversation."""
+    return [
+        (str(value["method"]), value["params"].get("threadId"))
+        for value in launcher.requests()
+        if str(value.get("method")).startswith("thread/")
+    ]
+
+
+def state_records(context: ControlContext) -> list[str]:
+    return [str(record["state"]) for record in records(context, "session.state")]
+
+
+def test_an_idle_session_goes_on_after_a_restart_of_the_control_process(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: Any
+) -> None:
+    launcher = started(manager, context)
+    before = state_records(context)
+    token = context.state.session(SESSION).token_sha256  # type: ignore[union-attr]
+    again = restarted(manager, launcher)
+    assert state_of(context) == "idle"
+    assert again.reattach() == {SESSION: "resumed"}
+    assert f"{unit.UNIT_PREFIX}{SESSION}" in fake_system.stopped
+    wait_for(lambda: SESSION in again._codex and again._codex[SESSION].protocol is not None)
+    register(context, (FOLLOW_UP, "Go on."))
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Go on.") is True
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    assert (len(launcher.processes), resumed(launcher)) == (2, [("thread/resume", THREAD)])
+    assert turns(launcher) == ["Go on."]  # nothing of the earlier turn runs again
+    wait_for(lambda: state_of(context) == "idle")
+    assert state_records(context)[: len(before)] == before
+    assert "failed" not in state_records(context)
+    assert context.state.session(SESSION).token_sha256 != token  # type: ignore[union-attr]
+    assert again.reattach() == {}
+
+
+def test_a_turn_that_ends_while_the_restart_stops_its_unit_leaves_no_session_without_a_worker(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    set_state(context, "working")
+    real_stop_unit = again.system.stop_unit
+
+    def turn_ends(name: str) -> None:
+        monkeypatch.setattr(again.system, "stop_unit", real_stop_unit)
+        set_state(context, "idle")
+        real_stop_unit(name)
+
+    monkeypatch.setattr(again.system, "stop_unit", turn_ends)
+    again.reattach()
+    assert (state_of(context), failures(context)) == ("failed", ["agent_exited"])
+    assert (again._reloading, again._codex) == ({}, {})
+    assert len(launcher.processes) == 1
+
+
+def test_a_window_that_waits_for_its_first_prompt_still_waits_after_a_restart(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    manager.create(codex_request(initial_prompt=None))
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "prompt_delivering")
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: context.state.session(SESSION).claude_session_id == RENEWED)  # type: ignore[union-attr]
+    assert resumed(launcher) == [("thread/start", None)]  # a conversation without a turn cannot be resumed
+    assert (state_of(context), again.waits_fresh(SESSION)) == ("prompt_delivering", True)
+    assert "failed" not in state_records(context)
+
+
+def test_a_start_goes_on_after_a_restart_and_its_prompt_runs_once(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    launcher.listed = None  # the program has not listed its tools yet: the prompt still waits
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: bool(launcher.processes) and bool(resumed(launcher)))
+    assert state_of(context) == "agent_starting"
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "idle")
+    assert turns(launcher) == ["Summarise the repository."]
+    assert "failed" not in state_records(context)
+
+
+def hold_after(manager: sessions.SessionManager, monkeypatch: pytest.MonkeyPatch, taken: int) -> threading.Event:
+    """The worker takes its prompt number ``taken`` from the queue and does nothing with it until it is told to stop."""
+    held, count = threading.Event(), iter(range(1, taken + 2))
+
+    def listed(_session_id: str, running: Any, _process: Any) -> bool:
+        if next(count) < taken:
+            return True
+        held.set()
+        running.stop.wait(5)
+        return False
+
+    monkeypatch.setattr(manager, "_orchestrator_listed", listed)
+    return held
+
+
+@pytest.mark.parametrize("behind", [False, True])
+def test_a_restart_between_taking_and_accepting_the_first_prompt_loses_nothing(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, behind: bool
+) -> None:
+    """The worker holds the initial prompt, alone or ``behind`` one that came during the start and ran before it (the
+    session is no longer starting then): the next worker runs it, once."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    held = hold_after(manager, monkeypatch, 2 if behind else 1)
+    listed, gate = manager._piped_tools, threading.Event()
+    monkeypatch.setattr(manager, "_piped_tools", lambda *args: gate.wait(5) and listed(*args))
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    if behind:
+        register(context, (FOLLOW_UP, "Early."))
+        assert manager.submit_codex(SESSION, FOLLOW_UP, "Early.") is True
+    gate.set()
+    assert held.wait(5)
+    assert state_of(context) == ("idle" if behind else "agent_starting")
+    prompt_file = Path(manager._deferred_file(SESSION))
+    assert prompt_file.is_file()
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: len(records(context, "session.output")) == (2 if behind else 1))
+    wait_for(lambda: state_of(context) == "idle")
+    assert turns(launcher) == ["Summarise the repository."]
+    assert state_records(context).count("prompt_accepted") == (2 if behind else 1)
+    assert "failed" not in state_records(context)
+    assert not prompt_file.exists()
+
+
+def test_a_launch_records_the_first_prompt_the_worker_before_had_taken(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A reload starts the next worker while the initial prompt is with neither: a restart still finds it."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    held = hold_after(manager, monkeypatch, 1)
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    assert held.wait(5)
+    recorded = manager._meta(SESSION)["run"]
+    assert SESSION not in manager._deferred
+    manager._remember_piped(SESSION, manager._codex[SESSION].start, recorded["since"])
+    kept = manager._deferred_file_read(SESSION)
+    assert kept is not None
+    assert manager._meta(SESSION)["run"]["deferred_prompt_id"] == recorded["deferred_prompt_id"] == kept[0]
+
+
+def test_a_worker_told_to_stop_leaves_the_first_prompt_to_the_next_one(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stop comes after the program listed its tools and before the worker takes the initial prompt."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    reached = threading.Event()
+
+    def listed(_session_id: str, running: Any) -> bool:
+        reached.set()
+        return bool(running.stop.wait(5))
+
+    monkeypatch.setattr(manager, "_piped_tools", listed)
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    running = manager._codex[SESSION]
+    assert reached.wait(5)
+    running.stop.set()
+    assert running.thread is not None
+    running.thread.join(5)
+    assert not running.thread.is_alive()
+    assert SESSION in manager._deferred
+    assert running.prompts.empty()
+    assert state_of(context) == "agent_starting"
+
+
+def test_a_refused_first_prompt_is_not_kept_for_a_restart(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+
+    def withdrawn(session_id: str, _running: Any, _process: Any) -> bool:
+        kept = manager._deferred_file_read(session_id)
+        assert kept is not None
+        with context.journal.transaction() as db:
+            assert withdraw(db, session_id, kept[0])
+        return True
+
+    monkeypatch.setattr(manager, "_orchestrator_listed", withdrawn)
+    manager.create(codex_request())
+    assert manager.start(SESSION) is True
+    wait_for(lambda: not Path(manager._deferred_file(SESSION)).exists())
+    assert turns(launcher) == []
+    assert "prompt_accepted" not in state_records(context)
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_a_prompt_that_runs_again_after_a_restart_keeps_its_sender_line(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, typed: bool
+) -> None:
+    """The restart comes right after the acceptance, before the worker wrote the turn file a second time. A ``typed``
+    text that is the one of a waiting registration is accepted as that one, with its sender."""
+    launcher = started(manager, context)
+    running, held = manager._codex[SESSION], threading.Event()
+
+    def accepted(*_args: Any) -> None:
+        held.set()
+        running.stop.wait(5)
+
+    monkeypatch.setattr(manager, "_codex_run", accepted)
+    line = "agent.example instruction from: a person"
+    PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, " Build it.\n", line)
+    if typed:
+        running.prompts.put(Typed("prompt", " Build it.\n", lambda _answer: None))
+    else:
+        assert manager.submit_codex(SESSION, FOLLOW_UP, " Build it.\n") is True
+    assert held.wait(5)
+    assert state_of(context) == "working"
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "idle")
+    assert turns(launcher) == [f"Build it.\n\n{line}"]
+
+
+def hold_the_turn(
+    launcher: ThreadLauncher, monkeypatch: pytest.MonkeyPatch, *, answered: bool, recorded: bool
+) -> threading.Event:
+    """The newest process of the program takes the next turn and does no more on it than ``answered`` (its answer to the
+    turn) and ``recorded`` (the prompt in its conversation) say."""
+    process = launcher.processes[-1].transport
+    write = process.write
+    held = threading.Event()
+
+    def silent(data: bytes) -> None:
+        value = json.loads(data)
+        if value.get("method") != "turn/start":
+            write(data)
+            return
+        process.requests.append(value)
+        if recorded:
+            had_a_turn(launcher.home, process.thread, value["params"]["input"][0]["text"])
+        if answered:
+            process._send({"id": value["id"], "result": {"turn": {"id": "turn-held"}}})
+        held.set()
+
+    monkeypatch.setattr(process, "write", silent)
+    return held
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_running_turn_goes_on_after_a_restart_and_its_prompt_is_neither_lost_nor_repeated(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    answered: bool,
+    recorded: bool,
+) -> None:
+    """The restart comes between the prompt and the program's answer, or between that answer and its record: only the
+    record decides whether the prompt runs again. The same words in an earlier turn are no record of this one."""
+    launcher = started(manager, context)
+    had_a_turn(launcher.home, THREAD, "Build it.")
+    held = hold_the_turn(launcher, monkeypatch, answered=answered, recorded=recorded)
+    register(context, (FOLLOW_UP, "Build it."))
+    assert manager.submit_codex(SESSION, FOLLOW_UP, "Build it.") is True
+    assert held.wait(5)
+    turn_file = Path(manager._turn_file(SESSION))
+    assert turn_file.stat().st_mode & 0o777 == 0o600
+    again = restarted(manager, launcher)
+    assert state_of(context) == "working"
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "idle")
+    assert resumed(launcher) == [("thread/resume", THREAD)]
+    (text,) = turns(launcher)
+    if recorded:
+        assert "Build it." not in text
+        assert sessions.RESTARTED_SENTENCE in text
+    else:
+        assert text == "Build it."
+    wait_for(lambda: not turn_file.exists())  # right after the state that says no turn runs
+    found = records(context, "session.state")
+    assert [record["state"] for record in found].count("prompt_accepted") == 2  # the first prompt and this one
+    assert "failed" not in [record["state"] for record in found]
+
+
+def test_a_first_turn_that_was_answered_but_not_recorded_runs_again_on_a_new_conversation(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The program's answer is no evidence of a turn: the thread has no rollout, so the program would refuse to resume
+    it and the session would fail before its text ran again."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    manager.create(codex_request(initial_prompt=None))
+    assert manager.start(SESSION) is True
+    wait_for(lambda: state_of(context) == "prompt_delivering")
+    hold_the_turn(launcher, monkeypatch, answered=True, recorded=False)
+    answered = threading.Event()
+    manager._codex[SESSION].prompts.put(Typed("prompt", "Build it.", lambda _answer: answered.set()))
+    assert answered.wait(5)
+    assert manager._meta(SESSION)[sessions.UNUSED_THREAD] == THREAD
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "idle")
+    assert (resumed(launcher), turns(launcher)) == ([("thread/start", None)], ["Build it."])
+    assert again._meta(SESSION)[sessions.UNUSED_THREAD] is None  # the turn is over: its thread is resumed from now on
+    assert "failed" not in state_records(context)
+
+
+def test_a_turn_without_an_end_or_a_record_leaves_its_thread_unused(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context)
+    manager._codex_unused(SESSION, THREAD)
+    rollout = rollout_file(launcher.home, THREAD)
+    kept = rollout.read_bytes()
+    rollout.unlink()
+    manager._codex_used(SESSION, completed=False)
+    assert manager._meta(SESSION)[sessions.UNUSED_THREAD] == THREAD
+    rollout.write_bytes(kept)
+    manager._codex_used(SESSION, completed=False)
+    assert manager._meta(SESSION)[sessions.UNUSED_THREAD] is None
+
+
+def test_a_restart_at_the_end_of_a_turn_finds_neither_its_output_nor_its_end(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The process ends after the program finished the turn and before the guest journaled that: the turn is continued,
+    and no output of it is journaled that would make the continuation a second one."""
+    launcher = started(manager, context)
+    running, held, ended = manager._codex[SESSION], threading.Event(), turn_rules.piped_turn_ended
+
+    def dies(*_args: Any) -> Any:
+        held.set()
+        running.stop.wait(5)
+        raise OSError("the process ended")
+
+    monkeypatch.setattr(turn_rules, "piped_turn_ended", dies)
+    register(context, (FOLLOW_UP, "Build it."))
+    assert manager.submit_codex(SESSION, FOLLOW_UP, "Build it.") is True
+    assert held.wait(5)
+    assert (state_of(context), len(records(context, "session.output"))) == ("working", 1)
+    monkeypatch.setattr(turn_rules, "piped_turn_ended", ended)
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "idle")
+    (text,) = turns(launcher)
+    assert sessions.RESTARTED_SENTENCE in text
+    assert len(records(context, "session.output")) == 2
+
+
+def test_the_output_of_a_turn_and_its_end_are_journaled_together(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started(manager, context)
+    session = context.state.session(SESSION)
+    assert session is not None
+    context.state.save_session(replace(session, state="working"))
+    record = Record("session.output", {"message_id": "m", "role": "assistant", "text": "t", "turn": 2}, "m")
+    insert = context.journal.insert
+
+    def full(db: Any, kind: str, *args: Any) -> int:
+        if kind == "session.state":
+            raise OSError(errno.ENOSPC, "full")
+        return insert(db, kind, *args)
+
+    monkeypatch.setattr(context.journal, "insert", full)
+    with pytest.raises(OSError, match="full"):
+        manager._codex_idle(SESSION, record=record)
+    assert (state_of(context), len(records(context, "session.output"))) == ("working", 1)
+    monkeypatch.setattr(context.journal, "insert", insert)
+    manager._codex_idle(SESSION, record=record)
+    assert (state_of(context), len(records(context, "session.output"))) == ("idle", 2)
+
+
+def test_what_cannot_be_told_from_the_conversation_runs_again(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """An accepted prompt the program did not get yet, an unknown length, a conversation that cannot be read."""
+    launcher = started(manager, context)
+    session = context.state.session(SESSION)
+    assert session is not None
+    before = contexts.rollout_length(session)
+    had_a_turn(launcher.home, THREAD, "Zähle\n„alles“.")
+    manager._turn_file_write(SESSION, "Zähle\n„alles“.", before)
+    assert manager._unrecorded_turn(session) is None
+    manager._turn_file_write(SESSION, "Zähle\n„alles“.", contexts.rollout_length(session))
+    assert manager._unrecorded_turn(session) == "Zähle\n„alles“."
+    manager._turn_file_write(SESSION, "Zähle\n„alles“.", None)
+    assert manager._unrecorded_turn(session) == "Zähle\n„alles“."
+    manager._turn_file_write(SESSION, "Zähle\n„alles“.", before)
+    rollout_file(launcher.home, THREAD).unlink()
+    assert manager._unrecorded_turn(session) == "Zähle\n„alles“."
+    assert contexts.rollout_length(session) == 0
+    assert contexts.rollout_length(replace(session, claude_session_id=None)) == 0
+    assert contexts.rollout_length(replace(session, workspace="/nowhere/work")) is None
+    assert not contexts.rollout_holds(replace(session, workspace="/nowhere/work"), "x", 0)
+
+
+def opened_again(launcher: ThreadLauncher, units: int) -> bool:
+    return len(launcher.processes) == units and resumed(launcher) == [("thread/resume", THREAD)]
+
+
+def runtime(launcher: ThreadLauncher) -> str:
+    """The limit systemd applies to the newest unit: the last one of the property list."""
+    return [arg for arg in launcher.commands[-1] if arg.startswith("RuntimeMaxSec=")][-1]
+
+
+def test_a_restart_never_extends_the_runtime_of_a_session(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: Any
+) -> None:
+    """The unit of the first program goes on with its limit (`test_restart`); the second one's next unit gets the rest,
+    counted from the first unit also after several restarts, and ends by the limit like every other one."""
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    launcher = started(manager, context, limits={**LIMITS, "rest_at_limit": True})
+    allowed = LIMITS["runtime_max_sec"]
+    assert runtime(launcher) == f"RuntimeMaxSec={allowed}"
+    for units, passed in ((2, 600.5), (3, 700)):
+        clock[0] = 100 + passed
+        manager = restarted(manager, launcher)
+        assert manager.reattach() == {SESSION: "resumed"}
+        wait_for(partial(opened_again, launcher, units))
+        assert runtime(launcher) == f"RuntimeMaxSec={int(allowed - passed)}"
+    clock[0] = 100 + allowed + 60  # the control process was away when the limit came
+    manager = restarted(manager, launcher)
+    fake_system.ends[f"{unit.UNIT_PREFIX}{SESSION}"] = {"runtime_limit": True}
+    assert manager.reattach() == {SESSION: "resumed"}
+    wait_for(partial(opened_again, launcher, 4))
+    assert runtime(launcher) == "RuntimeMaxSec=1"
+    launcher.processes[-1].transport.close()  # systemd ends the unit
+    wait_for(lambda: state_of(context) == "suspended")
+    assert "failed" not in state_records(context)
+
+
+def test_a_turn_at_the_limit_fails_after_a_restart_as_the_first_programs(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    launcher = started(manager, context, limits={**LIMITS, "rest_at_limit": True})
+    held = hold_the_turn(launcher, monkeypatch, answered=True, recorded=True)
+    register(context, (FOLLOW_UP, "Build it."))
+    assert manager.submit_codex(SESSION, FOLLOW_UP, "Build it.") is True
+    assert held.wait(5)
+    clock[0] += LIMITS["runtime_max_sec"]
+    again = restarted(manager, launcher)
+    fake_system.ends[f"{unit.UNIT_PREFIX}{SESSION}"] = {"runtime_limit": True}
+    monkeypatch.setattr(ThreadTransport, "write", lambda transport, _data: transport.close())  # it ends at once
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: state_of(context) == "failed")
+    last = records(context, "session.state")[-1]
+    assert last["reason"] == "agent_exited"  # not `agent_start_failed`: the run is as old as its first unit
+    assert last["details"]["runtime_limit"] is True
+    assert last["details"]["run_seconds"] >= LIMITS["runtime_max_sec"]
+
+
+def test_a_session_without_a_lifetime_has_none_after_a_restart(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context, limits={**LIMITS, "runtime_unbounded": True})
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: len(launcher.commands) == 2)
+    assert runtime(launcher) == "RuntimeMaxSec=infinity"
+
+
+def test_a_prompt_that_comes_before_the_start_up_hook_waits_for_the_next_worker(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    register(context, (FOLLOW_UP, "Early."))
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Early.") is True
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Early.") is True  # kept once
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(lambda: turns(launcher) == ["Early."])
+    wait_for(lambda: state_of(context) == "idle")
+
+
+def test_a_session_stopped_before_the_start_up_hook_stays_stopped(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    register(context, (FOLLOW_UP, "Early."))
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Early.") is True
+    again.stop(SESSION)
+    assert again.reattach() == {}
+    assert (state_of(context), len(launcher.processes), again._reloading) == ("stopped", 1, {})
+
+
+def test_the_start_up_hook_leaves_a_reload_of_this_process_alone(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch, fake_system: Any
+) -> None:
+    """The control process serves requests before its start-up hook: the hook must not take the worker a reload is
+    replacing for one of the former process."""
+    launcher = started(manager, context)
+    stop_unit, before = manager.system.stop_unit, len(fake_system.stopped)
+    found: list[dict[str, str]] = []
+
+    def meanwhile(name: str) -> None:
+        monkeypatch.setattr(manager.system, "stop_unit", stop_unit)
+        found.append(manager.reattach())
+        stop_unit(name)
+
+    monkeypatch.setattr(manager.system, "stop_unit", meanwhile)
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    assert (found, manager._reloading) == ([{}], {})
+    wait_for(partial(opened_again, launcher, 2))
+    assert len(fake_system.stopped) == before + 1
+    assert state_of(context) == "idle"
+
+
+def test_the_start_up_hook_touches_nothing_of_a_worker_that_came_meanwhile(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the hook stops the former unit the session is suspended and started again: that worker stays."""
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    stop_unit = again.system.stop_unit
+    kept = Path(again.paths.launch_dir, f"{SESSION}.kept")
+
+    def meanwhile(name: str) -> None:
+        monkeypatch.setattr(again.system, "stop_unit", stop_unit)
+        stop_unit(name)
+        again.stop(SESSION, "suspended")
+        again.create(codex_request(resume_claude_session_id=THREAD, initial_prompt=None))
+        assert again.start(SESSION) is True
+        kept.touch()
+
+    monkeypatch.setattr(again.system, "stop_unit", meanwhile)
+    again.reattach()
+    wait_for(partial(opened_again, launcher, 2))
+    assert kept.exists()
+    assert again._reloading == {}
+    assert again._codex[SESSION].stop.is_set() is False
+    wait_for(lambda: state_of(context) == "idle")
+
+
+def test_a_pane_that_cannot_be_removed_does_not_end_the_session(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    launcher = started(manager, context)
+    again = restarted(manager, launcher)
+    kill_session = again.tmux.kill_session
+
+    def hangs(name: str) -> bool:
+        if len(launcher.processes) > 1:
+            return kill_session(name)
+        raise subprocess.TimeoutExpired(["tmux"], 10)
+
+    monkeypatch.setattr(again.tmux, "kill_session", hangs)
+    Path(again.paths.launch_dir, f"{SESSION}.left").mkdir()  # no file: it cannot be unlinked
+    assert again.reattach() == {SESSION: "resumed"}
+    wait_for(partial(opened_again, launcher, 2))
+    assert (state_of(context), again._reloading) == ("idle", {})
+    assert capsys.readouterr().err.count(f"clean-up of session {SESSION} not finished") == 2
+
+
+def test_an_error_of_one_session_ends_that_one_and_keeps_no_other_from_going_on(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    launcher = started(manager, context)
+    manager.create(request(session_id=OTHER, initial_prompt=None))
+    assert manager.start(OTHER) is True
+    again = restarted(manager, launcher)
+    register(context, (FOLLOW_UP, "Early."))
+    assert again.submit_codex(SESSION, FOLLOW_UP, "Early.") is True
+
+    def broken(_name: str) -> None:
+        raise OSError("no process")
+
+    monkeypatch.setattr(again.system, "stop_unit", broken)
+    assert again.reattach() == {SESSION: "failed", OTHER: "watched"}
+    [failed] = [body for body in records(context, "session.state") if body["state"] == "failed"]
+    assert failed["reason"] == "agent_exited"
+    assert (state_of(context), again._reloading, len(launcher.processes)) == ("failed", {}, 1)
+    with pytest.raises(sessions.SessionError):  # no prompt waits for a worker that never comes
+        again.submit_codex(SESSION, FOLLOW_UP, "Early.")
+
+
+def test_after_a_boot_of_the_vm_the_session_ends_as_the_first_programs(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context)
+    Path(manager.paths.harness_file(SESSION)).unlink()  # below /run: a boot leaves none
+    again = restarted(manager, launcher)
+    assert again.reattach() == {SESSION: "failed"}
+    assert records(context, "session.state")[-1]["reason"] == "agent_exited"
+    assert len(launcher.processes) == 1
+
+
+def test_the_recorded_start_holds_no_token_and_no_prompt(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    started(manager, context)
+    kept = manager._meta(SESSION)["run"]["start"]
+    assert set(kept) == set(sessions.KEPT_START)
+    assert "Summarise the repository." not in json.dumps(manager._meta(SESSION))
+
+
+def test_a_full_disk_keeps_no_older_turn(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started(manager, context)
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._turn_file_write(SESSION, "older", None)
+    assert manager._unrecorded_turn(session) == "older"
+
+    def full(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr("tempfile.mkstemp", full)
+    manager._turn_file_write(SESSION, "newer", None)
+    assert manager._unrecorded_turn(session) is None
+
+
+def test_a_failed_write_leaves_no_temporary_file(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    started(manager, context)
+    manager._deferred_file_write(SESSION, (FOLLOW_UP, "older"))
+
+    def full(*_args: Any, **_kwargs: Any) -> Any:
+        raise OSError(errno.ENOSPC, "full")
+
+    monkeypatch.setattr("os.replace", full)
+    manager._turn_file_write(SESSION, "newer", None)
+    with pytest.raises(OSError, match="full"):
+        manager._deferred_file_write(SESSION, (FOLLOW_UP, "newer"))
+    kept = manager._meta(SESSION)
+    with pytest.raises(OSError, match="full"):
+        manager._write_meta(SESSION, {**kept, "stopped_at": 1})
+    base = Path(manager.paths.session_dir(SESSION))
+    assert [*base.glob(".turn-*"), *base.glob(".prompt-*"), *Path(manager.paths.meta_dir).glob(".meta-*")] == []
+    assert manager._deferred_file_read(SESSION) == (FOLLOW_UP, "older")
+    assert kept
+    assert manager._meta(SESSION) == kept

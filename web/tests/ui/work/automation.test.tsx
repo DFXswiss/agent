@@ -214,7 +214,7 @@ function hub(
   } = {},
 ) {
   const state = { live: options.live ?? [], archived: options.archived ?? [], one: options.one ?? rule(t, RULE) };
-  const page = options.page ?? 200;
+  const most = options.page ?? 200;
   const told = {
     ...(options.figures !== undefined && { figures: options.figures }),
     ...(options.full !== undefined && { full: options.full }),
@@ -223,6 +223,7 @@ function hub(
   t.client.on(`GET /v1/orgs/${t.org}/rules`, (_body, target) => {
     const query = new URL(target, 'https://hub').searchParams;
     const list = query.get('archived') === 'true' ? state.archived : state.live;
+    const page = Math.min(Number(query.get('limit')), most);
     const before = query.get('before');
     const from = before === null ? 0 : list.findIndex((item) => (item as { rule_id: string }).rule_id === before) + 1;
     const items = list.slice(from, from + page);
@@ -336,7 +337,7 @@ describe('the registration of the automation pages', () => {
 });
 
 describe('the organization page of the rules', () => {
-  it('shows a member the figures and the first ten rules, enabled first, without actions', async () => {
+  it('shows a member the figures and the newest ten rules, all it reads, without actions', async () => {
     const t = await world({ member: true });
     const live = Array.from({ length: 12 }, (_, index) =>
       rule(t, id(index), index % 3 === 0 ? { state: 'disabled' } : index === 1 ? { topic_id: TOPIC } : {}),
@@ -354,13 +355,14 @@ describe('the organization page of the rules', () => {
     expect(screen.getByTestId('automation.org.overview.figure.disabled')).toHaveTextContent('56');
     const items = screen.getAllByTestId('automation.org.list.item');
     expect(items).toHaveLength(10);
-    // the enabled rules first: id(1) is the first enabled one
-    expect(within(items[0]!).getByTestId('automation.rule.link')).toHaveTextContent('Done when merged');
-    expect(within(items[0]!).getByTestId('automation.rule.facts')).toHaveTextContent(
+    // the order of the hub, whatever a rule's state: id(1) is the second one
+    expect(screen.getByTestId('automation.org.newest')).toHaveTextContent('The newest 10 rules');
+    expect(within(items[1]!).getByTestId('automation.rule.link')).toHaveTextContent('Done when merged');
+    expect(within(items[1]!).getByTestId('automation.rule.facts')).toHaveTextContent(
       'The topic Payments · Switched on',
     );
-    expect(within(items[1]!).getByTestId('automation.rule.link')).toHaveTextContent('Rule without a name');
-    expect(within(items[1]!).getByTestId('automation.rule.facts')).toHaveTextContent('The whole organization');
+    expect(within(items[2]!).getByTestId('automation.rule.link')).toHaveTextContent('Rule without a name');
+    expect(within(items[2]!).getByTestId('automation.rule.facts')).toHaveTextContent('The whole organization');
     // a hub of before the total (`figures.live`): the way to the full list names no number, and the page counts none of
     // its own (neither its rows nor the sum of the hub's figures)
     expect(screen.queryByTestId('automation.org.overview.show-all')).toBeNull();
@@ -371,6 +373,9 @@ describe('the organization page of the rules', () => {
     expect(screen.queryByTestId('automation.new.open')).toBeNull();
     expect(screen.getByTestId('automation.org.readonly')).toBeInTheDocument();
     expect(t.client.of(`GET /v1/orgs/${t.org}/rules`)[0]!.target).not.toContain('archived');
+    const asked = t.client.of(`GET /v1/orgs/${t.org}/rules`);
+    const limits = asked.map((call) => new URL(call.target, 'https://hub').searchParams.get('limit'));
+    expect(new Set(limits)).toEqual(new Set(['10']));
     expect(
       t.client.of(`GET /v1/scopes/${t.org}/events`).some((call) => call.target.includes('kinds=rule.profile')),
     ).toBe(true);
@@ -397,6 +402,7 @@ describe('the organization page of the rules', () => {
     mount(u, `/o/${u.org}/topics/${TOPIC}/automation`, 'de');
     await ready('automation.topic');
     expect(screen.queryByTestId('automation.topic.overview.show-all')).toBeNull();
+    expect(screen.queryByTestId('automation.topic.newest')).toBeNull();
     expect(screen.getByTestId('automation.topic.overview.remainder')).toHaveTextContent(
       'Alle Regeln, auch die archivierten',
     );
@@ -1034,6 +1040,34 @@ describe('the full lists of the rules', () => {
     fireEvent.click(screen.getByTestId('automation.org.all.more.reload'));
     await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(6));
     expect(screen.queryByTestId('automation.org.all.more.failed')).toBeNull();
+  });
+
+  it('reads every loaded page of the archived rules again, and shows them at once', async () => {
+    const t = await world();
+    const archived = Array.from({ length: 5 }, (_, index) =>
+      rule(t, id(100 + index), { state: 'archived', archived_at: AT }),
+    );
+    hub(t, { live: [rule(t, id(1))], archived, page: 2 });
+    mount(t, `${org(t)}/all`);
+    await screen.findByTestId('automation.org.all.page.rows.older');
+    readOn('automation.org.all.page.rows');
+    await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(5));
+    const later = () =>
+      t.client.of(`GET /v1/orgs/${t.org}/rules`).filter((call) => call.target.includes('before=')).length;
+    expect(later()).toBe(1);
+    // the scope goes and comes back: the list is read again
+    let back = () => {};
+    act(() => (back = revoke(t, 'scope')));
+    expect(await screen.findByTestId('automation.org.all.not-open')).toBeInTheDocument();
+    act(() => back());
+    await waitFor(() => expect(later()).toBe(2));
+    await waitFor(() =>
+      expect(screen.getByTestId('automation.org.all.page.read')).toHaveAttribute('data-read', 'true'),
+    );
+    expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(5);
+    // and reading on goes on from there
+    readOn('automation.org.all.page.rows');
+    await waitFor(() => expect(screen.getAllByTestId('automation.org.all.item')).toHaveLength(6));
   });
 
   it('says an empty full list, a failed read and a reader without the scope', async () => {
@@ -3187,6 +3221,43 @@ describe('the guards of the reads of later pages', () => {
       wrapper: wrapper(t),
     });
     expect(hook.result.current).toEqual([]);
+  });
+
+  it('reads every loaded page of the runs again after a write, and one page of another workgroup', async () => {
+    const t = await world();
+    const path = `GET /v1/orgs/${t.org}/rules/${RULE}/runs`;
+    const all = Array.from({ length: 5 }, (_, index) => run(index));
+    let failLater = false;
+    t.client.on(path, (_body, target) => {
+      const before = new URLSearchParams(target.split('?')[1]).get('before');
+      if (before !== null && failLater) throw new HubError('unavailable', 503);
+      const from = all.findIndex((item) => item.run_id === before) + 1;
+      return { runs: all.slice(from, from + 2), next_before: from + 2 < all.length ? runId(from + 1) : null };
+    });
+    const hook = renderHook(({ wg, written }) => useRuns(t.org, RULE, wg, 2, written), {
+      initialProps: { wg: t.wg, written: 0 },
+      wrapper: wrapper(t),
+    });
+    await waitFor(() => expect(hook.result.current.runs).toHaveLength(2));
+    act(() => hook.result.current.loadMore());
+    await waitFor(() => expect(hook.result.current.runs).toHaveLength(4));
+    hook.rerender({ wg: t.wg, written: 1 });
+    // the runs read before stay while the pages are read again
+    expect(hook.result.current.runs).toHaveLength(4);
+    await waitFor(() => expect(hook.result.current.read.status).toBe('ready'));
+    expect(hook.result.current.runs).toHaveLength(4);
+    expect(t.client.of(path)).toHaveLength(4);
+    // a page that cannot be read again keeps the runs and says so
+    failLater = true;
+    hook.rerender({ wg: t.wg, written: 2 });
+    await waitFor(() => expect(hook.result.current.read.status).toBe('error'));
+    expect(hook.result.current.runs).toHaveLength(4);
+    expect(t.client.of(path)).toHaveLength(6);
+    // another workgroup starts with its first page
+    hook.rerender({ wg: OTHER_WG, written: 2 });
+    await waitFor(() => expect(hook.result.current.read.status).toBe('ready'));
+    expect(hook.result.current.runs).toHaveLength(2);
+    expect(t.client.of(path)).toHaveLength(7);
   });
 
   it('reads no runs without a workgroup and drops an answer after it went', async () => {

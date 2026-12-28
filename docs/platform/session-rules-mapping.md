@@ -140,7 +140,7 @@ The lines are those of commit `5b474bac3`.
 | 1106-1107 | A task may have working modes: ways of working a person … | topic `working-modes` | |
 | 1108 | None is on unless a person chose it, or the hub … | topic `working-modes` | |
 | 1109 | While the switch `coordinator_default` is on (`src/agent_hub/features.json`), a new task may … | deleted | changes nothing a session does |
-| 1110 | While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` … | topic `working-modes` | |
+| 1110 | While the switch `hub_leads_pulls` is on, the hub itself switches `coordinator` … | topic `working-modes` | since 2026-12-28 the workgroup's setting `hub_leads` decides in place of the switch, which is gone (ADR-1417) |
 | 1111-1115 | The context of this session names the modes that are on … | core | section "Working modes" |
 | 1115-1118 | A person chooses a mode in the web, with their agent … | topic `working-modes` | |
 | 1119 | The platform checks the quote against that instruction; … | deleted | enforced: `src/agent_runner/modes/op_prechecks.py` `mode_check` |
@@ -328,7 +328,7 @@ The lines are those of commit `e83726b99`.
 | 383 | Never ask a person for logs. | topic `ci` | |
 | 384 | In DFXswiss/agent never retry CI automatically (the ten-minute budget in CONTRIBUTING.md). | deleted | repository-specific: `CONTRIBUTING.md`; topic `ci` says that a repository may set its own rule |
 | 385 | Fix the cause or report an unrelated failure and leave the retry … | deleted | repository-specific, as the line before |
-| 386-387 | While the switch `hub_leads_pulls` is on, the hub itself starts a light … | deleted | discoverable: the hub does it; a session only learns that it starts none |
+| 386-387 | While the switch `hub_leads_pulls` is on, the hub itself starts a light … | deleted | discoverable: the hub does it; since 2026-12-28 the workgroup's setting `hub_leads` decides, not the switch |
 | 388-389 | In other repositories re-run a run of your pull request with `github.rerun` … | topic `ci` | |
 | 390-391 | Never re-run a run held for Review 1: the repository re-runs it … | topic `reviews-by-comment` | a record leaves no held run: the platform starts the light checks after it |
 | 393-394 | Where records decide (section "Where records decide", case (a)), the platform starts … | topic `ci` | |
@@ -1126,3 +1126,11 @@ What left the entries of a pull request, a review and a merge before stands in s
 | topic `mode-coordinator` | start light checks a Review 1 job names | deleted | replaced: never start them yourself |
 | topic `run-order` | the head with the rows of heavy runs needs a new Review 1 | topic `run-order` | replaced: a CSV file is no change, so the reviews are carried |
 | `github.workflow_dispatch` | for the light checks a Review 1 job names | deleted | the hub refuses it, `light_not_coordinated` |
+
+## Tests and the 100 ms measurement are separate
+
+[ADR-3753](adr/3753-software-tests-and-the-100-ms-measurement-are-separate.md) replaced this statement; the rule stands in `docs/a38.md`.
+
+| Entry | Statement | Now | Note |
+|---|---|---|---|
+| topic `tests` | red only for over 100 ms, no task: an ignore that names the overrun | topic `tests` | replaced: a time over a bound never makes a test run red and never ignores one of its rows |

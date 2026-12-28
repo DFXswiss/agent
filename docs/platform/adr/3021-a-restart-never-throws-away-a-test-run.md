@@ -60,6 +60,12 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    The next one asks with the same ticket, which the hub answers with the same attempt, also when the run ended meanwhile, and takes its result.
    A workspace that still has to be sent is sent only while its digest is the kept one; otherwise the attempt fails once its target asks for it, and the next one exports it anew.
    An attempt nobody can follow any more is cancelled at the hub and its ticket closed: the operation ended meanwhile, the record cannot be read, or the hub places no run of this device any more.
+   In the last case a run the hub had named an attempt for ends `vm_lost` and is not started again, because its command may have run ([ADR-1776](1776-placed-test-runs.md) section 3).
+   The same holds for every earlier run of an operation that the hub had named an attempt for, whatever its reason, unless it is proven that its command never started.
+   The one that ended answers with its result, also when only its row still has it, then without its output; when none or several could answer, the hub decides whether the operation is placed again, and when it places no run of this device any more, the operation ends `vm_lost` instead of running the command here.
+   No order of the runs is read from their times, because the clock of the device may be set back between two.
+   Accepted limit: a run without a proof that the hub placed again, because it never started, still ends the operation `vm_lost` once the hub places no run of this device any more, also when the later run is proven unstarted; only the hub knows that the first one never started.
+   The proofs are a closed list (`agent_runner.runplace.source.Source.unstarted`), written with the run's row; a reason such as `start_failed` alone is none.
 9. **A placed run goes on over a restart of the device it runs on.**
    That device keeps the order, the VM and the job of a run it carries, sealed as in point 5 and named by the attempt, right before the job starts.
    A runner that stops leaves the VM and the job and renews the attempt's lease once more; the next one follows the job from there and seals its result as if nothing had happened.

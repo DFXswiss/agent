@@ -5,6 +5,7 @@ Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of 
 Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)): no person acts in a turn any more.
 A continuation (section 3, the Summary's last sentence) still keeps the person of the interrupted turn and whether that turn was typed, for the audit only (`credentials.acting.continue_turn`); its access follows the task, so a continuation without a person keeps the same access, and `acting.NO_ACTOR` is removed.
 Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (section 7): the watchdog of section 2 keeps a `resuming` monitor session of an older runner whose runs on it report `ok` for at most 60 min.
+Amended (2026-12-27, #3392), section 1: the cause of a sign-in the platform could not use holds for both agent programs: `model_access_unavailable`, and `combination_unavailable` with the detail `credential` of a pinned task, when the owner holds a credential that serves the task (`agent_hub.sessions.model_kinds`).
 Amended by [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) (2026-12-26, addendum below): a start that gets no VM goes on on another device within minutes, and a subagent whose start stalls gets a next attempt.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
@@ -95,8 +96,13 @@ What existed (and is reused, not duplicated):
   `agent_exited`, `delivery_failed`, `device_offline`, `device_shutdown`, `hook_unavailable`, `vm_set_aside`,
   `stalled` (§2), `context_overflow` (added 2026-12-11, ADR-064 section 1a: the conversation no longer fit the model's
   context window even after compaction; the attempt starts a new conversation, `context_refused`) and
-  `model_access_unavailable` **when the owner holds a model credential** (a lost or unreadable
+  `model_access_unavailable` or, for a pinned task of either agent program, `combination_unavailable` with the detail
+  `credential` **when the owner holds a model credential that serves the task** (a lost or unreadable
   sign-in; without one the owner must connect one first and ADR-079's attempt applies).
+  A credential serves the task when its sessions may run on it: the owner's own access, or a further subscription released to the task's organization (`agent_hub.sessions.model_kinds`, the release rule of ADR-788).
+  A further subscription released to nobody or only to another organization starts no attempt.
+  A person's released one of the second program counts by the same rule while a device of the task's organization opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md); `agent_hub.subscriptions.shared.Release.needs`).
+  For a hosted orchestrator ([ADR-320](320-hosted-orchestrator.md)) that an organization of its owner serves, exactly the subscriptions of that organization count and never the owner's own access (`model_kinds.pooled`, by `agent_hub.models.access.pool_org`).
   Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the

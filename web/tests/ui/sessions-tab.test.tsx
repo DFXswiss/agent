@@ -1,6 +1,6 @@
-// The Sessions tab under volume in jsdom (06-web.md section 5.3, ADR-086 section 1): the flattened tree is a window
-// of at most `MAX_ROWS` rows with the depth as indentation, and one selector delivers the task's sessions and usage; the
-// presence of the task's devices is read once for the list (KOR-40 facts kept).
+// The Sessions tab in jsdom (06-web.md section 5.3): the ten newest sessions with the hub's number of all of them, the
+// rows live from the store; one selector delivers the task's sessions and usage; the presence of the task's devices is
+// read once for the list (KOR-40 facts kept).
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { createI18n } from '../../src/core/i18n';
@@ -10,12 +10,11 @@ import { describe, expect, it } from 'vitest';
 import { putSession, putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { putUsage, type SessionUsage } from '../../src/core/store/slices/usage';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
-import { MAX_ROWS, PAGE, SessionFacts, selectTaskSessions, WINDOW } from '../../src/ui/task-tabs/sessions/SessionsTab';
+import { SessionFacts, selectTaskSessions, startedText } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { sessionRow, SMALL_FIGURES, taskRow, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 import { appStandIn } from './app-stand-in';
 import { closeSessionSheet, sessionSheet } from './session-sheet';
-import { readOn } from './reach';
 
 const OTHER_TASK = '0190f000-0000-7000-8000-000000000002';
 
@@ -47,39 +46,62 @@ async function world() {
 }
 
 describe('sessions tab under volume', () => {
-  it('renders a window of the flattened tree, indents subagents and shows older rows by the button', async () => {
+  it('shows the ten newest of many and links to all with the number of the hub', async () => {
     const t = await world();
     const COUNT = 400;
-    for (let n = 1; n <= COUNT; n += 1)
-      putSession(t.store, sessionRow(t, { session_id: id(n), created_at: at(n), state: 'stopped' }) as never, [], 0);
     const CHILD = id(1001);
-    putSession(
-      t.store,
-      sessionRow(t, { session_id: CHILD, parent_session_id: id(1), depth: 1, created_at: at(2000) }) as never,
-      [],
-      0,
-    );
-    putSession(
-      t.store,
-      sessionRow(t, { session_id: id(1002), parent_session_id: CHILD, depth: 2, created_at: at(2001) }) as never,
-      [],
-      0,
-    );
+    const row = (n: number) => sessionRow(t, { session_id: id(n), created_at: at(n), state: 'stopped' });
+    // the store holds an old one the range has not reached (the session page read it)
+    putSession(t.store, row(1) as never, [], 0);
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({
+      sessions: Array.from({ length: 10 }, (_, n) => ({
+        session:
+          n === 0
+            ? sessionRow(t, {
+                session_id: CHILD,
+                parent_session_id: id(1),
+                depth: 2,
+                agent_path: '1.1',
+                created_at: at(2000),
+              })
+            : row(COUNT - n),
+        usage: null,
+        children: 0,
+      })),
+      next_before: 'c1',
+      total: COUNT,
+    }));
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
-    const tree = await screen.findByTestId('sessions.tree');
-    const nodes = within(tree).getAllByTestId('sessions.node');
-    expect(nodes).toHaveLength(WINDOW);
-    expect(tree).toHaveAttribute('data-total', String(COUNT + 2));
-    // depth first: the first main session, its child, the grandchild, then the next main session
-    expect(nodes.slice(0, 4).map((node) => node.getAttribute('data-depth'))).toEqual(['0', '1', '2', '0']);
-    // the name is indented 16 px a level, as the prototype's session tree
-    expect(within(nodes[1]!).getByTestId('sessions.link').parentElement).toHaveClass('pl-4');
-    expect(within(nodes[2]!).getByTestId('sessions.link').parentElement).toHaveClass('pl-8');
-    expect(nodes[2]).toHaveTextContent('Subagent 1.1');
-    readOn('sessions.tree');
-    expect(within(tree).getAllByTestId('sessions.node')).toHaveLength(WINDOW + PAGE);
-    for (let i = 0; i < 4; i += 1) readOn('sessions.tree');
-    expect(within(tree).getAllByTestId('sessions.node').length).toBeLessThanOrEqual(MAX_ROWS);
+    const link = await screen.findByTestId('sessions.overview.show-all');
+    expect(link).toHaveTextContent('Show all 400');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/sessions`);
+    const nodes = screen.getAllByTestId('sessions.node');
+    expect(nodes.map((node) => node.dataset.session)).toEqual([
+      CHILD,
+      ...Array.from({ length: 9 }, (_, n) => id(COUNT - n - 1)),
+    ]);
+    // a subagent is named by its place, its parent needs no row
+    expect(nodes[0]).toHaveTextContent('Subagent 1.1');
+    expect(t.client.of(`GET /v1/tasks/${TASK}/sessions`)[0]!.target).toBe(`/v1/tasks/${TASK}/sessions?limit=10`);
+  });
+
+  it('shows every session of the page read when they were started within one millisecond', async () => {
+    const t = await world();
+    // the hub orders by the microsecond and names the millisecond: its order is not the one of the IDs
+    const row = (n: number) => sessionRow(t, { session_id: id(n), created_at: at(5), state: 'stopped' });
+    const listed = [14, 11, 19, 12, 17, 13, 18, 16, 10, 15];
+    // the same moment, but not read: it stays away until the range reaches it
+    putSession(t.store, row(9) as never, [], 0);
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({
+      sessions: listed.map((n) => ({ session: row(n), usage: null, children: 0 })),
+      next_before: 'c1',
+      total: 39,
+    }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
+    await screen.findByTestId('sessions.overview.show-all');
+    const nodes = screen.getAllByTestId('sessions.node').map((node) => node.dataset.session);
+    expect(nodes).toHaveLength(10);
+    expect(new Set(nodes)).toEqual(new Set(listed.map(id)));
   });
 
   it('updates only the changed row and ignores other tasks', async () => {
@@ -148,9 +170,14 @@ describe('facts of the windowed rows', () => {
     t.client.on(`GET /v1/orgs/${t.org}/devices`, () => ({ devices: [hubDevice(true)], next_before: null }));
     for (let n = 1; n <= 30; n += 1)
       putSession(t.store, sessionRow(t, { session_id: id(n), created_at: at(n), state: 'working' }) as never, [], 0);
-    putSession(t.store, sessionRow(t, { session_id: id(99), device_id: null, state: 'stopped' }) as never, [], 0);
+    putSession(
+      t.store,
+      sessionRow(t, { session_id: id(99), device_id: null, state: 'stopped', created_at: at(99) }) as never,
+      [],
+      0,
+    );
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
-    await screen.findByTestId('sessions.tree');
+    await screen.findByTestId('sessions.overview');
     const node = (session: string) =>
       screen.getAllByTestId('sessions.node').find((item) => item.dataset.session === session)!;
     await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/devices`)).toHaveLength(1));
@@ -190,5 +217,13 @@ describe('facts of the windowed rows', () => {
     expect(screen.queryByTestId('session.device.reachable')).toBeNull();
     expect(screen.getByTestId('session.usage')).not.toHaveTextContent(none!);
     expect(screen.getByTestId('session.usage')).toHaveTextContent('4,321');
+  });
+});
+
+describe('how many subagents a session started', () => {
+  it('names the number, and more than a hundred as more than the hub counts', () => {
+    const { t } = createI18n('en');
+    expect(startedText(t, 100, 'en')).toBe('Started 100 subagents');
+    expect(startedText(t, 101, 'en')).toBe('Started more than 100 subagents');
   });
 });

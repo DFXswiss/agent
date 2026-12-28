@@ -70,6 +70,7 @@ SPEC_REQUEST_KINDS = (
     " model.check model.login"  # ADR-1027: central executors only, model.login held until the owner decides
     " program.login"  # the second program's login, routed like claude.login (the owner decision of 2026-12-14)
     " github.release_review"  # the GitHub approval of a release, only with its approval (ADR-1821 section 7)
+    " github.person_act"  # an act of a person on GitHub, only with its stored act (ADR-3726)
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -178,8 +179,11 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ML-06",  # ADR-2020 D-2020-7: a device asks for the link of a work VM's guest and reads the state of its links
         "CI-START",  # a device fetches the open starts of heavy checks of its workgroups and reports their end
         "ADR-1821",  # section 7: a central executor asks whether it may write the GitHub approval of a release
+        "ADR-3726",  # a central executor asks whether it may write an act of a person on GitHub
         "ADR-2852",  # a device starts a VM of a measuring run placed on it and reports its end
         "PULL-RECORDS",  # a device reads the review facts of a head from the hub (pull-request-records.md)
+        "PR-3327",  # ADR-1892 section 6e: a device stores the sealed addresses of the subscriptions it measures
+        "PR-3714",  # ADR-092 section 2: a device claims the renewal of a subscription login before it asks the provider
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {
@@ -498,6 +502,7 @@ def test_credential_and_request_bodies(contracts: Contracts) -> None:
         "requests/objects.json",
         # the relayed picture of a check for humans, no response (ADR-100 amendment of 2026-12-12)
         "requests/claude.login.picture.json",
+        "requests/program.login.picture.json",
     }
     client_only = [row["code"] for row in enum_file("error-codes.json")["codes"] if row["origin"] != "hub"]
     assert not set(defs(contracts, "requests/objects.json")["failure_code"]["enum"]) & set(client_only)

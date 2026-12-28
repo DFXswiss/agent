@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_hub/models/choice.py",
+  "why": "The models of an organization are read from the records of one kind.",
+  "found": {
+    "kind": 1,
+    "value": 1
+  }
+}

@@ -7,6 +7,7 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
 - No route, table, migration or column changes, and no form of a request or an answer.
 - **The switch `work_vm_anywhere`** (`agent_hub.features.WORK_VM_ANYWHERE`) is not changed here; its environments are in `src/agent_hub/features.json`.
   The acceptance run on `dev` with three devices is the condition for switching it on.
+  In `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26; `stg` and `prd` need the passed run.
   Off, the hub places no work VM, answers every work start as before and keeps the stream of calls closed.
 - **What an updated runner does differently while the switch is off:**
   - the device state lists `work_placements` to it, always empty;
@@ -18,7 +19,7 @@ Spec: `docs/platform/runner-host-inventory.md` (package ML-18), `docs/platform/s
   A device whose runner does not announce it neither gets nor hands over a work VM and works as before.
 - **Deploy order: the hub first, then the runners.**
   The hub of this release knows the two raise files `runner_raises/PR-3488.json`, the state `stopped` of a placement ([ML-18-STOPPED-PLACEMENTS.md](ML-18-STOPPED-PLACEMENTS.md)) and the token.
-  The switch goes on only after both run everywhere.
+  The switch waits for no runner: the hub also keeps out every device whose runner is below version 141 or unknown ([ML-18-END-DECIDED-AT-HUB.md](ML-18-END-DECIDED-AT-HUB.md)).
 - **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-3488.json`, kind `rule`, as for `run.placed` in [ADR-1776.md](ADR-1776.md)).
   A raise of the kind `vm` is for an order about a VM an older runner would carry out wrongly (ADR-1932).
   Here there is none: the hub gives a placement only to a device that announced the token, and takes a start for placing only from such a device.

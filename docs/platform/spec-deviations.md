@@ -76,8 +76,8 @@ ADRs exist in both repositories and are cited by number only.
   - Source: ADR-081 §5
   - Handling: as built
 - §: §4 `operator_binding`
-  - As built: Runner table `runner.operator_binding` (`session_id` PK, `file_name`, `bound_at`; migration 0013): the operator's token file a session is bound to, file name only (agent: `src/agent_runner/store/migrations/0011_operator_binding.sql`).
-  - Source: agent: decisions/KOR-23.md #3; ADR-052
+  - As built: Runner table `runner.operator_binding` (`session_id` PK, `file_name`, `bound_at`; migration 0013): the entry of the operator's pool a session is bound to, by its name `sub-<record ID>` (until 2026-12-27 also a token file) (agent: `src/agent_runner/store/migrations/0011_operator_binding.sql`).
+  - Source: agent: decisions/KOR-23.md #3; ADR-052; ADR-538 section 5a
   - Handling: spec updated
 - §: §4 `usage_pending`
   - As built: Runner table `runner.usage_pending` (`session_id` PK, `item` jsonb, `first_wall` double precision; migration 0029): the merged outbox body `usage` of a session (counters, cost basis, context figures, provider – no content) and the device wall clock of its first delta;
@@ -601,9 +601,9 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/KOR-20.md #1–#5
   - Handling: as built
 - §: §1.3, §1.2 `doctor`, §10.1, §10.2 (ADR-052)
-  - As built: Operator subscriptions: two further settings `OPERATOR_SUBSCRIPTION_DIR` and `OPERATOR_SUBSCRIPTION_ORGS` (26 in all; both or neither; platform devices only), the pool step in the selection, the binding of a session to a token file, the daemon task `operator_subscriptions` (every 2 s) and the doctor check `operator_subscriptions`.
-    The work package asked the gateway to read the file for every upstream request; the gateway runs in the guest and cannot read a host file, and the guest must not change, so the runner provisions the file's current content again whenever the file changes (within about 2 s).
-    `429` defers a file for a fixed 300 s: the gateway's `usage` record carries the status but not `retry-after` (agent: `src/agent_runner/model/operator.py`, `src/agent_runner/model/access.py`, `src/agent_runner/model/gateways.py`, `src/agent_runner/model/tasks.py`, `src/agent_runner/config.py`, `src/agent_runner/doctor/checks.py`).
+  - As built until 2026-12-27: two settings `OPERATOR_SUBSCRIPTION_DIR` and `OPERATOR_SUBSCRIPTION_ORGS`, the binding of a session to a token file and the deferral of a file after a `429`.
+    Since then a token file is no subscription (ADR-538 section 5a): both settings are ignored with a log line, and the doctor check `operator_subscriptions` warns while one is set.
+    The pool step, the binding to an entry `sub-<record ID>` and the daemon task `operator_subscriptions` (every 2 s, a changed record version is provisioned again) stay (agent: `src/agent_runner/model/operator.py`, `src/agent_runner/model/gateways.py`, `src/agent_runner/model/tasks.py`, `src/agent_runner/config.py`, `src/agent_runner/doctor/checks.py`).
   - Source: agent: decisions/KOR-23.md #1–#7
   - Handling: spec updated
 - §: §1.2 `image`
@@ -793,8 +793,9 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/RUN-12.md #17; agent-core: decisions/KOR-05.md; AUD-01 B-18
   - Handling: spec updated
 - §: §10.6 (polling device)
-  - As built: The hub picks the online device with the smallest ID among the devices eligible for the owner's `CK` (`device/state.quota_poll_owners`, authoritative); a device that is not online polls for nobody (agent-core: `src/agent_hub/usage/polling.py:7-10,40`).
+  - As built: The hub picks the online device with the newest runner, among equals the one with the smallest ID, among the devices eligible for the owner's `CK` (`device/state.quota_poll_owners`, authoritative); a device that is not online polls for nobody (agent-core: `src/agent_hub/usage/polling.py:7-10,40`).
     Since ADR-538 step P2 the election runs among the central executors that take the measurement only, for every owner one of them is eligible for (03-api.md §4.16a).
+    Among those executors the smallest ID decides; the newest runner comes first only without one (ADR-1027 §2).
   - Source: agent-core: decisions/HUB-14.md #11
   - Handling: as built
 - §: §11.1 (one active request)
@@ -924,7 +925,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent-core: decisions/WEB-12.md #5
   - Handling: as built
 - §: §9.1 (charts)
-  - As built: Additional range 15 min; steps 15 s / 15 s / 60 s / 300 s / 1800 s / 7200 s / 21600 s; below `md` an SVG sparkline replaces the uPlot chart (agent-core: `src/agent_hub/monitoring/read.py:126` `RANGES`, `web/src/ui/charts/Chart.tsx:50`).
+  - As built: Additional range 15 min; steps 15 s / 15 s / 60 s / 300 s / 1800 s / 7200 s / 21600 s; below 861 px an SVG drawing across the content width of the card, with its value range and its time range, replaces the uPlot chart (agent-core: `src/agent_hub/monitoring/read.py:126` `RANGES`, `web/src/ui/charts/Chart.tsx`, `web/src/ui/charts/Sparkline.tsx`; ADR-3670).
   - Source: agent-core: decisions/WEB-12.md #7; agent-core: decisions/WEB-12.md #8
   - Handling: as built
 - §: §9.2 (audit time filter; also 03 §4.11)
@@ -1068,8 +1069,8 @@ ADRs exist in both repositories and are cited by number only.
 ## 08 Monitoring
 
 - §: §3 (operator subscriptions)
-  - As built: Three textfile gauges of the operator's pool (`agent_runner_operator_subscription_files{state}`, `_sessions{file}`, `_newest_change_age_seconds`), only while the pool is configured; not part of the outbox `metrics` item, so no contract change (agent: `src/agent_runner/metrics/textfile.py`, `src/agent_runner/metrics/sampler.py`).
-    The label `file` is an operator-chosen file name, not an ID.
+  - As built until 2026-12-27: three textfile gauges of the operator's token files (`agent_runner_operator_subscription_files{state}`, `_sessions{file}`, `_newest_change_age_seconds`).
+    They ended with the token files (ADR-538 section 5a); no contract ever held them.
   - Source: agent: decisions/KOR-23.md #6; ADR-052
   - Handling: spec updated
 - §: §3 (`vm_slots`)

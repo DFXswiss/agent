@@ -35,7 +35,7 @@
   "effective_placement": null,
   "default_stale": false,
   "agent_default": {
-    "agent_program": "claude-code",
+    "agent_program": "auto",
     "provider_family": null,
     "access_kind": null,
     "model_id": null,
@@ -51,5 +51,6 @@
       "relayed": false,
       "held": null
     }
-  ]
+  ],
+  "agent_program_choice": true
 }

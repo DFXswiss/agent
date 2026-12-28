@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_platform/subaddresses.py",
+  "why": "The addresses of the records are opened by a constant for each kind.",
+  "found": {
+    "kind": 2,
+    "alias": 3
+  }
+}

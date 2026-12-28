@@ -22,7 +22,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, standing
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.pulls.github_app import GitHubApp, KeptAnswers, RestAnswer
 
@@ -109,7 +109,14 @@ def calls(monkeypatch: pytest.MonkeyPatch) -> Calls:
     found = Calls([])
     monkeypatch.setattr(hubfacts, "_take", found.take)
     monkeypatch.setattr(hubfacts, "_build_one", found.build_one)
-    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)  # its jobs are only numbered
+
+    async def carry(*_args: Any) -> bool:
+        return False
+
+    # its jobs are only numbered
+    monkeypatch.setattr(hubfacts, "_renew", lambda *_: False)
+    monkeypatch.setattr(hubfacts, "_carry", carry)
+    monkeypatch.setattr(hubfacts, "_follow", lambda *_: None)
     return found
 
 
@@ -200,6 +207,115 @@ def test_a_cancelled_first_caller_does_not_cancel_the_read_others_joined() -> No
 
     assert asyncio.run(both()) == {"default_branch": "develop"}
     assert app.calls == [f"/repos/{REPO}"]
+
+
+def test_a_read_whose_first_caller_was_cancelled_stays_the_one_in_flight() -> None:
+    """Review 2 of #3676: three builds ask for one file, and the first is cancelled. Red before: its end took the read
+    out of the ones in flight, so the third sent another request, and the second noted the time of that one for the
+    older answer it got."""
+    path, gate = f"/repos/{REPO}/contents/one.json", asyncio.Event()
+    calls: list[str] = []
+
+    async def rest(asked: str, _params: Any = None, **_named: Any) -> RestAnswer:
+        calls.append(asked)
+        await gate.wait()
+        return RestAnswer({"n": len(calls)})
+
+    app: Any = SimpleNamespace(rest=rest)
+    clock = Clock()
+    found, began = hubfacts.AppRead(app, clock), clock.now
+    second, third = hubfacts.Used(), hubfacts.Used()
+
+    async def build(used: hubfacts.Used) -> Any:
+        hubfacts.USED.set(used)  # each build is a task with a context of its own
+        return await found.get(path, {"ref": "develop"})
+
+    async def turns() -> None:
+        for _ in range(3):
+            await asyncio.sleep(0)
+
+    async def three() -> list[Any]:
+        first = asyncio.ensure_future(build(hubfacts.Used()))
+        await turns()
+        joined = asyncio.ensure_future(build(second))
+        await turns()
+        first.cancel()
+        await turns()
+        clock.now += timedelta(seconds=20)
+        last = asyncio.ensure_future(build(third))
+        await turns()
+        gate.set()
+        return list(await asyncio.gather(joined, last))
+
+    assert asyncio.run(three()) == [{"n": 1}, {"n": 1}]
+    assert calls == [path]
+    assert second.branches == third.branches == {"develop": began}
+    assert found.flying == {}
+
+
+@pytest.mark.parametrize("older", ["ends last", "ends first"])
+def test_a_read_begun_before_a_changed_rule_answers_only_those_who_waited_for_it(older: str) -> None:
+    """Review 2 of #3700. Red before: a build that began after the change took the answer in flight, and that answer
+    was kept for the next one. Where the older read ends first, the newer one stays the read in flight, and a third
+    build joins it (Review 2 of #3748)."""
+    path = f"/repos/{REPO}/rules/branches/develop"
+    gates = [asyncio.Event(), asyncio.Event()]
+    calls: list[str] = []
+
+    async def rest(asked: str, _params: Any = None, **_named: Any) -> RestAnswer:
+        calls.append(asked)
+        mine = len(calls)
+        await gates[mine - 1].wait()
+        return RestAnswer({"n": mine})
+
+    app: Any = SimpleNamespace(rest=rest)
+    found = hubfacts.AppRead(app, Clock())
+
+    async def turns() -> None:
+        for _ in range(9):
+            await asyncio.sleep(0)
+
+    async def one_after_the_other() -> list[Any]:
+        before = asyncio.ensure_future(found.get(path))
+        await turns()
+        standing.said("repository_ruleset", b"{}")
+        after = asyncio.ensure_future(found.get(path))
+        await turns()
+        [newer] = found.flying.values()
+        if older == "ends last":
+            gates[1].set()
+            await turns()
+            gates[0].set()
+            return [await before, await after, await found.get(path)]
+        gates[0].set()
+        first = await before
+        third = asyncio.ensure_future(found.get(path))
+        await turns()
+        assert list(found.flying.values()) == [newer]
+        assert not third.done()
+        gates[1].set()
+        return [first, await after, await third]
+
+    assert asyncio.run(one_after_the_other()) == [{"n": 1}, {"n": 2}, {"n": 2}]
+    assert calls == [path, path]
+    assert found.flying == {}
+
+
+def test_a_later_read_changes_nothing_of_what_an_older_answer_rests_on() -> None:
+    """The answer of the memory keeps its own time while the same address is asked anew (Review 2 of #3676)."""
+    path, clock = f"/repos/{REPO}/contents/one.json", Clock()
+    found = _read(FakeApp({path: {"n": 1}}), clock, None)
+
+    async def twice() -> None:
+        await found.get(path, {"ref": "develop"})
+        [(_asked, _answer, before)] = found.memo.values()
+        rests = before.asked
+        clock.now += timedelta(seconds=hubfacts.MEMO_S + 1)
+        await found.get(path, {"ref": "develop"})
+        [(_asked, _answer, after)] = found.memo.values()
+        assert (before.asked, after.asked) == (rests, clock.now)
+
+    asyncio.run(twice())
 
 
 def test_without_a_sha_path_or_a_cache_nothing_is_settled() -> None:

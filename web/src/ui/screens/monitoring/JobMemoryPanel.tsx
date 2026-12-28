@@ -80,7 +80,10 @@ function JobCharts({ timeline }: { readonly timeline: JobTimeline }) {
   );
 }
 
-function MemoryPanel({ id }: { readonly id: string }) {
+/** The open timeline of the ended job `id`: read when it opens. It spans the width of the card or the row of a table it
+ *  opens in, so its charts do too, one below the other (ADR-3670, ADR-3757); in a table it stands in a row of its own
+ *  below the check's row (`ResponsiveTable.below`), never in a cell beside other cells. */
+export function MemoryPanel({ id }: { readonly id: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const entry = useStore((state) => jobEntry(state.monitoring, id), app.store);
@@ -88,7 +91,12 @@ function MemoryPanel({ id }: { readonly id: string }) {
     void loadJob(app.tasks, id);
   }, [app, id]);
   return (
-    <div id={`job-memory-${id}`} className="flex flex-col gap-2" data-testid="job.memory" data-status={entry.status}>
+    <div
+      id={`job-memory-${id}`}
+      className="flex w-full min-w-0 flex-col gap-2 self-stretch"
+      data-testid="job.memory"
+      data-status={entry.status}
+    >
       {entry.status === 'loading' && <p className="text-sm text-gray-600">{t('monitoring.chart.loading')}</p>}
       {entry.status === 'missing' && (
         <div className="flex flex-wrap items-center gap-2">
@@ -115,15 +123,35 @@ function MemoryPanel({ id }: { readonly id: string }) {
   );
 }
 
-/** A button that opens the memory timeline of the ended job `id` (`tr-…` or `j-…`) below it, and closes it again. */
-export default function OpenJobMemory({ id }: { readonly id: string }) {
+/** The button of the memory timeline of the ended job `id`, alone: its panel opens where the caller puts it
+ *  (`MemoryPanel`, in a table the row below the check's row). */
+export function TimelineToggle({
+  id,
+  open,
+  onToggle,
+}: {
+  readonly id: string;
+  readonly open: boolean;
+  readonly onToggle: () => void;
+}) {
   const { t } = useI18n();
+  return (
+    <Toggle open={open} onToggle={onToggle} testId="job.memory.open" controls={`job-memory-${id}`}>
+      {t('testrun.memory.open')}
+    </Toggle>
+  );
+}
+
+/** A button that opens the memory timeline of the ended job `id` (`tr-…` or `j-…`) below it, and closes it again. The
+ *  column stretches its items, so the panel and its charts take the card's whole content width (ADR-3757: no
+ *  `items-start` or `self-start` that narrows a chart); the button keeps its own width in a row of its own. */
+export default function OpenJobMemory({ id }: { readonly id: string }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="flex flex-col items-start gap-1">
-      <Toggle open={open} onToggle={() => setOpen(!open)} testId="job.memory.open" controls={`job-memory-${id}`}>
-        {t('testrun.memory.open')}
-      </Toggle>
+    <div className="flex w-full min-w-0 flex-col gap-1">
+      <div className="flex">
+        <TimelineToggle id={id} open={open} onToggle={() => setOpen(!open)} />
+      </div>
       {open && <MemoryPanel id={id} />}
     </div>
   );

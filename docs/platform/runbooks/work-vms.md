@@ -206,7 +206,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
 
 Sizing: a work VM has N packages of 1 CPU core, 2 GiB RAM and 15 GiB disk, 1 to 12 (every request names N as `cpus`, or a resource declaration does).
 The hub caps the cores of one work VM per device (`decisions.workvm.max_size`, ADR-820; 8 by default): a platform operator sets it with `PUT /v1/platform/decisions` (`{"field": "workvm.max_size", "value": 12, "scope": "device", "device_id": "<device>"}`).
-A value set for one device this way holds its test VMs too; the default does not: a test VM may have as many cores as the size table offers and the device physically has.
+A value set for one device this way holds its test VMs and CI VMs too; the default does not: a test VM or a CI VM may have as many cores as the size table offers and the device physically has.
 The size of the session-VM warm pool and the golden is the hub's `decisions.vm_size` likewise.
 An older device configuration with `AGENT_RUNNER_WORKVM_MAX_CPUS`, `AGENT_RUNNER_WORKVM_MAX_SIZE`, `AGENT_RUNNER_VM_POOL_CPUS`, `AGENT_RUNNER_VM_CPUS` or `AGENT_RUNNER_VM_MEMORY_MIB` keeps starting: the values are not read, the daemon names them once at its start (`runner.config_moved`) and reports `runner.alert config_moved`; set the value at the hub and remove the variable.
 `AGENT_RUNNER_VM_DISK_GIB` is no longer read (`runner.config_ignored`): every VM has 15 GiB disk per core, and a golden built from now on has the disk of one package, which each clone grows.
@@ -397,6 +397,7 @@ its content moves to a volume without one, with supported commands only (`agent_
 - Symptom: `runner.workvm slot_unavailable`
   - Meaning: a VM of a slot beyond the daemon's slot number that `install` did not retire (an account lookup failed at the start, or the reserve grew without a new install); it may still run and stays counted
   - Action: restart the runner once the accounts are readable, or run `workvm install` again; the VM is then deleted.
+    One the hub placed here is taken up again with its disk instead, unless the hub ended its placement (13-work-vm.md §12.2d)
     A warm pool entry of such a slot (`pool_slot_unavailable`) leaves the pool without Lima: its VM is no longer counted and is deleted as an orphan by the next daemon that has the slot
 - Symptom: `runner.workvm volume_missing`, `doctor` `workvm_volume not_mounted`, `workvm status` `ok=no`
   - Meaning: after a restart the volume of the slot homes hangs elsewhere (an installation without the `/etc/fstab` entry)

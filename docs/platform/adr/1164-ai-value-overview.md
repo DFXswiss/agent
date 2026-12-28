@@ -79,7 +79,7 @@ It releases a further record (not its owner's primary one) for `o` when its use 
 It also releases a further record that its use mirror puts into the operator's pool (`subscription_use.pool`) while its owner holds the platform role `operator` and the verified platform log grants `o` the operator's subscriptions (ADR-079).
 The use mirror is written by the owner's client and may name any organization; a mirror that names `o` while its owner is no active member of `o` (never was, or left) therefore adds nothing, and such a record counts only for the spans in which it served a session of `o`.
 A member's own primary record, and a pool record the rule does not release for `o`, likewise count only for the spans in which they served a session of `o`.
-The token files of platform devices (the operator's pool read per device, `hub.operator_sample`) are no records and are not counted (`pool_token_files_not_counted`).
+The token files of platform devices, no subscriptions since 2026-12-27 (ADR-538 section 5a), were no records and are not counted for the time before either (`pool_token_files_not_counted`).
 
 **The active time.**
 A counted subscription is active from its record's `created_at`, or the start of the span when it is older, to the end of the span, or the hub's clock when the span reaches into the future.
@@ -110,11 +110,11 @@ Until then this overview counted `claude_subscription` records only.
   An assignment takes a plan of the record's provider or none; a plan of the other provider is `400 request_invalid` with the pointer `/assignments/<i>/tier`, for either kind.
   `offered_tiers` of each entry of `subscriptions` lists the plans of its record's provider, so a client offers only what the hub takes.
 - **What the organization owns.**
-  A record of an organization counts by its ownership, for either kind, with `counted_by` `use`: the use mirror the rule of the shared subscriptions reads exists for `claude_subscription` records only.
+  A record of an organization counts by its ownership, for either kind, with `counted_by` `use`, also while its use mirror names nobody.
   Its `owner_id` is the organization's own ID, and both clients name the organization as the owner.
-- **What still counts for one kind only.**
-  The rule of the shared subscriptions (`released_in`) names `claude_subscription` records only, so a further `openai_subscription` record of a person and one in the operator's pool count only for the spans in which they served a session of the organization, until that rule covers both kinds.
-  The overview then counts them without a change of its own.
+- **What the rule releases.**
+  The rule of the shared subscriptions (`released_in`) covers both kinds since the amendment of ADR-1882 of 2026-12-27 (PR-3378), and the overview asks it for every kind of `PLANS`.
+  So a further `openai_subscription` record of a person that names the organization, and one in the operator's pool, count like a `claude_subscription` record.
 - **The schema.**
   Hub migration `20261227164258_ai_value_second_program_tiers` widens the CHECK of `tier` (text) in both settings tables; it changes no row, and older hub code runs on it unchanged.
 - **Mixed versions.**
@@ -174,7 +174,9 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
   Each names `subscription_id`, `provider` (since 2026-12-27, [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md)), `tier`, `created_at` of the record, `active_days`, `cost_micro_usd`, `counted_by`, `owner_id` and `pool`.
   `counted_by` is `use` when the organization owns the record (section 3a) or the rule of section 3 releases it, `served` when it served a session of the organization in the span, and `both` when it is counted for both reasons.
   The web client names the ownership as a reason of its own: where `owner_id` is the organization's ID it says that the subscription belongs to the organization, also when it served its sessions, and only for a released record that it is assigned.
-  An owned record has no use assignment, so "assigned" would name a step nobody took; the two fields already tell the two reasons apart, so `counted_by` gets no further value, which an older client would not know.
+  The ownership is named alone, whether or not a use of the record also names the organization: an owned record of either kind counts without a use, with an empty one and with one that names the organization, which changes no value of the answer.
+  Such a use comes from the database for the second provider, and from the client or the login that seals it for a new or moved record of the first (ADR-1882).
+  The two fields already tell the ownership and the assignment apart, so `counted_by` gets no further value, which an older client would not know.
   `owner_id` is the organization's ID when the organization itself holds the record (section 3a), and the record's owner while the owner is an active member of the organization.
   It is null whenever the owner is neither, and in the settings answers also for a record that no longer exists.
   Such an owner is for example an operator whose pool reaches the organization, or the owner of a record that served its sessions and who never was a member or left (also an operator whose pool no longer reaches it).
@@ -192,8 +194,9 @@ Tokens are attributed to the hour they were requested, not to the task's creatio
 **Who sees what.**
 Every active member sees every figure of the organization, as ADR-1010 section 5; a task of a workgroup the caller does not read is listed with `readable: false`.
 The hub sends user and subscription IDs, never names; both clients name people from the member list.
-The web client names a subscription by its owner, a member of the member list or the organization itself (`owner_id`), as "Operator pool" (`pool`) or as "No active member of the organization", and shows no part of its ID: the copy control gives the ID on request only.
-The agent tool prints each subscription with its `label` (`shared-` and the last eight characters of its ID, as ADR-703) and its owner's name (`owner_name`: the member's or the organization's, null without an owner).
+Both clients title a subscription by the e-mail address of its account, by its ID while the address does not open for the reader ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
+The web client names its owner below, a member of the member list or the organization itself (`owner_id`), "Operator pool" (`pool`) or "No active member of the organization".
+The agent tool prints each subscription with its `title` and its owner's name (`owner_name`: the member's or the organization's, null without an owner).
 The monthly prices per tier are shown to every member: they are the assumptions the subscription value rests on.
 
 ### 6. The feature switch
@@ -211,7 +214,7 @@ The settings tables are not behind the switch in the database (the migration alw
   The sub-page of the assumptions shows the tiers with their prices and active days and the assumptions as translated sentences, and offers an admin the editor of the prices per tier.
   The sub-page of the counted subscriptions lists them for an admin, who chooses the tier of each there.
   Its API value headline and its API value per model show the computed token costs of the cost monitoring once more: a kept overlap, recorded with the owner's order of 2026-12-14 as its reason in [ADR-642](642-every-view-in-one-place.md) §6; while `cost_monitoring` is on, the pages link to the cost pages.
-- Agent tool: `agent-platform costs value --org <org> [period options of costs overview] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` prints the hub's answer with only what a reader needs beside it (`labels`, `headline`, the member names, the `label` and `owner_name` of a subscription).
+- Agent tool: `agent-platform costs value --org <org> [period options of costs overview] [--all-tasks] [--all-people] [--tasks-sort] [--people-sort] [--models-sort]` prints the hub's answer with only what a reader needs beside it (`labels`, `headline`, the member names, the `title` and `owner_name` of a subscription).
   `agent-platform costs value-settings --org <org>` without options reads the stored settings, and with `[--price <tier>=<usd>|none]... [--tier <subscription>=<tier>|none]...` writes them.
 
 ## Consequences

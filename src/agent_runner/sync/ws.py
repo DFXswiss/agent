@@ -194,16 +194,22 @@ FEATURES = (
     "subagent.retry",
     "model.admin_private",
     "model.program_records",
+    "model.program_personal",
     "ready.hub",
     "review.ended",
     "github.release_review",
+    "github.person_act",
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
+    "subscriptions.addresses",
+    "program.sessions",
     "start.confirmed",
     "subagent.beside",
     "log.capacity",
+    "child.program",
     "work.placed",
+    "login.program_options",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -267,6 +273,10 @@ such a session on such a subscription only on this device and an older runner ne
 exactly the ordered one, renews each on its own, logs one in by its ID (`program.login` with `subscription_id`, `name`,
 `note`) and reports what each needs (`credentials.program_records`, `quota.program_renewal`, ADR-1882 as amended on
 2026-12-24), so the hub orders a further record of an organization only to such a device and sends it such a login;
+`model.program_personal` - it treats a person's subscriptions of the second agent program like those of the first one:
+kept, logged in and renewed by record ID, opened for a session of an organization only when the sealed use allows it,
+and it reads `kind` of a row of `subscriptions.shared` (ADR-1882 as amended on 2026-12-27), so the hub lists such
+releases and sends the login of a person's further one only to such a device;
 `ready.hub` - it decides no Ready and writes none, and names `ready_target` in every registration of
 `github.update_pull_request` towards a hub of `limits.api` 9 (WP-29b of ADR-1932, ADR-1939), so the hub decides Ready
 for such a device and refuses its registration without the target, while an older runner's passes as before from
@@ -277,6 +287,8 @@ session then reads the sentence that names `review.verdict` (`operations.failure
 `github.release_review` - as a central executor it gives the GitHub approval of a release for the person who approved it
 (`github.release_review`, ADR-1821 section 7), so the hub releases that request only to a central executor that
 announced it;
+`github.person_act` - as a central executor it writes an act of a person on GitHub through that person's own account
+(`github.person_act`, ADR-3726), so the hub takes that request only for a central executor that announced it;
 `wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
 ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
 (`agent_hub.device.features.SELF_PULL`);
@@ -287,6 +299,9 @@ session then reads the sentence of that refusal (`operations.failures.MAC_REFUSA
 `billing.meter`, contracts/changes/MAC-BOOKING-RUNTIME.md);
 `loki.pending` - it takes the answer `pending` of a log query and asks again (`loki.executors`, ADR-1191,
 contracts/changes/LOKI-PENDING.md), so the hub runs the query of only such a device after its request;
+`subscriptions.addresses` - it stores a subscription login only with its account's address and sends that address
+sealed in the request that stores the record (`credentials.addresses`, ADR-1892 section 6e,
+contracts/changes/SUBSCRIPTION-ADDRESS-REQUIRED.md), so the hub gives a login to only such a device;
 `start.confirmed` - it creates the guest session of a start only after the hub took the session's `vm_ready`
 (`sync.confirm`, ADR-2928), so the hub places a session that got no VM in a short time on another device only when the
 first one announced it: the start it withdrew never runs there; `subagent.beside` - it starts a child the hub placed on
@@ -294,6 +309,19 @@ its parent's own device after the registration (`subagents.remote.BESIDE`, ADR-2
 back to its parent's device only when it announced it;
 `log.capacity` - it verifies a `device_certify` whose capacity has the three counters alone
 (contracts/changes/VM-SLOTS.md), so the hub appends such an entry only once every active device announced it;
+`login.program_options` - its `program.login`, where the device runs that login at all (`PROGRAM_LOGIN`), takes every
+option of the first program's (`mode`, `email`, `account`, `extended`, `vnc`, `mailbox`, the follow-ups `click` and
+`relay`; the owner's order of 2026-12-27, ADR-1027), its mailbox check reads the mailbox of such a record, and its
+`credential.check` takes the kind of that program's subscription, so the hub offers those logins, and the clients that
+check, only on a device that announced both (`agent_hub.device.features.PROGRAM_OPTIONS`);
+`child.program` - it reads `child_program` of the registration answer of `subagent.request` and starts the child on that
+agent program (`sessions.desired.with_program`, contracts/changes/ADR-1027-child-program.md), so the hub leaves a child
+of another program than the first one with its parent only on such a device;
+`program.sessions` - it runs every session type on the second agent program as on the first one: it starts a session
+whose entry names `guest_change` only in a VM whose guest holds that change (`sessions.start`), a window of the second
+program needs its terminal (ADR-544), and it opens the record of the second program of an organization of its owner for
+the hosted orchestrator (`model.ordered._served_opened`, ADR-320), so the hub places those sessions only on such a
+device;
 `work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
 device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
 (`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to

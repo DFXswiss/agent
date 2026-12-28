@@ -1,9 +1,10 @@
 // The one-step production release end to end against the real hub (ADR-1821 on ADR-849's mailbox) with Chromium's
 // virtual authenticator, which holds only the passkey the person signs in with: no other key is created. A person with
 // a live release grant registers the deploy target agent-core/agent-hub in the workgroup's settings, and a simulated
-// receiving device proposes the release of the pull request staging -> main through the hub's device API. On the pull
-// request's page:
-// - the release review and the security review are offered, and a start of one shows it as running;
+// receiving device proposes the release of the pull request staging -> main through the hub's device API. No task links
+// the pull request. On its page the release review and the security review are offered, a start of one shows it as
+// running, and the first ten lines of the release text lead to the page of the approval, the only one with its button.
+// There:
 // - the passkey is refused while it is not in the trusted allowlist (`key_not_allowlisted`), nothing is ordered;
 // - an unsafe trusted configuration is refused (`trust_unavailable`) and the page keeps the signed approval;
 // - an approval of a head that was replaced meanwhile is refused (`stale_head`) and orders nothing, and
@@ -39,7 +40,6 @@ import {
   trust,
   unsafeTrust,
 } from './helpers/release-gate.ts';
-import { sendPrompt } from './helpers/tasks.ts';
 import { PageUser } from './helpers/user.ts';
 import { visit } from './helpers/whiteboard.ts';
 
@@ -105,14 +105,7 @@ test('the allowlisted sign-in passkey releases once and signs in again; a refuse
   const api = await PageUser.open(page, user.recoveryCode);
   const wg = (await api.log(user.org)).state.defaultWg;
 
-  // a task with the release pull request linked to it (the page of the pull request lists its links)
-  await sendPrompt(page, 'Release DFXswiss/agent');
-  await page.getByTestId('task.tabs.pulls').click();
-  const panel = page.getByTestId('task.pulls');
-  await panel.getByTestId('pulls.link.input').fill(`DFXswiss/agent#${PULL}`);
-  await panel.getByTestId('pulls.link.submit').click();
-  await expect(panel.getByTestId('pulls.link.created')).toBeVisible();
-
+  // no task links the release pull request, as none links the one the release automation opens: the grant is enough
   // the release grant of dfxswiss/agent into main
   await api.request('POST', `/v1/orgs/${user.org}/merge-managers`, { person_id: api.userId });
   await api.request('POST', `/v1/workgroups/${wg}/merge-grants`, {
@@ -177,7 +170,11 @@ test('the allowlisted sign-in passkey releases once and signs in again; a refuse
     ).requests;
   await go(`/github/DFXswiss/agent/pull/${PULL}`);
   await expect(flow).toHaveAttribute('data-view', 'ready', { timeout: 60_000 });
-  await expect(page.getByTestId('release.approve.line')).toHaveCount(13);
+  await expect(page.getByTestId('deeplink.none')).toBeVisible();
+  // the first ten lines, and nothing to sign beside the other lists of the page
+  await expect(page.getByTestId('release.approve.line')).toHaveCount(10);
+  await expect(page.getByTestId('release.approve.first.show-all')).toHaveAttribute('data-total', '13');
+  await expect(give).toHaveCount(0);
   await expect(count).toHaveAttribute('data-count', '0');
 
   // the two reviews of the release beside it (`ui/release/ReleaseReviews.tsx`): both offered to the person with the
@@ -200,7 +197,7 @@ test('the allowlisted sign-in passkey releases once and signs in again; a refuse
   await expect(review('security_review')).toHaveAttribute('data-state', 'not_started');
 
   const resend = page.getByTestId('release.approve.resend');
-  const pullPage = `/github/DFXswiss/agent/pull/${PULL}`;
+  const signPage = `/github/DFXswiss/agent/pull/${PULL}/release-sign/${user.org}/${wg}`;
   const approvalsPath = `/v1/workgroups/${wg}/release-approvals`;
   const merges = async () =>
     (
@@ -208,6 +205,11 @@ test('the allowlisted sign-in passkey releases once and signs in again; a refuse
         requests: { number: number; origin: string; base: string; head_sha: string }[];
       }
     ).requests.filter((item) => item.number === PULL);
+
+  // the page of the approval: every line of the text alone below the one button
+  await navigateInApp(page, signPage);
+  await expect(flow).toHaveAttribute('data-view', 'ready', { timeout: 60_000 });
+  await expect(page.getByTestId('release.approve.line')).toHaveCount(13);
 
   // (1) the key is not allowlisted: once the hub read the trusted configuration, it refuses it
   await page.waitForTimeout(TRUST_RELOAD_MS);
@@ -254,7 +256,7 @@ test('the allowlisted sign-in passkey releases once and signs in again; a refuse
 
   // the device proposes anew; the page offers the new request without an approval
   expect((await propose(receiver, origin, target, reader, releaseText(HEAD_2, TREE_2))).seq).toBeGreaterThan(1);
-  await go(pullPage);
+  await go(signPage);
   await expect(flow).toHaveAttribute('data-view', 'ready', { timeout: 60_000 });
   await expect(page.locator('[data-testid="release.approve.line"][data-field="head"]')).toContainText(HEAD_2);
   await expect(count).toHaveAttribute('data-count', '0');

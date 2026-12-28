@@ -357,6 +357,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "checks": "failure",
         "migrations": "success",  # the head's lists read; the migration status of its own module failed...
         "changes_requested": True,
+        "changes_unread": True,  # nobody requests changes: the reviews did not read
         "approvals": 0,
         "protected": True,
         "head_at": "2026-12-15T20:00:00.000Z",
@@ -369,6 +370,22 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
     } | {"migrations": "failure"}
     assert built.checked == hubfacts.Checked(False, None)
+
+
+def test_the_facts_name_each_review_that_requests_changes(rules: Rules) -> None:
+    """Review 2 of #3371: the coordinator orders each request once, so it must tell two reviewers apart. A review that
+    its author replaced, by an approval or a newer request, stands no more; a comment replaces nothing."""
+    read = world()
+    states = [("one", "CHANGES_REQUESTED"), ("two", "CHANGES_REQUESTED"), ("one", "APPROVED"), ("three", "DISMISSED")]
+    states += [("two", "COMMENTED"), ("four", "CHANGES_REQUESTED"), ("four", "CHANGES_REQUESTED")]
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/reviews"] = [
+        {"id": ident, "user": {"login": f"dev-{name}"}, "state": state, "commit_id": HEAD}
+        for ident, (name, state) in enumerate(states, start=1)
+    ]
+    facts = build(read).facts
+    assert (facts["changes_requested"], facts["changes_by"]) == (True, [2, 7])
+    assert "changes_unread" not in facts
+    assert not {"changes_by", "changes_unread"} & build(world()).facts.keys()
 
 
 def test_the_migrations_are_judged_on_the_changed_files(rules: Rules) -> None:
@@ -606,11 +623,13 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
     """For the release page (ADR-1821 section 12): whether GitHub sees a conflict and its word are two facts. Red
     without the change: `blocked` and an answer not computed yet looked like a conflict. The `mergeable` of auto-merge
     stays true for `clean` alone, for the release and for every other pull request, repository and base, which keep no
-    such fact and whose facts are the ones of before."""
+    such fact and whose facts are the ones of before - but for the mark of a merge state GitHub has not computed yet
+    (ADR-3487)."""
     answer = {"mergeable": mergeable, "mergeable_state": word}
+    unread = {hubfacts.MERGEABLE_UNREAD: True} if word == "unknown" else {}
     read = world()
     read.pulls = [pull(**answer)]
-    assert build(read).facts == {**EXPECTED, "mergeable": word == "clean"}
+    assert build(read).facts == {**EXPECTED, "mergeable": word == "clean", **unread}
     monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
     for head, base, kept in (("staging", "main", True), ("feature", "main", False), ("staging", "develop", False)):
         read = world()

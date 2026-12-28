@@ -4,9 +4,10 @@ program.
 The owner decided that the second program's subscription is held by the organization exactly like its first-program
 subscriptions (ADR-1892), not as a person's own login: "das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie
 die 77 claude abos" (2026-12-23). The Review 2 reviewer of every task of the organization - and every other session
-pinned to the second program's family - then runs on it before its owner's own record, released by the one rule of the
-organization's first-program subscriptions (`access.released_owners`: the session's device holds the organization's
-credential key), with no relay as a condition. Only the facts this change does not own are simulated, as in
+pinned to the second program's family - takes it in the one walk of both programs (ADR-818 section 2): its owner's own
+record first, the organization's where the crossing rules allow it, released by the one rule of the organization's
+first-program subscriptions (`access.released_owners`: the session's device holds the organization's credential key),
+with no relay as a condition. Only the facts this change does not own are simulated, as in
 `test_review_child`: the release's acceptance, the records (rows of `hub.credential`), the wraps of the organization's
 credential key, and a device that announces the program's runtime. No relay is configured anywhere (`_no_relay`): the
 devices take no relay form and no central executor serves one, as in production today. The registration, the child's
@@ -16,7 +17,9 @@ combination, its access order and the device state are the hub's own code agains
 from __future__ import annotations
 
 import dataclasses
+import json
 from datetime import timedelta
+from importlib.resources import files
 from typing import Any
 from uuid import UUID
 
@@ -24,9 +27,25 @@ import pytest
 
 from agent_hub.agents import combinations, relay, review_child
 from agent_hub.central import relay as central_relay
-from agent_hub.models import access
+from agent_hub.models import access, limits
+from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
+from tests.platform.hub.models import programs
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _candidates, _current, _decide, _further, _session
+from tests.platform.hub.models.test_access import (
+    T0,
+    _account,
+    _candidates,
+    _current,
+    _decide,
+    _further,
+    _limit,
+    _log,
+    _private_org,
+    _session,
+    _settings,
+    _task,
+    org_credential,
+)
 from tests.platform.hub.models.test_pinned import CODEX_LOGIN, _desk, _order, _put, _record
 from tests.platform.hub.models.test_review_child import ASTRA, CODEX, FABLE, _accepted, _instructed, _main, _review
 from tests.platform.hub.orgs.support import new_id
@@ -36,26 +55,14 @@ KIND = "openai_subscription"
 
 def _org_record(keys: Keys, org: str | None = None) -> str:
     """The organization's subscription of the second program: its primary record of the kind (the check
-    `credential_org_check` admits it); `org` another organization than the scene's."""
-    record = new_id()
-    keys.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, 'org', %s, true)",
-        record,
-        org or _desk(keys).org,
-        KIND,
-        b"ct",
-        bytes(64),
-        T0,
-        T0,
-    )
-    return record
+    `credential_org_check` admits it), signed by an admin of it; `org` another organization than the scene's."""
+    return org_credential(keys, org or _desk(keys).org, KIND, primary=True)
 
 
 @pytest.fixture(autouse=True)
 def _no_relay(monkeypatch: pytest.MonkeyPatch) -> None:
     """Production as it is now (`RELAY_URL`/`RELAY_LISTEN` unset): no device takes the relay form and no central
-    executor serves a relay. The release of the organization's record never asks either (`access.org_released`)."""
+    executor serves a relay. The release of the organization's record never asks either (`access.released_owners`)."""
     monkeypatch.setattr(relay, "runs_relay", lambda _connection, _device: False)
     monkeypatch.setattr(central_relay, "executors_to_tell", lambda _connection, _root, _online: [])
 
@@ -91,6 +98,13 @@ def _holds_key(keys: Keys) -> None:
     _wrap(keys, keys.device, keys.issuer)
 
 
+def _crossing(keys: Keys, record: str) -> None:
+    """The writer's setting lets their sessions cross to the organization's subscriptions, and `record` has a reading
+    with most of it left: it outranks an own subscription nobody read (`access.outranks`)."""
+    _settings(keys, own_to_dfx=True)
+    programs.SECOND.read(keys, record, programs.windows(5, 0, keys.hub.clock()))
+
+
 def _child(keys: Keys, ops: Any, session: str) -> str:
     operation, answer = _review(ops, session, *_instructed())
     assert ops.operation(operation)[:2] == ("accepted", None)
@@ -122,14 +136,43 @@ def test_the_review_2_of_an_owner_without_an_own_record_runs_on_the_organization
     assert entries[child]["access"]["subscription_id"] == record
 
 
-def test_the_organizations_subscription_comes_before_the_owners_own_record(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("crossing", [False, True])
+def test_the_organizations_subscription_serves_an_owner_with_an_own_record_only_where_they_may_cross(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, crossing: bool
 ) -> None:
+    """The order of the first program: the owner's own record serves the reviewer, and the organization's with the
+    higher figure only while the owner's setting lets the session cross."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, KIND)
     record = _org_record(keys)
     _holds_key(keys)
+    _crossing(keys, record)
+    if not crossing:
+        _settings(keys)
+    child = _child(keys, ops, session)
+    assert _order(keys, child)[:3] == (
+        ("subscription", "shared", record) if crossing else ("subscription", "own", None)
+    )
+
+
+def test_an_own_login_of_the_organizations_account_leaves_the_reviewer_to_the_organizations_record(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """HOT-39 in the reviewer's request, as in the walk (`accounts.own_duplicate`): a used-up own login of an account
+    the organization holds is no own access, so it bars nothing without the consent and the reviewer runs on the
+    organization's record; of another account it falls back with `quota`."""
+    _accepted(monkeypatch, accepted=True)
+    task, session, ops = _main(keys)
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, KIND)
+    record = _org_record(keys)
+    _holds_key(keys)
+    _limit(keys, limits.own_key(writer, "openai"), limits.EXHAUSTED, session, at=keys.hub.clock())
+    _review(ops, session, *_instructed())
+    assert keys.rows("SELECT reason FROM hub.review2_fallback WHERE task_id = %s", task) == [("quota",)]
+    [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, KIND)
+    _account(keys, own, record)
     child = _child(keys, ops, session)
     assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
@@ -165,7 +208,6 @@ def test_without_a_relay_a_member_without_an_own_record_gets_the_reviewer_on_the
     child = _child(keys, ops, session)
     assert _order(keys, child)[:3] == ("subscription", "shared", record)
     with keys.hub.pool.connection() as connection:
-        assert access.org_released(connection, _facts(keys, child))
         assert access.released_owners(connection, UUID(keys.issuer.id), [desk.org]) == {UUID(desk.org)}
 
 
@@ -174,12 +216,12 @@ def test_a_session_whose_device_does_not_hold_the_organizations_key_runs_the_own
 ) -> None:
     """The one rule of the organization's subscriptions (`access.released_owners`, as for its first-program ones): the
     record is released to a session whose device holds the organization's key. The child's device (`keys.issuer`)
-    holds none here, only the parent's: the organization's record is not usable for the child now, and the owner's own
-    record of the same family and model is the fallback."""
+    holds none here, only the parent's: the organization's record is not usable for the child, although its owner may
+    cross to it and it has the higher figure, so the owner's own record of the same family and model serves."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     _record(keys, keys.bill.scene.writer.id, KIND)
-    _org_record(keys)
+    _crossing(keys, _org_record(keys))
     _wrap(keys, keys.device)
     child = _child(keys, ops, session)
     assert _order(keys, child)[:2] == ("subscription", "own")
@@ -209,30 +251,139 @@ def test_the_subscription_of_another_organization_serves_no_session_of_this_one(
         assert access.org_record(connection, UUID(other), KIND) == UUID(foreign)
 
 
-def test_the_release_is_read_once_per_organization_and_device(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """`access.org_released`: the one rule (`released_owners`) asked once for the organization and the session's device
-    in a pass (`kept`); no relay or executor is asked; a device without a wrap of the current epoch releases nothing."""
-    session = _pinned_main(keys)[0]
+def test_an_organization_serves_a_session_of_the_family_only_with_a_record_its_device_opens(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`access._served`, the rule of the hosted orchestrator's organization, for the second program: the organization
+    holds a record of the family and the session's device its key, by the one rule (`released_owners`) - no relay or
+    executor is asked. A further record counts on a device that opens it. A pin to the API key of the family changes
+    nothing: the hosted orchestrator runs on the organization's subscription, as with the first program."""
+    session, record = _pinned_main(keys)
     facts = _facts(keys, session)
-    asked: list[Any] = []
-    real = access.released_owners
-
-    def counted(connection: Any, device: Any, owners: Any) -> set[UUID]:
-        asked.append(device)
-        return real(connection, device, owners)
 
     def never(*_args: Any) -> Any:
         raise AssertionError("the release asks no relay")
 
-    monkeypatch.setattr(access, "released_owners", counted)
     monkeypatch.setattr(central_relay, "executors_to_tell", never)
     monkeypatch.setattr(relay, "runs_relay", never)
+
+    def served(**changed: Any) -> bool:
+        with keys.hub.pool.connection() as connection:
+            return access._served(connection, dataclasses.replace(facts, **changed), facts.org)
+
+    assert served()
+    assert not served(device=UUID(str(new_id())))
+    assert served(pinned=combinations.find(CODEX, "openai", combinations.API_KEY))
+    keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", record)
+    assert not served(takes_further=False)
+    assert served(takes_further=True)
+
+
+@pytest.mark.parametrize("kind", [combinations.SUBSCRIPTION, combinations.API_KEY])
+def test_a_hosted_orchestrator_pinned_to_the_family_runs_on_the_subscription_of_an_organization_of_its_owner(
+    keys: Keys, kind: str
+) -> None:
+    """`access.pool_org` and `access.pooled` for the second program, as `test_access.py::
+    test_the_hosted_orchestrator_runs_on_the_subscriptions_of_an_organization_of_its_owner` for the first: in its
+    owner's private organization it takes the subscription of another organization the owner is only a member of - no
+    admin, so ADR-1907 serves nothing here -, whatever kind its task is pinned to and never the owner's own record;
+    with that subscription used up it waits for it. Any other session of the private organization gets the owner's own
+    record. No route pins a hosted orchestrator today (ADR-1027 section 13), so the test writes the pin itself: it
+    holds the rule the hub and the session's device (`agent_runner.model.ordered._served_opened`) share for one."""
+    _session_id, record = _pinned_main(keys)
+    org, writer = _desk(keys).org, keys.bill.scene.writer.id
+    assert keys.rows("SELECT role FROM hub.org_member WHERE org_id = %s AND principal_id = %s", org, writer) == [
+        ("member",)
+    ]
+    private = _private_org(keys, keys.device)
+    _record(keys, writer, f"openai_{kind}")
+    session = _session(keys, keys.device, org_id=private)
+    _task(keys, session, org_id=private)
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, %s, 'openai', %s, %s FROM hub.session WHERE id = %s",
+        CODEX, kind, T0, session,
+    )  # fmt: skip
+    now = keys.hub.clock()
+    ordinary = _decide(keys, session, now)
+    assert ordinary is not None
+    assert (ordinary.kind, ordinary.source, ordinary.key) == (kind, "own", None)
+    _task(keys, session, agent_profile=json.dumps(BUILTIN[ORCHESTRATOR].as_json()))
+    facts = _facts(keys, session)
+    assert facts.pinned == combinations.find(CODEX, "openai", kind)
     with keys.hub.pool.connection() as connection:
-        kept: dict[Any, Any] = {}
-        assert access.org_released(connection, facts, kept)
-        assert access.org_released(connection, facts, kept)
-        assert asked == [facts.device]
-        assert access.org_released(connection, dataclasses.replace(facts, device=UUID(str(new_id()))), kept) is False
+        assert access.admin_served(connection, facts) == ()
+        assert access.pool_org(connection, facts) == UUID(org)
+    assert _decide(keys, session, now) == access.Order("subscription", access.SHARED, record)
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
+        new_id(), record, now - timedelta(minutes=1), now + timedelta(hours=1), private, session, keys.device.id, now,
+    )  # fmt: skip
+    waiting = _decide(keys, session, now)
+    assert waiting is not None
+    assert (waiting.kind, waiting.source, waiting.key) == ("subscription", access.SHARED, record)
+    assert waiting.wait_until is not None
+
+
+def _mark_crossed(keys: Keys, session: str) -> None:
+    """What the migration `20261227164741_session_access_crossed` does to the orders of before the one walk: its own
+    statement, run over the rows of this test."""
+    text = files("agent_hub.db").joinpath("migrations", "20261227164741_session_access_crossed.sql").read_text()
+    keys.execute("UPDATE hub.session_access SET crossed = false")
+    keys.execute(text[text.index("UPDATE hub.session_access") :])
+    assert keys.rows("SELECT session_id::text FROM hub.session_access WHERE crossed") == [(session,)]
+
+
+def test_a_session_from_before_the_one_walk_keeps_its_organizations_record_while_it_is_eligible(keys: Keys) -> None:
+    """`access.CROSSED_AT`: a running session that got the organization's record before the crossing rules applied to
+    its program keeps exactly that one, although its owner holds an own record and allows no crossing - through every
+    decision while it stays eligible. Used up, the session takes the own record, the mark is gone, and it never comes
+    back. A session of the first program, one on its own record and an ended one get no mark."""
+    session, record = _pinned_main(keys)
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, KIND)
+    _record(keys, writer, "claude_subscription")
+    _mark_crossed(keys, session)
+    for _ in range(2):
+        _again(keys, session)
+        assert _order(keys, session)[:3] == ("subscription", "shared", record)
+    assert keys.rows("SELECT crossed FROM hub.session_access WHERE session_id = %s", session) == [(True,)]
+    # a session that starts now walks the order of today
+    _task, other = _desk(keys).started()
+    assert _order(keys, other)[:2] == ("subscription", "own")
+    _mark_crossed(keys, session)
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
+        new_id(), record, now - timedelta(minutes=1), now + timedelta(hours=1), _desk(keys).org, session,
+        keys.device.id, now,
+    )  # fmt: skip
+    _again(keys, session)
+    assert _order(keys, session)[:2] == ("subscription", "own")
+    assert keys.rows("SELECT crossed FROM hub.session_access WHERE session_id = %s", session) == [(False,)]
+    keys.execute("UPDATE hub.access_limit SET ended_at = at WHERE access_key = %s", record)
+    _again(keys, session)
+    assert _order(keys, session)[:2] == ("subscription", "own")
+
+
+def test_the_mark_of_a_crossed_order_opens_no_other_subscription(keys: Keys) -> None:
+    """The mark holds for exactly the record of its order: with that one used up and a further one of the organization
+    free the session takes the own record its owner's crossing rules name, not the further one."""
+    session, record = _pinned_main(keys)
+    _record(keys, keys.bill.scene.writer.id, KIND)
+    programs.SECOND.shared(keys)
+    _mark_crossed(keys, session)
+    now = keys.hub.clock()
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
+        new_id(), record, now - timedelta(minutes=1), now + timedelta(hours=1), _desk(keys).org, session,
+        keys.device.id, now,
+    )  # fmt: skip
+    _again(keys, session)
+    assert _order(keys, session)[:2] == ("subscription", "own")
 
 
 def test_a_used_up_organization_subscription_leaves_the_owners_own_record(
@@ -262,7 +413,7 @@ def test_a_used_up_organization_subscription_leaves_the_owners_own_record(
     assert keys.rows("SELECT requested_model FROM hub.session WHERE id = %s", fallen) == [(FABLE,)]
     assert keys.rows("SELECT 1 FROM hub.session_combination WHERE session_id = %s", fallen) == []
     assert keys.rows("SELECT reason FROM hub.review2_fallback") == [("quota",)]
-    # a free own subscription of the owner keeps the preferred model (the access walk takes it after the used-up one)
+    # a free own subscription of the owner keeps the preferred model: the access walk takes it first
     _record(keys, keys.bill.scene.writer.id, KIND)
     served = _child(keys, ops, session)
     assert keys.rows("SELECT model_id FROM hub.session_combination WHERE session_id = %s", served) == [(ASTRA,)]
@@ -295,13 +446,13 @@ def _again(keys: Keys, session: str) -> None:
         )
 
 
-def test_a_session_on_the_organizations_subscription_keeps_its_order_while_its_provider_refuses_it(
+def test_a_session_on_the_organizations_subscription_leaves_it_while_its_provider_refuses_it(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-081 section 4 point 7 and ADR-818 section 6, as for the owner's own record (`access._holds`): a `401`/`403`
-    of the organization's record follows a renewal as a rule, so a session on it whose owner has no free own record
-    keeps its order (`shared` with the record's ID) instead of failing with `combination_unavailable`; with a free own
-    record of the family it moves there."""
+    """The first program's rule for a subscription of the organization (`access.pool`): refused by its provider it
+    serves no session, so one on it whose owner holds no own record has nothing to run on and looks again at the time
+    of the next try (`access.HELD`) - it does not fail -, never held on the refused record (`access._holds` is the own
+    record's alone). With a free own record of the family it moves there."""
     _accepted(monkeypatch, accepted=True)
     _task, session, ops = _main(keys)
     record = _org_record(keys)
@@ -309,8 +460,11 @@ def test_a_session_on_the_organizations_subscription_keeps_its_order_while_its_p
     child = _child(keys, ops, session)
     assert _order(keys, child)[:3] == ("subscription", "shared", record)
     _block(keys, record, child)
+    assert not _kept(keys, _facts(keys, child), ("subscription", "shared", record))
     _again(keys, child)
-    assert _order(keys, child)[:3] == ("subscription", "shared", record)
+    assert _order(keys, child)[:3] == (None, None, None)
+    assert _current(keys, child)[4] is not None
+    assert [item["reason"] for item in _log(keys, child)[-1][8]] == [access.BLOCKED]
     _record(keys, keys.bill.scene.writer.id, KIND)
     _again(keys, child)
     assert _order(keys, child)[:2] == ("subscription", "own")
@@ -319,8 +473,6 @@ def test_a_session_on_the_organizations_subscription_keeps_its_order_while_its_p
 def _refuse(keys: Keys, session: str, device: str, reason: str) -> None:
     """The runner of `device` refused the session's current order (`outbox.access_refused` keeps it with the pushing
     device)."""
-    from agent_hub.models import limits  # noqa: PLC0415
-
     seq = _current(keys, session)[0]
     refused = limits.Refused(UUID(session), seq, UUID(_desk(keys).org), UUID(device), reason)
     with keys.hub.pool.connection() as connection, connection.transaction():
@@ -340,6 +492,7 @@ def test_a_refusal_by_the_runner_of_the_sessions_device_leaves_the_owners_own_re
     _record(keys, keys.bill.scene.writer.id, KIND)
     record = _org_record(keys)
     _holds_key(keys)
+    _crossing(keys, record)
     child = _child(keys, ops, session)
     assert _order(keys, child)[:3] == ("subscription", "shared", record)
     # the child runs on the other device, whose runner refused its order
@@ -359,6 +512,7 @@ def test_a_refusal_of_the_organizations_record_by_another_device_does_not_count(
     _record(keys, keys.bill.scene.writer.id, KIND)
     record = _org_record(keys)
     _holds_key(keys)
+    _crossing(keys, record)
     child = _child(keys, ops, session)
     for device in (keys.device.id, str(new_id())):
         _refuse(keys, child, device, "unreadable")
@@ -366,9 +520,10 @@ def test_a_refusal_of_the_organizations_record_by_another_device_does_not_count(
         assert _order(keys, child)[:3] == ("subscription", "shared", record)
 
 
-def _pinned_main(keys: Keys) -> tuple[str, str]:
+def _pinned_main(keys: Keys, *, crossing: bool = False) -> tuple[str, str]:
     """A main session of a task pinned to the second program's subscription (the workgroup's default) on the
-    organization's record, its owner without an own record of the family: the session and the record."""
+    organization's record: the session and the record. Its owner has no own record of the family, or `crossing` lets
+    the session leave the own one (`_crossing`)."""
     from agent_hub.device.features import MODEL_ACCESS_ORDER  # noqa: PLC0415
 
     desk = _desk(keys)
@@ -381,6 +536,8 @@ def _pinned_main(keys: Keys) -> tuple[str, str]:
     assert _put(keys, CODEX_LOGIN).status_code == 200
     record = _org_record(keys)
     _holds_key(keys)
+    if crossing:
+        _crossing(keys, record)
     _task, session = desk.started()
     assert _order(keys, session)[:3] == ("subscription", "shared", record)
     return session, record
@@ -429,7 +586,7 @@ def test_a_refusal_of_the_organizations_only_subscription_is_a_reason_of_the_dev
         assert _decide(keys, session, keys.hub.clock(), applied=True) == access.Order("subscription", "shared", record)
     else:
         session, record = _pinned_main(keys)
-        assert _candidates(keys, session) == {}  # its only record serves it: nothing else was compared
+        assert _candidates(keys, session)[record]["eligible"]  # the walk logs the record that serves it
     _refuse(keys, session, keys.device.id, reason)
     _again(keys, session)
     assert _current(keys, session)[1] is None
@@ -442,15 +599,18 @@ def test_a_refusal_of_the_organizations_only_subscription_is_a_reason_of_the_dev
 
 
 def test_a_record_that_is_not_released_to_the_device_is_no_refusal_of_its_runner(keys: Keys) -> None:
-    """The device lost the organization's key: the record is not usable there, but no runner refused it - nothing is
-    logged as `runner_refused`, and the start does not count for the device."""
+    """The device lost the organization's key: the record is not usable there, but no runner refused it - it is logged
+    as `not_eligible`, never as `runner_refused`, and the start does not count for the device."""
     from agent_hub.scheduler import health  # noqa: PLC0415
 
-    session, _record_id = _pinned_main(keys)
+    session, record = _pinned_main(keys)
     keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.device.id)
     _again(keys, session)
     assert _current(keys, session)[1] is None
-    assert _candidates(keys, session) == {}
+    found = _candidates(keys, session)
+    assert {key: (item["eligible"], item["reason"]) for key, item in found.items()} == {
+        record: (False, access.NOT_ELIGIBLE)
+    }
     with keys.hub.pool.connection() as connection:
         assert health.device_access(connection, session) is False
 
@@ -534,7 +694,7 @@ def _shown(rows: list[Any]) -> list[dict[str, Any]]:
 
 def test_leaving_a_used_up_organization_subscription_names_its_release(keys: Keys) -> None:
     """Review 2 of #1979 at 56955b9: the former access of a session pinned to the second program's family is judged by
-    the step the decision read (`Reader._former_program`), never by the first program's catalog: leaving the
+    the candidates the decision read (`Reader.former`), never by the first program's catalog: leaving the
     organization's record used up by a limit the hub keeps under its ID writes `exhausted` with the release, in
     `cause.former` and in the audit row `session.model_switched`."""
     from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
@@ -555,10 +715,10 @@ def test_leaving_a_used_up_organization_subscription_names_its_release(keys: Key
     assert _shown(rows) == [_switch("operator", "subscription", "exhausted", format_time(until))]
 
 
-def test_leaving_a_refused_organization_subscription_and_coming_back_once_it_is_released(keys: Keys) -> None:
+def test_leaving_a_refused_organization_subscription_stays_on_the_own_one(keys: Keys) -> None:
     """The organization's record its provider refused (`REFUSED`): the session moves to its owner's free own record
-    with `unusable` and no release; once the block is gone, the organization's record serves it again before the own
-    one, and the own record it leaves is `released` (the decision did not read it: free for the session)."""
+    with `unusable` and no release; once the block is gone it stays there - a running session never moves back
+    (ADR-081 section 4), whatever its owner's setting allows."""
     session, record = _pinned_main(keys)
     _record(keys, keys.bill.scene.writer.id, KIND)
     _block(keys, record, session)
@@ -573,41 +733,39 @@ def test_leaving_a_refused_organization_subscription_and_coming_back_once_it_is_
         _desk(keys).hub.clock(),
         record,
     )
+    _crossing(keys, record)
     _again(keys, session)
-    assert _order(keys, session)[:3] == ("subscription", "shared", record)
-    former, rows = _former_of(keys, session)
-    assert former == {"access": "subscription", "why": "released", "until": None}
-    assert _shown(rows)[1:] == [_switch("subscription", "operator", "released", None)]
+    assert _order(keys, session)[:2] == ("subscription", "own")
+    assert _shown(_former_of(keys, session)[1]) == _shown(rows)
 
 
 def test_leaving_an_organization_subscription_that_is_gone_or_replaced(keys: Keys) -> None:
-    """The organization's record the order names is gone (`removed`, audited as `unusable`), or replaced by a new login
-    of the organization - another record ID than the order's: the session takes the new record, and the former one is
-    `removed` as well (the same access label, so no audit row)."""
+    """The organization's record the order names is gone, or replaced by a new login of the organization - another
+    record ID than the order's: the session takes the new record, and the former one, which serves nobody any more
+    (`access.NOT_RELEASED`), is `unusable` (the same access label, so no audit row)."""
     session, record = _pinned_main(keys)
     keys.execute("DELETE FROM hub.credential WHERE id = %s", record)
     replaced = _org_record(keys)
     _again(keys, session)
     assert _order(keys, session)[:3] == ("subscription", "shared", replaced)
     former, rows = _former_of(keys, session)
-    assert (former, rows) == ({"access": "operator", "why": "removed", "until": None}, [])
+    assert (former, rows) == ({"access": "operator", "why": "unusable", "until": None}, [])
     _record(keys, keys.bill.scene.writer.id, KIND)
     keys.execute("DELETE FROM hub.credential WHERE id = %s", replaced)
     _again(keys, session)
     assert _order(keys, session)[:2] == ("subscription", "own")
     former, rows = _former_of(keys, session)
-    assert former == {"access": "operator", "why": "removed", "until": None}
+    assert former == {"access": "operator", "why": "unusable", "until": None}
     assert _shown(rows) == [_switch("operator", "subscription", "unusable", None)]
 
 
 def test_the_former_access_of_a_further_family_follows_the_step_the_decision_read(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Every branch of `Reader._former_program` on the steps a decision keeps (`Reader.program`): the own record used up
-    with its release, used up for a time nobody knows (`probe`: no release), not usable, missing; a step the decision
-    did not read; a task that read production logs (as before the read for the permitted second program's family, fail
-    closed for a family outside the list); and the first program's rule for a
-    session of a relayed family and one without a further pin."""
+    """`Reader.former` for the second program on what a decision keeps (`Reader.seen`, `Reader.candidates`): the own
+    record used up with its release, used up for a time nobody knows (`probe`: no release), not usable, missing; a step
+    the decision did not read; a task that read production logs (as before the read for the permitted second program's
+    family, fail closed for a family outside the list); and a session of a relayed family, which no step serves."""
     from agent_hub.agents import combinations  # noqa: PLC0415
     from agent_hub.models import moves  # noqa: PLC0415
 
@@ -619,24 +777,26 @@ def test_the_former_access_of_a_further_family_follows_the_step_the_decision_rea
         reader = access.Reader(connection, facts, keys.hub.config.model_catalog, facts.org)
         assert reader.former(own) == moves.Former("subscription", moves.RELEASED)
         assert reader.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
-        reader.program[access.OWN_PROGRAM] = access.Step(access.USED_UP, until=later)
+        reader.seen["subscription"] = access.Step(access.USED_UP, until=later)
         assert reader.former(own) == moves.Former("subscription", moves.EXHAUSTED, later)
-        reader.program[access.OWN_PROGRAM] = access.Step(access.USED_UP, until=later, probe=True)
+        reader.seen["subscription"] = access.Step(access.USED_UP, until=later, probe=True)
         assert reader.former(own) == moves.Former("subscription", moves.EXHAUSTED)
-        reader.program[access.OWN_PROGRAM] = access.Step(access.UNUSABLE, until=later)
+        reader.seen["subscription"] = access.Step(access.UNUSABLE, until=later)
         assert reader.former(own) == moves.Former("subscription", moves.UNUSABLE)
-        reader.program[access.OWN_PROGRAM] = access.Step(access.MISSING)
+        reader.seen["subscription"] = access.Step(access.MISSING)
         assert reader.former(own) == moves.Former("subscription", moves.REMOVED)
-        reader.program[access.ORG_PROGRAM] = access.Step(access.FREE, source=access.SHARED, key=record)
+        reader.candidates = [access.Candidate(record, access.SHARED, None)]
         assert reader.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
-        reader.program[access.ORG_PROGRAM] = None
-        assert reader.former(shared) == moves.Former(access.OPERATOR, moves.REMOVED)
+        reader.candidates = [access.Candidate(record, access.SHARED, access.USED_UP, until=later)]
+        assert reader.former(shared) == moves.Former(access.OPERATOR, moves.EXHAUSTED, later)
+        reader.candidates = [access.Candidate(record, access.SHARED, access.NOT_RELEASED)]
+        assert reader.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
         # ADR-775 section 3 as amended on 2026-12-23: the second program's family is permitted, so a task that read
         # production logs is judged by the steps as before the read; a family outside the list fails closed
         logs = access.Reader(
             connection, dataclasses.replace(facts, logs=True), keys.hub.config.model_catalog, facts.org
         )
-        logs.program[access.ORG_PROGRAM] = access.Step(access.FREE, source=access.SHARED, key=record)
+        logs.candidates = [access.Candidate(record, access.SHARED, None)]
         assert logs.former(shared) == moves.Former(access.OPERATOR, moves.RELEASED)
         assert logs.former(own) == moves.Former("subscription", moves.RELEASED)
         monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
@@ -644,7 +804,7 @@ def test_the_former_access_of_a_further_family_follows_the_step_the_decision_rea
         assert logs.former(own) == moves.Former("subscription", moves.UNUSABLE)
         monkeypatch.undo()
         # Review 1 of #1979 at 4387a64: a session that fails whatever is free (`Facts.unavailable`: `_fixed` decides
-        # before `_program_order` reads any step, `Reader.program` stays empty) is not released from either record -
+        # before the walk reads any step, `Reader.seen` stays empty) is not released from either record -
         # a session the further program cannot run yet, still pinned, and one whose pin is not read while the feature
         # is off (`facts_of`: no combination, so not the further family's rule either)
         limited = (combinations.FEATURE_OFF, combinations.SUBAGENTS, combinations.PROFILE, combinations.RESTORE)
@@ -654,18 +814,18 @@ def test_the_former_access_of_a_further_family_follows_the_step_the_decision_rea
             fixed = access.Reader(
                 connection, dataclasses.replace(facts, **changed), keys.hub.config.model_catalog, facts.org
             )
-            assert fixed.program == {}
+            assert fixed.seen == {}
             assert fixed.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
             assert fixed.former(own) == moves.Former("subscription", moves.UNUSABLE)
-        # not a further family's rule: a relayed family and the first program judge by the catalog and the pool
-        # (the session is bound to the family `openai`, which no catalog step of the first program serves)
-        for pinned in (combinations.find("antigravity-cli", "google", "api_key"), None):
-            assert pinned is None or pinned.relayed
-            first = access.Reader(
-                connection, dataclasses.replace(facts, pinned=pinned), keys.hub.config.model_catalog, facts.org
-            )
-            first.program[access.ORG_PROGRAM] = None
-            assert first.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
+        # no step is of a relayed family (`access.family_of`)
+        relayed = combinations.find("antigravity-cli", "google", "api_key")
+        google = access.Reader(
+            connection,
+            dataclasses.replace(facts, pinned=relayed, family="google"),
+            keys.hub.config.model_catalog,
+            facts.org,
+        )
+        assert google.former(shared) == moves.Former(access.OPERATOR, moves.UNUSABLE)
 
 
 def test_a_session_on_the_organizations_subscription_is_not_released_when_the_feature_is_switched_off(
@@ -692,8 +852,8 @@ def test_a_session_on_the_organizations_subscription_is_not_released_when_the_fe
 def _org_reading(keys: Keys, *, unavailable: bool = False) -> tuple[str, str | None]:
     """The organization's reading of the second program's family, pushed by the device that holds its key (its
     measuring device, `polling.poll_owners` of an organization) as `quota` with `family` and the organization as
-    owner; the device is a central executor that takes the measurement (`as_central` of the test, variant B of
-    2026-12-22: no other device reports that quota), its announcement made again after it came online."""
+    owner; the device is a central executor that takes the measurement (`as_central` of the test), its announcement
+    made again after it came online."""
     from agent_hub.crypto.encoding import format_time  # noqa: PLC0415
     from tests.platform.hub.models.test_program_quota import announce  # noqa: PLC0415
 
@@ -761,33 +921,32 @@ def test_a_reading_of_the_organizations_subscription_ends_a_wrong_block_and_deci
 
 def test_two_sessions_of_one_organization_read_its_record_once_in_a_pass(keys: Keys) -> None:
     """ADR-1191 section 4: a pass of `access.decide_again` reads the organization's record of the family once for
-    every session of the organization pinned to the second program (`org_record` with the pass's kept reads)."""
+    every session of the organization pinned to the second program (`access._program_reads`, `Scope.shared`)."""
     from agent_hub.scheduler import settings  # noqa: PLC0415
     from agent_hub.sessions.effects import Effects  # noqa: PLC0415
 
     first, record = _pinned_main(keys)
     _task, second = _desk(keys).started()
     assert _order(keys, second)[:3] == ("subscription", "shared", record)
-    reads: list[bool] = []
-    real = access.org_record
+    reads: list[Any] = []
+    real = access._program_reads
 
-    def counted(connection: Any, org: Any, kind: str, kept: dict[Any, Any] | None = None) -> Any:
-        reads.append(kept is None or ("org_record", org, kind) not in kept)
-        return real(connection, org, kind, kept)
+    def counted(connection: Any, scope: Any, family: str) -> Any:
+        reads.append(scope.session)
+        return real(connection, scope, family)
 
     settings.bind(keys.hub.config)
     try:
         hub = keys.hub
         with pytest.MonkeyPatch.context() as patch, hub.pool.connection() as connection:
-            patch.setattr(access, "org_record", counted)
+            patch.setattr(access, "_program_reads", counted)
             with connection.transaction(force_rollback=True):
                 access.decide_again(
                     connection, [UUID(first), UUID(second)], hub.clock(), trigger=access.TIMER, effects=Effects()
                 )
     finally:
         settings.unbind()
-    assert len(reads) >= 2  # both sessions asked
-    assert reads.count(True) == 1  # one read of the statement for the pass
+    assert len(reads) == 1  # one read for the pass, although it decides both sessions
 
 
 def _facts(keys: Keys, session: str) -> Any:
@@ -803,54 +962,15 @@ def _kept(keys: Keys, facts: Any, current: tuple[Any, ...]) -> bool:
     hub = keys.hub
     with hub.pool.connection() as connection:
         reader = access.Reader(connection, facts, hub.config.model_catalog, facts.org)
-        return access._holds((*current, None, True, None), access.Order(reason=access.UNAVAILABLE), reader)
-
-
-def test_the_organizations_record_holds_the_order_only_while_its_provider_refuses_exactly_it(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Every case of `access._holds_organization` but the hold itself (tested above): no further family, a relayed
-    family, an API key pin and a task that read production logs while its family is outside the permitted provider
-    families never hold (a read of the permitted second program's family holds as before it); nor does a record that is
-    missing, used up
-    rather than refused (the fallback or the wait decides), or replaced by a new login (another ID than the order's)."""
-    from agent_hub.agents import combinations  # noqa: PLC0415
-
-    session, record = _pinned_main(keys)
-    current = ("subscription", "shared", record)
-    facts = _facts(keys, session)
-    _block(keys, record, session)
-    assert _kept(keys, facts, current) is True
-    for pinned in (
-        None,
-        combinations.find("claude-code", "claude", "subscription"),
-        combinations.find("antigravity-cli", "google", "api_key"),
-        combinations.find("codex-app-server", "openai", "api_key"),
-    ):
-        assert _kept(keys, dataclasses.replace(facts, pinned=pinned), current) is False, pinned
-    # ADR-775 section 3 as amended on 2026-12-23: a production log read holds the order of the permitted second
-    # program's family as before the read; a family outside the list never holds (fail closed)
-    assert _kept(keys, dataclasses.replace(facts, logs=True), current) is True
-    monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
-    assert _kept(keys, dataclasses.replace(facts, logs=True), current) is False
-    monkeypatch.undo()
-    # a new login of the organization replaced the record: the order names another one
-    assert _kept(keys, facts, ("subscription", "shared", str(new_id()))) is False
-    # used up rather than refused
-    keys.execute("UPDATE hub.access_limit SET kind = 'exhausted', until = %s WHERE access_key = %s",
-                 _desk(keys).hub.clock() + timedelta(hours=1), record)  # fmt: skip
-    assert _kept(keys, facts, current) is False
-    # the organization's record removed
-    keys.execute("DELETE FROM hub.credential WHERE id = %s", record)
-    assert _kept(keys, facts, current) is False
+        return access._holds((*current, None, True, None, False), access.Order(reason=access.UNAVAILABLE), reader)
 
 
 def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organization(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`register._review_decision` (check H4b) hands `review_child.decide` the task's organization, whose subscription
-    of the family comes first; another type than `subagent.request` asks nothing, and a call outside a registration
-    (no kept decisions) decides every time."""
+    of the family serves the reviewer as well; another type than `subagent.request` asks nothing, and a call outside a
+    registration (no kept decisions) decides every time."""
     from types import SimpleNamespace  # noqa: PLC0415
 
     from agent_hub.agents import review_child  # noqa: PLC0415

@@ -1145,6 +1145,11 @@ class Estate:
                 (wg, org, company, writer.id, now),
             ),
             (
+                # the workgroup whose pull requests the hub leads (ADR-1417, migration 20261228084800_wg_hub_leads)
+                "INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at) VALUES (%s, %s, true, %s, %s)",
+                (wg, org, writer.id, now),
+            ),
+            (
                 # an ended merge order of a person of the workgroup, every column filled (ADR-1433, migration
                 # 20261216200512_auto_merge_orders)
                 "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, until, set_by, set_at,"
@@ -1159,12 +1164,12 @@ class Estate:
                 (new_id(), org, wg, writer.id, now + timedelta(days=1), writer.id, now, writer.id, now),
             ),
             (
-                # a merged merge request of a person (ADR-1660)
+                # a merged merge request of a person (ADR-1660), written by the person's own account (ADR-3726)
                 "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
                 " origin, grant_id, policy_version, idempotency_key, state, attempts, merge_sha, created_at,"
-                " updated_at, ended_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, 'develop', %s, 'user', %s, 'api',"
-                " %s, 'policy-v1', 'backup-key-1', 'merged', 0, %s, %s, %s, %s)",
-                (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
+                " updated_at, ended_at, person_act) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, 'develop', %s, 'user',"
+                " %s, 'api', %s, 'policy-v1', 'backup-key-1', 'merged', 0, %s, %s, %s, %s, %s)",
+                (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now, new_id()),
             ),
             (
                 # a refused start of heavy checks, every column filled (migration 20261223180000_ci_start)
@@ -1253,6 +1258,34 @@ class Estate:
                 " device_id, outcome, outcome_at, written_at, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s,"
                 " 'given', %s, %s, %s)",
                 (release_id, org, wg, new_id(), new_id(), writer.id, new_id(), now, now, now),
+            ),
+            (
+                # the merge of that release through the person's own account, a condition passed over (ADR-3726,
+                # migration 20261228123000_person_acts)
+                "INSERT INTO hub.person_act (id, request_id, org_id, person_id, account_id, act, repo, number, base,"
+                " head_sha, method, node_id, passed_over, role, role_read_at, release_id, created_at, written_at,"
+                " outcome, outcome_at) VALUES (%s, %s, %s, %s, 101, 'merge', 'dfxswiss/agent', 1830, 'main',"
+                " repeat('c', 40), 'merge', 'PR_kwDOAAAAAA', ARRAY['failed: unit'], 'admin', %s, %s, %s, %s, 'done',"
+                " %s)",
+                (new_id(), new_id(), org, writer.id, now, release_id, now, now, now),
+            ),
+            (
+                # a re-run and a start of a workflow, which name no pull request
+                "INSERT INTO hub.person_act (id, request_id, org_id, person_id, account_id, act, repo, run_id,"
+                " workflow, branch, passed_over, role, role_read_at, created_at) VALUES"
+                " (%s, %s, %s, %s, 101, 'rerun', 'dfxswiss/agent', 9001, NULL, NULL, '{}', 'write', %s, %s),"
+                " (%s, %s, %s, %s, 101, 'dispatch', 'dfxswiss/agent', NULL, 'test.yml', 'develop', '{}', 'write', %s,"
+                " %s)",
+                (*(new_id(), new_id(), org, writer.id, now, now), *(new_id(), new_id(), org, writer.id, now, now)),
+            ),
+            (
+                "INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at) VALUES (%s, 101, %s, %s)",
+                (writer.id, now, now),
+            ),
+            (
+                "INSERT INTO hub.github_right (repo_id, account_id, org_id, role, read_at) SELECT id, 101, org_id,"
+                " 'admin', %s FROM hub.core_repo WHERE org_id = %s ORDER BY id LIMIT 1",
+                (now, org),
             ),
             (
                 # an approval given again with the same key
@@ -1422,8 +1455,9 @@ class Estate:
             ),
             (
                 # the open mark of a model credential write that left tasks for after its answer (ADR-2431)
-                "INSERT INTO hub.model_retry_due (owner_id, written_at, writes) VALUES (%s, %s, 1)",
-                (writer.id, now),
+                "INSERT INTO hub.model_retry_due (owner_id, written_at, writes, kinds)"
+                " VALUES (%s, %s, 1, jsonb_build_object('openai_subscription', %s::timestamptz))",
+                (writer.id, now, now),
             ),
             (
                 "INSERT INTO hub.device_request (id, user_id, device_id, kind, state, envelope, created_at, expires_at)"
@@ -1934,7 +1968,8 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-                " VALUES (%s, %s, false, %s, %s)",
+                " VALUES (%s, %s, false, %s, %s)"
+                " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
                 (self.org_subscription, org, Jsonb([org]), now),
             ),
             (
@@ -1946,6 +1981,12 @@ class Estate:
                 "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
                 " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
                 (self.transfer, self.org_subscription, writer.id, org, now),
+            ),
+            # its measurement without a reading, with the cause (migration 20261227143500_subscription_failure)
+            (
+                "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
+                " VALUES (%s, %s, 'no_device', %s)",
+                (self.org_subscription, org, now),
             ),
             # its address sealed for the org's members (ADR-1892 section 6c)
             (

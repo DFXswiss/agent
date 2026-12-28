@@ -1,14 +1,17 @@
 // KOR-52 (ADR-095 section 5, E-02, E-19): the view by person stays small and usable with thousands of main agents of
 // one person and hundreds of people. On the page of every person (`/o/:org/people`, which "By person" of the
-// situations and the address of the view by person of before open) the person rows come from the hub 50 at a time while scrolling, and at most 50 are in the DOM (the
-// shared windowed list); a person's agents too, paged while scrolling ("Show later" / "Load more"). The user's
-// own 2 000 agents are created through the API (sealed titles, real tasks); the 300 further people own one open task
-// each, written by the director (`seedPeople`). Every measurement is printed (`KOR-52 …`).
+// situations and the address of the view by person of before open) the person rows come from the hub 50 at a time while
+// scrolling, with a bounded number in the DOM (the shared windowed list). An opened person shows ten agents and the way
+// to the page of all of them (`/o/:org/people/:person`), which pages them from the hub the same way. The user's own
+// 2 000 agents are created through the API (sealed titles, real tasks); the 300 further people own one open task
+// each, written by the director (`seedPeople`). Every measurement is printed (`KOR-52 …`); a time over its bound is
+// reported and fails no test (ADR-3753, `helpers/time-report.ts`).
 import { devices, type Locator, type Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { seedPeople } from '../helpers/director.ts';
 import { scrollToListEnd } from '../helpers/lists.ts';
 import { freshUser } from '../helpers/tasks.ts';
+import { over, reportTimes } from '../helpers/time-report.ts';
 import { titlesSettled, watchTitlePulls } from '../helpers/title-pulls.ts';
 import { PageUser } from '../helpers/user.ts';
 
@@ -72,17 +75,7 @@ async function quiet(page: Page, label: string): Promise<void> {
   const end = await probe(page, start.now);
   console.log(`KOR-52 ${label}: nodes ${end.nodes}, busy ${Math.round(end.busy)} ms in 2 s`);
   expect(end.nodes).toBeLessThan(MAX_NODES);
-  expect(end.busy).toBeLessThan(MAX_IDLE_BUSY_MS);
-}
-
-/** Pages a person's agents with "Show later" / "Load more" until it holds `least` rows; the DOM keeps one window. */
-async function pageThrough(list: Locator, rows: Locator, more: Locator, least: number): Promise<void> {
-  for (let clicks = 0; clicks < 40 && (await number(list, 'total')) < least; clicks += 1) {
-    await more.click();
-    await list.page().waitForTimeout(200);
-    expect(await rows.count()).toBeLessThanOrEqual(WINDOW);
-  }
-  expect(await number(list, 'total')).toBeGreaterThanOrEqual(least);
+  reportTimes(`KOR-52 ${label}`, over('busy in 2 s', end.busy, MAX_IDLE_BUSY_MS));
 }
 
 async function scenario(page: Page, baseURL: string, label: string): Promise<void> {
@@ -109,24 +102,31 @@ async function scenario(page: Page, baseURL: string, label: string): Promise<voi
   console.log(`KOR-52 ${label}: first page of people after ${Date.now() - opened} ms`);
   expect(await number(people, 'total')).toBe(WINDOW);
 
-  // the user's own row is first, with all agents counted; opened, it pages the agents from the hub
+  // the user's own row is first, with all agents counted; opened, it shows ten of them and the way to all
   const own = personRows.first();
   await expect(own).toHaveAttribute('data-owner', api.userId);
   await expect(own.getByTestId('agents.person.count.agents')).toHaveText(/^2[,.’ ]?000$/);
   await own.getByTestId('agents.person.toggle').click();
-  const agents = own.getByTestId('agents.list');
+  const preview = own.getByTestId('agents.item');
+  await expect(preview).toHaveCount(10, { timeout: 60_000 });
+  await expect(own.getByTestId('agents.overview.show-all')).toHaveText(/2[,.’ ]?000/);
+  await own.getByTestId('agents.overview.show-all').click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/people/${api.userId}$`));
+  const agents = page.getByTestId('home.person.rows');
   const agentRows = agents.getByTestId('agents.item');
-  await expect(agentRows).toHaveCount(WINDOW, { timeout: 60_000 });
-  expect(await number(agents, 'total')).toBe(WINDOW);
-  // the end of the list comes into view: the next page loads and the window moves on
-  await agents.getByTestId('agents.end').scrollIntoViewIfNeeded();
-  await expect.poll(() => number(agents, 'total'), { timeout: 30_000 }).toBeGreaterThanOrEqual(2 * WINDOW);
-  await pageThrough(agents, agentRows, agents.getByTestId('agents.more'), 5 * WINDOW);
-  expect(await number(agents, 'from')).toBeGreaterThan(0);
-  await agents.getByTestId('agents.earlier').click();
+  await expect(agentRows.first()).toBeVisible({ timeout: 60_000 });
+  // the ten agents of the preview stand first, until the page's own first read replaces them
+  await expect.poll(() => number(agents, 'total'), { timeout: 60_000 }).toBe(WINDOW);
+  // the page reads the hub's further pages while scrolling, with a bounded number of rows in the DOM
+  for (let steps = 0; steps < 80 && (await number(agents, 'total')) < 5 * WINDOW; steps += 1) {
+    await scrollToListEnd(page.locator('body'), 'home.person.rows', 'older');
+    await page.waitForTimeout(200);
+  }
+  expect(await number(agents, 'total')).toBeGreaterThanOrEqual(5 * WINDOW);
+  expect(await agentRows.count()).toBeLessThanOrEqual(2 * WINDOW);
   await quiet(page, `${label} agents`);
-  await own.getByTestId('agents.person.toggle').click();
-  await expect(agentRows).toHaveCount(0);
+  await page.getByTestId('home.person.back').click();
+  await expect(personRows.first()).toBeVisible({ timeout: 60_000 });
 
   // hundreds of people: paged by the hub while scrolling, one window in the DOM, larger only by the rows the screen
   // shows at once

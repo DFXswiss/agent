@@ -10,6 +10,7 @@
 // - the page never reuses a record answer by its listed version (`keptAnswers`, `recordAnswer` with a kept map).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
 const ROOT = join(import.meta.dirname, '../../src');
@@ -32,6 +33,7 @@ const ACCEPTED: Readonly<Record<string, string>> = {
   'core/tasks/org-events.ts:loads': 'shares one running read per scope within one store generation',
   'core/tasks/org-events.ts:byScope': 'a memo keyed by the immutable verified events object of a scope',
   'core/tasks/list.ts:rowsCache': 'a memo keyed by the immutable list and rows objects of the store',
+  'core/tasks/list.ts:listReads': 'the newest running read per list and the rows it asked for; holds no answer',
   'core/tasks/list.ts:titleQueues': 'a queue of title reads per store; their results go into the store',
   'core/store/slices/monitoring.ts:reads': 'the sequence of the newest read per key: only the newest read applies',
   'core/monitoring/charts.ts:loading': 'shares one running read per key; it holds promises, no hub answer',
@@ -63,6 +65,105 @@ const ACCEPTED: Readonly<Record<string, string>> = {
 const MAP_RE =
   /^(?:export )?(?:const|let) (\w+)(\s*:[^=\n]+)?\s*=\s*new (?:Weak)?(?:Map|Set)\b(?:<[^()\n]*>)?\(\s*\)/gm;
 
+/** The methods of a list that call what they are given at once and keep nothing of it. */
+const AT_ONCE = /^(every|filter|find|findIndex|findLast|flatMap|forEach|map|reduce|some|sort|toSorted)$/;
+
+/** Whether `use` of a collection only reads or fills it in place, in the function `inside` or in a callback that a
+ *  method of a list calls at once; every other use may keep it. */
+function inPlace(use: ts.Identifier, inside: ts.Node): boolean {
+  for (let up: ts.Node = use.parent; up !== inside; up = up.parent) {
+    if (!ts.isFunctionLike(up)) continue;
+    const call = up.parent;
+    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
+    if (!AT_ONCE.test(call.expression.name.text)) return false;
+  }
+  const walked = (node: ts.Node) =>
+    (ts.isForOfStatement(node.parent) && node.parent.expression === node) || ts.isSpreadElement(node.parent);
+  const { parent } = use;
+  if (!ts.isPropertyAccessExpression(parent)) return walked(use);
+  // an iterator holds its collection
+  return !/^(entries|keys|values)$/.test(parent.name.text) || walked(parent.parent);
+}
+
+/** Whether `node`, the type or the value of a variable of a function, is a collection that ends with the function. */
+function ends(node: ts.Node): boolean {
+  const variable = node.parent;
+  if (!ts.isVariableDeclaration(variable) || !ts.isIdentifier(variable.name)) return false;
+  const { name } = variable;
+  const inside = ts.findAncestor(variable, ts.isFunctionLike);
+  if (inside === undefined) return false;
+  const kept = (at: ts.Node): boolean => {
+    if (!ts.isIdentifier(at)) return ts.forEachChild(at, (child) => kept(child) || undefined) === true;
+    if (at === name || at.text !== name.text) return false;
+    const { parent } = at;
+    const label = (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) && parent.name === at;
+    return !label && !inPlace(at, inside);
+  };
+  return !kept(inside);
+}
+
+/**
+ * The places of a module that hold an opened subscription longer than a render: a module-level constant, a field of a
+ * class, and the values of any map or set that does not end with its function, each with the types of the module they
+ * name and also when the type was imported under another name. The key of a `WeakMap` is not held, and neither is what a
+ * function takes or gives; the properties of a component are no field of a class.
+ */
+function held(text: string): string[] {
+  const source = ts.createSourceFile('module.tsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  const types = new Map<string, ts.Node>();
+  const imported = new Map<string, string>();
+  for (const statement of source.statements) {
+    if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement))
+      types.set(statement.name.text, statement);
+    const bindings = ts.isImportDeclaration(statement) ? statement.importClause?.namedBindings : undefined;
+    if (bindings !== undefined && ts.isNamedImports(bindings))
+      for (const { name, propertyName } of bindings.elements)
+        if (propertyName !== undefined) imported.set(name.text, propertyName.text);
+  }
+  /** The name of the type or the class that `node` names, without the module it is taken from. */
+  const nameOf = (node: ts.TypeReferenceNode | ts.ImportTypeNode | ts.NewExpression): string => {
+    const named = ts.isNewExpression(node)
+      ? node.expression
+      : ts.isImportTypeNode(node)
+        ? node.qualifier
+        : node.typeName;
+    if (named === undefined) return '';
+    return ts.isQualifiedName(named) ? named.right.text : (imported.get(named.getText()) ?? named.getText());
+  };
+  const names = (node: ts.Node | undefined, seen: readonly string[] = []): boolean => {
+    if (node === undefined || ts.isFunctionLike(node)) return false;
+    if (!ts.isTypeReferenceNode(node) && !ts.isImportTypeNode(node) && !ts.isNewExpression(node))
+      return ts.forEachChild(node, (child) => names(child, seen) || undefined) === true;
+    const name = nameOf(node);
+    if (name === 'Subscription') return true;
+    if (!seen.includes(name) && names(types.get(name), [...seen, name])) return true;
+    return (node.typeArguments ?? []).slice(/^Weak(Map|Set)$/.test(name) ? 1 : 0).some((type) => names(type, seen));
+  };
+  const found: string[] = [];
+  const visit = (node: ts.Node): void => {
+    const field =
+      ts.isPropertyDeclaration(node) ||
+      (ts.isVariableDeclaration(node) &&
+        ts.isVariableStatement(node.parent.parent) &&
+        node.parent.parent.parent === source) ||
+      (ts.isParameter(node) && ts.isParameterPropertyDeclaration(node, node.parent));
+    const collection =
+      (ts.isNewExpression(node) && /^(Weak)?(Map|Set)$/.test(node.expression.getText())) ||
+      (ts.isTypeReferenceNode(node) && /^(Readonly|Weak)?(Map|Set)$/.test(node.typeName.getText()));
+    if (field ? names(node.type) || names(node.initializer) : collection && names(node) && !ends(node)) {
+      found.push(node.getText());
+      return;
+    }
+    // what a function takes or gives is held by whoever calls it
+    const given = ts.isParameter(node) || ts.isFunctionLike(node) ? node.type : undefined;
+    ts.forEachChild(node, (child) => {
+      if (child !== given) visit(child);
+    });
+  };
+  visit(source);
+  return found;
+}
+
 describe('the frontend shows what the database holds', () => {
   it('keeps no hub answer in a module-level map of a module that reads the hub, beyond the accepted ones', () => {
     const found: string[] = [];
@@ -82,9 +183,10 @@ describe('the frontend shows what the database holds', () => {
 
   it('lets the hub decide the state, the figures and the order of milestones (ADR-1049 section 3)', () => {
     const api = readFileSync(join(ROOT, 'core/milestones/api.ts'), 'utf8');
-    // the list's query names only what the person chose: open or ended, a workgroup, a task, the page
+    // the list's query names only what the person chose: open or ended, at risk or overdue, a workgroup, a task, the page
     expect([...api.matchAll(/params\.set\('(\w+)'/g)].map((match) => match[1])).toEqual([
       'state',
+      'status',
       'wg',
       'task',
       'limit',
@@ -106,10 +208,11 @@ describe('the frontend shows what the database holds', () => {
     expect(subscriptions).not.toMatch(/keptAnswers|listedVersions/);
   });
 
-  it('keeps no subscription address across loads: each load reads them with the rows (ADR-1892 section 6c)', () => {
+  it('keeps no subscription address across loads: each load reads them with the rows (ADR-1892 section 6e)', () => {
     // the address book of pull request 2260 kept the read addresses in a module-level WeakMap of `src/ui` for the whole
     // sign-in, outside the scan of `src/core` above; the addresses now come with the hub's rows of each load
     for (const name of [
+      'core/credentials/address.ts',
       'core/subscriptions/addresses.ts',
       'core/subscriptions/subscriptions.ts',
       'core/subscriptions/orgs.ts',
@@ -131,5 +234,55 @@ describe('the frontend shows what the database holds', () => {
     expect(files(join(ROOT, 'ui/subscriptions')).map((path) => relative(ROOT, path))).not.toContain(
       'ui/subscriptions/addressBook.ts',
     );
+  });
+
+  it('keeps no opened subscription beside the lists: the writes of one know a read by a mark alone', () => {
+    // `writes.ts` keeps the pending writes and what failed above the rows; until Review 2 of #3685 it kept the opened
+    // subscription of every card with them, its address and note, also after the page was left
+    const kept = files(join(ROOT, 'ui/subscriptions')).flatMap((path) =>
+      [...readFileSync(path, 'utf8').matchAll(MAP_RE)].map((match) => `${relative(ROOT, path)}:${match[1]!}`),
+    );
+    expect(kept).toEqual(['ui/subscriptions/writes.ts:kept']);
+    for (const path of files(join(ROOT, 'ui/subscriptions')))
+      expect(held(readFileSync(path, 'utf8')), relative(ROOT, path)).toEqual([]);
+    // what is held in use: `tests/ui/subscription-writes.test.tsx`
+  });
+
+  it.each([
+    'const kept = new Map<string, { over: Subscription }>();',
+    'const kept = new Map<string, readonly Subscription[]>();',
+    'const kept: Map<string, Subscription | null> = new Map();',
+    'function list() { return new Set<Subscription>(); }',
+    'let last: Subscription | null = null;',
+    'class Writes { private item: Subscription | null = null; }',
+    'class Writes { constructor(private readonly item: Subscription) {} }',
+    'interface Outcome { over: Subscription }\nclass Writes { private current: Outcome | null = null; }',
+    'type Rows = readonly Subscription[];\nconst kept = new Map<string, Rows>();',
+    'const kept = new WeakMap<object, Subscription>();',
+    // under another name
+    "import { type Subscription as Login } from './a';\nconst kept = new Map<string, Login>();",
+    "import type * as core from './a';\nlet last: core.Subscription | null = null;",
+    "let last: import('./a').Subscription | null = null;",
+    // of a function, but kept after it
+    'function list() { const all = new Set<Subscription>(); return all; }',
+    'function list() { const all = new Set<Subscription>(); return all.values(); }',
+    'function list() { const all = new Set<Subscription>(); return () => all.size; }',
+    'let last: unknown;\nfunction list() { const all = new Set<Subscription>(); last = { all }; }',
+    'function Card() { const all = useRef(new Map<string, Subscription>()); return all; }',
+  ])('finds an opened subscription that is held: %s', (text) => {
+    expect(held(text)).toHaveLength(1);
+  });
+
+  it.each([
+    'const reads = new WeakMap<Subscription, { labels: string }>();',
+    'class Writes { show(item: Subscription): void {} }',
+    'class Writes { private readonly show: (item: Subscription) => void = () => undefined; }',
+    'interface Props { readonly item: Subscription }\nexport function Card({ item }: Props) { return item.id; }',
+    "import { type Subscription as Login } from './a';\nconst reads = new WeakMap<Login, string>();",
+    'function count(all: ReadonlyMap<string, Subscription>) { return all.size; }',
+    'function count(rows: Subscription[]) { const all = new Map<string, Subscription>(); for (const row of rows) all.set(row.id, row); return all.size; }',
+    'function ids(rows: Subscription[]) { const all: Set<Subscription> = new Set(); rows.forEach((row) => all.add(row)); return [...all.values()].map(({ id }) => id); }',
+  ])('finds none where nothing is held: %s', (text) => {
+    expect(held(text)).toEqual([]);
   });
 });

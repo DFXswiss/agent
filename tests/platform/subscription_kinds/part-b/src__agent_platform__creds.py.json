@@ -1,0 +1,9 @@
+{
+  "source": "src/agent_platform/creds.py",
+  "why": "The credential commands have their own path and text for each kind.",
+  "found": {
+    "kind": 4,
+    "alias": 1,
+    "text": 1
+  }
+}

@@ -7,7 +7,7 @@ Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
 By the owner's correction of ADR-1921 the merge queue of develop is not applied, so no `merge_group` run starts.
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
-Amended by the addendum "Every head of develop gets its light result" below: a push to `develop` has a concurrency group per head, and the commit status `light checks of develop` stays open until its run ended.
+Amended by the addendum "Every head of develop gets its light result" below: a push to `develop` has a concurrency group per head, and the commit status `light checks of develop` shows whether its run ended.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -323,14 +323,21 @@ A run cancelled while it waits lists no check on its commit, so the release pull
 
 ### Decision
 
-1. A push to `develop` runs in the group `<workflow name>-refs/heads/develop-<head>`, in `platform-pr-check` and `platform-static` alike.
-   No later merge replaces or cancels it.
-   Every other run keeps the group of its ref: a feature branch, `staging`, `main` and a dispatch by hand.
+1. A run on `develop` is in the group `<workflow name>-head-of-develop-<head>`, in `platform-pr-check` and `platform-static` alike.
+   No later merge replaces or cancels it, and no other branch leads into that group, since the group of every other branch begins with its ref.
+   GitHub compares names without case, so a start by hand on a branch named `Develop` at the same commit joins it; it cancels no run in progress.
+   A re-run and a start by hand for the same head are in the same group and wait for the run before them, so the results of one head come one after the other.
+   Every other run keeps the group of its ref: a feature branch, `staging` and `main`.
 2. `auto-release-pr.yaml` posts the commit status `light checks of develop` as `pending` on every pushed head of `develop`.
-   A status that is there already stays, so a later run of that workflow never opens a finished result again.
-3. The job `check` of `platform-pr-check` posts the result over it: `success`, `failure`, or `error` for a cancelled part.
+   A status of a light run stays on top: the step posts nothing where one is there, reads again after its post, and posts a result again that came in between.
+   Such a repeated status carries `#shown-again` at the end of its link, so the step knows it as its own also when GitHub's answer to the post was lost.
+   It opens the tip of `develop` in the same way, since a re-run for an older commit can replace the waiting run of the tip in the group of that workflow.
+3. The part `platform` of `platform-pr-check` posts `pending` when a run starts, and the job `check` posts the result over it: `success`, `failure`, or `error` for a cancelled part.
+   The status is always the last one GitHub stored.
+   So a run that is cut off after GitHub stored its `pending` and before it stored its result never leaves the result of the run before it.
+   Each post is tried up to three times; when `pending` cannot be posted, the run warns and goes on.
    A dispatch by hand on `develop` counts as well when its input `head` is the commit it ran on.
-4. So a run that is missing, waiting or cancelled shows on the release pull request as not passed.
+4. So a head without a finished run shows on the release pull request as not passed, with the exceptions under "Limits".
 5. No ruleset requires the status, and GitHub never holds the owner's merge by hand for it.
    A merge through agent.dfx.swiss waits for it like for every open status of a head.
 
@@ -342,7 +349,10 @@ With one merge a minute that is about seven of the 20 concurrent jobs of the org
 
 ### Limits
 
-- A head whose release automation did not run has no `pending` status; that workflow keeps one waiting run per branch, so a newer head can replace the waiting run of an older one, never the other way round.
+- An older head whose release automation was replaced while it waited has no `pending` status until its light run starts; the tip of `develop` gets one from every run of that workflow on `develop`.
+- A run counts once GitHub stored its `pending` or its result.
+  Until then the result of the run before it stays: for a re-run that is cancelled while it waits or force-cancelled before that, for one whose `pending` could not be posted, and for a re-run of the parts `web` or `check` alone.
 - A head whose commit message holds a skip instruction (`[skip ci]`, `skip-checks: true`) starts neither that workflow nor the light run, so it shows no status at all until a person starts the light checks on it by hand.
-- A run that is force-cancelled posts no result, and its status stays `pending`.
+- A run whose `pending` GitHub stored, and that is force-cancelled before its result or cannot post it, leaves the status `pending`.
+- A run that is cancelled after GitHub stored its result keeps that result.
 - Heads pushed before this addendum carry no such status.

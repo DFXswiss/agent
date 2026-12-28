@@ -31,7 +31,7 @@
       "additionalProperties": false
     },
     "owner_requests": {
-      "description": "the subscriptions that ask the caller to act, once for both variants (SUB-REFUSED): an own record the hub verifies whose `need` names a blocker, a token file that cannot be read; `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows, `count` their number - the figure \"Action needed\" of the page and its list \"Waiting for your login or check\"; an older hub sends none; with `limit` the longest waiting ones first and at most that many, `count` stays the whole number",
+      "description": "the subscriptions that ask the caller to act, once for both variants (SUB-REFUSED): an own record the hub verifies whose `need` names a blocker; `subscriptions` their keys as `subscriptions[].key` names them, in the order of the rows, `count` their number - the figure \"Action needed\" of the page and its list \"Waiting for your login or check\"; an older hub sends none; with `limit` the longest waiting ones first and at most that many, `count` stays the whole number",
       "type": "object",
       "properties": {
         "count": {
@@ -44,7 +44,7 @@
             "type": "string",
             "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
           },
-          "maxItems": 6201,
+          "maxItems": 6400,
           "uniqueItems": true
         }
       },
@@ -304,7 +304,7 @@
       "additionalProperties": false
     },
     "subscription": {
-      "description": "one subscription: an own record (`key` its ID; with the query list=one of either provider, PR-3381), a token file (`key` `operator:<label>`, with its `entry`) or, while the switch multi_agent is on and without the query list=one, the caller's own subscription login of the second agent program (source `program`, `key` its record ID, `provider` its family, with `program`), its category, the client's verdict, its reading's time, the hub's state and release, its one figure (`free_percent` the product of its binding factors, 0 while not usable; `usable`; `at` its release or the reset of its tightest counted window) or null, its counted windows (`factors`) and the windows that are no factor (`uncounted`)",
+      "description": "one subscription: an own record (`key` its ID; with the query list=one of either provider, PR-3381) or, while the switch multi_agent is on and without the query list=one, the caller's own subscription login of the second agent program (source `program`, `key` its record ID, `provider` its family, with `program`), its category, the client's verdict, its reading's time, the hub's state and release, its one figure (`free_percent` the product of its binding factors, 0 while not usable; `usable`; `at` its release or the reset of its tightest counted window) or null, its counted windows (`factors`) and the windows that are no factor (`uncounted`)",
       "type": "object",
       "properties": {
         "key": {
@@ -337,11 +337,22 @@
           "$ref": "#/$defs/time_or_null"
         },
         "by_file": {
-          "description": "its reading is a token file's: a token file, or a record named like one without a reading of its own (its one window is the file's fullest, also when the file names none)",
+          "description": "always false: no reading is a token file's any more (2026-12-27); an older hub sends true for a token file and for a record named like one",
           "type": "boolean"
         },
         "unreadable": {
           "type": "boolean"
+        },
+        "failure": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/subscription_failure"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1892 section 6d: why the newest measurement of the subscription gave no reading: always set without a reading, beside a reading when a measurement after it failed, else null; absent from an older hub"
         },
         "state": {
           "anyOf": [
@@ -435,6 +446,7 @@
         "measured_at",
         "by_file",
         "unreadable",
+        "failure",
         "state",
         "release",
         "figure",
@@ -451,7 +463,7 @@
           "type": "integer",
           "minimum": 0
         },
-        "unmeasured": {
+        "failed": {
           "type": "integer",
           "minimum": 0
         },
@@ -466,7 +478,7 @@
       },
       "required": [
         "unverifiable",
-        "unmeasured",
+        "failed",
         "unreadable",
         "no-figure"
       ],
@@ -548,7 +560,7 @@
           "items": {
             "$ref": "#/$defs/part"
           },
-          "maxItems": 6201
+          "maxItems": 6400
         }
       },
       "required": [
@@ -640,7 +652,7 @@
           "items": {
             "$ref": "#/$defs/part"
           },
-          "maxItems": 6201
+          "maxItems": 6400
         },
         "groups": {
           "type": "array",
@@ -679,7 +691,7 @@
           "items": {
             "$ref": "#/$defs/subscription"
           },
-          "maxItems": 6201
+          "maxItems": 6400
         },
         "orders": {
           "type": "object",
@@ -696,7 +708,7 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 6200
+                    "maximum": 6399
                   }
                 },
                 "required": [
@@ -705,7 +717,7 @@
                 ],
                 "additionalProperties": false
               },
-              "maxItems": 6201
+              "maxItems": 6400
             },
             "usable_again": {
               "type": "array",
@@ -718,7 +730,7 @@
                   "rank": {
                     "type": "integer",
                     "minimum": 0,
-                    "maximum": 6200
+                    "maximum": 6399
                   }
                 },
                 "required": [
@@ -727,7 +739,7 @@
                 ],
                 "additionalProperties": false
               },
-              "maxItems": 6201
+              "maxItems": 6400
             }
           },
           "required": [
@@ -932,7 +944,7 @@
                         "pattern": "^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|operator:[A-Za-z0-9][A-Za-z0-9._-]{0,63})$"
                       },
                       "minItems": 1,
-                      "maxItems": 6201,
+                      "maxItems": 6400,
                       "uniqueItems": true
                     }
                   },
@@ -983,7 +995,7 @@
               "type": "string",
               "enum": [
                 "unverifiable",
-                "unmeasured",
+                "failed",
                 "unreadable",
                 "no-figure"
               ]

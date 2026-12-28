@@ -179,12 +179,13 @@ def test_route_takes_no_parameter(org_hub: HubHarness, states: StateStore) -> No
     assert response.json()["error"] == "request_invalid"
 
 
-def test_route_answers_within_100_ms_without_a_statement(
+def test_route_answers_without_a_statement(
     org_hub: HubHarness, states: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rule E-87 (ADR-1191 section 2), M46 of hub-call-inventory.md: every request, answered or refused, as the hub
-    records it itself, stays under 100 ms and owns no database statement - it reads only the job's stored state, here
-    one of 1000 waiting subscriptions (12 of each within the anonymous rate limit)."""
+    records it itself, owns no database statement - it reads only the job's stored state, here one of 1000 waiting
+    subscriptions (12 of each within the anonymous rate limit). The hub's own figure of the slowest request is printed
+    and judged by no test: the 100 ms rule is the measurement's (ADR-3753)."""
     since = FIXED_NOW - timedelta(hours=1)
     states.put(ORG, SubscriptionState("waiting", FIXED_NOW, (Waiting("unreadable", "manual", since),) * 1000))
     fresh = timing.Timings()
@@ -194,8 +195,7 @@ def test_route_answers_within_100_ms_without_a_statement(
     snapshot = fresh.snapshot()
     (route,) = [found for found in snapshot.routes if found.route == PATH]
     assert route.count == 24
-    assert route.over == 0
-    assert route.largest < timing.BUDGET_SECONDS
+    print(f"{PATH}: the slowest of {route.count} requests {route.largest * 1000:.2f} ms, {route.over} over the bound")
     assert not [found for found in snapshot.statements if PATH in found.owner]
 
 

@@ -2,7 +2,7 @@
 records are kept under keys of their own (`own:<family>:<owner>`, `apikey:<family>:<owner>`), never under the first
 program's. An observation, a success or a runner's refusal of a session pinned to the second program's family limits
 only that family's record, one of a first-program session only the first program's - and the second program's own
-step (`agent_hub.models.access.program_step`) honours the limits and refusals of its record."""
+step (`agent_hub.models.access.own_step`) honours the limits and refusals of its record."""
 
 from __future__ import annotations
 
@@ -14,15 +14,16 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations
+from agent_hub.agents import combinations, programs
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, limits, moves, pending
-from agent_hub.models.access import Order
+from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
+from tests.platform.hub.models import programs as kinds
 from tests.platform.hub.models.pending_support import left
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import _current, _decide, _limit, _session
+from tests.platform.hub.models.test_access import _current, _decide, _limit, _session, _settings, _task
 
 FAMILY = "openai"
 REFUSED = "gpt-refused"
@@ -119,6 +120,18 @@ def _renewed_rows(keys: Keys, session: str) -> int:
         moves.RENEWED,
     )
     return int(count)
+
+
+def _model_unavailable(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(to_access, until, cause)` of the audit rows `session.model_switched` of a session that waits for its model
+    (`moves.MODEL_UNAVAILABLE`), in order."""
+    return keys.rows(
+        "SELECT detail->>'to_access', detail->>'until', detail->>'cause' FROM hub.audit WHERE action = %s"
+        " AND session_id = %s AND detail->>'cause' = %s ORDER BY seq",
+        moves.ACTION,
+        session,
+        moves.MODEL_UNAVAILABLE,
+    )
 
 
 def _decisions(keys: Keys, session: str) -> int:
@@ -298,9 +311,10 @@ def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_n
     assert _held(keys, first) == []
 
 
-def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
+def test_the_grace_read_of_a_record_and_of_a_key_without_one(keys: Keys) -> None:
     """`_renewed_since` beside the own keys: an access key that is a record's ID is judged by the write of that record
-    (after `since`, not at it), and a token file (`operator:<label>`) has no record, so it was never renewed."""
+    (after `since`, not at it), and the key of a former token file (`operator:<label>`) has no record, so it was
+    never renewed."""
     _record(keys, "subscription")
     [(record, written)] = keys.rows(
         "SELECT id::text, updated_at FROM hub.credential WHERE owner_id = %s AND kind = %s",
@@ -311,7 +325,7 @@ def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
     with keys.hub.pool.connection() as connection:
         assert limits._renewed_since(connection, record, written - timedelta(seconds=1)) is True
         assert limits._renewed_since(connection, record, written) is False
-        assert limits._renewed_since(connection, limits.operator_key("max-01"), written - timedelta(days=1)) is False
+        assert limits._renewed_since(connection, f"{limits.OPERATOR}max-01", written - timedelta(days=1)) is False
 
 
 @pytest.mark.parametrize("kind", ["subscription", "api_key"])
@@ -345,8 +359,134 @@ def test_a_runner_refusal_bars_only_the_refused_programs_own_step(keys: Keys, ki
     assert _decide(keys, claude, _now(keys)) == Order("subscription", "own")
 
 
+DEFAULT = programs.FAMILY_DEFAULTS[FAMILY]
+"""The model a session of the family runs when its task names none."""
+
+
+@pytest.mark.parametrize("of", ["own", "organization"])
+@pytest.mark.parametrize(
+    ("named", "setting", "task", "ran"),
+    [
+        ({}, None, None, DEFAULT),
+        ({}, kinds.SECOND.model, None, DEFAULT),
+        ({}, None, kinds.SECOND.model, kinds.SECOND.model),
+        ({"requested_model": kinds.SECOND.model}, None, DEFAULT, kinds.SECOND.model),
+        ({"subagent_setting_model": kinds.SECOND.model}, None, DEFAULT, kinds.SECOND.model),
+    ],
+    ids=["no-model", "the-owners-default", "the-tasks-model", "the-requests-model", "the-setting-for-subagents"],
+)
+def test_a_refused_model_is_judged_by_the_model_the_device_runs(
+    keys: Keys, named: dict[str, Any], setting: str | None, task: str | None, *, ran: str, of: str
+) -> None:
+    """A `refused_model` limit names the model the session ran, so the decision reads it for the model the hub sends to
+    the device (`access.PROGRAM_MODELS`, `programs.session_model`): the one its request or its owner's setting for
+    subagents names, else the task's, else the family's default, never the owner's default model. A limit of that model
+    takes the own subscription - or the organization's - out for the session, and one of another model does not."""
+    if of == "own":
+        _record(keys, "subscription")
+        key, order = _keys(keys)[1], Order("subscription", "own")
+    else:
+        key = kinds.SECOND.shared(keys)
+        order = Order("subscription", SHARED, key)
+    _settings(keys, "auto", setting)
+    session = kinds.SECOND.session(keys, **named)
+    _task(keys, session, model_id=task)
+    now = _now(keys)
+    assert _decide(keys, session, now, applied=True) == order
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    assert entry["program"]["model_id"] == ran
+    at, until = now - timedelta(seconds=1), now + timedelta(hours=1)
+    _limit(keys, key, "refused_model", session, at=at, until=until, model=REFUSED)
+    assert _decide(keys, session, now, again=True) == order
+    _limit(keys, key, "refused_model", session, at=at, until=until, model=ran)
+    waits = _decide(keys, session, now, again=True)
+    assert waits is not None
+    assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
+
+
+def _attempt(keys: Keys, failed: str) -> str:
+    """The hub's next attempt of the task of `failed` after its start failed (`agent_hub.sessions.recovery`): `failed`
+    ends `failed` with `agent_start_failed`, and a new main session of the same task, pinned as the task is, starts."""
+    keys.execute("UPDATE hub.session SET state = 'failed', state_reason = 'agent_start_failed' WHERE id = %s", failed)
+    attempt = str(uuid7())
+    keys.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+        " SELECT %s, task_id, org_id, wg_id, owner_id, device_id, 0, 'working', %s FROM hub.session WHERE id = %s",
+        attempt,
+        _now(keys),
+        failed,
+    )
+    return attempt
+
+
+@pytest.mark.parametrize("of", ["own", "organization"])
+def test_a_model_refused_at_the_start_of_a_second_program_session_is_judged_within_the_grace(
+    keys: Keys, of: str
+) -> None:
+    """Review 1 of #3768: within `limits.GRACE` of a session's first order every observation but a `401`/`403` was
+    graced, so a model the provider refused at the session's start - exactly the failed start of the second program on
+    a subscription - made no `refused_model` limit, the task showed no wait, and the next attempt ran the same model
+    again. A session that ran on no other access before is judged at once for its model as for its credential
+    (`limits.FIRST_PLACEMENT_FACTS`): the limit holds for the model it ran, the session waits for its end, and the hub's
+    next attempt after the failed start (`agent_hub.sessions.recovery`) is not ordered to run that model on that access
+    but waits as well."""
+    if of == "own":
+        _record(keys, "subscription")
+        key, order = _keys(keys)[1], Order("subscription", "own")
+    else:
+        key = kinds.SECOND.shared(keys)
+        order = Order("subscription", SHARED, key)
+    _wait(keys, 120)  # the records were written long before: no renewal race
+    session = kinds.SECOND.session(keys)
+    assert _decide(keys, session, _now(keys), applied=True) == order
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    ran = entry["program"]["model_id"]
+    assert ran == DEFAULT
+    _wait(keys, 5)  # well within the grace of the first order
+    assert _observe(keys, session, "model_not_in_plan", model=ran) == ("ok", None)
+    until = _now(keys) + limits.REFUSED_MODEL_TIME
+    assert _effects(keys, session) == ["refused_model"]
+    assert _held(keys, key) == [("refused_model", until, None)]
+    # the hub decided again for the session at once (`outbox._again`): it waits for the end of the refusal
+    assert _current(keys, session)[4]["until"] == format_time(until)
+    # and the task shows why, the same for the owner's own subscription as for the organization's, and the same as for
+    # the first program (amendment of 2026-12-28): the model is refused - not a used-up subscription with a release
+    label = "subscription" if of == "own" else access.OPERATOR
+    assert _current(keys, session)[5]["former"] == {"access": label, "why": "model", "until": None}
+    assert _model_unavailable(keys, session) == [(label, None, "model_unavailable")]
+    waits = _decide(keys, session, _now(keys), again=True)
+    assert waits is not None
+    assert (waits.kind, waits.source, waits.key, waits.wait_until) == (order.kind, order.source, order.key, until)
+    # the hub's attempt after the failed start runs the same model of the same task: it waits too, never runs it there
+    attempt = _attempt(keys, session)
+    retried = _decide(keys, attempt, _now(keys), applied=True)
+    assert retried is not None
+    assert (retried.kind, retried.source, retried.key, retried.wait_until) == (
+        order.kind,
+        order.source,
+        order.key,
+        until,
+    )
+    # a session that moved from another access keeps the grace for a refusal of its model (`Observed.before`)
+    with keys.hub.pool.connection() as connection:
+        seen = limits.Observed(
+            UUID(attempt),
+            1,
+            UUID(keys.org),
+            UUID(keys.device.id),
+            key,
+            limits.MODEL_NOT_IN_PLAN,
+            ran,
+            _now(keys),
+            _now(keys) - timedelta(seconds=5),
+        )
+        assert limits._judge(seen, connection) == (limits.GRACED, None)
+        first = dataclasses.replace(seen, before=False)
+        assert limits._judge(first, connection) == (limits.REFUSED_MODEL, _now(keys) + limits.REFUSED_MODEL_TIME)
+
+
 def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:
-    """`program_step` with the limits the hub keeps of the second program's subscription: used up until the end of a
+    """`own_step` with the limits the hub keeps of the second program's subscription: used up until the end of a
     streak mark or of a refused model (for the session's model), refused for the session that runs on it while its
     provider refuses it, with the release it has besides that - and none of the first program's limits counts. The
     session that runs on the refused record keeps its order exactly as a first-program session on its own
@@ -368,13 +508,15 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
         assert facts.model != REFUSED
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=soon)
-        # the refused model of the session's model ends later: the latest end counts
-        found = access.program_step(connection, dataclasses.replace(facts, model=REFUSED))
-        assert found == access.Step(access.USED_UP, until=later)
+        assert access.own_step(connection, facts, "subscription") == access.Step(access.USED_UP, until=soon)
+        # the session's own model is refused until later besides: the state of the whole subscription counts first
+        found = access.own_step(connection, dataclasses.replace(facts, model=REFUSED), "subscription", REFUSED)
+        assert found == access.Step(access.USED_UP, until=soon)
         # a block of its provider: refused, with the release besides it
         _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
-        assert access.program_step(connection, facts) == access.Step(access.REFUSED, until=soon, why=access.BLOCKED)
+        assert access.own_step(connection, facts, "subscription") == access.Step(
+            access.REFUSED, until=soon, why=access.BLOCKED
+        )
     # the session that runs on it keeps its order, as the first program's session does while its own record is
     # refused by its provider with a mark besides it (the first program's limits above): its runner continues it on
     # the renewed record - no wait, no other access, and the stored order stays as it was

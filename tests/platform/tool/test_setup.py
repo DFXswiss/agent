@@ -774,7 +774,7 @@ def test_diagnose_subscription(
     if body is not None:
         opened = Account.open(Home.from_env(tool.env))
         try:
-            claude.store(opened, body, tool.env, replace=True)
+            claude.store(opened, body, tool.env, replace=True, given="claude@example.com")
         finally:
             opened.close()
     found = [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
@@ -861,7 +861,8 @@ def test_diagnose_credentials_with_the_dfx_fallback(
     elif credential is not None:
         opened = Account.open(Home.from_env(tool.env))
         try:
-            claude.store(opened, cast(dict[str, Any], credential), tool.env, replace=True)
+            login = cast(dict[str, Any], credential)
+            claude.store(opened, login, tool.env, replace=True, given="claude@example.com")
         finally:
             opened.close()
     document = tool.run("diagnose")[1]

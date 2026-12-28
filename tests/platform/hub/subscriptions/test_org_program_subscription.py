@@ -29,9 +29,11 @@ from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
 from agent_hub.credentials import eligibility, notices, records
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
+from agent_hub.orgs import logs
 from agent_hub.requests import store as request_store
 from agent_hub.requests.store import expire_due
 from agent_hub.subscriptions import orgowned as transfers
+from agent_hub.subscriptions import verdict
 from agent_hub.subscriptions.outbox import slot_of
 from tests.platform.hub.credentials.test_device import (
     LOGIN_BODY,
@@ -43,6 +45,8 @@ from tests.platform.hub.credentials.test_device import (
 )
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscription_addresses import SEALED
+from tests.platform.hub.subscriptions.outcome_support import all_measured, seen
 from tests.platform.hub.subscriptions.test_org_owned import (
     _first_key,
     _key_epoch,
@@ -116,6 +120,7 @@ def test_an_admin_logs_the_organizations_subscription_in_on_any_device_of_its_ke
     refused = scene.admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
     assert (refused.status_code, refused.json()["error"]) == (403, "device_not_assigned")
     # every admin's list carries it, the sealed record itself
+    seen(studio.hub)
     listed = scene.admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert [(row["kind"], row["record"]) for row in listed["program_records"]] == [(KIND, renewed)]
     # the same request never writes another kind of the organization
@@ -177,7 +182,7 @@ def test_a_member_that_is_no_admin_cannot_log_the_organizations_subscription_in(
 
 
 def test_the_elected_device_renews_the_organizations_subscription_without_a_request(desk: Any) -> None:
-    """The one renewing party of the organization's first-program subscriptions (`renewal.measures_owner`): the online
+    """The one renewing party of the organization's first-program subscriptions (`renewal.may_renew`): the online
     device of its key the hub elects renews it; the other holder, offline, does not."""
     studio = Studio(desk)
     scene = studio.scene
@@ -290,6 +295,7 @@ def _own(studio: Studio, person: Any, body: Json | None = None) -> str:
     record = studio.desk.record(person, KIND, body=body or PROGRAM_LOGIN)
     stored = person.browser.put(f"/v1/me/credentials/{KIND}", json={"record": record, "expected_version": 0})
     assert stored.status_code == 200, stored.text
+    seen(studio.hub)
     return str(record["header"]["id"])
 
 
@@ -314,7 +320,7 @@ def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
 
 
 def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_and_back(desk: Any) -> None:
-    """`agent-platform subscriptions transfer --program`: the person's one primary record of the kind becomes the
+    """`agent-platform subscriptions transfer --program`: the person's primary record of the kind becomes the
     primary record of an organization that holds none - the same ID, the next version sealed under the organization's
     key, its reading along -, so there is one record and never two live copies of the login; afterwards the person holds
     none, the organization's list carries it, and the way back makes it the person's own record again."""
@@ -341,6 +347,7 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
         (studio.org,)
     ]
     assert admin.browser.get(f"/v1/me/credentials/{KIND}").status_code == 404
+    seen(studio.hub)
     listed = admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()
     assert [(row["kind"], row["record"]) for row in listed["program_records"]] == [(KIND, moved)]
     # every holder of the organization's key reads it now
@@ -352,6 +359,75 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
     assert _item(studio, admin, back, returned, 2).json() == {"state": "done", "version": 3}
     assert _owner(studio, record_id) == [(admin.id, "user", True, 3)]
     assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"] == []
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_every_way_to_write_an_organizations_subscription_leaves_a_record_that_verifies(desk: Any, kind: str) -> None:
+    """Each path that stores an organization's record of either program stores the signature it checked with the whole
+    header and ciphertext: the move from a person, the renewal of the elected device, the rotation of the
+    organization's key and a new login on a device. So the access decision never finds a stored record it cannot verify
+    while its writer is one of the organization - also after a restart of the hub, which keeps no check and no log."""
+    studio = Studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    program = kind == KIND
+    _first_key(studio)
+    program_device(desk, device)
+    _online(studio, device)
+    record_id = uuid7()
+
+    def sealed(version: int, author: Any, epoch: int = 1) -> Json:
+        return studio.desk.record(
+            studio.org_actor,
+            kind,
+            record_id=record_id,
+            version=version,
+            epoch=epoch,
+            author=author,
+            key=studio.org_key(epoch),
+            body=PROGRAM_LOGIN,
+        )
+
+    def device_write(record: Json, expected: int, request_id: str | None = None) -> Any:
+        if program:
+            extra: Json = {"renewal": True} if request_id is None else {"request_id": request_id}
+            return _store(studio, record, expected, **extra)
+        body = {"owner_id": studio.org, "record": record, "expected_version": expected}
+        if request_id is not None:
+            body["request_id"] = request_id
+        return desk.client(device).put(f"/v1/device/subscriptions/{record_id}", json=body)
+
+    def verifies(version: int) -> None:
+        verdict._SIGNED.clear()
+        verdict._NAMED.clear()
+        logs.ORG_LOGS.clear()
+        assert _owner(studio, record_id) == [(studio.org, "org", program, version)]
+        with studio.hub.pool.connection() as connection:
+            platform = logs.platform_state(connection, studio.hub.config.platform_root_key)
+            found = verdict.of_records(connection, [(UUID(record_id), UUID(studio.org))], platform, kinds=(kind,))
+        assert found == {UUID(record_id): verdict.VERIFIED}
+
+    own = studio.desk.record(admin, kind, record_id=record_id, body=PROGRAM_LOGIN)
+    url = f"/v1/me/credentials/{KIND}" if program else f"/v1/subscriptions/{record_id}"
+    assert admin.browser.put(url, json={"record": own, "expected_version": 0}).status_code == 200
+    moved = _item(studio, admin, _job(studio, admin, "to_org", record_id), sealed(2, admin), 1)
+    assert moved.status_code == 200, moved.text
+    verifies(2)
+    renewed = device_write(sealed(3, device), 2)
+    assert renewed.status_code == 200, renewed.text
+    verifies(3)
+    rotated = _key_epoch(studio, 2, [device, studio.scene.other_device, admin], [sealed(4, admin, 2)])
+    assert rotated.status_code == 200, rotated.text
+    verifies(4)
+    if program:
+        request_id = _login(studio, admin)
+    else:
+        envelope = desk.request(admin, device, "claude.login", body={"mode": "automatic", "subscription_id": record_id})
+        sent = admin.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+        assert sent.status_code == 200, sent.text
+        request_id = str(envelope["header"]["id"])
+    logged_in = device_write(sealed(5, device, 2), 4, request_id)
+    assert logged_in.status_code == 200, logged_in.text
+    verifies(5)
 
 
 def _summary(person: Any) -> dict[str, dict[str, Any]]:
@@ -387,6 +463,7 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
         assert "program" not in shown
         assert not [item for item in _summary(person).values() if item["source"] == "program"]
         # the list of the page (`GET /v1/me/subscriptions`, `shared`) names it like the organization's other ones
+        seen(studio.hub)
         listed = person.browser.get("/v1/me/subscriptions").json()["shared"]
         [entry] = [item for item in listed if item["id"] == record_id]
         assert (entry["via"], entry["owner_id"]) == ({"pool": False, "orgs": [studio.org]}, studio.org)
@@ -410,8 +487,8 @@ def test_the_moved_login_is_shown_as_a_subscription_of_the_organization(desk: An
 
 
 def test_a_person_of_no_organization_is_offered_no_subscription_of_one(desk: Any) -> None:
-    """`shared.usable_by` of a person who is an active member of no organization reads no record of one (`ORG_PROGRAM`
-    is not asked) and answers nothing; a member gets the organization's record of the second program."""
+    """`shared.usable_by` of a person who is an active member of no organization reads no record of one and
+    answers nothing; a member gets the organization's record of the second program."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415
 
     studio = Studio(desk)
@@ -492,6 +569,7 @@ def test_a_pending_move_of_the_login_takes_no_place_of_the_further_subscriptions
                 " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, 'org', %s, false)",
                 (uuid7(), studio.org, "claude_subscription", b"x" * 28, b"s" * 64, now, now),
             )
+    seen(studio.hub)
     further = []
     for _ in range(2):
         record_id = uuid7()
@@ -1013,7 +1091,11 @@ def _author(connection: Any, person: Any) -> Any:
 
 def _put_item(studio: Studio, person: Any, job: str, record: Json, expected: int) -> Any:
     """`orgowned.put_item` of one record, as the route calls it."""
+    from agent_hub.credentials.given import Given  # noqa: PLC0415
     from agent_hub.subscriptions import orgowned  # noqa: PLC0415
+
+    epoch = record["header"]["epoch"]
+    given = Given((epoch, SEALED), ((studio.org, 1, SEALED),), needed=True)
 
     def put(connection: Any) -> Any:
         return orgowned.put_item(
@@ -1027,6 +1109,7 @@ def _put_item(studio: Studio, person: Any, job: str, record: Json, expected: int
             author=_author(connection, person),
             now=studio.hub.clock(),
             root_key=studio.hub.config.platform_root_key,
+            given=given,
         )
 
     return put
@@ -1778,6 +1861,7 @@ def _previous_hub_write(connection: Any, request_id: UUID, stored: tuple[Any, ..
     fresh = uuid7()
     marks = ", ".join(["%s"] * (len(stored) + 1))
     connection.execute(f"INSERT INTO hub.credential (id, {RECORD_COLUMNS}) VALUES ({marks})", (UUID(fresh), *stored))
+    all_measured(connection.execute)
     _previous_bind_record(connection, request_id, fresh)
 
 
@@ -2071,6 +2155,7 @@ def _further_program(studio: Studio) -> str:
             " updated_at, created_at, is_primary) VALUES (%s, %s, 'org', %s, 1, 1, 'h', %s, %s, now(), now(), false)",
             (UUID(header["id"]), UUID(studio.org), KIND, b"ct", bytes(64)),
         )
+    seen(studio.hub)
     return str(header["id"])
 
 

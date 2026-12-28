@@ -122,6 +122,7 @@ AUDIT_ACTIONS = frozenset(
         "read.subscription.limits",
         "read.device.subscription",
         "read.device.subscriptions",
+        "read.device.subscription_addresses",
         "read.me.mailboxes",
         "read.push.key",
         "read.me.push_subscriptions",
@@ -146,6 +147,7 @@ AUDIT_ACTIONS = frozenset(
         "host.release",
         "read.me.host",
         "workgroup.auto_merge",
+        "workgroup.hub_leads",  # ADR-1417, the owner's order of 2026-12-28
         "workgroup.merge_order",  # ADR-1433
         "workgroup.merge_order_end",  # ADR-1433
         "workgroup.merge_grant",  # ADR-1660
@@ -172,6 +174,7 @@ AUDIT_ACTIONS = frozenset(
         "pr.parity",  # ADR-1661 section 6 step 3
         "pr.ci_start",  # pull-request-records.md "The comments end"
         "pr.workflow_run",  # contracts/changes/WORKFLOW-RUNS.md
+        "pr.person_act",  # ADR-3726
         "pr.release_approval",  # ADR-1821
         "pr.release_exception",  # ADR-1821 section 12
         "pr.release_review_run",  # a review of a release a person started (`agent_hub.release.review_runs`)
@@ -282,6 +285,7 @@ AUDIT_ACTIONS = frozenset(
         "read.org.github",  # ADR-2895
         "read.org.github_entries",  # ADR-2895
         "read.org.pull_notes",  # ADR-2925
+        "read.org.person_acts",  # ADR-3726
         "read.org.release_reviews",  # the review buttons of a release (`agent_hub.release.review_page`)
         "task.due",
         "read.org.topic.timeline",
@@ -623,6 +627,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.placement",
         "read.workgroup.logs",
         "read.workgroup.auto_merge",
+        "read.workgroup.hub_leads",  # ADR-1417, the owner's order of 2026-12-28
         "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.merge_grants",  # ADR-1660
         "read.workgroup.merge_requests",  # ADR-1660

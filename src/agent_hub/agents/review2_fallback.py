@@ -13,11 +13,13 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   for such a task like the first program's (`agent_hub.agents.combinations.LOG_PROVIDERS`). The value stays in
   `REASONS`, in the column's closed list (migration `20261223105019_review2_fallback`) and in the device state's
   contract, so the rows that name it are read as before and no older runner meets an unknown value;
-- `credential`: neither the task's organization nor the task owner holds a record of the program's family;
-- `quota`: every subscription of the family the access walk would take (the organization's, then the owner's own,
-  `agent_hub.agents.review_child._access`) is used up by the access decision's own rule (`quota_used_up`): a limit the
-  hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, a `limits.REFUSED_MODEL` of the preferred model) or its newest
-  reading (`quotas.subscription_state`) - and the owner holds no API key of the family;
+- `credential`: neither the task's organization nor the task owner holds a record of the program's family that works,
+  nor is one released for the organization that works;
+- `quota`: every subscription of the family the access walk would take (the owner's own, and the organization's where
+  the crossing rules allow them, `agent_hub.agents.review_child._access`) is used up by the access decision's own rule
+  (`quota_used_up`, `judged`): a limit the hub keeps of it (`limits.EXHAUSTED`, `limits.BLOCKED`, `limits.DEFERRED`, a
+  `limits.REFUSED_MODEL` of the preferred model) or its newest reading (`quotas.subscription_state`) - and the owner
+  holds no API key of the family;
 - `start_failed`: a reviewer of the program for this task failed before it worked, within `start_window`
   (`START_FAILED_SQL`) - for another reason than a lack of room (`capacity_exhausted`) or a device that gave it no VM
   (`stalled` before `vm_ready`, ADR-2928), which say nothing about the program or the model;
@@ -36,6 +38,10 @@ The next attempt of a reviewer a device refused for lack of capacity is judged a
 device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota` or
 `credential`, as a request at that moment would.
 
+**A task of the preferred model's own program** falls back for the same reasons: its reviewer is an ordinary child of
+the task on the preferred model while its access is usable, and on a fallback a child of the first program with its own
+combination (`Fallback.combination`). `no_device` never holds for it: the program runs where its task does.
+
 A fallback counts: every gate that judges the model of a Review 2 - the merge executor's and auto-merge's facts
 (`agent_hub.automerge.hubfacts`), the Ready rule, the hub's pull request rows (`agent_hub.pulls.store`), the
 coordinator, the guard of open pull requests and the merge obligations - accepts a Review 2 of the base's
@@ -50,8 +56,9 @@ newest row of a task is its reason. The device state names the fallbacks of its 
 
 **A task that cannot start the preferred model at all** (ADR-1882, second amendment of 2026-12-23; the owner's
 decision of 2026-12-23, "den Hub auf Fable zurückfallen lassen, wenn das Modell fehlt"): while the preferred model is
-in effect and neither the task's organization nor the task owner holds a record of its program's family - the reason
-`credential` of `agent_hub.agents.review_child._access`, read live and kept nowhere (`NO_ACCESS_OF_TASKS`) -, the hub's
+in effect and neither the task's organization nor the task owner holds a record of its program's family, nor did a
+person release one for the organization that a device of it opens (`_released_to`) - the reason `credential` of
+`agent_hub.agents.review_child._access`, read live and kept nowhere (`NO_ACCESS_OF_TASKS`) -, the hub's
 one Review 2 decision for that task's pull requests is the base's `review2_model` before any reviewer is asked for:
 every gate counts it (`models_of_pulls`, `for_pulls`, `models_of_tasks`), the device state names it for the task
 (`review2_task_models`, `task_models`), so `github.get_pull_request` names it (`agent_runner.github.review2_decision.
@@ -69,6 +76,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import Combination
 from agent_hub.crypto.ids import uuid7
 
 Connection = psycopg.Connection[Any]
@@ -108,55 +116,59 @@ class Fallback:
     preferred: str
     program: str
     reason: str
+    combination: Combination | None = None
+    """The reviewer's own combination, of the first program, for a task that runs the preferred model's program itself:
+    the task's pin does not allow the base's model. None for a first-program task, whose own pin does."""
 
 
 START_FAILED_SQL = (
-    "SELECT EXISTS (SELECT 1 FROM hub.session s JOIN hub.session_combination sc ON sc.session_id = s.id"
+    "SELECT EXISTS (SELECT 1 FROM hub.session s LEFT JOIN hub.session_combination sc ON sc.session_id = s.id"
+    " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " WHERE s.task_id = %s AND s.created_at >= %s AND s.state = 'failed' AND s.first_working_at IS NULL"
-    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted' AND sc.agent_program = %s"
+    " AND s.state_reason IS DISTINCT FROM 'capacity_exhausted'"
+    " AND COALESCE(sc.agent_program, c.agent_program) = %s AND s.requested_model = %s"
     " AND (s.state_reason IS DISTINCT FROM 'stalled' OR EXISTS (SELECT 1 FROM hub.session_transition t"
     " WHERE t.session_id = s.id AND t.state = 'vm_ready')))"
 )
 """A reviewer of the program for the task failed before it worked, created within `start_window`: the task's sessions
-of the window by the index `session_task` (task, creation), each probing `hub.session_combination` by its primary key
-(only a review child of the second program has a row there, `agent_hub.agents.review_child.pin`). One a device had no
-room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out, and so is one whose start the hub
-ended because its device gave it no VM (`stalled` without a transition `vm_ready`, read by the primary key of
-`hub.session_transition`; `agent_hub.failover.watchdog.PLACE_SECONDS`, ADR-2928): devices never decide the model of a
+of the window by the index `session_task` (task, creation) that asked for the preferred model, each probing its own and
+its task's combination by their primary keys: a reviewer of a first-program task has its own one
+(`agent_hub.agents.review_child.pin`), one of a task of the program runs the task's. One a
+device had no room for (`capacity_exhausted`, `agent_hub.sessions.child_retry.REASON`) is left out, and so is one whose
+start the hub ended because its device gave it no VM (`stalled` without a transition `vm_ready`, read by the primary key
+of `hub.session_transition`; `agent_hub.failover.watchdog.PLACE_SECONDS`, ADR-2928): devices never decide the model of a
 review (module docstring)."""
 
 
-def start_failed(connection: Connection, task: UUID, program: str, now: datetime) -> bool:
-    """Whether a reviewer of `program` for `task` failed before it worked within `start_window`, for another reason
-    than a device without room or without a VM for it (`START_FAILED_SQL`)."""
-    row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program)).fetchone()
+def start_failed(connection: Connection, task: UUID, program: str, model: str, now: datetime) -> bool:
+    """Whether a reviewer of `program` on `model` for `task` failed before it worked within `start_window`, for
+    another reason than a device without room or without a VM for it (`START_FAILED_SQL`)."""
+    row = connection.execute(START_FAILED_SQL, (task, now - start_window(), program, model)).fetchone()
     return bool(row is not None and row[0])
 
 
 def quota_used_up(
-    connection: Connection, *, owner_ref: UUID, keys: Sequence[str], family: str, model: str, now: datetime
+    connection: Connection, *, owner: UUID, held: Iterable[Any], family: str, model: str | None, now: datetime
 ) -> bool:
-    """Whether the subscription of `family` that `owner_ref` holds (the organization or the task owner) is used up for
-    `model` by the access decision's rule (`agent_hub.models.access._subscription_step`): a limit the hub keeps of it
-    under `keys` that holds now - used up (`limits.EXHAUSTED`), refused by its provider (`limits.BLOCKED`) or refusing
-    `model` (`limits.REFUSED_MODEL`) -, or its newest reading with a used-up window (`quotas.subscription_state`)."""
-    from agent_hub.models import limits, quotas  # noqa: PLC0415 - the models package imports the agents package
+    """Whether the own subscription of `family` that `owner` holds is used up for `model` by the access decision's rule
+    (`agent_hub.models.access.own_step`): by one of the limits `held` the hub keeps of it that hold now (`_limited`), or
+    by its newest reading with a used-up window (`quotas.subscription_state`)."""
+    from agent_hub.models import quotas  # noqa: PLC0415 - the models package imports the agents package
     from agent_hub.subscriptions.store import family_reading  # noqa: PLC0415 - the same
 
-    held = [limit for found in limits.active(connection, keys, now).values() for limit in found]
     if _limited(held, model):
         return True
-    reading = family_reading(connection, owner_ref, family)
+    reading = family_reading(connection, owner, family)
     return reading is not None and quotas.subscription_state(reading["windows"], now) is not None
 
 
-def _limited(held: Iterable[Any], model: str) -> bool:
-    """One of the limits `held` of a subscription makes it unusable for `model` (`quota_used_up`)."""
+def _limited(held: Iterable[Any], model: str | None) -> bool:
+    """One of the limits `held` of a subscription makes it unusable for a new session on `model` (`quota_used_up`): a
+    deferral as well, which holds for new placements (`access.KEPT`)."""
     from agent_hub.models import limits  # noqa: PLC0415 - the models package imports the agents package
 
     return any(
-        limit.kind in (limits.EXHAUSTED, limits.BLOCKED)
-        or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
+        limit.kind in limits.STATE_KINDS or (limit.kind == limits.REFUSED_MODEL and limit.model == model)
         for limit in held
     )
 
@@ -167,13 +179,14 @@ def judged(
     primary: UUID | None,
     primary_key: str,
     *,
-    model: str,
+    model: str | None,
     now: datetime,
 ) -> tuple[set[UUID], bool]:
-    """The usable ones among the records `records` of one organization that holds further ones (ADR-1882), and whether
-    another one is used up: each by `quota_used_up`'s rule over its own limits - the `primary` one also over those of
-    the family's key `primary_key` - and its own newest reading. One that needs a login (`access.NEEDS_LOGIN`) is
-    neither usable nor used up. Three statements for all of them, never one per record (ADR-1191)."""
+    """The usable ones among the verified records `records` of one organization (ADR-1882,
+    `review_child._verified`), and whether another one is used up: each by `quota_used_up`'s rule over its own limits -
+    the `primary` one also over those of the family's key `primary_key` - and its own newest reading. One that needs a
+    login (`access.NEEDS_LOGIN`) is neither usable nor used up. Three statements for all of them, never one per record
+    (ADR-1191)."""
     from agent_hub.models import access, limits, quotas  # noqa: PLC0415 - as in `quota_used_up`
     from agent_hub.subscriptions.store import readings_of  # noqa: PLC0415 - the same
 
@@ -256,19 +269,25 @@ def models_of_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -
     return found
 
 
+SERVES_OWNER = (
+    "EXISTS (SELECT 1 FROM hub.subscription_use su WHERE su.credential_id = {c}.id AND su.orgs ? {c}.owner_id::text)"
+)
+"""`agent_hub.subscriptions.shared.SERVES_OWNER`, whose imports reach this package (a test keeps both equal): the use of
+an organization's record names the organization."""
 NO_ACCESS = (
     " NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.org_id AND c.kind = %(org_kind)s"
-    " AND c.owner_kind = 'org' AND c.is_primary)"
+    " AND c.owner_kind = 'org' AND c.is_primary AND " + SERVES_OWNER.format(c="c") + ")"
     " AND NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.owner_id = t.owner_id"
     " AND c.kind = ANY(%(owner_kinds)s::text[]) AND c.is_primary)"
 )
-"""A task `t` whose organization holds no primary record of the family's subscription and whose owner holds no own
-record of the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of `review_child._access`,
-read live, unless a further record of the organization serves (`HOLDS_FURTHER`, `_unstartable`). Each is a probe of the
-unique index `credential_owner_primary`."""
+"""A task `t` whose organization holds no primary record of the family's subscription that serves it and whose owner
+holds no own record of the family (`agent_hub.agents.review_child.record_kinds`): the reason `credential` of
+`review_child._access`, read live, unless a further record of the organization or one a person released for it serves
+(`HOLDS_FURTHER`, `_unstartable`).
+Each is a probe of the unique index `credential_owner_primary`."""
 HOLDS_FURTHER = (
     "EXISTS (SELECT 1 FROM hub.credential h WHERE h.owner_id = t.org_id AND h.kind = {kind}"
-    " AND h.owner_kind = 'org' AND NOT h.is_primary)"
+    " AND h.owner_kind = 'org' AND NOT h.is_primary AND " + SERVES_OWNER.format(c="h") + ")"
 )
 """The organization of the task `t` holds a further record of the kind `{kind}` (ADR-1882): one probe of the index
 `credential_owner_kinds` that stops at its first further row. Whether it serves is `_unstartable`'s to say."""
@@ -293,17 +312,45 @@ organization and whether it holds a further record: the links of each over the i
 task by its primary key, then at most four index probes per task."""
 
 
-def _unstartable(connection: Connection, rows: Iterable[tuple[Any, str, bool]]) -> list[Any]:
-    """The items among `rows` that cannot start the preferred model - `(item, organization, whether that one holds a
-    further record)`, each without a primary and an own record (`NO_ACCESS`): a further record serves only while a
-    device of its organization opens it, by the rule of the reviewer's access walk (`shared.taking_further`,
-    `review_child._access`), so what the hub names before a reviewer is asked for is what the request then decides. One
-    statement for the organizations of all of them, none while none holds a further record."""
+def _unstartable(connection: Connection, rows: Iterable[tuple[Any, str, bool]], program: str) -> list[Any]:
+    """The items among `rows` that cannot start the preferred model of `program` - `(item, organization, whether that
+    one holds a further record)`, each without a primary and an own record (`NO_ACCESS`): a further record serves only
+    while a device of its organization opens it, by the rule of the reviewer's access walk (`shared.taking_further`,
+    `review_child._access`), and so does one a person released for the organization (`_released_to`), so what the hub
+    names before a reviewer is asked for is what the request then decides. The one exception is an organization's own
+    record the hub's verdict does not verify: it counts as held here, and the request, which asks the verdict
+    (`review_child._verified`), then falls back with `credential`. One statement for the organizations of all of them
+    that hold a further record, and one for the others (`_released_to`); none without a row."""
     from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach this package
 
     found = list(rows)
-    opened = shared.taking_further(connection, {org for _item, org, further in found if further})
-    return [item for item, org, further in found if not further or org not in opened]
+    served = shared.taking_further(connection, {org for _item, org, further in found if further})
+    served |= _released_to(connection, {org for _item, org, _further in found} - served, program)
+    return [item for item, org, _further in found if org not in served]
+
+
+def _released_to(connection: Connection, orgs: set[str], program: str) -> set[str]:
+    """Those of `orgs` a reviewer of `program` can start in on a subscription a person released for them, by name or
+    through the operator's pool, as `review_child._access` counts it: the hub's verdict verifies it and a device of the
+    organization opens it, of the pool alone a platform device (`shared.Release.only_pooled`). One statement while no
+    device of `orgs` opens such a record, none without an organization."""
+    from agent_hub.agents import review_child  # noqa: PLC0415 - the review child imports this module
+    from agent_hub.device.features import PROGRAM_PERSONAL  # noqa: PLC0415 - as `shared` in `_unstartable`
+    from agent_hub.subscriptions import shared, verdict  # noqa: PLC0415 - the same
+
+    opening = shared.taking_further(connection, orgs, PROGRAM_PERSONAL)
+    kind, _own = review_child.record_kinds(program)
+    if not opening or kind is None:
+        return set()
+    platform = review_child._platform(connection)
+    lent = shared.lent(connection, sorted(opening), platform, kind)
+    if not lent:
+        return set()
+    judged = verdict.of_records(connection, [(item.id, item.owner) for item in lent], platform, kinds=(kind,))
+    verified = [item for item in lent if judged[item.id] == verdict.VERIFIED]
+    named = {org for item in verified for org in item.named}
+    pooled = {org for item in verified for org in item.pooled} - named
+    return named | shared.taking_further(connection, pooled, PROGRAM_PERSONAL, platform=True)
 
 
 def _in_effect() -> list[tuple[str, str, str]]:
@@ -331,15 +378,15 @@ def task_models(connection: Connection, tasks: Iterable[UUID | str]) -> dict[str
     """`review2_task_models` of the device state (module docstring, "A task that cannot start the preferred model at
     all"): per task of `tasks` none of whose accesses can start a preferred model in effect, that preferred model with
     the base's `review2_model` Review 2 names instead (`{preferred: model}`); none for every other task. One statement
-    per preferred model in effect (`_unstartable` adds one where an organization holds further records alone), none
-    while no preferred model is in effect."""
+    per preferred model in effect (`_unstartable` adds its own only where a task is without a primary and an own
+    record), none while no preferred model is in effect."""
     wanted = sorted({str(task) for task in tasks})
     found: dict[str, dict[str, str]] = {}
     if not wanted:
         return found
     for preferred, program, model in _in_effect():
         rows = connection.execute(NO_ACCESS_OF_TASKS, {"tasks": wanted, **_kinds(program)}).fetchall()
-        for task in _unstartable(connection, rows):
+        for task in _unstartable(connection, rows, program):
             found.setdefault(str(task), {})[preferred] = model
     return found
 
@@ -365,7 +412,8 @@ def _access_joins(index: int) -> tuple[str, str]:
     further = HOLDS_FURTHER.format(kind=f"%(org_kind_{index})s")
     joins = (
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.org_id"
-        f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' AND c.is_primary LIMIT 1) {org} ON true"
+        f" AND c.kind = %(org_kind_{index})s AND c.owner_kind = 'org' AND c.is_primary"
+        f" AND {SERVES_OWNER.format(c='c')} LIMIT 1) {org} ON true"
         f" LEFT JOIN LATERAL (SELECT 1 AS found FROM hub.credential c WHERE c.owner_id = t.owner_id"
         f" AND c.kind = ANY(%(owner_kinds_{index})s::text[]) AND c.is_primary LIMIT 1) {own} ON true"
     )
@@ -377,8 +425,8 @@ def of_tasks_and_models(
 ) -> tuple[dict[str, dict[str, str]], dict[str, dict[str, str]]]:
     """`of_tasks` and `task_models` of `tasks` in one statement (`OF_TASKS_LIVE`), for the device state, whose request
     so reads the fallbacks and the live read of its tasks with the statement it ran for the fallbacks alone (ADR-1191;
-    `_unstartable` adds one only where an organization holds further records alone); while no preferred model is in
-    effect, `of_tasks` alone."""
+    `_unstartable` adds its own only where a task is without a primary and an own record); while no preferred model is
+    in effect, `of_tasks` alone."""
     wanted = sorted({str(task) for task in tasks})
     if not wanted:
         return {}, {}
@@ -403,8 +451,8 @@ def of_tasks_and_models(
         for index, further in enumerate(row[6:]):
             if further is not None:
                 without[index].append((task, str(row[5]), bool(further)))
-    for (preferred, _program, model), found in zip(effect, without, strict=True):
-        for task in _unstartable(connection, found):
+    for (preferred, program, model), found in zip(effect, without, strict=True):
+        for task in _unstartable(connection, found, program):
             models.setdefault(task, {})[preferred] = model
     return fallbacks, models
 
@@ -412,8 +460,8 @@ def of_tasks_and_models(
 def unstartable_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]]) -> dict[tuple[UUID, int], str]:
     """Per pull request of `pulls` (`(repo_id, number)`) one of whose linked tasks cannot start a preferred model in
     effect (`NO_ACCESS_OF_PULLS`), the base's `review2_model` Review 2 of it names instead - the hub's one decision for
-    that pull request (module docstring). One statement per preferred model in effect (`_unstartable` adds one where an
-    organization holds further records alone)."""
+    that pull request (module docstring). One statement per preferred model in effect; `_unstartable` adds its own only
+    where a linked task is without a primary and an own record."""
     wanted = sorted({(UUID(str(repo)), int(number)) for repo, number in pulls})
     found: dict[tuple[UUID, int], str] = {}
     if not wanted:
@@ -421,9 +469,8 @@ def unstartable_pulls(connection: Connection, pulls: Iterable[tuple[UUID, int]])
     repos, numbers = [repo for repo, _ in wanted], [number for _, number in wanted]
     for _preferred, program, model in _in_effect():
         rows = connection.execute(NO_ACCESS_OF_PULLS, {"repos": repos, "numbers": numbers, **_kinds(program)})
-        for key in _unstartable(
-            connection, [((UUID(str(row[0])), int(row[1])), str(row[2]), bool(row[3])) for row in rows.fetchall()]
-        ):
+        without = [((UUID(str(row[0])), int(row[1])), str(row[2]), bool(row[3])) for row in rows.fetchall()]
+        for key in _unstartable(connection, without, program):
             found.setdefault(key, model)
     return found
 

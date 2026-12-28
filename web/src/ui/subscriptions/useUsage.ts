@@ -33,6 +33,7 @@ import { cachedSelector } from '../hooks/cachedSelector';
 import { useStore } from '../hooks/useStore';
 import { knownPersonName, personName } from '../names/names';
 import { useAppEnv } from '../shell/context';
+import { useRowAddresses } from './served';
 import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
@@ -125,10 +126,13 @@ export function useUsage(period: UsagePeriod, range: DayRange, subscription?: st
 }
 
 export interface UsageNames {
-  /** The name of a subscription: its e-mail address, or why none is shown with its ID and the repair (`title` and
-   *  `missingText` of `texts.ts`); one of another owner (`shared`) has its ID behind the copy control as well. */
+  /** The name of a subscription: its e-mail address (`title` of `texts.ts`); one of another owner (`shared`) has its ID
+   *  behind the copy control as well. */
   readonly title: (usage: SubscriptionUsage) => string;
   readonly shared: (usage: SubscriptionUsage) => boolean;
+  /** The entries of the answer the pages show and count: one without an address is left out (ADR-1892 section 6e), one
+   *  whose address only does not open here, or is not read yet, stays. */
+  readonly listed: readonly SubscriptionUsage[];
   /** A person by the names of the active organization, oneself as "you"; one it does not name by the names of any
    *  other organization of the user (`nameOrgs`): a subscription of the workspace (ADR-896) shows every member of the
    *  user's organizations that may use it, the operator's pool those of several. */
@@ -156,13 +160,19 @@ function directoriesSelector(rows: readonly SubscriptionRow[]): Selector<readonl
   );
 }
 
-/** The names of the pages (module comment), for the user's subscriptions `rows`. */
-export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
+const NO_USAGE: readonly SubscriptionUsage[] = [];
+
+/** The names of the pages (module comment), for the user's subscriptions `rows` and the entries of the hub's answer. */
+export function useUsageNames(
+  rows: readonly SubscriptionRow[],
+  entries: readonly SubscriptionUsage[] = NO_USAGE,
+): UsageNames {
   const { app } = useAppEnv();
-  const { t, title, missingText } = useTexts();
+  const { t, title, titleById } = useTexts();
   const org = useStore((state) => state.session.activeOrg, app.store);
   const me = useStore((state) => state.me.userId, app.store);
   const directory = useStore(selectDirectory(org ?? ''), app.store);
+  const addressOf = useRowAddresses(entries.filter((usage) => !usage.own));
   const directories = useStore(
     useMemo(() => directoriesSelector(rows), [rows]),
     app.store,
@@ -170,16 +180,19 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
   return useMemo(() => {
     const byKey = new Map(rows.map((row) => [row.key, row]));
     // every subscription by its e-mail address (owner order of 2026-12-23, `title` of `texts.ts`), never by its owner's
-    // name: a row of the list as the list titles it (a shared row with the address its record carries, opened by the
-    // load of the list); one the list no longer holds (removed, or no longer shared with the reader) says that with its
-    // ID - the reader may no longer see its address
+    // or its label: one of another owner by the address its entry carries (ADR-1892 section 6e) and, until that is
+    // opened, by the one its row of the list carries; an own one as the list titles it, one the list does not hold is
+    // not shown
     const shared = (usage: SubscriptionUsage) => !usage.own && !usage.primary;
+    const named = (usage: SubscriptionUsage): boolean =>
+      byKey.has(usage.subscriptionId) || (!usage.own && usage.address !== null);
     return {
       shared,
+      listed: entries.filter(named),
       title: (usage) => {
         const row = byKey.get(usage.subscriptionId);
-        if (row !== undefined) return title(row);
-        return missingText('gone', usage.subscriptionId);
+        if (!usage.own) return titleById(usage.subscriptionId, addressOf(usage) ?? row?.shared?.address ?? null);
+        return row === undefined ? titleById(usage.subscriptionId, null) : title(row);
       },
       person: (id) => {
         if (id === me) return t('subusage.you');
@@ -191,5 +204,5 @@ export function useUsageNames(rows: readonly SubscriptionRow[]): UsageNames {
         return personName(t, directory, id);
       },
     };
-  }, [rows, t, directory, directories, me, title, missingText]);
+  }, [rows, entries, t, directory, directories, me, title, titleById, addressOf]);
 }

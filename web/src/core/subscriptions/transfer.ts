@@ -8,13 +8,18 @@
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
 //   starts no job -, records the job (`POST /v1/orgs/{org}/subscription-transfers`), seals the record for the new owner
 //   under its newest epoch with the same ID and the next version and stores it (`PUT .../items/{id}`). The hub moves no
-//   key and sees no body; there is never a second copy of a login.
+//   key and sees no body; there is never a second copy of a login. The sealed body names whom the record serves at its
+//   new owner (`servedBy`).
+// - The same write stores the account's address for the new owner and for the members of the organizations that may see
+//   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does
+//   not move: `address_required`, before any job is started.
 // - A login of the second provider whose access token is renewed within the next minutes does not move (`renewal_due`):
 //   the provider rotates the refresh token with every renewal, and one written to the former owner after the move would
 //   leave the moved record with a dead one. A newer version stored before the write is opened and sealed again, once.
-// - One account, one record: a login of the second provider whose account the organization already holds is refused
-//   before any job (`same_account`), since both would share one quota. The organization's records that do not open here
-//   cannot be compared: the move goes on and names them (`NotCompared`).
+// - One account, one record: a login of either provider whose account the organization already holds is refused before
+//   any job (`same_account`), since both would share one quota. The organization's records of the provider that do not
+//   open here cannot be compared, nor two logins of which one names no address: the move goes on and names them
+//   (`NotCompared`).
 // - A move whose answer was lost, or that ended before its write, leaves the job's item pending. The same move started
 //   again finds it (`409 conflict` `duplicate` with its `transfer_id`) and goes on with exactly that job when the user
 //   started it in the same direction; any other pending move is `transfer_pending`.
@@ -24,13 +29,22 @@ import { bodyJson } from '../encoding/json';
 import { formatTime } from '../encoding/time';
 import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
+import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from '../credentials/address';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
 import { currentKey, ownKeys } from '../credentials/records';
-import { fetchSubscription, kindOfProvider, openSubscription, type Program } from '../credentials/subscriptions';
+import {
+  emailOf,
+  fetchSubscription,
+  isUse,
+  kindOfProvider,
+  mirrorOfUse,
+  openSubscription,
+  type Program,
+} from '../credentials/subscriptions';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
-import { PROGRAM_KIND } from './addresses';
+import { readStoredAddress } from './addresses';
 import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
@@ -53,6 +67,8 @@ interface OpenedLogin {
   readonly id: string;
   readonly version: number;
   readonly body: Record<string, unknown>;
+  /** The address of its account: the one the body names, else the one the hub holds for the present owner. */
+  readonly email: string;
 }
 
 interface Move {
@@ -71,7 +87,8 @@ function moveOf(context: RequestsContext, org: string, provider: Program, direct
   return { org, provider, direction, userId, identity };
 }
 
-/** Opens the record `id` at its present owner (module comment). */
+/** Opens the record `id` at its present owner with the address of its account (`address_required` when nobody can name
+ *  it). */
 async function open(context: RequestsContext, move: Move, id: string): Promise<OpenedLogin> {
   const toOrg = move.direction === 'to_org';
   const answer = await fetchSubscription(context, id, toOrg && move.provider === 'openai');
@@ -79,7 +96,12 @@ async function open(context: RequestsContext, move: Move, id: string): Promise<O
   const keys = toOrg ? await ownKeys(context, move.userId, move.identity) : await orgKeys(context, move.org);
   const found = await openSubscription(context, id, answer, keys, toOrg ? undefined : move.org);
   if (found.provider !== move.provider) throw new RequestError('header_invalid');
-  return { id, version: found.header.version as number, body: { ...found.body } };
+  const version = found.header.version as number;
+  const present = toOrg ? { owner: move.userId } : { owner: move.org, org: move.org };
+  const email =
+    emailOf(found.provider, found.body) ?? (await readStoredAddress(context, { id, version, ...present }, keys));
+  if (email === null) throw new RequestError(ADDRESS_REQUIRED);
+  return { id, version, body: { ...found.body }, email };
 }
 
 /** `renewal_due` for a login of the second provider that is renewed within the next minutes (module comment). */
@@ -89,26 +111,29 @@ function checkRenewal(context: RequestsContext, move: Move, login: OpenedLogin):
   if (context.now() >= expiry - RENEW_BEFORE_MS - MOVE_MARGIN_MS) throw new RequestError('renewal_due');
 }
 
-/** `same_account` when the organization already holds a login of the account (module comment); else its records that do
- *  not open here, so were not compared. */
-async function checkAccount(context: RequestsContext, org: string, login: OpenedLogin): Promise<NotCompared[]> {
-  const ours = accountOf(login.body);
-  if (ours.email === null) return [];
+/** `same_account` when the organization already holds a login of the account (module comment); else its records of the
+ *  provider that were not compared. A record that holds no login, on either side, has no account to compare. */
+async function checkAccount(context: RequestsContext, move: Move, login: OpenedLogin): Promise<NotCompared[]> {
+  if (login.body.token === undefined) return [];
+  const { org, provider } = move;
+  const ours = { ...accountOf(login.body, provider), email: login.email.toLowerCase() };
   const answer = await orgList(context, org);
-  const rows = isRecord(answer) ? orgRows(answer).filter((row) => row.provider === 'openai') : [];
+  const rows = isRecord(answer) ? orgRows(answer).filter((row) => row.provider === provider) : [];
   if (rows.length === 0) return [];
   const keys = await orgKeys(context, org);
   const notCompared: NotCompared[] = [];
   for (const row of rows) {
-    let theirs;
+    let opened;
     try {
-      const held = { owner_id: org, record: row.record };
-      theirs = accountOf((await openSubscription(context, row.id, held, keys, org)).body);
+      opened = await openSubscription(context, row.id, { owner_id: org, record: row.record }, keys, org);
     } catch (error) {
-      notCompared.push({ id: row.id, code: requestErrorCode(error) });
+      notCompared.push({ id: row.id, provider, code: requestErrorCode(error) });
       continue;
     }
-    if (sameAccount(ours, theirs)) throw new RequestError('same_account');
+    if (opened.body.token === undefined) continue;
+    const theirs = accountOf(opened.body, provider);
+    if (theirs.email === null) notCompared.push({ id: row.id, provider, code: 'no_address' });
+    else if (sameAccount(ours, theirs)) throw new RequestError('same_account');
   }
   return notCompared;
 }
@@ -135,7 +160,7 @@ async function pendingJob(context: RequestsContext, move: Move, id: string, job:
 /** Records the job of one subscription, or finds the pending one of the same move; its ID. */
 async function startJob(context: RequestsContext, move: Move, id: string): Promise<string> {
   const job = uuid7(context.now());
-  const filter = move.provider === 'openai' ? `program=${PROGRAM_KIND}` : 'web';
+  const filter = move.provider === 'openai' ? `program=${kindOfProvider(move.provider)}` : 'web';
   try {
     await context.client.request('POST', base(move.org), {
       body: { id: job, direction: move.direction, filter, subscriptions: [id] },
@@ -152,7 +177,7 @@ async function startJob(context: RequestsContext, move: Move, id: string): Promi
 }
 
 /** A `conflict` in the words of the direction: the new owner holds a login of the second provider and takes no other -
- *  a person never, an organization while further ones are switched off. */
+ *  an organization while further ones are switched off, a person at a hub from before 2026-12-27. */
 function exists(error: HubError, move: Move): unknown {
   if (error.code === 'conflict' && detailOf(error).reason === 'exists')
     return new RequestError(move.direction === 'to_org' ? 'program_further_off' : 'program_exists');
@@ -166,22 +191,60 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
     : currentKey(context, move.userId, move.identity);
 }
 
+/** Whether the hub does not know a field of the request: it names the object that holds the field, here the whole body
+ *  (`''`), and nothing else. `/use` is the refusal of a hub that knows the field and not this use. */
+function unknownField(error: HubError): boolean {
+  const { pointers } = detailOf(error);
+  return error.code === 'request_invalid' && Array.isArray(pointers) && pointers.length === 1 && pointers[0] === '';
+}
+
+/** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
+ *  `agent_platform.orgsubs`). At the organization a record of the first provider without a use names the organization,
+ *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
+ *  the second provider without one. Back at the user a use that names this organization alone ends, for both:
+ *  it is the organization's own, and a person's record serves others only by the person's choice. */
+function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
+  if (move.direction === 'to_org') {
+    if (move.provider !== 'claude' || body.use !== undefined) return body;
+    return { ...body, use: { pool: false, orgs: [move.org] } };
+  }
+  const { use, ...rest } = body;
+  const own = isUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === move.org;
+  return own ? rest : body;
+}
+
 /** Seals the opened record for its new owner and stores it as the job's item; false when a newer version is stored. */
 async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
+  const body = { ...servedBy(move, login.body), email: login.email };
   const { epoch, key } = await targetKey(context, move);
+  const toOrg = move.direction === 'to_org';
+  const owner = toOrg ? move.org : move.userId;
+  const sealedFor = { id: login.id, owner, epoch, key };
+  const state = context.store.getState();
+  const address = await (toOrg
+    ? addressFields(state, sealedFor, login.email, [move.org])
+    : addressFields(state, sealedFor, login.email, [], ownOrgs(state)));
   const header = newHeader({
     id: login.id,
-    owner: move.direction === 'to_org' ? move.org : move.userId,
+    owner,
     kind: kindOfProvider(move.provider),
     version: login.version + 1,
     epoch,
     author: move.userId,
     ts: formatTime(context.now()),
   });
-  const record = await sealCredential(key, header, bodyJson(login.body), move.identity.sig.privateKey);
+  const record = await sealCredential(key, header, bodyJson(body), move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
+  const item = { record, expected_version: login.version, ...address };
+  // the mirror of the sealed use, as every write of a record sends it
+  const use = mirrorOfUse(body, move.direction === 'to_org' ? move.org : undefined);
+  const put = (sent: unknown): Promise<unknown> => context.client.request('PUT', path, { body: sent });
   try {
-    const answer = await context.client.request('PUT', path, { body: { record, expected_version: login.version } });
+    const answer = await put({ ...item, ...use }).catch((error: unknown) => {
+      // a hub from before 2026-12-27 knows no `use` here
+      if (use.use !== undefined && error instanceof HubError && unknownField(error)) return put(item);
+      throw error;
+    });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
     return true;
   } catch (error) {
@@ -191,8 +254,12 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
 }
 
 async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<void> {
-  // the organization's first key is made before the job, as the agent tool makes it
-  if (move.direction === 'to_org') await ensureOrgKey(context, move.org);
+  if (move.direction === 'to_org') {
+    // the organization's first key is made before the job, as the agent tool makes it, and no job starts whose record
+    // this browser cannot seal the address of for the members
+    await ensureOrgKey(context, move.org);
+    await orgAddresses(context.store.getState(), login.id, login.email, [move.org]);
+  }
   const job = await startJob(context, move, login.id);
   if (await store(context, move, job, login)) return;
   // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
@@ -202,7 +269,7 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
 }
 
 /** Moves a subscription of the user to the organization (module comment). The answer names the organization's records
- *  the login was not compared with. */
+ *  of its provider the login was not compared with. */
 export async function moveToOrg(
   context: RequestsContext,
   org: string,
@@ -211,7 +278,7 @@ export async function moveToOrg(
   const move = moveOf(context, org, target.provider, 'to_org');
   const login = await open(context, move, target.id);
   checkRenewal(context, move, login);
-  const notCompared = target.provider === 'openai' ? await checkAccount(context, org, login) : [];
+  const notCompared = await checkAccount(context, move, login);
   await run(context, move, login);
   return notCompared;
 }

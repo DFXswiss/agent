@@ -121,10 +121,12 @@ held no eligible subscription and excluded one because the device's runner refus
 decision was made. Only the organization's subscriptions, of either agent program, are candidates of that kind: the
 owner's own record the runner refuses is never a logged candidate (`agent_hub.models.access`, its own step ends
 `unusable`), and point 2a of the placement keeps such a session off the device
-(`agent_hub.scheduler.reach._OWN_REFUSED`). Read by the unique index `(session_id, seq)` of `hub.access_decision` and
-`access_limit_key` between the decision and `agent_hub.models.limits.RUNNER_REFUSED_TIME` before it - every refusal
-holds that long (`limits.refuse`), so the read stays within the refusals of that time, however long the key's history
-is."""
+(`agent_hub.scheduler.reach._OWN_REFUSED`). An own record that is dead as well - its provider refused it or it needs a
+login - is logged as refused: the candidate `own` with the reason `blocked` or `token` (`access.Reader.logged`), never
+`runner_refused`, so it counts as no failure of the device either. Read by the unique index `(session_id, seq)` of
+`hub.access_decision` and `access_limit_key` between the decision and
+`agent_hub.models.limits.RUNNER_REFUSED_TIME` before it - every refusal holds that long (`limits.refuse`), so the read
+stays within the refusals of that time, however long the key's history is."""
 
 FAILURES_SQL = (
     "SELECT device_id::text, count(*) FROM ("
@@ -243,8 +245,9 @@ def avoided_child(connection: Connection, session_id: UUID | str) -> str | None:
 
 def device_access(connection: Connection, session_id: UUID | str) -> bool:
     """The session's start got no model access because of its device (`DEVICE_ACCESS`): its newest access decision on
-    its device named none and excluded a subscription for a reason of the device. The platform's attempt after such a
-    failure (`agent_hub.sessions.recovery`) is placed on another device (`avoided`)."""
+    its device named none, held no eligible subscription and excluded one as `runner_refused` for a reason of the
+    device - not one that is blocked or used up as well, which is logged as that. The platform's attempt after such a
+    failure (`agent_hub.sessions.recovery`) avoids the device while another one is eligible (`avoided`)."""
     row = connection.execute(
         "SELECT 1 FROM hub.session s WHERE s.id = %(session)s AND s.device_id IS NOT NULL AND "
         + DEVICE_ACCESS.format(session="s"),

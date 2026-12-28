@@ -1,28 +1,30 @@
 // The agents of a task in the situation view (06-web.md sections 4.0 and 4.0a, ADR-076 section 4, ADR-095): loaded
-// only when an entry is opened (`GET /v1/tasks/{task}`, which lists at most 100 sessions), the main agent with its
-// subagents indented below the agent they report to, each with its handle (`#42`, `#42.1.2`), its state, the person
+// only when an entry is opened, the ten newest of the hub's list (`GET /v1/tasks/{task}/sessions`), the main agent with
+// its subagents indented below the agent they report to, each with its handle (`#42`, `#42.1.2`), its state, the person
 // whose instruction started it ("triggered by"), a subagent's purpose where the browser can open the sealed parameters
-// of its `subagent.request`, and the GitHub identity of a subagent that acts with another one than the task; at most
-// `TREE_MAX` are shown, the rest are counted ("N more").
+// of its `subagent.request`, and the GitHub identity of a subagent that acts with another one than the task. An agent
+// whose parent is not among the ten stands at the top with its own handle (`partialTree`). With more of them one link
+// with the hub's number leads to every agent of the task, the list page of its sessions.
 import { useEffect, useMemo, useState } from 'react';
 import { taskNumber } from '../../../core/agents/name';
-import { TREE_MAX } from '../../../core/attention/view';
-import { OPERATION_KINDS } from '../../../core/operations/load';
+import { OPERATION_KINDS } from '../../../core/operations/kinds';
 import {
   flatten,
   indentLevel,
   nodeHandle,
   ownIdentity,
+  partialTree,
   type SessionNode,
-  sessionTree,
 } from '../../../core/sessions/tree';
+import { loadNewestSessions, type NewestSessions, SESSIONS_COUNTED } from '../../../core/sessions/newest';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { pullOnce } from '../../../core/tasks/pull';
-import { loadTask, sendErrorCode } from '../../../core/tasks/send';
-import { formatNumber } from '../../../core/i18n';
+import { sendErrorCode } from '../../../core/tasks/send';
 import '../../../core/i18n/lazy/mainagent';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
 import { RoleBadge } from '../../profiles/RoleBadge';
 import { useAppEnv } from '../../shell/context';
 import { IdentityName } from '../../settings/sections/github/identities';
@@ -43,93 +45,118 @@ export function nodeLabel(
   return t('attention.tree.subagent', { path: handle ?? node.path.join('.') });
 }
 
+/** One agent of the tree with what its row shows. */
+interface AgentNode {
+  readonly node: SessionNode;
+  readonly row: TaskRow;
+  readonly number: number | null;
+  readonly orgName: string | null;
+}
+
+const nodeKey = (item: AgentNode): string => item.node.entry.row.session_id;
+
+function NodeRow({ item }: RowProps<AgentNode>) {
+  const { t } = useI18n();
+  const { node, row, number, orgName } = item;
+  const session = node.entry.row;
+  const origin = originOf(node.entry);
+  const identity = ownIdentity(node, row.github_identity ?? null);
+  return (
+    <div
+      className={`flex flex-wrap items-center gap-2 text-sm ${INDENT[indentLevel(node.depth)]}`}
+      data-testid="attention.tree.node"
+      data-depth={node.depth}
+      data-session={session.session_id}
+      data-handle={nodeHandle(node, number) ?? ''}
+    >
+      <span>{nodeLabel(t, node, number)}</span>
+      <span
+        className="rounded bg-gray-100 px-2 text-xs text-gray-800"
+        data-testid="attention.tree.state"
+        data-state={session.state}
+      >
+        {t(`task.state.${session.state}`)}
+      </span>
+      <RoleBadge session={session.session_id} />
+      <TriggeredBy org={row.org_id} user={session.triggered_by} testId="attention.tree.triggered-by" />
+      {identity !== null && (
+        <span className="text-xs text-gray-700" data-testid="attention.tree.identity">
+          {t('mainagent.tree.identity')} <IdentityName id={identity} orgName={orgName} />
+        </span>
+      )}
+      {node.depth > 0 && origin !== null && <Purpose wg={row.wg_id} operation={origin} child={session.session_id} />}
+    </div>
+  );
+}
+
+type Status =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'ready'; readonly found: NewestSessions }
+  | { readonly kind: 'error'; readonly code: string };
+
 export function SessionTree({
   row,
   subagents,
   orgName,
 }: {
   readonly row: TaskRow;
+  /** The hub's number of the task's subagents: when it changes the list is read again. */
   readonly subagents: number;
   readonly orgName: string | null;
 }) {
   const { app } = useAppEnv();
-  const { t, locale, error } = useI18n();
+  const { t, error } = useI18n();
   const task = row.task_id;
-  const [status, setStatus] = useState<{ kind: 'loading' } | { kind: 'ready' } | { kind: 'error'; code: string }>({
-    kind: 'loading',
-  });
+  const [status, setStatus] = useState<Status>({ kind: 'loading' });
   useEffect(() => {
     let live = true;
-    loadTask(app.tasks, task).then(
-      () => live && setStatus({ kind: 'ready' }),
-      (failure: unknown) => live && setStatus({ kind: 'error', code: sendErrorCode(failure) }),
+    loadNewestSessions(app.tasks, task, OVERVIEW_LIMIT).then(
+      (found) => live && setStatus({ kind: 'ready', found }),
+      // a failed read again keeps the agents of the last good one
+      (failure: unknown) =>
+        live && setStatus((last) => (last.kind === 'ready' ? last : { kind: 'error', code: sendErrorCode(failure) })),
     );
-    // the purposes of the subagents (the sealed parameters of their `subagent.request`)
-    pullOnce(app.tasks, row.org_id, row.wg_id, { kinds: OPERATION_KINDS, task }).catch(() => 0);
     return () => {
       live = false;
     };
+  }, [app, task, subagents]);
+  useEffect(() => {
+    // the purposes of the subagents (the sealed parameters of their `subagent.request`)
+    pullOnce(app.tasks, row.org_id, row.wg_id, { kinds: OPERATION_KINDS, task }).catch(() => 0);
   }, [app, task, row.org_id, row.wg_id]);
   const sessions = useStore((state) => state.tasks.sessions, app.store);
-  const nodes = useMemo(() => flatten(sessionTree(sessions, task)), [sessions, task]);
-  const shown = nodes.slice(0, TREE_MAX);
-  const mains = nodes.filter((node) => node.depth === 0).length;
-  const more = Math.max(nodes.length, mains + subagents) - shown.length;
-  const number = taskNumber(row);
+  const found = status.kind === 'ready' ? status.found : null;
+  const items = useMemo(() => {
+    const entries = (found?.ids ?? []).flatMap((id) => sessions[id] ?? []);
+    const number = taskNumber(row);
+    return flatten(partialTree(entries)).map((node): AgentNode => ({ node, row, number, orgName }));
+  }, [found, sessions, row, orgName]);
   return (
     <div className="flex flex-col gap-1 px-2 pb-2" data-testid="attention.tree" data-status={status.kind}>
-      {status.kind === 'loading' && nodes.length === 0 && (
-        <p className="text-sm text-gray-600">{t('attention.tree.loading')}</p>
-      )}
+      {status.kind === 'loading' && <p className="text-sm text-gray-600">{t('attention.tree.loading')}</p>}
       {status.kind === 'error' && (
         <p role="alert" className="text-sm text-red-800" data-testid="attention.tree.error">
           {error(status.code).title}
         </p>
       )}
-      {status.kind === 'ready' && nodes.length === 0 && (
-        <p className="text-sm text-gray-600">{t('attention.tree.empty')}</p>
-      )}
-      {shown.length > 0 && (
-        <ul aria-label={t('attention.tree.label')} className="flex flex-col gap-1">
-          {shown.map((node) => {
-            const origin = originOf(node.entry);
-            const identity = ownIdentity(node, row.github_identity ?? null);
-            return (
-              <li
-                key={node.entry.row.session_id}
-                className={`flex flex-wrap items-center gap-2 text-sm ${INDENT[indentLevel(node.depth)]}`}
-                data-testid="attention.tree.node"
-                data-depth={node.depth}
-                data-session={node.entry.row.session_id}
-                data-handle={nodeHandle(node, number) ?? ''}
-              >
-                <span>{nodeLabel(t, node, number)}</span>
-                <span
-                  className="rounded bg-gray-100 px-2 text-xs text-gray-800"
-                  data-testid="attention.tree.state"
-                  data-state={node.entry.row.state}
-                >
-                  {t(`task.state.${node.entry.row.state}`)}
-                </span>
-                <RoleBadge session={node.entry.row.session_id} />
-                <TriggeredBy org={row.org_id} user={node.entry.row.triggered_by} testId="attention.tree.triggered-by" />
-                {identity !== null && (
-                  <span className="text-xs text-gray-700" data-testid="attention.tree.identity">
-                    {t('mainagent.tree.identity')} <IdentityName id={identity} orgName={orgName} />
-                  </span>
-                )}
-                {node.depth > 0 && origin !== null && (
-                  <Purpose wg={row.wg_id} operation={origin} child={node.entry.row.session_id} />
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {more > 0 && (
-        <p className="text-sm text-gray-600" data-testid="attention.tree.more" data-count={more}>
-          {t('attention.tree.more', { count: formatNumber(more, locale) })}
-        </p>
+      {found !== null && items.length === 0 && <p className="text-sm text-gray-600">{t('attention.tree.empty')}</p>}
+      {found !== null && items.length > 0 && (
+        <Overview
+          total={found.total}
+          bound={SESSIONS_COUNTED}
+          more={found.more}
+          allTo={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(task)}/sessions`}
+          testId="attention.tree.all"
+        >
+          <OverviewList
+            items={items}
+            getKey={nodeKey}
+            Row={NodeRow}
+            label={t('attention.tree.label')}
+            limit={OVERVIEW_LIMIT}
+            testId="attention.tree.list"
+          />
+        </Overview>
       )}
     </div>
   );

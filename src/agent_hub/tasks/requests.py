@@ -15,6 +15,13 @@ status `todo`, no session and no assignee; `request_operation_id` names the oper
 device, captured: true}` (ADR-455 section 1) by the session on behalf of the owner. A subagent may ask too: nobody is
 asked or told. While `work_management` is on the owner watches the task as its creator (ADR-906 section 9,
 `agent_hub.watchers.changes.requested`).
+
+The captured task takes its agent program like every new task (ADR-1027 section 5): while `multi_agent` is on, it is
+pinned to the workgroup's admin-set default with its model, else to what the hub chooses among the accesses of its owner
+and the organization for both programs (`combination`, `agent_hub.agents.pinning.for_new_task`), as a task captured
+with `POST /v1/tasks` is and with the same checks: a default whose model the catalog no longer has is `400
+request_invalid` at `/model_id`, one whose use waits for the owner `409 combination_unavailable`. The registration asks
+before it takes the audit lock.
 """
 
 from __future__ import annotations
@@ -25,14 +32,17 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import pinning
+from agent_hub.agents.combinations import Combination
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.agents import agent_kind
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.boards import ranks
 from agent_hub.errors import HubError
-from agent_hub.features import Switches
+from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.handling.settings import TODO
 from agent_hub.operations.types import PERSON_REQUEST
+from agent_hub.scheduler import settings
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import IDLE
 from agent_hub.sessions.effects import Effects
@@ -74,6 +84,22 @@ def check_meta(request: PersonRequest | NewTask, wg_id: UUID) -> None:
             raise HubError("request_invalid", detail={"pointers": [f"{pointer}/meta_event/header/{name}"]})
 
 
+def combination(
+    connection: Connection, asking: UUID, *, root_key: bytes, switches: Switches, now: datetime
+) -> tuple[Combination | None, str | None]:
+    """The combination and model of a task a session of the task `asking` captures (module docstring), in that task's
+    workgroup and for its owner; none while the feature `multi_agent` is off, or before the hub bound its settings
+    (`agent_hub.scheduler.settings`)."""
+    known = settings.access()
+    if known is None or not switches.enabled(MULTI_AGENT):
+        return None, None
+    row = connection.execute("SELECT wg_id, owner_id FROM hub.task WHERE id = %s", (asking,)).fetchone()
+    assert row is not None  # the task of a stored session
+    admin_on = switches.enabled(ADMIN_PRIVATE_ACCESSES)
+    creator = pinning.Creator(row[1], root_key, admin_on=admin_on, now=now, handling=TODO)
+    return pinning.for_new_task(connection, row[0], pinning.NONE, None, known.catalog, creator=creator, limited=True)
+
+
 def create(
     connection: Connection,
     task: TaskRow,
@@ -87,9 +113,11 @@ def create(
     effects: Effects,
     switches: Switches,
     depth: int = 0,
+    chosen: tuple[Combination | None, str | None] = (None, None),
 ) -> UUID:
     """Capture the task of an accepted request (module docstring; its `task.meta` is stored already); its ID. `depth`
-    is the asking session's: a `task.capture` may come of a subagent."""
+    is the asking session's: a `task.capture` may come of a subagent; `chosen`: what the task runs (`combination`)."""
+    pinned, model = chosen
     task_id = UUID(request.task_id)
     actor = Actor(agent_kind(depth), session)
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (task_id,)).fetchone() is not None:
@@ -100,7 +128,8 @@ def create(
     with ranks.inserting():
         connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
-            " urgency, request_operation_id, handling) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'normal', %s, %s)",
+            " urgency, request_operation_id, handling, model_id)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'normal', %s, %s, %s)",
             (
                 task_id,
                 task.org_id,
@@ -113,8 +142,11 @@ def create(
                 fields.TODO,
                 operation,
                 TODO,  # a captured task is a to-do (ADR-1012 section 1); its first prompt makes it a session
+                model,
             ),
         )
+    if pinned is not None:
+        pinning.store(connection, task_id, pinned, now)
     connection.execute(
         "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
         (task_id, IDLE, now, owner),

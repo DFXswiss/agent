@@ -11,8 +11,7 @@ admin of the organization (`owner_requests` of `GET
 decision of 2026-12-23).
 
 Never counted: every record of another owner, also one its member owner released to the organization's sessions (a
-member's records are shown only to that member), the operator's token files, also while the platform log grants them
-to the organization (they are shown only to the role `operator`), and every record of another organization (another
+member's records are shown only to that member), and every record of another organization (another
 tenant). No caller chooses the organization: the route takes no parameter.
 
 **The rule** is the one behind that list and the admins' tile "Needs a decision" (`summary.owner_keys`, `Row.asks`,
@@ -131,9 +130,9 @@ def scope_waiting(
         return []
     verdicts = verdict_rule.verdicts(connection, org, held, platform)
     found = []
-    for identity, row in zip(held, rows_for(connection, org, now, held), strict=True):
+    for row in rows_for(connection, org, now, held):
         wanted = row["need"]
-        if verdicts.get(identity.id) != verdict_rule.VERIFIED or wanted is None or wanted["blocker"] is None:
+        if verdicts.get(UUID(row["id"])) != verdict_rule.VERIFIED or wanted is None or wanted["blocker"] is None:
             continue
         found.append(Waiting(str(wanted["cause"]), str(wanted["blocker"]), _since(wanted.get("since"))))
     return found

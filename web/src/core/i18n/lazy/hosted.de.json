@@ -20,7 +20,8 @@
   "session.vm_assigning": "Eine virtuelle Maschine wird zugeteilt",
   "session.vm_ready": "Die virtuelle Maschine ist bereit",
   "session.sandbox_ready": "Die Arbeitsumgebung ist bereit",
-  "session.agent_starting": "Claude startet",
+  "session.agent_starting": "{program} startet",
+  "session.agent_starting.unknown": "Das Agentenprogramm startet",
   "session.prompt_delivering": "Der erste Auftrag wird übergeben",
   "session.resuming": "Die Sitzung wird fortgesetzt",
   "reason.model_switched": "Der Modellzugang wird gewechselt.",
@@ -54,5 +55,6 @@
   "state.waiting": "Wartet",
   "state.failed": "Fehlgeschlagen",
   "state.running": "Läuft",
-  "terminal": "Claude Code"
+  "terminal": "{program}",
+  "terminal.unknown": "Agentenprogramm"
 }

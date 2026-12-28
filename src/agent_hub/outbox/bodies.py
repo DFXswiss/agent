@@ -605,24 +605,46 @@ class QuotaNeed(Strict):
     """What the subscription needs before it can be measured again (05-runner.md section 10.6a): the cause and what
     stops the platform (null: the platform logs it in again by itself)."""
 
-    cause: Literal["token_expiring", "token_expired", "token_refused", "renewal_failed"]
+    cause: Literal[
+        "token_expiring", "token_expired", "token_refused", "renewal_failed", "address_unknown", "login_incomplete"
+    ]
     blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
+    version: Annotated[int, Field(ge=1)] | None = None
+    """The version of the record the device opened (ADR-1892 section 6e): with `login_incomplete`, and only with it."""
+
+    @model_validator(mode="after")
+    def _version_of_the_removed(self) -> QuotaNeed:
+        _absent_not_null(self, ("version",))
+        if (self.cause == "login_incomplete") != (self.version is not None):
+            raise ValueError("login_incomplete names the version of its record, no other cause does")
+        return self
 
 
 class QuotaBody(Strict):
     """`quota`: the windows of one owner as fetched by the device (each window at most once), or `unavailable: true`
     without windows when the usage endpoint refused the owner's token (KOR-05); either form may carry the latest
-    observed limit (`limited`, KOR-50) and the subscription's need (`need`, only towards `subscriptions.api >= 4`)."""
+    observed limit (`limited`, KOR-50) and the subscription's need (`need`, only towards `subscriptions.api >= 4`). The
+    third form is no reading: `unopened` names the version of `subscription_id` the device repeatedly could not open
+    (only towards `subscriptions.renewal_claims`)."""
 
     owner_id: Uuid7
     subscription_id: Uuid7 | None = None
     """A further subscription of the owner (KOR-69, ADR-090 section 4); absent: the owner's primary record."""
     windows: list[QuotaWindow] = Field(default_factory=list, max_length=16)
     unavailable: Literal[True] | None = None
+    unopened: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)] | None = None
+    """The version of the record the elected device could not open (`agent_hub.usage.polling`)."""
+    failure: (
+        Literal["rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"]
+        | None
+    ) = None
+    """Why the measurement gave no reading (ADR-1892 section 6d, only towards `subscriptions.outcomes`), the third form
+    beside windows and `unavailable`: it replaces no reading the hub holds (`agent_hub.subscriptions.outcomes`)."""
     fetched_at: Time
     limited: QuotaLimited | None = None
     account_ref: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")] | None = None
-    """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows."""
+    """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows, and with
+    `family` only towards `subscriptions.api >= 11`."""
     need: QuotaNeed | None = None
     """What the subscription needs (2026-12-01); absent: nothing, or an older runner."""
     family: Literal["openai"] | None = None
@@ -632,11 +654,21 @@ class QuotaBody(Strict):
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need", "family"))
+        optional = ("subscription_id", "unavailable", "failure", "unopened", "limited", "account_ref", "need", "family")
+        _absent_not_null(self, optional)
+        if self.unopened is not None:
+            if self.model_fields_set != {"owner_id", "subscription_id", "unopened", "fetched_at"}:
+                raise ValueError("an unopened record names itself, its version and the time alone")
+            return self
+        if self.failure is not None:
+            others = (self.account_ref, self.limited, self.need, self.unavailable)
+            if "windows" in self.model_fields_set or any(value is not None for value in others):
+                raise ValueError("a failed measurement names only its cause")
+            return self
         if self.account_ref is not None and self.unavailable is not None:
             raise ValueError("an unavailable quota names no account")
-        if self.family is not None and any(value is not None for value in (self.account_ref, self.limited, self.need)):
-            raise ValueError("a reading of a family's login names no account, limit or need")
+        if self.family is not None and (self.limited is not None or self.need is not None):
+            raise ValueError("a reading of a family's login names no limit or need")
         # exactly one of the two forms of the contract: windows (at least one), or the marker without `windows`
         if ("unavailable" in self.model_fields_set) == ("windows" in self.model_fields_set) or (
             self.unavailable is None and not self.windows

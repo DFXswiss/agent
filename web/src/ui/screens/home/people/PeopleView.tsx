@@ -4,7 +4,8 @@
 // user's own row first ("You"), the others of the loaded pages by name. Every person stands on the sub-page
 // `/o/:org/people` (`PeopleScreen.tsx`, opened by "By person" of the situations), which takes the rows and the reading
 // of the people from this file. A row opens the person's
-// agents (`AgentList.tsx`). Works on a phone: one column, controls at least 44 px.
+// first ten agents (`AgentList.tsx`), whose link leads to all of them. Works on a phone: one column,
+// controls at least 44 px.
 import { memo, useEffect, useMemo } from 'react';
 import { loadPeople, orderPeople } from '../../../../core/agents/people';
 import { formatNumber } from '../../../../core/i18n';
@@ -80,6 +81,7 @@ function Row({ org, person, name, state, userId, directory, now }: PersonRowProp
           org={org}
           owner={person.owner_id}
           person={name}
+          total={person.agents}
           state={state}
           userId={userId}
           directory={directory}
@@ -115,16 +117,9 @@ export function usePeople(org: string, userId: string, directory: Directory) {
   return { people, order, nameOf };
 }
 
-/** A failed read of the people, with "Try again" (`more`: the next page failed, the loaded rows stay). */
-export function PeopleError({
-  org,
-  code,
-  more,
-}: {
-  readonly org: string;
-  readonly code: string;
-  readonly more: boolean;
-}) {
+/** A failed read of the people, with "Try again", which asks for the page that failed (`loadPeople`); the loaded rows
+ *  stay. */
+export function PeopleError({ org, code }: { readonly org: string; readonly code: string }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   return (
@@ -133,7 +128,7 @@ export function PeopleError({
       <button
         type="button"
         className="min-h-11 underline"
-        onClick={() => void loadPeople(app.tasks, org, more)}
+        onClick={() => void loadPeople(app.tasks, org, true)}
         data-testid="agents.people.reload"
       >
         {t('attention.reload')}

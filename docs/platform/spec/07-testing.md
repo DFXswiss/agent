@@ -402,10 +402,10 @@ and the agent tool.
 - ID: E2E-61
   - Name: No approval as a precondition (KOR-49, ADR-079)
   - Topology: T1
-  - Steps (summary): The operator sets `open_platform_access` off and on (`set-policy`) and grants the role `operator`; an agent founds team organizations and creates tasks with `agent-platform task create`; a further runner instance with a pool of the operator's subscriptions; `grant-operator-subscriptions` and `--revoke`; a person with the preference API key and no credential;
+  - Steps (summary): The operator sets `open_platform_access` off and on (`set-policy`) and grants the role `operator`; an agent founds team organizations and creates tasks with `agent-platform task create`; `grant-operator-subscriptions` and `--revoke`; a person with the preference API key and no credential;
     a push to `main` and a commit to `main` after the workgroup lists `main` (GitHub double); a switch entry signed by another key; a private organization without a platform invitation with `open_platform_invites` on; credit 0 with billing active
   - Asserted outcomes: Switch off: the task waits `platform_access_required` and the operator gets one `operator.request` (`platform_access_required:<org>`), `waiting` lists it; switch on: the new organization has platform access, the tool assigns the platform device itself and the task runs with the platform model access;
-    the pool serves the granted organization (`subscription`) and stops after the revocation without a runner restart; the start fails `model_access_unavailable`, the chat shows the card, the stored key continues the task in a new session by itself; the push succeeds, the later commit is `branch_protected`; the forged entry is `log_signature`, head, switch and the runner's log unchanged;
+    the grant of the operator's subscriptions is in the platform log and visible to the organization until its revocation; the start fails `model_access_unavailable`, the chat shows the card, the stored key continues the task in a new session by itself; the push succeeds, the later commit is `branch_protected`; the forged entry is `log_signature`, head, switch and the runner's log unchanged;
     `platform_invite_required`; the task waits `credit_exhausted` and the operator gets `credit_exhausted:<org>`; plaintext scan
 - ID: E2E-66
   - Name: Platform browser (KOR-44, ADR-085)
@@ -1044,7 +1044,7 @@ A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
 pull request.
 The one exception is a storage comparison, a manual run with the input `storage_comparison`: `plan` then selects only the test files it names, each twice on the same commit, in a part `disk` (the test database on `/mnt`, as in every run) and a part `tmpfs` (the test database in the runner's memory).
-Of a file with a test marked `timing` only the tests with that mark run, in the job `timing`; its other tests run in no part of the comparison.
+Of a file with a test marked `timing` only the tests with that mark are collected, in the job `timing`, where they skip as in every run that does not measure the response times (ADR-3753); its other tests run in no part of the comparison.
 Every other file runs in the job `realhub`, which runs the command of a shard with as many workers.
 An input of blanks alone fails in `plan`.
 Every limit holds in both parts, and the run never counts as a result of the suite: `combine` fails without the shards, no commit status is posted, and no run of `heavy-results.yml` enters its reports.
@@ -1078,7 +1078,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     The `timeout-minutes: 10` of every job is a safety net against a hung job, not the budget; the default CI budget of 10 runner-minutes in total per event is held by the measured running time of all automatic jobs (`docs/ci-runner-budget.md`, held by `tests/platform/test_ci_budget.py`).
     `platform` (`platform tests`) runs the JSON, Markdown and platform consistency checks on every event; `web` (`web checks and release build`) the web consistency, UI and E2E static checks and then the release build checks, on one runner with one setup and one `npm ci`.
     `check`, the required check of the pull-request lifecycle (ADR-863), starts after the two parts and is green only when every part is green; a part that is missing, skipped, failed or cancelled makes it red.
-    For a push to `develop` it also posts the result as the commit status `light checks of develop`, which `auto-release-pr.yaml` posted `pending` on that head, so the release pull request shows a missing or cancelled run as not passed ([ADR-957](../adr/957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result").
+    For a push to `develop` it also posts the result as the commit status `light checks of develop`, which `auto-release-pr.yaml` posted `pending` on that head and the part `platform` again when the run started.
+    So the release pull request shows a head without a finished run as not passed ([ADR-957](../adr/957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result", with the exceptions under "Limits").
     No part stands skipped, since the release gate judges every job of a light run: `web` runs on every run and decides in its second step whether the run needs its work.
     A push and a dispatch on `staging` do not need it: the part says so in one line and ends green within seconds, without checkout or Node (ADR-1998).
     Its web checks and its release build checks each compare with the merge base with `develop` over their own paths ([ADR-2546](../adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)), with one merge base for both; the release build checks run `npm run build:check` on the `node_modules` the web checks installed.
@@ -1110,7 +1111,8 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     `realhub`: the tests of `tests/platform/tool/realhub`, which serve a hub, the agent tool and device doubles in one test process, in the parts `plan` computes
     (`realhub_parts`: their files dealt out by `tests/platform/shard_seconds/` within `REALHUB_SECONDS` of 180 worker-seconds, a shard's 90 per worker times two, so a part takes no longer than a shard; no file of that directory may hold more: `test_affected_tests.py` fails for one, and the log of `plan` names it to be split),
     two xdist workers each beside the service, with the setup, service, observability and markers of a shard (in a shard four such processes beside PostgreSQL on four CPUs made hub statements wait for a CPU, run 51161075853), a part that collects nothing fails as a shard does, uploads `.coverage.*` as `coverage-runner-realhub-<part>`;
-    `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
+    `timing`: the tests marked `timing`, which skip there because only a measuring run judges a time (ADR-3753), in the parts `plan` computes
+    (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds/` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; the count follows from the table on every run, 21 parts of 165 to 174 s at develop f25cb661),
     one at a time (`-n 0`) on a runner of their own with the setup and service of a shard, their seconds per test file in the job summary,
     under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
     `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads its own coverage artefacts
@@ -1133,8 +1135,9 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
   - Jobs: `check` (3 minutes) reads `docs/platform/test-results.csv` and the source of the tests at the head of that release pull request with `scripts/heavy_results_check.py --commit`, starts no test,
     and posts the commit status `heavy results check` on that head, which no ruleset requires
 - Workflow: `platform-release-gate.yml` (`release gate`)
-  - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head) and a person's re-run, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13)
+  - Trigger: the release pull request `staging` -> `main` (opened, reopened, new head), a person's re-run, and one dispatch of `auto-release-pr.yaml` on `staging` for the pull request it opened, with the input `pr`, nothing else ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 13, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15)
   - Jobs: `gate` judges the light checks, the items `heavy results` (the same script at the head of that pull request) and `response times` (`scripts/response_times_check.py` at that head) and the two review records, and posts the status `release gate`, which the hub's merge into `main` waits for and no ruleset requires; it starts no suite and no measurement
+    A dispatched run judges only the open pull request into `main` from `staging` of this repository whose head is its commit; with any other number it sets `release gate` of its commit to `pending` and ends red.
     An administrator of the organization may approve the release past a gate that failed, is missing or still runs ([ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 12).
     A suite with an aggregator (`test.yml`, `platform-runner.yml`, `platform-web-e2e.yml`) ends with the job `cancelled`, which runs in every dispatched run and, when the run was cancelled before the aggregator started, posts `error` (`cancelled`) for the suite's status ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 - Workflow: `platform-release-source.yml`
@@ -1170,7 +1173,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     - far longer than ten minutes, so never started by a pull request, a label, a schedule or a push (the trigger above: by hand only)
 - Workflow: `test.yml`
   - Trigger: manual on any branch (ADR-863), and called by `heavy-results.yml`, which a person starts ([ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md))
-  - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`;
+  - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes), which skip there because only a measuring run judges a time (ADR-3753); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`;
     `cancelled` (2 minutes): needs `pytest`, runs in every dispatched run (`always()`), holds only `contents: read` and `statuses: write`, and posts `error` (`cancelled`) for the suite's status only when its aggregator ended `skipped` or `cancelled` after a cancel ([ADR-2111](../adr/2111-dispatched-runs-report-a-commit-status.md), amendment of 2026-12-23).
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on

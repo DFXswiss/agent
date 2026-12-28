@@ -11,15 +11,20 @@ import { createStore } from '../../../src/core/store';
 import { setConfig } from '../../../src/core/store/slices/config';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import {
+  askedAccess,
+  automaticModels,
   CLAUDE_CODE,
   combinationBody,
   combinationKey,
   combinationOf,
+  CONNECT_KEY,
   familyModels,
   failureDetail,
   loadAgentSetup,
   multiAgentOn,
-  otherProgram,
+  fullProgram,
+  programOf,
+  terminalTab,
   parseAgentSetup,
   sameTriple,
   heldFor,
@@ -122,6 +127,7 @@ describe('the agents of a workgroup', () => {
     expect(setup).toEqual({
       default: { ...CLAUDE, model_id: 'claude-opus-5-5' },
       currentAccess: false,
+      automatic: false,
       combinations: [
         { ...CLAUDE, held: null },
         { ...DFX, held: null },
@@ -136,6 +142,7 @@ describe('the agents of a workgroup', () => {
     const fixture = contract('fixtures/api/workgroup-agent-default-put.response/valid/basic.json');
     const setup = parseAgentSetup(fixture);
     expect(setup.default).toEqual({ ...CODEX, model_id: null });
+    expect(setup.automatic).toBe(true); // `agent_program_choice`, whatever default is stored
     // the owner decision of 2026-12-14: the second program's subscription is no longer held, the third's still is
     expect(setup.combinations.map((row) => row.held)).toEqual([null, null, 'owner_decision_open']);
     expect(heldFor(setup, 'google', 'subscription')).toBe('owner_decision_open');
@@ -147,9 +154,13 @@ describe('the agents of a workgroup', () => {
     ).toBeNull();
   });
 
-  it("reads the migrated default as the creator's current access, never as a combination", () => {
+  it.each([
+    ['auto', true],
+    ['auto', false], // a hub that does not say that it chooses the program, whatever its default is called
+    ['claude-code', false], // a hub of an older release: its migrated default runs the first program
+  ])("reads the migrated default %s as the creator's current access (chooses: %s)", (program, automatic) => {
     const migrated = {
-      agent_program: 'claude-code',
+      agent_program: program,
       provider_family: null,
       access_kind: null,
       model_id: null,
@@ -160,9 +171,11 @@ describe('the agents of a workgroup', () => {
       .addSchema(contract('api/objects.json'))
       .getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/agent_default')!;
     expect(valid(migrated), JSON.stringify(valid.errors)).toBe(true);
-    expect(parseAgentSetup({ agent_default: migrated })).toEqual({
+    const said = automatic ? { agent_program_choice: true } : {};
+    expect(parseAgentSetup({ agent_default: migrated, ...said })).toEqual({
       default: null,
       currentAccess: true,
+      automatic,
       combinations: [],
     });
     // only both parts null are the migrated default
@@ -172,10 +185,16 @@ describe('the agents of a workgroup', () => {
   });
 
   it('reads an older hub without either part as no default and no row', () => {
-    expect(parseAgentSetup({ devices: [] })).toEqual({ default: null, currentAccess: false, combinations: [] });
+    expect(parseAgentSetup({ devices: [] })).toEqual({
+      default: null,
+      currentAccess: false,
+      automatic: false,
+      combinations: [],
+    });
     expect(parseAgentSetup({ agent_default: 'x', agent_combinations: 'y' })).toEqual({
       default: null,
       currentAccess: false,
+      automatic: false,
       combinations: [],
     });
     expect(() => parseAgentSetup(null)).toThrow(HubError);
@@ -233,12 +252,35 @@ describe('the pinned combination of a task', () => {
     expect(taskCombination(row({ agent_program: 'x' }))).toBeNull();
   });
 
-  it('names another program than Claude Code only with a combination that says so', () => {
-    expect(otherProgram(row({ ...CODEX, model_id: null }))).toBe(true);
-    expect(otherProgram(row({ ...AGY, model_id: null }))).toBe(true);
-    expect(otherProgram(row({ ...DFX, model_id: null }))).toBe(false);
-    expect(otherProgram(row(undefined))).toBe(false);
-    expect(CLAUDE_CODE).toBe('claude-code');
+  it.each([
+    [CLAUDE, true],
+    [DFX, true],
+    [CODEX, true],
+    [AGY, false],
+    [{ ...AGY, agent_program: 'future-cli' }, false],
+  ])('runs every session type and has the terminal tab for the first and the second program (%#)', (triple, full) => {
+    const pinned = row({ ...triple, model_id: null });
+    expect(programOf(pinned)).toBe(triple.agent_program);
+    expect(fullProgram(triple.agent_program)).toBe(full);
+    expect(terminalTab(pinned)).toBe(full);
+  });
+
+  it('takes a task without a combination as one of the first program', () => {
+    expect(programOf(row(undefined))).toBe(CLAUDE_CODE);
+    expect(terminalTab(row(undefined))).toBe(true);
+  });
+
+  it('asks for the access of the pin, without one for what the settings prefer', () => {
+    for (const settings of [null, undefined, {}, { model_access: 'platform' }]) {
+      expect(askedAccess(row(CODEX), settings)).toBe('api_key');
+      expect(askedAccess(row(CLAUDE), settings)).toBe('subscription');
+      expect(askedAccess(row(DFX), settings)).toBe('platform');
+    }
+    for (const access of ['api_key', 'platform', 'subscription'])
+      expect(askedAccess(row(undefined), { model_access: access })).toBe(access);
+    for (const settings of [null, undefined, {}, { model_access: 'auto' }])
+      expect(askedAccess(row(undefined), settings)).toBe('subscription');
+    expect(new Set(Object.values(CONNECT_KEY)).size).toBe(3);
   });
 
   it('lets a model change follow into the combination, and leaves a row without one as it is', async () => {
@@ -299,6 +341,14 @@ describe('the models of a family', () => {
     expect(google.withheld).toEqual([]);
     // a relayed model without its own access is not selectable: the hub says why
     expect(list.models[1]!.state).toBe('no_access');
+  });
+
+  it('offers the models of both programs where the hub chooses the program, never those of the third one', () => {
+    const list = parseOrgModels(FAMILIES);
+    expect(automaticModels(list).models.map((item) => item.modelId)).toEqual(['claude-fable-5-2', 'gpt-5.2-codex']);
+    expect(automaticModels(list).withheld).toEqual(list.withheld);
+    const older = parseOrgModels(MODELS);
+    expect(automaticModels(older)).toEqual(older);
   });
 
   it('offers a list of an older hub unchanged for the families of that time, and nothing for a new family', () => {

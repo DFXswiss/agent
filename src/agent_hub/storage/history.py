@@ -138,7 +138,7 @@ _OWN_TEXT_KINDS = (
 )
 """The credential kinds that are the user's own text, no secret: their history keeps the sealed text
 (`credential`)."""
-CREDENTIAL_UPDATES = ("ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
+CREDENTIAL_UPDATES = ("address,ct,record_digest", _OWN_TEXT_KINDS.replace("'", "").replace(" ", ""))
 """The arguments of `hub.keep_credential_updates()`, the history of every updated credential record of another kind: the
 excluded columns, and the kinds it leaves to `credential_history_rules`. It runs once per statement, since the end of a
 rotation updates up to 422 records in one (ADR-1191, migration `20261227125214_credential_update_history`)."""
@@ -250,6 +250,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "subscription_use": (Kept(OWNER, ("credential_id",)),),
         "subscription_account": (Kept(OWNER, ("credential_id",), watched=("account_ref", "source")),),
         "subscription_need": (Kept(OWNER, ("credential_id",), watched=("cause", "blocker", "device_id")),),
+        "subscription_failure": (Kept(OWNER, ("credential_id",), watched=("cause", "device_id")),),
         # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
         "subscription_usage": (
             Kept(OWNER, ("credential_id", "slot", "user_id", "session_id"), watched=("owner_id", "org_id")),
@@ -351,7 +352,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             Kept(
                 (("owner", "owner_id"),),
                 ("id",),
-                excluded=("ct", "record_digest"),
+                excluded=("address", "ct", "record_digest"),
                 events="DELETE",
                 when=f"OLD.kind NOT IN ({_OWN_TEXT_KINDS})",
                 timing="BEFORE",
@@ -535,7 +536,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the current model access order of a session, replaced by its next order (ADR-818 section 5); the history
         # keeps every order it replaced, with `cause` and `placed_at`, which the decision log does not hold
         "session_access": (Kept((("session", "session_id"),), ("session_id",)),),
-        # the own combination of a review subagent of the second program (ADR-1882, 20261221084416_session_combination):
+        # the own combination of a subagent (ADR-1882; ADR-1027 section 5, 20261221084416_session_combination):
         # never changed (its trigger refuses it), it goes only with its session
         "session_combination": (Kept((("session", "session_id"),), ("session_id",)),),
         "wg_placement": (Kept(WG, ("wg_id",)),),
@@ -778,6 +779,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # whether the hub leads the pull requests of a workgroup (20261228084800_wg_hub_leads): overwritten by its next
+        # change (coordinator/hubleads.py), switching off keeps the row
+        "wg_hub_leads": (Kept(WG, ("wg_id",)),),
         # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
         "auto_merge_order": (Kept(WG, ("id",)),),
         # merge grants, merge requests and the merge freeze (ADR-1660, 20261218170000_merge_requests): a grant is
@@ -816,6 +820,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the GitHub approval a release approval ordered (20261224102037_release_review): its outcome is set once,
         # `written_at` with every write the hub lets the central executor make
         "release_review": (Kept(WG, ("release_id",)),),
+        # the acts of a person on GitHub (20261228123000_person_acts): the write and the outcome are set once each; the
+        # account when the person names another or an executor confirms it; the read time of a right alone keeps nothing
+        "person_act": (Kept(ORG, ("id",)),),
+        "github_account": (Kept(_user(), ("user_id",)),),
+        "github_right": (Kept(ORG, ("repo_id", "account_id"), bumped=("read_at",)),),
         # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary): bound once and
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
@@ -1073,6 +1082,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the counts of the removed terminal and browser events and of the stored event contents of before"
             " 2026-12-14 (class event-contents-2026-12, owner's decision of 2026-12-15); only grows",
         ),
+        "renewal_claim": (
+            "3c",
+            "a claim of 15 min on the renewal of a subscription login, replaced by the device's next one; what it"
+            " renewed is a version of the record, kept in credential's own history (migration"
+            " 20261228114003_renewal_claim)",
+        ),
+        "quota_unopened": (
+            "3c",
+            "the newest version of a record a device could not open, counted for an hour by the election of the"
+            " measuring device alone (migration 20261228114003_renewal_claim)",
+        ),
         "browser_watch": ("3c", "watch leases of 30 s; who watched is in the audit (read.stream.browser)"),
         "access_pending": (
             "3c",
@@ -1291,6 +1311,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the changes of the operations' numbers the triggers of hub.operation insert, deleted when the job"
             " analysis.operation_counts folds them into operation_count; every operation is in hub.operation",
         ),
+        "core_pull_next": (
+            "3c",
+            "what happens next on an open pull request, replaced when the job coordinator.next_steps works out another"
+            " answer (coordinator.nextstore, 20261228113748_core_pull_next); derived from tables that keep their"
+            " own history",
+        ),
         "fleet_answer": (
             "3c",
             "one row, the newest answer of GET /v1/platform/fleet the hub built, replaced by the next build"
@@ -1333,8 +1359,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step": (
             "3c",
-            "the same per device and token file; the samples are in operator_sample and row_history"
-            " (20261224091001_subscription_step, 20261226203500_subscription_course)",
+            "the same per device and token file, empty since 20261227165119_no_token_files; the samples are in"
+            " operator_sample and row_history (20261224091001_subscription_step)",
         ),
         "subscription_course": (
             "3c",
@@ -1345,8 +1371,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_course": (
             "3c",
-            "the same per device and token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261226203500_subscription_course)",
+            "the same per device and token file, empty since 20261227165119_no_token_files; the samples are in"
+            " operator_sample and row_history (20261226203500_subscription_course)",
         ),
         "subscription_step_gap": (
             "3c",
@@ -1356,8 +1382,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_step_gap": (
             "3c",
-            "the same per device's sample of a token file; the samples are in operator_sample and row_history"
-            " (subscriptions.steps, 20261226092037_subscription_step_gap)",
+            "the same per device's sample of a token file, empty since 20261227165119_no_token_files; the samples are"
+            " in operator_sample and row_history (20261226092037_subscription_step_gap)",
         ),
         "subscription_newest": (
             "3c",
@@ -1367,8 +1393,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "operator_newest": (
             "3c",
-            "the same per device, token file and whether the sample read it; the samples are in operator_sample and"
-            " row_history (subscriptions.steps, 20261224221700_subscription_newest)",
+            "the same per device, token file and whether the sample read it, empty since"
+            " 20261227165119_no_token_files; the samples are in operator_sample and row_history"
+            " (20261224221700_subscription_newest)",
         ),
         "runner_usage_entity": (
             "3c",

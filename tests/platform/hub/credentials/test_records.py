@@ -13,8 +13,18 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import Audience, MemoryPublisher
+from agent_hub.subscription_kinds import API_KEY_KINDS, SUBSCRIPTION_KINDS, SUBSCRIPTIONS
 from tests.platform.hub.credentials.support import Desk, database_dump
+from tests.platform.hub.credentials.test_device import (
+    LOGIN_BODY,
+    PROGRAM_LOGIN,
+    _device_put,
+    _request,
+    program_device,
+)
+from tests.platform.kind_cases import body_of
 
 NO_CONTRACT = {"contract": False}
 
@@ -23,10 +33,9 @@ def _hints(published: MemoryPublisher, frame: str = "credentials") -> list[tuple
     return [(str(item.audience.id), dict(item.data)) for item in published.items() if item.frame == frame]
 
 
-AUDITED_KINDS = ("github", "anthropic_api_key", "claude_subscription", "openai_api_key", "openai_subscription")
+AUDITED_KINDS = ("github", *sorted(API_KEY_KINDS), *sorted(SUBSCRIPTION_KINDS))
 """Kinds whose write and delete are checked for the audit detail (kind, version and owner only - never the record) and
-for a hard delete: the model-access records of both agent programs (the owner decision of 2026-12-14 gives the second
-program's every protection of the first's)."""
+for a hard delete: the model-access records of every registered provider (ADR-3383), which have the same protection."""
 
 
 @pytest.mark.parametrize("kind", AUDITED_KINDS)
@@ -90,6 +99,32 @@ def test_an_identical_retry_returns_the_stored_version(desk: Desk) -> None:
     assert desk.put(writer, record, 0).json() == {"version": 1}
     assert desk.put(writer, record, 0).json() == {"version": 1}
     assert len(desk.audit("credential.put")) == 1
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
+def test_only_a_stored_login_continues_the_waiting_tasks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """A login the owner's device stores, and one the owner stores, continue the tasks that wait for an access once per
+    version (ADR-079): a repeat of the stored bytes is answered with its version and continues nothing."""
+    writer, device = desk.scene.writer, desk.scene.device
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: continued.append(kind))
+    program_device(desk, device)
+    if kind == "openai_subscription":
+        request_id = _request(desk, writer, device, "program.login", body=LOGIN_BODY)
+    else:
+        root = _request(desk, writer, device, "claude.login")
+        request_id = _request(desk, writer, device, "claude.login", follows=root)
+    first = desk.record(writer, kind, author=device, body=PROGRAM_LOGIN)
+    for _ in range(2):
+        assert _device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
+        assert continued == [kind]
+    # the same content sealed again is a new version: a login stored again on purpose counts
+    second = desk.record(writer, kind, version=2, record_id=first["header"]["id"], body=PROGRAM_LOGIN)
+    for _ in range(2):
+        assert desk.put(writer, second, 1).json() == {"version": 2}
+        assert continued == [kind, kind]
 
 
 def test_the_version_must_follow_the_expected_version(desk: Desk) -> None:
@@ -226,14 +261,16 @@ def test_delete_is_hard_and_notifies_every_eligible_device(desk: Desk, published
     assert writer.browser.delete(f"/v1/me/credentials/{kind}").status_code == 404
 
 
-PARITY: tuple[tuple[tuple[str, dict[str, Any]], tuple[str, dict[str, Any]]], ...] = (
-    (("anthropic_api_key", {"key": "k"}), ("openai_api_key", {"key": "k"})),
-    (
-        ("claude_subscription", {"token": "t", "email": None, "kind": "setup_token"}),
-        ("openai_subscription", {"token": "t"}),
-    ),
+_FIRST, *_OTHERS = SUBSCRIPTIONS
+PARITY: tuple[tuple[tuple[str, dict[str, Any]], tuple[str, dict[str, Any]]], ...] = tuple(
+    pair
+    for other in _OTHERS
+    for pair in (
+        ((_FIRST.api_key_kind, {"key": "k"}), (other.api_key_kind, {"key": "k"})),
+        ((_FIRST.kind, body_of(_FIRST.kind)), (other.kind, body_of(other.kind))),
+    )
 )
-"""The first program's record kinds and the second program's of the same access kind (owner decision of 2026-12-14)."""
+"""The record kinds of the registry's first provider and of every other one of the same access kind (ADR-3383)."""
 
 
 def _readers(desk: Desk, published: MemoryPublisher, kind: str, body: dict[str, Any], outsider: Any) -> tuple[Any, ...]:

@@ -9,8 +9,11 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.usage import polling
-from tests.platform.hub.usage.support import Meter
+from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.usage.support import PROGRAMS, Meter, window
 
 FORMER = polling._POLL.format(eligible=polling._ELIGIBLE_OWNERS.format(owner="%(owner)s::uuid IS NULL"))
 """The statement `poll_owners` ran before (every owner of every device)."""
@@ -29,12 +32,16 @@ def _both(meter: Meter, central: list[str]) -> None:
             assert found == _former(connection, device.id, central, now), device
 
 
-def test_the_election_of_the_candidate_owners_is_the_election_of_every_owner(meter: Meter) -> None:
+@pytest.mark.parametrize("kind", polling.SUBSCRIPTION_KINDS)
+def test_the_election_of_the_candidate_owners_is_the_election_of_every_owner(meter: Meter, kind: str) -> None:
     scene = meter.scene
     _both(meter, [])  # no subscription: no candidate, no election
     for owner in (scene.writer, scene.reader, scene.stranger):
-        meter.subscribe(owner)
+        meter.login(owner, kind)
     _both(meter, [])
+    _runners(meter, 20, 21)
+    _both(meter, [])  # the high device has the newer runner
+    _runners(meter, 20, 20)
     _both(meter, [meter.high.id])  # a central executor takes the measurement
     _both(meter, [meter.low.id, meter.high.id])
     meter.desk.online(meter.low, seen=meter.hub.clock() - timedelta(seconds=30))  # the low device went offline
@@ -53,3 +60,147 @@ def test_a_device_without_a_candidate_owner_runs_no_election(meter: Meter) -> No
         params = {**polling._params(now, 30, None, []), "device": meter.low.id}
         assert connection.execute(polling._CANDIDATES, params).fetchall() == []
         assert polling.poll_owners(connection, meter.low.id, now, 30) == []
+
+
+def _runners(meter: Meter, low: int | None, high: int | None) -> None:
+    """The runner versions of the two devices, None for a runner that names none."""
+    for device, version in ((meter.low, low), (meter.high, high)):
+        meter.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", version, device.id)
+
+
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_the_newest_runner_is_elected_before_an_older_one(meter: Meter, kind: str, family: str | None) -> None:
+    """An older runner reads the first program alone: it would leave the second one unread for as long as it held the
+    duty, so it holds it only while no online device of the owner has a newer one - by one election for either program,
+    whose device alone may report. A central executor stays first, whatever its version."""
+    writer = meter.scene.writer
+    meter.login(writer, kind)
+
+    def elected(central: list[str]) -> list[str]:
+        now = meter.hub.clock()
+        with meter.hub.pool.connection() as connection:
+            return [
+                device.id
+                for device in (meter.low, meter.high)
+                if polling.polls_for(connection, device.id, writer.id, now, 30, central=central)
+            ]
+
+    for low, high, first in ((20, 20, meter.low), (None, None, meter.low), (21, 20, meter.low), (20, None, meter.low)):
+        _runners(meter, low, high)
+        assert elected([]) == [first.id], (low, high)
+    for low, high in ((20, 21), (None, 20)):
+        _runners(meter, low, high)
+        assert elected([]) == [meter.high.id], (low, high)
+        assert elected([meter.low.id]) == [meter.low.id]
+    refused = ("rejected", "forbidden")
+    assert meter.quota(writer.id, window("five_hour", 10), device=meter.low, family=family) == refused
+    assert meter.quota(writer.id, window("five_hour", 10), device=meter.high, family=family) == ("ok", None)
+    meter.desk.offline(meter.high)  # the newer runner is offline: the older one measures what it can
+    assert elected([]) == [meter.low.id]
+    assert meter.quota(writer.id, window("five_hour", 20), device=meter.low, family=family) == ("ok", None)
+
+
+def _elected(meter: Meter, central: tuple[Actor, ...] = ()) -> list[str]:
+    """The device that polls for the writer."""
+    now, writer = meter.hub.clock(), meter.scene.writer
+    named = [device.id for device in central]
+    with meter.hub.pool.connection() as connection:
+        return [
+            device.id
+            for device in (meter.low, meter.high)
+            if polling.polls_for(connection, device.id, writer.id, now, 30, central=named)
+        ]
+
+
+def _record(meter: Meter, owner: Actor) -> str:
+    return str(meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", owner.id)[0][0])
+
+
+def _unopened(meter: Meter, device: Actor, record: str, version: int = 1) -> tuple[str, str | None]:
+    """The device says that it cannot open the writer's record at `version`."""
+    writer = meter.scene.writer.id
+    body = {"owner_id": writer, "subscription_id": record, "unopened": version, "fetched_at": meter.outbox.now(-1)}
+    return meter.status("quota", body, device)
+
+
+def _later(meter: Meter, seconds: float) -> None:
+    """Time passes, and both devices stay online."""
+    meter.hub.clock.advance(seconds)
+    for device in (meter.low, meter.high):
+        meter.desk.online(device, seen=meter.hub.clock())
+
+
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_device_that_cannot_open_a_record_gives_the_duty_up_and_gets_it_back(
+    meter: Meter, kind: str, family: str | None
+) -> None:
+    """The device with the newest runner keeps its heartbeat but cannot open the login: the other one reads it. The duty
+    returns with a new version of the login, or after `UNOPENED_S`."""
+    writer = meter.scene.writer
+    meter.login(writer, kind)
+    record = _record(meter, writer)
+    _runners(meter, 21, 20)
+    assert _elected(meter) == [meter.low.id]
+    assert _unopened(meter, meter.high, record) == ("rejected", "forbidden")  # it is not asked to open it
+    assert _unopened(meter, meter.low, record) == ("ok", None)
+    assert _elected(meter) == [meter.high.id]
+    assert meter.poll_owners(meter.high) == [writer.id]
+    assert meter.quota(writer.id, window("five_hour", 10), device=meter.high, family=family) == ("ok", None)
+    assert meter.quota(writer.id, window("five_hour", 10), device=meter.low, family=family) == ("rejected", "forbidden")
+    # the time is over: the newest runner tries again, and says so again
+    _later(meter, polling.UNOPENED_S - 1)
+    assert _elected(meter) == [meter.high.id]
+    _later(meter, 1)
+    assert _elected(meter) == [meter.low.id]
+    assert _unopened(meter, meter.low, record) == ("ok", None)
+    assert _elected(meter) == [meter.high.id]
+    # a new version: whoever could not open the former one may open this one
+    meter.execute("UPDATE hub.credential SET version = 2 WHERE id = %s", record)
+    assert _elected(meter) == [meter.low.id]
+    assert _unopened(meter, meter.low, record) == ("ok", None)  # a late word about the former version
+    assert _elected(meter) == [meter.low.id]
+
+
+@pytest.mark.parametrize(("kind", "_family"), PROGRAMS)
+def test_an_owner_is_measured_also_when_no_device_opens_the_record(
+    meter: Meter, kind: str, _family: str | None
+) -> None:
+    """A failure changes the order of the candidates, never who is one: the only device keeps the duty, and of two that
+    both fail the order of before decides."""
+    writer = meter.scene.writer
+    meter.login(writer, kind)
+    record = _record(meter, writer)
+    _runners(meter, 21, 20)
+    assert _unopened(meter, meter.low, record) == ("ok", None)
+    assert _unopened(meter, meter.high, record) == ("ok", None)
+    assert _elected(meter) == [meter.low.id]
+    meter.desk.offline(meter.high)
+    assert _elected(meter) == [meter.low.id]
+
+
+@pytest.mark.parametrize(("kind", "_family"), PROGRAMS)
+def test_a_central_executor_that_cannot_open_a_record_yields_to_another_central_executor_alone(
+    meter: Meter, kind: str, _family: str | None
+) -> None:
+    writer = meter.scene.writer
+    meter.login(writer, kind)
+    record = _record(meter, writer)
+    _runners(meter, 20, 21)
+    now = meter.hub.clock()
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        polling.opened_failed(
+            connection, record=UUID(record), owner=UUID(writer.id), device=UUID(meter.low.id), version=1, now=now
+        )
+    assert _elected(meter, (meter.low,)) == [meter.low.id]  # the other device is no central executor
+    assert _elected(meter, (meter.low, meter.high)) == [meter.high.id]
+    assert _elected(meter, (meter.high,)) == [meter.high.id]
+
+
+def test_a_failure_counts_only_for_a_record_of_the_named_owner(meter: Meter) -> None:
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(writer)
+    meter.subscribe(reader)
+    assert _elected(meter) == [meter.low.id]
+    assert _unopened(meter, meter.low, _record(meter, reader)) == ("ok", None)
+    assert meter.rows("SELECT 1 FROM hub.quota_unopened") == []
+    assert _elected(meter) == [meter.low.id]

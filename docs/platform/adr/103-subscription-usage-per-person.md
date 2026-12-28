@@ -3,7 +3,9 @@
 Status: Accepted (2026-11-26); §4 note 2026-12-04 (how much is left is the hub's summary, ADR-091 §3e);
 amended by ADR-703 (2026-12-03): §3 and §5 - a subscription of another owner the
 caller's sessions may use is shown apart and named by its ID, never by its owner; amended by ADR-754 (2026-12-07):
-the note of ADR-703 - "My subscriptions" names the owner of an organization share, this page keeps the ID;
+the note of ADR-703 - the list of "My subscriptions" gives the owner's ID of an organization share, this page none;
+amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6c: both name every subscription by its
+e-mail address, never by its owner's member name;
 amended by ADR-796 (2026-12-08): §4 and §5 - the presentation of the page: a calm landing page with a full list and a
 page per subscription instead of one table per subscription, the ID behind a copy control; what is shown is unchanged;
 amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §3 - every member of a
@@ -51,7 +53,7 @@ The provider measures the quota per subscription only; nobody measures it per pe
   Every delivered credential names the record it was opened from, the guest's gateway names it in the `usage` record of each request that credential served, and the central relay names it in its answer (guest change `USAGE-SERVED-BY`).
   Until then the runner read what the session ran on when it processed the record, so usage that came after a move counted for the subscription the session had moved to.
   The runner takes a named record only when it delivered or resolved that record for the session (`runner.session.held_records`), as far as it knows the whole set; any other gives null.
-  An access without a record (a token file of the operator, a key) gives null.
+  An access without a record (a key; until 2026-12-27 also a token file of the operator) gives null.
   An older guest or relay names nothing: its usage counts for the session's record while the session held exactly one, else for none, because the session may have moved since; nothing is guessed.
   Where the runner cannot name the subscription, the item says so (`subscription_unknown`, to a hub with `subscriptions.usage_unknown`), and the hub keeps the access kind `unknown` instead of deriving a wrong one from `access_origin`.
   Deltas of different
@@ -99,7 +101,9 @@ The provider measures the quota per subscription only; nobody measures it per pe
   The name of a record stays sealed: a reader's client names only the reader's
   own records and calls another person's "subscription of <owner>" (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record as "Shared subscription" with its
-  ID, never by its owner; another person's primary one stays "subscription of <owner>").
+  ID, never by its owner; another person's primary one stays "subscription of <owner>"; amended by
+  [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c: each by its e-mail address or the reason there
+  is none, never by its owner).
   Corrected on 2026-12-27: `primary` says the same for the subscriptions of both programs.
   It is true for a person's own one of either program, also another person's, and false for every one an organization holds.
   A transferred one is named by its owner at the use: it is a person's own one only while that person still holds it, and the use per person lists each subscription once.
@@ -113,7 +117,8 @@ The provider measures the quota per subscription only; nobody measures it per pe
   sessions may use (the operator's pool, an organization's share) is also listed apart on "My subscriptions", used or
   not, with its measured use - never its owner (amended by
   [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md): there, one shared with an organization names its
-  owner; on this page it stays named by its ID), nothing of other people's use; the caller's own use of it and the
+  owner; on this page it stays named by its ID; amended by ADR-1892 §6c: both name it by its e-mail address or
+  the reason there is none), nothing of other people's use; the caller's own use of it and the
   caller's sessions with their tasks stay here, on "Who used how much" (rule E-61; `subscriptions list` gives them
   per subscription as well).
 - Amended by [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10, the owner: "alle workspace
@@ -187,7 +192,8 @@ although `hub.subscription_usage` keeps every row per session.
   The agent tool and the web client name an own record as "My subscriptions" /
   `subscriptions list` do (opened only when an own record served), another person's by its owner (amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md) §6: another owner's further record by its ID, never by its owner;
-  another person's primary one stays named by its owner), and say `none` with
+  another person's primary one stays named by its owner; amended by ADR-1892 §6c: each by its e-mail address, never by
+  its owner's member name), and say `none` with
   the access for a session on no subscription; `subscriptions usage` names the task's title where the user reads the
   workgroup.
   `session show`, `task usage` and `subscriptions usage [--session] [--task]` show it all; the web shows it in

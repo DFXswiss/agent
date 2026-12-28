@@ -12,18 +12,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { ed25519KeyPair } from '../../src/core/crypto/keys';
-import { buildPlatformEntries } from '../../src/core/log/entries';
-import { appendPlatform } from '../../src/core/log/platform';
-import { setPlatform } from '../../src/core/store/slices/orgs';
 import { KIND } from '../../src/core/credentials/subscriptions';
-import { OPERATOR_ROLE } from '../../src/core/subscriptions/subscriptions';
-import { nameKey } from '../../src/core/subscriptions/summary';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
-import { assertHubAnswer, assertServedPair, listedReading, SUMMARY } from '../core/subscriptions/answer';
-import { actor, seed } from '../core/log/world';
+import { assertHubAnswer, assertServedPair, iso, listedReading, SUMMARY } from '../core/subscriptions/answer';
+import { actor } from '../core/log/world';
 import { mount } from './chat-world';
 
 // the chart of the course (uPlot needs a browser; drawn in the browser specs): its data are not what this test reads
@@ -35,7 +29,7 @@ const fixture = (path: string): unknown =>
 
 interface Account {
   readonly key: string;
-  readonly source: 'record' | 'operator';
+  readonly source: 'record';
   readonly category: 'workspace' | 'view';
   readonly verdict: 'verified' | 'unverifiable';
 }
@@ -70,17 +64,23 @@ const SHOWN = (
   }
 ).variants;
 const NOW = Date.parse(ANSWER.at);
-const RECORDS = ANSWER.general.subscriptions.filter((found) => found.source === 'record');
+const RECORDS = ANSWER.general.subscriptions;
 
 const a = (n: number) => `0193002d-0000-7000-8000-0000000000a${n}`;
 /** The records of the hub's fixture (`test_subscription_summary.py`) with the names of the tool's test
  *  (`tests/platform/tool/test_subsummary.py`): a1 the primary one "Main", a2 "Zeta" for the pool, a3 "seat-a" for an
- *  organization (the token file "Seat-A" is that record), a4 "Look" measure only. */
+ *  organization, a4 "Look" measure only, a7 "seat-b" for the pool. */
 const PRIMARY = a(1);
 const SEAT_A = a(3);
 /** The record the hub verifies but the browser cannot load now: its figures are the hub's all the same. */
 const UNOPENED = a(6);
-const NAMES: Readonly<Record<string, string>> = { [a(1)]: 'Main', [a(2)]: 'Zeta', [a(3)]: 'seat-a', [a(4)]: 'Look' };
+const NAMES: Readonly<Record<string, string>> = {
+  [a(1)]: 'Main',
+  [a(2)]: 'Zeta',
+  [a(3)]: 'seat-a',
+  [a(4)]: 'Look',
+  [a(7)]: 'seat-b',
+};
 
 /** The list and the records of the fixture's keys, as the browser finds them: `UNOPENED` is refused now, one the hub
  *  names `unverifiable` is written by somebody who may not, one of "View only" is measured only, a3 is used by an
@@ -88,14 +88,6 @@ const NAMES: Readonly<Record<string, string>> = { [a(1)]: 'Main', [a(2)]: 'Zeta'
 async function world(): Promise<CredWorld> {
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
-  // the holder of the platform role `operator` with the token files of the org granted, as in the hub's fixture
-  const root = await ed25519KeyPair(await seed('platform root'));
-  const fresh = await appendPlatform(null, t.platform.entries, t.platform.root);
-  const granted = await buildPlatformEntries(t.platform.state.headValue(), root.privateKey, [
-    { type: 'role_grant', subject: t.me.id, role: OPERATOR_ROLE },
-    { type: 'org_operator_subscriptions', org: t.org, granted: true },
-  ]);
-  setPlatform(t.store, await appendPlatform(fresh, granted, t.platform.root));
   t.client.on('GET /v1/me/subscriptions', () => ({
     subscriptions: RECORDS.map((found) => ({
       id: found.key,
@@ -195,6 +187,13 @@ function order(choice: string): (string | undefined)[] {
     .filter((key) => key === undefined || !view.has(key));
 }
 
+/** The list with its records opened: the figures come first, and until the names behind them are there the rows stand by
+ *  their keys (`subscriptions.opening`). */
+async function openedList(): Promise<void> {
+  await screen.findAllByTestId('subscriptions.account');
+  await waitFor(() => expect(screen.queryByTestId('subscriptions.opening')).toBeNull());
+}
+
 const PAGES = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
   { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
@@ -232,8 +231,7 @@ describe('the pages show the figures of the hub as they are', () => {
     const query = new URLSearchParams(t.client.of(SUMMARY).at(-1)!.target.split('?')[1]);
     expect(query.has('unloaded')).toBe(false);
     expect(query.has('skip')).toBe(false);
-    // the key of the name `seat-a` (as `name_key` of the hub): the token file "Seat-A" is that record
-    expect(query.get('names')!.split(',')).toContain(`${SEAT_A}:${await nameKey('seat-a')}`);
+    expect(query.has('names')).toBe(false);
     // the totals stand on the overview
     cleanup();
     const before = fable().length;
@@ -248,11 +246,11 @@ describe('the pages show the figures of the hub as they are', () => {
   it('orders "DFX Workspace" for every choice of "Sorted by" exactly as the tool does', async () => {
     const t = await world();
     mount(t, PAGES, '/subscriptions/all');
-    await screen.findAllByTestId('subscriptions.account');
+    await openedList();
     // the orders of `tests/platform/tool/test_subsummary.py`, "Fable" off
-    expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2)]);
-    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5)]);
-    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5)]);
+    expect(order('name')).toEqual([a(1), a(5), a(3), a(7), a(2)]);
+    expect(order('least-free')).toEqual([a(7), a(2), a(3), a(1), a(5)]);
+    expect(order('usable-again')).toEqual([a(1), a(3), a(2), a(7), a(5)]);
   });
 
   it('lists a subscription of another owner after the own ones for every choice, exactly as the tool does', async () => {
@@ -278,6 +276,7 @@ describe('the pages show the figures of the hub as they are', () => {
         {
           id: other,
           via: { pool: true, orgs: [] },
+          address: { sealed: { org_id: t.org, epoch: 1, sealed: 'not-opening-here' } },
           reading: null,
           state: null,
           fable_state: null,
@@ -289,10 +288,32 @@ describe('the pages show the figures of the hub as they are', () => {
     t.client.on(SUMMARY, () => withShared);
     await assertServedPair(t.client);
     mount(t, PAGES, '/subscriptions/all');
-    await screen.findAllByTestId('subscriptions.account');
-    expect(order('name')).toEqual([a(1), a(5), a(3), 'operator:seat-b', a(2), other]);
-    expect(order('least-free')).toEqual(['operator:seat-b', a(2), a(3), a(1), a(5), other]);
-    expect(order('usable-again')).toEqual([a(1), a(3), a(2), 'operator:seat-b', a(5), other]);
+    await openedList();
+    expect(order('name')).toEqual([a(1), a(5), a(3), a(7), a(2), other]);
+    expect(order('least-free')).toEqual([a(7), a(2), a(3), a(1), a(5), other]);
+    expect(order('usable-again')).toEqual([a(1), a(3), a(2), a(7), a(5), other]);
     expect(screen.getAllByTestId('subscriptions.account.shared')).toHaveLength(1);
+  });
+
+  it('shows no token file of an older hub, and every figure as without it', async () => {
+    // a hub before 2026-12-27 lists the holder's token files after the own records (`operator:<label>`, its `entry`)
+    const file = 'operator:seat-c';
+    const older = structuredClone(ANSWER) as unknown as Record<'general' | 'fable', SharedVariant>;
+    for (const variant of [older.general, older.fable]) {
+      const template = variant.subscriptions.find((found) => found.key === a(7))!;
+      const entry = { label: 'seat-c', state: 'exhausted', readable: true, used_percent: 100, fetched_at: iso(NOW) };
+      variant.subscriptions.push({ ...template, key: file, source: 'operator', by_file: true, entry });
+    }
+    const t = await world();
+    t.client.on(SUMMARY, () => older);
+    mount(t, PAGES, '/subscriptions/all');
+    await screen.findAllByTestId('subscriptions.account');
+    expect(renderedAccounts()).toEqual(expected(SHOWN.general).accounts);
+    expect(renderedAccounts()).toHaveLength(SHOWN.general.accounts.length);
+    expect(document.body).not.toHaveTextContent('seat-c');
+    cleanup();
+    mount(t, PAGES, '/subscriptions');
+    await screen.findAllByTestId('subscriptions.section');
+    expect(renderedSections()).toEqual(expected(SHOWN.general).sections);
   });
 });

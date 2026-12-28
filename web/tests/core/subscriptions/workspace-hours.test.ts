@@ -54,6 +54,84 @@ const answer = {
   categories_rest: null,
 };
 
+describe('every answer the hub gives for a range of a workspace', () => {
+  const ORDER = 'w'.repeat(22);
+  const people = Array.from({ length: 6 }, (_, index) => `0190f000-0000-7000-8000-0000000000c${index}`);
+
+  /** The hub's answer (`agent_hub.subscriptions.tokens.answer`): first the order with its figures null, then every hour
+   *  of the span, six people and every access kind, each split beyond `SERIES` lines with the hub's rest. */
+  async function request(_method: string, target: string) {
+    const query = new URL(target, 'https://hub.invalid').searchParams;
+    const since = Date.parse(query.get('since')!);
+    const until = Date.parse(query.get('until')!);
+    const head = { since: new Date(since).toISOString(), until: new Date(until).toISOString() };
+    const minute = Number(query.get('minute'));
+    if (!query.has('order')) {
+      const nulls = {
+        total: null,
+        hours: null,
+        people: null,
+        categories: null,
+        people_rest: null,
+        categories_rest: null,
+      };
+      return { ...head, minute, ...nulls, order: { id: ORDER, state: 'working' } };
+    }
+    const count = Math.ceil((until - since) / 3_600_000);
+    const tokens = (seed: number) => Array.from({ length: count }, (_, index) => ((index + 1) * seed) % 11);
+    const lines = (key: string, keys: readonly string[]) =>
+      keys.map((value, index) => {
+        const found = tokens(index + 1);
+        return { [key]: value, total: found.reduce((sum, item) => sum + item, 0), tokens: found };
+      });
+    const persons = lines('user_id', people);
+    const kinds = lines('category', ACCESS_KINDS);
+    const hours = Array.from({ length: count }, (_, index) =>
+      persons.reduce((sum, line) => sum + line.tokens[index]!, 0),
+    );
+    const rest = (split: typeof persons) => {
+      const left = hours.map((hour, index) =>
+        split.slice(0, SERIES - 1).reduce((sum, line) => sum - line.tokens[index]!, hour),
+      );
+      return { count: split.length - SERIES + 1, total: left.reduce((sum, item) => sum + item, 0), tokens: left };
+    };
+    return {
+      ...head,
+      minute,
+      total: hours.reduce((sum, item) => sum + item, 0),
+      hours: hours.map((found, index) => ({ start: new Date(since + index * 3_600_000).toISOString(), tokens: found })),
+      people: persons,
+      // the access kinds' lines add up to the same hours only in the hub; the client takes them as they come
+      categories: kinds,
+      people_rest: rest(persons),
+      categories_rest: rest(persons),
+      prepared: count % 2 === 0,
+    };
+  }
+
+  it.each(['1h', '5h', '24h', '7d', '30d', '90d'].flatMap((range) => [0, 330, 345, -210].map((zone) => [range, zone])))(
+    'reads the bars of %s in a zone %i minutes east without a failure',
+    async (range, zone) => {
+      vi.useFakeTimers({ now: T });
+      const context = { client: { request } } as never;
+      const read = loadWorkspaceHours(
+        context,
+        ORG,
+        historyRange(range as string),
+        T,
+        () => true,
+        () => -zone,
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      const found = await read;
+      expect(found.people).toHaveLength(6);
+      expect(found.categories.map((line) => line.key)).toEqual([...ACCESS_KINDS]);
+      expect(found.peopleRest?.count).toBe(3);
+      for (const split of SPLITS) expect(workspaceChart(found, split).series).toHaveLength(SERIES);
+    },
+  );
+});
+
 describe('the read of a workspace', () => {
   it('asks the hub for the organization and the span of the range in the hours of the viewer', async () => {
     expect(workspaceHoursTarget(ORG, { since: at('2026-12-02T06:30:00.000Z'), until: T, minute: 30 })).toBe(

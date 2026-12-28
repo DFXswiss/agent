@@ -40,8 +40,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    without deriving the task and the next attempt is created and placed, which derives it (KOR-14) - for a child
    session that never worked `agent_hub.sessions.child_retry` decides and creates its next attempt on another device
    the same way (the owner's order of 2026-12-15); a `failed`
-   with `model_access_unavailable` gets the same attempt when a model credential of the owner arrived while the start
-   ran (`agent_hub.sessions.model_retry`, ADR-079; otherwise the owner's next credential write creates it); a
+   for want of a model access (`agent_hub.sessions.model_kinds.REASONS`) gets the same attempt when a credential of the
+   owner that serves the session arrived while the start ran (`agent_hub.sessions.model_retry`, ADR-079; otherwise the
+   owner's next write of such a credential creates it); a
    `failed` with `device_shutdown` or `guest_unreachable` of a main session interrupted by a device failure (a device
    back after a restart) gets its successor on any device (`agent_hub.sessions.failover`, ADR-087 section 3); every
    other `failed` with a reason the platform is responsible for gets the hub's automatic next attempt, within its
@@ -73,7 +74,7 @@ from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
 from agent_hub.scheduler import delivery, load
-from agent_hub.sessions import child_retry, failover, model_retry, prompts, recovery, retry, rows
+from agent_hub.sessions import child_retry, failover, model_kinds, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
     ALLOWED,
     CLOSED,
@@ -487,7 +488,7 @@ def apply(
     ).fetchone()
     if found is None:
         raise HubError("not_found")
-    if state == FAILED and checked == model_retry.REASON:
+    if state == FAILED and checked in model_kinds.REASONS:
         model_retry.lock_owner(connection, found[1])  # before the task lock, as the credential write (ADR-079)
     task = cast(TaskRow, lock_task(connection, found[0]))
     session = cast(SessionRow, lock_session(connection, session_id))
@@ -591,8 +592,8 @@ def _next(
     attempt, attempt_reason = None, retry.REASON
     if reason == retry.REASON:
         attempt = retry.planned(connection, task, session.id, now)
-    elif reason == model_retry.REASON:
-        attempt, attempt_reason = model_retry.planned(connection, task, session.id, now), model_retry.REASON
+    elif reason in model_kinds.REASONS:
+        attempt, attempt_reason = model_retry.planned(connection, task, session.id, reason, now), model_retry.REASON
     lost: tuple[bool, UUID | None] = (False, None)
     if reason in failover.REBOOT_REASONS:
         lost = failover.interrupted_main(connection, task, session.id)

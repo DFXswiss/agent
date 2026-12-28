@@ -5,13 +5,17 @@
 happen at random times, once a pass the real assessor (`facts.assessment_of`) and the real `plan.plan` decide and
 their intents and statuses are kept as the store keeps them, and another path carries out each of them - a while after
 the planner recorded it, or on its own within the pass before. In some worlds the hub itself carries out the starts,
-re-runs, cancels and Readies instead: a write that no longer holds is stale, one that fails is recorded again, and one
-GitHub took in part is completed by the next. A pull request is closed for seconds or for an hour, a head is left more
-than once, and some light runs belong to a second pull request as well. So every history here is one of a planner and
-a path that decide the same, and for all of them, for a repository with its own re-run and for one whose retries are a
-person's:
+re-runs, cancels and Readies instead, up to ten minutes after their record: a write that no longer holds is stale, one
+that fails is recorded again, and one GitHub took in part is completed by the next. A pull request is closed for seconds
+or for an hour, a head is left more than once and now and then returned to, it may wait for a person and for an earlier
+pull request at once, and some light runs belong to a second pull request as well. So every history here is one of a
+planner and a path that decide the same, and for all of them, for a repository with its own re-run and for one whose
+retries are a person's:
 
 - none of its cases is `unexplained`, but a write that failed and what GitHub took of it;
+- a start GitHub refused the hub stays one difference, also where another path starts the light checks at the head after
+  it; only a later start of the hub's own explains it;
+- without the coordinator's rows no order it did not give is explained by a wait;
 - without one of its intents nothing agrees in that intent's place, and without a fact nothing agrees for it;
 - every intent is one case, and the days it is cut into have together the cases of the whole, each once;
 - none is `unexplained` either where the mirror says no run, or where the planner's statuses are interrupted
@@ -21,6 +25,12 @@ person's:
 
 In a second world the other path never carries out one kind of step (`World.idle`). None of its intents agrees, and one
 is explained only where the pull request moved on or a status that refuses the step really ended its time (`_lapsed`).
+The merge is no such end of a Review 2: in the first world it is then given after the merge.
+
+In the worlds of `COORDINATED` the orders come from a coordinator that keeps its rows (`Coordinated`): it answers within
+a pass, waits now and then for a reason it names, its mode may be off for a while, and it may hand the pull request
+back; GitHub refuses some starts of the hub, the mirror keeps no event of the runs of the first hours, and some heads
+add nothing to their base.
 """
 
 from __future__ import annotations
@@ -37,9 +47,10 @@ import pytest
 
 from agent_hub.automerge.rules import checks
 from agent_hub.coordinator import light
-from agent_hub.prflow import facts, parity, parity_store, plan, routes
+from agent_hub.prflow import facts, parity, parity_store, parity_waits, plan, routes
 from agent_hub.prflow.events import View
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
+from agent_hub.prflow.parity_waits import Drive, Row, Standing
 from agent_hub.prflow.runs import CLOCKS, RED
 from tests.platform.hub.automerge.test_conditions import PASSING
 
@@ -52,6 +63,8 @@ APP, PERSON = "invented-app[bot]", "dev-one"
 SEEDS = (*range(40), 58, 73, 220)
 """The first ones, two in which a cancel is answered - by the hub's own write and by another path -, and one in which
 the kept rows do not say whose a run was."""
+COORDINATED = range(1000, 1040)
+"""The worlds of `Coordinated`."""
 HOURS = 8
 """How long things happen at random; then what still waits is let go and the pull request is brought to its end."""
 MORE = 6
@@ -76,7 +89,7 @@ class World:
         self.queue: list[tuple[datetime, int, Callable[[], None]]] = []
         self.number, self.head, self.left = 1, f"{1:040x}", list[str]()
         self.state, self.cycle, self.draft = "open", 0, True
-        self.held = self.conflict = self.waiting = False
+        self.held = self.conflict = self.waiting = self.earlier = False
         self.admin = self.random.random() < 0.9
         self.keys: dict[str, tuple[str, str, datetime, dict[str, str]]] = {}
         self.did: set[tuple[str, str, str]] = set()
@@ -90,8 +103,10 @@ class World:
         self.jobs: list[tuple[str, str, datetime]] = []
         self.actors: list[tuple[bool, datetime, str | None]] = []
         self.requests: list[tuple[str, str]] = []
-        self.lifted: list[datetime] = []
+        self.lifted: list[tuple[str, datetime]] = []
         self.merged_by: str | None = None
+        self.unfit: set[str] = set()
+        """The light workflows that were not green when it was merged."""
         self.writes = self.random.random() < 0.4
         self.linked = self.random.random() < 0.3
         self.torn: dict[tuple[str, int], datetime] = {}
@@ -109,6 +124,8 @@ class World:
         for hours, call in ((5, self.push), (5, self.clash), (6, self.wait), (5, self.hold), (9, self.close)):
             self.often(hours, call)
         self.often(6, self.again)
+        self.often(6, self.follow_up)
+        self.often(8, self.away)
         self.later(HOURS * 3600, HOURS * 3600, self.release)
         while self.queue and self.now < self.end + timedelta(hours=MORE) and self.state != "merged":
             self.now, _, call = heapq.heappop(self.queue)
@@ -172,7 +189,33 @@ class World:
     def lift(self) -> None:
         if self.waiting:
             self.waiting = False
-            self.lifted.append(self.now)
+            self.lifted.append((parity.PERSON, self.now))
+            self.moved()
+
+    def follow_up(self) -> None:
+        """Its text names an earlier pull request that is still open."""
+        if not self.earlier:
+            self.earlier = True
+            self.later(5, 2 * 3600, self.earlier_done)
+
+    def earlier_done(self) -> None:
+        if self.earlier:
+            self.earlier = False
+            self.lifted.append((parity.EARLIER, self.now))
+            self.moved()
+
+    def away(self) -> None:
+        """The head is left for a short while and comes back with its rows."""
+        if self.state == "open" and not self.conflict:
+            old, rows = self.head, self.rows
+            self.push()
+            self.later(5, 240, lambda new=self.head: self.back(new, old, rows))  # type: ignore[misc]
+
+    def back(self, new: str, old: str, rows: bool) -> None:
+        if self.head == new and self.state == "open":
+            self.left.append(new)
+            self.changes.append(Change("head", self.now, new, old))
+            self.head, self.rows = old, rows
             self.moved()
 
     def hold(self) -> None:
@@ -207,7 +250,7 @@ class World:
             self.moved()
 
     def release(self) -> None:
-        for let_go in (self.reopen, self.agreeable, self.lift, self.unhold):
+        for let_go in (self.reopen, self.agreeable, self.lift, self.earlier_done, self.unhold):
             let_go()
         if not self.admin:
             self.later(3600, 7200, self.merge)
@@ -247,12 +290,12 @@ class World:
         self.moved()
 
     def newest(self) -> list[Run]:
+        """What GitHub shows of the head: the run made last of each workflow, at its latest attempt."""
         own = [run for run in self.runs.values() if run.head == self.head]
-        return [
-            max((run for run in own if run.file == file), key=parity._order)
-            for file in FILES
-            if any(run.file == file for run in own)
-        ]
+        latest = {run.id: run for run in sorted(own, key=lambda run: run.attempt)}
+        made = sorted(latest.values(), key=lambda run: (run.created_at or AT, run.id))  # each has its creation here
+        last = {run.file: run for run in made}
+        return [last[file] for file in FILES if file in last]
 
     def again(self) -> None:
         """Somebody re-runs a workflow that had ended well."""
@@ -281,6 +324,7 @@ class World:
             "light_missing": len(runs) < len(FILES),
             "mergeable": not self.conflict,
             "waits_for": self.waiting,
+            "earlier_open": self.earlier,
             "from_admin": self.admin,
         }
         found = replace(PASSING, head_sha=self.head, **given)
@@ -296,7 +340,7 @@ class World:
             previous_head=self.left[-1] if self.left else None,
             conflict=self.conflict,
             cycle=self.cycle,
-            left=tuple(self.left),
+            left=tuple(dict.fromkeys(head for head in self.left if head != self.head)),
         )
         return plan.plan(view, assessment, CHAIN, done, now=self.now, budget=100)
 
@@ -330,13 +374,17 @@ class World:
                 continue
             if self.writes and intent.kind in WRITES:
                 place = len(self.intents) - 1
-                self.later(1, 300, lambda place=place, key=intent.key: self.write(place, key))  # type: ignore[misc]
+                self.later(1, 600, lambda place=place, key=intent.key: self.write(place, key))  # type: ignore[misc]
             elif intent.kind == "ci_cancel":
                 self.later(1, 50, lambda head=intent.head_sha: self.cancel(head))  # type: ignore[misc]
             elif intent.kind not in parity.NO_FACT:
-                high = 300 if intent.kind in parity.STARTS else 900
+                high = self.soon(intent.kind)
                 self.later(1, high, lambda kind=intent.kind: self.follow(kind, self.head))  # type: ignore[misc]
         self.later(60, 60, self.look)
+
+    def soon(self, kind: str) -> float:
+        """How long after the planner's record the other path carries the step out at the latest, in seconds."""
+        return 300 if kind in parity.STARTS else 900
 
     # --- the hub's own writes
     def write(self, place: int, key: str) -> None:
@@ -383,10 +431,19 @@ class World:
         if any(run.conclusion is None for run in self.newest()):
             kinds.discard("ci_rerun")
         if any(run.attempt > 1 for run in self.newest()) or ("ci_rerun", self.head, "") in self.did:
-            key = plan.intent_key(self.repo, 7, self.head, "ci_rerun")
-            long = plan.Done(keys=frozenset({key}), rerun_at=self.now - timedelta(hours=1))
-            kinds = kinds - {"ci_rerun"} | {intent.kind for intent in self.planned(long, found).intents}
+            kinds = kinds - {"ci_rerun"} | {intent.kind for intent in self.planned(self.long(), found).intents}
+        else:
+            # a run that goes on longer than the planner waits holds the re-run, but not the fix
+            asked = self.done().rerun_at
+            if asked is not None and self.now - asked >= parity.RERUN_WAIT:
+                late = self.planned(self.long(), found).intents
+                kinds |= {intent.kind for intent in late if intent.kind == "fix_checks"}
         return {str(kind) for kind in kinds}
+
+    def long(self) -> plan.Done:
+        """What the planner knows of a head whose re-run had its time, and of nothing else."""
+        key = plan.intent_key(self.repo, 7, self.head, "ci_rerun")
+        return plan.Done(keys=frozenset({key}), rerun_at=self.now - timedelta(hours=1))
 
     def moved(self) -> None:
         """Something changed: now and then the other path acts on it before the planner's next pass."""
@@ -459,10 +516,25 @@ class World:
         if self.state != "open":
             return
         self.state = "merged"
+        self.unfit = {*FILES} - {run.file for run in self.newest() if run.conclusion == "success"}
         self.changes.append(Change("merged", self.now, "open", "merged"))
         self.merged_by = APP if origin else PERSON
         if origin:
             self.requests.append((origin, self.head))
+        step = ("review_2", self.head, "")
+        planned = any((intent.kind, intent.head) == step[:2] for intent in self.intents)
+        if planned and step not in self.did and self.idle != "review_2" and self.gives_late():
+            self.now += timedelta(seconds=self.random.uniform(0, 3600))
+            self.did.add(step)
+            self.act("review_2")
+
+    def gives_late(self) -> bool:
+        """The Review 2 the planner ordered before the merge is given after it (ADR-1153)."""
+        return True
+
+    def drive(self) -> Drive:
+        """A coordinator that drove the pull request all along."""
+        return Drive((Standing(parity.EVER, "observe"),))
 
     def history(self) -> History:
         return History(
@@ -471,15 +543,180 @@ class World:
             changes=tuple(self.changes),
             reviews=tuple(self.reviews),
             jobs=tuple(self.jobs),
-            coordinated=True,
+            drives=(self.drive(),),
             runs=tuple(self.runs.values()),
             light=FILES,
             person_retries=self.person,
             actors=tuple(self.actors),
             merged_by=self.merged_by,
+            merged_at=next((change.at for change in self.changes if change.kind == "merged"), None),
             requests=tuple(self.requests),
             lifted=tuple(self.lifted),
         )
+
+
+class Coordinated(World):
+    """A world whose orders a coordinator gives that keeps its rows as `coordinator.store` does."""
+
+    def __init__(self, seed: int, repo: str) -> None:
+        super().__init__(seed, repo)
+        self.rows_kept: list[Row] = [Row(AT, "observe")]
+        self.waits: tuple[str, str] | None = None
+        """The step and reason of the wait that stands."""
+        self.driven = True
+        self.empty: set[str] = set()
+        """The heads that add nothing to their base."""
+        self.dark = AT + timedelta(hours=self.random.choice((0, 0, 3)))
+        """Until when the mirror keeps no event of a run."""
+        self.again_at: set[tuple[str, datetime]] = set()
+        """The refused starts, by head and record, after which another path started the light checks at that head."""
+
+    def play(self) -> History:
+        self.often(2, self.stall)
+        if self.random.random() < 0.3:
+            self.later(3600, HOURS * 3600, self.hand_back)
+        self.often(6, self.pause)
+        return super().play()
+
+    def push(self) -> None:
+        old = self.head
+        super().push()
+        if self.head != old:
+            self.later(0, 60, lambda head=self.head: self.lets_go(head))  # type: ignore[misc]
+        if self.random.random() < 0.15:
+            self.empty.add(self.head)
+
+    def back(self, new: str, old: str, rows: bool) -> None:
+        super().back(new, old, rows)
+        if self.head == old:
+            self.later(0, 60, lambda: self.lets_go(old))
+
+    def lets_go(self, head: str) -> None:
+        """The first pass at a new head: the job of the head before ends with a row, a wait without one goes on."""
+        stood = self.drive().at(self.now)
+        if self.head != head or self.waits is None or stood is None or stood.own is None or stood.head == head:
+            return
+        if self.waits[0] == "conflict" and not self.conflict:
+            self.waits = None
+        self.rows_kept.append(Row(self.now, "observe"))
+        if self.waits is not None:
+            self.waits = "observe", self.waits[1]
+            self.rows_kept.append(Row(self.now, *self.waits))
+
+    def assessed(self) -> plan.Assessment:
+        return replace(super().assessed(), unchanged=self.head in self.empty)
+
+    # --- the coordinator
+    def stall(self) -> None:
+        """The coordinator waits for a while, in one of the steps and for one of the reasons of its table."""
+        if not self.driven or self.waits is not None:
+            return
+        reasons = [reason for reason, (held, _) in parity_waits.FORBIDS.items() if held.orders - {parity_waits.OWN}]
+        reason = self.random.choice(sorted(reasons))
+        steps = {"person_asked": "asked", "auto_fix": "conflict", "conflict_list": "conflict"}
+        at = steps.get(reason, "observe")
+        self.waits = at, reason
+        self.rows_kept.append(Row(self.now, at, reason))
+        self.later(5, 5 * 3600, lambda waits=self.waits: self.go_on(waits))  # type: ignore[misc]
+
+    def go_on(self, waits: tuple[str, str]) -> None:
+        """The wait is over; the coordinator writes its next row with its next job or wait."""
+        if self.waits == waits:
+            self.waits = None
+
+    def hand_back(self) -> None:
+        self.driven, self.waits = False, None
+        self.rows_kept.append(Row(self.now, "handed_back", "not_named", number=7))
+
+    def pause(self) -> None:
+        """The mode of the task is off for a while; then the coordinator decides anew."""
+        if self.driven:
+            self.driven, self.waits = False, None
+            self.rows_kept.append(Row(self.now, parity_waits.OFF))
+            self.later(5, 2 * 3600, self.resume)
+
+    def resume(self) -> None:
+        if self.rows_kept[-1].step == parity_waits.OFF:
+            self.driven = True
+            self.rows_kept.append(Row(self.now, "observe"))
+
+    def gives(self, kind: str) -> bool:
+        """The coordinator gives the order now: it drives the pull request, and no wait holds it for sure or by what no
+        row says."""
+        if not self.driven or self.waits is None:
+            return self.driven
+        step, reason = self.waits
+        return Standing(self.now, step, reason).held(kind, self.head) is False
+
+    def gives_late(self) -> bool:
+        return self.driven
+
+    def ordered(self, kind: str) -> None:
+        at = {"fix_review": "fixing", "fix_checks": "fixing"}.get(kind, kind)
+        self.waits = None
+        self.rows_kept.append(Row(self.now, at, None, kind, self.head))
+        self.later(1, 50, lambda head=self.head: self.taken(at, head))  # type: ignore[misc]
+
+    def taken(self, at: str, head: str) -> None:
+        """A session gets the job, if it is still the newest row and the head is the same."""
+        last = self.rows_kept[-1]
+        if last.job is not None and last.head == head == self.head:
+            self.rows_kept.append(Row(self.now, at))
+
+    def follow(self, kind: str, head: str, *, again: bool = True) -> None:
+        """An order comes within a pass of the coordinator, unless one of its waits holds it."""
+        if kind in JOBS and not self.gives(kind):
+            if again and self.state != "merged" and head == self.head:
+                self.later(50, 60, lambda: self.follow(kind, head))
+            return
+        super().follow(kind, head, again=again)
+
+    def act(self, kind: str) -> None:
+        if kind in JOBS:
+            self.ordered(kind)
+        super().act(kind)
+
+    def ordered_again(self, run: int, head: str) -> None:
+        if self.gives(f"review_{run}"):
+            if head == self.head and self.state == "open":
+                self.ordered(f"review_{run}")
+            super().ordered_again(run, head)
+
+    def soon(self, kind: str) -> float:
+        return 50 if kind in JOBS else super().soon(kind)
+
+    def drive(self) -> Drive:
+        heads = {self.head, *self.left}
+        return Drive.of(self.rows_kept, 7, heads, ((7, AT - timedelta(hours=1), None),))
+
+    # --- the starts GitHub refuses, and the runs without an event
+    def write(self, place: int, key: str) -> None:
+        intent = self.intents[place]
+        here = intent.head == self.head and self.state == "open" and intent.detail["cycle"] == str(self.cycle)
+        if intent.kind == "ci_dispatch" and here and intent.kind in self.wanted() and self.random.random() < 0.3:
+            refused = replace(intent, mode="live", outcomes=frozenset({"refused:github_403"}), claimed=self.now)
+            self.intents[place] = refused
+            if self.random.random() < 0.7:  # another path starts the light checks at the head
+                self.later(90, 200, lambda: self.start_again(refused, self.cycle))
+            return
+        super().write(place, key)
+
+    def start_again(self, refused: Intent, cycle: int) -> None:
+        if (self.head, self.state, self.cycle) == (refused.head, "open", cycle) and not self.newest():
+            self.start()
+            self.again_at.add((refused.head, refused.recorded))
+
+    def history(self) -> History:
+        found = super().history()
+        runs = [
+            replace(run, dispatched=None) if run.created_at is not None and run.created_at < self.dark else run
+            for run in found.runs or ()
+        ]
+        return replace(found, runs=tuple(runs))
+
+
+def _world(seed: int, repo: str) -> World:
+    return Coordinated(seed, repo) if seed in COORDINATED else World(seed, repo)
 
 
 def _cases(history: History) -> list[parity.Case]:
@@ -487,21 +724,28 @@ def _cases(history: History) -> list[parity.Case]:
     return parity.judge(history, AT - timedelta(days=1), AT + timedelta(hours=HOURS + MORE - 1))
 
 
+def _merged_in_time(history: History) -> bool:
+    return any(c.kind == "merged" and c.at < AT + timedelta(hours=HOURS + MORE - 1) for c in history.changes)
+
+
 def _agreed(cases: list[parity.Case]) -> Counter[str]:
     return Counter(case.kind for case in cases if case.result == "agree")
 
 
 def _expected(world: World, case: parity.Case) -> bool:
-    """A difference of the hub's own write: one that failed, and what GitHub took of a start it took in part."""
+    """A difference of the hub's own write: one that failed, and what GitHub took of a start it took in part; and a
+    person's merge while the light checks were not green."""
+    if case.cause == parity.MERGED_NOT_GREEN:
+        return bool(world.unfit) and world.merged_by == PERSON
     torn = case.kind in parity.STARTS and any(head == case.head for head, _ in world.torn)
     return case.cause == "write_failed" or torn
 
 
 def _saw(history: History, head: str, at: datetime) -> str:
     """The planner's newest status of the head by then that says something."""
-    seen = [i for i in history.intents if i.kind == "status" and i.head == head and i.at <= at]
+    seen = [i for i in history.intents if i.kind == "status" and i.head == head and i.recorded <= at]
     said = [i for i in seen if i.detail["description"] != plan.PENDING]
-    return max(said, key=lambda i: i.at).detail["description"] if said else ""
+    return max(said, key=lambda i: i.recorded).detail["description"] if said else ""
 
 
 def _passed_over(history: History, case: parity.Case) -> bool:
@@ -515,7 +759,7 @@ def _passed_over(history: History, case: parity.Case) -> bool:
         since = planned[0].sent
         facts = [c.at for c in history.changes if (c.kind, c.new) == ("draft", "false")]
     else:
-        since = planned[0].at - parity.PASS
+        since = planned[0].recorded - parity.PASS
         facts = [at for kind, head, at in history.jobs if (kind, head) == (case.kind, case.head)]
     if case.kind == "fix_checks":
         saw = _saw(history, case.head, case.at)
@@ -559,10 +803,11 @@ def _interrupted(history: History, chance: random.Random) -> History:
     """The history of a planner that every 20 to 50 minutes a status stood had no assessment of the head for one pass,
     or named the status otherwise (`ALIKE`): never in a pass that recorded a step."""
     more: list[Intent] = []
-    steps = {(i.head, i.at) for i in history.intents if i.kind != "status"}
+    steps = {(i.head, i.recorded) for i in history.intents if i.kind != "status"}
     moves = [c.at for c in history.changes if c.kind in ("head", "closed", "merged")]
     for head in dict.fromkeys(i.head for i in history.intents if i.kind == "status"):
-        seen = sorted((i.at, i.detail["description"]) for i in history.intents if (i.kind, i.head) == ("status", head))
+        own = [i for i in history.intents if (i.kind, i.head) == ("status", head)]
+        seen = sorted((i.recorded, i.detail["description"]) for i in own)
         for n, (at, text) in enumerate(seen):
             ends = [seen[n + 1][0] if n + 1 < len(seen) else AT + timedelta(hours=HOURS + MORE)]
             end = min([*ends, *(move for move in moves if move > at)])
@@ -574,32 +819,36 @@ def _interrupted(history: History, chance: random.Random) -> History:
     return replace(history, intents=(*history.intents, *more))
 
 
+def _ending(intent: Intent) -> tuple[str, ...]:
+    """The changes that end the time of the intent; a Review 2 may follow the merge."""
+    return ("head", "closed") if intent.kind == "review_2" else ("head", "closed", "merged")
+
+
 def _departed(history: History, intent: Intent) -> datetime | None:
     """When the pull request left the head of the intent or ended, or returned to draft before its merge."""
-    kinds = ("head", "closed", "merged")
-    ends = [c.at for c in history.changes if c.kind in kinds and c.at > intent.at]
+    ends = [c.at for c in history.changes if c.kind in _ending(intent) and c.at > intent.recorded]
     if intent.kind == "merge_request":
-        ends += [c.at for c in history.changes if (c.kind, c.new) == ("draft", "true") and c.at > intent.at]
+        ends += [c.at for c in history.changes if (c.kind, c.new) == ("draft", "true") and c.at > intent.recorded]
     return min(ends, default=None)
 
 
 def _lapsed(history: History, intent: Intent) -> bool:
     """A status that refuses the step ended its time within the hour the intent could run, and the step was not allowed
     again for more than an hour until the next refusal or the departure. Told from the statuses one by one."""
-    moves = [c.at for c in history.changes if c.kind in ("head", "closed", "merged")]
-    left = min((at for at in moves if at > intent.at), default=None)
+    moves = [c.at for c in history.changes if c.kind in _ending(intent)]
+    left = min((at for at in moves if at > intent.recorded), default=None)
     own = [i for i in history.intents if (i.kind, i.head) == ("status", intent.head)]
-    rows = _saw(history, intent.head, intent.at) == plan.HEAVY_ROWS
+    rows = _saw(history, intent.head, intent.recorded) == plan.HEAVY_ROWS
     refused = False
     allowed: datetime | None = None
-    for at, text in sorted((i.at, i.detail["description"]) for i in own):
-        if at <= intent.at or (left is not None and at >= left):
+    for at, text in sorted((i.recorded, i.detail["description"]) for i in own):
+        if at <= intent.recorded or (left is not None and at >= left):
             continue
         said = parity.PLANNED[intent.kind].get("held" if text.startswith("held:") else text, parity.NOTHING)
         if said == parity.NOTHING or (intent.kind == "ready" and text in parity.READIED):
             continue
         if said == parity.FORBIDS or (intent.kind == "fix_checks" and (text == plan.HEAVY_ROWS) != rows):
-            if (not refused and at - intent.at > HOUR) or (allowed is not None and at - allowed > HOUR):
+            if (not refused and at - intent.recorded > HOUR) or (allowed is not None and at - allowed > HOUR):
                 return False
             refused, allowed = True, None
         elif refused and allowed is None:
@@ -613,7 +862,7 @@ def idled(seed: int, repo: str) -> Counter[tuple[str, str, str]]:
     whole = World(seed, repo, idle=kind).play()
     found = Counter[tuple[str, str, str]]()
     for history in (whole, _interrupted(whole, random.Random(seed))):
-        planned = {(i.head, i.at): i for i in history.intents if i.kind == kind}
+        planned = {(i.head, i.recorded): i for i in history.intents if i.kind == kind}
         cases = [case for case in _cases(history) if case.kind == kind]
         for case in cases:
             assert case.result != "agree", _told(history, [case])
@@ -622,7 +871,7 @@ def idled(seed: int, repo: str) -> Counter[tuple[str, str, str]]:
                 continue
             if case.cause == "head_left":
                 left = _departed(history, intent)
-                within = left is not None and left - intent.at <= HOUR
+                within = left is not None and left <= intent.expires
                 assert within, _told(history, [case])
             elif case.cause in ("state_ended", "nothing_followed"):
                 assert (case.cause == "state_ended") is _lapsed(history, intent), _told(history, [case])
@@ -655,24 +904,67 @@ def _without_a_fact(history: History) -> list[tuple[str, str, History]]:
     return found
 
 
+def _coordinated(world: Coordinated, history: History, cases: list[parity.Case]) -> None:
+    """What the coordinator's rows, another path's start and an unknown origin may say, and no more."""
+    by = {(case.head, case.at): case for case in cases if case.kind == "ci_dispatch"}
+    begun = [by[key] for key in world.again_at if key in by]
+    wrong = [case for case in begun if case.cause != "write_failed"]
+    assert not wrong, _told(history, wrong)
+    own = {(i.head, i.detail["cycle"]) for i in history.intents if i.kind in parity.STARTS and "done" in i.outcomes}
+    refused = {(i.head, i.recorded): i.detail["cycle"] for i in history.intents if i.kind in parity.STARTS}
+    alone = [c for c in cases if c.cause == "start_repeated" and (c.head, refused[c.head, c.at]) not in own]
+    assert not alone, _told(history, alone)
+    # a coordinator that drove the pull request and named no wait explains nothing
+    bare = _cases(replace(history, drives=(World.drive(world),)))
+    orders = [case for case in bare if case.kind in parity.ORDERS]
+    assert not {c.cause for c in orders} & {"coordinator_waited", "no_coordinator", parity_waits.NOT_SAID}
+    waited = {(case.kind, case.head, case.at) for case in cases if case.cause == "coordinator_waited"}
+    left = [case for case in bare if (case.kind, case.head, case.at) in waited and case.cause != "nothing_followed"]
+    assert not left, _told(history, left)
+    # the rows say nothing of an order that was followed, nor of any other step
+    same = [Counter((c.kind, c.head, c.at) for c in found if c.result == "agree") for found in (cases, bare)]
+    assert same[0] == same[1]
+    known = history.runs or ()
+    if all(run.dispatched is not None for run in known):
+        assert "event_not_kept" not in {case.cause for case in cases}
+
+
 def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter[tuple[str, str, str]]]:
     """The cases of a history whose every intent was followed, and what became of the agreements without their
     intents."""
-    world = World(seed, repo)
+    world = _world(seed, repo)
     history = world.play()
     cases = _cases(history)
     wrong = [case for case in cases if case.result == "unexplained" and not _expected(world, case)]
     assert not wrong, _told(history, wrong)
+    never = {*FILES} - {run.file for run in history.runs or () if run.head == history.head}
+    if world.unfit & never and _merged_in_time(history):
+        assert [case.cause for case in cases if case.kind == "merge_request"][-1:] == [parity.MERGED_NOT_GREEN]
+    if isinstance(world, Coordinated):
+        _coordinated(world, history, cases)
     over = [case for case in cases if _passed_over(history, case)]
     assert not over, _told(history, over)
     known = Counter((case.kind, case.head, case.at) for case in cases)
     last = AT + timedelta(hours=HOURS + MORE - 1)
-    twice = [i for i in history.intents if i.at < last and known[i.kind, i.head, i.at] != 1]
+    twice = [i for i in history.intents if i.recorded < last and known[i.kind, i.head, i.recorded] != 1]
     assert not twice, _told(history, twice)
     split = [case for case in _in_days(history) if case.kind != "status"]
     apart = Counter(split) - Counter(cases) + (Counter(c for c in cases if c.kind != "status") - Counter(split))
     assert not apart, _told(history, list(apart))
     _in_days(_late(history))
+    # compared again, a day keeps its result when nothing is newer, and else no difference that stood goes away
+    begin, end = AT - timedelta(days=9), AT + timedelta(days=9)
+    assert parity.judge_again(history, begin, end, end) == parity.judge(history, begin, end)
+    halfway = parity.judge_again(history, begin, end, AT + timedelta(hours=HOURS / 2))
+    at_once = parity.judge(history, begin, end)
+    places = {(case.kind, case.head, case.at) for case in at_once}
+    # a difference whose event has another place by now stays where it was
+    moved = [case for case in halfway if (case.kind, case.head, case.at) not in places]
+    assert {(case.result, case.cause) for case in moved} <= {("not_judged", "seen_later")}, _told(history, moved)
+    own = [case for case in halfway if case not in moved]
+    changed = [(old, new) for old, new in zip(at_once, own, strict=True) if old != new]
+    assert all(new == replace(old, result="not_judged", cause="seen_later") for old, new in changed)
+    assert {old.result for old, _ in changed} <= {"agree", "explained"}
     for other in (_interrupted(history, random.Random(seed)), replace(history, runs=None)):
         wrong = [case for case in _cases(other) if case.result == "unexplained" and not _expected(world, case)]
         assert not wrong, _told(other, wrong)
@@ -685,7 +977,7 @@ def played(seed: int, repo: str) -> tuple[Counter[tuple[str, str, str]], Counter
         if intent.kind in parity.NO_FACT:
             continue
         without = _cases(replace(history, intents=tuple(i for i in history.intents if i is not intent)))
-        less = (intent.kind, intent.head, intent.at) in met
+        less = (intent.kind, intent.head, intent.recorded) in met
         # a start GitHub took in part says since when the one that completed it counts
         left = agreed[intent.kind] - less - (intent.kind in parity.STARTS and "refused:again_partly" in intent.outcomes)
         assert left <= _agreed(without)[intent.kind] <= agreed[intent.kind] - less, _told(history, [intent])
@@ -698,7 +990,7 @@ def _told(history: History, about: list[Any]) -> str:
     """The rows of the heads of `about`, in minutes, for a failure."""
     heads = {row.head for row in about}
     rows = [
-        (i.at, "intent", i.kind, " ".join([i.detail.get("description", ""), *i.outcomes, str(i.claimed or "")]))
+        (i.recorded, "intent", i.kind, " ".join([i.detail.get("description", ""), *i.outcomes, str(i.claimed or "")]))
         for i in history.intents
         if i.head in heads
     ]
@@ -710,20 +1002,22 @@ def _told(history: History, about: list[Any]) -> str:
         for r in history.runs or ()
         if r.head in heads
     ]
-    rows += [(at, "lifted", "", "") for at in history.lifted]
+    rows += [(at, "lifted", hold, "") for hold, at in history.lifted]
     shown = [f"{(at - AT).total_seconds() / 60:.2f} {' '.join(more)}" for at, *more in sorted(rows)]
     return "\n".join([*(str(row) for row in about), *shown])
 
 
 @pytest.mark.parametrize("repo", REPOS)
-@pytest.mark.parametrize("seed", SEEDS)
+@pytest.mark.parametrize("seed", [*SEEDS, *COORDINATED])
 def test_a_history_that_was_followed_has_no_difference_and_no_intent_stands_for_another(seed: int, repo: str) -> None:
     played(seed, repo)
 
 
 def test_an_intent_nobody_followed_is_explained_only_by_what_ended_its_state() -> None:
     """Of every kind some are explained by a refusal, and some are not though their state had been refused."""
-    found = sum((idled(seed, repo) for repo in REPOS for seed in SEEDS), Counter[tuple[str, str, str]]())
+    # in the last two a refusal ends the time of a Review 1
+    seeds = (*SEEDS, 217, 378)
+    found = sum((idled(seed, repo) for repo in REPOS for seed in seeds), Counter[tuple[str, str, str]]())
     assert {kind for kind, _, cause in found if cause == "nothing_followed"} == set(IDLE)
     assert {kind for kind, _, cause in found if cause == "state_ended"} >= {"review_1", "review_2"}
 
@@ -739,5 +1033,20 @@ def test_the_simulation_reaches_what_it_is_for() -> None:
     kinds = set(parity.KINDS) - set(parity.NO_FACT) - {"draft_hold"}
     assert {kind for kind, result, _ in found if result == "agree"} | {"ci_recover"} == kinds
     assert {kind for kind, _, cause in found if cause == "own_write"} >= set(WRITES) - {"ci_recover"}
-    assert {"stale", "write_failed", "run_shared", "owner_not_kept"} <= {cause for _, _, cause in found}
+    causes = {cause for _, _, cause in found}
+    assert {"stale", "write_failed", "run_shared", "owner_not_kept", "person_merge", "merged_not_green"} <= causes
     assert {kind for kind, result, _ in lost if result == "unexplained"} >= {"review_1", "review_2", "ci_dispatch"}
+
+
+def test_the_simulation_of_the_coordinator_reaches_what_it_is_for() -> None:
+    """Its waits, a hand-back, a refused start with and without a later one, and runs without an event."""
+    found = Counter[tuple[str, str, str]]()
+    for repo in REPOS:
+        for seed in COORDINATED:
+            found += played(seed, repo)[0]
+    causes = {cause for _, _, cause in found}
+    assert causes >= {"coordinator_waited", "no_coordinator", "start_repeated", "write_failed", "event_not_kept"}
+    assert {kind for kind, _, cause in found if cause == "coordinator_waited"} >= {"review_2", "fix_checks"}
+    # a Review 1 is planned with the new head, and of a wait from before it no row says that it went on
+    assert "review_1" in {kind for kind, _, cause in found if cause == parity_waits.NOT_SAID}
+    assert {kind for kind, result, _ in found if result == "agree"} >= set(JOBS)

@@ -14,7 +14,7 @@ import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.errors import HubError
-from agent_hub.subscriptions import sessions, usage
+from agent_hub.subscriptions import addresses, sessions, usage
 from agent_hub.subscriptions.outbox import SLOT, slot_of
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import Meter
@@ -46,8 +46,8 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
         assert _push(meter, session, primary, at=earlier) == ("ok", None)
     assert _push(meter, session, shared) == ("ok", None)
     assert _push(meter, session, None) == ("ok", None)  # a request no subscription served
-    # the reader's client stored the shared record's address sealed for the session's organization (ADR-1892 section
-    # 6c); the writer's own primary record has none stored yet
+    # the reader's client stores the shared record's address sealed for the session's organization once more (ADR-1892
+    # section 6c)
     epochs = "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'org' AND scope_id = %s"
     [(epoch,)] = meter.rows(epochs, meter.desk.org)
     [(version, sig)] = meter.rows("SELECT version, sig FROM hub.credential WHERE id = %s", shared)
@@ -76,7 +76,7 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
             **COUNTS,
             "tokens": TOKENS,
             "token_share": 0.25,
-            "address": {"sealed": stored, "missing": None},
+            "address": {"sealed": stored},
         },
         {
             "subscription_id": primary,
@@ -89,8 +89,7 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
             **{name: value * 2 for name, value in COUNTS.items()},
             "tokens": TOKENS * 2,
             "token_share": 0.5,
-            # an active member's own record without a stored address: the owner's client stores it
-            "address": {"sealed": None, "missing": "owner"},
+            "address": {"sealed": {**stored, "epoch": 1}},
         },
     ]
     assert answer["unattributed_tokens"] == TOKENS
@@ -103,6 +102,20 @@ def test_a_session_names_every_subscription_that_served_it(meter: Meter) -> None
     assert answer["decision"] is None
     served = {key: value for key, value in answer.items() if key != "decision"}
     assert (row["session_id"], row["subscriptions"]) == (session, served)
+
+
+def test_a_subscription_without_an_address_in_the_organization_is_no_entry_and_its_tokens_stay(meter: Meter) -> None:
+    # ADR-1892 section 6e: no reader meets an entry without its address; its tokens are named as unattributed
+    writer = meter.scene.writer
+    primary = _record(meter, writer, primary=True)
+    _task, session = meter.session("subscription")
+    assert _push(meter, session, primary) == ("ok", None)
+    before = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
+    assert [item["subscription_id"] for item in before["served"]] == [primary]
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        addresses.clear(connection, UUID(primary), meter.hub.clock())
+    after = _get(writer, f"/v1/sessions/{session}")["subscriptions"]
+    assert after == {**before, "served": [], "current": None, "unattributed_tokens": TOKENS}
 
 
 def test_every_subscription_that_served_a_session_names_its_provider(meter: Meter) -> None:
@@ -142,6 +155,70 @@ def test_every_subscription_that_served_a_session_names_its_provider(meter: Mete
         assert {key: (item["provider"], item["primary"], item["owner_id"]) for key, item in served.items()} == records
         current = found["current"]
         assert (current["provider"], current["primary"], current["owner_id"]) == ("openai", True, reader.id)
+
+
+HOLDERS = ("organization", "member", "other organization", "outsider")
+"""Who holds a subscription: the session's organization, an active member of it, another organization, a person who is
+no member."""
+STATES = {"stored": "written", "cleared by a login": "login", "no address": "absent"}
+"""The newest row of the address in the session's organization, by its reason; the use stored one before it
+(`tests.platform.hub.subscription_addresses`)."""
+
+
+@pytest.mark.parametrize("state", STATES)
+@pytest.mark.parametrize("now", HOLDERS)
+@pytest.mark.parametrize("then", ["organization", "member", "outsider"])
+@pytest.mark.parametrize("kind", BOTH)
+def test_a_served_subscription_is_named_by_its_stored_address_whoever_holds_it_now(
+    meter: Meter, kind: str, then: str, now: str, state: str
+) -> None:
+    """Review 1 of #3606: a use keeps its owner (`then`) when the subscription changes hands, and the answer names the
+    present holder (`now`) nowhere. An address stored before stays the session's organization's until a login clears
+    it. Without a stored address the subscription is no entry, whoever holds it (ADR-1892 section 6e), so no reason
+    can name that holder either. The same for both kinds, in the session and in the task's consumption."""
+    writer, reader, org = meter.scene.writer, meter.scene.reader, str(meter.desk.org)
+    holders = {
+        "organization": org,
+        "member": reader.id,
+        "other organization": new_id(),
+        "outsider": meter.scene.stranger.id,
+    }
+    of_org = "organization" in now
+    # a person holds the second program's login only as the primary one (`credential_primary_check`)
+    primary = kind == "openai_subscription" and not of_org
+    record = _second(meter, holders[now], primary=primary, organization=of_org, kind=kind)
+    task, session = meter.session("subscription")
+    meter.execute(
+        "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+        " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens) VALUES (%s, %s, %s, %s, %s, %s, 1,"
+        " 10, 0, 0, 0)",
+        record,
+        holders[then],
+        writer.id,
+        org,
+        session,
+        slot_of(meter.hub.clock()),
+    )
+    sealed = "A" * 496 if state == "stored" else None
+    meter.execute(
+        "INSERT INTO hub.subscription_address (record_id, org_id, epoch, sealed, reason, author_id, written_at,"
+        " record_version) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        record,
+        org,
+        None if sealed is None else 1,
+        sealed,
+        STATES[state],
+        None if sealed is None else writer.id,
+        meter.hub.clock(),
+        None if state == "cleared by a login" else 1,
+    )
+    address = {"sealed": {"org_id": org, "epoch": 1, "sealed": sealed}}
+    entries = [] if sealed is None else [(holders[then], BOTH[kind], address)]
+    [row] = _get(writer, f"/v1/tasks/{task}/consumption")["sessions"]
+    for found in (_get(writer, f"/v1/sessions/{session}")["subscriptions"], row["subscriptions"]):
+        assert [(item["owner_id"], item["provider"], item["address"]) for item in found["served"]] == entries
+        if now not in (then, "organization"):  # the organization is the session's own, which its address names
+            assert holders[now] not in str(found)
 
 
 def test_a_session_on_another_access_runs_on_no_subscription_now(meter: Meter) -> None:

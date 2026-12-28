@@ -629,12 +629,14 @@ def test_the_window_connects_again_after_a_break_and_waits_for_the_next_session(
     local.attach = person.attach
     assert window.window_open(signed_in_stub(), local, task)["connections"] == 3
     text = mac.text()
-    assert "The connection to Claude Code broke (local_closed); it keeps running there." in text
+    assert "The connection to the agent broke (local_closed); it keeps running there." in text
     assert window.GONE in text
     assert "The device of this session runs an older runner" in text
     assert "agent.dfx.swiss refused it: no_device (device_not_assigned)." in text  # the device does not serve
     assert window.INTERRUPTED in text
-    assert len({slot for _session, slot, _target, _ssh in person.attached}) == 1  # the same window, the same slot
+    # the same window, the same slot, and the same session: one whose pane was opened anew (a restart of the guest's
+    # control process under the second program) is attached again without the person
+    assert len({(session, slot) for session, slot, _target, _ssh in person.attached}) == 1
 
 
 def test_a_tmux_client_that_failed_in_the_vm_connects_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -710,7 +712,7 @@ def test_a_task_whose_session_ended_says_its_situation_and_the_hub_away_is_said(
     window.Window(signed_in_stub(), local, task, SSH, uuid7()).run(calls.pop(0))
     text = mac.text()
     assert f"The session finished its turn and waits for the next prompt. {window.AGAIN}" in text
-    assert "agent.dfx.swiss is not reachable (network or hub). Claude Code goes on there" in text
+    assert "agent.dfx.swiss is not reachable (network or hub). The agent goes on there" in text
 
 
 def test_open_outside_a_terminal_opens_terminal_or_names_the_command(
@@ -1217,7 +1219,7 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     assert text.startswith(f"Task {task} on agent.dfx.swiss. The session runs there")
     lines = [
         "] Ada wrote:\nFix the login bug\n",  # the name also for the reader (the owner's rule for the window: no "You")
-        "] Claude:\nDone.[2J It works.\n",  # the escape character is gone: nothing acts on the person's terminal
+        "] Agent:\nDone.[2J It works.\n",  # the escape character is gone: nothing acts on the person's terminal
         "]   Read a.py\n",
         "]   Edit b.py - FAILED: no such file\n",
         "]   file delete b.py\n",

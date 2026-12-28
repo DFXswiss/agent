@@ -25,7 +25,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.program_login import KIND
 from agent_runner.quota import program_quota
 from agent_runner.quota.parsers import UsageInvalid, program_windows
-from agent_runner.quota.subscription import POLL_S, UNAVAILABLE_S
+from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.outbox import open_item
 
@@ -102,21 +102,24 @@ def add(env: Env, body: dict[str, Any], *, version: int = 1) -> None:
 
 
 def central(_context: Any, _desired: Any) -> bool:
-    """The device acts as a central executor (`central.role.acting`): only there does the poller read."""
+    """The device reads the quota it is elected for (`program_quota.here`)."""
     return True
 
 
 def poller(env: Env, endpoint: Endpoint) -> program_quota.ProgramQuotaPoller:
-    """The poller of a central executor, the only device that reads (decision of 2026-12-22, variant B)."""
+    """The poller of a device that reads what the hub elects it for."""
     return program_quota.ProgramQuotaPoller(
         context=env.context,
         client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler)),
         central=central,
+        clock=lambda: 0.0,
     )
 
 
-def desired(*owners: str, api: int = program_quota.FAMILY_API) -> dict[str, Any]:
-    return {"quota_poll_owners": list(owners), "subscriptions": {"api": api}}
+def desired(*owners: str, api: int = program_quota.FAMILY_API, elected: bool = False) -> dict[str, Any]:
+    """The device state of a hub; `elected`: one that takes the reading from whatever device it elects."""
+    section: dict[str, Any] = {"api": api} | ({"family_elected": True} if elected else {})
+    return {"quota_poll_owners": list(owners), "subscriptions": section}
 
 
 async def quota_items(env: Env) -> list[dict[str, Any]]:
@@ -163,12 +166,12 @@ def test_a_reading_is_reported_under_the_family(store_dsn: str) -> None:
     run(store_dsn, body)
 
 
-def test_a_device_that_is_no_central_executor_never_opens_the_login(
+def test_a_device_that_is_no_central_executor_never_opens_the_login_towards_an_older_hub(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule E-62, decision of 2026-12-22 (variant B): on a device that is no central executor - the poller's own role
-    check (`central.role.acting`) finds no certificate naming it - the login is never opened, its record never fetched
-    for a read and the usage endpoint never asked, also while the hub names the owner and takes the family."""
+    """A hub that does not say `family_elected` refuses the reading of a device that is no central executor: such a
+    device - its own role check (`central.role.acting`) finds no certificate naming it - never opens the login, never
+    fetches its record for a read and never asks the usage endpoint, also while that hub names the owner."""
     touched: list[str] = []
 
     def opened(*_args: Any, **_kwargs: Any) -> Any:
@@ -188,8 +191,8 @@ def test_a_device_that_is_no_central_executor_never_opens_the_login(
         found = program_quota.ProgramQuotaPoller(
             context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
         )
-        assert found.central is role.acting  # the default: the device's own check
-        for at in (NOW, NOW + POLL_S, NOW + UNAVAILABLE_S):
+        assert found.central is program_quota.here  # the default
+        for at in (NOW, NOW + POLL_S, NOW + 96 * POLL_S):
             await found.tick(desired(ALICE), at)
         assert endpoint.seen == []
         assert touched == []
@@ -200,12 +203,56 @@ def test_a_device_that_is_no_central_executor_never_opens_the_login(
     run(store_dsn, body)
 
 
+def test_the_elected_device_reads_wherever_it_is(store_dsn: str) -> None:
+    """One election for both programs: towards a hub that takes the reading from whatever device it elects, the poller
+    of the task `quota` reads the owners the hub names it for on a device that is no central executor, on the schedule
+    of the first program, and nothing for an owner the hub does not name it for."""
+
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        add(env, login())
+        state = desired(ALICE, elected=True)
+        assert not role.acting(env.context, state)  # no central certificate names this device
+        endpoint.answers.extend(httpx.Response(200, json=USAGE) for _ in range(2))
+        daemon = program_quota.poller(env.context)
+        daemon.client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
+        await daemon.tick(desired(elected=True), NOW)
+        assert (endpoint.seen, daemon.records) == ([], {})
+        for at, asked in ((NOW, 1), (NOW + POLL_S - 1, 1), (NOW + POLL_S, 2)):
+            await daemon.tick(state, at)
+            assert len(endpoint.seen) == asked
+        assert [item["family"] for item in await quota_items(env)] == ["openai", "openai"]
+        await daemon.tick(desired(elected=True), NOW + 2 * POLL_S)  # the duty moved to another device
+        assert (len(endpoint.seen), daemon.records) == (2, {})
+        await assert_no_secret(env)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("section", "acts", "reads"),
+    [
+        ({"family_elected": True}, False, True),
+        ({"family_elected": False}, False, False),
+        ({"family_elected": 1}, False, False),
+        ({}, False, False),
+        ({}, True, True),
+        (None, True, True),
+        ([], False, False),
+    ],
+)
+def test_a_device_reads_as_the_hub_says_else_only_as_a_central_executor(
+    monkeypatch: pytest.MonkeyPatch, section: Any, acts: bool, reads: bool
+) -> None:
+    monkeypatch.setattr(role, "acting", lambda _context, _desired: acts)
+    assert program_quota.here(None, None if section is None else {"subscriptions": section}) is reads
+
+
 def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The poller the task `quota` uses (`program_quota.poller`, as `quota.tasks.tick` takes it: the context's one
-    poller with the daemon's client) keeps the device's own role check, and its ticks read nothing on a device that is
-    no central executor: no login opened, no record fetched, the endpoint never asked and no outbox item written."""
+    """Towards an older hub (without `family_elected`) the poller the task `quota` uses (`program_quota.poller`, as
+    `quota.tasks.tick` takes it) reads nothing on a device that is no central executor: no login opened, no record
+    fetched, the endpoint never asked and no outbox item written."""
     touched: list[str] = []
 
     def opened(*_args: Any, **_kwargs: Any) -> Any:
@@ -226,9 +273,9 @@ def test_the_daemon_tick_reads_nothing_on_a_device_that_is_no_central_executor(
         endpoint.answers.extend(httpx.Response(200, json=USAGE) for _ in range(3))
         daemon = program_quota.poller(env.context)  # the task's poller, as `quota.tasks.tick` takes it
         assert daemon is program_quota.poller(env.context)
-        assert daemon.central is role.acting
+        assert daemon.central is program_quota.here
         daemon.client = lambda: httpx.AsyncClient(transport=httpx.MockTransport(endpoint.handler))
-        for at in (NOW, NOW + POLL_S, NOW + UNAVAILABLE_S):
+        for at in (NOW, NOW + POLL_S, NOW + 96 * POLL_S):
             await program_quota.poller(env.context).tick(desired(ALICE), at)
         assert endpoint.seen == []
         assert touched == []
@@ -252,6 +299,8 @@ def test_without_a_hub_that_takes_the_family_nothing_is_read(store_dsn: str) -> 
         assert program_quota.accepted({"subscriptions": {"api": 8}})
         assert not program_quota.by_id({"subscriptions": {"api": 9}})
         assert program_quota.by_id({"subscriptions": {"api": 10}})
+        assert not program_quota.by_account({"subscriptions": {"api": 10}})
+        assert program_quota.by_account({"subscriptions": {"api": 11}})
 
     run(store_dsn, body)
 
@@ -289,7 +338,7 @@ def test_the_schedule_and_the_wait_after_a_429(store_dsn: str) -> None:
 
 
 @pytest.mark.parametrize("status", [401, 403])
-def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: str, status: int) -> None:
+def test_a_refused_login_is_reported_unavailable_with_every_reading(store_dsn: str, status: int) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())
         found = poller(env, endpoint)
@@ -297,15 +346,18 @@ def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: st
         await found.tick(desired(ALICE), NOW)
         [item] = await quota_items(env)
         assert item == {"owner_id": ALICE, "family": "openai", "unavailable": True, "fetched_at": time_text(NOW)}
-        await found.tick(desired(ALICE), NOW + POLL_S)  # the same record version: not read again for a day
+        await found.tick(desired(ALICE), NOW + POLL_S - 1)
         assert len(endpoint.seen) == 1
+        endpoint.answers.append(httpx.Response(status, json={"error": {"message": "no"}}))
+        await found.tick(desired(ALICE), NOW + POLL_S)  # the same record version: read again in its round
+        assert await quota_items(env) == [item, {**item, "fetched_at": time_text(NOW + POLL_S)}]
         # a new login (record version 2, which the device's cache takes as it takes every new version) is read at once
         add(env, login(token="access-SECRETMARK-quota-2"), version=2)
         assert await cache.fetch(env.context, ALICE, KIND) is not None
         endpoint.answers.append(httpx.Response(200, json=USAGE))
         await found.tick(desired(ALICE), NOW + POLL_S + 1)
-        assert len(endpoint.seen) == 2
-        assert endpoint.seen[1].headers["authorization"] == "Bearer access-SECRETMARK-quota-2"
+        assert len(endpoint.seen) == 3
+        assert endpoint.seen[2].headers["authorization"] == "Bearer access-SECRETMARK-quota-2"
         assert "access-SECRETMARK-quota-2" not in env.log()
         await assert_no_secret(env)
 
@@ -323,7 +375,7 @@ def test_a_refused_login_is_reported_unavailable_until_a_new_login(store_dsn: st
 )
 def test_a_403_that_is_no_answer_of_the_endpoint_is_a_failed_read(store_dsn: str, answer: httpx.Response) -> None:
     """A `403` whose body is not the endpoint's JSON error (an edge's challenge page in front of the endpoint) says
-    nothing about the login: no `unavailable` item, no hold of a day - the next read comes after the interval."""
+    nothing about the login: no `unavailable` item - the next read comes after the interval."""
 
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())
@@ -428,17 +480,18 @@ def test_the_version_is_shown_as_the_clients_os_info_shows_it(text: str, expecte
     assert program_quota.os_version(text) == expected
 
 
-def test_a_refusal_holds_a_day_for_the_same_version(store_dsn: str) -> None:
+def test_a_passing_refusal_ends_with_the_next_reading(store_dsn: str) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, login())
         found = poller(env, endpoint)
         endpoint.answers.append(httpx.Response(401))
         await found.tick(desired(ALICE), NOW)
-        await found.tick(desired(ALICE), NOW + UNAVAILABLE_S - 1)
+        await found.tick(desired(ALICE), NOW + POLL_S - 1)
         assert len(endpoint.seen) == 1
         endpoint.answers.append(httpx.Response(200, json=USAGE))
-        await found.tick(desired(ALICE), NOW + UNAVAILABLE_S)
+        await found.tick(desired(ALICE), NOW + POLL_S)
         assert len(endpoint.seen) == 2
+        assert ["windows" in item for item in await quota_items(env)] == [False, True]
 
     run(store_dsn, body)
 
@@ -488,6 +541,7 @@ def test_a_transport_error_is_logged_by_type_only(store_dsn: str) -> None:
             context=env.context,
             client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(broken)),
             central=central,
+            clock=lambda: 0.0,
         )
         await found.tick(desired(ALICE), NOW)
         assert f"runner.quota program_poll_failed owner={ALICE} error=ConnectError" in env.log()

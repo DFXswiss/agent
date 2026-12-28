@@ -1,15 +1,16 @@
 // The counted subscriptions of the AI value overview with their tiers (ADR-1164 sections 3 and 4, 06-web.md section
 // 9.3a, route `/o/:org/costs/value/subscriptions`), a full list (C4): every subscription the organization counts in the
-// period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its owner from
-// the organization's member list, by the organization when it holds the record itself, as the operator's pool or as a
-// record without an owner in the organization, the ID on request only (no part of it is shown; its tier and creation
-// tell two of one owner apart) - its provider, its stored tier, when its record was created, its active days and cost,
-// and why it is counted: it belongs to the organization, is assigned to it or served its sessions. The tier of each
-// comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the admin chooses it, the choice is saved
-// at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the stored settings and the answer again, so
-// every figure stays the hub's. The hub sends the subscriptions to an admin only: every other member is told so, asks
-// for no settings and finds the sums per tier on the assumptions page. The client cannot read a subscription's plan (it
-// is sealed in the record, ADR-1164 section 3), so it suggests no tier.
+// period, as the hub answers it to an organization admin (`subscriptions`, most cost first) - named by its e-mail
+// address like everywhere (`useSubscriptionLabel`: the reader's own list, else the address the row carries), below it
+// its owner from the organization's member list, the organization when it holds the record itself, the operator's pool
+// or that no member of the organization owns it, the ID on request - its provider, its stored tier, when its record was
+// created, its active days and cost, and why it is counted: it belongs to the organization, is assigned to it or
+// served its sessions.
+// The tier of each comes from the stored settings (`GET /v1/orgs/{org}/costs/value/settings`); the admin chooses it,
+// the choice is saved at once (`PUT /v1/orgs/{org}/costs/value/settings`) and the page reads the stored settings and the
+// answer again, so every figure stays the hub's. The hub sends the subscriptions to an admin only: every other member
+// is told so, asks for no settings and finds the sums per tier on the assumptions page. The client cannot read a
+// subscription's plan (it is sealed in the record, ADR-1164 section 3), so it suggests no tier.
 import '../../../../core/i18n/lazy/value';
 import { createContext, useContext, useState } from 'react';
 import { useParams } from 'react-router-dom';
@@ -25,7 +26,7 @@ import { useReason } from '../../../settings/sections/github/reason';
 import { useAppEnv } from '../../../shell/context';
 import { PeriodBar, ReadState, StaleFailure, Truncated, useMoney } from '../parts';
 import { useCostPeriod } from '../useCosts';
-import { QUIET, tierName, useDays, useSubscriptionLabel, ValueInfo } from './parts';
+import { QUIET, type SubscriptionLabel, tierName, useDays, useSubscriptionLabel, ValueInfo } from './parts';
 import { useOrgAdmin } from './ValueAssumptionsScreen';
 import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 
@@ -33,7 +34,7 @@ import { useStoredSettings, useValueRead, useValueView, valuePath, viewSearch } 
  *  read), and the save. */
 interface Editing {
   readonly org: string;
-  readonly label: (row: ValueSubscription) => string;
+  readonly label: (row: ValueSubscription) => SubscriptionLabel;
   readonly tiers: Readonly<Record<string, Tier | null>> | null;
   readonly busy: boolean;
   readonly choose: (subscription: string, tier: Tier | null) => void;
@@ -46,8 +47,8 @@ const EditingContext = createContext<Editing | null>(null);
 /** The value of the select for "no tier". */
 const NONE = '';
 
-/** The text why the organization `org` counts a subscription. One it owns counts by the ownership and has no use
- *  assignment, so it never reads "assigned" (ADR-1164 section 5). */
+/** The text why the organization `org` counts a subscription. One it owns counts by the ownership, named with the
+ *  sessions it served; a use of the record that also names the organization is never named (ADR-1164 section 5). */
 function countedKey({ ownerId, countedBy }: ValueSubscription, org: string): string {
   if (ownerId !== org) return `value.counted.${countedBy}`;
   return countedBy === 'use' ? 'value.counted.owned' : 'value.counted.owned.served';
@@ -60,12 +61,17 @@ function SubscriptionRow({ item }: RowProps<ValueSubscription>) {
   const money = useMoney();
   const days = useDays();
   const editing = useContext(EditingContext)!;
-  const name = editing.label(item);
+  const { title, owner } = editing.label(item);
   // a subscription without a stored row has no tier
   const tier = editing.tiers === null ? null : (editing.tiers[item.subscriptionId] ?? null);
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1" data-testid="value.subscription.row">
-      <NameWithId name={name} id={item.subscriptionId} testId="value.subscription.name" />
+      <span className="flex min-w-0 flex-col">
+        <NameWithId name={title} id={item.subscriptionId} testId="value.subscription.name" />
+        <span className={QUIET} data-testid="value.subscription.owner">
+          {owner}
+        </span>
+      </span>
       <span className={QUIET} data-testid="value.subscription.provider">
         {item.provider === null ? t('value.subscription.provider.unknown') : providerName(item.provider)}
       </span>
@@ -118,8 +124,8 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
   const read = useValueRead(org, period.query, view);
   const admin = useOrgAdmin(org);
   const stored = useStoredSettings(org, admin);
-  const label = useSubscriptionLabel(org);
   const answer = read.answer;
+  const { label, listed } = useSubscriptionLabel(org, answer?.subscriptions ?? []);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
@@ -149,11 +155,14 @@ function OrgSubscriptions({ org }: { readonly org: string }) {
         info={<ValueInfo topic={t('value.subscriptions.title')}>{t('value.subscriptions.intro')}</ValueInfo>}
         back={{ to: back, label: t('value.assumptions.title') }}
         listId="value.subscriptions"
-        items={answer?.subscriptions ?? []}
+        items={listed}
         getKey={(row) => row.subscriptionId}
         Row={SubscriptionRow}
         rowAttributes={(row) => ({ 'data-subscription': row.subscriptionId, 'data-pool': String(row.pool) })}
-        text={(row) => `${label(row)} ${providerName(row.provider ?? '')}`}
+        text={(row) => {
+          const { title, owner } = label(row);
+          return `${title} ${owner} ${providerName(row.provider ?? '')}`;
+        }}
         searchLabel={t('value.subscriptions.search')}
         localSearch
         ready={answer !== null}

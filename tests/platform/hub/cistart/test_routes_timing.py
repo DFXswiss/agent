@@ -192,7 +192,7 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
     def taken() -> Any:
         hub.clock.advance(1)
         answer = device.post(end, json={"outcome": "taken", "reason": None}, extensions=NOT_CONTRACT)
-        assert ok(answer) == {"state": "taken"}
+        assert ok(answer) == {"state": "taken", "automatic": False}
 
     def superseded_end() -> Any:
         hub.clock.advance(1)
@@ -276,7 +276,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
         "OF_PULL": (store.OF_PULL, (wg, REPO, NUMBER, store.SHOWN + 1)),
         "OF_PULL_BEFORE": (store.OF_PULL_BEFORE, (wg, REPO, NUMBER, at, ident, store.SHOWN + 1)),
         "TOTAL": (store.TOTAL, (wg, REPO, NUMBER, store.STARTS_TOTAL_MAX + 1)),
-        "OPEN_OF_WGS": (store.OPEN_OF_WGS, ([wg], since, store.DEVICE_SHOWN + 1)),
+        "OPEN_OF_WGS": (store.OPEN_OF_WGS, ([wg], since, store.DEVICE_READ)),
         "END": (store.END, ("taken", None, now, device, ident, [wg], since)),
         "ONE": (store.ONE, (ident, [wg])),
     }

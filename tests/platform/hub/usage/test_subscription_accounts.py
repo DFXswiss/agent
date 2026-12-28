@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from agent_hub.outbox.bodies import QuotaBody
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 
 REF, OTHER = "c" * 64, "d" * 64
@@ -33,6 +34,7 @@ def _further(meter: Meter, owner: Actor, orgs: list[str]) -> str:
         meter.hub.clock(),
         meter.hub.clock(),
     )
+    seen(meter.hub)
     if orgs:
         meter.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
@@ -69,7 +71,7 @@ def test_a_duplicate_is_recognised_at_the_next_measurement(meter: Meter) -> None
     shared = _further(meter, admin, [meter.desk.org])
     own = _primary(meter, writer)
     found = meter.state(meter.low)["subscriptions"]
-    assert (found["api"], found["duplicates"]) == (10, [])  # 10: the test hub has the switch multi_agent on
+    assert (found["api"], found["duplicates"]) == (11, [])  # 11: the test hub has the switch multi_agent on
     # the copy is measured first: nothing to compare yet
     assert _measure(meter, writer, REF) == ("ok", None)
     assert _rows(writer) == {own: (True, False)}

@@ -16,6 +16,7 @@ fixture whole); `AGENT_WRITE_FIXTURES=1` writes it again.
 
 from __future__ import annotations
 
+import json
 import re
 import secrets
 from collections.abc import Iterator
@@ -32,7 +33,7 @@ from agent_hub.models import limits
 from agent_hub.monitoring.rollup import bucket_start
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import routes as subscription_routes
-from agent_hub.subscriptions import verdict
+from agent_hub.subscriptions import usage, verdict
 from agent_hub.subscriptions.shared import SHARED_ANSWER
 from agent_hub.subscriptions.store import FAMILY_KINDS
 from tests.platform.hub.events.support import Json
@@ -41,11 +42,14 @@ from tests.platform.hub.models.test_program_limits import FAMILY
 from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.models.test_subscription_summary import FIXTURES, PRIMARY, _epoch, _fixture, _limit, _record
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.usage.test_subscription_need import _needs
 
 PROGRAM = "0193002d-0000-7000-8000-0000000000b1"
 """The writer's own subscription login of the second program."""
+FURTHER = "0193002d-0000-7000-8000-0000000000b2"
+"""A further login of the writer of that program."""
 OFF = "multi_agent_switched_off"
 """A switch no hub has: `enabled` answers false for it, as for `multi_agent` switched off."""
 
@@ -60,32 +64,31 @@ def bound(keys: Keys) -> Iterator[None]:
 
 @pytest.fixture(autouse=True)
 def central(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The device that polls the writer (`meter.low`) is a central executor that takes the measurement: only such a
-    device reports the second program's quota (decision of 2026-12-22, variant B, #2072;
-    `test_program_quota.as_central`). Before that decision these tests reported from the same device as a plain runner
-    device."""
+    """The device that polls the writer (`meter.low`) is a central executor that takes the measurement
+    (`test_program_quota.as_central`)."""
     as_central(keys, monkeypatch, keys.bill.meter.low)
 
 
 KIND = f"{FAMILY}_subscription"
 
 
-def _program_record(keys: Keys, *, forged: bool = False) -> None:
-    """The writer's own subscription login of the second program, sealed under the writer's `CK` epoch 1 and signed by
-    the writer's identity, as the hub stores such a record (`agent_hub.crypto.credential`, the same form as the first
-    program's records, `_record`); `forged`: its signature does not verify (the hub's verdict `unverifiable`)."""
+def _program_record(keys: Keys, *, forged: bool = False, record: str = PROGRAM) -> None:
+    """The writer's own subscription login of the second program - `PROGRAM` the primary one, any other `record` a
+    further one -, sealed under the writer's `CK` epoch 1 and signed by the writer's identity, as the hub stores such a
+    record (`agent_hub.crypto.credential`, the same form as the first program's records, `_record`); `forged`: its
+    signature does not verify (the hub's verdict `unverifiable`)."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     _epoch(meter, writer)
     fields = credential_format.new_header(
-        id=PROGRAM, owner=writer.id, kind=KIND, version=1, epoch=1, author=writer.id, ts=format_time(keys.hub.clock())
+        id=record, owner=writer.id, kind=KIND, version=1, epoch=1, author=writer.id, ts=format_time(keys.hub.clock())
     )
     sealed = credential_format.seal_credential(secrets.token_bytes(32), fields, b"{}", writer.identity.sig)
     sig = secrets.token_bytes(64) if forged else b64u_decode(str(sealed["sig"]))
     keys.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, %s, true)",
-        PROGRAM,
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, %s, %s)",
+        record,
         writer.id,
         KIND,
         canonical(sealed["header"]).decode("ascii"),
@@ -93,7 +96,9 @@ def _program_record(keys: Keys, *, forged: bool = False) -> None:
         sig,
         keys.hub.clock(),
         keys.hub.clock(),
+        record == PROGRAM,
     )
+    seen(keys.hub)
 
 
 def _program_reading(keys: Keys, *windows: Json, unavailable: bool = False) -> str:
@@ -275,6 +280,47 @@ def test_a_block_of_the_familys_key_holds_only_the_second_programs_row_and_asks_
     assert _requests(writer) == 2
 
 
+def test_a_further_login_is_a_row_with_the_limit_of_its_own_record(keys: Keys) -> None:
+    """Owner order of 2026-12-27: a person's further login of the second program is a row as the first program's is -
+    `view` while its use releases it to nobody, `workspace` once it does -, with the limits kept under its record ID;
+    the family's own key is the primary one's alone."""
+    meter = keys.bill.meter
+    writer = meter.scene.writer
+    _scene(keys)
+    _program_record(keys, record=FURTHER)
+    clock = keys.hub.clock()
+    later = format_time(clock + timedelta(hours=2))
+    keys.execute(
+        "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at, device_id)"
+        " VALUES (%s, %s, %s::jsonb, false, %s, %s)",
+        FURTHER,
+        writer.id,
+        json.dumps([window("five_hour", 25, later)]),
+        clock - timedelta(minutes=1),
+        keys.device.id,
+    )
+    rows = _rows(_answer(writer))
+    assert list(rows) == [PRIMARY, PROGRAM, FURTHER]
+    further = rows[FURTHER]
+    assert (further["source"], further["provider"], further["category"]) == ("program", FAMILY, "view")
+    assert further["figure"] == {"free_percent": pytest.approx(75.0), "usable": True, "at": later}
+    keys.execute(
+        "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
+        FURTHER,
+        writer.id,
+        json.dumps([keys.org]),
+        clock,
+    )
+    assert _rows(_answer(writer))[FURTHER]["category"] == "workspace"
+    _limit(keys, FURTHER, "blocked", clock - timedelta(minutes=3))
+    rows = _rows(_answer(writer))
+    assert (rows[FURTHER]["state"], rows[PROGRAM]["state"], rows[PRIMARY]["state"]) == ("exhausted", "usable", "usable")
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", clock, FURTHER)
+    _limit(keys, limits.own_key(writer.id, FAMILY), "blocked", clock - timedelta(minutes=3))
+    rows = _rows(_answer(writer))
+    assert (rows[FURTHER]["state"], rows[PROGRAM]["state"]) == ("usable", "exhausted")
+
+
 @pytest.mark.parametrize("cause", ["token_expiring", "token_expired", "token_refused", "renewal_failed"])
 @pytest.mark.parametrize("record", [PRIMARY, PROGRAM])
 @ONE
@@ -282,10 +328,16 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
     keys: Keys, record: str, cause: str, one: bool
 ) -> None:
     """The stored need of either program's own record (`hub.subscription_need`) is the need of its row and asks its
-    owner on the page and in the tile, before what the hub concludes from a block, until a report without one."""
+    owner on the page and in the tile, before what the hub concludes from a block, until a report without one. For the
+    first program that report is a refused reading, which the hub names itself since the first refusal (ADR-1892 section
+    6f); the second program's says nothing about a reading."""
     meter = keys.bill.meter
     writer = meter.scene.writer
     _scene(keys)
+    # the reports below are newer than the scene's readings: a refusal older than a reading that worked asks nobody
+    keys.hub.clock.advance(60)
+    meter.desk.online(meter.low)
+    announce(keys, meter.low)
 
     def report(ago: int, need: Json | None) -> str:
         at = str(meter.time(-ago))
@@ -310,9 +362,12 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
     assert shown() == {**wanted, "since": since}
     assert (_answer(writer, one)["owner_requests"], _requests(writer)) == (asked, 1)
     report(20, None)
-    assert shown() is None
-    assert (_answer(writer, one)["owner_requests"]["count"], _requests(writer)) == (0, 0)
-    since = report(10, wanted)
+    left = None if record == PROGRAM else {"cause": "unreadable", "blocker": "manual", "since": since}
+    assert shown() == left
+    asks = 0 if left is None else 1
+    assert (_answer(writer, one)["owner_requests"]["count"], _requests(writer)) == (asks, asks)
+    again = report(10, wanted)
+    since = again if left is None else since
     own = limits.own_key(writer.id, FAMILY) if record == PROGRAM else limits.own_key(writer.id)
     _limit(keys, own, "blocked", keys.hub.clock() - timedelta(minutes=3))
     assert shown() == {**wanted, "since": since}
@@ -321,7 +376,7 @@ def test_what_the_measuring_device_reports_a_login_needs_asks_its_owner(
 
 @ONE
 def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(keys: Keys, one: bool) -> None:
-    """Before the first reading the row has no figure and is left out of its headline (`unmeasured`), and nothing
+    """Without a reading the row has no figure and is left out of its headline (`failed`), and nothing
     asks; an unreadable reading (`unavailable`, the usage endpoint refused the token) asks its owner for a login
     since that reading, as a record of the first program does."""
     meter = keys.bill.meter
@@ -332,7 +387,7 @@ def test_the_second_programs_row_without_a_reading_and_with_an_unreadable_one(ke
     assert _need(writer, rows[PROGRAM], one) is None
     [workspace] = _answer(writer, one)["general"]["sections"]
     assert [part for part in workspace["subscriptions"] if part["key"] == PROGRAM] == [
-        {"key": PROGRAM, "provider": FAMILY, "free_percent": None, "left": "unmeasured"}
+        {"key": PROGRAM, "provider": FAMILY, "free_percent": None, "left": "failed"}
     ]
     fetched = _program_reading(keys, unavailable=True)
     answer = _answer(writer, one)
@@ -410,16 +465,26 @@ def test_the_verdict_judges_the_kinds_of_both_programs_own_subscriptions() -> No
     assert frozenset({SUBSCRIPTION, *FAMILY_KINDS.values()}) == verdict.KINDS
 
 
-def test_the_contract_bounds_the_rows_with_one_login_per_family() -> None:
-    """The summary's lists of subscriptions hold the caller's records (`MAX_SUBSCRIPTIONS`), 1000 token files, the
-    subscriptions of other owners one answer holds (`shared.SHARED_ANSWER`) and, while `multi_agent` is on, one own
-    login per family of the further programs (`store.FAMILY_KINDS`): every `maxItems` of the contract is that sum."""
-    text = (FIXTURES.parents[2] / "api" / "subscriptions-summary.response.json").read_text()
-    bound = MAX_SUBSCRIPTIONS + 1000 + SHARED_ANSWER + len(FAMILY_KINDS)
+@pytest.mark.parametrize(
+    ("contract", "lists", "ranks"), [("subscriptions-summary", 7, 2), ("subscriptions-usage", 2, 0)]
+)
+def test_the_contract_bounds_the_rows_with_every_own_record_of_each_program(
+    contract: str, lists: int, ranks: int
+) -> None:
+    """The lists of subscriptions of the summary and of the usage hold the caller's records (`MAX_SUBSCRIPTIONS` of the
+    first program and of each further one, `store.FAMILY_KINDS`), the 1000 token files an earlier hub listed (the bound
+    stays) or subscriptions of others the caller used, and the subscriptions of other owners one answer holds
+    (`shared.SHARED_ANSWER`): every `maxItems` of the contracts is that sum, and a rank, which starts at 0, ends one
+    below it."""
+    text = (FIXTURES.parents[2] / "api" / f"{contract}.response.json").read_text()
+    bound = MAX_SUBSCRIPTIONS * (1 + len(FAMILY_KINDS)) + 1000 + SHARED_ANSWER
+    assert bound == usage.MAX_ANSWER
     found = [int(value) for value in re.findall(r'"maxItems": (\d+)', text)]
     # every list of subscriptions, parts and ranks; the windows, points and lines have bounds of their own, all
-    # below 5000
-    assert [value for value in found if value > 5000] == [bound] * 7
+    # below 5000, and the lists of people hold 10000 (the members of an organization)
+    assert [value for value in found if 5000 < value < 10_000] == [bound] * lists
+    last = re.findall(r'"rank": \{\s*"type": "integer",\s*"minimum": 0,\s*"maximum": (\d+)', text)
+    assert [int(value) for value in last] == [bound - 1] * ranks
 
 
 @ONE

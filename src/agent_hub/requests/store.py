@@ -37,8 +37,8 @@ authorization code typed during `claude.login`). Rules:
 - a `program.login` (the second agent program's subscription login) goes only to a device that announced
   `login.program` - its runner handles the kind and the program's login command is there (`409 peer_outdated` with
   that device otherwise, a central executor included); with a `slot` it logs in the subscription of that ID, one of the
-  organization's of the second program or a new further one (`_program_slot`, ADR-1882 amendment of 2026-12-24), without
-  one the owner's primary one;
+  owner's of the second program - the organization's or the sender's own - or a new further one (`_program_slot`,
+  ADR-1882 amendments of 2026-12-24 and 2026-12-27), without one the owner's primary one;
 - a `github.release_review` (the GitHub approval of a release, ADR-1821 section 7) comes only with the release
   approval that orders the merge (`APPROVAL_ONLY`, `agent_hub.release.review`), never through
   `POST /v1/device-requests`, and goes only to a valid central executor (`CENTRAL_ONLY`: `403 device_not_assigned` for
@@ -55,8 +55,8 @@ authorization code typed during `claude.login`). Rules:
 Expiry is enforced lazily inside every write that depends on it and by the job `requests.expire`
 (`agent_hub.requests.jobs`), which also fails the active requests of devices that are no longer eligible.
 
-**The picture of a check for humans** (`claude.login`, ADR-100 section 4 and its amendment of 2026-12-12: the hub
-stores no pictures). A stored response never carries it; the device posts it apart (`POST
+**The picture of a check for humans** (`claude.login` and `program.login`, ADR-100 section 4 and its amendment of
+2026-12-12: the hub stores no pictures). A stored response never carries it; the device posts it apart (`POST
 /v1/device/requests/{id}/picture`, `post_picture`): a response envelope sealed to the requester like every response,
 whose header `seq` is the number of the picture (`frame`, 1 to `MAX_FRAMES`) and `final` false. It goes only into the
 unlogged relay `hub.request_picture`, one row per root request: the newest picture replaces an older one (a picture
@@ -81,7 +81,7 @@ transcribes it offline; the transcript becomes the prompt.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -99,8 +99,11 @@ from agent_hub.config import LIMITS
 from agent_hub.credentials.eligibility import eligible_device_ids, eligible_users, holds, is_eligible, org_owners_held
 from agent_hub.credentials.records import (
     MAX_SUBSCRIPTIONS,
+    ORG,
     ORG_PRIMARY_KINDS,
     PROGRAM_SUBSCRIPTION,
+    USER,
+    Owner,
     device_key,
     held_subscriptions,
     identity_key,
@@ -114,8 +117,15 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db import kept
 from agent_hub.db.kept import Read
 from agent_hub.device import runner_version
+from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
-from agent_hub.device.features import PROGRAM_RECORDS, TELEGRAM, outdated_devices
+from agent_hub.device.features import (
+    PROGRAM_PERSONAL,
+    PROGRAM_RECORDS,
+    SUBSCRIPTION_ADDRESSES,
+    TELEGRAM,
+    outdated_devices,
+)
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.features import MULTI_AGENT, Switches
@@ -137,18 +147,28 @@ that serves it where one exists, else a runner device that serves it), stored on
 owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
 request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882
 as amended on 2026-12-21), as the organization's record under its credential key."""
+SUBSCRIPTION_LOGINS = frozenset({"claude.login", PROGRAM_LOGIN})
+"""The logins whose device stores a subscription record (`_device_rule`), of either program: each writes one record,
+which the hub names (`bound_record`)."""
 RELEASE_REVIEW = "github.release_review"
 """The GitHub approval of a release of DFXswiss/agent through the approving person's own connected account (ADR-1821
 section 7). Stored only for a valid central executor (`CENTRAL_ONLY`) that announced `github.release_review` (`409
 peer_outdated` otherwise)."""
+PERSON_ACT = "github.person_act"
+"""An act of a person on GitHub through their own connected account (ADR-3726). Stored only for a valid central executor
+(`CENTRAL_ONLY`) that announced `github.person_act` (`409 peer_outdated` otherwise)."""
+PERSON_ACT_ONLY = frozenset({PERSON_ACT})
+"""The kind `POST /v1/device-requests` never takes either: only the act stores its request, in its own transaction
+(`agent_hub.personacts.store.create` and the release approval)."""
 APPROVAL_ONLY = frozenset({RELEASE_REVIEW})
 """The kinds `POST /v1/device-requests` never takes (`400 header_invalid`, as an unknown kind): only the release
 approval that orders a merge stores one, in its own transaction (`agent_hub.release.review.release`)."""
-CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN, RELEASE_REVIEW})
+CENTRAL_ONLY = frozenset({MODEL_CHECK, MODEL_LOGIN, RELEASE_REVIEW, PERSON_ACT})
 """The kinds the hub offers only to a valid central executor (ADR-1027 section 3, ADR-538 section 2: "The hub offers
 these device requests only to a central executor"): the check and the subscription login of the model-access records
 that never go through a runner device (`agent_hub.model_credentials.store`), and the GitHub approval of a release
-(`RELEASE_REVIEW`, ADR-1821 section 7), which no runner device submits. Since the second program's login is
+(`RELEASE_REVIEW`, ADR-1821 section 7) and an act of a person on GitHub (`PERSON_ACT`, ADR-3726), which no runner
+device submits. Since the second program's login is
 `PROGRAM_LOGIN`, a `model.login` is the login of the held family only (`google_subscription`): it is refused at its
 creation with `409 combination_unavailable` and the reason `owner_decision_open` until the owner decides ADR-1027
 section 12 b and c (`_central_only`), whatever kind its sealed body names - nothing is stored, nothing is sent."""
@@ -191,10 +211,11 @@ MAX_ENVELOPE_CT_CHARS = 349526
 """The `ct` limit of `contracts/common.json` `device_request_envelope`/`device_response_envelope` (256 KiB)."""
 MAX_RESPONSES = 100
 """At most this many responses per request (`contracts/api/requests-get.response.json`)."""
-PICTURE_KINDS = frozenset({"claude.login"})
+PICTURE_KINDS = frozenset({"claude.login", PROGRAM_LOGIN})
 """The kinds whose root may relay the picture of a check for humans (module docstring)."""
 MAX_FRAMES = 100
-"""The highest number of a picture (`contracts/requests/claude.login.picture.json` `frame`)."""
+"""The highest number of a picture (`contracts/requests/claude.login.picture.json` and
+`program.login.picture.json` `frame`)."""
 CREDENTIAL_KINDS = {
     "github.connect": frozenset({"github"}),
     "claude.login": frozenset({"claude_subscription"}),
@@ -518,7 +539,7 @@ def _owner_of(connection: Connection, row: RequestRow, owner_id: UUID) -> bool:
     return org == owner_id and rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org)
 
 
-_BINDINGS = "SELECT credential_id FROM hub.device_request WHERE id = %s AND kind = %s"
+_BINDINGS = "SELECT credential_id FROM hub.device_request WHERE id = %s AND kind = ANY(%s)"
 """The binding a `program.login` holds in its own row (the hub of #2325 and the previous hub code write it there), read
 without a lock by the request's primary key; no row for a request of another kind (`bind_record`)."""
 _BIND = (
@@ -527,13 +548,17 @@ _BIND = (
 """The binding of `bind_record` in `hub.request_binding`; a request bound already keeps its row."""
 
 
-def bind_record(connection: Connection, request_id: UUID, record_id: str) -> bool:
-    """Bind a `program.login` request to the record its first stored write named, in the write's transaction (the
+def bind_record(
+    connection: Connection, request_id: UUID, record_id: str, kinds: Collection[str] = (PROGRAM_LOGIN,)
+) -> bool:
+    """Bind a login request to the record its first stored write named, in the write's transaction (the
     migration `20261223200001_transfer_login_replay_order`): False when the request is bound to another record
     already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
     another owner meanwhile - can then never create a second record of the same login under the former owner: the
     repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
-    of another kind binds nothing (True).
+    of another kind than `kinds` binds nothing (True): a `program.login` always binds, a `claude.login` with the write
+    of a subscription named by its ID, so the client that followed it can compare its account
+    (`agent_platform.orgsubs.refuse_same_account`).
 
     The binding lives outside the request's row (`hub.request_binding`, the migration
     `20261224005232_request_binding`), and the request is read without a lock, as `authorizes_write` reads it: the
@@ -544,7 +569,7 @@ def bind_record(connection: Connection, request_id: UUID, record_id: str) -> boo
     NOTHING`). A binding the hub of #2325 or the previous hub code wrote into the request's row
     (`hub.device_request.credential_id`, kept for the roll-out and a rollback) is honoured as well: the write is refused
     when its record differs from any binding."""
-    found = connection.execute(_BINDINGS, (request_id, PROGRAM_LOGIN)).fetchone()
+    found = connection.execute(_BINDINGS, (request_id, list(kinds))).fetchone()
     if found is None:
         return True
     connection.execute(_BIND, (request_id, UUID(record_id)))
@@ -556,7 +581,7 @@ def bind_record(connection: Connection, request_id: UUID, record_id: str) -> boo
 
 
 def bound_record(connection: Connection, request_id: UUID) -> UUID | None:
-    """The record a `program.login` wrote already (`bind_record`), None before its first stored write."""
+    """The record a login wrote already (`bind_record`), None before its first stored write."""
     row = connection.execute(
         "SELECT credential_id FROM hub.request_binding WHERE request_id = %s", (request_id,)
     ).fetchone()
@@ -638,40 +663,51 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
         raise HubError("peer_outdated", detail={"devices": outdated})
 
 
-def _program_slot(connection: Connection, device_id: UUID, owner: UUID, slot: UUID, *, org: bool, create: bool) -> None:
-    """The subscription a `program.login` names (`slot`, ADR-1882 amendment of 2026-12-24): a stored one of `owner` - of
-    the organization the request names, else the sender's own primary one - or, for an organization, a new further one
-    while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid` (pointer `/slot`),
-    also the one of a further one an admin removed (`records.removed`): a login never brings it back;
+def _program_slot(connection: Connection, device_id: UUID, owner: Owner, slot: UUID, *, create: bool) -> None:
+    """The subscription a `program.login` names (`slot`, ADR-1882 amendments of 2026-12-24 and 2026-12-27): a stored one
+    of `owner` - of the organization the request names, else the sender's own - or a new further one, for an
+    organization only while `create`, the switch `org_program_subscriptions`, is on. Any other ID is `request_invalid`
+    (pointer `/slot`), also the one of a further one that was removed (`records.removed`): a login never brings it back;
     a new one beyond the program's `MAX_SUBSCRIPTIONS` is `size_exceeded` (`program_full`) before anybody signs in. The
-    device must keep the program's subscriptions by their ID (`model.program_records`): an older runner would write the
-    login into the primary record, so it is `409 peer_outdated` with that device."""
-    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_RECORDS)
+    device must keep the program's subscriptions by their ID (`model.program_records`), a person's further one too
+    (`model.program_personal`): an older runner would write the login into the primary record or refuse it, so it is
+    `409 peer_outdated` with that device."""
+    found = load_subscription(connection, slot)
+    named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner == owner
+    person = owner.kind == USER and not (found is not None and named and found.primary)
+    outdated = outdated_devices(connection, [str(device_id)], PROGRAM_PERSONAL if person else PROGRAM_RECORDS)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
-    found = load_subscription(connection, slot)
-    named = found is not None and found.kind in ORG_PRIMARY_KINDS and found.owner.id == owner
-    if not named and (found is not None or not org or not create):
+    if not named and (found is not None or (owner.kind == ORG and not create)):
         raise HubError("request_invalid", detail={"pointers": ["/slot"]})
     if found is None and removed(connection, owner, slot):
         raise HubError("request_invalid", detail={"pointers": ["/slot"]})
-    if found is None and held_subscriptions(connection, owner, PROGRAM_SUBSCRIPTION) >= MAX_SUBSCRIPTIONS:
+    if found is None and held_subscriptions(connection, owner.id, PROGRAM_SUBSCRIPTION) >= MAX_SUBSCRIPTIONS:
         raise program_full(PROGRAM_SUBSCRIPTION)
+
+
+ANNOUNCED = {RELEASE_REVIEW: RELEASE_REVIEW_FEATURE, PERSON_ACT: PERSON_ACT_FEATURE}
+"""The kinds a central executor takes only once it announced the feature (ADR-1821 section 7, ADR-3726)."""
 
 
 def _device_rule(connection: Connection, kind: str, user_id: UUID, device_id: UUID, slot: UUID | None) -> UUID | None:
     """The rule of a kind bound to what its device runs, and the slot the request keeps: a `telegram.link` takes the
     user (`_telegram_slot`), a `program.login` needs `login.program` (`_program_login_device`); every other kind keeps
-    `slot`. A `github.release_review` needs `github.release_review` announced, also by a central executor (ADR-1821
-    section 7)."""
+    `slot`. A `github.release_review` and a `github.person_act` need their feature announced, also by a central
+    executor (`ANNOUNCED`). A login of a subscription needs `subscriptions.addresses`: its record is stored only with
+    the address of its account (ADR-1892 section 6e), so on an older runner a finished login would be lost."""
     if kind == TELEGRAM_LINK:
         return _telegram_slot(connection, user_id, device_id)
-    if kind == RELEASE_REVIEW:
-        outdated = outdated_devices(connection, [str(device_id)], RELEASE_REVIEW_FEATURE)
+    if kind in ANNOUNCED:
+        outdated = outdated_devices(connection, [str(device_id)], ANNOUNCED[kind])
         if outdated:
             raise HubError("peer_outdated", detail={"devices": outdated})
     if kind == PROGRAM_LOGIN:
         _program_login_device(connection, device_id)
+    if kind in SUBSCRIPTION_LOGINS:
+        outdated = outdated_devices(connection, [str(device_id)], SUBSCRIPTION_ADDRESSES)
+        if outdated:
+            raise HubError("peer_outdated", detail={"devices": outdated})
     return slot
 
 
@@ -771,9 +807,8 @@ def create_request(
         _program_slot(
             connection,
             device_id,
-            org_id or user_id,
+            Owner(user_id, USER) if org_id is None else Owner(org_id, ORG),
             slot,
-            org=org_id is not None,
             create=org_program_subscriptions,
         )
     expire_due(connection, now, user_id=user_id)
@@ -852,14 +887,16 @@ def responses(connection: Connection, request_id: UUID) -> list[dict[str, Any]]:
 def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: datetime) -> dict[str, Any]:
     """`GET /v1/device-requests/{id}` for its user (`404 not_found` for anybody else); `org_id` the organization the
     request names (a company identity, or ADR-1892 the organization's subscription), null for a user's own, so a client
-    follows such a request, its follow-ups and its screen with the device of the organization's key. A `program.login`
-    also names the record it wrote (`subscription_id`, `bound_record`; null before its first stored write), so the
-    admin's client that followed it compares exactly that one with the organization's others (ADR-1882 point 8)."""
+    follows such a request, its follow-ups and its screen with the device of the organization's key. A login of a
+    subscription of either program also names the record it wrote (`subscription_id`, `bound_record`; null before its
+    first stored write), so the admin's client that followed it compares exactly that one with the organization's others
+    (ADR-1882 point 8); a follow-up with the code names the one of its root, whose request the device writes for."""
     row = load(connection, request_id)
     if row is None or row.user_id != user_id:
         raise HubError("not_found")
     org = request_org(connection, row.id)
-    bound = bound_record(connection, row.id) if row.kind == PROGRAM_LOGIN else None
+    login = row.kind in SUBSCRIPTION_LOGINS
+    bound = bound_record(connection, row.root) if login else None
     return {
         "request_id": str(row.id),
         "kind": row.kind,
@@ -870,7 +907,7 @@ def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: date
         "expires_at": format_time(row.expires_at),
         "responses": responses(connection, row.id),
         "picture": picture(connection, row, now),
-        **({"subscription_id": None if bound is None else str(bound)} if row.kind == PROGRAM_LOGIN else {}),
+        **({"subscription_id": None if bound is None else str(bound)} if login else {}),
     }
 
 
@@ -963,13 +1000,13 @@ def post_picture(
     return stored is not None
 
 
-def asked_review(
-    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, root_key: bytes = b""
+def asked_write(
+    connection: Connection, device_id: UUID, request_id: UUID, now: datetime, *, kind: str, root_key: bytes = b""
 ) -> RequestRow:
-    """The active `github.release_review` the central executor asks about, locked, so no answer of the request and no
-    second question runs beside it (`agent_hub.release.review.ask`)."""
+    """The active request of `kind` the central executor asks about before it writes, locked, so no answer of the
+    request and no second question runs beside it (`agent_hub.release.review.ask`, `agent_hub.personacts.store.ask`)."""
     row = _addressed(connection, device_id, request_id, root_key)
-    if row.kind != RELEASE_REVIEW or not row.active(now):
+    if row.kind != kind or not row.active(now):
         raise HubError("forbidden")
     return row
 

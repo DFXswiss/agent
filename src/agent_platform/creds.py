@@ -27,7 +27,9 @@
   (`agent_platform.orgkas`, ADR-418 as amended on 2026-12-23); on a hub with `org_kas` or `org_subscriptions` off
   `set-kas` stores the user's own record as before (`set_kas`).
 - `credentials delete --kind`: `DELETE /v1/me/credentials/{kind}` (`404` counts as done).
-- `credentials check --kind`: the device request `credential.check` (API key, subscription) or `mailbox.check`.
+- `credentials check --kind`: the device request `credential.check` (API key, the subscription of either program) or
+  `mailbox.check`. The second program's subscription goes to a device of `PROGRAM_PARALLEL` only, whose runner knows
+  the kind (without one `no_device` with `device_outdated`), and only on a hub with `multi_agent` on, as its login.
 - `github status|connect|disconnect`: the GitHub connection (the `github` record, written by the device that made the
   connection): its login, scopes, source (`device_flow` or `token`; records without it came from the device flow),
   creation time and whether the token is one the platform minted (`revocable`: made by a device flow), never
@@ -57,6 +59,9 @@
   a device (`agent_platform.githubapp`); `--private-key`, `--client-id` and `--installation` only go with `--app-id`.
 - `--release-wg <wg>` (ADR-636) stores the own connection released to that workgroup as well (`release_wg`): the
   waiting card's next step names it, so a held operation goes on with the new connection.
+- `claude login` and `program login` log the owner's primary record of the first and of the second agent program in;
+  every other subscription of either program, and every option, is `subscriptions add | login`
+  (`agent_platform.subscriptions`), whose `login --request` also follows the two.
 - `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
   the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
   subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
@@ -90,6 +95,7 @@ from agent_platform.credentials import (
     PRINTABLE_RE,
     SOURCES,
     author_key,
+    is_email,
     put_record,
     revocable,
     valid_body,
@@ -101,8 +107,10 @@ from agent_platform.credentials import (
 from agent_platform.devicereq import (
     GITHUB_OAUTH_APP,
     GITHUB_SIGN_IN,
+    LOGIN_KINDS,
     PROGRAM_LOGIN,
     PROGRAM_LOGIN_PURPOSE,
+    PROGRAM_PARALLEL,
     REQUEST,
     SUBSCRIPTION_LOGIN,
     choose_device,
@@ -118,12 +126,12 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
-from agent_platform.subscriptions import explain_login
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 
-CHECK_KINDS = ("anthropic_api_key", "claude_subscription", "mailbox")
+CHECK_KINDS = ("anthropic_api_key", *(entry.kind for entry in SUBSCRIPTIONS), "mailbox")
 GITHUB_SETTINGS_URL = "https://github.com/settings/applications"
 DEFAULT_WAIT_S = 60
 GH_HOST = "github.com"
@@ -482,10 +490,19 @@ def set_cloudflare_pages(account: Account, args: Any, text: str) -> dict[str, An
 
 
 def credentials_check(account: Account, args: Any, environ: Any) -> dict[str, Any]:
+    from agent_platform import subscriptions  # noqa: PLC0415 - it builds on modules that import this one
+
     if args.request is not None:
         prepared = resume(account, args.request, ("credential.check", "mailbox.check"))
     elif args.kind is None:
         raise PlatformError("invalid_argument")
+    elif args.kind in BY_KIND and subscriptions.login_form(args.kind).switched:
+        if not multi_agent_on(account):
+            raise PlatformError("hub_refused", reason="multi_agent_off")
+        chosen, keys, _can = serving_device(
+            account, args.device, subscriptions.login_form(args.kind).purposes[1], assign=True
+        )
+        prepared = submit(account, (chosen, keys), "credential.check", {"kind": args.kind})
     else:
         device = choose_device(account, args.device)
         if args.kind == "mailbox":
@@ -601,21 +618,30 @@ def github_disconnect(account: Account) -> dict[str, Any]:
 def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if args.request is not None:
         prepared = resume(account, args.request, ("claude.login",))
+        org = prepared.get("org")
         if args.code:
             code = context.read_stdin().strip()
             if not 1 <= len(code) <= 512 or not all("!" <= char <= "~" for char in code):
                 raise PlatformError("invalid_argument")
             # the code of an organization's login names the organization as its root did (ADR-1892, `resume`)
-            org = prepared.get("org")
             body = {"code": code} if org is None else {"code": code, "owner": org}
             target = (prepared["device"], prepared["keys"])
             prepared = submit(account, target, "claude.login", body, prepared["id"], org=org)
-        return finish(prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})))
+        return ended(account, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})), org)
     if args.code:
         raise PlatformError("invalid_argument")
+    body = {"mode": args.mode}
+    if args.email is not None:
+        if not is_email(args.email):
+            raise PlatformError("invalid_argument", reason="email")
+        body["email"] = args.email
+    elif args.mode == "manual":
+        # nothing names the account of the token this login makes, and none is stored without its address
+        # (ADR-1892 section 6e); the automatic login signs in with an address it knows
+        raise PlatformError("invalid_argument", reason="email_required")
     # only a device whose login program is there (`subscription_login`, as the web chooses it), never any device
     device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True)
-    prepared = submit(account, (device, keys), "claude.login", {"mode": args.mode})
+    prepared = submit(account, (device, keys), "claude.login", body)
     found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], "authorize the Claude login at")
@@ -648,33 +674,52 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
     a device that reads the organization's credential key (`org_serving_device`; the hub lists every such device, as
     for `claude login` of the organization, ADR-1882 amendment of 2026-12-23), which stores the login as the
     organization's `openai_subscription` record under that key. Every session of the organization pinned to the
-    program's family then runs on it before its owner's own record; its renewal is the elected key holder's, and only
-    the reading of its quota stays with a central executor (the decision of 2026-12-22)."""
+    program's family then runs on it before its owner's own record; its renewal and the
+    reading of its quota are the elected key holder's."""
     org = getattr(args, "org", None)
     org = None if org is None else uuid_argument(org)
     if args.request is None:
-        return run_program_login(account, context, device=args.device, seconds=args.wait, org=org)
+        return run_program_login(account, context, device=args.device, seconds=args.wait, org=org, mode=args.mode)
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
-    return _ended(account, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})), prepared["org"])
+    found = wait(account, prepared, args.wait, frozenset({"verify", "done", "failed"}))
+    return _program_step(account, prepared, found, prepared["org"])
 
 
-def _ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
-    """The result of a step of a `program.login` (`finish`). Once an organization's login is `done`, the admin's client
-    compares its account with those of the organization's other subscriptions of the program and refuses a second login
-    of one account (ADR-1882 point 8, `orgsubs.refuse_same_account`); the hub names the record the login wrote
-    (`subscription_id` of the request; an older hub names none, and the list alone marks such a record). The ones it
-    could not compare, because their records do not open here, are named in the result (`not_compared`), and so is why a
+def _program_step(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+    """`ended`; a check for humans is shown by the number of its picture and with the command that answers it, as
+    `subscriptions login` shows it."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it builds on modules that import this one
+
+    result = ended(account, prepared, subscriptions.step_shown(found), org)
+    if found["step"] == "verify":
+        result["next"] = subscriptions.next_step(prepared, found)
+    return result
+
+
+def ended(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+    """The result of a step of a login of either program (`finish`). Once a login of an organization is `done`, the
+    admin's client compares its account with those of the organization's other subscriptions of the program and refuses
+    a second login of one account (ADR-1882 point 8, `orgsubs.refuse_same_account`); the hub names the record the login
+    wrote (`subscription_id` of the request; an older hub names none, for the first program none at all, and the list
+    alone marks such a record). The ones it could not compare are named in the result (`not_compared`), and so is why a
     stored address decided that the login stays (`address_fallback`)."""
-    from agent_platform import orgsubs  # noqa: PLC0415 - orgsubs builds on modules that import this one
+    from agent_platform import orgsubs, subscriptions  # noqa: PLC0415 - they build on modules that import this one
 
     result = finish(prepared, found)
-    if org is not None and found["step"] == "done":
+    if prepared["kind"] in LOGIN_KINDS and org is not None and found["step"] == "done":
         written = account.call("GET", f"/v1/device-requests/{segment(prepared['id'])}").get("subscription_id")
         if isinstance(written, str):
-            result.update(orgsubs.refuse_same_account(account, org, written))
+            kind = subscriptions.REQUESTED_KINDS[prepared["kind"]]
+            result.update(orgsubs.refuse_same_account(account, org, written, kind))
     return result
+
+
+def confirm_text(found: dict[str, Any]) -> str:
+    """What the user does at the address of the second program's login."""
+    code = found.get("user_code")
+    return "sign in" if code is None else f"enter the code {code} at"
 
 
 def run_program_login(
@@ -684,35 +729,33 @@ def run_program_login(
     device: str | None,
     seconds: int,
     org: str | None = None,
-    record_id: str | None = None,
-    words: Mapping[str, str] | None = None,
+    mode: str = "manual",
 ) -> dict[str, Any]:
-    """Send a login of the second program and follow it for `seconds` (`program_login`). With `record_id` it names the
-    organization's subscription it is for (`subscription_id` and the plaintext `slot`), with `words` the name and note
-    of a new one (ADR-1882, amendment of 2026-12-24); the hub refuses a device whose runner keeps only one record.
-    Without `record_id` nothing but the kind and the owner is sent, which every device takes."""
+    """Send the login of the owner's primary record of the second program and follow it for `seconds`
+    (`program_login`); a login by the subscription's ID is `subscriptions login`. The manual one sends nothing but the
+    kind and the owner, which every device takes; the automatic one goes to a device that takes the options
+    (`PROGRAM_PARALLEL`) and names its `mode` and `extended`, so a check for humans waits for a person instead of
+    ending it. `claude login --mode automatic` stays without `extended`: it goes to every device, and an older one
+    refuses it."""
     if not multi_agent_on(account):
         raise PlatformError("hub_refused", reason="multi_agent_off")
     body: dict[str, Any] = {"kind": PROGRAM_KIND}
+    purpose = PROGRAM_LOGIN_PURPOSE
+    if mode == "automatic":
+        purpose = PROGRAM_PARALLEL
+        body.update(mode=mode, extended=True)
     if org is None:
         # only a device that runs this login (`program_login`: its runner announced `login.program`), as the web
         # chooses it
-        chosen, keys, _can = serving_device(account, device, PROGRAM_LOGIN_PURPOSE, assign=True)
+        chosen, keys, _can = serving_device(account, device, purpose, assign=True)
     else:
-        chosen, keys, _can = org_serving_device(account, org, device, PROGRAM_LOGIN_PURPOSE)
+        chosen, keys, _can = org_serving_device(account, org, device, purpose)
         body["owner"] = org
-    if record_id is not None:
-        body.update(words or {}, subscription_id=record_id)
-    try:
-        prepared = submit(account, (chosen, keys), PROGRAM_LOGIN, body, org=org, slot=record_id)
-    except PlatformError as error:
-        explain_login(error)
-        raise
-    found = wait(account, prepared, seconds, frozenset({"authorize", "done", "failed"}))
+    prepared = submit(account, (chosen, keys), PROGRAM_LOGIN, body, org=org)
+    found = wait(account, prepared, seconds, frozenset({"authorize", "verify", "done", "failed"}))
     if found["step"] == "authorize":
-        code = found.get("user_code")
-        show_in_browser(context.environ, found["url"], "sign in" if code is None else f"enter the code {code} at")
-    return _ended(account, prepared, found, org)
+        show_in_browser(context.environ, found["url"], confirm_text(found))
+    return _program_step(account, prepared, found, org)
 
 
 # --- commands ---
@@ -958,11 +1001,16 @@ def register(tree: Tree) -> None:
         _claude_login,
         "log a device in to the Claude subscription (relay)",
         writes=True,
-        example="agent-platform claude login",
+        example="agent-platform claude login --email me@example.com",
         words="einloggen anmelden gerät abo device subscription sign in",
         then="agent-platform claude login --request <request_id> --code",
     )
     sub.add_argument("--mode", choices=["manual", "automatic"], default="manual")
+    sub.add_argument(
+        "--email",
+        help="the account's e-mail address; required to start a manual login, with --mode automatic the address to "
+        "sign in with (default: the mailbox's)",
+    )
     sub.add_argument("--code", action="store_true", help="send the authorization code from stdin (with --request)")
     _flow_options(sub)
     _register_program(tree)
@@ -1032,12 +1080,13 @@ def _register_kas(tree: Tree, group: Any) -> None:
 
 def _register_program(tree: Tree) -> None:
     """The command of the second agent program's subscription login (`program login`)."""
-    group = tree.group("program", "the second agent program's subscription")
+    group = tree.group("program", "the login of a ChatGPT subscription")
     sub = tree.command(
         group,
         "login",
         _program_login,
-        "log a device in to the second agent program's subscription (the device stores it; needs multi_agent)",
+        "log a device in to your ChatGPT subscription, or with --org to the organization's (the device stores it; needs"
+        " multi_agent)",
         writes=True,
         example="agent-platform program login",
         words="codex chatgpt plan openai einloggen anmelden gerät abo zweites programm device subscription sign in"
@@ -1047,4 +1096,5 @@ def _register_program(tree: Tree) -> None:
     sub.add_argument(
         "--org", help="the subscription of this organization (admins; stored under its key for all of its sessions)"
     )
+    sub.add_argument("--mode", choices=["manual", "automatic"], default="manual")
     _flow_options(sub)

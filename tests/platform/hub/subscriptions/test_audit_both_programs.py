@@ -9,9 +9,8 @@ kind fails. No row holds anything of the sealed content.
 `OPEN` holds the paths one program does not take like the other yet, each with the pull request or the part of the
 order that closes it. Until then each is a strict expected failure that names the exact step, answer and rows of the
 hub, so it turns red once anything of them changes: the change that closes it removes its entry from `OPEN` and is held
-to the same rows. `UNCONTRACTED` holds the path whose request the contract does not allow for the second program yet, as
-strictly. The next attempt of a task after a stored login is missing for the second program as well;
-`tests/platform/hub/scheduler/test_model_retry.py` holds that gap.
+to the same rows. The next attempt of a task after a stored login exists for both programs;
+`tests/platform/hub/scheduler/test_model_retry.py` holds its rows for every kind.
 """
 
 from __future__ import annotations
@@ -19,13 +18,12 @@ from __future__ import annotations
 import secrets
 from collections import Counter
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any, NamedTuple
 from uuid import UUID
 
 import pytest
-from jsonschema import ValidationError
 from psycopg.types.json import Jsonb
 
 from agent_hub.central import renewals
@@ -187,11 +185,9 @@ class Stage:
         return self.desk.client(device).put(f"/v1/device/subscriptions/{self.record}", json=body)
 
     def hold(self, person: Actor) -> Json:
-        """The person's stored subscription in the one form each kind has today: a further record of the first program
-        by its ID, the one record of the second program by its kind (part B)."""
+        """The person's stored further subscription, written by its ID."""
         record = self.own(person)
-        stored = self.put(person, record, 0) if self.kind == FIRST else self.desk.put(person, record, 0)
-        self.check(stored, _put(1, person=self.named(person.id)))
+        self.check(self.put(person, record, 0), _put(1, person=self.named(person.id)))
         return record
 
     def ask(self, title: str) -> tuple[str, Any]:
@@ -367,8 +363,8 @@ def login_expiry(stage: Stage) -> None:
 
 def credential_check(stage: Stage) -> None:
     """The request that checks a stored credential: sent, delivered and answered. The hub sees only its sealed body, so
-    the kind in it never reaches a row, and the hub cannot refuse a body its contract does not allow. The path holds
-    the body against the contract itself, before it sends anything (`UNCONTRACTED`)."""
+    the kind in it never reaches a row, and the hub cannot refuse a body its contract does not allow: the path holds
+    the body against the contract itself, before it sends anything."""
     desk, scene = stage.desk, stage.studio.scene
     check, client, body = "credential.check", desk.client(scene.device), {"kind": stage.kind}
     contracts_registry().validate(f"requests/{check}.request.json", body)
@@ -473,17 +469,12 @@ def person_login(stage: Stage) -> None:
 
 
 def person_renewal(stage: Stage) -> None:
-    """The elected device renews a person's subscription without a request, on the one route each kind has for it."""
+    """The elected device renews a person's further subscription without a request."""
     scene = stage.studio.scene
     device, writer = scene.device, scene.writer
     stage.hold(writer)
     _online(stage.studio, device)
-    record = stage.own(writer, 2, author=device)
-    if stage.kind == FIRST:
-        renewed = stage.device_put(device, writer.id, record, 1)
-    else:
-        body = {"record": record, "expected_version": 1, "renewal": True}
-        renewed = stage.desk.client(device).put(f"/v1/device/credentials/{writer.id}/{stage.kind}", json=body)
+    renewed = stage.device_put(device, writer.id, stage.own(writer, 2, author=device), 1)
     stage.check(renewed, _put(2, actor="<device>", person="<writer>"))
 
 
@@ -501,9 +492,6 @@ def person_rotation(stage: Stage) -> None:
         detail={"epoch": 2, "records": 1},
     )
     stage.check(_rotate(writer, 2, _wraps(desk, writer), [record]), expected)
-
-
-# --- the paths the second program does not have yet (part B) -------------------------------------------------------
 
 
 def person_record_by_id(stage: Stage) -> None:
@@ -532,9 +520,8 @@ def duplicate_account(stage: Stage) -> None:
     held, now = str(uuid7()), studio.hub.clock()
     studio.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
-        " is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
+        " is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, false)",
         *(held, scene.admin.id, stage.kind, secrets.token_bytes(32), secrets.token_bytes(64), now, now),
-        stage.kind == SECOND,
     )
     studio.execute(
         "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at) VALUES (%s, %s, false, %s, %s)",
@@ -557,8 +544,11 @@ def login_picture(stage: Stage) -> None:
     root = _root(desk, login)
     stage.names[root] = "<request>"
     stage.rows()
-    answer = _post(desk.client(stage.studio.scene.device), root, _picture(desk, root, kind=login))
+    answer = _post(desk.client(stage.studio.scene.device), root, _picture(desk, login, root))
     stage.check(answer, _guard("<device>", PICTURE, ("id", "<request>")))
+
+
+# --- the path the second program does not take yet ------------------------------------------------------------------
 
 
 def renewal_hand_over(stage: Stage) -> None:
@@ -598,8 +588,6 @@ SHARED: tuple[Path, ...] = (
     person_login,
     person_renewal,
     person_rotation,
-)
-PART_B: tuple[Path, ...] = (
     person_record_by_id,
     use_and_release,
     duplicate_account,
@@ -609,71 +597,29 @@ PART_B: tuple[Path, ...] = (
 
 
 class Gap(NamedTuple):
-    """A path one program does not take like the other yet: the pull request that closes it, and exactly what the hub
-    does at the step it stops at."""
+    """A path one program does not take like the other yet: what closes it, and exactly what the hub does at the step it
+    stops at."""
 
     closes: str
     found: Found
 
 
-def _refused(request: str, target: tuple[str, str], actor: str, body: Json, refused: tuple[int, str, str]) -> Found:
-    """The hub refuses the first step of a path with `body` and leaves the pipeline's row alone."""
-    return Found(1, refused[0], body, [_guard(actor, request, target, refused=refused)])
-
-
-def _pointing(pointer: str) -> Json:
-    return {"error": "request_invalid", "detail": {"pointers": [pointer]}}
-
-
-INVALID = (400, "request_invalid", "rejected")
 HAND_OVER = f"POST {HANDOVERS}"
 OPEN: dict[tuple[Path, str], Gap] = {
-    (removal_during_login, FIRST): Gap(
-        "#3378",
-        Found(5, 200, {"version": 1}, [_put(1, actor="<device>")]),
-    ),
-    (person_record_by_id, SECOND): Gap(
-        "#3378",
-        _refused(f"PUT {BY_ID}", RECORD, "<writer>", _pointing("/org_id"), INVALID),
-    ),
-    (use_and_release, SECOND): Gap(
-        "#3378",
-        _refused(f"PUT {BY_ID}", RECORD, "<writer>", _pointing("/use"), INVALID),
-    ),
-    (duplicate_account, SECOND): Gap(
-        "part B",
-        _refused(
-            f"PUT {OWN}",
-            ("kind", "<kind>"),
-            "<writer>",
-            {"error": "params_invalid"},
-            (400, "params_invalid", "rejected"),
-        ),
-    ),
-    (login_picture, SECOND): Gap(
-        "part B",
-        _refused(PICTURE, ("id", "<request>"), "<device>", {"error": "forbidden"}, FORBIDDEN),
-    ),
     (renewal_hand_over, SECOND): Gap(
-        "part B",
+        "the hand-over of a renewal",
         Found(2, 200, {"handed": False, "confirmed": False, "outcome": None}, [_guard("<device>", HAND_OVER)]),
     ),
 }
 """The paths one program does not take like the other yet, each with the step it stops at and the hub's exact answer
-and audit rows there. The first program stores a record again that an admin removed while a login of it was open; the
-second one is refused, which is right for both: a login never brings back what an admin removed (ADR-1882, "Built: the
-records are managed by ID" point 4). For the second program a person's new record needs an organization, `use` and
-`account_ref` are the first program's, a login relays no picture, and a renewal is not handed over (an unchanged
-request, `handed` false)."""
-UNCONTRACTED: dict[tuple[Path, str], str] = {(credential_check, SECOND): "#3378"}
-"""The paths whose sealed body the contract does not allow for one program yet, each with the pull request that closes
-it: the hub cannot read such a body, so the gap is in the contract and not in an answer of the hub."""
+and audit rows there: a runner device writes a pending renewal of the second program itself
+(`agent_runner.quota.program_renewal`), so the hub takes no hand-over of it (an unchanged request, `handed` false)."""
 
 
 def _paths() -> Iterator[Any]:
-    for path in (*SHARED, *PART_B):
+    for path in SHARED:
         for kind in LOGIN:
-            if (path, kind) not in OPEN and (path, kind) not in UNCONTRACTED:
+            if (path, kind) not in OPEN:
                 yield pytest.param(path, kind, id=f"{path.__name__}-{kind}")
 
 
@@ -699,29 +645,15 @@ def test_an_open_path_stops_exactly_where_its_pull_request_closes_it(desk: Desk,
     assert stopped.value.found == gap.found
 
 
-def test_the_contract_of_a_credential_check_does_not_allow_the_second_program_yet(desk: Desk) -> None:
-    """The strict expected failure of the path of `UNCONTRACTED`: the contract refuses the kind and nothing else of the
-    body, and nothing was sent. Once #3378 allows the kind, the path runs through the hub and this test turns red."""
-    stage = Stage.of(desk, SECOND)
-    with pytest.raises(ValidationError) as refused:
-        _alike(credential_check, stage, UNCONTRACTED[credential_check, SECOND])
-    found = refused.value
-    assert (list(found.path), found.validator, found.instance) == (["kind"], "enum", SECOND)
-    assert (stage.steps, stage.rows()) == (0, [])
-
-
 @pytest.mark.parametrize("event", [True, False], ids=["with_its_event", "without_its_event"])
 def test_a_hand_over_without_its_event_is_not_taken_for_the_open_path(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, event: bool
 ) -> None:
     """The proof of the strict failure of `renewal_hand_over`: a hub that hands a renewal of the second program over
-    passes the path with the event, and without it is neither the path nor its entry in `OPEN`. The record passes for a
-    further one of the program, as part B makes it."""
+    passes the path with the event, and without it is neither the path nor its entry in `OPEN`."""
 
-    def further(connection: Any, record_id: UUID, _kind: str) -> records.Identity:
-        found = records.load_identity(connection, record_id, SECOND)
-        assert found is not None
-        return replace(found, primary=False)
+    def further(connection: Any, record_id: UUID, _kind: str) -> records.Identity | None:
+        return records.load_identity(connection, record_id, SECOND)
 
     stage = Stage.of(desk, SECOND)
     monkeypatch.setattr(renewals, "records", SimpleNamespace(load_identity=further, device_key=records.device_key))

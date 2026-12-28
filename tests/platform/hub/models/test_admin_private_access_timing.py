@@ -136,9 +136,16 @@ def _warmed(keys: Keys, records: int = ADMIN_ORGS * RELEASED) -> None:
     the write path and the job `subscriptions.warm_signatures` (module docstring, "Warm as production is warm"): the
     job's own work, `verdict.warm`, outside the fixture's setup, so the statement budget judges its statements as a
     job's; at least `records` are judged."""
+    _checked(keys, records)
+    _started(keys)
+
+
+def _checked(keys: Keys, records: int) -> None:
+    """`verdict.warm` over every stored record of both agent programs, at least `records` of them: it keeps the
+    signature checks and, on its way, the verified membership logs of the records' owners, which a start verifies
+    before the hub serves as well (`orgs.logs.warm_org_logs`)."""
     judged = verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key)
     assert judged >= records, judged
-    _started(keys)
 
 
 def _started(keys: Keys) -> None:
@@ -302,7 +309,8 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
         assert "Seq Scan on org_member" not in plan, plan
     with keys.hub.pool.connection() as connection:
         assert shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id) == sorted(orgs)
-        assert len(shared.released_in(connection, [private, *orgs], None)) == ADMIN_ORGS * RELEASED
+        released = shared.released_in(connection, [private, *orgs], None, kinds=shared.KINDS)
+        assert len(released) == ADMIN_ORGS * RELEASED
         figures = {
             "ADMIN_ORGS (with the device)": _slowest(
                 lambda: shared.admin_orgs(connection, private, writer.id, on=True, device=keys.device.id)
@@ -311,10 +319,10 @@ def test_the_selection_of_an_admins_private_organization_answers_within_100_ms(
             "ADMIN_PRIVATE_OF": _slowest(lambda: shared.admin_private_of(connection, orgs, on=True)),
             "ADMIN_ORGS_OF": _slowest(lambda: shared.admin_orgs_of(connection, [private], on=True)),
             "released_in (one organization, before)": _slowest(
-                lambda: shared.released_in(connection, [keys.org], None)
+                lambda: shared.released_in(connection, [keys.org], None, kinds=shared.KINDS)
             ),
             "released_in (private + admin organizations, after)": _slowest(
-                lambda: shared.released_in(connection, [private, *orgs], None)
+                lambda: shared.released_in(connection, [private, *orgs], None, kinds=shared.KINDS)
             ),
         }
     moments = iter(T0 + timedelta(seconds=second) for second in range(10 * TRIES))
@@ -729,12 +737,12 @@ def test_a_follow_up_of_the_private_organization_beside_a_private_only_device_is
 
 
 @pytest.fixture
-def program_ended_tasks(keys: Keys, program_task_scene: tuple[str, str]) -> tuple[str, str, list[str]]:
+def program_ended_tasks(keys: Keys, program_task_scene: tuple[str, list[str]]) -> tuple[str, list[str], list[str]]:
     """`program_task_scene` with `TRIES` tasks of `_ended` (pinned to the second program's subscription, the
     workgroup's default), built in the fixture's setup with the scene's other device offline (as `ended_tasks`); the
     other device then announces the program's runtime, so it is a candidate of each follow-up beside the scene's device,
-    acting in the private organization only. `(the scene's name, the record every decision takes, the tasks)`."""
-    scene, record = program_task_scene
+    acting in the private organization only. `(the scene's name, the free records, the tasks)`."""
+    scene, records = program_task_scene
     with statement_budget.fixture_setup("program_ended_tasks"):
         _only_scene_device(keys)
         keys.bill.meter.desk.online(keys.device)
@@ -744,23 +752,23 @@ def program_ended_tasks(keys: Keys, program_task_scene: tuple[str, str]) -> tupl
             [MODEL_ACCESS_ORDER, "agent.codex-app-server"],
             keys.bill.scene.other_device.id,
         )
-    return scene, record, tasks
+    return scene, records, tasks
 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
     keys: Keys,
-    program_ended_tasks: tuple[str, str, list[str]],
+    program_ended_tasks: tuple[str, list[str], list[str]],
     caplog: pytest.LogCaptureFixture,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """#2397 (V6): the follow-up of the test before for a task pinned to the second program's subscription
     (`PROGRAM_ORGS`): its placement judges both candidates by the one rule and reads the records of the private
     organization and of the organizations served (`reach._records`, `shared.admin_records` bound and fail closed) once
-    per request. Every new main session lands on the scene's device and orders the record of the first free
-    organization (`_each_ordered`). Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
-    scene, record, tasks = program_ended_tasks
+    per request. Every new main session lands on the scene's device and is ordered a free record (`_each_ordered`).
+    Every one of `TRIES` requests by the hub's own measure, held to `BOUND` each."""
+    scene, records, tasks = program_ended_tasks
     judged = _judged(monkeypatch)
     further: list[int] = []
     original = reach.subscriptions
@@ -771,7 +779,7 @@ def test_a_second_program_follow_up_beside_a_private_only_device_is_measured(
         return found
 
     monkeypatch.setattr(reach, "subscriptions", counted)
-    found, placed = _followed_beside(keys, tasks, caplog, _each_ordered(keys, record))
+    found, placed = _followed_beside(keys, tasks, caplog, _each_ordered(keys, records))
     figure = max(hub for hub, _client in found)
     print(
         f"\nE-87 POST /v1/tasks/{{task}}/prompts (private organization, second program, {scene}, a private-only device"
@@ -898,13 +906,12 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     with ADR-1882 as amended): each of the `ADMIN_ORGS` organizations holds its own record of it, and the session's
     device holds each one's credential key (`_key_holder`, no stub). So the decision reads the rule with the device
     (`admin_served`), the records of the organizations served for (`shared.admin_records`, one statement with the
-    volume bound of ADR-1907 section 7a, run pinned: three statements), their release once (`_admin_released`: one
-    batched call of the one rule `released_owners`, two statements) and the step of the
-    first free record - the extra
-    reading of this change - next to a session of one of
+    volume bound of ADR-1907 section 7a, run pinned: three statements), their release once (one call of the one
+    rule `released_owners`, two statements) and the limits, readings and needs of all of them at once - the extra
+    reading - next to a session of one of
     them pinned the same way (before), each call of `access.decide` timed on its own around the hub's function (no
     request carries it here) and held to `BOUND` each; and the model picker of the private organization, which probes
-    their records (`choice._admin_record`), by the hub's own measure of each request (`_hub_each`), held to `BOUND`
+    their records (`choice._family_pool`), by the hub's own measure of each request (`_hub_each`), held to `BOUND`
     each."""
     private, orgs, session, theirs = estate
     _key_holder(keys, orgs)
@@ -917,6 +924,7 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
         orgs,
     )
     records = {org: _program_record(keys, org) for org in orgs}
+    _checked(keys, len(records))  # their logs and signatures as a start or the write path leaves them
     with keys.hub.pool.connection() as connection:
         served = {private: shared.admin_orgs(connection, private, keys.bill.scene.writer.id, on=True, devices=False)}
         assert shared.candidates_of(connection, served) == {private: shared.ADMIN_PRIVATE_LIMIT}
@@ -925,14 +933,14 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     # every timed decision of the private organization's session reads the release of the organizations served for
     # (counted around the hub's function, which still runs whole)
     released: list[int] = []
-    read_released = access._admin_released
+    read_released = access.released_owners
 
     def counted(*args: Any) -> Any:
         found = read_released(*args)
-        released.append(sum(1 for held in found.values() if held))
+        released.append(len(found))
         return found
 
-    monkeypatch.setattr(access, "_admin_released", counted)
+    monkeypatch.setattr(access, "released_owners", counted)
     moments = iter(T0 + timedelta(milliseconds=step) for step in range(10 * TRIES))
     orders: dict[str, list[Any]] = {theirs: [], session: []}
     decided = {
@@ -944,12 +952,12 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
         ),
     }
     # every timed decision ordered the record: the session of X its own organization's, the
-    # private organization's session the record of the first organization it is served for
-    first = sorted(orgs)[0]
+    # private organization's session the first of the one ranking over all of them: no reading and no placement, so the
+    # lower ID
     assert orders[theirs] == [access.Order("subscription", access.SHARED, records[keys.org])] * TRIES
-    assert orders[session] == [access.Order("subscription", access.SHARED, records[first])] * TRIES
-    # each of them found the session's device holding the key of every organization served for
-    assert released == [ADMIN_ORGS] * TRIES, released
+    assert orders[session] == [access.Order("subscription", access.SHARED, min(records.values()))] * TRIES
+    # each of them found the session's device holding the key of every organization whose record it asked for
+    assert released == [1] * TRIES + [ADMIN_ORGS] * TRIES, released
     writer = keys.bill.scene.writer
     picker = _hub_each(lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models")), caplog, line=ANY_LINE)
     print(
@@ -965,11 +973,11 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     assert all(hub < BOUND for hub, _client in picker), _ms(picker, 0)
 
 
-PROGRAM_ORGS = ((3, "first"), (20, "first"), (20, "last"))
+PROGRAM_ORGS = ((3, "all"), (20, "all"), (20, "last"))
 """The scenes of `test_a_second_program_task_of_the_private_organization_is_measured`: how many organizations the writer
 is an active admin of, each holding its own subscription of the second program, and which of their records is free -
-the first (the lazy walk reads one record's step) or only the last (it reads every record's step, the most a decision
-reads)."""
+all of them (each new session takes the one with the fewest placements) or only the last. Either way the decision reads
+all of them with the same statements."""
 
 
 def _program_task_scene(keys: Keys, count: int, *, default: bool = True) -> list[str]:
@@ -989,6 +997,7 @@ def _program_task_scene(keys: Keys, count: int, *, default: bool = True) -> list
     orgs = [_admin_org(keys, writer) for _ in range(count)]
     for org in orgs:
         _program_record(keys, org)
+    _checked(keys, count)
     keys.execute(
         "UPDATE hub.device SET features = features || %s::text[] WHERE id = %s",
         [ADMIN_PRIVATE, MODEL_ACCESS_ORDER, "agent.codex-app-server"],
@@ -1010,14 +1019,19 @@ def _program_task_scene(keys: Keys, count: int, *, default: bool = True) -> list
     return orgs
 
 
+def _free(which: str) -> str:
+    """The words of a scene's name for the records that are free (`PROGRAM_ORGS`, `REVIEW_ORGS`)."""
+    return "every one free" if which == "all" else "the last free"
+
+
 @pytest.fixture(params=PROGRAM_ORGS, ids=lambda param: f"{param[0]}-orgs-{param[1]}-free")
 def program_task_scene(
     keys: Keys, migrated_db: HubDatabase, bound: None, request: pytest.FixtureRequest
-) -> tuple[str, str]:
+) -> tuple[str, list[str]]:
     """`_program_task_scene` of `PROGRAM_ORGS` organizations, loaded as the fixture's setup
     (`statement_budget.fixture_setup`): its bulk loads are test data, never a call of the hub. With `last` every record
     but the last organization's is used up (a limit the hub keeps under its ID, until long after the test). `(the
-    scene's name, the record every decision takes)`."""
+    scene's name, the free records, one of which every decision takes)`."""
     count, free = request.param
     with statement_budget.fixture_setup("program_task_scene"):
         orgs = sorted(_program_task_scene(keys, count))
@@ -1030,21 +1044,21 @@ def program_task_scene(
         if free == "last":
             _exhausted(keys, orgs, records[:-1])
         quiet(migrated_db, *SEEDED)
-    return f"{count} admin organizations with a record, the {free} free", records[0 if free == "first" else -1]
+    return f"{count} admin organizations with a record, {_free(free)}", records if free == "all" else records[-1:]
 
 
-def _each_ordered(keys: Keys, record: str) -> Callable[[], object]:
+def _each_ordered(keys: Keys, records: list[str]) -> Callable[[], object]:
     """An `after` of `_hub_each`: the request just measured placed exactly one new main session of the private
-    organization, ordered the second program's subscription of `record` (`shared` with its ID; the decision log names
-    no source for a further family's session, ADR-1882 as amended, so the order is read)."""
+    organization, ordered one of the second program's subscriptions `records` (`shared` with its ID), as its current
+    order says."""
     query = (
         "SELECT count(*) FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
-        " WHERE s.org_id = %s AND a.kind = 'subscription' AND a.source = 'shared' AND a.key = %s"
+        " WHERE s.org_id = %s AND a.kind = 'subscription' AND a.source = 'shared' AND a.key = ANY(%s::text[])"
     )
-    seen = [keys.rows(query, keys.org, record)[0][0]]
+    seen = [keys.rows(query, keys.org, records)[0][0]]
 
     def check() -> None:
-        [(now,)] = keys.rows(query, keys.org, record)
+        [(now,)] = keys.rows(query, keys.org, records)
         assert now == seen[0] + 1, (seen[0], now)
         seen[0] = now
 
@@ -1054,7 +1068,7 @@ def _each_ordered(keys: Keys, record: str) -> Callable[[], object]:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_second_program_task_of_the_private_organization_is_measured(
-    keys: Keys, program_task_scene: tuple[str, str], caplog: pytest.LogCaptureFixture
+    keys: Keys, program_task_scene: tuple[str, list[str]], caplog: pytest.LogCaptureFixture
 ) -> None:
     """`POST /v1/tasks` of a task of the private organization pinned to the second program's subscription (its
     workgroup's default), the request that carries the extended decision (ADR-1907, "The organization's own
@@ -1062,11 +1076,10 @@ def test_a_second_program_task_of_the_private_organization_is_measured(
     placement decides the new main session over the records of `count` organizations the writer is an active admin of,
     each holding its own record, released to the session's device by its keys (`_key_holder`, no stub). Every one of
     `TRIES` requests by
-    the hub's own measure (`_hub_each`), held to `BOUND` each; each placed one new main session ordered the record of
-    the first free organization (`_each_ordered`). The private organization holds no record of its own, so each
-    decision reads the records' statement, their release once and the steps of the records up to the free one - one with
-    the first free, all of them with only the last free (`PROGRAM_ORGS`)."""
-    scene, record = program_task_scene
+    the hub's own measure (`_hub_each`), held to `BOUND` each; each placed one new main session ordered a free
+    record (`_each_ordered`). The private organization holds no record of its own, so each decision reads the records'
+    statement, their release once and the limits, readings and needs of all of them at once (`PROGRAM_ORGS`)."""
+    scene, records = program_task_scene
     writer, desk = keys.bill.scene.writer, keys.bill.meter.desk
     combinations: list[tuple[str, str]] = []
 
@@ -1078,7 +1091,7 @@ def test_a_second_program_task_of_the_private_organization_is_measured(
 
     _only_scene_device(keys)
     desk.online(keys.device)
-    found = _hub_each(created, caplog, after=_each_ordered(keys, record))
+    found = _hub_each(created, caplog, after=_each_ordered(keys, records))
     figure = max(hub for hub, _client in found)
     print(
         f"\nE-87 POST /v1/tasks (private organization, second program, {scene}):"
@@ -1088,14 +1101,13 @@ def test_a_second_program_task_of_the_private_organization_is_measured(
     assert figure < BOUND, f"POST /v1/tasks, second program, {scene}: slowest {figure * 1000:.1f} ms (hub)"
 
 
-REVIEW_ORGS = ((3, "first", "limits"), (3, "last", "limits"), (20, "last", "limits"), (20, "last", "readings"))
+REVIEW_ORGS = ((3, "all", "limits"), (3, "last", "limits"), (20, "last", "limits"), (20, "last", "readings"))
 """The scenes of `test_a_preferred_reviewer_of_the_private_organization_is_measured`: how many organizations the writer
-is an active admin of, each holding its own subscription of the second program; which of their records is free - the
-first, or only the last (every earlier one used up, so the reviewer's walk checks each record's quota); and what used
-the earlier ones up. `review2_fallback.quota_used_up` reads the record's limits first (one statement) and stops there
-when a stored limit (`exhausted`, `blocked`, a refused model) already holds; only otherwise it reads the newest family
-reading (a second statement). So with `limits` each used-up record costs one statement, with `readings` - no limit
-stored, the newest reading's window used up - two, the expensive path."""
+is an active admin of, each holding its own subscription of the second program; which of their records is free -
+all of them, or only the last (every earlier one used up, so the reviewer's request judges each organization's record);
+and what used the earlier ones up: a stored limit, or - no limit stored - the newest reading's window.
+`review2_fallback.judged` reads the limits, the needs and the readings of an organization's records with one statement
+each."""
 
 
 def _exhausted(keys: Keys, orgs: list[str], records: list[str]) -> None:
@@ -1152,15 +1164,14 @@ def _also_acts_in(keys: Keys, device: Any, orgs: list[str]) -> None:
 @pytest.fixture(params=REVIEW_ORGS, ids=lambda param: f"{param[0]}-orgs-{param[1]}-free-by-{param[2]}")
 def review_scene(
     keys: Keys, migrated_db: HubDatabase, bound: None, request: pytest.FixtureRequest
-) -> tuple[str, str, str]:
+) -> tuple[str, str, list[str]]:
     """The private organization of `_program_task_scene` with `REVIEW_ORGS` organizations, without the second program
     as its workgroup's default (its task is a first-program task, whose Review 2 the preferred model of the second
     program takes), and a working main session of such a task (`test_review_child._main`: the other device has room
     for review children and runs the program); that device acts in every admin organization (`_also_acts_in`). With
-    `last` every record but the last organization's is used up - by a stored limit (`limits`, `_exhausted`: one
-    statement of `quota_used_up` per record) or by its newest reading alone (`readings`, `_read_up`: two statements per
-    record). Loaded as the fixture's setup. `(the scene's name, the parent session, the record every reviewer
-    takes)`."""
+    `last` every record but the last organization's is used up - by a stored limit (`limits`,
+    `_exhausted`) or by its newest reading alone (`readings`, `_read_up`). Loaded as the fixture's setup. `(the scene's
+    name, the parent session, the free records, one of which every reviewer takes)`."""
     count, free, by = request.param
     with statement_budget.fixture_setup("review_scene"):
         orgs = sorted(_program_task_scene(keys, count, default=False))
@@ -1175,27 +1186,29 @@ def review_scene(
         _task, parent, _ops = _main(keys)
         _also_acts_in(keys, keys.issuer, orgs)
         quiet(migrated_db, *SEEDED)
-    scene = f"{count} admin organizations with a record, the {free} free"
+    scene = f"{count} admin organizations with a record, {_free(free)}"
     if free == "last":
         scene += f", the others used up by {'stored limits' if by == 'limits' else 'their newest readings'}"
-    return scene, parent, records[0 if free == "first" else -1]
+    return scene, parent, records if free == "all" else records[-1:]
 
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_a_preferred_reviewer_of_the_private_organization_is_measured(
-    keys: Keys, review_scene: tuple[str, str, str], caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+    keys: Keys,
+    review_scene: tuple[str, str, list[str]],
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """`POST /v1/device/operations` with a Review 2 `subagent.request` for the preferred model of the second program
     (ADR-1882 decision 4) of a task of the private organization, which holds no record of its own (V33): the
     registration's reviewer decision (`review_child._access`) walks the admin organizations' records in the access
-    walk's order, checking each one's quota (`review2_fallback.quota_used_up`: its limits, and its newest family reading
-    only when no stored limit holds) up to the first free one - one with the first free, all of them with only the last
-    free, the others used up by stored limits or by their readings alone (`REVIEW_ORGS`) - and the
-    child's own access decision runs the walk again on its device. Every one of `TRIES` requests by the hub's own
-    measure (`_hub_each`), held to `BOUND` each; each accepted, with no fallback: the child runs the preferred model on
-    the second program's subscription, ordered the free organization's record."""
-    scene, parent, record = review_scene
+    walk's order, judging each organization's (`review2_fallback.judged`) up to the first free one - one with all of
+    them free, all of them with only the last free, the others used up by stored limits or by their readings alone
+    (`REVIEW_ORGS`) - and the child's own access decision runs the walk again on its device. Every one of `TRIES`
+    requests by the hub's own measure (`_hub_each`), held to `BOUND` each; each accepted, with no fallback: the child
+    runs the preferred model on the second program's subscription, ordered a free record."""
+    scene, parent, records = review_scene
     _accepted(monkeypatch, accepted=True)
     desk, ops = keys.bill.meter.desk, keys.bill.meter.ops
     room = {**CAPACITY, "vm_memory_budget_mib": 1 << 20, "memory_free_mib": int(2 * TRIES * placement.CHILD_MIB)}
@@ -1232,10 +1245,12 @@ def test_a_preferred_reviewer_of_the_private_organization_is_measured(
     )
     assert combined == [("codex-app-server", "openai", "subscription", ASTRA, TRIES)], combined
     ordered = keys.rows(
-        "SELECT source, key, count(*) FROM hub.session_access WHERE session_id = ANY(%s::uuid[]) GROUP BY 1, 2",
+        "SELECT source, key = ANY(%s::text[]), count(*) FROM hub.session_access WHERE session_id = ANY(%s::uuid[])"
+        " GROUP BY 1, 2",
+        records,
         children,
     )
-    assert ordered == [(access.SHARED, record, TRIES)], ordered
+    assert ordered == [(access.SHARED, True, TRIES)], ordered
     assert figure < BOUND, f"subagent.request, preferred reviewer, {scene}: slowest {figure * 1000:.1f} ms (hub)"
 
 

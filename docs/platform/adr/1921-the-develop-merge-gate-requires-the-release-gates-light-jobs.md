@@ -12,6 +12,8 @@ Amended on 2026-12-27 by the owner's order ([amendment](#amendment-of-2026-12-27
 Point 6 of that amendment is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): a start by hand needs a Review 1 of the head without a defect, except on a pull request no task leads.
 The merge queue stays withdrawn.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): the heavy suites are no longer judged on `staging`; the release into `main` needs fresh results of the heavy tests, and `release suites` is removed.
+Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): the "merge by hand" of the amendment of 2026-12-27 works on the platform too.
+A person merges there through their own GitHub account, light checks that are red or missing are a condition they name, and the hub's own merges keep needing them green.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -82,6 +84,7 @@ Decision:
    - The hub starts them on every new head while Review 1 of that head is missing, and starts red ones once more where it does so for every pull request.
    - It never does so for a fork, for a held pull request, for one with a merge conflict, and in a repository whose light checks the platform runs itself, which starts them on the review record.
    - It orders no review for it and neither marks it ready nor merges it on this ground.
+   - When no start helped, it records the question `ci_lost` as for every other pull request (#3643).
    - It holds in every coordinated repository, not in this one alone.
 8. The rule belongs to the standard and holds for every repository that adopts A38 ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#start-and-budget-of-the-checks)).
 

@@ -1,0 +1,9 @@
+{
+  "source": "src/agent_platform/orgsubs.py",
+  "why": "The commands for an organization's records have a path of their own for each kind.",
+  "found": {
+    "kind": 1,
+    "alias": 9,
+    "value": 1
+  }
+}

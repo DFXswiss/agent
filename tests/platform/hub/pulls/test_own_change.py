@@ -4,12 +4,14 @@ pull request is the same at two of its heads. Every difference it does not know 
 from __future__ import annotations
 
 import hashlib
+from collections.abc import Callable
 
 import pytest
 
 from agent_hub.pulls import lists, own_change
 from agent_hub.pulls.own_change import Difference, Entries, Entry, File
 from tests.platform.hub.pulls.github_double import blob_id
+from tests.platform.hub.pulls.markdown_merges import MERGES
 
 CODE = "@@ -1,3 +1,3 @@ def one():\n a\n-b\n+c\n d"
 
@@ -99,7 +101,8 @@ def test_where_the_base_changed_the_file_too_the_place_of_the_patch_is_left_to_j
     for name in ("src/a.py", "docs/a.md"):
         before = code("@@ -1,2 +1,3 @@\n - one\n+- own\n - end", name)
         after = code("@@ -1,3 +1,4 @@\n - one\n - theirs\n+- own\n - end", name)
-        assert difference([before], [after], NEW).merged == (after,)
+        found = difference([before], [after], NEW)
+        assert (*found.merged, *found.markdown) == (after,)  # its texts decide
         assert not own_change.automatic(
             "- one\n- end\n", "- one\n- own\n- end\n", "- one\n- theirs\n- end\n", "- one\n- theirs\n- own\n- end\n"
         )
@@ -316,13 +319,15 @@ FILE, PROGRAM, LINK, MODULE = "100644", "100755", "120000", "160000"
     ("modes", "kept"),
     [
         ((FILE, FILE, FILE, PROGRAM), False),
-        ((FILE, FILE, PROGRAM, PROGRAM), True),  # the base branch changed it
+        ((FILE, FILE, FILE, FILE), True),
+        ((FILE, FILE, PROGRAM, PROGRAM), False),  # a program is no data, whoever made it one
         ((FILE, FILE, PROGRAM, FILE), False),
-        ((FILE, PROGRAM, FILE, PROGRAM), True),  # the reviewed head did
+        ((FILE, PROGRAM, FILE, PROGRAM), False),
         ((FILE, PROGRAM, FILE, FILE), False),
+        ((PROGRAM, PROGRAM, PROGRAM, PROGRAM), False),
         ((None, None, None, FILE), True),
         ((None, None, None, PROGRAM), False),
-        ((None, None, PROGRAM, PROGRAM), True),
+        ((None, None, PROGRAM, PROGRAM), False),
         ((None, PROGRAM, None, FILE), False),
         ((FILE, FILE, FILE, None), True),
         ((None, None, None, LINK), False),
@@ -331,31 +336,65 @@ FILE, PROGRAM, LINK, MODULE = "100644", "100755", "120000", "160000"
         ((LINK, LINK, LINK, None), False),
     ],
 )
-def test_a_csv_file_keeps_its_mode_and_stays_a_regular_file(modes: tuple[str | None, ...], kept: bool) -> None:
+def test_a_csv_file_is_free_only_as_a_plain_data_file(modes: tuple[str | None, ...], kept: bool) -> None:
     one, two, three, four = (None if mode is None else (mode, str(at)) for at, mode in enumerate(modes))
     name = "docs/a.csv"
     found = difference([], [code(None, name)], (one, two, three, four))
     assert found == (Difference((), (name,), ()) if kept else Difference((name,), (), ()))
 
 
+def test_a_program_named_like_a_csv_file_is_judged_as_every_file() -> None:
+    name = "docs/a.csv"
+    same: Entries = ((PROGRAM, "1"), (PROGRAM, "2"), (PROGRAM, "1"), (PROGRAM, "2"))
+    assert difference([code(name=name)], [code(name=name)], same) == Difference((), (), ())
+    merged: Entries = ((PROGRAM, "1"), (PROGRAM, "2"), (PROGRAM, "3"), (PROGRAM, "4"))
+    other = code(CODE.replace("+c", "+e"), name)
+    assert difference([code(name=name)], [other], merged).merged == (other,)
+
+
+def test_a_rename_only_one_change_names_hides_no_path() -> None:
+    """`x.md` was in conflict and `important.py` was moved over it: the merge removed the program."""
+    before, after = [code(name="x.md")], [File("x.md", "renamed", "important.py")]
+    first, second = own_change.plain(before, after), own_change.plain(after, before)
+    assert second == (File("important.py", "removed", moved=True), File("x.md", "added"))
+    assert own_change.common(first, second) == (File("x.md", own_change.OPEN),)
+    assert difference(list(first), list(second), places("1", "2", None, "3")).changed == ("important.py",)
+    # the same rename in both is one file, another one is two
+    both = File("b.py", "renamed", "a.py", CODE)
+    assert own_change.plain([both], [both]) == (both,)
+    assert [file.name for file in own_change.plain([both], [File("b.py", "renamed", "c.py")])] == ["a.py", "b.py"]
+
+
+def test_the_earlier_name_of_a_file_the_pull_request_renamed_is_in_no_conflict() -> None:
+    first, second = own_change.plain([File("b.md", "renamed", "a.md")]), (code(name="a.md"),)
+    found = {"a.md": places("1", None, "2", "3"), "b.md": places(None, "1", None, "1")}
+    assert own_change.difference(first, second, found).changed == ("a.md",)
+    removed = (File("a.md", "removed"),)
+    assert own_change.difference(removed, second, found).markdown == (File("a.md", own_change.OPEN),)
+
+
+def test_a_name_that_stands_twice_proves_nothing() -> None:
+    assert difference([code()], [code(), code()]).changed == ("src/a.py",)
+
+
 def test_a_rename_from_or_to_a_csv_file_is_one_file_removed_and_one_added() -> None:
     def renamed(previous: str, name: str, status: str = "renamed") -> tuple[File, ...]:
         return own_change.plain([File(name, status, previous, CODE)])
 
-    assert renamed("x.py", "x.csv") == (File("x.py", "removed"), File("x.csv", "added"))
+    assert renamed("x.py", "x.csv") == (File("x.py", "removed", moved=True), File("x.csv", "added"))
     assert difference([], [*renamed("x.py", "x.csv")], places(None, None, None, "1")).changed == ("x.py",)
     assert difference([], [*renamed("x.csv", "x.py")], places("1", "1", "1", None)).changed == ("x.py",)
     assert difference([], [*renamed("a.csv", "b.csv")], places(None, None, None, "1")).lists == ("a.csv", "b.csv")
     assert renamed("x.py", "x.csv", "copied") == (File("x.csv", "added"),)
-    whole = File("b.py", "renamed", "a.py", CODE)
-    assert own_change.plain([whole]) == (whole,)
+    lists_moved = File("b.csv", "renamed", "a.csv", CODE)
+    assert len(own_change.plain([lists_moved], [lists_moved])) == 2  # also one both changes name
 
 
 def test_a_markdown_file_is_left_to_its_conflict() -> None:
     name = "docs/a.md"
     one, two = code(name=name), code(CODE.replace("+c", "+e"), name)
     asked = File(name, own_change.OPEN)
-    assert difference([one], [two], NEW) == Difference((), (), (), (two,))
+    assert difference([one], [two], NEW) == Difference((), (), (), (), (two,))
     assert difference([one], [], places("1", "2", "3", "3")).markdown == (asked,)
     assert difference([one], [code(None, name, "added")], places("1", "2", None, "2")).markdown == (asked,)
     added = code(name=name, status="added")
@@ -364,7 +403,8 @@ def test_a_markdown_file_is_left_to_its_conflict() -> None:
     assert difference([one], [], link).changed == (name,)
     program: Entries = ((FILE, "1"), (FILE, "2"), (FILE, "3"), (PROGRAM, "4"))
     assert difference([one], [], program).changed == (name,)
-    for other in ("docs/a.txt", "docs/a.mdx", "docs/a.MD"):  # Markdown is what the other rules of reviews call so
+    assert difference([code(name="docs/a.MD")], [], NEW).markdown == (File("docs/a.MD", own_change.OPEN),)
+    for other in ("docs/a.txt", "docs/a.mdx"):
         assert difference([code(name=other)], [], NEW).changed == (other,)
     assert not own_change.is_markdown(File("a.md", "renamed", "a.txt"))
 
@@ -433,7 +473,10 @@ def test_a_side_with_too_many_changed_lines_proves_no_merge() -> None:
         (BEFORE, BEFORE, None, False),
         (BEFORE, None, None, False),
         ("", "own\n", "base\n", True),
-        (BEFORE, MINE, BEFORE.replace("two", "two base") + "new\n" * own_change.MAX_EDITS, False),  # nobody can tell
+        (BEFORE, MINE, BEFORE.replace("two", "two base") + "new\n" * own_change.MAX_EDITS, True),
+        ("a\0\n\nb\n", "a\0 own\n\nb\n", "a\0\n\nb base\n", True),  # binary, which Git never merges
+        ("", "own\n", "", False),
+        (None, "", "base\n", False),  # both added it, one of them empty
         # a blank line stands between the two changes: no proof of the merge, but Git merges it, so no conflict either
         ("one\n\ntwo\n\n", "one own\n\ntwo\n\n", "one\n\ntwo base\n\n", False),
     ],
@@ -444,13 +487,226 @@ def test_a_file_is_in_conflict_only_where_both_sides_changed_the_same_place(
     assert own_change.conflicted(old, own, new) is conflict
 
 
+@pytest.mark.parametrize("name", MERGES)
+def test_blank_and_repeated_lines_are_matched_as_git_matches_them(name: str) -> None:
+    old, own, new, conflict = MERGES[name]
+    assert own_change.conflicted(old, own, new) is own_change.conflicted(old, new, own) is conflict
+
+
+def test_a_part_whose_common_lines_all_stand_often_is_compared_the_classic_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both sides wrote every paragraph anew and left the blank lines alone, which stand between every two changes."""
+    old = "".join(f"p{number}\n\n" for number in range(own_change.MAX_CHAIN + 6))
+    own, new = old.replace("p", "own "), old.replace("p", "base ")
+    assert own_change.conflicted(old, own, new) is True
+    odd = "".join(f"own {number}\n\n" if number % 2 else f"p{number}\n\n" for number in range(own_change.MAX_CHAIN + 6))
+    assert own_change.conflicted(old, odd, old.replace("p0\n", "base\n")) is False
+    # two lines that stand often, in another order: a shortest diff has to be looked for
+    old, own = "".join(f"\n---\n{at}\n" for at in range(70)), "".join(f"---\n\nown {at}\n" for at in range(70))
+    assert own_change.conflicted(old, own, old.replace("---\n5\n", "---\nbase\n")) is True
+    monkeypatch.setattr(own_change, "MAX_COST", 1)
+    assert own_change.conflicted(old, own, old.replace("---\n5\n", "---\nbase\n")) is False
+
+
+def test_a_comparison_that_costs_too_much_tells_no_conflict(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert own_change.conflicted(BEFORE, MINE, MINE.replace("own", "base")) is True
+    monkeypatch.setattr(own_change, "MAX_WORK", 10)
+    assert own_change.conflicted(BEFORE, MINE, MINE.replace("own", "base")) is False
+
+
+class Whole(str):
+    """A text nobody may take apart."""
+
+    __slots__ = ()
+
+    def split(self, *given: object, **more: object) -> list[str]:
+        raise AssertionError("split before its lines were counted")
+
+
+def test_a_text_of_too_many_lines_is_never_taken_apart(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(own_change, "MAX_LINES", 5)
+    most, more = "1\n2\n3\n4\n", Whole("1\n2\n3\n4\n5\n")
+    assert own_change.conflicted(most, "own\n" + most[2:], "base\n" + most[2:])
+    assert not own_change.conflicted(more, "own\n", "base\n")
+    assert not own_change.automatic(more, "own\n", "base\n", "own\n")
+    assert not own_change.placed(code(), more, "text")
+    assert not own_change.placed(code(more), "text", "text")
+    assert not own_change.merged_by_default(code(name="a.md"), [more])
+    monkeypatch.setattr(own_change, "MAX_LINES", 100)
+    monkeypatch.setattr(own_change, "MAX_WORK", 5)  # the lines count as steps as well
+    assert not own_change.automatic(more, "own\n", "base\n", "own\n")
+
+
+def blocks(count: int) -> tuple[File, str, str, Entries]:
+    """A file of `count` hunks whose patch the base branch moved one line down."""
+    old = "first\n" + "".join(f"a{at}\nb{at}\nc{at}\n" for at in range(count))
+    patch = "\n".join(f"@@ -1 +1 @@\n a{at}\n-b{at}\n+own{at}\n c{at}" for at in range(count))
+    heads = [blob_id(text.replace("b", "own")) for text in (old, "top\n" + old)]
+    found = places(None, heads[0], None, heads[1])
+    return code(patch), old, "top\n" + old, found
+
+
+def test_every_question_ends_within_its_steps(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each hunk, each pass of the shortest diffs, each merge and each line of an attribute file takes from the steps;
+    with one step less than the question needs it has no answer, and nothing more is taken from the comparison."""
+    file, old, new, found = blocks(40)
+    own, base = old.replace("b7\n", "own\n"), "top\n" + old
+    named = ["*.py text\n" * 50]
+    questions: dict[str, Callable[[list[int]], bool]] = {
+        "certain": lambda total: own_change.certain(file, old, new, found, total),
+        "placed": lambda total: own_change.placed(file, old, new, total),
+        "automatic": lambda total: own_change.automatic(old, own, base, "top\n" + own, total),
+        "conflicted": lambda total: own_change.conflicted(old, own, old.replace("b7\n", "base\n"), total),
+        "attributes": lambda total: own_change.merged_by_default(code(name="a.md"), named, total),
+    }
+    for name, question in questions.items():
+        total = own_change.budget()
+        assert question(total) is True, name
+        needed = own_change.MAX_TOTAL_WORK - total[0]
+        assert needed > 0, name
+        for left, answer in ((needed, True), (needed - 1, False), (0, False)):
+            total = [left]
+            assert question(total) is answer, (name, left)
+            assert total == [0], (name, left)
+        with monkeypatch.context() as patch:
+            patch.setattr(own_change, "MAX_WORK", needed - 1)
+            total = own_change.budget()
+            assert question(total) is False, name
+            assert total == [own_change.MAX_TOTAL_WORK - needed + 1], name
+    # each hunk is looked for in the whole text, so twice the hunks take four times the steps
+    spent = []
+    for count in (40, 80):
+        total = own_change.budget()
+        file, old, new, found = blocks(count)
+        assert own_change.certain(file, old, new, found, total)
+        spent.append(own_change.MAX_TOTAL_WORK - total[0])
+    assert spent[1] > 3 * spent[0]
+
+
+def test_a_large_change_costs_no_more_than_its_steps() -> None:
+    """Thousands of hunks in a long file, a file of equal lines and one with a new text: each is given up."""
+    file, old, new, found = blocks(20_000)
+    total = own_change.budget()
+    assert not own_change.certain(file, old, new, found, total)
+    assert total == [own_change.MAX_TOTAL_WORK - own_change.MAX_WORK]
+    equal = "x\n" * 100_000
+    part = code("@@ -1 +1 @@\n" + " x\n" * 1000 + "-y\n+z")
+    assert not own_change.placed(part, equal + "y\n", equal + "y\nq\n", total)
+    assert total == [own_change.MAX_TOTAL_WORK - 2 * own_change.MAX_WORK]
+
+
+def test_a_conflict_resolves_no_file_once_the_steps_of_the_comparison_are_gone() -> None:
+    texts = [BEFORE, MINE, MINE.replace("own", "base"), "resolved\n"]
+    assert own_change.resolved(code(name="a.md"), texts, NEW, own_change.budget()) == own_change.CONFLICT
+    assert own_change.resolved(code(name="a.md"), texts, NEW, [0]) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "kept"),
+    [
+        ("", True),
+        ("* text=auto eol=lf\n", True),
+        ("*.png binary\n*.lock merge=ours\n/other.md merge=union\n", True),
+        ("# *.md merge=union\n", True),
+        ("docs/ merge=union\n", True),  # Git matches no directory
+        ("*.md merge=union\n", False),
+        ("\ufeff*.md merge=union", False),
+        (" \t*.md\ttext\t merge=union\r\n", False),
+        ("*.md -merge\n", False),
+        ("*.md !merge\n", False),
+        ("*.md merge\n", False),
+        ("*.MD merge=union\n", False),  # as where names of any letter case are the same
+        ("*.md binary\n", False),
+        ("* merge=union\n", False),
+        ("docs/** merge=union\n", False),
+        ("/docs/a.md merge=union\n", False),
+        ("a.md merge=union\n", False),
+        ("*.[mM][dD] merge=union\n", False),
+        ("a\\.md merge=union\n", False),
+        ('"docs/a.md" merge=union\n', False),
+        ('"other.md" merge=union\n', False),  # not read, so not told
+        ("[attr]joined merge=union\n", False),
+        ("[attr]joined diff\n*.png joined\n", True),
+        ("[attr]joined diff\n*.md joined\n", False),
+        ("*.md mergex=union text\n", True),
+    ],
+)
+def test_only_attributes_that_name_no_merge_leave_git_its_default_one(text: str, kept: bool) -> None:
+    assert own_change.merged_by_default(code(name="docs/a.md"), [text]) is kept
+    assert own_change.merged_by_default(code(name="docs/a.md"), ["* text\n", text]) is kept
+    assert own_change.merged_by_default(code(None, "docs/b.md", "renamed", "docs/a.md"), [text]) is kept
+
+
+def test_the_attributes_of_a_file_lie_in_each_directory_above_it() -> None:
+    assert own_change.attribute_files(code(name="a.md")) == (".gitattributes",)
+    names = own_change.attribute_files(code(None, "docs/x/b.md", "renamed", "old/a.md"))
+    assert names == (".gitattributes", "docs/.gitattributes", "docs/x/.gitattributes", "old/.gitattributes")
+
+
+@pytest.mark.parametrize(
+    ("old", "own", "new"),
+    [
+        # newer versions compare a moved change once more and merge these, older ones find a conflict
+        ("b\nb\nc\nc\nb\nb\na\n", "b\nb\na\n\n\n\nc\nc\nb\nb\nb\na\n", "b\nb\nc\nc\nb\nc\nc\nb\nb\na\n"),
+        ("\n\na\n", "\na\n\na\n", "\n\n"),
+        # so for the same change on both sides beside another one: its parts are cut otherwise and touch each other
+        (
+            "keep\nb\na\nc\n\nkeep one\nkeep two\n",
+            "keep\nnew\na\nb\nc\nkeep one\nkeep two\n",
+            "x\nc\nkeep\nnew\na\nb\nc\nkeep one\nkeep two\n",
+        ),
+        # the other way round
+        ("\n\n\n\n", "\n\na\n\n\n\n", "\n\na\n"),
+    ],
+)
+def test_where_the_versions_of_git_differ_there_is_no_conflict(old: str, own: str, new: str) -> None:
+    assert own_change.conflicted(old, own, new) is False
+
+
+def slow(kind: str, lines: int) -> tuple[str, str, str]:
+    """A text of `lines` lines and both sides, in conflict, whose comparison passes many lines again and again."""
+    if kind == "often among others":
+        old, own, new = (
+            "".join("x\n" if at % 5 == 0 else f"{side} {at}\n" for at in range(lines)) for side in ("old", "own", "new")
+        )
+        return old, own, new
+    own = "".join("x\ny\nx\n" if at % 400 == 0 else "x\n" for at in range(lines))
+    old = "x\n" * lines
+    return f"top\n{old}end\n", f"top\n{own}end own\n", f"top\n{old}x\nend new\n"
+
+
+@pytest.mark.parametrize("kind", ["often among others", "changes among equal lines"])
+def test_every_step_of_a_comparison_counts(monkeypatch: pytest.MonkeyPatch, kind: str) -> None:
+    """The lines a change is moved over and those looked at around a line that stands often count as well: a large text
+    of the kind is given up, and a small one is not."""
+    assert own_change.conflicted(*slow(kind, 4000)) is True
+    monkeypatch.setattr(own_change, "MAX_WORK", own_change.MAX_WORK // 50)
+    assert own_change.conflicted(*slow(kind, 4000)) is False
+
+
+@pytest.mark.parametrize("part", ["_slide", "_kept"])
+def test_the_moves_and_the_lines_set_aside_are_bound_by_themselves(part: str) -> None:
+    kind = "often among others" if part == "_kept" else "changes among equal lines"
+    old, own, _ = (text.splitlines(keepends=True) for text in slow(kind, 4000))
+    work = [2_000]
+    if part == "_kept":
+        own_change._kept((old, [False] * (len(old) + 1)), own, 0, 0, work)
+        assert -200 < work[0] < 0
+        return
+    marks = own_change._histogram(old, own, [own_change.MAX_WORK])
+    assert marks is not None
+    assert own_change._slide((own, marks[1]), (old, marks[0]), False, work) is False
+    assert -1000 < work[0] < 0
+
+
 def test_a_conflict_resolves_a_markdown_file_alone() -> None:
     texts = (BEFORE, MINE, BEFORE.replace("two", "two base"), "resolved in any way\n")
-    assert own_change.resolved(code(name="a.md"), texts) == own_change.CONFLICT
-    assert own_change.resolved(code(None, "b.md", "renamed", "a.md"), texts) == own_change.CONFLICT
-    assert own_change.resolved(code(), texts) is None
+    assert own_change.resolved(code(name="a.md"), texts, NEW) == own_change.CONFLICT
+    assert own_change.resolved(code(None, "b.md", "renamed", "a.md"), texts, NEW) == own_change.CONFLICT
+    assert own_change.resolved(code(), texts, NEW) is None
+    program: Entries = ((PROGRAM, "1"), (PROGRAM, "2"), (PROGRAM, "3"), (PROGRAM, "4"))
+    assert own_change.resolved(code(name="a.md"), texts, program) is None
     clean = (BEFORE, MINE, BEFORE.replace("four", "four base"), MINE.replace("four", "four base"))
     for name in ("a.md", "a.py"):
-        assert own_change.resolved(code(name=name), clean) == own_change.AUTOMATIC
-        assert own_change.resolved(code(name=name), (*clean[:3], clean[3] + "by hand\n")) is None
-    assert own_change.resolved(code(None, "b.py", "renamed", "a.py"), clean) is None
+        assert own_change.resolved(code(name=name), clean, NEW) == own_change.AUTOMATIC
+        assert own_change.resolved(code(name=name), (*clean[:3], clean[3] + "by hand\n"), NEW) is None
+    assert own_change.resolved(code(None, "b.py", "renamed", "a.py"), clean, NEW) is None

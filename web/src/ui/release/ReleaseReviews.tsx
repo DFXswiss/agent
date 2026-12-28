@@ -16,11 +16,17 @@
 // - A start that failed says its reason beside the button, which tries again; `exists` is no failure (another person was
 //   faster), the read after it shows the running review. A read that shows the review running, passed or a newer run of
 //   it answers the failure for good, for example after an answer that was lost.
+// - The same answer names the workgroups where the person holds a live release grant (`start_in`). The page hands them to
+//   the release action (`onPlaces`, `ReleaseSection.tsx`), which so needs no task that links the pull request.
+// - Because of that the section draws ten organizations but reads every one that did not answer `404`: no other answer of
+//   the hub names those workgroups together with whether the organization keeps the release, and none answers across
+//   organizations. An organization left out would lose its grants for the release action.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
+import { deepLinkPath } from '../../core/pulls/deeplink';
 import {
   loadReport,
   loadReviews,
@@ -30,7 +36,7 @@ import {
 } from '../../core/release/reviews';
 import { type ReviewFailed, type ReviewTarget, startReview, startTarget } from '../../core/release/reviewStart';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
-import { OverviewList } from '../calm/Overview';
+import { Overview, OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import type { RingKind } from '../calm/ring';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -41,6 +47,7 @@ import type { RowProps } from '../lists/WindowedList';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
+import { LIST_KEY, REVIEWS_LIST } from './ReleaseSection';
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/release';
 
@@ -66,6 +73,8 @@ interface Read {
   readonly answer: Answer | null;
   readonly kept: boolean;
 }
+
+const NO_READS: readonly Read[] = [];
 
 /** What this page did about one review: its start runs, or failed for a reason; `run` is the run shown at the click. */
 type Action =
@@ -95,7 +104,8 @@ function unanswered(actions: ByReview, reads: readonly Read[]): ByReview {
  *  this page did about the reviews. */
 function useReviews(pull: PullRef, orgs: string) {
   const { app } = useAppEnv();
-  const [reads, setReads] = useState<readonly Read[]>([]);
+  // null until every organization answered once
+  const [reads, setReads] = useState<readonly Read[] | null>(null);
   const [actions, setActions] = useState<ByReview>({});
   // the organizations that answered `404`, and those that named the release (module comment)
   const absent = useRef(new Set<string>());
@@ -111,8 +121,10 @@ function useReviews(pull: PullRef, orgs: string) {
         if (org === '' || absent.current.has(org)) return;
         try {
           const answer = await loadReviews(app.tasks, org, pull);
-          if (answer === null) absent.current.add(org);
-          else {
+          if (answer === null) {
+            // a late `404` of an older read says nothing about an organization a newer one asks
+            if (mine === newest.current) absent.current.add(org);
+          } else {
             kept.current.add(org);
             found.push({ org, answer, kept: true });
           }
@@ -138,17 +150,64 @@ function useReviews(pull: PullRef, orgs: string) {
   return { reads, reload, actions, setActions };
 }
 
-/** The section of the reviews (module comment); nothing for a pull request that is no open release. `release` says that
- *  the hub's row names the pull request as `staging` -> `main`. */
-export function ReleaseReviews({ pull, release }: { readonly pull: PullRef; readonly release: boolean }) {
+/** A workgroup where the person holds a live release grant (module comment). */
+export interface GrantPlace {
+  readonly org: string;
+  readonly wg: string;
+}
+
+/** Tells `onPlaces` the workgroups the hub's answers name: once every organization answered or failed, also when there
+ *  is none, then whenever they changed. A failed read says nothing about them: those of the organization's last answer
+ *  stay. */
+function usePlaces(
+  reads: readonly Read[] | null,
+  onPlaces: ((places: readonly GrantPlace[]) => void) | undefined,
+): void {
+  const known = useRef<ReadonlyMap<string, readonly string[]>>(new Map());
+  const told = useRef<string | null>(null);
+  useEffect(() => {
+    if (reads === null) return;
+    known.current = new Map(
+      reads.map(({ org, answer }) => [org, answer?.start_in ?? known.current.get(org) ?? []] as const),
+    );
+    const places = [...known.current].flatMap(([org, wgs]) => wgs.map((wg): GrantPlace => ({ org, wg })));
+    const text = JSON.stringify(places);
+    if (text === told.current) return;
+    told.current = text;
+    onPlaces?.(places);
+  }, [reads, onPlaces]);
+}
+
+/** The IDs of the person's organizations as one text, so a new profile object with the same organizations reads nothing
+ *  anew. */
+function useOrgIds(): string {
   const { app } = useAppEnv();
-  const { t } = useI18n();
   const profile = useStore((state) => state.me.profile, app.store);
-  // the organizations as one text, so a new profile object with the same organizations reads nothing anew
-  const orgs = meOrgs(profile)
+  return meOrgs(profile)
     .map((item) => item.org_id)
     .join(' ');
-  const { reads, reload, actions, setActions } = useReviews(pull, orgs);
+}
+
+/** The workgroups of the person's grants for the release alone, for the list page of the release action, which shows no
+ *  reviews: the same read. `places` is null until every organization answered or failed; `failed` counts the
+ *  organizations whose newest read failed. */
+export function useGrantPlaces(pull: PullRef): {
+  readonly places: readonly GrantPlace[] | null;
+  readonly failed: number;
+} {
+  const { reads } = useReviews(pull, useOrgIds());
+  const [places, setPlaces] = useState<readonly GrantPlace[] | null>(null);
+  usePlaces(reads, setPlaces);
+  return { places, failed: (reads ?? NO_READS).filter((read) => read.answer === null).length };
+}
+
+/** The reviews of the release per organization that shows them, null before every organization answered once; `unread`:
+ *  a read of an organization that keeps the release failed; `reload` reads every one again. `release` says that the
+ *  hub's row names the pull request as `staging` -> `main`. */
+export function useReleaseReviews(pull: PullRef, release: boolean) {
+  const { app } = useAppEnv();
+  const { reads: answered, reload, actions, setActions } = useReviews(pull, useOrgIds());
+  const reads = answered ?? NO_READS;
   const start = async (org: string, answer: Answer, review: ReleaseReview, target: ReviewTarget) => {
     const key = actionKey(org, review);
     setActions((old) => ({ ...old, [key]: { kind: 'starting' } }));
@@ -167,7 +226,7 @@ export function ReleaseReviews({ pull, release }: { readonly pull: PullRef; read
   const unread = known && reads.some((read) => read.answer === null);
   // a closed pull request has no reviews to start or to wait for; only a start that still runs or was refused is said,
   // so the section stays in place between the read after a refusal and its reason
-  const shown = reads.flatMap(({ org, answer }) => {
+  const shown = reads.flatMap(({ org, answer }): OrgRows[] => {
     if (answer === null) return [];
     const rows = answer.reviews.map((review): Row => {
       const target = startTarget(answer, review);
@@ -182,26 +241,77 @@ export function ReleaseReviews({ pull, release }: { readonly pull: PullRef; read
     });
     return answer.open || rows.some((row) => row.action !== undefined) ? [{ org, answer, rows }] : [];
   });
+  return { reads: answered, shown, unread, reload };
+}
+
+/** The section of the reviews (module comment); nothing for a pull request that is no open release. `onPlaces` takes the
+ *  workgroups of the person's grants (one function for the life of the page). */
+export function ReleaseReviews({
+  pull,
+  release,
+  onPlaces,
+}: {
+  readonly pull: PullRef;
+  readonly release: boolean;
+  readonly onPlaces?: (places: readonly GrantPlace[]) => void;
+}) {
+  const { t } = useI18n();
+  const { reads, shown, unread, reload } = useReleaseReviews(pull, release);
+  usePlaces(reads, onPlaces);
   if (!unread && shown.length === 0) return null;
   return (
     <section className={CARD_SECTION} aria-label={t('release.reviews.title')} data-testid="release.reviews">
       <h2 className={CARD_TITLE}>{t('release.reviews.title')}</h2>
-      {shown.map(({ org, rows }) => (
-        <div key={org} className="flex min-w-0 flex-col gap-2" data-testid="release.reviews.org" data-org={org}>
-          {shown.length > 1 && <OrgName org={org} />}
+      {shown.length === 1 && <OrgReviews {...shown[0]!} />}
+      {/* several organizations told apart by their name, the first ten; the list page shows every one */}
+      {shown.length > 1 && (
+        <Overview
+          more={shown.length > OVERVIEW_LIMIT}
+          allTo={`${deepLinkPath(pull)}/all`}
+          filters={{ [LIST_KEY]: REVIEWS_LIST }}
+          testId="release.reviews.orgs"
+        >
           <OverviewList
-            items={rows}
-            getKey={rowKey}
-            Row={ReviewRow}
+            items={shown}
+            getKey={orgKey}
+            Row={OrgItem}
             label={t('release.reviews.title')}
-            testId="release.reviews.list"
+            framed={false}
+            testId="release.reviews.orgs.list"
           />
-        </div>
-      ))}
+        </Overview>
+      )}
+      <ReviewNotes shown={shown} unread={unread} onRetry={() => void reload()} />
+    </section>
+  );
+}
+
+/** What holds for the reviews shown: a read that failed with "Try again", a base nobody knows yet, and what the release
+ *  gate counts. */
+export function ReviewNotes({
+  shown,
+  unread,
+  onRetry,
+}: {
+  readonly shown: readonly OrgRows[];
+  readonly unread: boolean;
+  readonly onRetry: () => void;
+}) {
+  const { t } = useI18n();
+  return (
+    <>
       {unread && (
-        <p role="alert" className="m-0 text-sm text-red-800" data-testid="release.reviews.unread">
-          {t('release.reviews.unread')}
-        </p>
+        <div role="alert" className="flex flex-col gap-2 text-sm text-red-800" data-testid="release.reviews.unread">
+          <p className="m-0">{t('release.reviews.unread')}</p>
+          <button
+            type="button"
+            className={`${BUTTON} self-start`}
+            onClick={onRetry}
+            data-testid="release.reviews.unread.retry"
+          >
+            {t('release.reviews.retry')}
+          </button>
+        </div>
       )}
       {shown.some(({ answer }) => answer.open && answer.base_sha === null) && (
         <p className="m-0 text-sm text-gray-700" data-testid="release.reviews.no_base">
@@ -213,8 +323,38 @@ export function ReleaseReviews({ pull, release }: { readonly pull: PullRef; read
           {t('release.reviews.gate')}
         </p>
       )}
-    </section>
+    </>
   );
+}
+
+/** One organization that keeps the release, with its two reviews. */
+export interface OrgRows {
+  readonly org: string;
+  readonly answer: Answer;
+  readonly rows: readonly Row[];
+}
+
+export const orgKey = (item: OrgRows): string => item.org;
+
+/** The reviews of one organization; `named` with its name, where there are several. */
+function OrgReviews({ org, rows, named = false }: OrgRows & { readonly named?: boolean }) {
+  const { t } = useI18n();
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="release.reviews.org" data-org={org}>
+      {named && <OrgName org={org} />}
+      <OverviewList
+        items={rows}
+        getKey={rowKey}
+        Row={ReviewRow}
+        label={t('release.reviews.title')}
+        testId="release.reviews.list"
+      />
+    </div>
+  );
+}
+
+export function OrgItem({ item }: RowProps<OrgRows>) {
+  return <OrgReviews {...item} named />;
 }
 
 function OrgName({ org }: { readonly org: string }) {

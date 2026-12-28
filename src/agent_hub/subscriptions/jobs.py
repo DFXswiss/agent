@@ -1,7 +1,7 @@
 """Jobs of the subscriptions area (ADR-027 section 4): `subscriptions.prune_history` removes the samples of the course
 of "net free" older than their retention (`agent_hub.subscriptions.history.prune`), every 5 minutes like the
 monitoring's rollup pass; `subscriptions.prune_steps` removes, every 5 minutes as well, the steps of the course that
-their length no longer keeps, for the next records and token files, `SWEEP_STEPS` steps of a bounded batch of
+their length no longer keeps, for the next records, `SWEEP_STEPS` steps of a bounded batch of
 `agent_hub.subscriptions.steps.prune` per pass, each in its own transaction with a pause after it (a subscription that
 is still measured loses them with its next sample already); `subscriptions.fill_steps` writes the
 steps of the samples kept before the write path existed, `FILL_STEPS` steps of `agent_hub.subscriptions.steps.fill`
@@ -29,10 +29,16 @@ key can use any more (`agent_hub.subscriptions.orgowned.prune_uploads`). `subscr
 `at_start`: it begins behind the first 5 s of the hub (`OFFSET_WINDOW_MIN_SECONDS`), and the hub serves meanwhile.
 `subscriptions.check_newest` goes once after each start over the rows of the newest samples
 (`agent_hub.subscriptions.steps.check_newest`): a hub of an older release that ran once more on this database, a
-rollback, stored samples without them, and deleted samples without their rows."""
+rollback, stored samples without them, and deleted samples without their rows.
+`subscriptions.outcomes` gives every subscription whose measurement no device reported in time the failure `no_device`
+(`agent_hub.subscriptions.outcomes`, ADR-1892 section 6d), so none stays out of the lists.
+`subscriptions.addresses` logs every subscription from before that still has no address and tells the owner of
+one that needs a person (section 6e), and
+`subscriptions.unfinished` removes every record whose login never completed (`agent_hub.subscriptions.unfinished`)."""
 
 from __future__ import annotations
 
+import logging
 import time
 from collections.abc import Callable
 from typing import Any
@@ -41,8 +47,27 @@ from uuid import UUID
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.jobs.runner import OFFSET_WINDOW_MIN_SECONDS
-from agent_hub.subscriptions import orgowned, steps, usagedays, usagehours, verdict
+from agent_hub.notifications.rules import publish_rows
+from agent_hub.subscriptions import need, orgowned, outcomes, steps, unfinished, usagedays, usagehours, verdict
 from agent_hub.subscriptions.history import SAMPLE_SECONDS, prune
+
+LOG = logging.getLogger("agent_hub")
+OUTCOME_SECONDS = 15.0
+"""The time between two passes of `subscriptions.outcomes`: how much longer than `outcomes.WAIT` a subscription no
+device measures stays out of the lists at most."""
+UNFINISHED_SECONDS = 15.0
+"""The time between two passes of `subscriptions.unfinished`; the records it removes are in no list before."""
+ADDRESS_SECONDS = 3600.0
+"""The time between two passes of `subscriptions.addresses`."""
+ADDRESS_START_SECONDS = 600.0
+"""The first pass after a start of the hub: the measuring devices had their first rounds since."""
+UNADDRESSED_NAMED = 500
+"""The most records one pass names (`UNADDRESSED`)."""
+UNADDRESSED = "SELECT id, kind FROM hub.credential WHERE address_legacy ORDER BY id LIMIT %s"
+"""The records from before without an address, by the partial index `credential_address_legacy`."""
+OUTCOME_START_SECONDS = 120.0
+"""The first pass after a start of the hub: the devices connect again and measure what has no outcome before the hub
+names `no_device` for a record that waited over the restart."""
 
 WARM_SECONDS = 3600.0
 """How often the signature checks are made again after the start: a changed writer key or a check the full cache let go
@@ -63,8 +88,8 @@ GAP_STEPS = 20
 """The samples one pass of `subscriptions.fill_gaps` completes, each in its own transaction."""
 SWEEP_STEPS = 20
 """The steps of one pass of `subscriptions.prune_steps` (`StepSweep`), each in its own transaction of at most
-`steps.BATCH` records and token files: a pass takes 100 of each, as one transaction did before Review 2 of #3046 at
-959f4cd2, and holds the locks of only one step's batch at a time."""
+`steps.BATCH` records: a pass takes 100 of them, as one transaction did before Review 2 of #3046 at 959f4cd2, and
+holds the locks of only one step's batch at a time."""
 DAY_SECONDS = 1.0
 """The time between two passes of `sum_usage_days`: short, so a request finds few late rows and hours that are not
 summed (ADR-2880). A pass without work reads its two marks and the late rows, and looks up the oldest stored slot of
@@ -91,32 +116,22 @@ def prune_history(context: Any) -> int:
 
 class StepSweep:
     """The job `subscriptions.prune_steps`: one pass of at most `SWEEP_STEPS` steps of `steps.prune`, each in its own
-    transaction with the pause of the backfill after it, from where the last step ended (the last record and token file
-    of its batch; from the first again once a batch reached the end). A kind whose batch reached the end is not taken
-    again in the same pass, and the pass ends when both did. The place lives in the hub's process: after a start the
-    sweep begins at the first record again, which removes nothing twice."""
+    transaction with the pause of the backfill after it, from where the last step ended (the last record of its batch;
+    from the first again once a batch reached the end, which ends the pass). The place lives in the hub's process: after
+    a start the sweep begins at the first record again, which removes nothing twice."""
 
     def __init__(self) -> None:
         self.credential: UUID | None = None
-        self.file: tuple[UUID, str] | None = None
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of steps removed."""
         removed = 0
-        records = files = True
         for _ in range(SWEEP_STEPS):
             with transaction(context.pool) as connection:
-                found = steps.prune(
-                    connection, context.clock(), self.credential, self.file, records=records, files=files
-                )
-            if records:
-                self.credential = found.credential
-                records = found.credential is not None
-            if files:
-                self.file = found.file
-                files = found.file is not None
+                found = steps.prune(connection, context.clock(), self.credential)
+            self.credential = found.credential
             removed += found.removed
-            if not (records or files):
+            if found.credential is None:
                 break
             sleep(FILL_PAUSE_SECONDS)
         return removed
@@ -172,8 +187,8 @@ class NewestCheck:
 def fill_gaps(context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
     """One pass of `subscriptions.fill_gaps` (module docstring): steps of `steps.fill_gap` until no gap is left or
     `GAP_STEPS`, each in its own transaction and followed by `sleep` of the pause; the number of rows written. The
-    steps share the records and token files a request held (`steps.Busy`): the pass goes on past them, the next pass
-    tries them again."""
+    steps share the records a request held (`steps.Busy`): the pass goes on past them, the next pass tries them
+    again."""
     written = 0
     busy = steps.Busy.none()
     for _ in range(GAP_STEPS):
@@ -284,7 +299,36 @@ def prune_rotations(context: Any) -> int:
             return removed
 
 
+def expire_outcomes(context: Any) -> int:
+    """Name the failure `no_device` for every subscription no device reported an outcome of in time
+    (`outcomes.expire`), one bounded statement per transaction; the number of records."""
+    ended = 0
+    while True:
+        with transaction(context.pool) as connection:
+            found = outcomes.expire(connection, context.clock())
+        ended += len(found)
+        if len(found) < outcomes.EXPIRED_AT_ONCE:
+            return ended
+
+
+def name_unaddressed(context: Any) -> int:
+    """Log the subscriptions from before that still have no address of their owner (ADR-1892 section 6e), by record ID
+    and program, never an address: the measuring device stores it with its first round, and what stays here waits for a
+    new login, which its owner is asked for once (`need.unlisted`). The number of records."""
+    with transaction(context.pool) as connection:
+        found = connection.execute(UNADDRESSED, (UNADDRESSED_NAMED,)).fetchall()
+        told = need.unlisted(connection, context.clock(), UNADDRESSED_NAMED) if found else []
+    publish_rows(told, context.pool)
+    for record, kind in found:
+        LOG.warning("subscription_without_address record=%s kind=%s", record, kind)
+    LOG.info("subscriptions_without_address count=%d", len(found))
+    return len(found)
+
+
 JOBS = (
+    Job("subscriptions.addresses", ADDRESS_SECONDS, name_unaddressed, initial_delay_seconds=ADDRESS_START_SECONDS),
+    Job("subscriptions.unfinished", UNFINISHED_SECONDS, unfinished.remove, initial_delay_seconds=UNFINISHED_SECONDS),
+    Job("subscriptions.outcomes", OUTCOME_SECONDS, expire_outcomes, initial_delay_seconds=OUTCOME_START_SECONDS),
     Job("subscriptions.prune_history", float(SAMPLE_SECONDS), prune_history, initial_delay_seconds=60.0),
     Job("subscriptions.prune_steps", float(SAMPLE_SECONDS), StepSweep(), initial_delay_seconds=90.0),
     Job("subscriptions.fill_steps", FILL_SECONDS, fill_steps, initial_delay_seconds=OFFSET_WINDOW_MIN_SECONDS),

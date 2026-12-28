@@ -154,6 +154,15 @@ PLACES: Mapping[str, str] = {
     "review_unreachable": "last_attempt",
     "review_facts_missing": "last_attempt",
     "review_unanswered": "last_attempt",
+    # the merge of a release through the person's own account (ADR-3726, `personacts.outcomes.REFUSALS`)
+    "act_not_connected": "last_attempt",
+    "act_no_access": "last_attempt",
+    "act_refused": "last_attempt",
+    "act_stale": "last_attempt",
+    "act_invalid": "last_attempt",
+    "act_unclear": "last_attempt",
+    "act_unanswered": "last_attempt",
+    "act_unconfirmed": "last_attempt",
     # why a release was refused beside open checks (ADR-1821 section 12): each names the reason of a rule that fails,
     # so its place is the entry of that rule - the checks an exception was for, or GitHub's word on the merge
     "exception_mismatch": "all_checks",
@@ -186,6 +195,14 @@ ATTEMPT_REASONS = frozenset(
         "review_unreachable",
         "review_facts_missing",
         "review_unanswered",
+        "act_not_connected",
+        "act_no_access",
+        "act_refused",
+        "act_stale",
+        "act_invalid",
+        "act_unclear",
+        "act_unanswered",
+        "act_unconfirmed",
     }
 )
 """The reasons of an ended merge request that say something no other entry says (`link_conditions` is none of them: it
@@ -426,12 +443,14 @@ DRIVER_WAITS = (
     "checks_pending", "checks_held", "light_missing", "fork_head", "auto_fix", "conflict_list", "rerun_pending",
     "turn_open", "no_change_yet", "merge_unknown", "review_running", "quick_running", "work_running", "fix_running",
     "other_job", "person_asked", "person_wait", "ready_pending", "merge_pending", "change_unread", "carry_pending",
-    "review2_unread", "silent", "not_read_yet", "read_failed", "read_throttled",
+    "review2_unread", "silent", "person_merge", "earlier_open", "not_read_yet", "read_failed", "read_throttled",
 )  # fmt: skip
 """The reasons of its waits (`machine.WAITS`) and of a read the hub could not make (`automerge.reads`)."""
 DRIVER_LATE = ("carry_pending", "change_unread", "light_missing", "merge_unknown", "review2_unread", "silent")
 """The causes of a late start (`machine.LATE_CAUSES`)."""
-DRIVER_PERSON = frozenset({"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait"})
+DRIVER_PERSON = frozenset(
+    {"driver_job_ask", "driver_waits_person_asked", "driver_waits_person_wait", "driver_waits_person_merge"}
+)
 """What only a person ends."""
 
 FOUND: frozenset[str] = frozenset(

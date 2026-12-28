@@ -139,16 +139,19 @@ test('a run keeps its pace over the API requests', async ({ browserName: _browse
     const tests = of(log, 'test');
     expect(tests.map((line) => line.result)).toEqual(['passed', 'failed', 'passed']);
     expect(String(tests[1]!.error)).toContain('more than the 3 API requests the topic of the test names');
-    // the reporter's one, then three tests with 3 each; the times of arrival differ a little from those of sending
-    expect(received).toHaveLength(10);
+    // the reporter's one, then three tests with 3 each; the times of arrival differ a little from those of sending.
+    // The pace holds: no 4 requests within the window, the new process of the third test included
     received.slice(4).forEach((time, index) => expect(time - received[index]!).toBeGreaterThan(5_900));
-    // the wait is longer than the timeout of the tests and stands in no measured time
-    expect(tests[1]!.waited_ms).toBeGreaterThan(4_000);
+    expect(received).toHaveLength(10);
+    // each test reports its wait apart from its own time. The wait has no minimum here: the longer the work before it,
+    // the shorter the wait, so no time of the work fails this test (ADR-3753). The tests passed whatever the wait, also
+    // one longer than their timeout; the reporter's split of start, wait and duration is proven in live-check.test.ts
+    expect(tests[0]!.waited_ms).toBe(0);
     for (const line of tests) {
+      expect(line.waited_ms, String(line.test)).toEqual(expect.any(Number));
+      expect(Number(line.waited_ms), String(line.test)).toBeGreaterThanOrEqual(0);
       expect(line.duration_ms).toBeGreaterThan(0);
-      expect(line.duration_ms).toBeLessThan(4_000);
     }
-    for (const line of of(log, 'request')) expect(line.total_ms ?? 0).toBeLessThan(2_000);
     expect(kept).toEqual([]);
   } finally {
     await new Promise((resolve) => server.close(resolve));

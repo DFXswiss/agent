@@ -1,64 +1,81 @@
-"""U-HUB-scheduler (model-access continuation, KOR-49, ADR-079 section 4, rule E-05): a main session that failed
-`model_access_unavailable` gets the hub's next attempt once its owner stores a model credential - in the transaction
-that stores the credential, or at once when the credential arrived while the start ran - which takes over the
-undelivered prompts exactly as the capacity retry does; nothing else starts an attempt.
+"""U-HUB-scheduler (model-access continuation, KOR-49, ADR-079 section 4, rule E-05): a main session that failed for
+want of a model access gets the hub's next attempt once its owner stores the credential that serves it, of either agent
+program - in the transaction that stores the credential, or at once when the credential arrived while the start ran -
+which takes over the undelivered prompts exactly as the capacity retry does; nothing else starts an attempt: no
+credential of another kind, no other failure of a pinned combination, no change that is no login.
 
-The subscriptions of both programs act alike and leave the same audit rows (owner order of 2026-12-27). `OPEN` holds
-the kinds for which the hub makes no attempt yet; the pull request named there closes it."""
+The credentials of both programs act alike and leave the same audit rows (owner order of 2026-12-27)."""
 
 from __future__ import annotations
 
-import secrets
-from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import signals as scheduler_signals
-from agent_hub.sessions import model_retry, recovery
+from agent_hub.sessions import model_kinds, model_retry, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.scheduler.access_cases import (
+    CASES,
+    FIRST,
+    FIRST_PINNED,
+    PROGRAMS,
+    RELEASES,
+    SECOND,
+    WALKS,
+    Case,
+    further,
+    lacking,
+    started,
+    stored,
+    walked,
+)
 from tests.platform.hub.scheduler.test_capacity_refusal import first_prompt, mains, pending
 from tests.platform.hub.tasks.support import Desk, audit_rows, hints
 
 REASON = "model_access_unavailable"
-SUBSCRIPTIONS = ("claude_subscription", "openai_subscription")
-OPEN = {"openai_subscription": "#3392"}
-"""The kinds a failed start finds no attempt for yet (`model_retry.MODEL_KINDS`, `recovery.MODEL_KINDS`), with the pull
-request that closes it."""
-
-
-def _credential(desk: Desk, owner: str, kind: str, at: datetime) -> None:
-    """A stored credential row of the owner (the record's content does not matter to the hub's continuation)."""
-    desk.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
-        " is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, true)"
-        " ON CONFLICT (owner_id, kind) WHERE is_primary DO UPDATE SET updated_at = EXCLUDED.updated_at",
-        uuid7(),
-        owner,
-        kind,
-        b"ct",
-        secrets.token_bytes(64),
-        at,
-        at,
-    )
+"""The reason of the attempt's first transition, for a task of either program."""
+every_case = pytest.mark.parametrize("case", CASES.values(), ids=CASES)
+both_programs = pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
 
 
 def _store(desk: Desk, owner: str, kind: str) -> int:
     """What `PUT /v1/me/credentials/{kind}` does after storing the record: the continuation, then the effects, whose
     signal has the scheduler's worker place the attempts right after the answer (ADR-2431), waited for here."""
     now = desk.hub.clock.advance(1)
-    _credential(desk, owner, kind, now)
+    stored(desk, owner, kind, now)
     effects = Effects()
     with desk.hub.pool.connection() as connection, connection.transaction():
-        started = model_retry.after_credential(connection, UUID(owner), kind, now, effects)
+        created = model_retry.after_credential(connection, UUID(owner), kind, now, effects)
     scheduler_signals.bind(desk.hub.app.state.hub)
     effects.flush()
     scheduler_signals.wait()
-    return started
+    return created
+
+
+def _forget(desk: Desk, owner: str, kind: str) -> None:
+    """The owner removed the stored credential, so a session that fails next has none (no attempt of HOT-51 either)."""
+    desk.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", owner, kind)
+
+
+def _earlier_write(desk: Desk, owner: str) -> None:
+    """The mark of a hub from before `kinds`, for a credential of the first program: it leaves the column as it is."""
+    desk.execute(
+        "INSERT INTO hub.model_retry_due (owner_id, written_at) VALUES (%s, %s) ON CONFLICT (owner_id) DO UPDATE"
+        " SET written_at = GREATEST(hub.model_retry_due.written_at, EXCLUDED.written_at), done_at = NULL,"
+        " writes = hub.model_retry_due.writes + 1, after_at = DEFAULT, after_id = DEFAULT, raised_ids = DEFAULT,"
+        " failures = DEFAULT, due_at = DEFAULT",
+        owner,
+        desk.hub.clock.advance(1),
+    )
+
+
+def _kinds(desk: Desk) -> list[str]:
+    [(kinds,)] = desk.rows("SELECT ARRAY(SELECT jsonb_object_keys(kinds) ORDER BY 1) FROM hub.model_retry_due")
+    return list(kinds)
 
 
 def _attempts(desk: Desk, first: str) -> list[tuple[str, tuple[Any, ...]]]:
@@ -73,30 +90,23 @@ def _requested(session: str, reason: str) -> tuple[str, tuple[Any, ...]]:
     return "session.requested", ("hub", None, session, detail)
 
 
-def _held_open(desk: Desk, task: str, first: str, kind: str) -> None:
-    """The strict expected failure of a kind of `OPEN`: the task stays failed, without an attempt and without a row."""
-    states = [(session, state) for session, state, _device, _reason in mains(desk, task)]
-    task_state = (desk.task(task)["state"], desk.task(task)["state_reason"])
-    found = (states, task_state, _attempts(desk, first))
-    assert found == ([(first, "failed")], ("failed", REASON), []), (
-        f"{OPEN[kind]}: the kind has its attempt now, remove it from OPEN; found {found}"
-    )
-
-
-def _failed(desk: Desk) -> tuple[str, str]:
-    task, first = desk.started()
-    desk.walk(first, "vm_assigning")
+def _failed(desk: Desk, case: Case, detail: str = "credential") -> tuple[str, str]:
+    task, first = started(desk, case)
+    [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
+    on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
+    desk.walk(first, "vm_assigning", device=on)
+    lacking(desk, case, first, detail=detail)
     desk.hub.clock.advance(1)
-    desk.transition(first, "failed", REASON)
-    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("failed", REASON)
+    desk.transition(first, "failed", case.reason, device=on)
+    assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("failed", case.reason)
     return task, first
 
 
-@pytest.mark.parametrize("kind", ["claude_subscription", "anthropic_api_key"])
-def test_a_stored_model_credential_continues_the_task(desk: Desk, published: MemoryPublisher, kind: str) -> None:
-    task, first = _failed(desk)
+@every_case
+def test_a_stored_model_credential_continues_the_task(desk: Desk, published: MemoryPublisher, case: Case) -> None:
+    task, first = _failed(desk, case)
     published.clear()
-    assert _store(desk, desk.scene.writer.id, kind) == 1
+    assert _store(desk, desk.scene.writer.id, case.kind) == 1
     found = mains(desk, task)
     assert [(state, reason) for _, state, _, reason in found] == [("failed", None), ("requested", REASON)]
     second = found[1][0]
@@ -108,69 +118,260 @@ def test_a_stored_model_credential_continues_the_task(desk: Desk, published: Mem
     assert pending(desk, task) == {first: [first_prompt(desk, task)], second: [first_prompt(desk, task)]}
     assert hints(published, kind="session.start") == [{"type": "session.start", "session_id": second}]
     assert desk.task(task)["state"] == "starting"
-    assert _store(desk, desk.scene.writer.id, kind) == 0  # the task is no longer failed: nothing more
+    assert _store(desk, desk.scene.writer.id, case.kind) == 0  # the task is no longer failed: nothing more
 
 
-def test_a_stored_login_of_the_second_program_continues_no_task_until_part_a_adds_it(desk: Desk) -> None:
-    """The gap part A of the owner order of 2026-12-27 closes (`model_retry.MODEL_KINDS`): both programs' subscriptions
-    act alike and leave the same audit rows. This test turns red then; that change removes it and adds the kind to
-    `test_a_stored_model_credential_continues_the_task`, which holds the audit row of the next attempt."""
-    task, _first = _failed(desk)
-    started = _store(desk, desk.scene.writer.id, "openai_subscription")
-    assert started == 0, "part A: the second program has this now, add its kind to the test above and remove this one"
-    assert len(mains(desk, task)) == 1
-
-
-def test_other_credentials_and_other_owners_start_nothing(desk: Desk) -> None:
-    task, _first = _failed(desk)
+@both_programs
+def test_other_credentials_and_other_owners_start_nothing(desk: Desk, case: Case) -> None:
+    task, _first = _failed(desk, case)
     assert _store(desk, desk.scene.writer.id, "github") == 0
-    assert _store(desk, desk.scene.reader.id, "claude_subscription") == 0
+    assert _store(desk, desk.scene.reader.id, case.kind) == 0
     assert len(mains(desk, task)) == 1
 
 
-@pytest.mark.parametrize("kind", SUBSCRIPTIONS)
-def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, kind: str) -> None:
+@pytest.mark.parametrize("in_request", [3, 0], ids=["in the request", "on the worker"])
+@pytest.mark.parametrize(
+    ("kind", "served"),
+    [
+        ("claude_subscription", [FIRST, FIRST_PINNED]),
+        ("anthropic_api_key", [FIRST]),
+        ("openai_subscription", [SECOND]),
+        ("openai_api_key", []),
+    ],
+)
+def test_a_login_continues_only_the_tasks_it_serves(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str, served: list[Case], in_request: int
+) -> None:
+    """A task that is not pinned, one pinned to the first and one to the second program's subscription wait: the stored
+    kind continues those it gives an access, in the request and on the worker alike, and no other gets an attempt."""
+    monkeypatch.setattr(model_retry, "IN_REQUEST", in_request)
+    tasks = {case: _failed(desk, case)[0] for case in (FIRST, FIRST_PINNED, SECOND)}
+    _store(desk, desk.scene.writer.id, kind)
+    assert [case for case, task in tasks.items() if len(mains(desk, task)) == 2] == served
+    assert desk.rows("SELECT count(*) FROM hub.model_retry_due WHERE done_at IS NULL") == [(0,)]
+
+
+def test_a_task_that_is_not_pinned_follows_its_owners_preference(desk: Desk) -> None:
+    task, _first = _failed(desk, FIRST)
+    writer = desk.scene.writer.id
+    desk.execute(
+        "INSERT INTO hub.user_settings (user_id, model_access, updated_at) VALUES (%s, 'subscription', %s)"
+        " ON CONFLICT (user_id) DO UPDATE SET model_access = EXCLUDED.model_access",
+        writer,
+        desk.hub.clock(),
+    )
+    assert _store(desk, writer, "anthropic_api_key") == 0
+    assert len(mains(desk, task)) == 1
+    assert _store(desk, writer, "claude_subscription") == 1
+
+
+@pytest.mark.parametrize("detail", ["device_runtime", "relay", "feature_off", "subagents", "profile", "restore"])
+def test_a_combination_that_misses_something_else_is_not_continued(desk: Desk, detail: str) -> None:
+    task, _first = _failed(desk, SECOND, detail)
+    assert _store(desk, desk.scene.writer.id, SECOND.kind) == 0
+    assert len(mains(desk, task)) == 1
+
+
+def test_the_writes_of_both_programs_share_one_mark(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mark names each written kind with its time: the login of one program neither ends what the login of the
+    other left nor continues an attempt of the other that failed again since its own login."""
+    monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)  # the worker never runs
+    writer, context = desk.scene.writer.id, desk.hub.app.state.hub
+    second, _session = _failed(desk, SECOND)
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    assert _store(desk, writer, SECOND.kind) == 0
+    # a login of the first program that finds nothing of its own leaves the mark of the second open
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 2)
+    assert _store(desk, writer, FIRST.kind) == 0
+    assert desk.rows("SELECT done_at, ARRAY(SELECT jsonb_object_keys(kinds)) FROM hub.model_retry_due") == [
+        (None, [SECOND.kind])
+    ]
+    _forget(desk, writer, FIRST.kind)
+    first, _session = _failed(desk, FIRST)
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    # stored again, the first program's credential joins the open mark
+    assert _store(desk, writer, FIRST.kind) == 0
+    assert desk.rows("SELECT ARRAY(SELECT jsonb_object_keys(kinds) ORDER BY 1) FROM hub.model_retry_due") == [
+        ([FIRST.kind, SECOND.kind],)
+    ]
+    assert model_retry.continue_later(context, UUID(writer)) == 2
+    assert [len(mains(desk, task)) for task in (first, second)] == [2, 2]
+    # done: the next write starts a mark of its own kind only
+    assert _kinds(desk) == []
+    _forget(desk, writer, SECOND.kind)
+    third, _session = _failed(desk, SECOND)
+    _forget(desk, writer, FIRST.kind)
+    fourth, _session = _failed(desk, FIRST)
+    assert _store(desk, writer, FIRST.kind) == 0
+    assert _kinds(desk) == [FIRST.kind]
+    assert model_retry.continue_later(context, UUID(writer)) == 1
+    assert [len(mains(desk, task)) for task in (third, fourth)] == [1, 2]
+
+
+@both_programs
+def test_a_login_none_of_the_waiting_tasks_waits_for_leaves_no_mark(desk: Desk, case: Case) -> None:
+    """However many tasks of the other program wait: a hub from before `kinds` reads only the time of a mark, so one
+    would have it try them all."""
+    other = SECOND if case is FIRST else FIRST
+    tasks = [_failed(desk, other)[0] for _ in range(model_retry.IN_REQUEST + 2)]
+    assert _store(desk, desk.scene.writer.id, case.kind) == 0
+    assert desk.rows("SELECT count(*) FROM hub.model_retry_due") == [(0,)]
+    assert [len(mains(desk, task)) for task in tasks] == [1] * len(tasks)
+
+
+@pytest.mark.parametrize("batch", [20, 2], ids=["among the tasks read", "behind them"])
+@both_programs
+def test_a_task_behind_those_of_the_other_program_is_continued(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case, batch: int
+) -> None:
+    """The write reads at most `RETRY_BATCH + 1` tasks: a task it serves is never lost, also when it did not read it."""
+    monkeypatch.setattr(model_retry, "RETRY_BATCH", batch)
+    other = SECOND if case is FIRST else FIRST
+    tasks = [_failed(desk, found)[0] for found in (other, other, other, case)]
+    assert _store(desk, desk.scene.writer.id, case.kind) == 0
+    assert [len(mains(desk, task)) for task in tasks] == [1, 1, 1, 2]
+    assert desk.rows("SELECT done_at IS NULL FROM hub.model_retry_due") == [(False,)]
+
+
+def test_a_mark_without_kinds_is_one_of_the_first_program(desk: Desk) -> None:
+    """A mark a hub from before the column wrote: the first program's kinds at its time."""
+    tasks = [_failed(desk, case)[0] for case in (FIRST, SECOND)]
+    writer = desk.scene.writer.id
+    _earlier_write(desk, writer)
+    assert model_retry.continue_later(desk.hub.app.state.hub, UUID(writer)) == 1
+    assert [len(mains(desk, task)) for task in tasks] == [2, 1]
+
+
+def test_a_write_keeps_what_an_earlier_hub_marked(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The login of the second program joins an open mark without kinds: the first program's task stays marked."""
+    monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)  # the worker never runs
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    writer = desk.scene.writer.id
+    tasks = [_failed(desk, case)[0] for case in (FIRST, SECOND)]
+    _earlier_write(desk, writer)
+    assert _store(desk, writer, SECOND.kind) == 0
+    assert _kinds(desk) == sorted([*model_kinds.FIRST_KINDS, SECOND.kind])
+    assert model_retry.continue_later(desk.hub.app.state.hub, UUID(writer)) == 2
+    assert [len(mains(desk, task)) for task in tasks] == [2, 2]
+
+
+@pytest.mark.parametrize("done", [False, True], ids=["open", "done"])
+def test_an_earlier_hub_writes_a_mark_with_kinds(desk: Desk, monkeypatch: pytest.MonkeyPatch, done: bool) -> None:
+    """A hub from before `kinds` writes a mark this one wrote for the second program, open or done: it stands for the
+    first program's kinds at its time, and the second's keeps its own, so no later task of the second continues."""
+    monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)  # the worker never runs
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    writer, context = desk.scene.writer.id, desk.hub.app.state.hub
+    second, _session = _failed(desk, SECOND)
+    assert _store(desk, writer, SECOND.kind) == 0
+    if done:
+        assert model_retry.continue_later(context, UUID(writer)) == 1
+    assert _kinds(desk) == ([] if done else [SECOND.kind])
+    _forget(desk, writer, SECOND.kind)
+    later, first = (_failed(desk, case)[0] for case in (SECOND, FIRST))
+    _earlier_write(desk, writer)
+    assert model_retry.continue_later(context, UUID(writer)) == (1 if done else 2)
+    assert [len(mains(desk, task)) for task in (second, later, first)] == [2, 1, 2]
+
+
+@both_programs
+def test_a_write_that_leaves_nothing_closes_the_mark(desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case) -> None:
+    """The mark is done and names no kind any more."""
+    monkeypatch.setattr(scheduler_signals, "model_retry", lambda _owner: None)  # the worker never runs
+    writer = desk.scene.writer.id
+    task, _session = _failed(desk, case)
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 0)
+    assert _store(desk, writer, case.kind) == 0
+    assert _kinds(desk) == [case.kind]
+    monkeypatch.setattr(model_retry, "IN_REQUEST", 2)
+    assert _store(desk, writer, case.kind) == 1
+    assert desk.rows("SELECT done_at IS NULL FROM hub.model_retry_due") == [(False,)]
+    assert (_kinds(desk), len(mains(desk, task))) == ([], 2)
+
+
+@pytest.mark.parametrize("in_request", [2, 0], ids=["in the write", "after the answer"])
+@both_programs
+def test_a_login_continues_a_hosted_orchestrator_only_with_a_subscription_that_serves_it(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case, in_request: int
+) -> None:
+    """While an organization serves it (`model_kinds.pooled`) its owner's own login starts nothing."""
+    task, first = _failed(desk, case)
+    monkeypatch.setattr(model_retry, "IN_REQUEST", in_request)
+    for serves, sessions in ((False, 1), (True, 2)):
+        monkeypatch.setattr(model_kinds, "pooled", lambda *_a, serves=serves, **_k: {UUID(first): serves})
+        _store(desk, desk.scene.writer.id, case.kind)
+        assert len(mains(desk, task)) == sessions
+
+
+@pytest.mark.parametrize("written", ["its own", "the other program's"])
+@both_programs
+def test_a_credential_that_arrived_while_the_start_ran_continues_at_once(desk: Desk, case: Case, written: str) -> None:
     """`model_retry.planned`, with the audit row of its attempt."""
-    task, first = desk.started()
-    desk.walk(first, "vm_assigning")
-    _credential(desk, desk.scene.writer.id, kind, desk.hub.clock.advance(1))
+    task, first = started(desk, case)
+    [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
+    on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
+    desk.walk(first, "vm_assigning", device=on)
+    kind = case.kind if written == "its own" else (SECOND if case is FIRST else FIRST).kind
+    stored(desk, desk.scene.writer.id, kind, desk.hub.clock.advance(1))
+    lacking(desk, case, first)
     desk.hub.clock.advance(1)
-    desk.transition(first, "failed", REASON)
-    if kind in OPEN:
-        _held_open(desk, task, first, kind)
-        return
-    found = mains(desk, task)
-    assert [(state, reason) for _, state, _, reason in found] == [("failed", None), ("requested", REASON)]
-    assert desk.task(task)["state"] == "starting"
-    assert _attempts(desk, first) == [_requested(found[1][0], REASON)]
+    desk.transition(first, "failed", case.reason, device=on)
+    rows = mains(desk, task)
+    found = [(state, reason) for _, state, _, reason in rows]
+    if written == "its own":
+        assert found == [("failed", None), ("requested", REASON)]
+        assert desk.task(task)["state"] == "starting"
+        assert _attempts(desk, first) == [_requested(rows[1][0], REASON)]
+    else:
+        assert found == [("failed", None)]
+        assert _attempts(desk, first) == []
 
 
-@pytest.mark.parametrize("kind", SUBSCRIPTIONS)
-def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk, kind: str) -> None:
+@pytest.mark.parametrize("release", RELEASES.values(), ids=RELEASES)
+@pytest.mark.parametrize("case", WALKS.values(), ids=WALKS)
+def test_a_further_subscription_that_arrived_counts_only_when_it_serves_the_task(
+    desk: Desk, case: Case, release: str | None
+) -> None:
+    """`model_retry.planned`: a further subscription stored while the start ran continues the task only when the walk
+    may take it (`walked`)."""
+    task, first = started(desk, case)
+    [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
+    on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
+    desk.walk(first, "vm_assigning", device=on)
+    further(desk, case, desk.scene.writer.id, desk.hub.clock.advance(1), release)
+    lacking(desk, case, first)
+    desk.hub.clock.advance(1)
+    desk.transition(first, "failed", case.reason, device=on)
+    expected = [("failed", None), ("requested", REASON)] if walked(release) else [("failed", None)]
+    assert [(state, reason) for _, state, _, reason in mains(desk, task)] == expected
+
+
+@both_programs
+def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk, case: Case) -> None:
     """A credential stored before the session started is the one the device could not use - a lost or unreadable
     model sign-in, the platform's own failure (HOT-51, ADR-371): not the attempt of ADR-079 (that one follows the
     owner's next write), but the platform's automatic next attempt, within its limit (no loop)."""
-    _credential(desk, desk.scene.writer.id, kind, desk.hub.clock())
+    stored(desk, desk.scene.writer.id, case.kind, desk.hub.clock())
     desk.hub.clock.advance(1)
-    task, first = desk.started()
-    desk.walk(first, "vm_assigning")
+    task, first = started(desk, case)
+    [(device,)] = desk.rows("SELECT device_id::text FROM hub.session WHERE id = %s", first)
+    on = desk.scene.device if device == desk.scene.device.id else desk.scene.other_device
+    desk.walk(first, "vm_assigning", device=on)
+    lacking(desk, case, first)
     desk.hub.clock.advance(1)
-    desk.transition(first, "failed", REASON)
-    if kind in OPEN:
-        _held_open(desk, task, first, kind)
-        return
+    desk.transition(first, "failed", case.reason, device=on)
     assert (desk.task(task)["state"], desk.task(task)["state_reason"]) == ("scheduling", "recovering")
     assert desk.rows(
         "SELECT recovery_cause, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id AND t.seq = 1)"
         " FROM hub.session s WHERE s.task_id = %s AND s.recovery_of = %s",
         task,
         first,
-    ) == [(REASON, "platform_recovery")]
+    ) == [(case.reason, "platform_recovery")]
     attempt = mains(desk, task)[1][0]
     [(not_before,)] = desk.rows("SELECT not_before FROM hub.session WHERE id = %s", attempt)
     recovered = {
         "from_session": first,
-        "cause": REASON,
+        "cause": case.reason,
         "attempt": 1,
         "attempts": recovery.MAX_ATTEMPTS,
         "not_before": format_time(not_before),
@@ -181,8 +382,9 @@ def test_an_older_credential_gets_the_platforms_own_attempt(desk: Desk, kind: st
     ]
 
 
-def test_a_failure_without_pending_prompts_or_a_closed_task_starts_nothing(desk: Desk) -> None:
-    task, first = _failed(desk)
+@both_programs
+def test_a_failure_without_pending_prompts_or_a_closed_task_starts_nothing(desk: Desk, case: Case) -> None:
+    task, first = _failed(desk, case)
     # the prompt counts as delivered (a transition into `working`): nothing is pending, so there is no attempt
     desk.execute(
         "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at)"
@@ -190,7 +392,7 @@ def test_a_failure_without_pending_prompts_or_a_closed_task_starts_nothing(desk:
         first,
         first,
     )
-    assert _store(desk, desk.scene.writer.id, "claude_subscription") == 0
+    assert _store(desk, desk.scene.writer.id, case.kind) == 0
     desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task)
-    assert _store(desk, desk.scene.writer.id, "anthropic_api_key") == 0
+    assert _store(desk, desk.scene.writer.id, case.kind) == 0
     assert len(mains(desk, task)) == 1

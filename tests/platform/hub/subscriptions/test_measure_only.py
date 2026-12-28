@@ -9,16 +9,18 @@ from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
+import pytest
+
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.subscriptions import store
+from agent_hub.subscriptions.shared import KINDS
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
 
-KIND = "claude_subscription"
 
-
-def put(desk: Desk, owner: Actor, *, version: int = 1, record_id: str | None = None, **use: Any) -> str:
-    record = desk.record(owner, KIND, record_id=record_id or uuid7(), version=version)
+def put(desk: Desk, owner: Actor, kind: str, *, version: int = 1, record_id: str | None = None, **use: Any) -> str:
+    record = desk.record(owner, kind, record_id=record_id or uuid7(), version=version)
     body: Json = {"record": record, "expected_version": version - 1}
     if use:
         body["use"] = use
@@ -28,7 +30,7 @@ def put(desk: Desk, owner: Actor, *, version: int = 1, record_id: str | None = N
 
 
 def told(desk: Desk) -> list[Json]:
-    """What the organization's device is told."""
+    """What the organization's device is told, its runner reading the releases of both programs."""
     return list(desk.client(desk.scene.device).get("/v1/device/state").json()["subscriptions"]["shared"])
 
 
@@ -37,28 +39,42 @@ def told_everywhere(desk: Desk) -> list[dict[str, Any]]:
     platform role `operator` and the organization is granted the operator's pool."""
     platform = SimpleNamespace(operator_subscribed=lambda _org: True, has_role=lambda _user, _role: True)
     with desk.hub.pool.connection() as connection:
-        return store.shared_for(connection, UUID(desk.scene.device.id), [desk.scene.org], cast(Any, platform))
+        return store.shared_for(
+            connection, UUID(desk.scene.device.id), [desk.scene.org], cast(Any, platform), kinds=KINDS
+        )
 
 
 def mirror(desk: Desk, record_id: str) -> list[tuple[Any, ...]]:
     return desk.world.rows("SELECT pool, orgs FROM hub.subscription_use WHERE credential_id = %s", record_id)
 
 
-def test_a_measure_only_subscription_is_told_to_no_device(desk: Desk) -> None:
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_measure_only_subscription_is_told_to_no_device(desk: Desk, kind: str) -> None:
     writer, org = desk.scene.writer, desk.scene.org
-    explicit = put(desk, writer, pool=False, orgs=[])
-    default = put(desk, writer)  # a new subscription without `use`
+    desk.world.rows(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s RETURNING id",
+        PROGRAM_PERSONAL,
+        desk.scene.device.id,
+    )
+    explicit = put(desk, writer, kind, pool=False, orgs=[])
+    default = put(desk, writer, kind)  # a new subscription without `use`
     assert mirror(desk, explicit) == mirror(desk, default) == []
     assert told(desk) == []
     assert told_everywhere(desk) == []
     # shared with the organization and the pool, then switched back to measure only
-    switched = put(desk, writer, pool=True, orgs=[org])
-    assert told(desk) == [{"subscription_id": switched, "owner_id": writer.id, "orgs": [org]}]
-    assert told_everywhere(desk) == [{"subscription_id": switched, "owner_id": writer.id, "orgs": [org]}]
-    put(desk, writer, version=2, record_id=switched, pool=False, orgs=[])
+    switched = put(desk, writer, kind, pool=True, orgs=[org])
+    row = {"subscription_id": switched, "owner_id": writer.id, "orgs": [org], "kind": kind}
+    assert told(desk) == [row]
+    assert told_everywhere(desk) == [row]
+    put(desk, writer, kind, version=2, record_id=switched, pool=False, orgs=[])
     assert mirror(desk, switched) == []
     assert told(desk) == []
     assert told_everywhere(desk) == []
-    # the owner still lists all three
-    listed = writer.browser.get("/v1/me/subscriptions").json()["subscriptions"]
+    # the owner still holds all three
+    params = {"owner_id": writer.id, "kind": kind}
+    listed = desk.client(desk.scene.device).get("/v1/device/subscriptions", params=params).json()["subscriptions"]
     assert {explicit, default, switched} <= {item["id"] for item in listed}
+    mine = writer.browser.get("/v1/me/subscriptions?list=one").json()["subscriptions"]
+    nobody = {"pool": False, "orgs": []}
+    uses = {item["id"]: item["use"] for item in mine if item["kind"] == kind}
+    assert uses == dict.fromkeys((explicit, default, switched), nobody)

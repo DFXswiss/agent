@@ -1,7 +1,9 @@
 // The chat timeline (06-web.md section 5.2): one row per item of `core/chat/timeline.ts`, rendered by the chat-item
 // registry (`ui/chat-items/<kind>.tsx`); kinds without a renderer are not shown (an event kind newer than this client
 // is skipped quietly). Unverifiable events are a neutral row with the reader's code, never content. Subagent items are
-// indented and labelled with their place in the session tree ("Subagent 1.2").
+// indented and labelled with their place in the session tree ("Subagent 1.2"), except an item that can show a chart
+// (`ChatItem.charts`, the memory timeline of a test run or work VM job): it keeps the label but no indentation, so its
+// chart has the chat column's full width (ADR-3757).
 //
 // Long chats (HOT-05, ADR-086 section 1): runs of file changes are one `file-group` row (`core/chat/files.ts`); the
 // rows are a `WindowedList` in follow mode at the end (`WINDOW` rows at first, `PAGE` more when the reader comes to an
@@ -26,6 +28,7 @@ import { createContext, useContext, useMemo } from 'react';
 import { useI18n } from '../../i18n';
 import { WindowedList, type RowAttributes } from '../../lists/WindowedList';
 import { chatItems, claudeItems, type ChatItem } from '../../registries/chat-items';
+import { TaskPages } from '../../task-pages';
 import { ClaudeLine } from '../terminal/look';
 import { EventTime } from './EventTime';
 
@@ -92,7 +95,8 @@ function attributes(item: TimelineItem): RowAttributes {
   if (item.kind === REMOVED_KIND)
     return { className: UNVERIFIABLE, 'data-testid': 'chat.item', 'data-kind': REMOVED_KIND, 'data-seq': item.seq };
   return {
-    className: item.subagent === null ? '' : SUBAGENT,
+    // a row that can show a chart is never indented: the chart takes the chat column's full width (ADR-3757)
+    className: item.subagent === null || RENDERERS.get(item.kind)?.charts === true ? '' : SUBAGENT,
     'data-testid': 'chat.item',
     'data-kind': item.kind,
     'data-seq': item.seq,
@@ -120,6 +124,7 @@ export function Timeline({
   items,
   empty,
   listId,
+  pages,
   paging,
   look = 'chat',
   working = false,
@@ -130,6 +135,8 @@ export function Timeline({
   readonly items: readonly TimelineItem[];
   readonly empty: string;
   readonly listId: 'task.chat' | 'session.chat';
+  /** The address of the task whose list pages this reader can read (`task-pages.ts`): "Show all" leads below it. */
+  readonly pages: string;
   /** Server paging of earlier items, when the loader offers it. */
   readonly paging?: ListPaging;
   /** The chat's cards or Claude Code's look (the tab "Claude Code"). */
@@ -161,42 +168,44 @@ export function Timeline({
     return turns(groupTools(files), working, withdrawn);
   }, [items, look, claude, working, withdrawn, first]);
   return (
-    <LookContext.Provider value={look}>
-      <WindowedList
-        listId={listId}
-        items={rows}
-        getKey={key}
-        Row={Row}
-        same={sameItem}
-        newest={first ? 'start' : 'end'}
-        headAbove={headAbove}
-        size={WINDOW}
-        page={PAGE}
-        maxRows={MAX_ROWS}
-        as="ol"
-        className={claude ? 'flex flex-col gap-5' : 'flex flex-col gap-4'}
-        rowAttributes={claude ? claudeAttributes : attributes}
-        testId="chat.timeline"
-        testIds={{ newest: 'chat.latest' }}
-        newestLabel="chat-list.latest"
-        {...(paging !== undefined && {
-          hasMore: paging.hasMore,
-          loading: paging.loading,
-          failed: paging.failed,
-          onLoadMore: paging.loadMore,
-        })}
-        empty={
-          claude ? (
-            <ClaudeLine dim testId="chat.empty">
-              {empty}
-            </ClaudeLine>
-          ) : (
-            <p className="text-sm text-gray-600" data-testid="chat.empty">
-              {empty}
-            </p>
-          )
-        }
-      />
-    </LookContext.Provider>
+    <TaskPages.Provider value={pages}>
+      <LookContext.Provider value={look}>
+        <WindowedList
+          listId={listId}
+          items={rows}
+          getKey={key}
+          Row={Row}
+          same={sameItem}
+          newest={first ? 'start' : 'end'}
+          headAbove={headAbove}
+          size={WINDOW}
+          page={PAGE}
+          maxRows={MAX_ROWS}
+          as="ol"
+          className={claude ? 'flex flex-col gap-5' : 'flex flex-col gap-4'}
+          rowAttributes={claude ? claudeAttributes : attributes}
+          testId="chat.timeline"
+          testIds={{ newest: 'chat.latest' }}
+          newestLabel="chat-list.latest"
+          {...(paging !== undefined && {
+            hasMore: paging.hasMore,
+            loading: paging.loading,
+            failed: paging.failed,
+            onLoadMore: paging.loadMore,
+          })}
+          empty={
+            claude ? (
+              <ClaudeLine dim testId="chat.empty">
+                {empty}
+              </ClaudeLine>
+            ) : (
+              <p className="text-sm text-gray-600" data-testid="chat.empty">
+                {empty}
+              </p>
+            )
+          }
+        />
+      </LookContext.Provider>
+    </TaskPages.Provider>
   );
 }

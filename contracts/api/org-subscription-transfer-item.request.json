@@ -11,9 +11,43 @@
     "expected_version": {
       "$ref": "../common.json#/$defs/count"
     },
+    "use": {
+      "type": "object",
+      "description": "the plaintext mirror of the use sealed in the moved record, as in PUT /v1/subscriptions/{id}; only with record (400 request_invalid, pointer /use). Absent, from a client before 2026-12-27: the mirror moves with the record; an openai_subscription record that comes to an organization without one serves that organization, a claude_subscription record is measured only, and a record that comes back to a person serves nobody else",
+      "properties": {
+        "pool": {
+          "type": "boolean"
+        },
+        "orgs": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "minItems": 0,
+          "maxItems": 50
+        }
+      },
+      "required": [
+        "pool",
+        "orgs"
+      ],
+      "additionalProperties": false
+    },
     "failed": {
       "type": "string",
       "pattern": "^[a-z0-9_]{1,64}$"
+    },
+    "address": {
+      "$ref": "objects.json#/$defs/owner_subscription_address",
+      "description": "ADR-1892 section 6e: always with record (without it 400 request_invalid, pointer /address, detail.reason address_required): the account's address sealed under the new owner's credential key of the record's epoch"
+    },
+    "addresses": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "objects.json#/$defs/sealed_subscription_address"
+      },
+      "description": "ADR-1892 section 6e: the same address sealed for organizations, stored with the move, which ends the former ones; the organization always when it becomes the owner (else 400 request_invalid, pointer /addresses, detail.reason address_required); each organization once; one that is no target of the writer is left out"
     }
   },
   "required": [],

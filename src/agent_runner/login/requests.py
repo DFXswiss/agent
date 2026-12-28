@@ -8,15 +8,26 @@ the responses. The handlers here never log or answer a secret: no token, code, U
 
 `claude.login` (root body `{mode: "manual"|"automatic"}`, follow-up `{code}`; KOR-69, ADR-090 section 2: the root body
 may add `subscription_id` - the further subscription the login fills, a new ID creates it -, `name` and `note` (taken
-for the record; an existing one keeps its own unless given) and, for `automatic`, `email` - the address to sign in with
-instead of the mailbox's own; a malformed one of them is `upstream_error`):
+for the record; an existing one keeps its own unless given) and `email` - for `automatic` the address to sign in with
+instead of the mailbox's own, for `manual` the account's address; a malformed one of them is `upstream_error`). An
+`automatic` one with `subscription_id` may add `mailbox`, the subscription's own (`credentials/mailbox.json`'s fields,
+sealed to this device with the request like the one of `mailbox.check`): the login signs in with it, before one the
+record holds, and stores it with the record. So no client writes a record before its login completed (ADR-1892
+section 6e).
+
+No login is stored without its account's address (ADR-1892 section 6e, `credentials.addresses`). A full login names it
+itself, else the provider's profile is asked with the new token. A setup token has no right to that profile, so its
+address is known before the program starts (`_address`): a `manual` login of the primary record without `email` is
+refused with `upstream_error` and the log line `refused reason=no_address`.
 
 With `subscription_id` the login is the full login (`SUBSCRIPTION_LOGIN_ARGV`, section 11.6, ADR-092, KOR-71): the
-command gets `--email <address>` when an address is known (the automatic login's, else the one the record holds), the
-record stores `{token, refresh_token, expires_at, scopes, subscription_type?, rate_limit_tier?, email,
-kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`. An automatic login
-whose program reports no address or another address than the one the automation signed in with ends `token_invalid`
-and stores nothing.
+command gets `--email <address>` when an address is known (the automatic login's, else the given one, else the one the
+record holds), the record stores `{token, refresh_token, expires_at, scopes, subscription_type?, rate_limit_tier?,
+email, kind:"oauth_login"}`, and a login without `user:profile` and `user:inference` ends `scope_missing`. An automatic
+login whose program reports no address or another address than the one the automation signed in with ends
+`token_invalid` and stores nothing; so does one of another account than the record's former login, unless the request
+named the address. A record with a login whose address nobody knows is signed in automatically only with its own
+mailbox, the request's, or a given `email`, never with the owner's general mailbox (`credential_missing`).
 
 - `manual` (setup-token relay, section 11.2): start the login command (`relay.LoginSession`), response 1
   `{step:"authorize", url}`, wait for the follow-up with the code until shortly before the request expires, type it,
@@ -32,15 +43,25 @@ and stores nothing.
 
 Failures end with `{step:"failed", code}`: `timeout`, `login_cli_failed`, `code_invalid`, `token_invalid`,
 `credential_missing`, `upstream_error`, `upstream_unreachable` (`contracts/requests/objects.json`); a malformed root or
-follow-up body is `upstream_error` resp. `code_invalid`. The temporary directory is removed on every path. A failure
-of the login program logs the form of its screen before the code (`runner.login screen rows=… marker=yes|no
-token_blocks=… prompt=yes|no error=yes|no`, KOR-21), never its text.
+follow-up body is `upstream_error` resp. `code_invalid`. A login whose account names no address is `token_invalid`, one
+whose provider gave no answer about it `upstream_unreachable` (`addresses.failure_code`). The temporary directory is
+removed on every path. A failure of the login program logs the form of its screen before the code (`runner.login screen
+rows=… marker=yes|no token_blocks=… prompt=yes|no error=yes|no`, KOR-21), never its text.
 
-`credential.check` (`{kind: "anthropic_api_key"|"claude_subscription"}`): `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/
-count_tokens` with the credential (`x-api-key`, resp. `authorization: Bearer` with `anthropic-beta: oauth-2025-04-20`)
--> `{step:"done", valid}` (2xx valid, 401/403 not valid); other answers `upstream_error`, network errors
-`upstream_unreachable`, no credential `credential_missing`. `/api/hello` carries no credential check, so both kinds
-use `count_tokens`.
+`credential.check` (`{kind: "anthropic_api_key"|"claude_subscription"|"openai_subscription"}`) sends one request with
+the stored credential of the owner's primary record; the answers are the same for each kind: `{step:"done", valid}`
+(2xx valid, a refused credential not valid), another answer `upstream_error`, a network error `upstream_unreachable`, no
+usable credential `credential_missing`.
+
+- The first program's kinds: `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/count_tokens` (`x-api-key`, resp.
+  `authorization: Bearer` with `anthropic-beta: oauth-2025-04-20`); 401 and 403 refuse the credential. `/api/hello`
+  carries no credential check, so both kinds use `count_tokens`.
+- The second program's subscription: one `GET` of its usage endpoint, as the quota poller sends it
+  (`quota.program_quota.Login`), the cheapest request that needs the login: it runs no model and uses nothing up.
+  `program_quota.refused` says what refuses the login; a `403` of anything in front of the endpoint says nothing about
+  it. The check reads the status only: it reports no quota (measuring stays with the central executor, rule E-62), and
+  it renews, stores and changes no login. An access token that ran out is not valid until the central executor renewed
+  it (`quota.program_renewal`).
 
 `mailbox.check` (`{}`): IMAPS login with the owner's `mailbox` credential and `LIST` -> `{step:"done", valid}` (a
 refused login is not valid); a connection or TLS failure `upstream_unreachable`, a failed `LIST` `upstream_error`.
@@ -59,18 +80,28 @@ import ssl
 import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
 import httpx
 
 from agent_cli.account_login import Mailbox
-from agent_runner.credentials import subscriptions
-from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, opened, put
+from agent_runner.config import PROGRAM_USAGE_URL
+from agent_runner.credentials import addresses, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, fetch, open_record, opened, put
 from agent_runner.errors import RunnerError
 from agent_runner.httpshare import AsyncClient
 from agent_runner.login import automation, container, program_login
-from agent_runner.login.automation import CODE_RE, EMAIL_RE, MAX_EMAIL, AutomationFailed, Plan, mailbox_fields
+from agent_runner.login.automation import (
+    CODE_RE,
+    EMAIL_RE,
+    MAX_EMAIL,
+    AutomationFailed,
+    DeviceCode,
+    Plan,
+    mailbox_fields,
+)
 from agent_runner.login.full_login import FullLogin
 from agent_runner.login.pages import CLASSIFY, Page, parse
 from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession, options
@@ -83,14 +114,20 @@ from agent_runner.login.sandbox import (
     use_browsers,
     vm_sandbox,
 )
+from agent_runner.model.provision import owner_account, owner_secret
 from agent_runner.model.selection import load_catalog
+from agent_runner.quota import program_account
 from agent_runner.requests.service import RESPOND_DELAYS, Flow, FollowUp
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vnc.screens import Offer, screens_for
 from agent_runner.workvm.service import workvms_for
 
 MODES = ("manual", "automatic")
-LOGIN_FIELDS = frozenset({"mode", "subscription_id", "name", "note", "email", "account", "extended", "vnc"})
+LOGIN_FIELDS = frozenset({"mode", "subscription_id", "name", "note", "email", "account", "mailbox", "extended", "vnc"})
+MAILBOX_FIELDS = frozenset({"imap_host", "imap_port", "imap_user", "imap_password", "email"})
+STORED_FIELDS = ("name", "note", "mailbox")
+"""The fields of a root body the subscription's record keeps."""
 ACCOUNT_FIELDS = frozenset({"name", "birth_date", "consents"})
 CONSENTS = frozenset({"terms", "age", "marketing"})
 BIRTH_RE = re.compile(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$")
@@ -100,7 +137,11 @@ VERIFY_FRAMES = 80
 """Pictures of a check for humans per login (the hub keeps at most 100 responses per request)."""
 LABEL_LIMITS = {"name": 64, "note": 500}
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
-CHECK_KINDS = {"anthropic_api_key": ("api_key", "key"), "claude_subscription": ("subscription", "token")}
+CHECK_KINDS = {
+    "anthropic_api_key": ("api_key", "key"),
+    **{entry.kind: ("subscription", "token") for entry in SUBSCRIPTIONS},
+}
+"""The kinds `credential.check` takes, each with its access kind and the field of its secret."""
 CHECK_MODEL = "claude-haiku-4-5"
 """Model of the `count_tokens` probe when the catalog names no default for the access kind."""
 ANTHROPIC_VERSION = "2023-06-01"
@@ -109,10 +150,8 @@ HTTP_TIMEOUT = 30.0
 IMAP_TIMEOUT = 30.0
 
 
-class Failed(Exception):
-    def __init__(self, code: str) -> None:
-        super().__init__(code)
-        self.code = code
+Failed = program_login.Failed
+"""One failure of both logins, so each reads the other's checks (`program_login.wanted`)."""
 
 
 class LoginJob(Protocol):
@@ -143,10 +182,12 @@ async def _fail(flow: Flow, code: str, to: FollowUp | None = None, *, shape: str
 
 @dataclass(frozen=True)
 class Stored:
-    """What a further subscription's record already holds: its address and its own mailbox (ADR-100 section 1)."""
+    """What the subscription's record already holds: its address, its own mailbox (ADR-100 section 1) and whether it has
+    or had a login (`program_account.was_logged_in`; also for a record that cannot be read now)."""
 
     email: str | None
     mailbox: tuple[Mailbox, str] | None
+    login: bool = False
 
 
 async def _legacy_mailbox(flow: Flow) -> tuple[Mailbox, str] | None:
@@ -185,7 +226,7 @@ def _account(value: object) -> bool:
 
 def _target(body: Mapping[str, object]) -> dict[str, object]:
     """The subscription fields of a root body (`Failed("upstream_error")` when one is malformed): `subscription_id`,
-    `name`, `note`, `email`, `account` and `extended` as given."""
+    `name`, `note`, `email`, `account`, `mailbox` and `extended` as given."""
     if not set(body) <= LOGIN_FIELDS or body.get("mode") not in MODES:
         raise Failed("upstream_error")
     found = {name: body[name] for name in sorted(LOGIN_FIELDS - {"mode"}) if name in body}
@@ -196,31 +237,66 @@ def _target(body: Mapping[str, object]) -> dict[str, object]:
         raise Failed("upstream_error")
     email = found.get("email")
     automatic = body["mode"] == "automatic"
-    if email is not None and not (
-        automatic and isinstance(email, str) and len(email) <= MAX_EMAIL and EMAIL_RE.fullmatch(email)
-    ):
+    if email is not None and not (isinstance(email, str) and len(email) <= MAX_EMAIL and EMAIL_RE.fullmatch(email)):
         raise Failed("upstream_error")
     if "account" in found and not (automatic and _account(found["account"])):
+        raise Failed("upstream_error")
+    if "mailbox" in found and not (automatic and record_id is not None and _own_box(found["mailbox"]) is not None):
         raise Failed("upstream_error")
     if any(name in found and found[name] is not True for name in ("extended", "vnc")):
         raise Failed("upstream_error")
     return found
 
 
-async def _stored(flow: Flow, record_id: object) -> Stored | None:
-    """The address and own mailbox of the further subscription (None when there is none or it cannot be read)."""
-    if not isinstance(record_id, str):
-        return None
-    try:
-        found = await subscriptions.fetch(flow.context, record_id)
-        if found is None or found.primary or found.owner != flow.user:
+def _own_box(value: object) -> tuple[Mailbox, str] | None:
+    """The mailbox a root body brings for its subscription, None when it is malformed or holds another field."""
+    return mailbox_fields(value) if isinstance(value, dict) and set(value) == MAILBOX_FIELDS else None
+
+
+async def _record(flow: Flow, record_id: str | None, kind: str | None, *, primary_too: bool) -> dict[str, Any] | None:
+    """The body of the record a login names, None when there is none; without an ID, with `primary_too`, the owner's
+    primary one."""
+    if record_id is None:
+        if kind is None or not primary_too:
             return None
-        async with subscriptions.opened(flow.context, found) as body:
-            email, box = body.get("email"), body.get("mailbox")
-            mailbox = mailbox_fields(box) if isinstance(box, dict) else None
-    except (CredentialUnavailable, RecordRefused, HubRefusal, HubTransportError):
+        primary = await fetch(flow.context, flow.user, kind)
+        return None if primary is None else await open_record(flow.context, flow.user, kind, primary)
+    found = await (
+        subscriptions.fetch_named(flow.context, record_id)
+        if kind is None
+        else subscriptions.fetch(flow.context, record_id, kind)
+    )
+    if found is None or (found.primary and found.kind == subscriptions.KIND) or found.owner != flow.user:
         return None
-    return Stored(email if isinstance(email, str) and EMAIL_RE.fullmatch(email) else None, mailbox)
+    async with subscriptions.opened(flow.context, found) as body:
+        return dict(body)
+
+
+async def _stored(
+    flow: Flow, record_id: object, kind: str | None = subscriptions.KIND, *, primary_too: bool = False
+) -> Stored | None:
+    """The address and own mailbox of the subscription, None when there is no record, without `kind` of whichever kind
+    the record is. A record that cannot be read names neither, but it may hold a login. The primary record of the first
+    program keeps neither; the second program's primary one is a record as every other, with its ID or, as the login of
+    the owner's primary subscription names none, without it (`primary_too`)."""
+    try:
+        body = await _record(flow, record_id if isinstance(record_id, str) else None, kind, primary_too=primary_too)
+    except (CredentialUnavailable, RecordRefused, HubRefusal, HubTransportError):
+        return Stored(None, None, login=True)
+    if body is None:
+        return None
+    email, box = program_account.address_of(body), body.get("mailbox")
+    mailbox = mailbox_fields(box) if isinstance(box, dict) else None
+    login = program_account.was_logged_in(body)
+    body.clear()
+    return Stored(email if email is not None and EMAIL_RE.fullmatch(email) else None, mailbox, login=login)
+
+
+async def _known(flow: Flow, wanted: Mapping[str, object]) -> Stored | None:
+    """What a login knows of its subscription: the mailbox the request brings, which signs in with its own address, else
+    what the record holds (`_stored`)."""
+    given = _own_box(wanted.get("mailbox"))
+    return await _stored(flow, wanted.get("subscription_id")) if given is None else Stored(None, given)
 
 
 class HumanCheck:
@@ -396,9 +472,18 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
 
 
 async def _automate(
-    flow: Flow, url: str, plan: Plan, opts: LoginOptions, workdir: Path, *, extended: bool, vnc: bool = False
+    flow: Flow,
+    url: str,
+    plan: Plan,
+    opts: LoginOptions,
+    workdir: Path,
+    *,
+    extended: bool,
+    vnc: bool = False,
+    device: DeviceCode | None = None,
 ) -> str:
-    """The code from the automation (`AutomationFailed` with the reason of a fall-back)."""
+    """The code from the automation (`AutomationFailed` with the reason of a fall-back); with `device`, the second
+    program's login, "" once its program ended."""
 
     async def progress(stage: str) -> None:
         if extended or stage in BASIC_STAGES:
@@ -409,7 +494,8 @@ async def _automate(
     except SandboxError as error:
         raise AutomationFailed(error.reason) from None
     try:
-        return await automation.authorize(
+        drive = automation.authorize if device is None else partial(automation.confirm, device=device)
+        return await drive(
             url,
             plan,
             sandbox=sandbox,
@@ -427,18 +513,39 @@ async def _automate(
             _line(flow, f"sandbox_close_failed reason={reason}")
 
 
+def own_choice(email: str | None, wanted: Mapping[str, object]) -> bool:
+    """The automation finished the login (`email`: the address it signed in with) and no person named that address, so
+    the login may only replace one of the same account (`subscriptions.check_account`)."""
+    return email is not None and "email" not in wanted
+
+
+def store_code(unavailable: CredentialUnavailable) -> str:
+    """The code of a login that was not stored."""
+    if unavailable.code == subscriptions.OTHER_ACCOUNT:
+        return "token_invalid"
+    return addresses.failure_code(unavailable.reason)
+
+
 async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: Mapping[str, object]) -> None:
-    # a full login knows the address the program reports, unless the automation signed in with its own
+    # a full login knows the address the program reports, unless the automation signed in with its own; `email` of a
+    # setup token is the automation's address or the one known before the login (`_address`)
     body = login.body() if isinstance(login, FullLogin) else {"token": login, "email": None, "kind": "setup_token"}
     if email is not None:
         body["email"] = email
     record_id = target.get("subscription_id")
     try:
         if isinstance(record_id, str):
-            fields = {**body, **{name: target[name] for name in ("name", "note") if name in target}}
+            fields = {**body, **{name: target[name] for name in STORED_FIELDS if name in target}}
             try:
                 await subscriptions.store_login(
-                    flow.context, flow.user, record_id, fields, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep
+                    flow.context,
+                    flow.user,
+                    record_id,
+                    fields,
+                    flow.id,
+                    same_account=own_choice(email, target),
+                    delays=RESPOND_DELAYS,
+                    sleep=flow.sleep,
                 )
             finally:
                 fields.clear()
@@ -448,7 +555,7 @@ async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: 
             )
     except CredentialUnavailable as unavailable:
         _line(flow, f"store_failed reason={unavailable.reason} code={unavailable.code}")
-        raise Failed("credential_missing" if unavailable.reason == "key_missing" else "upstream_error") from None
+        raise Failed(store_code(unavailable)) from None
     except HubRefusal as refusal:
         _line(flow, f"store_failed reason=refused code={refusal.code}")
         raise Failed("upstream_error") from None
@@ -464,11 +571,16 @@ async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: 
 
 async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None) -> Plan | None:
     """The plan of an `automatic` login, None when the automation is switched off (`disabled`);
-    `Failed("credential_missing")` without a mailbox."""
+    `Failed("credential_missing")` without a mailbox. The owner's general mailbox never signs in over a login whose
+    account nobody knows: it could be another account's (`program_account.was_logged_in`)."""
     if not flow.context.config.login_automation:
         return None
     mailbox, own = await _mailbox(flow, stored)
-    email = wanted.get("email") or (stored.email if stored is not None else None) or own
+    known = wanted.get("email") or (stored.email if stored is not None else None)
+    if known is None and stored is not None and stored.login and stored.mailbox is None:
+        _line(flow, "account_unknown")
+        raise Failed("credential_missing")
+    email = known or own
     account = wanted.get("account")
     if isinstance(account, dict) and account.get("consents") and not flow.request.person:
         # consents are the account holder's, declared by the user - or an admin of the organization that owns the
@@ -476,6 +588,26 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
         _line(flow, "consents_ignored")
         account = {name: value for name, value in account.items() if name != "consents"}
     return Plan(mailbox, str(email), account if isinstance(account, dict) else None)
+
+
+async def _address(
+    flow: Flow, session: LoginSession, wanted: Mapping[str, object], stored: Stored | None, plan: Plan | None
+) -> str | None:
+    """The address a setup token is stored with, known before the login starts (module docstring); None for a full
+    login, which names its own and gets the known one only as `--email`."""
+    given = wanted.get("email")
+    hint = plan.email if plan is not None else str(given) if given is not None else None
+    if session.full:
+        hint = stored.email if hint is None and stored is not None else hint
+        if hint is not None:
+            session.argv = (*session.argv, "--email", hint)
+        return None
+    if hint is None and flow.body["mode"] == "automatic":  # switched off: the mailbox still names the account
+        hint = (await _mailbox(flow))[1]
+    if hint is None:
+        _line(flow, "refused reason=no_address")
+        raise Failed("upstream_error")
+    return hint
 
 
 async def _code(flow: Flow, opts: LoginOptions) -> FollowUp:
@@ -491,15 +623,12 @@ async def _code(flow: Flow, opts: LoginOptions) -> FollowUp:
 async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
     wanted = _target(flow.body)
     mode, extended = flow.body["mode"], wanted.get("extended") is True
-    stored = await _stored(flow, wanted.get("subscription_id"))
+    stored = await _known(flow, wanted)
     plan = await _plan(flow, wanted, stored) if mode == "automatic" else None
     reason = "disabled" if mode == "automatic" and plan is None else None
     if reason is not None:
         _line(flow, f"automation_failed reason={reason}")
-    if session.full:
-        hint = plan.email if plan is not None else (stored.email if stored is not None else None)
-        if hint is not None:
-            session.argv = (*session.argv, "--email", hint)
+    known = await _address(flow, session, wanted, stored, plan)
     url = await session.start(opts)
     _line(flow, f"started mode={mode}")
     code: str | None = None
@@ -532,7 +661,7 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
         login: str | FullLogin = await (
             session.finish_full(code, opts, email) if session.full else session.finish(code, opts)
         )
-        await _store(flow, login, email, wanted)
+        await _store(flow, login, email or known, wanted)
     except LoginFailed as failed:
         await _fail(flow, failed.code, target, shape=failed.shape)
         return
@@ -582,30 +711,61 @@ def _model(config: Any, access: str) -> str:
     return default or CHECK_MODEL
 
 
-async def _probe(flow: Flow, kind: str) -> bool:
+async def _first_program(flow: Flow, kind: str, body: Mapping[str, Any]) -> tuple[httpx.Response, bool]:
+    """The answer to the first program's request and whether it refuses the credential."""
     access, field = CHECK_KINDS[kind]
     config = flow.context.config
-    try:
-        async with opened(flow.context, flow.user, kind) as body:
-            secret = body.get(field)
-            if not isinstance(secret, str) or not secret:
-                raise Failed("credential_missing")
-            headers, payload = _check_request(kind, secret, _model(config, access))
-    except CredentialUnavailable as unavailable:
-        _line(flow, f"credential_unavailable reason={unavailable.reason}")
-        raise Failed("credential_missing") from None
+    secret = body.get(field)
+    if not isinstance(secret, str) or not secret:
+        raise Failed("credential_missing")
+    headers, payload = _check_request(kind, secret, _model(config, access))
     try:
         async with AsyncClient(timeout=HTTP_TIMEOUT, follow_redirects=False) as client:
             answer = await client.post(
                 f"{config.model_upstream_anthropic}/v1/messages/count_tokens", headers=headers, json=payload
             )
+    finally:
+        headers.clear()
+    return answer, answer.status_code in (401, 403)
+
+
+async def _second_program(_flow: Flow, kind: str, body: Mapping[str, Any]) -> tuple[httpx.Response, bool]:
+    """The same for the second program's subscription: the quota poller's read of the usage endpoint (module
+    docstring)."""
+    from agent_runner.quota import (  # noqa: PLC0415 - they read the platform's own login, which reads this module
+        program_quota,
+        reader,
+    )
+
+    token, account = owner_secret(kind, body), owner_account(kind, body)
+    if token is None or account is None:
+        raise Failed("credential_missing")
+    async with reader.default_client() as client:
+        answer = await client.get(PROGRAM_USAGE_URL, headers=program_quota.Login(token, account).headers())
+    return answer, program_quota.refused(answer)
+
+
+CHECKS = {"claude": _first_program, "openai": _second_program}
+"""The check of a subscription's login per provider family (`agent_runner.subscription_kinds`)."""
+
+
+async def _probe(flow: Flow, kind: str) -> bool:
+    check = CHECKS[BY_KIND[kind].family] if kind in BY_KIND else _first_program  # an API key
+    try:
+        async with opened(flow.context, flow.user, kind) as body:
+            stored = dict(body)
+    except CredentialUnavailable as unavailable:
+        _line(flow, f"credential_unavailable reason={unavailable.reason}")
+        raise Failed("credential_missing") from None
+    try:
+        answer, refused = await check(flow, kind, stored)
     except httpx.HTTPError:
         raise Failed("upstream_unreachable") from None
     finally:
-        headers.clear()
+        stored.clear()
     if 200 <= answer.status_code < 300:
         return True
-    if answer.status_code in (401, 403):
+    if refused:
         return False
     _line(flow, f"check_refused status={answer.status_code}")
     raise Failed("upstream_error")
@@ -660,8 +820,8 @@ async def mailbox_check(flow: Flow) -> None:
             if given is None:
                 raise Failed("upstream_error")
             mailbox, _email = given
-        elif record_id is not None:  # the own mailbox of a further subscription (KOR-73, ADR-100 section 1)
-            stored = await _stored(flow, record_id)
+        elif record_id is not None:  # the own mailbox of a subscription of either kind (KOR-73, ADR-100 section 1)
+            stored = await _stored(flow, record_id, None)
             if stored is None or stored.mailbox is None:
                 raise Failed("credential_missing")
             mailbox = stored.mailbox[0]

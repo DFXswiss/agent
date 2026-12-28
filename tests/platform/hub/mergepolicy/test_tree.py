@@ -25,6 +25,7 @@ from agent_hub.evaluation import decide
 from agent_hub.mergepolicy import assess, constraints, tree
 from agent_hub.merging.policy import REVIEW_PENDING
 from agent_hub.merging.requests import REASON_TEXTS
+from agent_hub.personacts.outcomes import REFUSALS
 from agent_hub.release import exception, merge_word, review
 from tests.platform.hub.mergepolicy.corpus import HEAD, NOW
 
@@ -198,8 +199,8 @@ def test_what_holds_a_merge_beside_the_rules_opens_its_entry(code: str, changes:
 
 
 @pytest.mark.parametrize("stage", [tree.STAGING, tree.MAIN])
-@pytest.mark.parametrize("reason", sorted(review.FAILURES | {review.UNANSWERED}))
-def test_a_release_whose_github_approval_failed_opens_its_last_attempt(stage: str, reason: str) -> None:
+@pytest.mark.parametrize("reason", sorted(review.FAILURES | REFUSALS | {review.UNANSWERED}))
+def test_a_release_whose_approval_or_own_merge_failed_at_github_opens_its_last_attempt(stage: str, reason: str) -> None:
     found = answer(source(stage, attempt=tree.Attempt(HEAD, "release", "refused", reason, NOW)))
     assert_shape(found)
     assert {node["state"] for node in path_of(found, tree.PLACES[reason])} == {tree.OPEN}
@@ -287,6 +288,8 @@ def test_the_tree_knows_every_job_and_every_wait_of_the_coordinator() -> None:
         (tree.Driver("ask"), tree.OPEN, "driver_job_ask"),
         (tree.Driver("ask", "person_asked"), tree.OPEN, "driver_waits_person_asked"),
         (tree.Driver(None, "person_wait"), tree.OPEN, "driver_waits_person_wait"),
+        (tree.Driver(None, "person_merge"), tree.OPEN, "driver_waits_person_merge"),
+        (tree.Driver(None, "earlier_open"), tree.RUNNING, "driver_waits_earlier_open"),
         (tree.Driver(None, "a_reason_of_a_newer_hub"), tree.RUNNING, "driver_waits"),
         (tree.Driver(), tree.NOT_NEEDED, "driver_idle"),
         (tree.Driver(None, "merge_unknown", "merge_unknown"), tree.OPEN, "driver_late_merge_unknown"),

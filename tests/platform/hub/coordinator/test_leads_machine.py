@@ -1,6 +1,6 @@
-"""U-HUB-coordinator machine while the hub leads every pull request (switch `hub_leads_pulls`; ADR-1417, addendum "The
-hub leads every pull request"; `agent_hub.coordinator.machine`, `agent_hub.coordinator.texts`), without a database; with
-the replay of DFXswiss/agent#2488."""
+"""U-HUB-coordinator machine while the hub leads every pull request of the workgroup (its setting `hub.wg_hub_leads`;
+ADR-1417, addendum "The hub leads every pull request"; `agent_hub.coordinator.machine`, `agent_hub.coordinator.texts`),
+without a database; with the replay of DFXswiss/agent#2488."""
 
 from __future__ import annotations
 
@@ -162,10 +162,23 @@ def test_a_light_run_only_its_time_limit_ended_waits_for_its_second_start() -> N
     assert order_of(step(replace(red, review1=None), State())).kind == "fix_checks"
 
 
-def test_a_pull_request_that_waits_for_a_person_gets_no_job() -> None:
-    held = step(led(held=True), State())
-    assert (held.order, held.wait_reason) == (None, "person_wait")
-    assert order_of(step(led(), held, MINUTE)).kind == "review_1"
+@pytest.mark.parametrize(
+    ("kind", "found"),
+    [
+        ("review_1", {}),
+        ("conflict", {"mergeable": "conflict"}),
+        ("fix_review", {"review1": replace(clean(1), result=machine.DEFECTS)}),
+        ("review_2", {"review1": clean(1)}),
+        ("fix_checks", {"review1": clean(1), "ci": "failure"}),
+        ("closing", {"review1": clean(1), "review2": clean(2), "ci": "success"}),
+    ],
+)
+def test_a_wait_for_a_person_holds_no_job_before_the_finish(kind: str, found: dict[str, object]) -> None:
+    """ADR-3398: the wait for a person holds Ready and the merge alone. Red on the old state: `person_wait`
+    without a job, whatever was left to do."""
+    ordered = step(led(held=True, **found), State())
+    assert (order_of(ordered).kind, ordered.wait_reason) == (kind, None)
+    assert order_of(step(led(**found), State())).kind == kind  # as without the wait
 
 
 def test_every_wait_has_a_named_reason() -> None:
@@ -219,22 +232,40 @@ def test_a_review_that_does_not_start_is_an_error_after_the_bound() -> None:
     late = step(led(mergeable="unknown"), unknown, machine.LATE_AFTER + MINUTE)
     assert (late.order, late.late) == (None, "merge_unknown")
     assert State.of(late.json(NOW)) == late
-    # a job, a turn, a person, a new head and the end of the pull request end it
+    # a job, a turn, a new head and the end of the pull request end it; a wait for a person does not
     for ended in (
         led(),
         led(mergeable="unknown", turn_ended=False),
-        led(mergeable="unknown", held=True),
         led(head=OTHER, mergeable="unknown"),
         led(open=False),
     ):
         assert step(ended, late, 17 * MINUTE).late is None
-    # Review 2 whose model is not read has no bound of its own
+    assert step(led(mergeable="unknown", held=True), late, 17 * MINUTE).late == "merge_unknown"
+    # Review 2 whose model is not read is late first and then ordered as if there were none (ADR-3398)
     second = led(review1=clean(1), review2_unread=True)
     held = step(second, State())
     assert step(second, held, machine.LATE_AFTER + MINUTE).late == "review2_unread"
+    assert step(second, held, machine.FIX_WAIT).order is None
+    ordered = step(second, held, machine.FIX_WAIT + MINUTE)  # red on the old state: it waited without an end
+    assert (order_of(ordered).kind, ordered.late) == ("review_2", None)
     # an order auto-fix works on is work
     fixing = led(mergeable="unknown", fix_open=True)
     assert step(fixing, step(fixing, State()), machine.LATE_AFTER + MINUTE).late is None
+
+
+def test_an_unread_review_2_has_its_end_in_every_step() -> None:
+    """Review 2 of #3398. Red before: a head whose step stayed `rerun` waited without an end, because the wait for the
+    re-run ended the time of the unread review in every pass."""
+    unread = {"review1": clean(1), "review2_unread": True}
+    order = Order(id=make_id(), kind="rerun", head=HEAD, at=NOW, runs=((41, 1),), delivered_at=NOW, leads=True)
+    kept = State(step="rerun", repo=REPO, number=7, head=HEAD, since=NOW, order=order, reran=((41, 1),))
+    waiting = step(led(**unread, ci="success"), kept)
+    assert (waiting.step, waiting.wait_reason, waiting.unread_since) == ("rerun", "review2_unread", NOW)
+    assert State.of(waiting.json(NOW)) == waiting
+    assert step(led(**unread, ci="success"), waiting, machine.FIX_WAIT).step == "rerun"
+    ordered = step(led(**unread, ci="success"), waiting, machine.FIX_WAIT + MINUTE)
+    assert order_of(ordered).kind == "review_2"
+    assert step(led(review1=clean(1), ci="success"), waiting, MINUTE).unread_since is None  # it was read
 
 
 def test_light_checks_that_do_not_start_after_review_1_are_an_error_after_the_bound() -> None:
@@ -453,6 +484,8 @@ def test_a_job_is_ordered_again_only_while_the_hub_leads() -> None:
 
 def asked(reason: str, run: int | None = None) -> State:
     order = Order(id=make_id(), kind="ask", head=HEAD, at=NOW, reason=reason, run=run, delivered_at=NOW, leads=True)
+    if reason == machine.CHANGES_REQUESTED:
+        order = replace(order, requests=(11,))  # such a job names its requests: without one it is over (#3697)
     return State(step="asked", repo=REPO, number=7, head=HEAD, since=NOW, order=order)
 
 
@@ -549,8 +582,10 @@ def test_a_conflict_gives_back_the_round_only_of_a_fix_no_session_got(kind: str)
 
 def test_a_conflict_leaves_a_job_it_gives_no_job_for() -> None:
     waiting = step(led(), State())
-    for changes in ({"held": True}, {"fix_open": True}, {"unchanged": True}):
+    for changes in ({"fix_open": True}, {"unchanged": True}):
         assert step(led(mergeable="conflict", **changes), waiting, MINUTE).order == waiting.order
+    # a wait for a person holds no conflict job (ADR-3398)
+    assert order_of(step(led(mergeable="conflict", held=True), waiting, MINUTE)).kind == "conflict"
     # the switch off: as before
     before = step(facts(), State())
     assert step(facts(mergeable="conflict"), before, MINUTE).order == before.order

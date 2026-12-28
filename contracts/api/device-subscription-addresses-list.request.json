@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-subscription-addresses-list.request.json",
+  "title": "GET /v1/device/subscription-addresses request",
+  "description": "Query owner_id: a user or an organization whose subscriptions the device measures now (ADR-1892 section 6c); for any other owner 404 not_found.",
+  "type": "object",
+  "properties": {
+    "owner_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "owner_id"
+  ],
+  "additionalProperties": false
+}

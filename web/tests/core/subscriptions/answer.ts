@@ -40,35 +40,26 @@ export const window = (name: string, used: number, resets: number | null = null)
   resets_at: maybe(resets),
 });
 
-/** One subscription: a verified record of "DFX Workspace" without a reading unless `overrides` say otherwise; a token
- *  file is measured by its file (`by_file`). */
+/** The hub's failure of a measurement no device reported (`outcomes`): what a row without a reading carries here. */
+export const NO_DEVICE: Json = { cause: 'no_device', at: iso(Date.UTC(2026, 11, 4)) };
+
+/** One subscription: a verified record of "DFX Workspace" without a reading, so with the failure of its measurement,
+ *  unless `overrides` say otherwise. */
 export const account = (key: string, overrides: Json = {}): Json => ({
   key,
-  by_file: overrides.source === 'operator',
+  by_file: false,
   source: 'record',
   category: 'workspace',
   provider: 'claude',
   verdict: 'verified',
   measured_at: null,
   unreadable: false,
+  failure: (overrides.measured_at ?? null) === null ? NO_DEVICE : null,
   state: null,
   release: null,
   figure: null,
   factors: [],
   uncounted: [],
-  ...overrides,
-});
-
-/** A token file's entry of `GET /v1/orgs/{org}/quotas`. */
-export const entry = (label: string, overrides: Json = {}): Json => ({
-  label,
-  state: 'usable',
-  readable: true,
-  used_percent: null,
-  resets_at: null,
-  limited_at: null,
-  until: null,
-  fetched_at: null,
   ...overrides,
 });
 
@@ -82,7 +73,7 @@ export const part = (key: string, free: number | null, left: string | null = nul
 /** `left_out` of the totals of `parts`: how many the headline leaves out per reason. */
 const leftOut = (parts: readonly Json[]): Json =>
   Object.fromEntries(
-    ['unverifiable', 'unmeasured', 'unreadable', 'no-figure'].map((reason) => [
+    ['unverifiable', 'failed', 'unreadable', 'no-figure'].map((reason) => [
       reason,
       parts.filter((part) => part.left === reason).length,
     ]),
@@ -282,7 +273,7 @@ export const answer = (at: number, general: Json, fable: Json = general): Json =
 };
 
 /** `owner_requests` of an answer: the keys of the subscriptions that ask the user to act, in the order of the hub's
- *  rows (own records, token files), and their number. */
+ *  rows, and their number. */
 export const requests = (keys: readonly string[]): Json => ({ count: keys.length, subscriptions: keys });
 
 /** `variant` with the number of `keys` in each of its totals (`asking` of the hub's `totals`). */
@@ -327,8 +318,8 @@ export const asked = (at: number, keys: readonly string[], general: Json, fable:
 };
 
 /** The order of the hub's rows by source (`subscription_rows`): its own records, then the second agent program's own
- *  login, then the token files, then the subscriptions of other owners. */
-const SOURCES = ['record', 'program', 'operator', 'shared'];
+ *  login, then the subscriptions of other owners. A device's token file (`operator`) came only from an older hub. */
+const SOURCES = ['record', 'program', 'shared'];
 
 /** Whether `keys` are rows of `order`, each once, in its order. */
 const inOrder = (keys: readonly string[], order: readonly string[]): boolean =>
@@ -341,7 +332,7 @@ const CATEGORIES = ['workspace', 'view'];
 /** A row's part in the headline of its category as the hub's `_part` gives it: why it is left out, else its figure. */
 function partOf(row: Json): { left: string | null; free_percent: number | null } {
   if (row.verdict !== 'verified') return { left: 'unverifiable', free_percent: null };
-  if (row.measured_at === null) return { left: 'unmeasured', free_percent: null };
+  if (row.measured_at === null) return { left: 'failed', free_percent: null };
   if (row.unreadable === true) return { left: 'unreadable', free_percent: null };
   const figure = row.figure as Json | null;
   return figure === null
@@ -357,7 +348,14 @@ function assertShape(variant: Json, at: number): void {
     // `account_free`: no figure without a reading, unless the hub names the subscription exhausted
     if (row.measured_at === null && row.state !== 'exhausted')
       expect(row.figure ?? null, `figure of ${String(row.key)} without a reading`).toBeNull();
-    if (row.source !== 'operator' && row.verdict !== 'verified') {
+    // `subscription_failure`: a row without a reading names the cause; beside a reading only a failure after it
+    const failure = (row.failure ?? null) as Json | null;
+    if (row.measured_at === null) expect(failure, `failure of ${String(row.key)} without a reading`).not.toBeNull();
+    else if (failure !== null && failure.at !== null)
+      expect(Date.parse(String(failure.at)), `failure of ${String(row.key)} after its reading`).toBeGreaterThan(
+        Date.parse(String(row.measured_at)),
+      );
+    if (row.verdict !== 'verified') {
       // `_records`, `shared_rows`: no state of one the hub does not verify, so no figure, and always "DFX Workspace"
       expect({ state: row.state, release: row.release, figure: row.figure }, `${String(row.key)} not verified`).toEqual(
         { state: null, release: null, figure: null },
@@ -464,8 +462,10 @@ function assertShape(variant: Json, at: number): void {
 /**
  * What the hub allows in an answer (a stub of a test that this cannot pass is no answer the hub sends). In every
  * variant:
- * - the rows by source (`SOURCES`) and the token files by label (`subscription_rows`);
+ * - the rows by source (`SOURCES`, `subscription_rows`), none measured by a token file (`by_file` always false);
  * - no figure on a row without a reading unless it is exhausted (`account_free`);
+ * - a failure with its cause on every row without a reading, and beside a reading only one after it
+ *   (`subscription_failure`);
  * - a record or shared subscription the hub does not verify without state, release and figure, in "DFX Workspace"
  *   (`_records`, `shared_rows`), and a shared one always in "DFX Workspace";
  * - both orders of "Sorted by" name every row once, each with the rank its figure gives (`orders`, `_ranks`);
@@ -481,19 +481,21 @@ function assertShape(variant: Json, at: number): void {
  *
  * Not checked here (the stubs follow them by hand): the values and milestones of a preview line and which rows
  * `outlook` holds; the factors and uncounted windows of a row as the reading gives them (`subscription`, `factors`);
- * the headline's `measured_at`; the category of a verified record (its sealed use); a token file's row from its entry
- * (`file_row`); `history`. Across answers: one answer carries one `owner_requests` for both variants (`compute`); a
- * world that serves another answer later shows a later instant, so it may name others.
+ * the headline's `measured_at`; the category of a verified record (its sealed use); `history`. Across
+ * answers: one answer carries one `owner_requests` for both variants (`compute`); a world that serves another answer
+ * later shows a later instant, so it may name others.
  */
 export function assertHubAnswer(found: Json): void {
   for (const variant of [found.general, found.fable] as (Json | null)[]) {
     if (variant === null) continue;
     assertShape(variant, Date.parse(String(found.at)));
     const rows = variant.subscriptions as Json[];
+    for (const row of rows) {
+      expect(SOURCES, `the source of ${String(row.key)}`).toContain(row.source);
+      expect(row.by_file, `by_file of ${String(row.key)}`).toBe(false);
+    }
     const sources = rows.map((row) => SOURCES.indexOf(String(row.source)));
     expect(sources).toEqual([...sources].sort((a, b) => a - b));
-    const files = rows.filter((row) => row.source === 'operator').map((row) => String(row.key));
-    expect(files).toEqual([...files].sort());
     const order = rows.map((row) => String(row.key));
     const sections = variant.sections as Json[];
     for (const section of sections) {
@@ -566,8 +568,9 @@ export function assertRecordOrder(list: Json, found: Json): void {
 /**
  * What the hub's `need_of` allows for the items of a list of `GET /v1/me/subscriptions` on its own (for a test that
  * serves no summary beside it; `assertListPair` runs it too): a need `provider_refused` is the hub's own and has the
- * blocker `manual`; a need `unreadable` too, with an unreadable reading and `since` its `fetched_at`; and an item whose
- * reading is unreadable always has a need - the device's stored one, `provider_refused`, or else `unreadable`.
+ * blocker `manual`; a need `unreadable` too, with an unreadable reading and `since` the first refusal, so never after
+ * the `fetched_at` of that reading (ADR-1892 section 6f); and an item whose reading is unreadable always has a need -
+ * the device's stored one, `provider_refused`, or else `unreadable`.
  */
 export function assertListItems(list: Json): void {
   for (const item of list.subscriptions as Json[]) {
@@ -575,11 +578,14 @@ export function assertListItems(list: Json): void {
     const reading = (item.reading as Json | null | undefined) ?? null;
     if (reading?.unreadable === true)
       expect(need ?? null, `the need of ${String(item.id)} with an unreadable reading`).not.toBeNull();
-    if (need?.cause === 'unreadable')
-      expect(
-        { blocker: need.blocker, unreadable: reading?.unreadable, since: need.since },
-        `the need of ${String(item.id)} from its unreadable reading`,
-      ).toEqual({ blocker: 'manual', unreadable: true, since: reading?.fetched_at });
+    if (need?.cause === 'unreadable') {
+      const label = `the need of ${String(item.id)} from its unreadable reading`;
+      expect({ blocker: need.blocker, unreadable: reading?.unreadable }, label).toEqual({
+        blocker: 'manual',
+        unreadable: true,
+      });
+      expect(Date.parse(String(need.since)), label).toBeLessThanOrEqual(Date.parse(String(reading?.fetched_at)));
+    }
     if (need?.cause === 'provider_refused') expect(need.blocker, `blocker of ${String(item.id)}`).toBe('manual');
   }
 }
@@ -595,9 +601,9 @@ export function assertListItems(list: Json): void {
  *   stubs keep no other limit - the primary record's device limit (`quota_limit`), which `own_release` adds with its
  *   own end - and such a stub fails this check; one the hub does not verify has no state;
  * - a verified record's `state` (`fable_state` in the variant `fable`) of the list, where the stub names one, is the
- *   summary row's: `usable` or `exhausted`, with its release (`usage_of`);
+ *   summary row's: `usable` or `exhausted` (`other` with the need `unreadable`), with its release (`usage_of`);
  * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one), unless it takes
- *   a token file's reading (`by_file`, `subscription_rows`);
+ * - a record of the summary has the list's reading: `measured_at` its `fetched_at` (none without one);
  * - a verified record of the summary is in `owner_requests` exactly when its item's need names a blocker (`owner_keys`
  *   over `need_of`; also a record the list does not name yet is named only with such a need). Two reads of two
  *   instants (`instants` 2) may differ one way only: a record whose need the list names that the summary, read before,
@@ -622,14 +628,17 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
     const reading = (item.reading as Json | null | undefined) ?? null;
     for (const { name, variant } of variants) {
       const row = rowOf(variant, item.id);
-      if (row === undefined || row.by_file === true) continue;
+      if (row === undefined) continue;
       expect(row.measured_at, `the reading of ${String(item.id)}`).toBe(reading === null ? null : reading.fetched_at);
       const state = item[name === 'fable' ? 'fable_state' : 'state'] as Json | null | undefined;
       if (row.verdict === 'verified' && state !== undefined && state !== null)
         expect(
           { state: row.state, release: time(row.release) },
           `the state of ${String(item.id)} in the variant ${name}`,
-        ).toEqual({ state: state.usable === true ? 'usable' : 'exhausted', release: time(state.release) });
+        ).toEqual({
+          state: state.usable === true ? 'usable' : need?.cause === 'unreadable' ? 'other' : 'exhausted',
+          release: time(state.release),
+        });
     }
     if (need?.cause !== 'provider_refused' || reading === null) continue;
     for (const { name, variant } of variants) {
@@ -665,9 +674,8 @@ export function assertListPair(list: Json, found: Json, options: PairOptions = {
 /**
  * The reading of `key` in `GET /v1/me/subscriptions` beside the summary `found` (`listed_reading` of the tool's
  * stubs): the one reading both variants of its row come from (`rows_for`, `reading_of`). None for a row without a
- * measurement or with a token file's reading (`by_file`); else `fetched_at` its `measured_at`, `unreadable` its
- * `unreadable`, and every window either variant names - counted (`factors`) or not (`uncounted`) - as the list names a
- * window, ordered by name.
+ * measurement; else `fetched_at` its `measured_at`, `unreadable` its `unreadable`, and every window either variant
+ * names - counted (`factors`) or not (`uncounted`) - as the list names a window, ordered by name.
  */
 export function listedReading(found: Json, key: string): Json | null {
   const rows = [found.general, found.fable].flatMap((variant) =>
@@ -676,7 +684,7 @@ export function listedReading(found: Json, key: string): Json | null {
       : ((variant as Json).subscriptions as Json[]).filter((row) => row.key === key),
   );
   const first = rows[0];
-  if (first === undefined || first.measured_at === null || first.by_file === true) return null;
+  if (first === undefined || first.measured_at === null) return null;
   const windows = new Map<string, Json>();
   for (const row of rows)
     for (const window of [...((row.factors as Json[]) ?? []), ...((row.uncounted as Json[]) ?? [])])

@@ -82,28 +82,50 @@ function Header(props: { readonly item: Sampled; readonly prefix: string; readon
   );
 }
 
-/** The button "Charts" of an entity and its panel (the full width of the row below the buttons). */
-export function Charts(props: {
-  readonly kind: 'device' | 'vm' | 'session' | 'workvm';
+type ChartsKind = 'device' | 'vm' | 'session' | 'workvm';
+
+/** The button "Charts" of an entity, controlling the panel `panel`. */
+interface ChartsProps {
+  readonly kind: ChartsKind;
   readonly id: string;
   readonly open: boolean;
-}) {
+  readonly panel: string;
+}
+
+function ChartsToggle(props: ChartsProps) {
   const { t } = useI18n();
   const { flip } = useTree();
+  return (
+    <Toggle
+      open={props.open}
+      onToggle={() => flip(chartsKey(props.kind, props.id))}
+      testId={`monitoring.${props.kind}.charts-toggle`}
+      controls={props.panel}
+    >
+      {t(props.open ? 'monitoring.charts.hide' : 'monitoring.charts.show')}
+    </Toggle>
+  );
+}
+
+/** The panel of an entity's charts, read while open. `min-w-0`: without it the panel, a flex item, is at least as wide
+ *  as its widest content (the range switch, `w-max`), and on a phone its charts ran past the right edge of the row
+ *  (ADR-3757); with it the range switch wraps and every chart fits. Closed it takes no room (`empty:hidden`). */
+function ChartsPanel(props: ChartsProps) {
+  return (
+    <div id={props.panel} className="w-full min-w-0 basis-full empty:hidden" data-testid="monitoring.charts.panel">
+      {props.open && <EntityCharts kind={props.kind} id={props.id} />}
+    </div>
+  );
+}
+
+/** The button "Charts" of an entity and its panel (the full width of the row below the buttons), for the card of a
+ *  device (`DeviceCard.tsx`), whose own inset is the content area's edge (ADR-3757 point 3). */
+export function Charts(props: { readonly kind: ChartsKind; readonly id: string; readonly open: boolean }) {
   const panel = useId();
   return (
     <>
-      <Toggle
-        open={props.open}
-        onToggle={() => flip(chartsKey(props.kind, props.id))}
-        testId={`monitoring.${props.kind}.charts-toggle`}
-        controls={panel}
-      >
-        {t(props.open ? 'monitoring.charts.hide' : 'monitoring.charts.show')}
-      </Toggle>
-      <div id={panel} className="basis-full">
-        {props.open && <EntityCharts kind={props.kind} id={props.id} />}
-      </div>
+      <ChartsToggle {...props} panel={panel} />
+      <ChartsPanel {...props} panel={panel} />
     </>
   );
 }
@@ -131,55 +153,75 @@ export function Reachable(props: {
   );
 }
 
+/** The head of a tree row: its header line, its figures and its buttons, indented by its level and marked by the left
+ *  border of its kind. The row's charts stand below the head in the full width of the row, never inside this
+ *  indentation (ADR-3757 point 6.8: no horizontal margin or padding between a chart and its content area). */
+function Head(props: { readonly level: number; readonly tone: string; readonly children: ReactNode }) {
+  return (
+    <div
+      className={`flex min-w-0 flex-col gap-2 border-l-2 pl-4 ${props.tone} ${INDENT[props.level]!}`}
+      data-testid="monitoring.row.head"
+      data-level={props.level}
+    >
+      {props.children}
+    </div>
+  );
+}
+
 function SessionView({ row }: { readonly row: SessionRow }) {
   const { t } = useI18n();
   const { org } = useTree();
   const units = useUnits();
+  const panel = useId();
   const { item } = row;
   const usage = item.usage;
+  const charts = { kind: 'session', id: item.session_id, open: row.charts, panel } as const;
   return (
     <>
-      <Header item={item} prefix="monitoring.session">
-        <Link
-          className="inline-flex min-h-11 items-center font-medium underline"
-          to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(item.task_id)}`}
-          data-testid="monitoring.session.task"
-        >
-          {row.title ?? <NoName t={t} text={t('names.task.unknown')} id={item.task_id} />}
-        </Link>
-        <span
-          className="rounded bg-gray-100 px-2 text-sm"
-          data-testid="monitoring.session.state"
-          data-state={item.state}
-        >
-          {t(`task.state.${item.state}`)}
-        </span>
-      </Header>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Resources item={item} prefix="monitoring.session" diskKey="monitoring.workspace" />
-        <Metric label={t('monitoring.tokens')} testId="monitoring.session.tokens">
-          {usage === null
-            ? '–'
-            : t('monitoring.tokens.value', {
-                input: units.number(usage.input_tokens),
-                output: units.number(usage.output_tokens),
-              })}
-        </Metric>
-        <Metric label={t('monitoring.cost')} testId="monitoring.session.cost">
-          {usage === null ? '–' : units.money(costUsd(usage))}
-        </Metric>
-        <Metric label={t('monitoring.context')} testId="monitoring.session.context">
-          {orNone(item.context_share, units.percent)}
-        </Metric>
-      </dl>
-      <div className="flex flex-wrap gap-2">
-        <Charts kind="session" id={item.session_id} open={row.charts} />
-      </div>
-      {row.workvms > 0 && (
-        <p className="text-sm text-gray-700" data-testid="monitoring.session.workvms">
-          {t('monitoring.workvms', { count: row.workvms })}
-        </p>
-      )}
+      <Head level={row.level} tone="border-gray-200">
+        <Header item={item} prefix="monitoring.session">
+          <Link
+            className="inline-flex min-h-11 items-center font-medium underline"
+            to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(item.task_id)}`}
+            data-testid="monitoring.session.task"
+          >
+            {row.title ?? <NoName t={t} text={t('names.task.unknown')} id={item.task_id} />}
+          </Link>
+          <span
+            className="rounded bg-gray-100 px-2 text-sm"
+            data-testid="monitoring.session.state"
+            data-state={item.state}
+          >
+            {t(`task.state.${item.state}`)}
+          </span>
+        </Header>
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Resources item={item} prefix="monitoring.session" diskKey="monitoring.workspace" />
+          <Metric label={t('monitoring.tokens')} testId="monitoring.session.tokens">
+            {usage === null
+              ? '–'
+              : t('monitoring.tokens.value', {
+                  input: units.number(usage.input_tokens),
+                  output: units.number(usage.output_tokens),
+                })}
+          </Metric>
+          <Metric label={t('monitoring.cost')} testId="monitoring.session.cost">
+            {usage === null ? '–' : units.money(costUsd(usage))}
+          </Metric>
+          <Metric label={t('monitoring.context')} testId="monitoring.session.context">
+            {orNone(item.context_share, units.percent)}
+          </Metric>
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <ChartsToggle {...charts} />
+        </div>
+        {row.workvms > 0 && (
+          <p className="text-sm text-gray-700" data-testid="monitoring.session.workvms">
+            {t('monitoring.workvms', { count: row.workvms })}
+          </p>
+        )}
+      </Head>
+      <ChartsPanel {...charts} />
     </>
   );
 }
@@ -188,34 +230,39 @@ function SessionView({ row }: { readonly row: SessionRow }) {
 function WorkvmView({ row }: { readonly row: WorkvmRow }) {
   const { t } = useI18n();
   const units = useUnits();
+  const panel = useId();
   const { item } = row;
+  const charts = { kind: 'workvm', id: item.workvm_id, open: row.charts, panel } as const;
   return (
     <>
-      <Header item={item} prefix="monitoring.workvm">
-        <span className="font-medium" data-testid="monitoring.workvm.name">
-          <NoName t={t} text={t('monitoring.workvm')} id={item.workvm_id} showId />
-        </span>
-        <span
-          className="rounded bg-gray-100 px-2 text-sm"
-          data-testid="monitoring.workvm.state"
-          data-state={item.state}
-        >
-          {item.state}
-        </span>
-        <MemoryBadge sample={item.latest} prefix="monitoring.workvm" />
-        <CpuStateBadge state={row.stale ? null : item.cpu_state} prefix="monitoring.workvm" />
-      </Header>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Resources item={item} prefix="monitoring.workvm" />
-        <CpuValues item={item} prefix="monitoring.workvm" busy />
-        <Metric label={t('monitoring.uptime')} testId="monitoring.workvm.uptime">
-          {orNone(item.latest?.uptime_seconds ?? null, units.duration)}
-        </Metric>
-        <MemoryInside sample={item.latest} prefix="monitoring.workvm.memory" />
-      </dl>
-      <div className="flex flex-wrap gap-2">
-        <Charts kind="workvm" id={item.workvm_id} open={row.charts} />
-      </div>
+      <Head level={row.level} tone="border-amber-200">
+        <Header item={item} prefix="monitoring.workvm">
+          <span className="font-medium" data-testid="monitoring.workvm.name">
+            <NoName t={t} text={t('monitoring.workvm')} id={item.workvm_id} showId />
+          </span>
+          <span
+            className="rounded bg-gray-100 px-2 text-sm"
+            data-testid="monitoring.workvm.state"
+            data-state={item.state}
+          >
+            {item.state}
+          </span>
+          <MemoryBadge sample={item.latest} prefix="monitoring.workvm" />
+          <CpuStateBadge state={row.stale ? null : item.cpu_state} prefix="monitoring.workvm" />
+        </Header>
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Resources item={item} prefix="monitoring.workvm" />
+          <CpuValues item={item} prefix="monitoring.workvm" busy />
+          <Metric label={t('monitoring.uptime')} testId="monitoring.workvm.uptime">
+            {orNone(item.latest?.uptime_seconds ?? null, units.duration)}
+          </Metric>
+          <MemoryInside sample={item.latest} prefix="monitoring.workvm.memory" />
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <ChartsToggle {...charts} />
+        </div>
+      </Head>
+      <ChartsPanel {...charts} />
     </>
   );
 }
@@ -224,39 +271,44 @@ function VmView({ row }: { readonly row: VmRow }) {
   const { t } = useI18n();
   const { flip } = useTree();
   const units = useUnits();
+  const panel = useId();
   const vm = row.item;
+  const charts = { kind: 'vm', id: vm.vm_id, open: row.charts, panel } as const;
   return (
     <>
-      <Header item={vm} prefix="monitoring.vm">
-        <span className="font-medium" data-testid="monitoring.vm.name">
-          {vm.vm_id}
-        </span>
-        {vm.wg_id !== null && (
-          <span className="text-sm text-gray-700" data-testid="monitoring.vm.wg">
-            {row.wgName ?? t('monitoring.wg.unnamed')}
+      <Head level={row.level} tone="border-blue-200">
+        <Header item={vm} prefix="monitoring.vm">
+          <span className="font-medium" data-testid="monitoring.vm.name">
+            {vm.vm_id}
           </span>
-        )}
-        <span className="rounded bg-gray-100 px-2 text-sm" data-testid="monitoring.vm.state" data-state={vm.state}>
-          {t(`monitoring.vm-state.${vm.state}`)}
-        </span>
-        <Reachable sample={vm} prefix="monitoring.vm" />
-        <MemoryBadge sample={vm.latest} prefix="monitoring.vm" />
-        <CpuStateBadge state={row.stale ? null : vm.cpu_state} prefix="monitoring.vm" />
-      </Header>
-      <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <Resources item={vm} prefix="monitoring.vm" />
-        <CpuValues item={vm} prefix="monitoring.vm" busy={false} />
-        <Metric label={t('monitoring.uptime')} testId="monitoring.vm.uptime">
-          {orNone(vm.latest?.uptime_seconds ?? null, units.duration)}
-        </Metric>
-        <MemoryInside sample={vm.latest} prefix="monitoring.vm.memory" />
-      </dl>
-      <div className="flex flex-wrap gap-2">
-        <Toggle open={row.open} onToggle={() => flip(sessionsKey(vm.vm_id))} testId="monitoring.vm.sessions-toggle">
-          {t('monitoring.sessions', { count: row.count })}
-        </Toggle>
-        <Charts kind="vm" id={vm.vm_id} open={row.charts} />
-      </div>
+          {vm.wg_id !== null && (
+            <span className="text-sm text-gray-700" data-testid="monitoring.vm.wg">
+              {row.wgName ?? t('monitoring.wg.unnamed')}
+            </span>
+          )}
+          <span className="rounded bg-gray-100 px-2 text-sm" data-testid="monitoring.vm.state" data-state={vm.state}>
+            {t(`monitoring.vm-state.${vm.state}`)}
+          </span>
+          <Reachable sample={vm} prefix="monitoring.vm" />
+          <MemoryBadge sample={vm.latest} prefix="monitoring.vm" />
+          <CpuStateBadge state={row.stale ? null : vm.cpu_state} prefix="monitoring.vm" />
+        </Header>
+        <dl className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+          <Resources item={vm} prefix="monitoring.vm" />
+          <CpuValues item={vm} prefix="monitoring.vm" busy={false} />
+          <Metric label={t('monitoring.uptime')} testId="monitoring.vm.uptime">
+            {orNone(vm.latest?.uptime_seconds ?? null, units.duration)}
+          </Metric>
+          <MemoryInside sample={vm.latest} prefix="monitoring.vm.memory" />
+        </dl>
+        <div className="flex flex-wrap gap-2">
+          <Toggle open={row.open} onToggle={() => flip(sessionsKey(vm.vm_id))} testId="monitoring.vm.sessions-toggle">
+            {t('monitoring.sessions', { count: row.count })}
+          </Toggle>
+          <ChartsToggle {...charts} />
+        </div>
+      </Head>
+      <ChartsPanel {...charts} />
     </>
   );
 }
@@ -280,32 +332,36 @@ export function TreeRowView({ item: row }: RowProps<TreeRow>) {
   }
 }
 
-/** Indentation per level (static classes: Tailwind compiles them from the source). */
+/** Indentation per level (static classes: Tailwind compiles them from the source): on the head of a row (`Head`) and on
+ *  a note, never around a row's charts. */
 const INDENT = ['', 'ml-4 sm:ml-8', 'ml-8 sm:ml-16', 'ml-12 sm:ml-24'] as const;
 
 const greyed = (stale: boolean): string => (stale ? 'text-gray-600' : '');
 
-/** The `<li>` of a row: its classes and the test hooks of the former nested lists. */
+/** The `<li>` of a row: its classes and the test hooks of the former nested lists. A row with charts has no
+ *  horizontal margin or padding of its own: its head carries the level (`Head`), its charts the row's full width. */
+const ROW = 'flex min-w-0 flex-col gap-2 py-2';
+
 export function treeRowAttributes(row: TreeRow): RowAttributes {
   const indent = INDENT[row.level]!;
   switch (row.kind) {
     case 'vm':
       return {
-        className: `flex flex-col gap-2 border-l-2 border-blue-200 py-2 pl-4 ${indent} ${greyed(row.stale)}`,
+        className: `${ROW} ${greyed(row.stale)}`,
         'data-testid': 'monitoring.vm',
         'data-vm': row.item.vm_id,
         'data-stale': String(row.stale),
       };
     case 'session':
       return {
-        className: `flex flex-col gap-2 border-l-2 border-gray-200 py-2 pl-4 ${indent} ${greyed(row.stale)}`,
+        className: `${ROW} ${greyed(row.stale)}`,
         'data-testid': 'monitoring.session',
         'data-session': row.item.session_id,
         'data-stale': String(row.stale),
       };
     case 'workvm':
       return {
-        className: `flex flex-col gap-2 border-l-2 border-amber-200 py-2 pl-4 ${indent} ${greyed(row.stale)}`,
+        className: `${ROW} ${greyed(row.stale)}`,
         'data-testid': 'monitoring.workvm',
         'data-workvm': row.item.workvm_id,
         'data-session': row.item.session_id,

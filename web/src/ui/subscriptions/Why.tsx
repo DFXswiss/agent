@@ -7,7 +7,7 @@
 // numbers the line shows.
 import type { ReactNode } from 'react';
 import { formatNumber } from '../../core/i18n';
-import { isFable, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
+import { isFable } from '../../core/subscriptions/subscriptions';
 import {
   type Account,
   type Entry,
@@ -56,24 +56,23 @@ function Item({ children, testId }: { readonly children: ReactNode; readonly tes
 }
 
 /** The measurement behind a figure: its age and where it comes from. */
-function Measured({
-  row,
-  account,
-  now,
-}: {
-  readonly row: SubscriptionRow;
-  readonly account: Account;
-  readonly now: number;
-}) {
-  const { t, age } = useTexts();
+function Measured({ account, now }: { readonly account: Account; readonly now: number }) {
+  const { t, age, failureLine } = useTexts();
   if (account.measuredAt === null) return null;
   return (
-    <p className="text-gray-700" data-testid="subscriptions.why.measured">
-      {t('subscriptions.why.measured', {
-        age: age(account.measuredAt, now),
-        source: t(row.source === 'operator' ? 'subscriptions.by.file' : 'subscriptions.by.device'),
-      })}
-    </p>
+    <>
+      <p className="text-gray-700" data-testid="subscriptions.why.measured">
+        {t('subscriptions.why.measured', {
+          age: age(account.measuredAt, now),
+          source: t('subscriptions.by.device'),
+        })}
+      </p>
+      {account.failure !== null && (
+        <p className="text-gray-700" data-testid="subscriptions.why.failure">
+          {failureLine(account.failure, now)}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -98,7 +97,7 @@ function useFactorText() {
 /**
  * The (i) of "net x% free" of a subscription (the hub's figure): usable, the product of what is left of its counted
  * windows (`factors`) with the windows that are no factor (`uncounted`); used up by the hub's state, 0 % until its
- * release; a token file the hub counts as neither, 0 %.
+ * release.
  */
 export function WhyAccount({
   entry,
@@ -128,20 +127,13 @@ export function WhyAccount({
     >
       {state === 'usable' ? (
         <p>{t('subscriptions.why.product')}</p>
-      ) : state === 'exhausted' ? (
+      ) : (
         <>
           <p data-testid="subscriptions.why.exhausted">{t('subscriptions.why.exhausted')}</p>
           <p data-testid="subscriptions.why.release">
             {figure.at === null ? t('subscriptions.again.open') : release('subscriptions.again', figure.at, now)}
           </p>
         </>
-      ) : (
-        // a token file names its state; a record measured by a token file of its name has none of its own
-        <p data-testid="subscriptions.why.other">
-          {row.state === null
-            ? t('subscriptions.why.other.record')
-            : t('subscriptions.why.other', { state: row.state })}
-        </p>
       )}
       {state !== 'usable' && counted.length > 0 && <p>{t('subscriptions.why.windows')}</p>}
       {counted.length > 0 && (
@@ -164,14 +156,8 @@ export function WhyAccount({
           })}
         </p>
       )}
-      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a): measured by a token file (the hub's
-          `by_file`: the file itself or a record of its name, also when the file names no window) – its one fullest
-          window; else a reading's windows */}
-      {account.byFile ? (
-        <p data-testid="subscriptions.why.file">
-          {t(fable ? 'subscriptions.why.file.fable' : 'subscriptions.why.file')}
-        </p>
-      ) : !fable ? (
+      {/* which windows this view combines (the switch "Fable", ADR-091 section 3a) */}
+      {!fable ? (
         <p data-testid="subscriptions.why.general">{t('subscriptions.why.general')}</p>
       ) : counted.some((factor) => isFable(factor.window)) ? (
         <p data-testid="subscriptions.why.fable">{t('subscriptions.why.fable')}</p>
@@ -184,7 +170,7 @@ export function WhyAccount({
         </p>
       )}
       {account.category === 'view' && <p data-testid="subscriptions.why.view">{t('subscriptions.why.view')}</p>}
-      <Measured row={row} account={account} now={now} />
+      <Measured account={account} now={now} />
     </Explain>
   );
 }
@@ -225,7 +211,7 @@ export function WhyWindow({
       <p data-testid="subscriptions.why.window.role">
         {t(factor.binds ? 'subscriptions.why.window.factor' : 'subscriptions.why.window.within')}
       </p>
-      <Measured row={row} account={account} now={now} />
+      <Measured account={account} now={now} />
     </Explain>
   );
 }
@@ -241,7 +227,6 @@ export function WhyWindow({
 export function WhyTotal({
   name,
   totals,
-  found,
   headline,
   view,
   fable,
@@ -249,8 +234,6 @@ export function WhyTotal({
 }: {
   readonly name: string;
   readonly totals: Totals;
-  /** The subscriptions of the page with the hub's figures by key. */
-  readonly found: ReadonlyMap<string, Account>;
   /** The total as the line shows it, with the number of subscriptions it counts. */
   readonly headline: Headline;
   readonly view: boolean;
@@ -262,22 +245,12 @@ export function WhyTotal({
   const counted = totals.parts.filter((part) => part.left === null);
   const left = LEFT_OUT.map((reason) => ({ reason, n: totals.leftOut?.[reason] ?? 0 })).filter(({ n }) => n > 0);
   const shown = netText(headline.freePercent);
-  // which windows the figures combine: a reading's figure is a product, a token file's its one fullest window – each
-  // rule named only for the figures it made (a total stands only when it counts a figure)
-  const files = counted.some((part) => found.get(part.key)?.byFile === true);
-  const readings = counted.some((part) => found.get(part.key)?.byFile === false);
   return (
     <Explain figure={shown} title={t('subscriptions.why.title', { figure: shown, name })} testId={testId}>
-      {readings && (
-        <p data-testid="subscriptions.why.mode">
-          {t(fable ? 'subscriptions.why.mode.fable' : 'subscriptions.why.mode.general')}
-        </p>
-      )}
-      {files && (
-        <p data-testid="subscriptions.why.mode.file">
-          {t(fable ? 'subscriptions.why.mode.file.fable' : 'subscriptions.why.mode.file')}
-        </p>
-      )}
+      {/* which windows the figures combine */}
+      <p data-testid="subscriptions.why.mode">
+        {t(fable ? 'subscriptions.why.mode.fable' : 'subscriptions.why.mode.general')}
+      </p>
       <p>{t('subscriptions.why.mean')}</p>
       <p className="font-semibold tabular-nums [overflow-wrap:anywhere]" data-testid="subscriptions.why.sum">
         {t('subscriptions.why.sum', {

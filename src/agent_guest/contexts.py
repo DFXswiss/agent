@@ -689,6 +689,59 @@ def _open_rollout(base: int, relative: str | None, uid: int) -> int | None:
     return fd
 
 
+ROLLOUT_LINE = 8 * 1024 * 1024
+"""The most ``rollout_holds`` reads of a rollout line at once: more than any prompt takes (``codex_stdio.MAX_LINE``)."""
+
+
+def _session_rollout(session: Session) -> int | None:
+    """The open rollout of the second program's ``session``; None only when it certainly has none, else an error."""
+    if session.claude_session_id is None:
+        return None
+    base = os.open(os.path.dirname(session.workspace), files.DIR_FLAGS)
+    try:
+        relative = rollout(base, session.claude_session_id, session.uid, strict=True)
+        fd = _open_rollout(base, relative, session.uid)
+    finally:
+        os.close(base)
+    if fd is None and relative is not None:
+        raise OSError(errno.EIO, "rollout not readable")
+    return fd
+
+
+def rollout_length(session: Session) -> int | None:
+    """The bytes of the session's rollout now, 0 without one; None when that cannot be told."""
+    try:
+        fd = _session_rollout(session)
+    except (FilesError, OSError):
+        return None
+    if fd is None:
+        return 0
+    try:
+        return os.fstat(fd).st_size
+    finally:
+        os.close(fd)
+
+
+def rollout_holds(session: Session, text: str, after: int) -> bool:
+    """Whether the program recorded ``text`` as a user message behind the first ``after`` bytes of the session's
+    rollout; False also when it cannot be read."""
+    try:
+        fd = _session_rollout(session)
+        if fd is None:
+            return False
+        with os.fdopen(fd, "rb") as handle:
+            handle.seek(after)
+            for line in iter(lambda: handle.readline(ROLLOUT_LINE), b""):
+                if codex_facts(line)[0] != "user":
+                    continue
+                content = json.loads(line)["payload"].get("content")
+                if any(isinstance(item, dict) and item.get("text") == text for item in content or ()):
+                    return True
+    except (FilesError, OSError, TypeError):
+        return False
+    return False
+
+
 @dataclass(frozen=True)
 class Conversation:
     """The conversation file of a program as ``settle`` reads it: how it is opened below the session directory and

@@ -149,6 +149,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
         "pulls",
+        # the index of the acts of a person on GitHub by their pull request, always of a listed core repository, whose
+        # pull requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts)
+        "person_act_pull",
     }
 )
 """The exact names that hold no pull-request data in the sense of ADR-072 section 8, each with its reason."""
@@ -267,6 +270,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # the revision of the columns of a core repository the stored decision reads (#2383, migration
             # 20261223230115_core_repo_decision_revision)
             ("core_repo_decision_revision",),
+            # the mirror of a subscription an organization owns (ADR-1882 amendment of 2026-12-27, migration
+            # 20261227160000_subscription_org_use)
+            ("credential_org_use",),
             # the differences of the computed costs and the sum of whole numbers (ADR-1010 section 4a, migration
             # 20261226115850_cost_day)
             ("cost_day_delta",),
@@ -275,6 +281,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             # migration 20261226203500_subscription_course)
             ("course_changes",),
             ("course_merge",),
+            # a subscription record holds its sealed address (ADR-1892 section 6e, migration
+            # 20261227164000_subscription_owner_address)
+            ("credential_address",),
             # the digest of a record's stored bytes (ADR-1963, migration 20261222135549_credential_digest)
             ("credential_digest",),
             # a deleted record ends its pending transfer items (ADR-1882 amendment, migration
@@ -508,6 +517,8 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     tied = {"closed", "completed"} if table == "task" else set()
     if (table, column) == ("pull_record", "carried_proof"):
         tied = {"carried_review"}
+    if (table, column) == ("person_act", "role"):  # only a rollout has no account and no role (ADR-3726)
+        tied = {"rollout"}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 

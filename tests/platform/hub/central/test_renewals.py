@@ -1,10 +1,15 @@
 """U-HUB-central-measurement (rule E-62, ADR-538 sections 2 and 6, step P2): the election of the device that measures
 and renews an owner's subscriptions runs among central executors only, a renewal is written by the measuring device
 only, and a runner device hands its pending renewals sealed to the central executor, which confirms them. Without a
-central executor that takes the measurement nothing changes."""
+central executor that takes the measurement nothing changes.
+
+ADR-092 section 2 (`agent_hub.credentials.claims`): the hub gives one device at a time the renewal of a subscription
+login at the provider - the elected one, on exactly the stored version - and lets it write what it renewed when the
+election moved meanwhile. One rule for the logins of either agent program, primary and further."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -14,6 +19,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from agent_hub.central import device_state, renewals, store
+from agent_hub.credentials.claims import CLAIM_S, FINISH
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -53,9 +59,9 @@ def polls(desk: Desk, device: Actor) -> list[str]:
     return list(response.json()["quota_poll_owners"])
 
 
-def further(desk: Desk, owner: Actor) -> Json:
+def further(desk: Desk, owner: Actor, kind: str = KIND) -> Json:
     """A further subscription of the owner, written by the owner under the current epoch."""
-    record = desk.record(owner, KIND, record_id=uuid7())
+    record = desk.record(owner, kind, record_id=uuid7())
     response = owner.browser.put(
         f"/v1/subscriptions/{record['header']['id']}", json={"record": record, "expected_version": 0}
     )
@@ -273,23 +279,25 @@ def test_the_second_programs_login_is_renewed_by_the_measuring_central_executor_
     desk: Desk, pair: tuple[Actor, Actor]
 ) -> None:
     """With a central executor that takes the measurement, the real election names it: its renewal is stored, and an
-    eligible runner device of the platform - the one that measured before - is refused."""
+    eligible runner device of the platform - the one that measured before and wrote the stored version - is refused."""
     runner, executor = pair
     writer = desk.scene.writer
     stored = program_login(desk, writer)
+    assert program_renewal(desk, runner, writer, stored, 2).json() == {"version": 2}
     name(desk, executor)
     assert (polls(desk, executor), polls(desk, runner)) == ([writer.id], [])
     # the runner device reads the record (it is eligible for the owner's `CK`), but it does not measure the owner
     assert desk.client(runner).get(f"/v1/device/credentials/{writer.id}/{PROGRAM_KIND}").status_code == 200
-    assert program_renewal(desk, runner, writer, stored, 2).json() == {"error": "forbidden"}
-    assert program_renewal(desk, executor, writer, stored, 2).json() == {"version": 2}
+    assert program_renewal(desk, runner, writer, stored, 3).json() == {"error": "forbidden"}
+    assert program_renewal(desk, executor, writer, stored, 3).json() == {"version": 3}
 
 
 def test_without_a_central_executor_the_lower_online_device_renews_the_second_programs_login(
     desk: Desk, pair: tuple[Actor, Actor]
 ) -> None:
-    """Without a central executor that takes the measurement the election of before holds: the online device with the
-    lower ID measures and renews the owner's login; the other eligible device is refused."""
+    """Without a central executor that takes the measurement the online device with the newest runner, among equals (as
+    here) the one with the smallest ID, measures and renews the owner's login; the other eligible device, which did not
+    write the stored version, is refused."""
     lower, higher = pair  # sorted by ID, both online, neither named
     writer = desk.scene.writer
     stored = program_login(desk, writer)
@@ -320,9 +328,9 @@ def test_the_measuring_device_renews_no_second_programs_login_the_owner_does_not
 def test_a_device_that_wrote_the_stored_login_but_no_longer_measures_is_refused(
     desk: Desk, pair: tuple[Actor, Actor]
 ) -> None:
-    """Unlike the first program's further subscriptions, the second program's renewal without a request has no
-    exception for the author of the stored version: once the measurement moved to the central executor, the device
-    that renewed the login before is refused, and the executor the real election names renews it."""
+    """The author of the stored version finishes its renewal after the election moved, for the logins of both programs
+    (`renewal.may_renew`), but not on a platform device once a central executor measures the owner: the device that
+    renewed the login before is refused then, and the executor the real election names renews it."""
     lower, executor = pair  # sorted by ID, both online: the lower one measures until the executor is named
     writer = desk.scene.writer
     stored = program_login(desk, writer)
@@ -711,3 +719,147 @@ def test_nothing_of_a_hand_over_is_changed_or_deleted(desk: Desk, pair: tuple[Ac
                 outcome="written",
                 now=desk.hub.clock(),
             )
+
+
+CLAIMS = "/v1/device/renewal-claims"
+Store = Callable[[Desk, Actor], Json]
+
+
+def _primary(kind: str) -> Store:
+    def store(desk: Desk, owner: Actor) -> Json:
+        record = desk.record(owner, kind, body=PROGRAM_LOGIN)
+        assert desk.put(owner, record, 0).json() == {"version": 1}
+        return record
+
+    return store
+
+
+def _further(kind: str) -> Store:
+    return lambda desk, owner: further(desk, owner, kind)
+
+
+EVERY_LOGIN = pytest.mark.parametrize(
+    ("store", "primary"),
+    [(_primary(KIND), True), (_further(KIND), False), (_primary(PROGRAM_KIND), True), (_further(PROGRAM_KIND), False)],
+    ids=["first-primary", "first-further", "second-primary", "second-further"],
+)
+
+
+def claim(desk: Desk, device: Actor, owner: Actor, record: Json, version: int = 1) -> bool:
+    body = {"owner_id": owner.id, "subscription_id": record["header"]["id"], "version": version}
+    response = desk.client(device).post(CLAIMS, json=body)
+    assert response.status_code == 200, response.text
+    return bool(response.json()["claimed"])
+
+
+def renewed(desk: Desk, device: Actor, owner: Actor, record: Json, version: int, *, primary: bool) -> Any:
+    """The device writes its renewal of `record` as `version`."""
+    header = record["header"]
+    new = desk.record(owner, header["kind"], record_id=header["id"], version=version, author=device, body=PROGRAM_LOGIN)
+    if not primary:
+        return device_put(desk, device, owner, new, version - 1)
+    body = {"record": new, "expected_version": version - 1, "renewal": True}
+    return desk.client(device).put(f"/v1/device/credentials/{owner.id}/{header['kind']}", json=body)
+
+
+def passed(desk: Desk, seconds: float, *here: Actor) -> None:
+    """Time passes; the devices `here` stay online."""
+    desk.hub.clock.advance(seconds)
+    for device in here:
+        online(desk, device)
+
+
+@EVERY_LOGIN
+def test_only_the_elected_device_claims_and_only_the_stored_version(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    lower, higher = pair  # sorted by ID, both online: the lower one is elected
+    writer, reader = desk.scene.writer, desk.scene.reader
+    record = store(desk, writer)
+    assert (polls(desk, lower), polls(desk, higher)) == ([writer.id], [])
+    assert not claim(desk, higher, writer, record)
+    assert not claim(desk, lower, writer, record, version=2)
+    assert not claim(desk, lower, writer, {"header": {"id": uuid7()}})
+    other = store(desk, reader)
+    assert not claim(desk, lower, writer, other)  # a record of somebody else
+    assert claim(desk, lower, writer, record)
+    assert claim(desk, lower, writer, record)  # the same device may ask again
+    outsider = desk.stranger_device()
+    online(desk, outsider)
+    body = {"owner_id": writer.id, "subscription_id": record["header"]["id"], "version": 1}
+    refused = desk.client(outsider).post(CLAIMS, json=body)
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    rows = desk.world.rows("SELECT device_id::text, version FROM hub.renewal_claim")
+    assert rows == [(lower.id, 1)]
+
+
+@EVERY_LOGIN
+def test_a_claim_outlasts_a_change_of_the_election_and_its_device_writes_the_renewal(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """The first device asks the provider, goes offline, and the hub elects the other one; then a central executor takes
+    the measurement. Neither gets a claim while the first one holds it, and the renewal of the first one is stored."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    online(desk, lower, ago=WINDOW)
+    assert polls(desk, higher) == [writer.id]
+    assert not claim(desk, higher, writer, record)
+    name(desk, higher)
+    assert not claim(desk, higher, writer, record)
+    answer = renewed(desk, lower, writer, record, 2, primary=primary)
+    assert answer.json() == {"version": 2}, answer.text
+    # the new version belongs to the elected device as soon as the claim ended, not before: a record that was only
+    # sealed again would still carry the refresh token the first device is replacing
+    assert not claim(desk, higher, writer, record, version=2)
+    passed(desk, CLAIM_S, higher)
+    assert claim(desk, higher, writer, record, version=2)
+    assert renewed(desk, higher, writer, record, 3, primary=primary).json() == {"version": 3}
+
+
+@EVERY_LOGIN
+def test_the_elected_device_takes_a_renewal_over_that_never_arrived(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    online(desk, lower, ago=WINDOW)
+    passed(desk, CLAIM_S - 1, higher)
+    assert not claim(desk, higher, writer, record)
+    passed(desk, 1, higher)
+    assert claim(desk, higher, writer, record)
+    assert renewed(desk, higher, writer, record, 2, primary=primary).json() == {"version": 2}
+    late = renewed(desk, lower, writer, record, 2, primary=primary)  # the first device comes back with its old renewal
+    assert (late.status_code, late.json()["error"]) == (409, "version_conflict")
+
+
+@EVERY_LOGIN
+def test_a_device_without_a_claim_or_with_an_old_one_writes_nothing(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    refused = {"error": "forbidden"}
+    assert renewed(desk, higher, writer, record, 2, primary=primary).json() == refused
+    assert claim(desk, lower, writer, record)
+    online(desk, lower, ago=WINDOW)
+    passed(desk, FINISH.total_seconds(), higher)
+    assert renewed(desk, lower, writer, record, 2, primary=primary).json() == refused
+
+
+@EVERY_LOGIN
+def test_a_record_that_was_only_sealed_again_stays_with_the_claiming_device(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    assert claim(desk, lower, writer, record)
+    desk.world.rows("UPDATE hub.credential SET version = 2 WHERE id = %s RETURNING id", record["header"]["id"])
+    online(desk, lower, ago=WINDOW)
+    assert polls(desk, higher) == [writer.id]
+    assert not claim(desk, higher, writer, record, version=2)

@@ -3,8 +3,9 @@ organization may own further records of the second agent program's subscription 
 
 It applies on the schema before it with data and writes no stored record: the organization's one record keeps its ID,
 bytes, version and primary mark, and even its row version (`xmin`). Afterwards the two checks of `hub.credential` admit
-the organization's further records of the kind and refuse everything else they refused before: a person's further one,
-a second primary one, and an organization's record of a kind it may not hold."""
+the organization's further records of the kind and refuse everything else they refused before: a second primary one and
+an organization's record of a kind it may not hold. A person's further one is admitted since the migration
+`20261227160000_subscription_org_use` (`test_subscription_org_use_migration.py`)."""
 
 from __future__ import annotations
 
@@ -17,7 +18,7 @@ import psycopg
 import pytest
 
 from agent_hub.db import migrate
-from agent_hub.db.migrate import load_migrations, run_migrate
+from agent_hub.db.migrate import run_migrate
 from tests.platform.hub.conftest import HubDatabase
 
 MIGRATIONS = Path(migrate.__file__).with_name("migrations")
@@ -53,12 +54,14 @@ def _record(
 def test_it_applies_on_the_previous_schema_and_leaves_every_record_as_it_was(
     hub_db: HubDatabase, tmp_path: Path
 ) -> None:
-    previous = tmp_path / "previous"
-    previous.mkdir()
-    before = [path for path in sorted(MIGRATIONS.glob("*.sql")) if path.stem < STEM]
-    for path in before:
-        shutil.copy(path, previous / path.name)
-    assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(before)}", 0)
+    paths = sorted(MIGRATIONS.glob("*.sql"))
+    before = [path for path in paths if path.stem < STEM]
+    until = [path for path in paths if path.stem <= STEM]  # a later one adds columns and rules of its own
+    for name, found in (("previous", before), ("until", until)):
+        (tmp_path / name).mkdir()
+        for path in found:
+            shutil.copy(path, tmp_path / name / path.name)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path / "previous") == (f"applied {len(before)}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         _record(writer, 1, ORG, "org", PROGRAM, primary=True, version=7)
         _record(writer, 2, ORG, "org", FIRST, primary=False)
@@ -69,15 +72,16 @@ def test_it_applies_on_the_previous_schema_and_leaves_every_record_as_it_was(
             _record(writer, 5, ORG, "org", PROGRAM, primary=False)
         stored = writer.execute(ROWS).fetchall()
     assert len(stored) == 4
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path / "until") == (f"applied {len(until)}", 0)
     with hub_db.connect(hub_db.writer_role, autocommit=True) as writer:
         assert writer.execute(ROWS).fetchall() == stored
         kept = "SELECT id::text, version, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s"
         assert writer.execute(kept, (ORG, PROGRAM)).fetchall() == [(_id(1), 7, True)]
         _record(writer, 5, ORG, "org", PROGRAM, primary=False)
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=tmp_path / "until") == (f"unchanged {len(until)}", 0)
 
 
+@pytest.mark.usefixtures("scene_db")
 def test_an_organization_may_own_further_records_of_the_kind(writer: psycopg.Connection[Any]) -> None:
     """Several further records beside the primary one, and also without one: the primary mark names the record the
     older endpoints address, not a condition of the others."""
@@ -93,8 +97,7 @@ def test_an_organization_may_own_further_records_of_the_kind(writer: psycopg.Con
 @pytest.mark.parametrize(
     ("owner_kind", "kind", "primary", "check"),
     [
-        # a person keeps one login of the second program, the primary one
-        ("user", PROGRAM, False, "credential_primary_check"),
+        # a kind an owner holds one record of
         ("user", "openai_api_key", False, "credential_primary_check"),
         # an organization's records of the first program and its company GitHub records are never primary
         ("org", FIRST, True, "credential_org_check"),
@@ -106,6 +109,7 @@ def test_an_organization_may_own_further_records_of_the_kind(writer: psycopg.Con
         ("org", "personal_rules", False, "credential_org_check"),
     ],
 )
+@pytest.mark.usefixtures("scene_db")
 def test_the_checks_refuse_what_they_refused_before(
     writer: psycopg.Connection[Any], owner_kind: str, kind: str, primary: bool, check: str
 ) -> None:
@@ -125,6 +129,7 @@ def test_the_checks_refuse_what_they_refused_before(
         ("org", "github", False),
     ],
 )
+@pytest.mark.usefixtures("scene_db")
 def test_the_checks_admit_what_they_admitted_before(
     writer: psycopg.Connection[Any], owner_kind: str, kind: str, primary: bool
 ) -> None:

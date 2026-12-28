@@ -1,0 +1,31 @@
+{
+  "columns": [
+    ["repo_id", "uuid"],
+    ["account_id", "bigint"],
+    ["org_id", "uuid"],
+    ["role", "text"],
+    ["read_at", "timestamp with time zone"]
+  ],
+  "closed": [
+    ["role", ["none", "read", "triage", "write", "maintain", "admin"]]
+  ],
+  "primary_key": ["repo_id", "account_id"],
+  "plaintext_allowed": [
+    "repo_id"
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": [
+      "the right GitHub gives a named account in a repository (ADR-3726, migration 20261228123000_person_acts)"
+    ],
+    "primary_key": [
+      "ADR-3726"
+    ],
+    "plaintext_allowed": [
+      "the row ID of the repository, never a name"
+    ],
+    "writer": [
+      "overwritten by the job personacts.rights, never deleted (E-66, migration 20261228123000_person_acts)"
+    ]
+  }
+}

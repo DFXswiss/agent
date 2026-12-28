@@ -77,6 +77,7 @@ operation), which the hub's own writer carries out outside the request path (`ag
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -98,6 +99,13 @@ from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.records import outside_ready
 
+LOG = logging.getLogger("agent_hub.operations.readying")
+LOGGED_MAX = 4096
+"""The memory bound of `_LOGGED` (`tests/platform/fixed_limits.json`): at the bound it is emptied, which costs only a
+line again."""
+_LOGGED: dict[tuple[UUID, int], tuple[str, str]] = {}
+"""Per pull request the head and the reason of its last line `ready not recorded` (`ordered`). Memory of this process
+only."""
 Connection = psycopg.Connection[Any]
 TYPE = "github.update_pull_request"
 CODE = "rights_denied"
@@ -821,23 +829,37 @@ def ordered(connection: Connection, repo_id: UUID, number: int, head_sha: str, *
     per head instead of waiting silently. `NOT_NOW` when the reader keeps no open draft at that head, or the hub's facts
     of exactly it refuse Ready otherwise by the same rule as H3e (`refusal_of`: the reviews, an unread hold) or are not
     fresh: nothing recorded, and auto-merge wants it again on its next report. `EXHAUSTED` when `MAX_ATTEMPTS` hub
-    Ready intents of the head exist already: nothing recorded, the task was told once (`failed`)."""
+    Ready intents of the head exist already: nothing recorded, the task was told once (`failed`). Each but `RECORDED`
+    names its reason in the hub's log, since the hub's own pass keeps no audit row of it (ADR-3487), and again only when
+    the head or the reason changed (`_LOGGED`)."""
+
+    def dropped(outcome: str, reason: str) -> str:
+        if _LOGGED.get((repo_id, number)) != (head_sha, reason):
+            if len(_LOGGED) >= LOGGED_MAX:
+                _LOGGED.clear()
+            _LOGGED[(repo_id, number)] = (head_sha, reason)
+            LOG.info("ready not recorded pull=%s#%d head=%s reason=%s", repo_id, number, head_sha, reason)
+        return outcome
+
     pull = pull_store.read_pull(connection, repo_id, number)
-    if pull is None or pull.view.state != "open" or not pull.view.draft or pull.view.head_sha != head_sha:
-        return NOT_NOW
+    if pull is None or pull.view.state != "open" or pull.view.head_sha != head_sha or not pull.view.draft:
+        moved = "stale_head" if pull is not None and pull.view.head_sha != head_sha else "no_draft"
+        if pull is None or pull.view.state != "open":
+            moved = "not_open"
+        return dropped(NOT_NOW, moved)
     if not writes_for(pull.org_id):
-        return NO_WRITER
+        return dropped(NO_WRITER, "hub_writer_unavailable")
     assessment = FactsAssessor().assess(connection, pull)
     if assessment is None or assessment.head_sha != head_sha:
-        return NOT_NOW
+        return dropped(NOT_NOW, "facts_unavailable")
     refused = refusal_of(assessment)
     if refused is not None:
-        return HELD if refused == "draft_hold" else NOT_NOW
+        return dropped(HELD if refused == "draft_hold" else NOT_NOW, refused)
     # each Ready of a head that ended without the write is wanted again under a new attempt (`failed`), at most
     # `MAX_ATTEMPTS` per head; one that never left the hub is no attempt, but has its number in the key
     recorded, unsent = connection.execute(COUNT, (repo_id, number, head_sha)).fetchone() or (0, 0)
     if recorded - unsent >= MAX_ATTEMPTS:
-        return EXHAUSTED
+        return dropped(EXHAUSTED, "attempts_exhausted")
     key = plan.intent_key(pull.full_name, number, head_sha, KIND, f"auto_merge:{head_key}:{recorded}")
     intent = plan.Intent(KIND, key, head_sha, {"origin": "auto_merge"})
     pull_store.record_new(connection, pull, [intent], now, mode=MODE)

@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
 
-from agent_platform import sublist
+from agent_platform import sublist, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_platform.subaddresses import CLAUDE_KIND, PROGRAM_KIND
 
@@ -20,9 +21,11 @@ USER = "0193000a-0000-7000-8000-00000000000a"
 ORG = "0193000c-0000-7000-8000-00000000000c"
 RECORD = "0193002d-0000-7000-8000-0000000000c1"
 MINE = "/v1/me/subscriptions"
+CREDENTIALS = "/v1/me/credentials"
 OF_ORG = f"/v1/orgs/{ORG}/subscriptions"
 SUMMARY = "/v1/me/subscriptions/summary"
 BY_ID = f"/v1/subscriptions/{RECORD}"
+LATER = "2026-12-21T18:00:00.000Z"
 SHAPE = {
     *("id", "kind", "provider", "owner_id", "primary", "version", "epoch", "created_at", "updated_at"),
     *("use", "reading", "state", "fable_state", "duplicate", "need", "limits"),
@@ -70,6 +73,11 @@ def fixture(name: str, case: str) -> Json:
 def login(**header: Any) -> Json:
     named = {"id": RECORD, "owner": USER, "kind": PROGRAM_KIND, "version": 4, "epoch": 2}
     return {"header": {**named, "ts": "2026-12-21T12:00:00.000Z", **header}, "ct": "c", "sig": "s"}
+
+
+def stored(changed: object, kind: str = PROGRAM_KIND) -> Json:
+    """`GET /v1/me/credentials` with the time the hub stored the user's record of `kind`."""
+    return {"credentials": [{"kind": kind, "version": 4, "epoch": 2, "updated_at": changed}]}
 
 
 # --- which hub answers ---
@@ -132,7 +140,7 @@ def test_the_users_list_of_an_older_hub_in_the_one_shape(case: str) -> None:
     route of its kind and says what its header does."""
     answers = older("subscriptions-list.response", case, MINE)
     before = answers[("GET", MINE)]
-    account = at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}})
+    account = at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", CREDENTIALS): stored(LATER)})
     listed = sublist.mine(account)
     [second] = [row for row in listed["subscriptions"] if row["kind"] == PROGRAM_KIND]
     first = [row for row in listed["subscriptions"] if row["kind"] == CLAUDE_KIND]
@@ -153,7 +161,7 @@ def test_the_users_list_of_an_older_hub_in_the_one_shape(case: str) -> None:
         "version": 4,
         "epoch": 2,
         "created_at": "2026-12-21T12:00:00.000Z",
-        "updated_at": "2026-12-21T12:00:00.000Z",
+        "updated_at": LATER,
     }
     assert sublist.checked(second) is second
     # everything beside the list stays
@@ -178,7 +186,8 @@ def test_the_users_rows_of_both_providers_stand_newest_first_together(seconds: s
     answers = {
         ("GET", f"{MINE}?list=one"): OLDER,
         ("GET", MINE): {"subscriptions": first},
-        ("GET", sublist.SECOND_PATH): {"record": login(id=seconds, ts=times[seconds])},
+        ("GET", sublist.SECOND_PATH): {"record": login(id=seconds)},
+        ("GET", CREDENTIALS): stored(times[seconds]),
     }
     rows = sublist.mine(at(answers))["subscriptions"]
     assert [row["id"] for row in rows] == list(times)
@@ -199,7 +208,81 @@ def test_an_organizations_rows_of_both_providers_stand_newest_first_together(sea
     assert [row["id"] for row in listed["subscriptions"]] == ["d", "c", "b", "a"]
 
 
+@pytest.mark.parametrize("owner", ["user", "org"])
+@pytest.mark.parametrize("late", [CLAUDE_KIND, PROGRAM_KIND])
+def test_a_record_stored_late_stands_by_the_hubs_time(late: str, owner: str) -> None:
+    """Whichever provider's record was stored late, though it was signed first: the hub's time of the change orders the
+    list, for the user and for an organization."""
+    signed = {"late": "2026-12-21T09:00:00.000Z", "early": "2026-12-21T11:00:00.000Z"}
+    changed = {"late": "2026-12-21T12:00:00.000Z", "early": "2026-12-21T11:00:00.000Z"}
+    first, second = ("late", "early") if late == CLAUDE_KIND else ("early", "late")
+    rows = [row_at(first, changed[first]), row_at("oldest", "2026-12-21T10:00:00.000Z")]
+    record = login(id=second, ts=signed[second])
+    if owner == "org":
+        item = {"kind": PROGRAM_KIND, "record": record, "id": second, "updated_at": changed[second]}
+        answer = {"subscriptions": rows, "program_records": [item]}
+        listed = sublist.of_org(at({("GET", f"{OF_ORG}?list=one"): OLDER, ("GET", OF_ORG): answer}), ORG)
+    else:
+        own = {("GET", sublist.SECOND_PATH): {"record": record}, ("GET", CREDENTIALS): stored(changed[second])}
+        listed = sublist.mine(at({("GET", f"{MINE}?list=one"): OLDER, ("GET", MINE): {"subscriptions": rows}, **own}))
+    found = [(row["id"], row["updated_at"]) for row in listed["subscriptions"]]
+    assert found[:2] == [("late", changed["late"]), ("early", changed["early"])]
+    assert found[2][0] == "oldest"
+
+
+@pytest.mark.parametrize(
+    "named",
+    [refused("unavailable"), {"credentials": "x"}, {"credentials": []}, stored(LATER, "github"), stored(None)],
+    ids=["refused", "malformed", "none", "another-kind", "no-time"],
+)
+def test_without_the_hubs_time_a_login_stands_by_the_time_it_was_signed(named: Any) -> None:
+    """The nearest time known; the list is never lost for it."""
+    answers = {
+        ("GET", f"{MINE}?list=one"): OLDER,
+        ("GET", MINE): {"subscriptions": [row_at("a", "2026-12-21T13:00:00.000Z"), row_at("b", LATER[:11] + "11:00")]},
+        ("GET", sublist.SECOND_PATH): {"record": login()},
+        ("GET", CREDENTIALS): named,
+    }
+    rows = sublist.mine(at(answers))["subscriptions"]
+    assert [row["id"] for row in rows] == ["a", RECORD, "b"]
+    assert rows[1]["updated_at"] == login()["header"]["ts"]
+
+
 NEED = {"cause": "provider_refused", "blocker": "manual", "since": "2026-12-21T12:00:00.000Z"}
+
+
+@pytest.mark.parametrize("form", ["one-list", "older-hub"])
+def test_a_list_with_200_records_of_each_provider_loses_none(form: str) -> None:
+    """Every row of either provider stands in the one array, checked, in the one order and with its sealed record; an
+    older hub answers the same in two arrays."""
+    template = fixture("org-subscriptions.response", "one-list")["subscriptions"]
+    given: dict[str, list[Json]] = {}
+    for offset, kind in enumerate((CLAUDE_KIND, PROGRAM_KIND)):
+        row = next(row for row in template if row["kind"] == kind)
+        given[kind] = [
+            {**row, "id": f"{n:03}-{kind}", "updated_at": f"2026-12-21T12:{n // 60:02}:{n % 60:02}.{offset}00Z"}
+            for n in range(200)
+        ]
+    every = sorted([*given[CLAUDE_KIND], *given[PROGRAM_KIND]], key=lambda row: str(row["updated_at"]), reverse=True)
+    path = f"{OF_ORG}?records=sealed"
+    records = {
+        kind: [{"id": row["id"], "record": login(id=row["id"], kind=kind)} for row in rows]
+        for kind, rows in given.items()
+    }
+    if form == "one-list":
+        both = [*records[CLAUDE_KIND], *records[PROGRAM_KIND]]
+        answers: dict[tuple[str, str], Any] = {("GET", f"{path}&list=one"): {"subscriptions": every, "records": both}}
+    else:
+        seconds = [
+            {**row, "record": item["record"]}
+            for row, item in zip(given[PROGRAM_KIND], records[PROGRAM_KIND], strict=True)
+        ]
+        before = {"subscriptions": given[CLAUDE_KIND], "records": records[CLAUDE_KIND], "program_records": seconds}
+        answers = {("GET", f"{path}&list=one"): OLDER, ("GET", path): before}
+    listed = sublist.of_org(at(answers), ORG, sealed=True)
+    assert [row["id"] for row in listed["subscriptions"]] == [row["id"] for row in every]
+    assert [sublist.checked(row)["kind"] for row in listed["subscriptions"]] == [PROGRAM_KIND, CLAUDE_KIND] * 200
+    assert set(sublist.records_by_id(listed)) == {row["id"] for row in every}
 
 
 def figures_of(*rows: Json) -> Json:
@@ -224,7 +307,8 @@ def figures_of(*rows: Json) -> Json:
 )
 def test_what_the_own_login_needs_comes_from_an_older_hubs_figures(figures: Any, named: Json) -> None:
     answers = older("subscriptions-list.response", "basic", MINE)
-    account = at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", SUMMARY): figures})
+    own = {("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", CREDENTIALS): stored(LATER)}
+    account = at({**answers, **own, ("GET", SUMMARY): figures})
     listed = sublist.mine(account, lambda: account.call("GET", SUMMARY))["subscriptions"]
     [row] = [row for row in listed if row["kind"] == PROGRAM_KIND]
     assert {name: row[name] for name in ("need", sublist.UNREAD) if name in row} == named
@@ -237,11 +321,12 @@ def test_the_figures_are_read_for_that_case_alone() -> None:
     def never() -> Json:
         raise AssertionError("the figures were read")
 
-    own = fixture("subscriptions-list.response", "one-list")
-    assert sublist.mine(at({("GET", f"{MINE}?list=one"): own}), never) == own
+    listed = fixture("subscriptions-list.response", "one-list")
+    assert sublist.mine(at({("GET", f"{MINE}?list=one"): listed}), never) == listed
     answers = older("subscriptions-list.response", "basic", MINE)
     sublist.mine(at({**answers, ("GET", sublist.SECOND_PATH): GONE}), never)
-    sublist.mine(at({**answers, ("GET", sublist.SECOND_PATH): {"record": login()}}))
+    own = {("GET", sublist.SECOND_PATH): {"record": login()}, ("GET", CREDENTIALS): stored(LATER)}
+    sublist.mine(at({**answers, **own}))
 
 
 def test_a_user_without_a_login_of_the_second_provider_and_a_refused_read_of_it() -> None:
@@ -431,6 +516,27 @@ def test_the_kind_of_a_record_is_its_headers() -> None:
     assert sublist.kind_of({"record": login()}) == PROGRAM_KIND
     for record in (login(kind=CLAUDE_KIND), login(kind="github"), {"header": None}, None):
         assert sublist.kind_of({"record": record}) == CLAUDE_KIND
+    for kind in (CLAUDE_KIND, PROGRAM_KIND, "further_subscription"):
+        assert sublist.named_kind({"record": login(kind=kind)}) == kind
+    assert [sublist.named_kind({"record": record}) for record in ({"header": None}, None)] == [None, None]
+
+
+@pytest.mark.parametrize(
+    ("kind", "page"),
+    [
+        (CLAUDE_KIND, subscriptions.REVOKE_AT),
+        (PROGRAM_KIND, subscriptions.PROGRAM_REVOKE_AT),
+        ("further_subscription", None),
+    ],
+)
+def test_a_removal_names_the_page_of_its_provider_alone(kind: str, page: str | None) -> None:
+    """At a hub that names no kind it is the record's; one this version does not know is never the first provider's."""
+    answers = {
+        ("GET", BY_ID): {"owner_id": USER, "primary": False, "record": login(kind=kind)},
+        ("DELETE", BY_ID): {},
+    }
+    removed = subscriptions.remove(at(answers), SimpleNamespace(id=RECORD), cast(Any, None))
+    assert (removed["status"], removed.get("revoke_at")) == ("removed", page)
 
 
 @pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])

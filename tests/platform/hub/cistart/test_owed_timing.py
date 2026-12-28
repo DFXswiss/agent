@@ -1,5 +1,5 @@
-"""U-HUB-cistart (timing, ADR-1191): the statement of the job `cistart.owed` and each start it orders stay within 100 ms
-on every single call, on a real PostgreSQL, at a volume far above the real one.
+"""U-HUB-cistart (timing, ADR-1191): the statements of the jobs `cistart.owed` and `cistart.ended`, each start ordered
+and each one ended stay within 100 ms on every single call, on a real PostgreSQL, at a volume far above the real one.
 
 The estate is that of the routes' timing test (`test_routes_timing.seed`: 50 repositories with 1,000 pull requests each
 and the starts of `VOLUME`), its measured repository made one whose light checks the platform runs, with `OPEN` open
@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 import psycopg
 import pytest
 
-from agent_hub.cistart import jobs
+from agent_hub.cistart import jobs, store
 from agent_hub.coordinator import light, light_begun
 from agent_hub.db.pool import transaction
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS
@@ -94,7 +96,7 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
     _each_call("the heads owed a start", owed)
     org, wg, repo, number, head = found[0]
     one = {"org": org, "wg": wg, "repo": repo, "number": number, "head": head}
-    planned(jobs.STILL[True], jobs.params(now) | one)
+    planned(jobs.ORDER[True], jobs.params(now) | one | {"ident": uuid4(), "checks": ["checks"], "at": now})
     heads = iter(found)
 
     def ordered() -> None:
@@ -109,3 +111,47 @@ def test_the_job_and_each_start_it_orders_stay_below_100_ms(
             assert light_begun.has_begun(connection, kept, 2, now, records=True)
 
     _each_call("whether the light checks of a head have begun", begun)
+
+
+@pytest.mark.timing
+def test_the_end_of_outdated_starts_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The job `cistart.ended`: the search at its first pass, with `EXPIRED` starts that wait, and at rest, where it
+    reads every open start of a current head and finds none; and the end of one start."""
+    hub = checkpoints.outbox.hub
+    seed(checkpoints, owner)
+    quiet(migrated_db, *SEEDED)
+    now = hub.clock()
+
+    def search() -> list[Any]:
+        with transaction(hub.pool) as connection:
+            return store.outdated(connection, now, jobs.PASS_LIMIT)
+
+    since = now - timedelta(seconds=store.OPEN_FOR_S)
+    plan = "\n".join(
+        str(row[0]) for row in owner.execute("EXPLAIN " + store.OUTDATED, (since, jobs.PASS_LIMIT)).fetchall()
+    )
+    print(plan)
+    for table in ("ci_start", "core_pull"):
+        assert f"seq scan on {table}" not in plan.lower(), plan
+    found = search()
+    assert len(found) == jobs.PASS_LIMIT
+    _each_call("the outdated starts, many waiting", search)
+    starts = iter(found)
+
+    def ended() -> None:
+        with transaction(hub.pool) as connection:
+            assert store.end_outdated(connection, next(starts), now) == "not_open"
+
+    _each_call("a start ended", ended)
+    owner.execute(
+        "UPDATE hub.ci_start SET state = 'expired', ended_at = %s WHERE state = 'open' AND id NOT IN"
+        " (SELECT s.id FROM hub.ci_start s JOIN hub.core_repo r ON r.org_id = s.org_id AND r.full_name = s.repo"
+        " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = s.number AND p.state = 'open'"
+        " AND p.head_sha = s.head_sha WHERE s.state = 'open' AND s.created_at > %s)",
+        (now, since),
+    )
+    quiet(migrated_db, "hub.ci_start")
+    assert search() == []
+    _each_call("the outdated starts, none waiting", search)

@@ -9,6 +9,8 @@ of the placement; amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a
 setting; amended by
 [ADR-796](796-calm-pages.md) (2026-12-08): §2 - on "My subscriptions" the ID of a shared subscription is no second
 line any more but handed out by a copy control beside its name; amended by
+[ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6c: the summary, §2, §4, §5, §6 and the
+consequences - a shared subscription is named by its e-mail address, never by its owner's member name; amended by
 [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §2 - "nothing of other people" no
 longer holds for the use: every member of a workspace sees the whole use of its subscriptions on "Who used how much"
 and in the bar chart "Token use per hour"; amended again by ADR-896 §8 (2026-12-12): with the feature
@@ -62,6 +64,9 @@ The user decided (2026-12-03):
    operator's pool while the verified platform log
    grants the operator's subscriptions to one of those organizations and the owner holds the platform role `operator`
    there - the rule the runner applies to the sealed use (ADR-090 §3).
+   (Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md): a record an organization of the caller owns is listed when its use mirror names that organization; the owner is then no member but the organization itself.
+   This holds for a `claude_subscription` and an `openai_subscription` alike: the rule is one for the records of both providers (ADR-1882, amendment of 2026-12-27, `shared.released_in`), and one without a mirror is not listed.
+   The mirror of an `openai_subscription` is written by the database when the record becomes the organization's (triggers `credential_org_use_insert` and `credential_org_use_move`), that of a `claude_subscription` from the use a client or the login seals into it.)
    The hub knows only the mirror.
    (Amended by
    [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md), 2026-12-08: this rule is
@@ -91,8 +96,9 @@ The user decided (2026-12-03):
    operator's pool last, each group a windowed list, ADR-086 §1; since 2026-12-26 as rows of the one windowed list `subscriptions.all`, each naming its organization or the pool, [ADR-796](796-calm-pages.md) §13).
 2. **What is shown: numbers, never the owner** (amended by
    [ADR-754](754-the-owner-of-an-organizations-shared-subscription.md), 2026-12-07: one shared with an organization
-   the caller and the owner are both active members of names its owner, `owner_id`, shown by the member name; the
-   operator's pool stays without owner).
+   the caller and the owner are both active members of names its owner, `owner_id`; the operator's pool stays
+   without owner; the row is named by its e-mail address, never by the member name, ADR-1892 §6c; one an organization
+   owns carries that organization's ID as `owner_id` and that organization in `via`, ADR-1892).
    `shared` of `GET /v1/me/subscriptions`, per subscription: its record ID
    (the tool's label is `shared-` and its last eight characters, the random part of the UUIDv7; the page names it
    "Shared subscription" with its ID as a small second line, `NoName` of ADR-073, which keeps ID fragments off the
@@ -129,7 +135,7 @@ The user decided (2026-12-03):
    y" and the next release count them like the own ones (ADR-091 §3b stays the one count).
    On level 2 they follow the
    own subscriptions apart, under "Used by your tasks, owned by others" (amended by ADR-754: grouped by organization,
-   an organization share named "Subscription of <owner>"); level 3 shows their windows as for every
+   an organization share named "Subscription of <owner>"; amended by ADR-1892 §6c: by its e-mail address); level 3 shows their windows as for every
    subscription and a link to "Who used how much" (`/subscriptions/usage`), the one place of the user's own use of
    them and the user's sessions with their tasks (rule E-61, ADR-642; amended 2026-12-07 after the second review of
    #703: level 3 first repeated the user's use per window and the tasks, which "Who used how much" shows already).
@@ -143,46 +149,50 @@ The user decided (2026-12-03):
    count them in `workspace`, as the page (each under its label, `shared` true).
    (Amended by ADR-754: `shared` of
    `subscriptions list` is a list of groups `{org_id, org, subscriptions}`, the operator's pool last, and an
-   organization share carries `owner_id` and `owner`.)
+   organization share carries `owner_id`; amended by ADR-1892 §6c: every entry carries `title`, its e-mail address,
+   and none the owner's member name.)
 6. **Named the same everywhere.**
    A further record of another owner can serve the user's sessions only as one of
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
    "Consumption", session detail) - it is named by its ID (the tool's label without `owner_id`; on the web "Shared
    subscription" with its ID), never by its owner, also when the list does not hold it (no longer shared; amended by
-   ADR-788 §2 l: the list is no longer cut).
+   ADR-788 §2 l: the list is no longer cut; amended by ADR-1892 §6c, below).
    The clients decide this from the record's `primary` flag alone, without
    reading the list.
    Another person's own (primary) subscription there (a task of theirs the user wrote in) stays named by its owner, as ADR-103 §3
-   decided.
+   decided (amended by ADR-1892 §6c, below).
+
+   Amended by [ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6c and §6e: four things are told apart.
+   - The ID says which record an entry means: `subscription_id` identifies every entry, also one of a primary subscription; the web has it behind the copy control.
+     The shared label applies only to another owner's further subscription.
+     An entry of another person's own (primary) record keeps its `owner_id`; one of a further record has none in the tool.
+   - The title is the e-mail address of the subscription, or its ID when no address opens for the reader; never its owner, also for another person's own record.
+   - The address an entry carries: the hub returns each entry of another owner's record with `address`, and its title comes from it.
+     An entry of a session (`session show`, `task usage`, the tab "Consumption", session detail) has it sealed for the session's organization.
+     An entry of the use per person (`subscriptions usage`, "Who used how much") has it sealed for one of the caller's organizations.
+   - The lookup in the list: only for an entry of an older hub, which carries no address, the title comes from its row of `GET /v1/me/subscriptions`; it is the ID when the list does not hold the record.
 
 ## Consequences
 
 - ADR-091 §5 ("Only the owner") is narrowed: the owner alone sees name, address, note, use and the people of an own
   subscription; a person whose sessions may use it sees its ID, its quota and their own use (amended by ADR-754: of
-  one shared with an organization also its owner's member name; the pool names nobody; amended by
+  one shared with an organization also its owner's ID; the pool names nobody; amended by ADR-1892 §6c: of every one
+  its e-mail address, never the owner's member name; amended by
   [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md): on "Who used how much" also the use of every
   person of the person's organizations on it, with the total).
 - A user who is a member of an organization learns how many subscriptions the operator's pool and the shares of the
   organization hold and how full they are.
   That is the information the decision asks for; it names no person
-  (amended by ADR-754: a share of the organization names its owner to the organization's members).
-- The token files of the platform devices (ADR-052) stay visible to the holder of the role `operator` only: they have no
-  record ID to label them by, and they are being replaced by records (ADR-091 §3b).
-- A known limit while both exist: a second holder of the role `operator`, who does not own a pool record, may see one
-  account twice - as another operator's pool record in `shared` and as the token file of the same account - and count
-  it twice in "DFX Workspace".
-  The hub's summary drops a token file only when it is named like one of the user's own
-  records (by the keys of the names the client sends, ADR-091 §3b and §3e; until 2026-12-04 the browser did), and a
-  shared record carries no name (its name stays sealed), so the two cannot be matched.
-  Leaving the pool's shared records out for such a person would hide the pool records that have no token file.
-  The
-  overlap ends with the token files.
+  (amended by ADR-754: a share of the organization names its owner by ID to the organization's members).
+- The token files of the platform devices (ADR-052) had no record ID to label them by and were visible to the holder of the role `operator` only, until they ended on 2026-12-27 ([ADR-538](538-a-runner-is-only-hardware.md) section 5a).
+- A known limit ended with them: a second holder of the role `operator` could see and count one account twice, as another operator's pool record in `shared` and as the token file of the same account.
 - An older hub sends no `shared`: the page and the tool show the own subscriptions only, as before.
 - The answer of `GET /v1/me/subscriptions/usage` (ADR-103) keeps its `owner_id` of a subscription the caller used: its
   contract requires it and older clients read it.
   That is no new information (ADR-103 §3 gave it before this decision);
-  the page and the tool show every further subscription of another owner by its ID (§6).
+  the page and the tool show every further subscription of another owner by its ID (§6, which also says what its title
+  is).
 
 ## Alternatives considered
 

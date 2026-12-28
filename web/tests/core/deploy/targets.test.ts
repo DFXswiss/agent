@@ -9,8 +9,8 @@ import * as signed from '../../../src/core/crypto/signed';
 import { x25519KeyPair } from '../../../src/core/crypto/keys';
 import {
   changeAsk,
+  findTarget,
   FORMAT,
-  listTargets,
   loadTarget,
   MAX_PAGES,
   openTarget,
@@ -20,6 +20,8 @@ import {
   sealTarget,
   storeTarget,
   type TargetDraft,
+  targetsPage,
+  TARGETS_COUNTED,
 } from '../../../src/core/deploy/targets';
 import { b64uEncode } from '../../../src/core/encoding/b64u';
 import { bodyJson } from '../../../src/core/encoding/json';
@@ -109,8 +111,8 @@ describe('a deploy target from draft to retirement', () => {
     for (const secret of ['Agent hub PRD', 'agent-core/agent-hub', b64uEncode(prepared.readerSk)]) {
       expect(sent).not.toContain(secret);
     }
-    const listed = await listTargets(t.context, t.org, t.wg);
-    expect(listed.map((item) => [item.id, item.code, item.ask])).toEqual([[prepared.id, null, [t.me.id]]]);
+    const { targets } = await targetsPage(t.context, t.org, t.wg, {});
+    expect(targets.map((item) => [item.id, item.code, item.ask])).toEqual([[prepared.id, null, [t.me.id]]]);
     const changed = await changeAsk(t.context, t.org, created, []);
     expect([changed.ask, changed.version]).toEqual([[], 2]);
     // a change at a version read before is refused by the hub
@@ -178,31 +180,51 @@ describe('a deploy target from draft to retirement', () => {
 });
 
 describe('the list', () => {
-  it('reads page after page along before while more, at most the bound of pages', async () => {
+  it('reads one page with its total, from the place of the page before', async () => {
     const { t, hub } = await world();
     const ids: string[] = [];
     for (let index = 0; index < 3; index += 1) ids.push((await create(t, { label: `T${index}` })).id);
-    // pages of one target each
-    const list = hub.client.routes.get(`GET /v1/workgroups/${t.wg}/deploy-targets`)!;
-    hub.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, (body, target) =>
-      list(body, target.replace('limit=50', 'limit=1')),
-    );
-    const read = await listTargets(t.context, t.org, t.wg);
-    expect(read.map((item) => item.id)).toEqual([...ids].reverse());
-    const queries = t.client
-      .of(`GET /v1/workgroups/${t.wg}/deploy-targets`)
-      .map((call) => new URLSearchParams(call.target.split('?')[1]).get('before'));
-    expect(queries.slice(-3)).toEqual([null, ids[2], ids[1]]);
-    // a hub that always says more: the read stops after its bound
-    hub.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: [hub.rows[0]], more: true }));
-    expect(await listTargets(t.context, t.org, t.wg)).toHaveLength(MAX_PAGES);
-    // an empty page that says more ends the read
-    hub.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => ({ targets: [], more: true }));
-    expect(await listTargets(t.context, t.org, t.wg)).toEqual([]);
-    for (const answer of [null, { targets: {}, more: false }, { targets: [], more: 'no' }]) {
-      hub.client.on(`GET /v1/workgroups/${t.wg}/deploy-targets`, () => answer);
-      expect(await failure(() => listTargets(t.context, t.org, t.wg))).toBe('unavailable');
+    const first = await targetsPage(t.context, t.org, t.wg, { limit: 2, total: true });
+    expect([first.targets.map((item) => item.id), first.next, first.total]).toEqual([[ids[2], ids[1]], ids[1], 3]);
+    const last = await targetsPage(t.context, t.org, t.wg, { limit: 2, before: first.next });
+    expect([last.targets.map((item) => item.id), last.next, last.total]).toEqual([[ids[0]], null, null]);
+    const route = `GET /v1/workgroups/${t.wg}/deploy-targets`;
+    expect(t.client.of(route).map((call) => call.target.split('?')[1])).toEqual([
+      'limit=2&total=true',
+      `limit=2&before=${ids[1]}`,
+    ]);
+    // an empty page that says more has no next one
+    hub.client.on(route, () => ({ targets: [], more: true }));
+    expect((await targetsPage(t.context, t.org, t.wg, {})).next).toBeNull();
+    const total = { targets: [hub.rows[0]], more: false };
+    // one past the bound of its count: the list says "more than" that bound
+    hub.client.on(route, () => ({ ...total, more: true, total: TARGETS_COUNTED + 1 }));
+    const beyond = await targetsPage(t.context, t.org, t.wg, { total: true });
+    expect([beyond.total, beyond.next]).toEqual([201, hub.rows[0]!.id]);
+    const none = [null, { targets: {}, more: false }, { targets: [], more: 'no' }, total, { ...total, total: 0 }];
+    for (const answer of none) {
+      hub.client.on(route, () => answer);
+      expect(await failure(() => targetsPage(t.context, t.org, t.wg, { total: true }))).toBe('unavailable');
     }
+  });
+
+  it('finds the newest target that fits and reads no page after it', async () => {
+    const { t, hub } = await world();
+    const ids: string[] = [];
+    for (let index = 0; index < 3; index += 1) ids.push((await create(t, { label: `T${index}` })).id);
+    const route = `GET /v1/workgroups/${t.wg}/deploy-targets`;
+    // pages of one target each
+    const list = hub.client.routes.get(route)!;
+    hub.client.on(route, (body, target) => list(body, target.replace('limit=20', 'limit=1')));
+    const labelled = (label: string) => findTarget(t.context, t.org, t.wg, (item) => item.secret?.label === label);
+    expect((await labelled('T1'))?.id).toBe(ids[1]);
+    expect(t.client.of(route)).toHaveLength(2);
+    expect(await labelled('none')).toBeNull();
+    expect(t.client.of(route)).toHaveLength(5);
+    // a hub that always says more: the search stops after its bound, and never says that there is none
+    hub.client.on(route, () => ({ targets: [hub.rows[0]], more: true }));
+    expect(await failure(() => labelled('none'))).toBe('unavailable');
+    expect(t.client.of(route)).toHaveLength(5 + MAX_PAGES);
   });
 });
 
@@ -370,6 +392,8 @@ describe('a row and its record', () => {
     ['a changer that is no user', () => ({ updated_by: 'x' })],
     ['an ask that is no list', () => ({ ask: {} })],
     ['an ask that is no user', () => ({ ask: ['x'] })],
+    ['fewer people to ask in all than it names', () => ({ ask: [OTHER], ask_total: 0 })],
+    ['a number of people to ask that is no whole number', () => ({ ask: [OTHER], ask_total: 1.5 })],
     ['a version below one', () => ({ version: 0 })],
     ['a version that is no number', () => ({ version: '1' })],
     ['a creation time out of form', () => ({ created_at: 'x' })],

@@ -17,7 +17,6 @@ from agent_runner.central import renewals as handed
 from agent_runner.crypto import central as crypto
 from agent_runner.crypto.log import vectors as v
 from agent_runner.orgs.book import book_for
-from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import refusals, renewal
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.sessions.records import time_text
@@ -220,8 +219,7 @@ def test_only_a_written_hand_over_keeps_what_was_noted_of_its_version(
 
     async def body(rig: Rig) -> None:
         record = await rig.pending()
-        async with store_session(rig.env.context.pool) as conn:
-            await refusals.note_renewed(conn, record, 2)
+        await refusals.note_renewed(rig.env.context, record, 2, DUE)
         rig.hub.answer = {"handed": True, "confirmed": True, "outcome": outcome}
         await rig.poller().tick(central(rig.env, OTHER), DUE + renewal.RETRY_S)
         assert await rig.rows() == []

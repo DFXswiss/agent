@@ -1,7 +1,7 @@
 """U-HUB-capacity (timing, rule E-87, ADR-1191): the stop and the resume of a placed work VM (ML-18,
 `agent_hub.workplace.store.stop` and `resume`, the body `{placement_id, action}` of
-`POST /v1/device/work-placements/cancel`), the target's report `stopped` and the job `workplace.kept` at a volume like
-production's.
+`POST /v1/device/work-placements/cancel`), the target's reports `stopped` and `ending` and the job `workplace.kept` at a
+volume like production's.
 
 The estate is the one of `test_placements_held_timing.py` (`_volume`): 200,000 ended and 600 running placements, of
 which `OWN` belong to the caller; those get a live session and one target that is online and announces
@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 
 from agent_hub.db.pool import transaction
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.features import WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.scheduler import occupancy
 from agent_hub.workplace import jobs, store
@@ -58,10 +59,13 @@ _LIVE_PLACEMENTS = (
 )
 """The caller's running placements belong to a session that lives, on a target that is online."""
 _ANNOUNCED = (
-    "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed')"
-    " WHERE id = %(target)s"
+    "UPDATE hub.device SET features = array_append(array_remove(features, 'work.placed'), 'work.placed'),"
+    f" runner_version = {KEPT_DISK_VERSION} WHERE id = %(target)s"
 )
-_RUNS = "UPDATE hub.work_placement SET state = 'running', kept_until = NULL, expires_at = %(lease)s WHERE id = %(id)s"
+_RUNS = (
+    "UPDATE hub.work_placement SET state = 'running', kept_until = NULL, ended_at = NULL, reason = NULL,"
+    " expires_at = %(lease)s WHERE id = %(id)s"
+)
 _ALL_STOPPED = (
     "UPDATE hub.work_placement SET state = 'stopped', kept_until = %(now)s WHERE state IN ('placed', 'running')"
 )
@@ -75,7 +79,10 @@ _ALL_RESUMED = (
 time are not."""
 BY_TARGET = "stopped by the target"
 """The target's report `stopped` of a running placement (`store.report`)."""
-PATHS = ("stop", "stop again", "resume", "resume again", "stop of a resume", BY_TARGET)
+END_ASKED = "ended for the target"
+"""The target's report `ending` of a running placement (`store.report`)."""
+EVENTS = {BY_TARGET: "stopped", END_ASKED: "ending"}
+PATHS = ("stop", "stop again", "resume", "resume again", "stop of a resume", *EVENTS)
 
 
 @pytest.fixture
@@ -131,7 +138,7 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
             body = {"placement_id": placement, "resumed_at": attempts.get(placement)}
             response = (
                 target.post(REPORT, json={**body, "event": action, "reason": "restart"})
-                if name == BY_TARGET
+                if name in EVENTS
                 else source.post(CANCEL, json={**body, "action": action})
             )
             seconds = time.perf_counter() - started
@@ -152,11 +159,12 @@ def test_a_stop_and_a_resume_answer_within_100_ms_at_production_volume(
         measured("resume", "resume", placement, "placed", locked=locked)
         measured("resume again", "resume", placement, "placed", locked=locked)
         measured("stop of a resume", "stop", placement, "stopped", locked=locked)
-        for again in (True, False):  # it runs again: for the target's report, and for the next round
+        for name in (*EVENTS, None):  # it runs again: for each report of the target, and for the next round
             with seeding(hub.pool) as connection:
                 connection.execute(_RUNS, {"id": placement, "lease": hub.clock() + store.ATTEMPT_LEASE})
-            if again:
-                measured(BY_TARGET, "stopped", placement, "stopped", locked=locked)
+            if name is not None:
+                state = "stopped" if name == BY_TARGET else "ended"
+                measured(name, EVENTS[name], placement, state, locked=locked)
     _report(figures, client, answers)
     assert set(figures) == {name + suffix for name in PATHS for suffix in ("", HELD)}
     assert {len(found) for found in figures.values()} == {TRIES}

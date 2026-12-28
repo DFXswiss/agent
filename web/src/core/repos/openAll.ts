@@ -6,9 +6,9 @@
 //   counts the whole list (`total`) in the same statement as the page, and names the repositories it holds no current
 //   read of (`uncounted`). Each row carries the hub's state, blockers, responsible task and person and who acts next.
 // - `readOpenAll`: the pages `pages` of one list, read one after the other from the first, each after the last row of
-//   the one before - the rows the end of the list or "Load all" asked for, read anew with every read of the page, so
-//   nothing of an earlier answer is kept (CONTRIBUTING "The frontend shows what the database holds"). The total and the
-//   next page are those of the last page read.
+//   the one before - the rows the end of the list asked for. With the answer of the pages before (`held`) only the ones
+//   that follow it are read; every other read of the page reads all of them anew. The total and the next page are those
+//   of the last page read.
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
 import { isRecord } from '../registry';
@@ -40,6 +40,67 @@ export type Blocker = (typeof BLOCKERS)[number];
 /** Who acts next. */
 export const NEXT = ['person', 'author', 'merge', 'ci', 'release'] as const;
 export type NextActor = (typeof NEXT)[number];
+/** Which state of its next step holds (ADR-3368): `idle` says that nothing works on the pull request, `hidden` that its
+ *  task lies in a workgroup the reader does not read. */
+export const WORK_KINDS = ['running', 'ordered', 'waiting', 'owner', 'idle', 'hidden'] as const;
+export type WorkKind = (typeof WORK_KINDS)[number];
+/** Who has the next step; the first four are named with their ID. */
+export const WORK_ACTORS = ['session', 'review', 'operation', 'test_run', 'hub', 'checks', 'github', 'owner'] as const;
+export type WorkActor = (typeof WORK_ACTORS)[number];
+/** The next steps, for `idle` what is missing (`agent_hub.coordinator.nextstep.STEPS`). */
+export const WORK_STEPS = [
+  'quick_checks',
+  'review_1',
+  'review_2',
+  'fix_review',
+  'fix_checks',
+  'rerun',
+  'conflict',
+  'closing',
+  'ask',
+  'write_back',
+  'hand_back',
+  'checks_pending',
+  'checks_held',
+  'light_missing',
+  'fork_head',
+  'auto_fix',
+  'conflict_list',
+  'rerun_pending',
+  'turn_open',
+  'no_change_yet',
+  'merge_unknown',
+  'review_running',
+  'quick_running',
+  'work_running',
+  'fix_running',
+  'other_job',
+  'person_asked',
+  'person_wait',
+  'ready_pending',
+  'merge_pending',
+  'change_unread',
+  'carry_pending',
+  'review2_unread',
+  'silent',
+  'person_merge',
+  'earlier_open',
+  'read_throttled',
+  'read_failed',
+  'not_tied',
+  'not_core',
+  'not_read_yet',
+  'merge',
+  'merge_queued',
+  'release_merge',
+  'work',
+  'no_task',
+  'not_led',
+  'not_seen',
+  'head_unread',
+  'unknown',
+] as const;
+export type WorkStep = (typeof WORK_STEPS)[number];
 /** The list's own filter "Age": open for longer than 24 hours, 7 days or 30 days. While the feature `pulls_age_filter`
  *  is on the query `age` is the page's instead (`core/pulls/age.ts`: `24h`, `3d`, `7d`; ADR-1516 section 11). */
 export const AGES = ['day', 'week', 'month'] as const;
@@ -49,6 +110,21 @@ export const SORTS = ['newest', 'oldest', 'changed', 'state'] as const;
 export const NO_TASK = 'none';
 /** The rows of one page of the hub (`agent_hub.pulls.every.OPEN_ALL_MAX`). */
 export const OPEN_ALL_PAGE = 50;
+
+/** What happens next on a pull request, as the hub worked it out and stored it (ADR-3368). A time the hub does not know is null. */
+export interface OpenWork {
+  readonly kind: WorkKind;
+  /** Null only for `hidden`. */
+  readonly step: WorkStep | null;
+  /** The hub's own word of a step that is `unknown`. */
+  readonly unknown: string | null;
+  readonly by: { readonly kind: WorkActor; readonly id: string | null } | null;
+  readonly since: string | null;
+  /** By when the state must have ended; for `idle` the latest time the hub acts again by itself. */
+  readonly until: string | null;
+  /** `until` passed, by the hub's clock. */
+  readonly overdue: boolean;
+}
 
 export interface OpenAllPull {
   /** The hub's ID of the pull request: the `after` of the next page. */
@@ -73,6 +149,8 @@ export interface OpenAllPull {
   readonly taskHidden: boolean;
   readonly personId: string | null;
   readonly next: NextActor;
+  /** Null until the hub worked it out for the first time. */
+  readonly work: OpenWork | null;
 }
 
 /** The filters and the order of one list ('' or absent: none). */
@@ -108,6 +186,38 @@ function task(value: unknown): OpenAllPull['task'] {
   if (value === null) return null;
   if (!isRecord(value) || !isText(value.id) || !(value.number === null || isCount(value.number))) invalid();
   return { id: value.id, number: value.number };
+}
+
+const isTextOrNull = (value: unknown): value is string | null => value === null || isText(value);
+
+function actor(value: unknown): OpenWork['by'] {
+  if (value === null) return null;
+  if (!isRecord(value) || !oneOf(WORK_ACTORS, value.kind) || !isTextOrNull(value.id)) invalid();
+  return { kind: value.kind, id: value.id };
+}
+
+function work(value: unknown): OpenWork | null {
+  if (value === null) return null;
+  if (
+    !isRecord(value) ||
+    !oneOf(WORK_KINDS, value.kind) ||
+    !(value.step === null || oneOf(WORK_STEPS, value.step)) ||
+    !isTextOrNull(value.unknown) ||
+    !isTextOrNull(value.since) ||
+    !isTextOrNull(value.until) ||
+    typeof value.overdue !== 'boolean'
+  ) {
+    invalid();
+  }
+  return {
+    kind: value.kind,
+    step: value.step,
+    unknown: value.unknown,
+    by: actor(value.by),
+    since: value.since,
+    until: value.until,
+    overdue: value.overdue,
+  };
 }
 
 function pull(value: unknown): OpenAllPull {
@@ -151,11 +261,13 @@ function pull(value: unknown): OpenAllPull {
     taskHidden: value.task_hidden,
     personId: value.person_id,
     next: value.next,
+    work: work(value.work),
   };
 }
 
-/** The query of one page: only the filters that are set, the default order left out. */
-export function openAllQuery(query: OpenAllQuery, after: string | null): URLSearchParams {
+/** The query of one page: only the filters that are set, the default order left out; `limit` the rows of the page
+ *  (null: the hub's `OPEN_ALL_PAGE`). */
+export function openAllQuery(query: OpenAllQuery, after: string | null, limit: number | null = null): URLSearchParams {
   const found = new URLSearchParams();
   if (query.kind !== 'feature') found.set('kind', query.kind);
   for (const name of ['repo', 'state', 'age'] as const) {
@@ -164,6 +276,7 @@ export function openAllQuery(query: OpenAllQuery, after: string | null): URLSear
   }
   if (query.person !== undefined && query.person !== null && query.person !== '') found.set('person', query.person);
   if (query.sort !== undefined && query.sort !== '' && query.sort !== SORTS[0]) found.set('sort', query.sort);
+  if (limit !== null) found.set('limit', String(limit));
   if (after !== null) found.set('after', after);
   return found;
 }
@@ -174,8 +287,9 @@ export async function loadOpenAll(
   org: string,
   query: OpenAllQuery,
   after: string | null,
+  limit: number | null = null,
 ): Promise<OpenAll> {
-  const search = openAllQuery(query, after).toString();
+  const search = openAllQuery(query, after, limit).toString();
   const route = `/v1/orgs/${encodeURIComponent(org)}/pulls/open-all`;
   const body = await context.client.request('GET', search === '' ? route : `${route}?${search}`);
   if (
@@ -202,16 +316,17 @@ export interface OpenPages extends OpenAll {
   readonly pages: number;
 }
 
-/** The pages `pages` of one list, one after the other from the first (module comment). */
+/** The pages `pages` of one list, one after the other from the first or after `held` (module comment). */
 export async function readOpenAll(
   context: TasksContext,
   org: string,
   query: OpenAllQuery,
   pages: number,
+  held: OpenPages | null,
 ): Promise<OpenPages> {
-  let answer = await loadOpenAll(context, org, query, null);
+  let answer: OpenAll = held ?? (await loadOpenAll(context, org, query, null));
   const pulls = [...answer.pulls];
-  for (let page = 1; page < pages && answer.next !== null; page += 1) {
+  for (let page = held?.pages ?? 1; page < pages && answer.next !== null; page += 1) {
     answer = await loadOpenAll(context, org, query, answer.next);
     pulls.push(...answer.pulls);
   }

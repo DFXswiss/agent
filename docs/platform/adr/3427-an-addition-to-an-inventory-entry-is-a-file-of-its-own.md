@@ -16,7 +16,7 @@ Status: Accepted (2026-12-27), on the owner's order of that day that a finished 
   In 13 of them code, tests or contracts conflicted, and in one both sides had changed the same Markdown text.
   In the other 10 both sides had only added lines to the same Markdown file, five times in an entry of the [hub call inventory](../hub-call-inventory.md).
 - An entry is one file already, but pull requests append their measurements to the end of the same few entries: V1, V7, V33 and F-PR2752 have more than 300 lines each.
-- Such a conflict makes the pull request unmergeable on GitHub and, being in a Markdown file, voids its reviews ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
+- Such a conflict makes the pull request unmergeable on GitHub and, being in a Markdown file, voided its reviews at that time ([ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md)).
 - The hub's records of the 680 pull requests into `develop` that were opened or merged from 2026-12-26 00:00 to 2026-12-27 21:00 UTC show what a new head costs.
   - 194 of the 592 merged ones have a time from their first finished head (Review 1 clean, light checks green) to the merge, all of 2026-12-27; for the others the hub has no head with both on record.
     The median is 2 minutes, one in ten took 29 minutes or more, and the longest took 342.
@@ -47,11 +47,12 @@ Status: Accepted (2026-12-27), on the owner's order of that day that a finished 
 
 - Until the last branch from before this decision is merged, two of them can still conflict in an entry.
 - A long entry has several files beside it; a person who reads it opens them too.
-- [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) stays as it is: a conflict in a Markdown file still voids a review.
+- [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) stayed as it was here; since [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) a conflict in a Markdown file voids no review, but such a conflict still costs a new head and its light checks.
 - Additions to ADRs and to the other inventories, the other five of the 10 merges, stay as they are.
 
 ## Alternatives considered
 
 - **`merge=union` in `.gitattributes`**: GitHub does not use it for its merge ([ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md)).
-- **Reviews that survive such a conflict**: the pull request would stay unmergeable on GitHub until it has a new head, and the owner's rule names only a pure base merge and a conflict in a CSV file.
+- **Reviews that survive such a conflict**: the pull request would stay unmergeable on GitHub until it has a new head, and the owner's rule then named only a pure base merge and a conflict in a CSV file.
+  Since [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) it names a conflict in a Markdown file and a commit of only CSV files too; the first reason stays.
 - **A blank line or a marker between additions**: both sides still insert at the same place, so git still sees a conflict.

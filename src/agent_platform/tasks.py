@@ -122,7 +122,7 @@ from agent_platform import attachments, autofix, customfields, ordertodos, remov
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
 from agent_platform.deviceretire import retired_devices
-from agent_platform.diagnose import WAITING, task_next
+from agent_platform.diagnose import WAITING, chosen_access, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
 from agent_platform.handling import Shown
@@ -309,7 +309,7 @@ def task_create(
     (`agent_platform.optimize`, ADR-097 section 1). `task` is the task ID to use (a new one by default), so that a
     caller can look the task up after a lost answer before it sends it again (`window new`, ADR-484); the hub refuses
     a second, newly sealed creation under a known ID (`id_conflict`). Without a `text` the main session starts without
-    a first prompt (`start`, KONZEPT E-56: the window, where the person types into Claude Code); `title` names such a
+    a first prompt (`start`, KONZEPT E-56: the window, where the person types to the agent); `title` names such a
     task and it is no analysis (`invalid_argument` otherwise). `handling` (ADR-1012, checked by the caller with
     `handling.chosen`) is sent as the task's handling and named in the answer; None sends none (the organization's
     default applies). `optional_mode` names a mode of `modes` that only a default named
@@ -891,7 +891,7 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
         "pr_links": row.get("pr_links"),
         "pr_open": row.get("pr_open"),
         "glance": glance_of(account, task),
-        "next": task_next(row),
+        "next": task_next(row, _main_row(answer), chosen_access(account, row)),
         **mode_view(account, org, row),
         "title": titles[-1] if titles else None,
         "events": removed.merged(
@@ -1074,7 +1074,8 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
         if opened["kind"] == autofix.CHAT_KIND and "body" in opened:
             opened["line"] = autofix.chat_line(opened["body"])
         events.append(opened)
-    now = _task_row(account, task)
+    answer = task_answer(account, task)
+    now = answer["task"]
     gaps = removed.placeholders(account, wg, task, after)
     last = max([last, *(gap["seq"] for gap in gaps)])
     chat = removed.merged(annotate(account, (org, wg, task), events, None), gaps)
@@ -1082,7 +1083,7 @@ def task_follow(account: Account, task: str, after: int, wait: int) -> dict[str,
         "task_id": task,
         "url": task_url(account, org, task),
         "state": now.get("state"),
-        "next": task_next(now),
+        "next": task_next(now, _main_row(answer), chosen_access(account, now)),
         "events": chat,
         "next_after": last,
         "unverified": skipped,

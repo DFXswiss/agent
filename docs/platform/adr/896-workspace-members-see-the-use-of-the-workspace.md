@@ -38,7 +38,8 @@ Asked which way to go, the owner decided on
    A subscription of the caller's workspace is one the caller's sessions may use through an
    organization the caller is an active member of: the scope of `shared` (ADR-703 §1, the one rule of ADR-788,
    `agent_hub.subscriptions.shared.usable_by`) - a further record of another owner whose use names an organization the
-   caller and the owner are both active members of, or the operator's pool while the platform log grants it to one of
+   caller and the owner are both active members of, one an organization of the caller owns (ADR-1892), or the
+   operator's pool while the platform log grants it to one of
    the caller's organizations.
    Its **workspace organizations** for the caller are those organizations (`Shared.orgs`,
    the ones of the pool `Shared.pooled`).
@@ -59,9 +60,9 @@ Asked which way to go, the owner decided on
    first, then every other organization of the caller and every one a shared subscription is usable through
    (`personName`, `nameOrgs` of the page); the hub sends user IDs, never names (ADR-073: names are sealed with the
    organization's key); the caller reads them in that organization anyway.
-   The owner's naming of the subscription itself stays that of ADR-754
-   (an organization share by its owner's member name on "My subscriptions", the pool without owner; "Who used how
-   much" by ID behind the copy control): the sealed name, address and note of a record stay its owner's. The usage
+   The subscription itself is named as [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6c decides:
+   by its e-mail address sealed for the reader's organization, never by its owner's member name, its ID behind the
+   copy control; the sealed name and note of a record stay its owner's. The usage
    answer carries, as it always did for another owner's subscription the caller used, the record's `owner_id`; the
    clients show no owner for a further record there (ADR-703 section 6), so the pool stays without owner on the page.
 4. **Outside the workspace nothing changes.**
@@ -92,10 +93,9 @@ Asked which way to go, the owner decided on
    A provider the platform adds later gets its lines without a change here.
    The use of a record goes with the record (`ON DELETE CASCADE`, of either kind), so no line stands for a removed one and none is without a provider.
 7. **Out of scope.**
-   The operator's token files (KOR-50) have no rows in `hub.subscription_usage` (ADR-103 §1: the
-   runner sends `subscription_id: null` for them), so neither the chart nor the overview can count their use; that
-   needs a change of the runner.
-   (Amended by §8: the chart of a workspace counts them, from `hub.token_usage`.)
+   Until 2026-12-27 sessions also ran on the operator's token files (KOR-50), which have no rows in `hub.subscription_usage` (ADR-103 §1: the
+   runner sent `subscription_id: null` for them), so neither the chart nor the overview can count their use of that time.
+   (Amended by §8: the chart of a workspace counts it, from `hub.token_usage`.)
    (Amended by [ADR-2880](2880-the-token-use-per-hour-is-read-from-day-rows.md): this answer and that of §8 are read from stored day rows, with the same figures.)
 8. **The whole workspace in the chart** (amendment of 2026-12-12, WS-HOURS).
    The owner on the page "My subscriptions",
@@ -109,7 +109,7 @@ Asked which way to go, the owner decided on
       it or not - adds its delta to `hub.token_usage` per five-minute slot, session, person, access kind and model
       (hub migration `20261212095519_token_usage`, `agent_hub.subscriptions.tokens`): the slot and the person of
       `subscription_usage` (`triggered_by` when that person wrote a prompt of the task, else the session's owner), the
-      session's organization, and the access kind - `pool` (the operator's pool records and token files),
+       session's organization, and the access kind - `pool` (the operator's pool records; until 2026-12-27 also token files),
       `own_subscription` (the primary record of the session's owner), `shared` (a record released to the session's
       organization), else by the runner's `access_origin` and the session's `model_access`: `platform`, `own_key`,
       `own_subscription`, `unknown` for an older runner that names nothing.
@@ -144,7 +144,7 @@ Asked which way to go, the owner decided on
       a person active in two or more organizations sees more on that page than in the chart of one of them.
       The chart
       adds the use on access that page does not list - a member's own subscription that is not listed for the viewer,
-      an API key, the platform's access, the operator's token files.
+       an API key, the platform's access, and for the time until 2026-12-27 the operator's token files.
       The chart's note says so.
    e. **Feature switch.**
    The route and the chart are behind `workspace_usage` (ADR-906 §11, `src/agent_hub/features.json`); off, the route is no route and the page draws the chart of §6.
@@ -161,8 +161,9 @@ Asked which way to go, the owner decided on
 - `GET /v1/me/subscriptions/usage` lists more subscriptions for a member (the workspace's, when used), each with its
   people and their sessions: the answer grows with the organization's use.
   Its bound of subscriptions grows from 1000
-  to 6200 (`usage.MAX_ANSWER`: 200 own records, the workspace up to the 5000 of the list, `shared.SHARED_ANSWER`, and
-  1000 others); like the list (ADR-788 section 2 l), an answer above it is logged (`subscriptions_usage_over_answer`)
+  to 6200 (since 2026-12-27 6400; `usage.MAX_ANSWER`: 200 own records of each agent program, the workspace up to the
+  5000 of the list, `shared.SHARED_ANSWER`, and 1000 others); like the list
+  (ADR-788 section 2 l), an answer above it is logged (`subscriptions_usage_over_answer`)
   and never cut - what a member may see is shown, and a workspace that large must page the answer first.
   The bound of
   10 000 people per subscription and of 500 sessions per person (`by_session`) is unchanged.

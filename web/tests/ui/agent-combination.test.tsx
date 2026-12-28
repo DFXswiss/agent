@@ -57,15 +57,17 @@ const stored = (triple: typeof CLAUDE, model: string | null = null) => ({
   set_by: '0193002d-0000-7000-8000-000000000001',
   set_at: '2026-12-12T10:00:00.000Z',
 });
-/** The migrated default: Claude Code with the creator's current access. */
+/** The migrated default: the creator's current access, from which the hub chooses the program. */
 const MIGRATED = {
-  agent_program: 'claude-code',
+  agent_program: 'auto',
   provider_family: null,
   access_kind: null,
   model_id: null,
   set_by: null,
   set_at: null,
 };
+/** What a hub says that chooses the program of a task without a combination among the first and the second one. */
+const CHOOSES = { agent_program_choice: true };
 const OWNER = 'owner_decision_open';
 const ROWS = [row(CLAUDE), row(DFX), row(CODEX), row(AGY)];
 /** A model of a relayed family as the hub lists it (`org-models.response.json`, ADR-1027): a model of the hub's table
@@ -219,7 +221,7 @@ describe('the field "Agent" of a new task', () => {
     await waitFor(() => expect(router.state.location.search).toBe('?tab=terminal'));
   });
 
-  it('sends another combination with a model of its family only, and opens the chat of its task', async () => {
+  it('sends another combination with a model of its family only, and opens its terminal tab', async () => {
     const { t, router } = await composer({
       answer: (world, body) => created(world, body, { ...CODEX, model_id: 'gpt-5.2-codex' }),
     });
@@ -233,6 +235,17 @@ describe('the field "Agent" of a new task', () => {
     fireEvent.change(model, { target: { value: 'gpt-5.2-codex' } });
     const body = await send(t);
     expect(body).toMatchObject({ ...CODEX, model_id: 'gpt-5.2-codex' });
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=terminal'));
+  });
+
+  it('opens the chat of a task of the third program, which has no terminal tab', async () => {
+    const { t, router } = await composer({
+      answer: (world, body) => created(world, body, { ...AGY, model_id: null }),
+    });
+    fireEvent.change(await screen.findByTestId('composer.agent'), {
+      target: { value: 'antigravity-cli/google/api_key' },
+    });
+    expect(await send(t)).toMatchObject(AGY);
     await waitFor(() => expect(router.state.location.search).toBe('?tab=chat'));
   });
 
@@ -365,7 +378,7 @@ describe('the field "Agent" of a new task', () => {
   it("starts on the creator's current access for the migrated default and then names no combination", async () => {
     let posts = 0;
     const { t } = await composer({
-      workgroup: () => ({ devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
+      workgroup: () => ({ ...CHOOSES, devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
       answer: (world, body) => {
         posts += 1;
         if (posts === 1) throw new HubError('unavailable', 503);
@@ -374,13 +387,13 @@ describe('the field "Agent" of a new task', () => {
     });
     const select = await screen.findByTestId('composer.agent');
     expect(select).toHaveValue('');
-    expect(texts(select)[0]).toBe('Claude Code – your current access (workgroup default)');
-    // the whole model list of today, the person's default model - never a model of a relayed family (the hub refuses it
-    // for a task that runs the first program)
+    expect(texts(select)[0]).toBe('Your current access, agent chosen automatically (workgroup default)');
+    // the models of both programs, the person's default model - never one of the third program, which the hub never
+    // chooses by itself
     expect(screen.getByTestId('composer.model')).toHaveValue('');
     expect(texts(screen.getByTestId('composer.model'))).toContain('Opus 5.5');
-    expect(texts(screen.getByTestId('composer.model'))).not.toContain('gpt-5.2-codex');
-    expect(texts(screen.getByTestId('composer.model'))).not.toContain('gemini-4-neon-medium');
+    expect(texts(screen.getByTestId('composer.model')).join()).toContain('gpt-5.2-codex');
+    expect(texts(screen.getByTestId('composer.model')).join()).not.toContain('gemini-4-neon-medium');
     const first = await send(t);
     for (const field of ['agent_program', 'provider_family', 'access_kind', 'model_id'])
       expect(first).not.toHaveProperty(field);
@@ -392,6 +405,35 @@ describe('the field "Agent" of a new task', () => {
     await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
     expect(t.client.of('POST /v1/tasks')[1]!.body).not.toHaveProperty('agent_program');
   });
+
+  it.each(['gpt-5.2-codex', 'claude-fable-5-2'])(
+    'sends the model %s with the current access and no combination: it decides the program',
+    async (model) => {
+      const { t } = await composer({
+        workgroup: () => ({ ...CHOOSES, devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
+      });
+      await screen.findByTestId('composer.agent');
+      fireEvent.change(screen.getByTestId('composer.model'), { target: { value: model } });
+      const body = await send(t);
+      expect(body.model_id).toBe(model);
+      expect(body).not.toHaveProperty('agent_program');
+    },
+  );
+
+  it.each(['claude-code', 'auto'])(
+    "offers the first program's models alone under the migrated default %s of a hub that does not say it chooses",
+    async (program) => {
+      await composer({
+        workgroup: () => ({
+          devices: [{}],
+          agent_default: { ...MIGRATED, agent_program: program },
+          agent_combinations: ROWS,
+        }),
+      });
+      await screen.findByTestId('composer.agent');
+      expect(texts(screen.getByTestId('composer.model')).join()).not.toContain('gpt-5.2-codex');
+    },
+  );
 
   it('shows the refusal owner_decision_open of the hub with its text', async () => {
     const { t } = await composer({
@@ -498,7 +540,7 @@ describe('the agent on the task page', () => {
     return { t, router };
   }
 
-  it('names program, family, access kind and model, and has no Claude Code terminal for another program', async () => {
+  it('names program, family and access kind, and the terminal tab by the program', async () => {
     await page({ combination: { ...CODEX, model_id: 'gpt-5.2-codex' } });
     const line = screen.getByTestId('task.combination');
     // the model has its one place on the tab "Details" (E-61): not repeated in this line
@@ -506,6 +548,7 @@ describe('the agent on the task page', () => {
     expect(line).toHaveAttribute('data-program', 'codex-app-server');
     expect(line).toHaveAttribute('data-family', 'openai');
     expect(line).toHaveAttribute('data-kind', 'api_key');
+    expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent(/^Codex$/);
     expect(screen.getByTestId('task.tabs')).not.toHaveTextContent('Claude Code');
     expect(screen.queryByTestId('task.combination.unavailable')).toBeNull();
   });
@@ -519,7 +562,7 @@ describe('the agent on the task page', () => {
     expect(screen.queryByTestId('task.combination.unavailable')).toBeNull();
   });
 
-  it('opens the shared chat where the address asks for the terminal of another program', async () => {
+  it('opens the shared chat where the address asks for the terminal of the third program', async () => {
     await page({ combination: { ...AGY, model_id: null }, tab: 'terminal' });
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout', 'terminal');
     // the bar marks the chat it shows, not the first tab
@@ -528,10 +571,17 @@ describe('the agent on the task page', () => {
     expect(screen.queryByTestId('task.tabs.terminal')).toBeNull();
   });
 
-  it('keeps the terminal of a Claude Code task, and shows nothing of the agent while the switch is off', async () => {
-    await page({ combination: { ...CLAUDE, model_id: null }, tab: 'terminal' });
+  it.each([
+    [CLAUDE, 'Claude Code'],
+    [CODEX, 'Codex'],
+  ])('opens the terminal tab of the first and the second program under its name (%#)', async (triple, name) => {
+    await page({ combination: { ...triple, model_id: null }, tab: 'terminal' });
     expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal');
-    cleanup();
+    expect(screen.getByTestId('task.tabs.terminal')).toHaveTextContent(name);
+    expect(screen.getByTestId('task.terminal')).toHaveAccessibleName(name);
+  });
+
+  it('shows nothing of the agent of a Claude Code task while the switch is off', async () => {
     await page({ combination: { ...CLAUDE, model_id: null }, on: false });
     expect(screen.queryByTestId('task.combination')).toBeNull();
     expect(screen.getByTestId('task.tabs')).toHaveTextContent('Claude Code');
@@ -760,10 +810,10 @@ describe('the section "Default agent" of the workgroup settings', () => {
     await section({ workgroup: () => ({ devices: [], agent_default: MIGRATED, agent_combinations: ROWS }) });
     const agent = await screen.findByTestId('wg-settings.agent-default.agent');
     expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent(
-      "Claude Code with the access of each task's creator",
+      "Chosen automatically for each task from its creator's accesses",
     );
     expect(agent).toHaveValue('claude-code/claude/subscription');
-    expect(texts(agent)).not.toContain('Claude Code – your current access (workgroup default)');
+    expect(texts(agent)).not.toContain('Your current access, agent chosen automatically (workgroup default)');
   });
 
   it('keeps a stored model the list does not offer as the current value', async () => {

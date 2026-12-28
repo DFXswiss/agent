@@ -31,7 +31,8 @@
 // The landing page has the compact look the owner chose on 2026-12-18: the heading "<org> · Open PRs" with
 // "Agent API · HH:MM:SS · every 20 s" beside it - the time the page last read the hub, never a claim on how fresh
 // GitHub's figures are -, the hub's summary in one line, and the three-column table in its card, at most 680 px wide
-// in the middle of the shared page (`Page`), with rows of 52 px from `md`.
+// in the middle of the shared page (`Page`), with rows of 52 px from `md`. The heading and the chart of the history
+// above it span the whole content column (ADR-3757: a chart always fills the full width).
 //
 // One read of the org runs at a time: a live frame, "Reload" or the fallback that comes while one runs asks for at most
 // one follow-up read, which starts when it ends, so frames faster than the answers neither pile up reads nor starve
@@ -71,7 +72,8 @@ import { personName } from '../../names/names';
 import { AGE_KEY } from '../../../core/pulls/age';
 import { ALL, MINE, PERSON_KEY } from '../../../core/pulls/filters';
 import { pullsOnePageOn } from '../../../core/work/features';
-import { useNamedChoices, usePersonChoice } from './filters';
+import { AgeFilter } from './age';
+import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
 
 /** `path` with the chosen person's query and the chosen age (ADR-1516 section 11) as `useNamedChoices` names them, so a
  *  link keeps the choices ('' adds nothing). */
@@ -223,15 +225,16 @@ interface ReadControl<T> {
 /** The counts of `org`, read again on every live frame, on "Reload" and as the visible-only fallback, one read at a
  *  time with at most one follow-up (module comment). A failed read drops the rows it replaced, so no figure looks
  *  current that is not; the time of the newest answer stays. With `ready` false (the chosen person is not known yet,
- *  `usePersonChoice`) nothing is read. */
+ *  `usePersonChoice`) nothing is read; with `limit` only the first repositories of the setting are. */
 export function useOpenCounts(
   org: string,
   person: string | null,
   age: string | null = null,
   ready = true,
+  limit: number | null = null,
 ): OpenCountsRead {
-  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age);
-  return useOrgRead(org, `${person ?? ''} ${age ?? ''}`, ready ? load : null);
+  const load = (tasks: TasksContext) => loadOpenCounts(tasks, org, person, age, limit);
+  return useOrgRead(org, `${person ?? ''} ${age ?? ''} ${limit ?? ''}`, ready ? load : null);
 }
 
 /** A read of `org` under `key` (what else it depends on, for example a repository and a page), run as the module
@@ -501,7 +504,7 @@ export function useColumns(org: string): Column<OpenCount>[] {
 function Landing({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const { choice, person } = usePersonChoice();
-  const read = useOpenCounts(org, person);
+  const read = useOpenCounts(org, person, null, true, OVERVIEW_LIMIT);
   const answer = read.answer;
   const columns = useColumns(org);
   // the summary (C14): the hub's two figures as they are (E-58)
@@ -520,7 +523,9 @@ function Landing({ org }: { readonly org: string }) {
   ];
   return (
     <Page testId="open-pulls">
-      <div className="mx-auto flex w-full min-w-0 max-w-[680px] flex-col gap-3">
+      {/* the heading and the chart across the whole content column: a chart fills the full width and never stands in
+          the narrow column of the table below (ADR-3757) */}
+      <div className="flex w-full min-w-0 flex-col gap-3" data-testid="open-pulls.top">
         <header className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
           <Heading org={org} />
           <ReadAt at={read.readAt} />
@@ -529,13 +534,15 @@ function Landing({ org }: { readonly org: string }) {
             directly after it (`OpenPullHistory`, ADR-1516 section 8, ADR-796 section 10); the filter "Responsible
             person" stands above the table and the chart reads its choice from the address as well */}
         <OpenPullHistory org={org} />
+      </div>
+      <div className="mx-auto flex w-full min-w-0 max-w-[680px] flex-col gap-3">
         <Read read={read} />
         {/* one summary in every state, so the filter keeps its place in the tree (and its focus) while a new choice is
             read: the hub's figures and the table only with an answer that names repositories, never a stale one */}
         <Overview
           figures={answer !== null && answer.repos.length > 0 ? figures(answer) : []}
           inline
-          total={answer?.repos.length ?? 0}
+          total={answer?.reposTotal ?? 0}
           limit={OVERVIEW_LIMIT}
           allTo={allReposPath(org, choice)}
           testId="open-pulls.overview"
@@ -652,15 +659,19 @@ function OpenPullLine({ item }: RowProps<OpenCount>) {
 
 function All({ org }: { readonly org: string }) {
   const { t } = useI18n();
-  const { choice, person } = usePersonChoice();
-  const read = useOpenCounts(org, person);
+  const { person, ready } = usePersonChoice();
+  const { age } = useAgeChoice();
+  const named = useNamedChoices();
+  const read = useOpenCounts(org, person, age, ready);
   const filter = usePersonFilter(org);
   const filters = useMemo(() => [filter], [filter]);
   return (
     <FullListPage<OpenCount>
       title={t('repos.open.all.title')}
-      back={{ to: openPullsPath(org, choice), label: t('repos.open.title') }}
+      back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.title') }}
+      intro={<AgeFilter />}
       filters={filters}
+      filteredByHub
       listId="open-pulls.all"
       items={read.answer?.repos ?? []}
       getKey={(item) => item.repo}

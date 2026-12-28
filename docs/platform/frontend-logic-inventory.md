@@ -36,12 +36,11 @@ end tracks them.
 ## Moved already
 
 - **"Abos" figures** (net free per subscription, headline, Fable variant, history curve, 7-day preview, "usable now x
-  of y", next release, least-free order, token-file state): moved by pull request #637 (task `01a24219-07a5`).
+  of y", next release, least-free order): moved by pull request #637 (task `01a24219-07a5`).
   The hub
   computes them (`GET /v1/me/subscriptions/summary`, `agent_hub.subscriptions.summary`, ADR-091 §3e); the page and the
   tool (`subscriptions summary`) show them as they are.
-  "Model access and quotas" shows the hub's `free_percent` and
-  `release_at` of each token file since pull request #898 (owner rule 2026-12-10); `freePercent` of
+  "Model access and quotas" shows no figure since 2026-12-27, only whether the organization may use the operator's pool (`operator.granted`; from pull request #898 until then the hub's `free_percent` and `release_at` of each token file); `freePercent` of
   `core/credentials/quotas.ts` is gone.
   Since #898 the hub also decides which subscription records verify, counts the
   subscriptions of the tile "Needs a decision" (`subscription_requests`) and the totals of "Who started whom".
@@ -147,12 +146,12 @@ end tracks them.
 
 ### M4 Subscription status and model access (after #637)
 
-- Where (web): `core/subscriptions/subscriptions.ts:108,112,118,667` `needStatus`, `asksOwner`, `ownerAsks`, `ownerRequests`
+- Where (web): `core/subscriptions/subscriptions.ts:121,125,131` `needStatus`, `asksOwner`, `ownerAsks`
   - What: status from `need`, "asks the owner", the decision list (its count in the tile is the hub's `subscription_requests` since #898; the need of an unreadable reading is the hub's, `store.need_of`)
   - Moved by #1143: the figure "Action needed" of "My subscriptions" and its list "Waiting for your login or check" (with the full list `/subscriptions/all?waiting=1`) are the page's rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary` (`core/subscriptions/overview-view.ts` `waiting`); `asksOwner` decides them only for an older hub without that field.
   - Changed by #2859: `/subscriptions` lists nothing; its number of the waiting ones is the hub's `count` of `owner_requests`, and the rule above decides the rows of `/subscriptions/all?waiting=1` alone.
     Whether an organization's wait for its admin says the hub's `org_subscription_requests` (`GET /v1/me/attention/summary`); the page counts no keys or rows and compares no counters (SUB-OVERVIEW-COUNTS).
-  - Moved by #1233: by the same rule (`ownerAsks`) the number "action needed" of every category and provider line of `/subscriptions` (`TotalLine`; since #2859 the hub's `asking`) and the subscriptions of "Needs a decision" on the home page (`ownerRequests`) are the rows the hub names in `owner_requests`; `asksOwner` decides them only while the hub names none.
+  - Moved by #1233: by the same rule (`ownerAsks`) the number "action needed" of every category and provider line of `/subscriptions` (`TotalLine`; since #2859 the hub's `asking`) and the subscriptions of "Needs a decision" on the home page (since #3401 only their number) are the rows the hub names in `owner_requests`; `asksOwner` decides them only while the hub names none.
   - Hub data: `need` (`hub/subscriptions/need.py`)
   - CLI twin: `cli/subscriptions.py:340`
   - Target: `need.status`, `need.asks_owner` per item
@@ -167,10 +166,10 @@ end tracks them.
   - CLI twin: `cli/modelaccess.py:78`, `cli/inbox.py:134`
   - Target: done
 - Where (web): `ui/settings/sections/model-quotas/index.tsx:43`
-  - What: moved by #898: the release of a token file is the hub's `release_at`, what is left its `free_percent`
+  - What: gone since 2026-12-27: the section names no token file, only the hub's `operator.granted` (moved by #898 before)
   - Hub data: org quotas
   - CLI twin: no
-  - Target: done (`release_kind` not needed: the page names an exhausted one by its state)
+  - Target: done
 - Where (web): `core/credentials/model.ts:97` `modelChoices`
   - What: models for "auto" = intersection; the hub accepts the union (`hub/me/routes.py:257`)
   - Hub data: `GET /v1/config`

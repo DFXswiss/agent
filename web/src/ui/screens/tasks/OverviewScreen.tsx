@@ -41,7 +41,7 @@ import { Link, useParams } from 'react-router-dom';
 import { QUERY_TEXT_KEY, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
-import { isWorkState, withWorkState } from '../../../core/tasks/workStates';
+import { isWorkState, withDoneToday, withWorkState } from '../../../core/tasks/workStates';
 import { NONE, ORDERS, type Order, parseFilter, withOpen, withQuery } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
 import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
@@ -81,9 +81,9 @@ import { PickerSelect } from '../../lists/PickerSelect';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
-import { DeployApprovalList } from '../home/DeployApprovals';
+import { DeployApprovalsLink } from '../home/DeployApprovals';
 import { CaptureForm } from './CaptureForm';
-import { FirstTask, workgroupLabel } from './FirstTask';
+import { FirstTask } from './FirstTask';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { useRangeMode } from './useRangeMode';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
@@ -175,11 +175,24 @@ const VIEW_KEYS = [
 ] as const;
 /** The task state (`?work_state=`, one of the five states of the DFX Work design, `core/tasks/workStates.ts`). */
 const WORK_STATE = 'work_state';
+/** Only the tasks finished today (`?done_today=1`, the list of Home's tile "Finished today"), of the hub's day. */
+const DONE_TODAY = 'done_today';
 /** The text of a query of the query language (`#query=`, ADR-906 section 6, WM-11): in the fragment, like the search
  *  text, because it names sealed names and title words (`FRAGMENT_KEYS`); only while the hub has work management on; a
  *  saved view keeps none (the saved filter keeps a query, `QueryBar`). */
 const QUERY = QUERY_TEXT_KEY;
-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT, WORK_STATE, QUERY];
+const KEYS: readonly string[] = [
+  ...VIEW_KEYS,
+  SITUATION,
+  OPEN,
+  CAPTURE,
+  VIEW,
+  GROUP,
+  KEPT,
+  WORK_STATE,
+  DONE_TODAY,
+  QUERY,
+];
 /** A button among the tools of the page's head (the design's quiet button). */
 const HEAD_BUTTON =
   'inline-flex min-h-11 items-center rounded border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 ' +
@@ -270,8 +283,6 @@ export function OverviewScreen() {
   const directories = useDirectories(all);
   const directory = useDirectory(org, state !== null);
   const now = useNow(true, 30_000);
-  // the open deploy requests that lead "Waiting for me" (ADR-849 section 7), as `DeployApprovalList` read them
-  const [deploys, setDeploys] = useState(0);
   // the state of the list in its address (module comment)
   const { values: keyed, write } = useUrlFilters(KEYS);
   const columnParams = useColumnParams();
@@ -385,6 +396,8 @@ export function OverviewScreen() {
   // the task state of the filter bar (`?work_state=`): the hub's filter of the list key, so the list and the counters
   // hold exactly the tasks of that state (`withWorkState`)
   const workState = isWorkState(address[WORK_STATE]) ? address[WORK_STATE] : null;
+  // "Finished today" of Home (`?done_today=1`): the hub's filter in the zone Home's counters are read in (none)
+  const doneToday = address[DONE_TODAY] === YES;
   // the query of the query language (ADR-906 section 6, WM-11): its hub part joins the list key, its browser part
   // narrows the loaded rows (`useQuery`); a text that is no query applies nothing and says why
   const queryText = personOn ? address[QUERY]! : '';
@@ -395,7 +408,10 @@ export function OverviewScreen() {
   // joined beyond the bounds of a hub tree they stay the browser's (`hubRangesFit`)
   const rangeMode = useRangeMode();
   const key = withQuery(
-    withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
+    withDoneToday(
+      withWorkState(withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly), workState),
+      doneToday ? null : false,
+    ),
     withTableQuery(query.hub, table.filters, rangeMode, openOnly),
   );
   // the fit counts what the list and the counters send: the open clause the key adds is part of the hub's tree
@@ -542,7 +558,13 @@ export function OverviewScreen() {
     table.notUnique ||
     ticketFiltered(activeTickets);
   const filtered =
-    others || mine || workState !== null || situation !== null || search.trim() !== '' || queryText.trim() !== '';
+    others ||
+    mine ||
+    doneToday ||
+    workState !== null ||
+    situation !== null ||
+    search.trim() !== '' ||
+    queryText.trim() !== '';
   // "Reset" of the filter card clears every filter in one change of the address - the search, the situation, the task
   // state, "My tasks", the order and every other filter - and the ones of the page's state
   const resetChanges = {
@@ -555,6 +577,7 @@ export function OverviewScreen() {
     [MINE]: null,
     [SITUATION]: null,
     [WORK_STATE]: null,
+    [DONE_TODAY]: null,
     [SORT_KEY]: null,
     [QUERY]: null,
     ...ticketChanges(NO_FILTERS),
@@ -639,6 +662,16 @@ export function OverviewScreen() {
   // a column taken out of the table), and "Only not unique" without its column: each named in words with what clears
   // it, below "More filters and counts" (no chips: the design has none)
   const active: readonly ActiveFilter[] = [
+    ...(doneToday
+      ? [
+          {
+            key: DONE_TODAY,
+            label: t('tasks.column.status'),
+            value: t('attention.overview.done'),
+            onRemove: () => write({ [DONE_TODAY]: null }),
+          },
+        ]
+      : []),
     ...table.filters
       .filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))
       .map((item) => ({
@@ -929,32 +962,23 @@ export function OverviewScreen() {
       {list !== null && situation !== null ? (
         // a situation of the start page: its tasks as the hub's attention list of the route's organization, searched
         // by the title of the filter card
-        <AttentionGroup
-          org={org}
-          category={list.category}
-          filter={list.filter}
-          title={t(`attention.counter.${situation}`)}
-          empty={t(`tasks.situation.empty.${situation}`)}
-          state={state}
-          userId={userId}
-          directory={directory}
-          now={now}
-          query={search}
-          // "Waiting for me" starts with the open deploy requests that wait for the reader (ADR-849 section 7), which
-          // the hub counts in it
-          // and stands for them, so once they were read the list says nothing waits only while neither waits
-          {...(situation === MINE && {
-            lead: (
-              <DeployApprovalList
-                org={org}
-                wgName={(id) => workgroupLabel(t, directory, state, id)}
-                onCount={setDeploys}
-                testId="tasks.situation.deploys"
-              />
-            ),
-            leading: deploys,
-          })}
-        />
+        <>
+          {/* what waits for the reader and is no task: the open deploy requests (ADR-849 section 7), which the hub counts
+              in "Waiting for me", at their own page */}
+          {situation === MINE && <DeployApprovalsLink org={org} testId="tasks.situation.deploys" />}
+          <AttentionGroup
+            org={org}
+            category={list.category}
+            filter={list.filter}
+            title={t(`attention.counter.${situation}`)}
+            empty={t(`tasks.situation.empty.${situation}`)}
+            state={state}
+            userId={userId}
+            directory={directory}
+            now={now}
+            query={search}
+          />
+        </>
       ) : (
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
           {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}

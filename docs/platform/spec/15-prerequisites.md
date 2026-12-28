@@ -57,7 +57,7 @@ justification or a handling.
   - Now: root-signed switch `open_platform_invites`; off until the owner names it; without the role a user lists and revokes only its own invitations
 - #: g
   - Former approval: a session without model access ended `model_access_unavailable`
-  - Now: the chat offers its owner the connection; the hub continues the task by itself once a model credential is stored (ADR-079 §4)
+  - Now: the chat offers its owner the connection; the hub continues the task by itself once a model credential that serves it is stored, of either agent program (ADR-079 §4)
 - #: h
   - Former approval: an empty balance made the task wait without anybody being told
   - Now: the operators are asked once per occasion; the person sees that credit has been requested
@@ -251,7 +251,7 @@ packages that add them.
   - Class: `option`
   - Why it is needed: a task's combination never falls back to another one (E-81, ADR-1027 §6), so it fails visibly when it cannot run: no device announces its program (`device_runtime`), the owner holds no record of its access kind (`credential`),
     the central model relay is not there (`relay`), the switch `multi_agent` is off (`feature_off`), a further program cannot run a subagent, a rights profile or a restore yet (`subagents`, `profile`, `restore`), or a subscription login of a new family waits for the owner's decision (`owner_decision_open`)
-  - Handling: the step the platform starts (E-05): the task waits and is placed by itself as soon as a device announces the program; the owner stores the missing record; otherwise the user creates a task with another combination
+  - Handling: the step the platform starts (E-05): the task waits and is placed by itself as soon as a device announces the program; the owner stores the missing record from the card in the chat, and the hub continues the task by itself (ADR-079 §4); otherwise the user creates a task with another combination
   - Started by: hub, user
 - Code: `community_epoch_exists`
   - Where: community
@@ -733,7 +733,7 @@ packages that add them.
   - Where: session failure
   - Class: `technical`
   - Why it is needed: a session cannot work without a model; an explicit own-access preference is the user's voluntary choice (E-11) and is never replaced by paid access
-  - Handling: the step the platform starts (E-05): the chat shows the owner the card that connects the Claude subscription; once a model credential is stored the hub continues the task by itself (ADR-079 §4); with a model credential already stored the platform could not use it and starts the session again by itself (HOT-51, ADR-371, at most three times in a row)
+  - Handling: the step the platform starts (E-05): the chat shows the owner the card that connects the access; once a model credential that serves the task is stored the hub continues the task by itself (ADR-079 §4); with a model credential already stored the platform could not use it and starts the session again by itself (HOT-51, ADR-371, at most three times in a row)
   - Started by: web client (card), hub (continuation)
 - Code: `model_not_allowed`
   - Where: operation, session failure
@@ -1186,9 +1186,9 @@ packages that add them.
   - Handling: the step the platform starts (E-05): the status is ignored and listed with its reason; the request stays as the accepted entries say
   - Started by: agent tool
 - Code: `subscription_duplicate_account`
-  - Where: request (`PUT /v1/me/credentials/claude_subscription` with `account_ref`)
+  - Where: request (`PUT /v1/me/credentials/claude_subscription` or `openai_subscription` with `account_ref`)
   - Class: `input`
-  - Why it is needed: the uploaded Claude login belongs to an account that is already a subscription of one of the user's organizations; as an own subscription it would come first in the selection and spend the same quota twice (HOT-39, ADR-081 §8)
+  - Why it is needed: the uploaded login belongs to an account that is already a subscription of the same program of one of the user's organizations; as an own subscription it would come first in the selection and spend the same quota twice (HOT-39, ADR-081 §8)
   - Handling: the step the platform starts (E-05): nothing is stored; `claude sync`, `claude connect` and `claude watch` say so once and stop storing that account, `claude service install` installs nothing; the user's sessions are served by the organization's subscription
   - Started by: agent tool
 - Code: `target_mismatch`

@@ -4,11 +4,24 @@
 import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
-import { loadSubscriptions } from '../../../src/core/subscriptions/subscriptions';
-import { loadOwnManaged, type OwnManaged, unreadCode } from '../../../src/core/subscriptions/ownmanage';
+import { NEED_LOADING } from '../../../src/core/subscriptions/onelist';
+import {
+  keptNeeds,
+  listedRows,
+  listSubscriptions,
+  loadSubscriptions,
+  openSubscriptions,
+  ownNeeds,
+  shownEmail,
+  type SubscriptionRow,
+  unloaded,
+  withNeeds,
+} from '../../../src/core/subscriptions/subscriptions';
+import { loadOwnManaged, type OwnManaged, type Reading, unreadCode } from '../../../src/core/subscriptions/ownmanage';
 import { manageWorld, MINE, programBody, SEAT } from '../credentials/manage-hub';
 import { A, B, body, ORG, reading, world } from '../credentials/sub-hub';
 import { actor, TS } from '../log/world';
+import { ownedEntry } from '../../ui/addresses-world';
 import { SUMMARY } from './answer';
 
 const LIST = 'GET /v1/me/subscriptions';
@@ -21,7 +34,8 @@ const LOGIN = {
   email: 'own@example.com',
 };
 const unavailable = () => {
-  throw new HubError('unavailable', 503);
+  // an answer the page cannot use: a failure the read does not ask again, unlike a 503 (`ordered`)
+  throw new HubError('unavailable', 200);
 };
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -30,22 +44,30 @@ const second = (hub: World['hub'], content: unknown = LOGIN, extra: Parameters<W
   hub.add(SECOND, content, { kind: 'openai_subscription', primary: true, ...extra });
 
 /** A read that keeps its parts. */
-function parts(shown: OwnManaged | null = null) {
+function parts(shown: OwnManaged | null = null, live = () => true) {
   const seen: OwnManaged[] = [];
-  return { seen, reading: { shown, onPart: (part: OwnManaged) => void seen.push(part) } };
+  const read: Reading<OwnManaged> = { shown, onPart: (part) => void seen.push(part), live };
+  return { seen, reading: read };
 }
 const states = (found: OwnManaged) => found.items.map((item) => [item.id, item.status]);
 
+const NEED = { cause: 'provider_refused', blocker: 'manual', since: TS };
+type Manage = Awaited<ReturnType<typeof manageWorld>>;
+/** The rows of "My subscriptions" once an older hub's figures are there, as `useSubscriptions` joins them. */
+async function settledRows(context: Manage['t']['context']): Promise<SubscriptionRow[]> {
+  const list = await listSubscriptions(context);
+  return withNeeds(await openSubscriptions(context, list), await ownNeeds(context, list, () => true));
+}
+
 describe('what an own login needs, at a hub before the one list too', () => {
-  const NEED = { cause: 'provider_refused', blocker: 'manual', since: TS };
   /** A hub with one own login of a provider, and what both pages say of it: its status and the code beside it. */
-  async function shown(id: string, older: boolean, ready: (w: Awaited<ReturnType<typeof manageWorld>>) => void) {
+  async function shown(id: string, older: boolean, ready: (w: Manage) => void) {
     const w = await manageWorld({ older });
     const program = id === MINE;
     await w.put(id, program ? programBody() : body(), { own: true, program, primary: program });
     ready(w);
     const [managed] = (await loadOwnManaged(w.t.context)).items;
-    const [row] = await loadSubscriptions(w.t.context);
+    const [row] = await settledRows(w.t.context);
     return { w, managed: [managed!.status, managed!.code], row: [row!.status, row!.code], link: row!.byKind !== true };
   }
 
@@ -67,11 +89,186 @@ describe('what an own login needs, at a hub before the one list too', () => {
 
   it('gives no verdict while an older hub does not say it, except on a login that holds no token', async () => {
     const silent = await shown(MINE, true, (w) => void w.t.client.on(SUMMARY, unavailable));
-    expect(silent).toMatchObject({ managed: ['unchecked', 'unavailable'], row: ['measured', 'unavailable'] });
+    expect(silent).toMatchObject({ managed: ['unchecked', null], row: ['measured', null] });
     const { w } = silent;
     await w.put(MINE, { relogin: 'logged_out' }, { own: true, program: true, primary: true });
     expect(states(await loadOwnManaged(w.t.context))).toEqual([[MINE, 'not_logged_in']]);
-    expect((await loadSubscriptions(w.t.context)).map((row) => row.status)).toEqual(['not_logged_in']);
+    expect((await settledRows(w.t.context)).map((row) => row.status)).toEqual(['not_logged_in']);
+  });
+});
+
+describe('an older hub that says later, or never, what the own login of the second provider needs', () => {
+  const LOGGED = programBody({ email: 'mine@example.com', name: 'Mine', note: 'a note' });
+  /** An older hub with both own logins; `release` ends the time its figures take. */
+  async function slowHub() {
+    const w = await manageWorld({ older: true });
+    await w.put(SEAT, body(), { own: true });
+    await w.put(MINE, LOGGED, { own: true, program: true, primary: true });
+    const figures = w.t.client.routes.get(SUMMARY)!;
+    let ready = false;
+    w.t.client.on(SUMMARY, (sent, target) => {
+      const answer = figures(sent, target.replace(/\?order=.*/, ''));
+      return ready ? answer : { order: { id: 'o1' } };
+    });
+    return { ...w, release: () => void (ready = true), hold: () => void (ready = false) };
+  }
+
+  it('shows the whole list at once, that login without a verdict, and its need when it arrives', async () => {
+    const { t, needs, release } = await slowHub();
+    needs.set(MINE, NEED);
+    const { seen, reading: read } = parts();
+    const loading = loadOwnManaged(t.context, read);
+    await vi.waitFor(() => expect(seen.at(-1)?.whole).toBe(true));
+    expect(states(seen.at(-1)!)).toEqual([
+      [MINE, 'unchecked'],
+      [SEAT, 'logged_in'],
+    ]);
+    const waits = { code: null, needCode: NEED_LOADING, name: 'Mine', note: 'a note', email: 'mine@example.com' };
+    expect(seen.at(-1)!.items[0]).toMatchObject(waits);
+    release();
+    const found = await loading;
+    expect(found).toMatchObject({ whole: true, failed: null });
+    const { needCode: _waited, ...opened } = waits;
+    expect(found.items[0]).toMatchObject({ ...opened, status: 'login_needed' });
+    expect(found.items[0]).not.toHaveProperty('needCode');
+  });
+
+  it.each([
+    { provider: 'first', id: SEAT },
+    { provider: 'second', id: MINE },
+  ])('keeps "login needed" of the $provider provider while the list is read again', async ({ id }) => {
+    const { t, needs, put, release, hold, at } = await slowHub();
+    needs.set(id, NEED);
+    release();
+    const shown = await loadOwnManaged(t.context);
+    const of = (found: OwnManaged) => found.items.find((item) => item.id === id)!;
+    expect(of(shown).status).toBe('login_needed');
+    hold();
+    const again = parts(shown);
+    const loading = loadOwnManaged(t.context, again.reading);
+    await vi.waitFor(() => expect(again.seen.at(-1)?.whole).toBe(true));
+    expect(new Set(again.seen.map((part) => of(part).status))).toEqual(new Set(['login_needed']));
+    // a further read before the figures are there keeps it as well
+    let live = true;
+    const third = parts(again.seen.at(-1)!, () => live);
+    const left = loadOwnManaged(t.context, third.reading);
+    await vi.waitFor(() => expect(third.seen.at(-1)?.whole).toBe(true));
+    expect(of(third.seen.at(-1)!).status).toBe('login_needed');
+    live = false;
+    await left;
+    // the new answer decides
+    needs.delete(id);
+    release();
+    expect(of(await loading).status).toBe(id === MINE ? 'logged_in' : 'login_needed');
+    expect(of(await loadOwnManaged(t.context, parts(shown).reading)).status).toBe('logged_in');
+    // a new version of the record begins without the verdict of the old one
+    hold();
+    const content = id === MINE ? LOGGED : body();
+    await put(id, content, { own: true, program: id === MINE, primary: id === MINE, ts: at(1000) });
+    const newer = parts(shown);
+    const last = loadOwnManaged(t.context, newer.reading);
+    await vi.waitFor(() => expect(newer.seen.at(-1)?.whole).toBe(true));
+    expect(of(newer.seen.at(-1)!).status).toBe(id === MINE ? 'unchecked' : 'logged_in');
+    release();
+    await last;
+  });
+
+  it('says of each row when the read that brought it was started, of a kept one the earlier read', async () => {
+    const { t, release, hold } = await slowHub();
+    const times = (found: OwnManaged) => found.items.map((item) => item.readAt);
+    release();
+    const shown = await loadOwnManaged(t.context, { ...parts().reading, readAt: 1 });
+    expect(times(shown)).toEqual([1, 1]);
+    hold();
+    const { seen, reading: read } = parts(shown);
+    const loading = loadOwnManaged(t.context, { ...read, readAt: 2 });
+    await vi.waitFor(() => expect(seen.at(-1)?.whole).toBe(true));
+    // every row of an earlier read says so until its record is read again
+    for (const { items } of seen) for (const item of items) expect([1, 2]).toContain(item.readAt);
+    expect(times(seen.at(-1)!)).toEqual([2, 2]);
+    release();
+    expect(times(await loading)).toEqual([2, 2]);
+    // nobody asked for it
+    for (const item of (await loadOwnManaged(t.context)).items) expect(item).not.toHaveProperty('readAt');
+  });
+
+  it('gives up the kept verdict when the new figures fail', async () => {
+    const { t, needs, release } = await slowHub();
+    needs.set(MINE, NEED);
+    release();
+    const shown = await loadOwnManaged(t.context);
+    expect(shown.items.find((item) => item.id === MINE)?.status).toBe('login_needed');
+    t.client.on(SUMMARY, unavailable);
+    const found = await loadOwnManaged(t.context, parts(shown).reading);
+    const mine = found.items.find((item) => item.id === MINE);
+    expect(mine).toMatchObject({ status: 'unchecked', code: null, needCode: 'unavailable' });
+  });
+
+  it('stops asking for the figures once the page is left', async () => {
+    const { t } = await slowHub();
+    let live = true;
+    const { seen, reading: read } = parts(null, () => live);
+    const loading = loadOwnManaged(t.context, read);
+    await vi.waitFor(() => expect(seen.at(-1)?.whole).toBe(true));
+    live = false;
+    await loading;
+    const asks = t.client.of(SUMMARY).length;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(t.client.of(SUMMARY)).toHaveLength(asks);
+  });
+
+  it('leaves out the verdict alone when the figures fail', async () => {
+    const { t } = await slowHub();
+    t.client.on(SUMMARY, unavailable);
+    const found = await loadOwnManaged(t.context);
+    expect(found).toMatchObject({ whole: true, failed: null });
+    const opened = { name: 'Mine', note: 'a note', email: 'mine@example.com', code: null, needCode: 'unavailable' };
+    expect(found.items[0]).toMatchObject({ ...opened, status: 'unchecked' });
+    // it was read, so the page does not say that a subscription could not be loaded
+    expect(unreadCode(found)).toBeNull();
+    // a record that was not read is still named beside it
+    const other = { ...found.items[1]!, status: 'unchecked' as const, code: 'rate_limited' };
+    expect(unreadCode({ ...found, items: [found.items[0]!, other] })).toBe('rate_limited');
+    const row = (await settledRows(t.context)).find((item) => item.key === MINE)!;
+    expect(row).toMatchObject({ ...opened, status: 'measured', need: null });
+    expect([unloaded(row), shownEmail(row)]).toEqual([false, 'mine@example.com']);
+  });
+
+  it('names the rows of "My subscriptions" without waiting, and keeps a known verdict over a new read', async () => {
+    const { t, put, needs, at } = await slowHub();
+    needs.set(MINE, NEED);
+    const mine = (rows: readonly SubscriptionRow[]) => rows.find((row) => row.key === MINE)!;
+    const list = await listSubscriptions(t.context);
+    const rows = await openSubscriptions(t.context, list);
+    expect(mine(rows)).toMatchObject({ status: 'measured', code: null, name: 'Mine', needCode: NEED_LOADING });
+    // `loadSubscriptions` serves callers that name the rows only
+    expect(mine(await loadSubscriptions(t.context))).toEqual(mine(rows));
+    expect(t.client.of(SUMMARY)).toHaveLength(0);
+    const need = { ...NEED, since: Date.parse(TS) };
+    const known = withNeeds(rows, new Map([[MINE, need]]));
+    expect(mine(known)).toMatchObject({ status: 'login_needed', need });
+    expect(mine(known).needCode).toBeUndefined();
+    // a new read of the same version keeps it until its own figures are there, which then decide
+    const again = keptNeeds(rows, known);
+    expect(mine(again)).toMatchObject({ status: 'login_needed', need, needCode: NEED_LOADING });
+    expect(mine(withNeeds(again, new Map([[MINE, null]])))).toMatchObject({ status: 'logged_in', need: null });
+    const failed = mine(withNeeds(again, new Map([[MINE, 'unavailable']])));
+    expect(failed).toMatchObject({ status: 'measured', need: null, needCode: 'unavailable' });
+    // rows that are not opened have none to keep, and give none
+    expect(keptNeeds(rows, listedRows(list))).toEqual(rows);
+    const waiting = listedRows(list);
+    expect(mine(withNeeds(waiting, new Map([[MINE, null]]))).status).toBe('measured');
+    // a new version of the record (a login meanwhile) begins without one
+    await put(MINE, LOGGED, { own: true, program: true, primary: true, ts: at(1000) });
+    const newer = await openSubscriptions(t.context, await listSubscriptions(t.context));
+    expect(mine(keptNeeds(newer, known)).status).toBe('measured');
+  });
+
+  it('asks nothing more of a hub that serves the one list', async () => {
+    const { t } = await world();
+    const list = await listSubscriptions(t.context);
+    expect((await ownNeeds(t.context, list, () => true)).size).toBe(0);
+    expect(t.client.of(SUMMARY)).toHaveLength(0);
   });
 });
 
@@ -108,6 +305,7 @@ describe('the own subscriptions of both providers in one list', () => {
         windowPercent: null,
         windowResetsAt: null,
       },
+      failure: null,
     });
     // no token leaves the module
     expect(JSON.stringify(items)).not.toContain('not-real');
@@ -252,6 +450,32 @@ describe('the state of the own login of the second provider', () => {
     await second(hub);
     t.client.on(LIST, () => ({ subscriptions: hub.list().subscriptions.map((item) => ({ ...item, need })) }));
     expect((await loadOwnManaged(t.context)).items).toMatchObject([{ status, code: null, email: 'own@example.com' }]);
+  });
+
+  it('is named by the address the hub holds when its record names none, and is in no list without any', async () => {
+    const { t, hub } = await world();
+    await second(hub, { token: LOGIN.token, kind: LOGIN.kind });
+    const serve = async (email: string | null) => {
+      const entry = await ownedEntry(t.me.id, t.credKey, SECOND, email, { kind: 'openai_subscription' });
+      t.client.on(LIST, () => ({ ...hub.list(), own_addresses: [entry] }));
+    };
+    await serve('stored@example.com');
+    expect((await loadOwnManaged(t.context)).items).toMatchObject([
+      { id: SECOND, status: 'logged_in', email: 'stored@example.com' },
+    ]);
+    await serve(null);
+    expect(await loadOwnManaged(t.context)).toEqual({ items: [], whole: true, failed: null });
+  });
+
+  it('carries why its newest measurement failed', async () => {
+    const { t, hub } = await world();
+    await second(hub);
+    const failure = { cause: 'provider_error', at: TS };
+    t.client.on(LIST, () => ({ subscriptions: hub.list().subscriptions.map((item) => ({ ...item, failure })) }));
+    expect((await loadOwnManaged(t.context)).items[0]!.failure).toEqual({
+      cause: 'provider_error',
+      at: Date.parse(TS),
+    });
   });
 
   it.each([

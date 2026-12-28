@@ -13,12 +13,12 @@ start is never judged only by the luck of its polls, and the next poll finds the
 
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
-tickets of one run operation bind its cores and its model access, `starts.first_access`, one after another; a request
-that meets the other one before its commit writes nothing, and the worker judges the ticket once that one committed); a
-refused grant is given back; a waiting ticket keeps its time. It gives no grant and sets no target. It takes no row of
-the task or the session either, because the start judged meanwhile holds them when it is one of the same task, and only
-its own ticket's row, `SKIP LOCKED`: a ticket another transaction holds is being judged, reported or closed right now,
-so nothing is left to write.
+tickets of one run operation bind its cores, its vault items and its model access, `starts.first_access`, one after
+another; a request that meets the other one before its commit writes nothing, and the worker judges the ticket once
+that one committed); a refused grant is given back; a waiting ticket keeps its time. It gives no grant and sets no
+target. It takes no row of the task or the session either, because the start judged meanwhile holds them when it is one
+of the same task, and only its own ticket's row, `SKIP LOCKED`: a ticket another transaction holds is being judged,
+reported or closed right now, so nothing is left to write.
 Without the row of the session, whose stop may commit right after its read, it hands out no run attempt or placement
 made meanwhile either: the next poll answers that one under the rows (`starts._unjudged_run`, `work.unjudged`).
 
@@ -151,7 +151,7 @@ SESSION_SQL = (
 """The first read of `_left`. It also bounds every lock wait of the rest of the request again (`occupancy.TRY_WAIT_MS`):
 the rollback of the judgement's savepoint took that bound back."""
 TICKET_SQL = (
-    f"SELECT w.seq, w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL},"
+    f"SELECT w.seq, w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL}, w.vault_items,"
     " w.closed_at IS NOT NULL, w.created_at, w.retry_at, w.reason, w.granted_at,"
     " EXISTS (SELECT 1 FROM hub.work_placement p WHERE p.work_start = w.seq"
     " AND p.state IN ('placed', 'accepted', 'running'))"
@@ -159,8 +159,9 @@ TICKET_SQL = (
     " FOR UPDATE OF w SKIP LOCKED"
 )
 AGE_SQL = (
-    f"SELECT w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL}, w.closed_at IS NOT NULL, w.created_at,"
-    " w.retry_at FROM hub.work_start w WHERE w.session_id=%s AND w.ticket=%s AND w.caller=%s AND w.kind=%s"
+    f"SELECT w.cpus, w.memory_mib, w.operation_id, {runplace.ASK_SQL}, w.vault_items, w.closed_at IS NOT NULL,"
+    " w.created_at, w.retry_at FROM hub.work_start w"
+    " WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
 )
 """What binds a ticket whose row another transaction holds (`starts.same`) and the figures of `_poll_ms`, read without a
 lock."""
@@ -282,6 +283,7 @@ def _left(  # noqa: PLR0911 - ended, settled, refused, new, held and open ticket
             cpus=req.cpus,
             key=key,
             ask=req.ask(),
+            items=req.vault,
         )
         need, disk_need = starts._run_sizes(req.cpus, starts.run_classes(req.cpus, req.declared))
     elif placed:
@@ -335,9 +337,9 @@ def _unlocked(
     found = db.execute(AGE_SQL, key).fetchone()
     if found is None:
         return None
-    cpus, memory, operation, ask, closed, created, retry = found
+    cpus, memory, operation, ask, items, closed, created, retry = found
     asked = runplace.ask_of(ask)
-    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need, ask=asked, closed=closed)
+    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need, ask=asked, items=items, closed=closed)
     return waits(req, poll_ms=_poll_ms(now, created, retry))
 
 
@@ -353,12 +355,12 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     placed: bool,
 ) -> dict[str, Any]:
     """`left` for a ticket that is there: `row` is its row of `TICKET_SQL`, held by this transaction."""
-    seq, cpus, memory, operation, ask, closed, created, retry, reason, granted, live_placement = row
+    seq, cpus, memory, operation, ask, items, closed, created, retry, reason, granted, live_placement = row
     lease = now + starts.LEASE
     # only a refusal of the device's own grant ends one; a placed start is refused by its target alone
     refusal = req.refuses(granted) and req.kind != "run" and not placed
     asked = runplace.ask_of(ask)
-    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need, ask=asked, closed=closed)
+    starts.same(req, cpus=cpus, memory=memory, operation=operation, need=need, ask=asked, items=items, closed=closed)
     if placed and live_placement:
         found = work.live(db, seq)
         live_placement = found is not None and work.settle(db, found, now) is not None
@@ -678,7 +680,7 @@ def _judged(  # noqa: PLR0911 - every end of a try answers apart
 def _closed(entry: Entry) -> Literal["row"] | None:
     """One try of a `close` its request left (module docstring): the request was checked already, so it only ends the
     ticket, without the placement lock. A run ticket that was not committed yet may turn out to belong to another
-    operation: then it is not the caller's to close.
+    operation or to name other vault items (`starts._bound`): then it is not the caller's to close.
 
     The limit: a try that fails unexpectedly (the database is gone) is logged as `work_start.judgement_failed`, and the
     `close` is not tried again. What the ticket holds then ends as when no `close` came: a grant by its lease
@@ -691,7 +693,7 @@ def _closed(entry: Entry) -> Literal["row"] | None:
     key = (req.session_id, req.ticket, entry.device, req.kind)
     try:
         with transaction(entry.context.pool) as db:
-            starts._close(db, key, entry.context.clock(), operation=req.operation_id)
+            starts._close(db, key, entry.context.clock(), operation=req.operation_id, items=req.vault)
     except starts.Held:
         return "row"
     except HubError:

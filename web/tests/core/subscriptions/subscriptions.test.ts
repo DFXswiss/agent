@@ -1,23 +1,17 @@
 // U-WEB-subscriptions (KOR-68, rule E-30; data of KOR-69, ADR-090): "My subscriptions" – the list of
 // `GET /v1/me/subscriptions` checked item by item, every `claude_subscription` record fetched and opened like an own
 // record (header, author, epoch), a record that does not open shown with its code, a record the hub no longer has left
-// out, the alphabetical order of the page; the row of a token file from its entry in the hub's summary
-// (`operatorRow`), the provider names, the colour levels and the time parts. Every figure is the hub's
-// (`summary.ts`, tests/core/subscriptions/summary.test.ts): nothing here computes one.
+// out, the alphabetical order of the page; the provider names, the colour levels and the time parts. Every figure is
+// the hub's (`summary.ts`, tests/core/subscriptions/summary.test.ts): nothing here computes one.
 import { describe, expect, it, vi } from 'vitest';
-import { operatorSubscription } from '../../../src/core/credentials/orgQuotas';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
-import { blockOrg, setPlatform } from '../../../src/core/store/slices/orgs';
-import { ed25519KeyPair } from '../../../src/core/crypto/keys';
-import { buildPlatformEntries } from '../../../src/core/log/entries';
-import { appendPlatform } from '../../../src/core/log/platform';
+import { blockOrg } from '../../../src/core/store/slices/orgs';
 import { KIND } from '../../../src/core/credentials/subscriptions';
 import {
   ageParts,
   freeLevel,
-  FULLEST,
   isFable,
   listedItems,
   listedRows,
@@ -26,18 +20,16 @@ import {
   openedBody,
   opening,
   openSubscriptions,
-  OPERATOR_ROLE,
-  operatorOrgs,
-  operatorRow,
   providerName,
   reading,
   RECORD_READS,
   sharedOrg,
   sharedRows,
   shownEmail,
+  type SubscriptionRow,
 } from '../../../src/core/subscriptions/subscriptions';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../credentials/world';
-import { actor, idOf, seed } from '../log/world';
+import { actor, idOf } from '../log/world';
 
 const AT = '2026-11-24T13:05:00.000Z';
 const LATER = '2026-11-24T14:05:00.000Z';
@@ -150,8 +142,13 @@ describe('parsing', () => {
         'x',
         item(1, { id: 1 }),
         item(2, { primary: 'yes' }),
-        item(3, { primary: true, reading: measured([]), state: { usable: true, binding: null, release: null } }),
-        item(4, { updated_at: 'never', provider: 'openai' }),
+        item(3, {
+          primary: true,
+          reading: measured([]),
+          state: { usable: true, binding: null, release: null },
+          failure: { cause: 'rate_limited', at: AT },
+        }),
+        item(4, { updated_at: 'never', provider: 'openai', failure: { cause: 'unreachable', at: AT } }),
       ],
     });
     // the hub's `state` of an item is no figure of the page: the summary counts it (`summary.ts`)
@@ -164,8 +161,18 @@ describe('parsing', () => {
         reading: { fetchedAt: ms(AT), deviceId: DEVICE, unreadable: false, windows: [] },
         updatedAt: ms(AT),
         need: null,
+        // also beside its reading
+        failure: { cause: 'rate_limited', at: ms(AT) },
       },
-      { id: id(4), provider: 'openai', primary: false, reading: null, updatedAt: null, need: null },
+      {
+        id: id(4),
+        provider: 'openai',
+        primary: false,
+        reading: null,
+        updatedAt: null,
+        need: null,
+        failure: { cause: 'unreachable', at: ms(AT) },
+      },
     ]);
   });
 
@@ -240,7 +247,7 @@ describe('loadSubscriptions', () => {
     await serveRecord(t, 3, { kind: 'setup_token', email: null, name: 'Spare' });
     // 4: logged in, the usage endpoint refuses the token
     await serveRecord(t, 4, { ...SUBSCRIPTION, name: 'Beta' });
-    // 5: logged in, not measured yet, same name as 4
+    // 5: logged in, without a reading, same name as 4
     await serveRecord(t, 5, { ...SUBSCRIPTION, name: 'Beta' });
     // 6: gone at the hub (skipped); 7: refused otherwise
     serve(t, 6, () => {
@@ -296,7 +303,6 @@ describe('loadSubscriptions', () => {
       status: 'logged_in',
       code: null,
       use: 'own',
-      state: null,
       reading: { fetchedAt: ms(AT), deviceId: DEVICE, unreadable: false, windows: [expect.anything()] },
       changedAt: ms(AT),
       need: null,
@@ -371,24 +377,19 @@ describe('loadSubscriptions', () => {
     const serveSecond = async (n: number, body: unknown) => {
       const record = await storedRecord(t, 'openai_subscription', body, { id: id(n) });
       serve(t, n, () => ({ owner_id: t.me.id, primary: n === 1, record }));
-      return record;
     };
     const login = { token: 'second-token-not-real', kind: 'oauth_login', email: 'second@example.com' };
-    const stored = await serveSecond(1, login);
+    await serveSecond(1, login);
     await serveSecond(2, { relogin: 'logged_out', name: 'Out' });
-    // read leniently, yet its body breaks the contract of its kind: no address of it is ever written
+    // read leniently, though its body breaks the contract of its kind
     await serveSecond(3, { ...login, name: 'Zed', extra: 1 });
-    const writable = new Map<string, { version: number; sig: string }>();
     // 4 is gone at a hub that serves it neither by its ID nor by its kind
-    const rows = await openSubscriptions(t.context, await listSubscriptions(t.context), writable);
+    const rows = await openSubscriptions(t.context, await listSubscriptions(t.context));
     expect(rows.map((row) => [row.key, row.provider, row.source, row.name, row.email, row.status, row.use])).toEqual([
       [id(1), 'openai', 'record', null, 'second@example.com', 'login_needed', 'own'],
       [id(2), 'openai', 'record', 'Out', null, 'not_logged_in', { pool: false, orgs: [] }],
       [id(3), 'openai', 'record', 'Zed', 'second@example.com', 'logged_in', { pool: false, orgs: [] }],
     ]);
-    // by ID: the records are opened side by side, so the order of the entries says nothing
-    expect([...writable.keys()].sort()).toEqual([id(1), id(2)]);
-    expect(writable.get(id(1))).toEqual({ version: 1, sig: stored.sig });
   });
 
   it('opens nothing without a session or an unlocked identity', async () => {
@@ -417,9 +418,11 @@ describe('loadSubscriptions', () => {
       estimated_percent: estimated,
     });
     const task = { task_id: id(80), org_id: t.org, sessions: [id(81), 7], last_used_at: AT };
+    const sealed = { org_id: t.org, epoch: 1, sealed: 'not-opening-here' };
     const shared = {
       id: id(70),
       via: { pool: true, orgs: [] },
+      address: { sealed },
       reading: { fetched_at: AT, unreadable: false, windows: [win('five_hour', 40), win('seven_day', 20)] },
       state: { usable: true, binding: 'five_hour', release: null },
       fable_state: { usable: true, binding: 'five_hour', release: null },
@@ -440,6 +443,8 @@ describe('loadSubscriptions', () => {
         shared, // a repeated ID: once
         { ...shared, id: id(71), via: null }, // malformed: left out
         { ...shared, id: id(72), mine: null }, // read: the page shows no `mine` (rule E-61)
+        { ...shared, id: id(75), address: null }, // no address is stored: in no list (ADR-1892 section 6e)
+        { ...shared, id: id(76), address: undefined },
         { id: 5 },
         'noise',
         { ...shared, id: id(73), reading: null, state: null, fable_state: null, tasks: null, mine: { week: 'x' } },
@@ -463,20 +468,20 @@ describe('loadSubscriptions', () => {
     });
     expect(row!.reading!.deviceId).toBeNull();
     // the hub's `mine` and `tasks` are not read: the user's own use and tasks are on "Who used how much" (rule E-61)
-    // the item names no `address` (ADR-1892 section 6c): an older hub, nothing to open (#2312)
-    const noAddress = { owner: null, hub: null, address: { status: 'missing', reason: 'unloaded' } };
-    expect(row!.shared).toEqual(noAddress);
+    // its address does not open here, so the page names it by its ID (ADR-1892 section 6e)
+    const closed = { owner: null, hub: { orgId: t.org, epoch: 1, sealed: sealed.sealed }, address: null };
+    expect(row!.shared).toEqual(closed);
     // the hub cuts none (ADR-788 section 2 l): an older hub's `shared_truncated` is not read
-    expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared).toEqual(noAddress);
+    expect(sharedRows({ shared: [shared], shared_truncated: true })[0]!.shared).toEqual(closed);
     // their figures are the hub's (`summary.ts`): the row carries the reading as listed and no state
     expect(unread).toMatchObject({ reading: null, shared: { owner: null } });
     expect(Object.keys(row!)).not.toContain('usage');
-    // the provider family as the hub names it; an older hub names none and lists the first program only
+    // the provider family as the hub names it; from an older hub that names none it is not known
     const families = [
       { ...shared, provider: 'openai' },
       { ...shared, id: id(74) },
     ];
-    expect(sharedRows({ shared: families }).map((found) => found.provider)).toEqual(['openai', 'claude']);
+    expect(sharedRows({ shared: families }).map((found) => found.provider)).toEqual(['openai', null]);
     // an older hub sends none; an item without its use or ID is left out, one without `mine` is read
     expect(sharedRows({ subscriptions: [] })).toEqual([]);
     expect(sharedRows({ subscriptions: [], shared: 'x' })).toEqual([]);
@@ -493,8 +498,31 @@ describe('loadSubscriptions', () => {
     ).toEqual([id(70)]);
   });
 
+  it('reads the need of a shared one as of an own one, from a refused reading itself when an older hub names none', () => {
+    const address = { sealed: { org_id: id(91), epoch: 1, sealed: 'not-opening-here' } };
+    const refused = { fetched_at: AT, unreadable: true, windows: [] };
+    const base = { address, via: { pool: true, orgs: [] }, owner_id: null, reading: refused };
+    const need = { cause: 'unreadable', blocker: 'manual', since: EARLIER };
+    const row = (fields: Record<string, unknown>) => {
+      const found = sharedRows({ shared: [{ ...base, id: id(70), ...fields }] })[0]!;
+      return [found.status, found.need];
+    };
+    const own = { cause: 'unreadable', blocker: 'manual', since: ms(AT) };
+    // since the first refusal, not since the newest reading
+    expect(row({ need })).toEqual(['login_needed', { ...need, since: ms(EARLIER) }]);
+    expect(row({ need: { ...need, cause: 'token_expired', blocker: 'human_check' } })[0]).toBe('check_needed');
+    expect(row({ need: { ...need, cause: 'token_refused', blocker: null } })[0]).toBe('renewing');
+    // absent from an older hub, and one that is none: the refused reading says it, with its own time
+    expect(row({})).toEqual(['login_needed', own]);
+    expect(row({ need: { ...need, blocker: 'nobody' } })).toEqual(['login_needed', own]);
+    // nothing needed: a reading that worked, and none
+    expect(row({ need: null, reading: { ...refused, unreadable: false } })).toEqual(['measured', null]);
+    expect(row({ reading: null })).toEqual(['measured', null]);
+  });
+
   it('reads the owner of an organization share and groups the shared ones by organization (ADR-754)', () => {
-    const base = { reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
+    const address = { sealed: { org_id: id(91), epoch: 1, sealed: 'not-opening-here' } };
+    const base = { address, reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
     const [orgA, orgB, owner] = [id(91), id(92), id(93)];
     const rows = sharedRows({
       shared: [
@@ -520,14 +548,15 @@ describe('loadSubscriptions', () => {
   it('reads the log of every organization a shared one is listed under, once per load, also when it fails (ADR-754)', async () => {
     const t = await credWorld();
     const other = id(94);
-    const base = { reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
+    const address = (org: string) => ({ sealed: { org_id: org, epoch: 1, sealed: 'not-opening-here' } });
+    const base = { address: address(other), reading: null, state: null, fable_state: null, mine: {}, tasks: [] };
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: [],
       shared: [
         { ...base, id: id(70), via: { pool: false, orgs: [other] }, owner_id: id(93) },
         { ...base, id: id(71), via: { pool: false, orgs: [other] }, owner_id: id(93) },
         // its log is there already: read again all the same (owner rule 2026-12-10: nothing of an earlier load is kept)
-        { ...base, id: id(72), via: { pool: false, orgs: [t.org] }, owner_id: id(93) },
+        { ...base, address: address(t.org), id: id(72), via: { pool: false, orgs: [t.org] }, owner_id: id(93) },
         { ...base, id: id(73), via: { pool: true, orgs: [] } },
       ],
     }));
@@ -547,7 +576,8 @@ describe('loadSubscriptions', () => {
     const t = await credWorld();
     const need = { cause: 'token_expired', blocker: 'human_check', since: AT };
     const records = Array.from({ length: RECORD_READS + 3 }, (_, index) => index + 1);
-    const pool = { via: { pool: true, orgs: [] }, reading: null, state: null, fable_state: null };
+    const address = { sealed: { org_id: t.org, epoch: 1, sealed: 'not-opening-here' } };
+    const pool = { address, via: { pool: true, orgs: [] }, reading: null, state: null, fable_state: null };
     t.client.on('GET /v1/me/subscriptions', () => ({
       subscriptions: records.map((n) => item(n, n === 1 ? { primary: true, need } : {})),
       shared: [{ ...pool, id: id(70) }],
@@ -665,98 +695,30 @@ describe('loadSubscriptions (review KOR-68)', () => {
   });
 });
 
-describe('names, colours, times and token files', () => {
+describe('names, colours and times', () => {
   it('names a provider, an unknown one by its ID', () => {
     expect(providerName('claude')).toBe('Claude');
     expect(providerName('openai')).toBe('ChatGPT');
     expect(providerName('mistral')).toBe('mistral');
   });
 
-  it('names the organizations whose token files the hub shows: only the operator, only the granted ones', async () => {
-    const t = await credWorld();
-    const [second, refused] = await Promise.all([idOf('org second'), idOf('org refused')]);
-    // without the role: none
-    expect(operatorOrgs(t.context)).toEqual([]);
-    const root = await ed25519KeyPair(await seed('platform root'));
-    const fresh = await appendPlatform(null, t.platform.entries, t.platform.root);
-    const entries = await buildPlatformEntries(t.platform.state.headValue(), root.privateKey, [
-      { type: 'role_grant', subject: t.me.id, role: OPERATOR_ROLE },
-      { type: 'org_operator_subscriptions', org: t.org, granted: true },
-      { type: 'org_operator_subscriptions', org: refused, granted: false },
-    ]);
-    setPlatform(t.store, await appendPlatform(fresh, entries, t.platform.root));
-    setProfile(t.store, {
-      orgs: [t.org, second, refused].map((org) => ({ org_id: org, role: 'admin', private: false, default_wg: t.wg })),
-    });
-    expect(operatorOrgs(t.context)).toEqual([t.org]);
-    // without the platform log or a user: none
-    expect(operatorOrgs((await credWorld({ noPlatform: true })).context)).toEqual([]);
-    expect(operatorOrgs({ ...t.context, store: createStore() })).toEqual([]);
-  });
-
-  it("shows a token file by its entry in the hub's summary: its label, its plan and what it needs", () => {
-    const entry = (overrides: Record<string, unknown>) =>
-      operatorSubscription({
-        label: 'team-a',
-        state: 'usable',
-        readable: true,
-        used_percent: 40,
-        resets_at: LATER,
-        limited_at: null,
-        until: null,
-        fetched_at: AT,
-        ...overrides,
-      })!;
-    expect(operatorRow(entry({}))).toEqual({
-      key: 'operator:team-a',
+  it('shows the address of an own record, also once its login expired, and no placeholder without one', () => {
+    const record: SubscriptionRow = {
+      key: id(1),
       provider: 'claude',
-      source: 'operator',
+      source: 'record',
       primary: false,
-      name: 'team-a',
+      name: null,
       note: null,
       email: null,
-      status: 'measured',
+      status: 'logged_in',
       code: null,
       use: { pool: true, orgs: [] },
-      state: 'usable',
-      reading: {
-        fetchedAt: ms(AT),
-        deviceId: null,
-        unreadable: false,
-        windows: [{ window: FULLEST, usedPercent: 40, resetsAt: ms(LATER) }],
-      },
+      reading: null,
       changedAt: null,
       need: null,
       mailbox: false,
-    });
-    // read, but not readable: the operator logs it in again since that read, never "not readable"
-    expect(operatorRow(entry({ readable: false, used_percent: null }))).toMatchObject({
-      status: 'login_needed',
-      reading: { unreadable: true, windows: [] },
-      need: { cause: 'unreadable', blocker: 'manual', since: ms(AT) },
-    });
-    // never read: no reading and no since
-    expect(operatorRow(entry({ readable: false, fetched_at: null }))).toMatchObject({
-      status: 'login_needed',
-      reading: null,
-      need: null,
-    });
-  });
-
-  it('shows the address of an own record, also once its login expired, and no placeholder without one', () => {
-    const opened = operatorRow(
-      operatorSubscription({
-        label: 'x',
-        state: 'usable',
-        readable: true,
-        used_percent: 1,
-        resets_at: null,
-        limited_at: null,
-        until: null,
-        fetched_at: AT,
-      })!,
-    );
-    const record = { ...opened, key: id(1), source: 'record' as const, status: 'logged_in' as const, name: null };
+    };
     const known = { ...record, email: 'a@example.com' };
     // no address of its own (a setup token): nothing, no placeholder
     expect(shownEmail(record)).toBeNull();
@@ -772,10 +734,8 @@ describe('names, colours, times and token files', () => {
     expect(shownEmail({ ...known, code: 'unavailable' })).toBeNull();
     expect(shownEmail({ ...known, status: 'unverifiable' })).toBeNull();
     expect(shownEmail({ ...known, opening: true })).toBeNull();
-    // a token file or a subscription of another owner shows no address
-    expect(shownEmail(opened)).toBeNull();
+    // a subscription of another owner shows no address of a record
     expect(shownEmail({ ...known, source: 'shared' })).toBeNull();
-    expect(shownEmail({ ...known, source: 'operator' })).toBeNull();
   });
 
   it('colours by what is left', () => {
@@ -794,6 +754,6 @@ describe('names, colours, times and token files', () => {
   it('knows a week of Fable by its model name', () => {
     const FABLE = 'weekly:Fable';
     expect([FABLE, 'weekly:claude-fable-5-2', 'weekly:FABLE'].every(isFable)).toBe(true);
-    expect(['weekly:opus', 'seven_day', 'five_hour', 'Fable', FULLEST].some(isFable)).toBe(false);
+    expect(['weekly:opus', 'seven_day', 'five_hour', 'Fable'].some(isFable)).toBe(false);
   });
 });

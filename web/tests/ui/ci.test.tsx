@@ -341,7 +341,7 @@ describe('task tab CI', () => {
     expect(within(row('green')).queryByTestId('ci.check.tail')).toBeNull();
   });
 
-  it('opens the memory and CPU timeline of an ended check on its row (JOB-TIMELINE)', async () => {
+  it('opens the memory and CPU timeline of an ended check in the row below its row, across the table (JOB-TIMELINE)', async () => {
     const { t } = await logWorld();
     t.client.on('GET /v1/monitoring/job', () => {
       throw new HubError('not_found', 404);
@@ -360,10 +360,31 @@ describe('task tab CI', () => {
     expect(within(row('without')).queryByTestId('job.memory.open')).toBeNull();
     expect(within(row('open')).queryByTestId('job.memory.open')).toBeNull();
     expect(t.client.of('GET /v1/monitoring/job')).toHaveLength(0);
+    expect(screen.queryByTestId('ci.checks.below')).toBeNull();
     fireEvent.click(open);
-    await waitFor(() =>
-      expect(within(row('ended')).getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'),
+    // the timeline opens in a row of its own right below the check's row, one cell over every column, never in the
+    // cell "Log" beside the other cells (ADR-3757); the button keeps its place and says it is open
+    const below = await screen.findByTestId('ci.checks.below');
+    expect(below.previousElementSibling).toBe(row('ended'));
+    expect(below).toHaveAttribute('data-key', 'ended');
+    expect(below.querySelectorAll('td')).toHaveLength(1);
+    expect(below.querySelector('td')).toHaveAttribute('colspan', '5');
+    // the cell's content gives it no least width, so the charts follow the window when it narrows
+    expect(below.querySelector(':scope > td > [data-testid="ci.checks.below.content"]')).toHaveClass(
+      'w-full',
+      'min-w-0',
+      '[contain:inline-size]',
     );
+    expect(within(row('ended')).queryByTestId('job.memory')).toBeNull();
+    expect(open).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(within(below).getByTestId('job.memory')).toHaveAttribute('data-status', 'missing'));
     expect(t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${JOB_ID}`);
+    const panel = within(below).getByTestId('job.memory');
+    expect(panel).toHaveClass('w-full', 'self-stretch');
+    expect(panel).not.toHaveClass('md:min-w-[18rem]');
+    expect(open).toHaveAttribute('aria-controls', panel.id);
+    // closed again: the row below is gone
+    fireEvent.click(open);
+    expect(screen.queryByTestId('ci.checks.below')).toBeNull();
   });
 });

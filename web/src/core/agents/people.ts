@@ -1,37 +1,21 @@
 // Loading the situation view by person (06-web.md section 4.0a, ADR-095 section 5; 03-api.md section 4.6):
 //
 // - `loadPeople`: the person rows of an org, `GET /v1/orgs/{org}/people/agents?limit=50`, then `after` = the previous
-//   page's `next_after`; `refresh` (after a reconnect, KOR-11) loads the first page again and starts the list over;
-// - `loadMainAgents`: the open main agents of one person, `GET /v1/orgs/{org}/main-agents?owner=…&limit=50`, then
-//   `before` = the previous page's `next_before`. The task rows enter the `tasks` slice like the rows of a task list (a
-//   hub must not slip another org's task or another person's task into the list), the attention records the slice
-//   `mainAgents`;
+//   page's `next_after`. After a reconnect (`refresh`, KOR-11) every page the list holds is read again and replaces it
+//   at once, so the reader keeps the place. Of two reads that start the list over, the later one counts; a further page
+//   and a failure that were asked for before the list was replaced belong to the old list and are dropped;
 // - the order the view shows: the signed-in user's own row first, the others of the loaded pages by their shown name
-//   (`orderPeople`, the names are known in the browser only); a person's agents newest activity first, closed ones
-//   left out (a `task` frame may close one while the list is open; `selectAgentIds`);
-// - the attention record of an agent (`selectAgentAttention`): the newer of the situation view's record (live
-//   `attention` frames) and the one the page brought.
+//   (`orderPeople`, the names are known in the browser only).
+// A person's agents are read by `core/agents/ofPerson.ts`.
 // Failures are recorded in the list, never thrown; a list that is loading, or has no further page, is left alone.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { type AttentionRow, isAttentionRow, staleRow } from '../store/slices/attention';
-import {
-  agentList,
-  agentsFailed,
-  agentsLoading,
-  agentsPage,
-  peopleFailed,
-  peopleList,
-  peopleLoading,
-  peoplePage,
-} from './state';
+import { nextRead, peopleFailed, peopleList, peopleLoading, peoplePage } from './state';
 import type { PersonRow } from '../store/slices/mainAgents';
-import { isTaskRow, newestFirst, putTasks, type TaskRow, type TasksState } from '../store/slices/tasks';
-import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
 
-/** Rows per page (the hub's default; the view's window is as large). */
+/** Rows per page of a full list (the hub's default; the view's window is as large). */
 export const PAGE_SIZE = 50;
 
 const COUNTS = ['agents', 'needs_decision', 'blocked', 'working', 'subagents_active'] as const;
@@ -54,90 +38,62 @@ export function peopleTarget(org: string, after: string | null): string {
   return `/v1/orgs/${encodeURIComponent(org)}/people/agents?${params.toString()}`;
 }
 
-/** The request target of a page of one person's main agents. */
-export function agentsTarget(org: string, owner: string, before: string | null): string {
-  const params = new URLSearchParams({ owner });
-  if (before !== null) params.set('before', before);
-  params.set('limit', String(PAGE_SIZE));
-  return `/v1/orgs/${encodeURIComponent(org)}/main-agents?${params.toString()}`;
+interface Page {
+  readonly rows: readonly PersonRow[];
+  readonly next: string | null;
 }
 
-/** Loads the first page (`more` false) or the next page of the person rows; returns the number of rows it brought. */
-export async function loadPeople(context: TasksContext, org: string, more = false, refresh = false): Promise<number> {
-  const { store } = context;
-  const list = peopleList(store.getState().mainAgents, org);
-  if (!refresh && (list.status === 'loading' || (more && list.nextAfter === null))) return 0;
-  const generation = store.generation;
-  if (!refresh) peopleLoading(store, org);
-  try {
-    const body = await context.client.request('GET', peopleTarget(org, more ? list.nextAfter : null));
-    const valid =
-      isRecord(body) &&
-      Array.isArray(body.people) &&
-      body.people.every(isPersonRow) &&
-      (body.next_after === null || typeof body.next_after === 'string');
-    if (!valid) throw new HubError('unavailable', 200);
-    if (store.generation !== generation) return 0;
-    const rows = body.people as PersonRow[];
-    peoplePage(store, { org, rows, nextAfter: body.next_after as string | null, first: !more });
-    return rows.length;
-  } catch (error) {
-    if (store.generation === generation && !refresh) peopleFailed(store, org, sendErrorCode(error));
-    return 0;
-  }
+/** One page of the person rows behind `after`; `unavailable` for a malformed answer. */
+async function readPage(context: TasksContext, org: string, after: string | null): Promise<Page> {
+  const body = await context.client.request('GET', peopleTarget(org, after));
+  const valid =
+    isRecord(body) &&
+    Array.isArray(body.people) &&
+    body.people.every(isPersonRow) &&
+    (body.next_after === null || typeof body.next_after === 'string');
+  if (!valid) throw new HubError('unavailable', 200);
+  return { rows: body.people as PersonRow[], next: body.next_after as string | null };
 }
-
-interface Item {
-  readonly task: TaskRow;
-  readonly attention: AttentionRow | null;
-}
-
-const isItem = (value: unknown): value is Item =>
-  isRecord(value) &&
-  isTaskRow(value.task) &&
-  (value.attention === null || (isAttentionRow(value.attention) && value.attention.task_id === value.task.task_id));
 
 /**
- * Loads the first page (`more` false) or the next page of the main agents of `owner`; returns the number of agents
- * the page brought.
+ * Loads the first page (`further` false) or the next page of the person rows, or with `refresh` every page the list holds
+ * again; returns the number of rows the read brought. After a failed first read there is no next page: the rows held are
+ * older than that read, so the first page is read instead.
  */
-export async function loadMainAgents(
+export async function loadPeople(
   context: TasksContext,
   org: string,
-  owner: string,
-  more = false,
+  further = false,
   refresh = false,
 ): Promise<number> {
   const { store } = context;
-  const list = agentList(store.getState().mainAgents, org, owner);
-  if (!refresh && (list.status === 'loading' || (more && list.nextBefore === null))) return 0;
+  const held = () => peopleList(store.getState().mainAgents, org);
+  const list = held();
+  const more = further && !list.stale;
+  if (!refresh && (list.status === 'loading' || (more && list.nextAfter === null))) return 0;
   const generation = store.generation;
-  if (!refresh) agentsLoading(store, org, owner);
+  const read = more ? list.read : nextRead();
+  /** Whether a sign-out or another read replaced the list since this one was asked for. */
+  const replaced = () => store.generation !== generation || held().read !== list.read;
+  /** Whether this answer is older than the list held: a read that starts it over yields only to a later one. */
+  const outdated = () => store.generation !== generation || (more ? held().read !== read : held().read > read);
+  if (!refresh) peopleLoading(store, org);
   try {
-    const body = await context.client.request('GET', agentsTarget(org, owner, more ? list.nextBefore : null));
-    const valid =
-      isRecord(body) &&
-      Array.isArray(body.items) &&
-      body.items.every(isItem) &&
-      (body.next_before === null || typeof body.next_before === 'string');
-    if (!valid) throw new HubError('unavailable', 200);
-    if (store.generation !== generation) return 0;
-    const items = (body.items as Item[]).filter((item) => item.task.org_id === org && item.task.owner_id === owner);
-    putTasks(
-      store,
-      items.map((item) => item.task),
-    );
-    agentsPage(store, {
-      org,
-      owner,
-      ids: items.map((item) => item.task.task_id),
-      attention: items.flatMap((item) => (item.attention === null ? [] : [item.attention])),
-      nextBefore: body.next_before as string | null,
-      first: !more,
-    });
-    return items.length;
+    let { rows, next } = await readPage(context, org, more ? list.nextAfter : null);
+    for (
+      let pages = 1;
+      refresh && next !== null && !outdated() && pages * PAGE_SIZE < held().owners.length;
+      pages += 1
+    ) {
+      const page = await readPage(context, org, next);
+      rows = [...rows, ...page.rows];
+      next = page.next;
+    }
+    if (outdated()) return 0;
+    peoplePage(store, { org, rows, nextAfter: next, first: !more, read });
+    return rows.length;
   } catch (error) {
-    if (store.generation === generation && !refresh) agentsFailed(store, org, owner, sendErrorCode(error));
+    if (!refresh && !replaced()) peopleFailed(store, org, sendErrorCode(error), !more);
     return 0;
   }
 }
@@ -149,30 +105,3 @@ export function orderPeople(owners: readonly string[], me: string | null, name: 
     (a, b) => rank(a) - rank(b) || name(a).localeCompare(name(b)) || Number(a > b) - Number(a < b),
   );
 }
-
-const NO_IDS: readonly string[] = [];
-
-/** A selector of the open main agents of `owner` in `org`, newest activity first (the same array while unchanged). */
-export function selectAgentIds(org: string, owner: string): (state: StoreState) => readonly string[] {
-  let last: { ids: readonly string[]; tasks: TasksState['tasks']; shown: readonly string[] } | null = null;
-  return (state) => {
-    const { ids } = agentList(state.mainAgents, org, owner);
-    const tasks = state.tasks.tasks;
-    if (last !== null && last.ids === ids && last.tasks === tasks) return last.shown;
-    const open = ids.filter((id) => tasks[id] !== undefined && tasks[id].state !== 'closed');
-    const sorted = newestFirst(tasks, open);
-    const shown = last !== null && sorted.join(' ') === last.shown.join(' ') ? last.shown : sorted;
-    last = { ids, tasks, shown: shown.length === 0 ? NO_IDS : shown };
-    return last.shown;
-  };
-}
-
-/** The newer of the situation view's attention record of `task` and the one its page of main agents brought. */
-export const selectAgentAttention =
-  (task: string) =>
-  (state: StoreState): AttentionRow | null => {
-    const live = state.attention.rows[task];
-    const paged = state.mainAgents.attention[task];
-    if (live === undefined) return paged ?? null;
-    return paged !== undefined && staleRow(paged, live) ? paged : live;
-  };

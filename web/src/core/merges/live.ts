@@ -15,12 +15,3 @@ export function nextReadIn(request: Pick<MergeRequest, 'state'> | null, visible:
   if (request === null || !visible || !isLive(request)) return null;
   return FOLLOW_MS;
 }
-
-/** The request of one pull request the view follows among the workgroup's requests: a live one first (there is at most
- *  one, ADR-1660 section 2), else the newest ended one; null when none names it. */
-export function requestOf(requests: readonly MergeRequest[], repo: string, number: number): MergeRequest | null {
-  const mine = requests.filter((item) => item.repo.toLowerCase() === repo.toLowerCase() && item.number === number);
-  const live = mine.find(isLive);
-  if (live !== undefined) return live;
-  return [...mine].sort((a, b) => b.updated_at.localeCompare(a.updated_at))[0] ?? null;
-}

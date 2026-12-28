@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_platform import hub as hub_module
 from agent_platform import modelaccess
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
@@ -386,10 +387,11 @@ def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account:
     codex = shown["models"][1]
     assert (codex["context_window"], codex["max_output"], codex["price_per_mtok"]) == (400000, None, None)
     assert (codex["state"], codex["selectable"]) == ("no_access", False)
-    # the own accesses of a relayed family's model are that family's, never the Claude subscription or Anthropic key
+    # the accesses of a relayed family's model are that family's, never the Claude subscription, the Anthropic key or
+    # the DFX subscriptions
     assert [a["text"] for a in codex["access"]] == [
         "your own subscription of the family openai: does not offer this model",
-        "the organization's DFX subscriptions: does not offer this model",
+        "the organization's own subscriptions of the family openai: does not offer this model",
         "your own API key of the family openai: you have no such access for tasks of this organization",
         "DFX access over OpenRouter: does not offer this model",
     ]
@@ -404,6 +406,9 @@ def test_models_show_the_family_of_each_model(tool: Tool, hub: HubFake, account:
         ]
     assert modelaccess.access_text("api_key", "openrouter") == "your own Anthropic API key"
     assert modelaccess.access_text("api_key", "google") == "your own API key of the family google"
+    assert modelaccess.access_text("operator", "openrouter") == "the organization's DFX subscriptions"
+    assert modelaccess.access_text("operator", "google") == "the organization's own subscriptions of the family google"
+    assert modelaccess.access_text("platform", "google") == "DFX access over OpenRouter"
 
 
 def test_models_refuses_an_answer_without_its_form(tool: Tool, hub: HubFake, account: User) -> None:
@@ -428,3 +433,13 @@ def test_models_without_an_organization() -> None:
     with pytest.raises(PlatformError) as refused:
         modelaccess.org_models(Alone(), None)  # type: ignore[arg-type]
     assert refused.value.code == "no_org"
+
+
+def test_a_model_of_another_program_on_a_pinned_task_names_a_new_task_as_the_way_out() -> None:
+    """`409 combination_fixed` (ADR-1027): a task keeps its program for both programs alike, so the refusal of `task
+    model` names its reason and, in `next`, a new task with that model as the way out."""
+    error = hub_module.refused("combination_fixed", 409, None, {"pointers": ["/model_id"]})
+    assert (error.fields["hub_error"], error.fields["reason"]) == ("combination_fixed", "combination_fixed")
+    shown = str(error.to_json()["next"])
+    assert "task create" in shown
+    assert "--model" in shown

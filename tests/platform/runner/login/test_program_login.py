@@ -5,7 +5,8 @@ central executor too).
 A double of the program's device-code login (a script in a real PTY) prints the prompt of the pinned version and
 stores its tokens in `$CODEX_HOME/auth.json`, as `codex login --device-auth` does (openai/codex tag `rust-v0.166.0`,
 `codex-rs/login/src/device_code_auth.rs`, `codex-rs/login/src/server.rs`). The flow is a fake of the request service;
-the write of the owner's record (`credentials.program_records.store_login`) is recorded.
+the write of the owner's record (`credentials.program_records.store_login`) is recorded. The automatic login, the check
+for humans, VNC and the record's own mailbox are tested with the first program's (`conftest.Provider`).
 """
 
 from __future__ import annotations
@@ -280,6 +281,7 @@ def test_a_missing_program_fails_at_once(tmp_path: Path, stored: list[Any]) -> N
     [
         (CredentialUnavailable("key_missing"), "credential_missing"),
         (CredentialUnavailable("refused", "forbidden"), "upstream_error"),
+        (CredentialUnavailable("no_address"), "token_invalid"),  # an account without a mail address
         (HubRefusal(403, "forbidden"), "upstream_error"),
         (HubTransportError("hub_unreachable"), "upstream_unreachable"),
     ],
@@ -324,13 +326,13 @@ def test_a_central_executor_runs_the_login_itself_and_stores_under_ck(
 
 
 FURTHER = "01a269d0-0000-7000-8000-0000000000f1"
-
-
-def of_organization(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def is_org(_context: Any, _owner: str) -> bool:
-        return True
-
-    monkeypatch.setattr(program_records, "is_org", is_org)
+BOX = {
+    "imap_host": "imap.example.test",
+    "imap_port": 993,
+    "imap_user": "team",
+    "imap_password": "mailbox-password",
+    "email": "team@example.test",
+}
 
 
 @pytest.mark.parametrize(
@@ -342,16 +344,15 @@ def of_organization(monkeypatch: pytest.MonkeyPatch) -> None:
         ({}, (None, {})),
     ],
 )
-def test_an_organizations_login_is_stored_as_the_named_record(
+def test_a_login_is_stored_as_the_named_record(
     tmp_path: Path,
     stored: list[Any],
-    monkeypatch: pytest.MonkeyPatch,
     extra: dict[str, Any],
     expected: tuple[str | None, dict[str, Any]],
 ) -> None:
-    """ADR-1882 as amended on 2026-12-24: `subscription_id`, `name` and `note` of an organization's request; without
-    `subscription_id` the login is the primary record's, as before. `expected`: the record and its fields."""
-    of_organization(monkeypatch)
+    """ADR-1882 as amended on 2026-12-24 and 2026-12-27: `subscription_id`, `name` and `note` of a request, a person's
+    and an organization's alike (nothing asks whose it is); without `subscription_id` the login is the primary
+    record's, as before. `expected`: the record and its fields."""
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), {"kind": "openai_subscription", **extra})
     run(flow)
     assert flow.answers[-1] == ({"step": "done"}, True)
@@ -374,16 +375,15 @@ def test_an_organizations_login_is_stored_as_the_named_record(
         {"kind": "openai_subscription", "name": "two\nlines"},
         {"kind": "openai_subscription", "note": "x" * 501},
         {"kind": "openai_subscription", "note": 5},
-        {"kind": "openai_subscription", "subscription_id": FURTHER},  # a person holds one record
+        {"kind": "openai_subscription", "mode": "by-hand"},
+        {"kind": "openai_subscription", "email": "x@example.test"},  # an address is an automatic login's
+        {"kind": "openai_subscription", "subscription_id": FURTHER, "mailbox": BOX},  # so is a mailbox
+        {"kind": "openai_subscription", "mode": "automatic", "mailbox": BOX},  # which belongs to a named record
+        {"kind": "openai_subscription", "mode": "automatic", "subscription_id": FURTHER, "mailbox": {**BOX, "x": 1}},
+        {"kind": "openai_subscription", "mode": "automatic", "subscription_id": FURTHER, "mailbox": "box"},
     ],
 )
-def test_any_other_body_fails_before_the_program_starts(
-    tmp_path: Path, stored: list[Any], monkeypatch: pytest.MonkeyPatch, body: Any
-) -> None:
-    async def person(_context: Any, _owner: str) -> bool:
-        return False
-
-    monkeypatch.setattr(program_records, "is_org", person)
+def test_any_other_body_fails_before_the_program_starts(tmp_path: Path, stored: list[Any], body: Any) -> None:
     flow = Flow(tmp_path, program(tmp_path, tokens=tokens()), body)
     run(flow)
     assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]

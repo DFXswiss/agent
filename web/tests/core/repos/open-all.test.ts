@@ -24,6 +24,15 @@ const ROW = {
   task_hidden: false,
   person_id: '01900000-0000-7000-8000-000000000001',
   next: 'person',
+  work: {
+    kind: 'running',
+    step: 'review_2',
+    unknown: null,
+    by: { kind: 'review', id: '01900000-0000-7000-8000-000000000030' },
+    since: '2026-12-22T09:01:00.000Z',
+    until: '2026-12-22T13:00:00.000Z',
+    overdue: false,
+  },
 };
 
 describe('the query of one page', () => {
@@ -51,7 +60,16 @@ describe('the answer of the hub', () => {
       return {
         total: 3,
         uncounted: 1,
-        pulls: [ROW, { ...ROW, task: null, person_id: null }],
+        pulls: [
+          ROW,
+          {
+            ...ROW,
+            task: null,
+            person_id: null,
+            work: { kind: 'hidden', step: null, unknown: null, by: null, since: null, until: null, overdue: false },
+          },
+          { ...ROW, work: null },
+        ],
         more: true,
         next: ROW.id,
       };
@@ -79,10 +97,16 @@ describe('the answer of the hub', () => {
       taskHidden: false,
       personId: ROW.person_id,
       next: 'person',
+      work: ROW.work,
     });
     expect(page.pulls[1]!.task).toBeNull();
+    expect(page.pulls[1]!.work).toMatchObject({ kind: 'hidden', step: null, by: null });
+    expect(page.pulls[2]!.work).toBeNull();
     await loadOpenAll(t.context, t.org, { kind: 'feature' }, null);
     expect(targets[1]).toBe(`/v1/orgs/${t.org}/pulls/open-all`);
+    // a preview asks for its rows only
+    await loadOpenAll(t.context, t.org, { kind: 'release' }, null, 10);
+    expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10`);
   });
 
   it('refuses every answer of another form', async () => {
@@ -107,6 +131,18 @@ describe('the answer of the hub', () => {
       { total: 1, uncounted: 0, pulls: [{ ...ROW, draft: null }], more: false, next: null },
       { total: 1, uncounted: 0, pulls: [{ ...ROW, release: null }], more: false, next: null },
       { total: 1, uncounted: 0, pulls: [{ ...ROW, changed_at: null }], more: false, next: null },
+      ...[
+        undefined,
+        { ...ROW.work, kind: 'fine' },
+        { ...ROW.work, step: 'weather' },
+        { ...ROW.work, unknown: 7 },
+        { ...ROW.work, since: 7 },
+        { ...ROW.work, until: 7 },
+        { ...ROW.work, overdue: null },
+        { ...ROW.work, by: 'hub' },
+        { ...ROW.work, by: { kind: 'someone', id: null } },
+        { ...ROW.work, by: { kind: 'hub', id: 7 } },
+      ].map((work) => ({ total: 1, uncounted: 0, pulls: [{ ...ROW, work }], more: false, next: null })),
       { total: 1, uncounted: 0, pulls: [7], more: false, next: null },
     ];
     let index = 0;
@@ -134,14 +170,22 @@ describe('the pages a list asked for', () => {
         next: page < 3 ? id : null,
       };
     });
-    const two = await readOpenAll(t.context, t.org, { kind: 'release' }, 2);
+    const two = await readOpenAll(t.context, t.org, { kind: 'release' }, 2, null);
     expect(two.pulls.map((pull) => pull.number)).toEqual([1, 2]);
     expect(two.next).toBe('01900000-0000-7000-8000-000000000002');
     expect(two.pages).toBe(2);
     expect(afters).toEqual([null, '01900000-0000-7000-8000-000000000001']);
-    const all = await readOpenAll(t.context, t.org, { kind: 'release' }, 40);
+    const all = await readOpenAll(t.context, t.org, { kind: 'release' }, 40, null);
     expect(all.pulls.map((pull) => pull.number)).toEqual([1, 2, 3]);
     expect(all.next).toBeNull();
     expect(all.total).toBe(3);
+    // with the pages before only what follows them is read, and nothing after the last page
+    afters.length = 0;
+    const more = await readOpenAll(t.context, t.org, { kind: 'release' }, 3, two);
+    expect(more.pulls.map((pull) => pull.number)).toEqual([1, 2, 3]);
+    expect([more.pages, more.next]).toEqual([3, null]);
+    expect(afters).toEqual(['01900000-0000-7000-8000-000000000002']);
+    expect((await readOpenAll(t.context, t.org, { kind: 'release' }, 4, more)).pulls).toHaveLength(3);
+    expect(afters).toHaveLength(1);
   });
 });

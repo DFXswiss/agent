@@ -5,6 +5,9 @@ Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work pa
 only the watch's is left; the keeper's migration note is the refusal text of `github.merge` (`github.migration_note`), and the transfer kinds `keeper_export` and `keeper_import` are refused.
 Amended on 2026-12-24 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addenda "The hub leads every pull request" and "A draft without a change stands still for nobody"):
 while the switch `hub_leads_pulls` is on, a conflict the coordinator orders, or ordered on this head before, gets no order here; every other conflict is ordered as below, and the coordinator waits for an order that stands here instead of giving its own.
+Amended on 2026-12-28 by [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) (addendum "Whether the hub leads is a setting of the workgroup"):
+the point above holds where the setting `hub_leads` of the workgroup of the pull request's responsible task is on; a pull request without a responsible task is not led, so its conflict is ordered as below; the switch `hub_leads_pulls` is gone.
+A conflict the coordinator ordered on a head while the setting was on gets no order here after the setting goes off either; every new conflict of a workgroup whose setting is off is ordered as below.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -275,12 +278,13 @@ Platform instruction "fix merge conflicts" (v3, priority 1) for pull request {re
 4. Resolve every listed conflict in the workspace directory of the repository, keeping the intent of both sides; remove every conflict marker; record a decision for every conflict without markers.
 5. Call github.commit with merge: true on the pull request's branch, then github.push of that commit to the same branch, both at once and before any test: the base moves while a test run waits. Then tell a subagent that works on this branch that the branch moved (subagent.instruct); for the new subagent of step 3 the session that started it does this.
 6. After the push run the targeted tests of the files the merge changed, as far as the repository's rules allow them before a review, and repair what the merge broke in a further commit; the subagent of step 3 does this only as the next instruction of the session that started it.
-7. The merge commit is a new head. When nothing conflicted, or only CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.
+7. The merge commit is a new head. When nothing conflicted, or only Markdown and CSV files did, and nothing else was changed by hand, order no new review and post none: agent.dfx.swiss compares the two heads itself and keeps the reviews, and only the checks of the new head have to be green. Repeat the reviews the repository's rules require for a new head only when anything else changed, or when agent.dfx.swiss asks for one.
 8. Never merge, close or force-push the pull request; decide a resolution you are unsure of consistent with both sides and the repository, record it in the pull request and go on; where the sides exclude each other, keep what the newest order of a person decided. Ask nothing and leave no conflict to a person.
 9. Then go back to the work you were doing before this instruction.
 Sent by agent.dfx.swiss because the pull request no longer merges into {base_ref} at {base_sha} on head {head_sha} (order {order_id}).
 ```
 
+Changed by [ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md) (2026-12-27): step 7 names Markdown files beside CSV files, in all copies; the version stays 3, since only the meaning of the step widens.
 Changed by the amendment of 2026-12-27 below: steps 1, 3, 5 and 6 make the repair start at once and push the merge before the tests, in all copies; the version stays 3, since only the meaning of these steps changes.
 
 ### 10. Visible (point 8)

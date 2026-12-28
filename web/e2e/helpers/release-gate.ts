@@ -250,14 +250,14 @@ async function deviceWrite(
 // --- the hub's host and the GitHub reader ---
 
 /** `AGENT_HUB_TEST_POSTGRES` (a URL or a key=value conninfo) on another database of the same server. */
-function onDatabase(admin: string, name: string): string {
+export function onDatabase(admin: string, name: string): string {
   if (!/^postgres(ql)?:\/\//.test(admin)) return `${admin} dbname=${name}`; // a later `dbname` overrides
   const url = new URL(admin);
   url.pathname = `/${name}`;
   return url.toString();
 }
 
-function psql(connection: string, statement: string): string {
+export function psql(connection: string, statement: string): string {
   return execFileSync('psql', [connection, '-v', 'ON_ERROR_STOP=1', '-Atc', statement], { stdio: 'pipe' })
     .toString()
     .trim();

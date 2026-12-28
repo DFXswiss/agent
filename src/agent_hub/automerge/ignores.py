@@ -1,7 +1,7 @@
 """A pull request that ignores a row of the list of test runs of its repository longer than its base does (ADR-3374).
 
 It is judged only where the organization's setting says so: the field `repair_ignores` of the merge rule of the
-repository and the base (`agent_hub.automerge.mergerules.repair_ignores`). An admin changes it, and the next build of
+repository and the base (`agent_hub.automerge.mergerules.repairing`). An admin changes it, and the next build of
 the facts follows it.
 
 Such a time lies at most `AHEAD` ahead, and its entry names the task that repairs the row
@@ -16,12 +16,21 @@ check `heavy test rows` of the repository judges the time and the form of the re
   A line of the CSV file itself can name no task, which `heavy test rows` refuses, so its change is not read here.
   A newer run with a reason of its own is judged as well, also when the base has the same time or a later one:
   that one may be for an overrun of the older run, which the rows of the base do not say (`unrepaired` does).
-  The reason is the one of the run that counts (`list_entries.reason_of`), never one an entry gives another run.
+  So is a task named for the run of the base with a time at most `AHEAD` ahead, because it may take the place of an
+  overrun; further ahead it takes the place of none (`list_entries.later`), and `heavy test rows` judges the time.
+  Where the run and the time that count come from the base alone, no entry of the pull request having both, the row is
+  none of the pull request, whatever its entries name for an older run.
+  The reason is the one of the run that counts, and only where that one names none the task of another run, never the
+  overrun of another one (`list_entries.reason_of`).
 - Its task exists in the organization and is not closed. It is no task of this pull request, except one that
   `task.capture` assigned to repair exactly this row (`hub.entry_repair`).
 - What does not hold is kept under `KEY` of the check details as `[row, reason]` (`REASONS`), and the facts `checks`,
   `red_checks`, `triage` and `light_alone` say that a check failed, so nothing merges it, no heavy run is ordered for
   it and the coordinator hands it back to its session. An entry that did not read (`UNREAD`) only holds the head.
+- The verdict is no light check: what the light checks alone say is kept beside it (`LIGHT_KEY`), so their start after
+  a clean Review 1 and their state never follow from it (`agent_hub.prflow.facts`, ADR-3478).
+- The rows and reasons (`refused`) stand in the entry `agent/light-checks` of the pull request
+  (`agent_hub.prflow.cistatus`) and in the notice to its task (`agent_hub.openpulls.store`, "Refused rows").
 
 A list of changed files that did not read, or may be cut, judges nothing here: the fact `protected` holds such a head.
 No rule of a release branch asks for a repair (`mergerules.put`), so a release is never judged: it carries what its
@@ -40,7 +49,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
-from agent_hub.automerge import check_details, mergerules
+from agent_hub.automerge import check_details
 from agent_hub.automerge.rules import checks
 from agent_hub.automerge.rules.migrations import contents
 from agent_hub.automerge.rules.read import is_holding
@@ -63,6 +72,10 @@ UNNAMED, TOO_FAR, CLOSED, OWN, UNREAD = REASONS = (
     "ignore_own_task",
     "ignore_unread",
 )
+LIGHT_KEY = "light"
+"""Beside `KEY`: `red` and `checks` of the light checks alone, as the build had them before the verdict."""
+KEPT = f"'{check_details.KEY}' -> '{KEY}'"
+"""The path of the rows in the kept facts, for a statement."""
 SHOWN = 100
 """The most rows one head keeps."""
 READ: OrderedDict[str, tuple[tuple[str, list_entries.Values, str], ...] | None] = OrderedDict()
@@ -153,8 +166,8 @@ async def entries(read: Any, repo: str, files: Collection[Mapping[str, Any]]) ->
 def _longer(
     connection: Any, repo_id: UUID, base: str, texts: Mapping[str, str], *, now: datetime
 ) -> dict[str, tuple[list_entries.Values, str]]:
-    """The rows the entries `texts` ignore longer than the branch `base` does, or anew for a newer run, with their
-    values and the reason the entries name for them."""
+    """The rows the entries `texts` ignore longer than the branch `base` does, anew for a newer run or for a task in
+    place of what the base says, with their values and the reason the entries name for them."""
     form = list_entries.TESTS
     lines = list_entries.lines(form, texts)
     times = {
@@ -178,7 +191,13 @@ def _longer(
         held = before.get(name, form.never)
         old = list_entries.moment(held[-1])
         why = list_entries.reason_of(form, lines[name], values)
-        if old is None or until > old or (why and values[form.time] != held[form.time]):
+        ran = form.time
+        counts = (list_entries.moment(values[ran]), until)  # as moments: a line may write one time in another form
+        own = any(
+            counts == (list_entries.moment(line[ran]), list_entries.moment(line[-1])) for _, line, _ in lines[name]
+        )
+        near = own and until <= now + AHEAD and not list_entries.overrun(why)  # it may take the place of an overrun
+        if old is None or until > old or (why and (near or counts[0] != list_entries.moment(held[ran]))):
             found[name] = values, why
     return found
 
@@ -194,7 +213,8 @@ def judge(
     now: datetime,
 ) -> list[list[str]] | None:
     """What does not hold of the rows the pull request ignores, as `[row, reason]` (module docstring); None when it
-    ignores none longer than its `base` does. At most four statements, each by a key."""
+    has none to judge: none longer than its `base`, for a newer run or for a task (`_longer`). At most four statements,
+    each by a key."""
     longer = _longer(connection, repo_id, base, texts, now=now)
     if not longer:
         return None
@@ -230,8 +250,15 @@ def judge(
 def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
     """The build with what does not hold, an empty list too (module docstring)."""
     facts = dict(built.facts)
-    facts[check_details.KEY] = {**facts.get(check_details.KEY, {}), KEY: [list(one) for one in found[:SHOWN]]}
+    kept: dict[str, Any] = {**facts.get(check_details.KEY, {}), KEY: [list(one) for one in found[:SHOWN]]}
+    facts[check_details.KEY] = kept
     if found:
+        light = facts.get(checks.LIGHT_ALONE)
+        kept[LIGHT_KEY] = (
+            {"red": light.get("red"), "checks": light.get("checks")}
+            if isinstance(light, dict)
+            else {"red": facts.get("red_checks"), "checks": facts.get("checks")}
+        )
         red = any(reason != UNREAD for _name, reason in found)
         facts["checks"] = "failure"
         facts["red_checks"] = facts.get("red_checks") is True or red
@@ -245,6 +272,15 @@ def with_reasons(built: Built, found: Sequence[Sequence[str]]) -> Built:
     return replace(built, facts=facts)
 
 
+def refused(found: object) -> tuple[tuple[str, str], ...]:
+    """The rows the pull request may not ignore, each with its reason, of the kept value of `KEY`; without an entry that
+    did not read, which is the hub's to read again and no session's to repair."""
+    if not isinstance(found, Sequence) or isinstance(found, str):
+        return ()
+    pairs = (tuple(one) for one in found if isinstance(one, Sequence) and not isinstance(one, str) and len(one) == 2)
+    return tuple((str(name), str(reason)) for name, reason in pairs if reason in REASONS and reason != UNREAD)
+
+
 def judged(built: Built) -> bool:
     """Whether the build judged a row, so that its result may change without the pull request."""
     details = built.facts.get(check_details.KEY)
@@ -252,17 +288,27 @@ def judged(built: Built) -> bool:
 
 
 async def with_ignores(
-    context: Any, read: Any, repo: str, number: int, built: Built, *, org_id: UUID, repo_id: UUID, now: datetime
+    context: Any,
+    read: Any,
+    repo: str,
+    number: int,
+    built: Built,
+    *,
+    org_id: UUID,
+    repo_id: UUID,
+    now: datetime,
+    repairing: Collection[str],
 ) -> Built:
     """The build with what does not hold of the rows its pull request ignores; unchanged when it changes no entry or
-    ignores no row longer than its base does, or where the setting asks for none of it (module docstring)."""
+    ignores no row longer than its base does, or where the setting asks for none of it (module docstring): `repairing`,
+    the bases it held for when the build began (`mergerules.repairing`), which a Ready compares as well
+    (`hubfacts._inputs`)."""
     from agent_hub.automerge import hubfacts  # noqa: PLC0415 - it imports this module
     from agent_hub.db.pool import transaction  # noqa: PLC0415 - the reader's pool helper
 
     base = built.base_ref
-    with transaction(context.pool) as connection:
-        if not mergerules.repair_ignores(connection, org_id, repo, base):
-            return built
+    if base not in repairing:
+        return built
     pull = await read.get(f"/repos/{repo}/pulls/{number}")
     changed = pull.get("changed_files") if isinstance(pull, dict) else None
     files = await hubfacts.changed_files(read, repo, number, changed)

@@ -31,6 +31,8 @@ from tests.platform.hub.credentials.login_timing import slowest as job_slowest
 from tests.platform.hub.github.support import Studio
 from tests.platform.hub.scheduler.test_runner_version_timing import _DEVICES, _PRESENCE, HubTime
 from tests.platform.hub.seeding import storing
+from tests.platform.hub.subscription_addresses import SEALED
+from tests.platform.hub.subscriptions.outcome_support import FAILED
 from tests.platform.hub.subscriptions.test_org_owned import (
     KIND,
     LOGIN_FEATURES,
@@ -55,12 +57,16 @@ def _seed(studio: Studio) -> tuple[str, list[str]]:
             record = studio.desk.record(
                 studio.org_actor, KIND, record_id=rid, epoch=1, author=admin, key=studio.org_key(1), body=_body()
             )
+            sealed = (_header_text(record), _raw(record["ct"]), _raw(record["sig"]))
             connection.execute(
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-                " owner_kind, created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false)",
-                (rid, studio.org, KIND, _header_text(record), _raw(record["ct"]), _raw(record["sig"]), now, now),
+                " owner_kind, created_at, is_primary, address, address_epoch)"
+                " VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, 'org', %s, false, %s, 1)",
+                (rid, studio.org, KIND, *sealed, now, now, SEALED),
             )
             ids.append(rid)
+        for rid in ids:
+            connection.execute(FAILED, (rid,))  # listed only with an outcome (ADR-1892 section 6d)
         job = uuid7()
         for index in range(JOBS):
             found = job if index == 0 else uuid7()
@@ -96,7 +102,8 @@ def _mirrors(studio: Studio, rid: str, owner: str) -> None:
         )
         connection.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " VALUES (%s, %s, false, %s::jsonb, %s)",
+            " VALUES (%s, %s, false, %s::jsonb, %s)"
+            " ON CONFLICT (credential_id) DO UPDATE SET pool = EXCLUDED.pool, orgs = EXCLUDED.orgs",
             (rid, owner, f'["{studio.org}"]', now),
         )
         connection.execute(

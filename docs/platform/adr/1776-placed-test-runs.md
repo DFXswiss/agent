@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-19); the implementation of rule [E-92](../KONZEPT.md#e-92) ([ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md)) for `test.run`: it closes the gaps V2 and V3 of ADR-1774 section 5 and carries the acceptance of its section 6 (V9) for test runs; the gaps V1, V4 to V8 and V10 stay open (section 9).
 Amended on 2026-12-27 by the owner's instruction ([amendment](#amendment-of-2026-12-27-the-violations-of-section-8-are-no-condition-any-more)): the violations V1, V7, V23 and V66 are no condition any more for switching `placed_test_runs` on in `stg` or `prd`; the physical acceptance run stays one.
+Amended on 2026-12-28 ([amendment](#amendment-of-2026-12-28-the-hub-knows-the-vault-items-of-a-run)): the hub knows which vault items a run names, places such a run on own devices of the organization only and answers its target for them.
 
 - [KONZEPT](../KONZEPT.md): [E-92](../KONZEPT.md#e-92), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -54,6 +55,9 @@ The target starts the command only after `started` with a fresh token answers `g
 The hub judges a lease only once it has had signs of its devices (heartbeats and frames on their sockets, the requests of placed runs) without a gap of more than 20 s for one whole lease.
 After a restart, or after its devices could not reach it, it waits one lease before it judges any target silent, so a run goes on while the hub is away (E-78); a target reports its lease from the first moment, also while its VM starts.
 A lease that runs out after the start ends the attempt `lost`, and the run is never started again; a repeated `accepted` of a running attempt (a target that lost its run) never renews that lease.
+A hub that answers the source no more, because its switch `placed_test_runs` went off or it closed the ticket, ends the run the same way: `error` with `vm_lost`, once the source sent the target the whole workspace or heard of the start, and also when it cannot know (after its own restart).
+A source that hears of it only once the switch is on again gets its started attempt as `cancelled` with the reason `switched_off` and ends the run `vm_lost` as well; every other cancellation stays one.
+Only a run whose command cannot have started fails retryable, and its next attempt then runs on the session's own device.
 A restarted target never starts an attempt again that runs; it goes on with the job of one whose VM still runs, and its reports `alive` renew the lease as before (amended by [ADR-3021](3021-a-restart-never-throws-away-a-test-run.md) point 9).
 
 ### 4. The stream: frames on the devices' own sockets, kept nowhere (rules E-67, E-87)
@@ -135,7 +139,7 @@ Four reads keep their clause of placed runs, on no rows while the switch is off,
 The third is the occupancy count's branch of accepted or running attempts (`occupancy.COUNTS`, in every placement judgement, `POST /v1/tasks` of V7 included).
 The fourth is the metrics item's `PLACED_ON` and `PLACED_MANY`, only for a sample the rule would otherwise refuse.
 The physical acceptance run above is the condition for switching it on, first in `dev`; the open violations of section 8 (V1, V7, V23 and V66 of the hub call inventory) are repaired before it goes on in `stg` or `prd`.
-The second half of that sentence no longer holds since the [amendment of 2026-12-27](#amendment-of-2026-12-27-the-violations-of-section-8-are-no-condition-any-more); the first half does.
+The second half of that sentence no longer holds since the [amendment of 2026-12-27](#amendment-of-2026-12-27-the-violations-of-section-8-are-no-condition-any-more); the first half does, with the exception its point 2 names for `dev`.
 
 Open gaps of ADR-1774 section 5, each its own change: V1 (the development work VM), V4 (the browser VM), V5 (a subagent's binding to its parent), V6 (CI checks on their controller), V7 (the credentials of an image build), V8 (checkpoints above the hub's bound and runner-local state), V10 (`AGENTS.md` does not name the rule yet).
 
@@ -157,6 +161,7 @@ Decision:
 
 1. The condition of section 9 that V1, V7, V23 and V66 of the hub call inventory are repaired before `placed_test_runs` goes on in `stg` or `prd` is lifted.
 2. The physical acceptance run of section 9 on two devices with real VMs stays the condition for switching it on, first in `dev`.
+   In `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26; `stg` and `prd` need the passed run.
 3. **The switch goes on with these known values.**
    The four stay in the inventory as violations, and none is called repaired or within the bound because of this amendment.
    The newest values the inventory holds, read on 2026-12-27:
@@ -168,7 +173,7 @@ Decision:
    - [V7](../hub-call-inventory/V7.md), `POST /v1/tasks`: the entry holds no production value.
      In single test runs one `COMMIT` of 150.6 ms on 2026-12-26 and one of 107.3 ms on 2026-12-27.
    - [V66](../hub-call-inventory/V66.md), the report and the cancel of a placed run: the entry holds no production value.
-     The two routes exist only while the switch `placed_test_runs` is on (its environments in `src/agent_hub/features.json`); the acceptance run of point 2 is the condition for switching it on.
+     The two routes exist only while the switch `placed_test_runs` is on (its environments in `src/agent_hub/features.json`); the acceptance run of point 2 is the condition for switching it on, with the exception point 2 names for `dev`.
      In a single test run of 2026-12-19 one cancel of 111.2 ms; in the run measured with #2845, on a small scene, the slowest report took 17.5 ms.
 4. No repair of these overruns is planned, by the owner's instruction; that is the answer to who repairs an ignored row of these calls.
 5. The rows of these calls in `docs/platform/measurements/response-times.csv` are within the bound today and carry no ignore entry, because that list measures the hub of the tests, not production.
@@ -177,3 +182,25 @@ Decision:
    No value and no entry is written without such a run, and no limit, test or timeout is changed for it.
 
 This amendment switches nothing on.
+
+## Amendment of 2026-12-28: the hub knows the vault items of a run
+
+Section 5 lets the target open the vault items of a run through the platform's per-task release.
+As built, the hub answered an item only to the session's own device (`agent_hub.contexts.store.own_session`), so a run with items on another device ended `error` with `vault_refused`.
+
+Decision:
+
+1. The source names the IDs of the run's items, never a value, with its ticket (`vault` of `POST /v1/device/work-start`), as it names the model access (ADR-2970): the hub cannot read the sealed parameters of the operation.
+   The first ticket binds them to the operation (`hub.work_start.vault_items`).
+   A `close` that names other items than its ticket is `409` and ends nothing; one that names none is taken, because a runner that gives a run up after its restart names only the start, and a refusal would leave the attempt running.
+2. The hub places a run with items on own devices of the task's organization only.
+   A platform device never opens a credential (rule [E-62](../KONZEPT.md#e-62), [ADR-538](538-a-runner-is-only-hardware.md) sections 4 and 6), so it is no eligible target; that is a boundary of eligibility as [ADR-1774](1774-every-vm-is-self-contained-and-placed-independently.md) section 1 names them, not a binding to the session's device.
+3. The hub answers the target of the attempt like the session's device, with the tools of a test run, while the attempt is `running`, its lease holds and its operation is open, for exactly the items of the ticket (`agent_hub.runplace.store.opens_item`).
+   The target asks only after the hub's one `go`, so an attempt that was only placed or accepted gets nothing, and neither does an ended or replaced one.
+   The owner's release, its time, the policy, the kinds and the key of the collection are judged as before, and the use is audited as `vault.use` with the target as the device.
+
+Rejected: keeping such a run on the session's device, because rule E-92 allows no such binding; and sealing the opened value into the order, because by section 5 no credential travels.
+
+Deploy order: the hub first.
+A source of before this change names no items, so the hub places its runs as before and their items stay refused on another device.
+When a ticket of such a source ended before its start and the updated runner tries the operation again with a new ticket that names items, the hub answers `409` (`agent_hub.runplace.store.check_bound`): no command runs and no item is opened.

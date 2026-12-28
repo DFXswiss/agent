@@ -17,6 +17,7 @@ import { CardBody, OperationCard, useOperationView } from '../../src/ui/chat-ite
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { saveBlob } from '../../src/ui/logs/LogView';
+import { Timeline } from '../../src/ui/task-tabs/chat/Timeline';
 import { ascii, buildLog, logPath, logWorld, OBJECT, REF, type LogWorld } from '../core/logs/world';
 import { jobBody, jobSummary } from '../core/monitoring/fixtures';
 import { MAIN, mount, TASK, verified } from './chat-world';
@@ -207,6 +208,44 @@ function mountItem(w: LogWorld, item: typeof testItem, kind: string, body: unkno
     locale,
   );
 }
+
+describe("a subagent's runs in the chat timeline", () => {
+  it('keeps the label but no indentation where the row can show a chart (ADR-3757)', async () => {
+    const w = await logWorld();
+    const node = { entry: {} as never, depth: 1, path: [1], children: [] };
+    const item = (key: string, kind: string, seq: number, body: unknown) => ({
+      key,
+      kind,
+      source: 'event' as const,
+      at: START,
+      seq,
+      sessionId: MAIN,
+      author: null,
+      body,
+      code: null,
+      subagent: node,
+    });
+    const items = [
+      item('a', 'test.run', 1, testRun()),
+      item('b', 'workvm.run', 2, job()),
+      item('c', 'workvm.state', 3, vm()),
+    ];
+    mount(
+      w.t,
+      [{ path: '/s', element: <Timeline items={items} empty="none" listId="session.chat" pages={`/t/${TASK}`} /> }],
+      '/s',
+    );
+    const rows = await screen.findAllByTestId('chat.item');
+    const row = (kind: string) => rows.find((candidate) => candidate.dataset.kind === kind)!;
+    // the rows whose memory timeline is a chart: the chat column's full width, no margin, padding or border inset
+    for (const kind of ['test.run', 'workvm.run']) {
+      expect(row(kind).className, kind).not.toMatch(/(^|\s)(sm:)?(ml|pl|border-l)-/);
+      expect(within(row(kind)).getByTestId('chat.item.subagent')).toBeInTheDocument();
+    }
+    // a subagent's row without a chart stays indented
+    expect(row('workvm.state')).toHaveClass('ml-4', 'border-l-2', 'pl-4', 'sm:ml-8');
+  });
+});
 
 let saved: Blob[] = [];
 
@@ -530,6 +569,14 @@ describe('memory timeline of a test run', () => {
     expect(open).toHaveAttribute('aria-controls', screen.getByTestId('job.memory').id);
     expect(screen.getByTestId('job.memory')).toHaveTextContent('Loading chart…');
     await waitFor(() => expect(screen.getByTestId('job.memory')).toHaveAttribute('data-status', 'ready'));
+    // outside a cell of a table the panel spans its card and keeps no least width of a cell (ADR-3670)
+    expect(screen.getByTestId('job.memory').className).not.toContain('min-w-[');
+    // no column narrows it: its column stretches its items, the button keeps its width in a row of its own (ADR-3757)
+    const column = screen.getByTestId('job.memory').parentElement!;
+    expect(column).toHaveClass('flex', 'flex-col', 'w-full');
+    expect(column.className).not.toMatch(/\b(items|self)-(start|center|end|baseline)\b/);
+    expect(open.parentElement).toHaveClass('flex');
+    expect(open.parentElement).not.toHaveClass('flex-col');
     expect(w.t.client.of('GET /v1/monitoring/job')[0]!.target).toBe(`/v1/monitoring/job?id=${REF}`);
     // the peak in the consumption tab's words (`consumption.memory.short`)
     expect(screen.getByTestId('job.memory.peak')).toHaveTextContent('peak 3.0 GiB');

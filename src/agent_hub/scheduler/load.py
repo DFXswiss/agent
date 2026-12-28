@@ -81,8 +81,9 @@ refusal attempt, the successor after a device failure, a move, a subagent elsewh
 session (`inputs`, `decide`, `elsewhere` with `task`, and `agent_hub.scheduler.reschedule`). When the workgroup has
 candidates but none announces the runtime, the session waits with `combination_unavailable` (`no_runtime`, detail
 `device_runtime` in the placement log) until a device that runs the program is there: it never runs on another
-program. A task without a pin, and one pinned to the first program, places as before; so does every task while the
-switch `multi_agent` is off (`runtime_of`).
+program. A window of the agent tool and the hosted orchestrator on the second program need besides the feature
+`program.sessions` (`with_type`, `agent_hub.agents.session_types`). A task without a pin, and one pinned to the first
+program, places as before; so does every task while the switch `multi_agent` is off (`runtime_of`).
 
 The task's model (KONZEPT E-65, ADR-641 section 2 as amended 2026-12-12): for a task whose model is chosen
 (`hub.task.model_id`, `task_model`) a device that has not announced `task.model` (`agent_hub.device.features`) counts
@@ -115,13 +116,14 @@ from uuid import UUID
 import psycopg
 
 from agent_hub import vm_size
+from agent_hub.agents import session_types
 from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept as kept_reads
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
-from agent_hub.device.features import TASK_MODEL, outdated_devices
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS, TASK_MODEL, outdated_devices
 from agent_hub.features import (
     ADMIN_PRIVATE_ACCESSES,
     CHILD_ANYWHERE,
@@ -133,6 +135,7 @@ from agent_hub.features import (
 )
 from agent_hub.macbooking import store as mac_store
 from agent_hub.monitor import keys as monitor_keys
+from agent_hub.orgs.logs import platform_state
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import delivery, diskroom, health, occupancy, reach, sessionvms, settings
 from agent_hub.scheduler.canary import with_canary
@@ -352,7 +355,7 @@ class Inputs:
     candidates: list[Candidate]
     preferred: str | None = None
     runtime: str | None = None
-    """The device feature of the task's program that left no candidate (`with_runtime`), None otherwise."""
+    """The device feature of the task's program that left no candidate (`with_type`), None otherwise."""
 
 
 def online_after(now: datetime, online_seconds: int) -> datetime:
@@ -702,7 +705,7 @@ def with_reach(
     one, the candidates stay as they are, as for every session: the session is placed as before and its decision there
     may find no access (`combination_unavailable` or `model_access_unavailable`) - the placement waits for no device
     that may never come, and the start failure names the reason."""
-    subscriptions = _reached(connection, found, wg_id, owner, task)
+    subscriptions = _reached(connection, found, wg_id, owner, task, now=now)
     return found if subscriptions is None else _marked(connection, found, subscriptions, now)
 
 
@@ -713,6 +716,7 @@ def _reached(
     owner: UUID | str | None,
     task: UUID | str | None,
     *,
+    now: datetime,
     session: UUID | str | None = None,
 ) -> reach.Subscriptions | None:
     """What a new session of `owner` may run on (`reach.subscriptions`), None when the reach is not judged: without an
@@ -723,7 +727,8 @@ def _reached(
     reads it, `agent_hub.models.access.facts_of`), the workgroup's organization is read with whether it is private, in
     the same one statement (`PRIVATE_ORG_OF`), and a session of a private organization is judged by device as its
     decision is, with the organizations its owner is an admin of (ADR-1907); while the switch is off the organization
-    alone is read (`ORG_OF`)."""
+    alone is read (`ORG_OF`). The operator's pool counts by the verified platform state, as in the decision; the records
+    that may serve a hosted orchestrator of either program are verified by it as well (`reach._hosted`)."""
     if owner is None or len(found) < 2:
         return None
     walk = reach.walked(connection, task, owner, session)
@@ -736,7 +741,20 @@ def _reached(
     else:
         [(org,)] = connection.execute(ORG_OF, (wg_id,)).fetchall()
     devices = [item.device_id for item in found if usable(item)]
-    return reach.subscriptions(connection, org, owner, walk, devices, private=bool(private))
+    # the operator's pool releases subscriptions of both programs, and the verdict of a hosted orchestrator's asks it
+    platform = None if known is None else platform_state(connection, known.root_key)
+    return reach.subscriptions(
+        connection,
+        org,
+        owner,
+        walk,
+        devices,
+        now=now,
+        private=bool(private),
+        task=task,
+        session=session,
+        platform=platform,
+    )
 
 
 ORG_OF = "SELECT org_id FROM hub.wg WHERE id = %s"
@@ -781,7 +799,7 @@ def choose_reaching(
     decision = choose(found, now=now, preferred=preferred, avoid=avoid)
     if not isinstance(decision, Placement):
         return decision
-    subscriptions = _reached(connection, found, wg_id, owner, task, session=session)
+    subscriptions = _reached(connection, found, wg_id, owner, task, now=now, session=session)
     if subscriptions is None or not reach.lacking(connection, [decision.device_id], subscriptions, now):
         return decision
     return choose(_marked(connection, found, subscriptions, now), now=now, preferred=preferred, avoid=avoid)
@@ -824,18 +842,26 @@ def monitor_holder(
 
 _PROGRAM_OF = {feature: program for program, feature in RUNTIME_FEATURES.items()}
 """The agent program of each runtime feature (`with_runtime`)."""
-PROGRAM = "SELECT agent_program FROM hub.task_combination WHERE task_id = %s"
+PROGRAM = (
+    "SELECT COALESCE((SELECT sc.agent_program FROM hub.session_combination sc WHERE sc.session_id = %s),"
+    " (SELECT c.agent_program FROM hub.task_combination c WHERE c.task_id = %s))"
+)
 
 
-def runtime_of(connection: Connection, task_id: UUID | str | None) -> str | None:
+def runtime_of(connection: Connection, task_id: UUID | str | None, session_id: UUID | str | None = None) -> str | None:
     """The device feature a device needs to run the program the task is pinned to (module docstring); None for no
     task, a task without a pin, the first program - and every task while the switch `multi_agent` is off: then no
     device is asked for a runtime feature, the session is placed as any other and its access order fails it with
-    `combination_unavailable` `feature_off` (ADR-1027 section 8, `agent_hub.agents.pinning.effective`)."""
+    `combination_unavailable` `feature_off` (ADR-1027 section 8, `agent_hub.agents.pinning.effective`). `session_id`:
+    a session of the task; the program of its own combination takes the place of the task's (`hub.session_combination`).
+    Read once per registration of a `subagent.request`, which writes no task's pin (`kept.once_registered`)."""
     known = settings.access()
     if task_id is None or known is None or not known.features.enabled(MULTI_AGENT):
         return None
-    row = connection.execute(PROGRAM, (task_id,)).fetchone()
+    params = (session_id, task_id)
+    row = kept_reads.once_registered(
+        connection, (PROGRAM, *map(str, params)), lambda: connection.execute(PROGRAM, params).fetchone()
+    )
     return None if row is None else RUNTIME_FEATURES.get(row[0])
 
 
@@ -855,6 +881,22 @@ def with_runtime(connection: Connection, found: list[Candidate], runtime: str | 
     program = _PROGRAM_OF.get(runtime)
     kept = [item for item in found if item.device_id in announced]
     return kept if program is None else [replace(item, program=program) for item in kept]
+
+
+def with_type(
+    connection: Connection, found: list[Candidate], runtime: str | None, task: UUID | str | None
+) -> tuple[list[Candidate], str | None]:
+    """The candidates for a main session of `task` whose program needs `runtime` (`with_runtime`), and the feature that
+    left none of `found` (None while one is left, or `found` had none). A session of the second program of a type that
+    needs `PROGRAM_SESSIONS` (`agent_hub.agents.session_types`) goes only to a device that announced it as well; no
+    other task is read for it."""
+    kept = with_runtime(connection, found, runtime)
+    if not kept:
+        return kept, runtime if found else None
+    if runtime != AGENT_CODEX or task is None or not session_types.types(connection, [task]):
+        return kept, None
+    typed = with_runtime(connection, kept, PROGRAM_SESSIONS)
+    return typed, None if typed else PROGRAM_SESSIONS
 
 
 def no_runtime(runtime: str) -> NoPlacement:
@@ -914,9 +956,11 @@ def inputs(
     switches: Switches | None = None,
     read: list[Candidate] | None = None,
     reserved_now: bool = True,
+    own: bool = False,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
-    devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet);
+    devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet), or
+    every device for a session with a program of its own (`own`), whose caller asks for that one (`with_runtime`);
     `switches` the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
     `candidates` for the same `now` and `online_seconds` that the caller read already in this transaction and has
     written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
@@ -927,10 +971,10 @@ def inputs(
         owner,
     )
     found = held(connection, found, task, now, online_seconds)
-    needed = runtime if runtime is not None else runtime_of(connection, task)
-    kept = with_runtime(connection, found, needed)
-    if found and not kept:
-        return Inputs([], None, needed)
+    needed = runtime if runtime is not None or own else runtime_of(connection, task)
+    kept, missing = with_type(connection, found, needed, None if own else task)
+    if missing is not None:
+        return Inputs([], None, missing)
     if task is not None:
         pin = preference(connection, task, pin, owner, now)
     kept, preferred = pinned(kept, mac_preference(connection, wg_id, pin, now, switches))
@@ -1023,8 +1067,9 @@ def elsewhere(
     if session:
         # task 01a29cae: a session only where it can open a subscription it may run on, while a device can
         rest = with_reach(connection, rest, wg_id, owner, task=task_id, now=now)
-    # a task whose program not every runner runs and that has no candidate left: no other device runs the program
-    runtime = runtime_of(connection, task_id) if session and not rest else None
+    # a task whose program not every runner runs and that has no candidate left: no other device runs the program, or
+    # the session's type on it (`with_type`)
+    runtime = (found.runtime or runtime_of(connection, task_id)) if session and not rest else None
     return Inputs(rest, preferred if any(item.device_id == preferred for item in rest) else None, runtime)
 
 

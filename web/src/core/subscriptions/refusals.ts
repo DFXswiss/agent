@@ -3,6 +3,7 @@
 // commands). The hub answers them as a catalog code with a `detail` (`reason`, `pointers`); `refusalOf` turns such an
 // answer into a `RequestError` with the refusal as its code, so the page says what to do and never only "conflict".
 // Every other error stays as it is.
+import { ADDRESS_KEY_MISSING, ADDRESS_REQUIRED } from '../credentials/address';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError } from '../requests/client';
@@ -10,9 +11,12 @@ import { RequestError } from '../requests/client';
 export const REFUSALS = [
   /** The organization already holds a login of the same account, which has one quota. */
   'same_account',
+  /** One of two compared logins names no address, so whether both are of one account is unknown: no refusal of a move,
+   *  but the reason a subscription was not compared (`NotCompared`). */
+  'no_address',
   /** The platform renews the login within the next minutes, so it does not move now. */
   'renewal_due',
-  /** The person holds a login of the second provider already and takes no other. */
+  /** The person holds a login of the second provider already, and the hub is from before 2026-12-27. */
   'program_exists',
   /** A further subscription of the second provider is switched off (`org_program_subscriptions`). */
   'program_further_off',
@@ -26,8 +30,14 @@ export const REFUSALS = [
   'in_use',
   /** Only the person whose move brought it to the organization moves it back. */
   'not_moved_by_you',
+  /** No subscription is stored without its account's address (ADR-1892 section 6e): the hub's reason and this client's. */
+  ADDRESS_REQUIRED,
+  /** This browser does not hold the current key of an organization whose members must read the address. */
+  ADDRESS_KEY_MISSING,
   /** A hub before the one list would remove whatever login of the second provider is there (`onelist.ts`). */
   'removal_hub_outdated',
+  /** "Only measure" was chosen while another device released the subscription further (`setSubscriptionUse`). */
+  'use_changed',
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];
 
@@ -47,6 +57,7 @@ function refusal(error: unknown): Refusal | null {
   const { reason } = detailOf(error);
   if (error.code === 'size_exceeded' && (reason === 'first_program_full' || reason === 'second_program_full'))
     return reason;
+  if (error.code === 'request_invalid' && reason === ADDRESS_REQUIRED) return ADDRESS_REQUIRED;
   if (error.code === 'conflict' && reason === 'in_use') return 'in_use';
   if (error.code === 'conflict' && reason === 'duplicate') return 'transfer_pending';
   return null;

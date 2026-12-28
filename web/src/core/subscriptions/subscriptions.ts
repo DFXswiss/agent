@@ -12,13 +12,12 @@
 //   does not open still shows its reading (`unverifiable` with the code) but nothing the hub says about it: no state,
 //   no need, never a login (ADR-082 section 9.14; `unverifiable`). Whether it counts is the hub's verdict from the
 //   database.
-// - The token files of the holder of the platform role `operator` (KOR-50, ADR-081 section 6) and every figure – the
-//   one figure of each subscription, the totals per category and provider ("usable now: X of N", the next release, the
-//   ONE count of the subscriptions on the platform, ADR-091 section 3b), the preview and the course – are the hub's
-//   (`summary.ts`, `GET /v1/me/subscriptions/summary`, ADR-091 sections 3b-3d as of 2026-12-04): they depend only on
-//   the database - the hub decides itself which records verify; what the browser could open or load is its display
-//   only and changes no figure - and the page shows them as they are. A token file's row comes from its entry in that
-//   answer (`operatorRow`).
+// - Every figure – the one figure of each subscription, the totals per category and provider ("usable now: X of N", the
+//   next release, the ONE count of the subscriptions on the platform, ADR-091 section 3b), the preview and the course –
+//   is the hub's (`summary.ts`, `GET /v1/me/subscriptions/summary`, ADR-091 sections 3b-3d as of 2026-12-04): it
+//   depends only on the database - the hub decides itself which records verify; what the browser could open or load is
+//   its display only and changes no figure - and the page shows it as it is. A subscription is a record: a token file
+//   of a device is none (ADR-538).
 // - `shared` of the same answer (ADR-703, `sharedRows`): every subscription of another owner the user's sessions may
 //   use (the operator's pool, an organization's share); one shared with an organization names its owner by ID
 //   (ADR-754), the pool's names nobody. The hub counts them in "DFX Workspace" like the own ones (the headline, "usable
@@ -34,38 +33,29 @@ import { parseJson } from '../encoding/json';
 import { openCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
-import type { OperatorSubscription } from '../credentials/orgQuotas';
-import { isBodyOf, type Program, providerOfKind } from '../credentials/subscriptions';
+import { type Program, providerOfKind } from '../credentials/subscriptions';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
 import { listOwnKeys, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
-import { isPlatformOperator } from '../platform/admin';
 import { isRecord } from '../registry';
 import { type RequestsContext, RequestError, requestErrorCode } from '../requests/client';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import {
-  type AddressOutcome,
   addressEntries,
-  addressWrites,
-  type HubAddress,
+  holdsNone,
   hubAddress,
-  joinOutcomes,
   openAddressOf,
-  type OpenedAddress,
-  type OpenedRecord,
   programEmail,
-  recordSig,
-  type RowAddress,
-  writeAddresses,
+  type SealedAddress,
+  storedAddress,
 } from './addresses';
-import { ownList, readById } from './onelist';
+import { SUBSCRIPTIONS } from './kinds';
+import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
 export { OPERATOR_ROLE } from '../platform/admin';
-/** The window id of an operator subscription whose hub reading names only its binding window (KOR-50). */
-export const FULLEST = 'fullest';
 
 /** A provider (driver) by ID: its display name. A further provider is one more entry; unknown IDs show themselves. */
 export const PROVIDERS: Readonly<Record<string, { readonly name: string }>> = {
@@ -75,7 +65,7 @@ export const PROVIDERS: Readonly<Record<string, { readonly name: string }>> = {
 export const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
 
 export interface QuotaWindow {
-  /** `five_hour`, `seven_day`, `weekly:<model>` or `FULLEST`. */
+  /** `five_hour`, `seven_day` or `weekly:<model>`. */
   readonly window: string;
   readonly usedPercent: number;
   /** Unix ms, null when unknown. */
@@ -126,15 +116,20 @@ export const NEED_BLOCKERS = ['mailbox_missing', 'human_check', 'login_failed', 
 export const needStatus = (found: Need): Status =>
   found.blocker === null ? 'renewing' : found.blocker === 'human_check' ? 'check_needed' : 'login_needed';
 
+/** The need of a reading the provider refused at `at` (`Reading.unreadable`) where the hub names none beside it (an
+ *  older hub, or two reads of two instants): as the hub stores it (ADR-1892 section 6f), since that reading. */
+export const refusedNeed = (at: number): Need => ({ cause: 'unreadable', blocker: 'manual', since: at });
+
 /** A status that asks its owner to act ("Needs your decision"). */
 export const asksOwner = (status: Status): boolean => status === 'login_needed' || status === 'check_needed';
 
-/** The one rule of every number and list of the subscriptions that ask their owner to act: a row whose key the hub
+/** The one rule of every number and list of the subscriptions that ask the reader to act: a row whose key the hub
  *  names in `owner_requests` of its summary (`asking`, `Summary.asking`; the hub counts the tile "Needs a decision" by
  *  the same rule) - never what the browser derives itself. Only from a hub that names none (`asking` null: an older
- *  hub, or its summary not read) a row whose status asks (`asksOwner`). */
+ *  hub, or its summary not read) a row whose status asks (`asksOwner`), never one of another owner: only its owner can
+ *  log it in (ADR-1892 section 6f). */
 export function ownerAsks(asking: readonly string[] | null): (row: SubscriptionRow) => boolean {
-  if (asking === null) return (row) => asksOwner(row.status);
+  if (asking === null) return (row) => row.source !== 'shared' && asksOwner(row.status);
   const named = new Set(asking);
   return (row) => named.has(row.key);
 }
@@ -147,40 +142,40 @@ export interface Use {
 /** What only a subscription of another owner carries (ADR-703). The user's own use of it and tasks on it are on
  *  "Who used how much" (rule E-61, ADR-642: one place), not here. */
 export interface SharedUse {
-  /** The owner's user ID of one shared with an organization (`owner_id`, ADR-754): the page names the owner as that
-   *  organization's member list does; null for one of the operator's pool and from an older hub. */
+  /** Who owns it (`owner_id`, ADR-754, ADR-1892), when the use names an organization: for a person's subscription the
+   *  owner's user ID (the reader and the owner are both active members of that organization), for one an organization
+   *  owns that organization's ID, which no member has; null for one of the operator's pool and from an older hub. Not
+   *  shown: the page shows `address` and the organization that shares the subscription (`sharedOrg`). */
   readonly owner: string | null;
-  /** Its address as the hub returns it (`address`, ADR-1892 section 6c): sealed for one of the reader's organizations
-   *  or why there is none; null from an older hub. */
-  readonly hub: HubAddress | null;
-  /** Its address as the reader shows it: `loading` until the load opened it (`openSubscriptions`). */
-  readonly address: RowAddress;
+  /** Its address as the hub returns it (`address`, ADR-1892 section 6e), sealed for one of the reader's organizations. */
+  readonly hub: SealedAddress | null;
+  /** Its address as the load opened it (`openSubscriptions`); null until then, and when it does not open here. */
+  readonly address: string | null;
 }
 
 export interface SubscriptionRow {
-  /** The record ID, or `operator:<label>` for an operator subscription of a token file. */
+  /** The record ID. */
   readonly key: string;
-  readonly provider: string;
-  /** What the row is to the user, never its provider: `record` an own subscription, `operator` a token file, `shared`
-   *  a subscription of another owner the user's sessions may use (ADR-703). */
-  readonly source: 'record' | 'operator' | 'shared';
+  /** The provider family, null for a subscription of another owner whose provider the hub does not name (an older one). */
+  readonly provider: string | null;
+  /** What the row is to the user, never its provider: `record` an own subscription, `shared` a subscription of another
+   *  owner the user's sessions may use (ADR-703). */
+  readonly source: 'record' | 'shared';
   /** The record that serves the user's own sessions. */
   readonly primary: boolean;
   readonly name: string | null;
   readonly note: string | null;
-  /** The address the subscription signed in with. */
+  /** The address the subscription signed in with, of a record that names none the one the hub holds for its owner. */
   readonly email: string | null;
   readonly status: Status;
   /** The code of an `unverifiable` record. */
   readonly code: string | null;
   /** Which sessions besides the own ones may use it: `own` for the primary record, null when unknown. */
   readonly use: Use | 'own' | null;
-  /** `usable`, `exhausted`, … of an operator subscription; null for a record. */
-  readonly state: string | null;
   /** The newest reading as the list names it: whether it can be read says what the subscription needs (`Status`); its
    *  figures are the hub's (`summary.ts`). */
   readonly reading: Reading | null;
-  /** Unix ms of the newest change of the record, null for an operator subscription. */
+  /** Unix ms of the newest change of the record, null for one of the summary or of another owner. */
   readonly changedAt: number | null;
   /** What it needs before it can be measured again (`Status` says what to do), null when nothing. */
   readonly need: Need | null;
@@ -193,6 +188,8 @@ export interface SubscriptionRow {
   readonly opening?: true;
   /** This hub serves the record by its kind alone (`onelist.ts`), so its limits have no page; absent otherwise. */
   readonly byKind?: true;
+  /** Why what it needs is not known (`Listed.needCode`): the row has no verdict, everything else of it stands. */
+  readonly needCode?: string;
 }
 
 const time = (value: unknown): number | null => {
@@ -234,6 +231,34 @@ export function need(value: unknown): Need | null {
   return { cause: value.cause, blocker, since };
 }
 
+/** Why the newest measurement of a subscription failed (`subscription_failure` of the contracts): the hub names it for
+ *  every one without a reading, and beside a reading when the newest measurement after it failed. The page shows it in
+ *  both cases; beside a reading that one stays, with its age. */
+export interface Failure {
+  /** One of `FAILURE_CAUSES`; one this client does not know is shown as a failed measurement without a cause. */
+  readonly cause: string;
+  /** Unix ms of the failed measurement, null when the time cannot be read. */
+  readonly at: number | null;
+}
+
+export const FAILURE_CAUSES = [
+  'rate_limited',
+  'unreachable',
+  'provider_error',
+  'invalid_answer',
+  'no_windows',
+  'unopened',
+  'no_login',
+  'no_device',
+] as const;
+
+/** The hub's `failure`, null without one (the newest measurement gave the reading, or an older hub) or for a malformed
+ *  one. */
+export function failureOf(value: unknown): Failure | null {
+  if (!isRecord(value) || typeof value.cause !== 'string') return null;
+  return { cause: value.cause, at: time(value.at) };
+}
+
 /** An item of `GET /v1/me/subscriptions`. */
 export interface Listed {
   readonly id: string;
@@ -244,14 +269,20 @@ export interface Listed {
   readonly updatedAt: number | null;
   /** The hub's `need`, null without one (nothing needed, an older hub). */
   readonly need: Need | null;
-  /** Why the need could not be read (`ownList`, an older hub alone); absent otherwise. */
+  /** Why its newest measurement failed, also beside a reading (`failureOf`). */
+  readonly failure: Failure | null;
+  /** Why the need is not known, `NEED_LOADING` until it is read (`ownNeeds`; an older hub alone); absent otherwise. */
   readonly needCode?: string;
   readonly byKind?: true;
 }
 
-/** The mark of a record the hub serves by its kind alone (`SubscriptionRow.byKind`). */
-const served = (item: { readonly byKind?: true }): { readonly byKind?: true } =>
-  item.byKind === true ? { byKind: true } : {};
+type Marks = 'byKind' | 'needCode';
+
+/** The marks of a record an older hub serves by its kind alone (`byKind`, `needCode`). */
+const served = (item: Pick<Listed, Marks>): Pick<SubscriptionRow, Marks> => ({
+  ...(item.byKind === true && { byKind: true as const }),
+  ...(item.needCode !== undefined && { needCode: item.needCode }),
+});
 
 /** The checked items of the list (a malformed answer is `unavailable`, a malformed item and a repeated ID are left
  *  out: nothing is listed twice). */
@@ -272,6 +303,7 @@ export function listedItems(body: unknown): Listed[] {
             reading: reading(item.reading),
             updatedAt: time(item.updated_at),
             need: need(item.need),
+            failure: failureOf(item.failure),
             ...(typeof item.need_code === 'string' && { needCode: item.need_code }),
             ...(item.by_kind === true && { byKind: true as const }),
           },
@@ -288,9 +320,10 @@ function parseUse(value: unknown): Use | null {
   return { pool: value.pool, orgs: value.orgs.filter((org): org is string => typeof org === 'string') };
 }
 
-/** The owner of a shared row as the hub names it (`owner_id`, ADR-754): a user ID beside an organization, null for
- *  none (the pool, an older hub); undefined for a malformed one (an owner that is no text, or one without an
- *  organization), which leaves the item out. */
+/** The owner of a shared row as the hub names it (`owner_id`, ADR-754, ADR-1892): beside an organization a person's
+ *  user ID or the ID of the organization that owns it, null for none (the pool, an older hub);
+ *  undefined for a malformed one (an owner that is no text, or one without an organization), which leaves the item
+ *  out. */
 function sharedOwner(value: unknown, use: Use): string | null | undefined {
   if (value === undefined || value === null) return null;
   return typeof value === 'string' && use.orgs.length > 0 ? value : undefined;
@@ -299,14 +332,18 @@ function sharedOwner(value: unknown, use: Use): string | null | undefined {
 /**
  * The rows of `shared` of `GET /v1/me/subscriptions` (ADR-703): every subscription of another owner the user's
  * sessions may use – the operator's pool, an organization's share. No name: each row carries the hub's `address`
- * (`shared.hub`, sealed for one of the reader's organizations or the reason there is none; ADR-1892 section 6c) and is
- * titled by that address once the load opened it (`shared.address`), else by the sentence of its reason with its ID;
- * the owner of one shared with an organization is named by its member name of that organization (`shared.owner`,
- * ADR-754); their use is `via` (the hub counts them in "DFX Workspace", never
- * "view only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –;
- * the hub lists every one, never cut (ADR-788 section 2 l; the page windows them). The hub's `mine` and `tasks` are not
- * read: the user's own use and tasks are on "Who used how much" (rule E-61). An older hub sends none (and its
- * `shared_truncated` is not read); a malformed item and a repeated ID are left out.
+ * (`shared.hub`, sealed for one of the reader's organizations; the hub names no row without one, ADR-1892 section 6e),
+ * is titled by that address once the load opened it (`shared.address`) and shown with the organization that shares it
+ * (`sharedOrg`) or as one of the pool. Its owner is not shown; the ID the hub gives (ADR-754, ADR-1892: a person's user
+ * ID to those who share that organization with the owner, the organization's ID to its members when it owns the
+ * subscription) is kept in `shared.owner`. Their use is `via` (the hub counts them in "DFX Workspace", never "view
+ * only"); the reading (without its device) as for an own record – their figures are the hub's (`summary.ts`) –; the
+ * hub's `need` as its owner reads it (ADR-1892 section 6f), and for a refused reading without one (an older hub) the
+ * need that reading itself says (`refusedNeed`), so such a row is never shown as not measured; the hub lists every one,
+ * never cut (ADR-788 section 2 l; the page windows them). The hub's `mine` and `tasks` are not read: the user's own use
+ * and tasks are on "Who used how much" (rule E-61). An older hub sends none (and its `shared_truncated` is not read); a
+ * malformed item, a repeated ID and one without an address are left out (one whose address only does not open here
+ * stays).
  */
 export function sharedRows(body: unknown): SubscriptionRow[] {
   if (!isRecord(body) || !Array.isArray(body.shared)) return [];
@@ -315,38 +352,31 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
     const use = isRecord(item) ? parseUse(item.via) : null;
     if (!isRecord(item) || typeof item.id !== 'string' || seen.has(item.id) || use === null) return [];
     const owner = sharedOwner(item.owner_id, use);
-    if (owner === undefined) return [];
-    seen.add(item.id);
     const hub = hubAddress(item.address);
+    if (owner === undefined || hub === null) return [];
+    seen.add(item.id);
+    const read = reading(item.reading);
+    const found = need(item.need) ?? (read?.unreadable === true ? refusedNeed(read.fetchedAt) : null);
     return [
       {
         key: item.id,
-        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none: the
-        // row then counts as the first program's, although a hub of 2026-12-23 to 25 listed records of the second one
-        // here; the pages show the provider the hub's summary names for the entry, not this one
-        provider: typeof item.provider === 'string' ? item.provider : 'claude',
+        // the provider family as the hub names it (ADR-1882 amendment of 2026-12-25). A hub before it names none, and one
+        // of 2026-12-23 to 25 listed records of both programs here: then it is not known. With the figures the pages show
+        // the provider the hub's summary names for the entry
+        provider: typeof item.provider === 'string' ? item.provider : null,
         source: 'shared',
         primary: false,
         name: null,
         note: null,
         email: null,
-        status: 'measured',
+        status: found !== null ? needStatus(found) : 'measured',
         code: null,
         use,
-        state: null,
-        reading: reading(item.reading),
+        reading: read,
         changedAt: null,
-        need: null,
+        need: found,
         mailbox: false,
-        shared: {
-          owner,
-          hub,
-          // a reason the hub names is known at once; a sealed one is opened by the load
-          address:
-            hub !== null && 'missing' in hub
-              ? { status: 'missing', reason: hub.missing }
-              : { status: 'missing', reason: hub === null ? 'unloaded' : 'loading' },
-        },
+        shared: { owner, hub, address: null },
       },
     ];
   });
@@ -359,48 +389,11 @@ export async function openSharedAddresses(
 ): Promise<SubscriptionRow[]> {
   return Promise.all(
     rows.map(async (row) =>
-      row.shared === undefined || row.shared.hub === null || 'missing' in row.shared.hub
+      row.shared === undefined
         ? row
         : { ...row, shared: { ...row.shared, address: await openAddressOf(state, row.key, row.shared.hub) } },
     ),
   );
-}
-
-/**
- * The owner's writes after a load opened its records (`core/subscriptions/addresses.ts`): the addresses of `rows` (the
- * opened own records of both providers, by the address each names) for every organization `own_addresses` of `list`
- * names due or where the stored one is another; each request only while `live()`. Each write names the version in the
- * verified header of the record the load opened and its signature (`opened`, filled by `openSubscriptions`), never the
- * `version` of `own_addresses`: the list and the records are read apart. `opened` names only a record whose body passes
- * its contract (`isBodyOf`): a verified record that names no address (`email` null) ends its stored ones; a record that
- * did not open, or whose body the lenient display reads but the contract refuses, is written nothing (`unreadable`).
- * Returns the outcome of every record with work (`AddressOutcome`); `stale` when the hub refused a version a login
- * replaced since the load: the page loads again.
- */
-export async function syncOwnAddresses(
-  context: RequestsContext,
-  list: SubscriptionList,
-  rows: readonly SubscriptionRow[],
-  opened: ReadonlyMap<string, OpenedRecord>,
-  live: () => boolean,
-): Promise<AddressOutcome[]> {
-  // an address of a record the list does not name (its provider switched off) is nobody's to write now
-  const listed = new Set(list.listed.map((item) => item.id));
-  const entries = addressEntries(isRecord(list.body) ? list.body.own_addresses : undefined).filter((entry) =>
-    listed.has(entry.id),
-  );
-  if (entries.length === 0) return [];
-  const writable = new Map<string, OpenedAddress>();
-  for (const row of rows) {
-    // a verified, opened own record whose body passes its contract: its version, its signature and its address, or
-    // null when it names none (`shownEmail` checks it opened); any other row is never written
-    const found = opened.get(row.key);
-    if (found === undefined) continue;
-    if (row.source === 'record' && row.code === null && row.status !== 'unverifiable' && !opening(row))
-      writable.set(row.key, { ...found, email: shownEmail(row) });
-  }
-  const { writes, outcomes } = await addressWrites(context.store.getState(), entries, writable);
-  return joinOutcomes(outcomes, await writeAddresses(context, writes, live));
 }
 
 /** The organization a shared row is listed under (ADR-754): the first of the organizations its use names (by ID), null
@@ -435,15 +428,13 @@ export function openedBody(body: unknown, provider: Program = 'claude'): Opened 
 }
 
 /** Verifies and opens an own subscription record of either provider (module comment), with the version of its verified
- *  header and its signature (`OpenedRecord`); `contract` whether its body passes the contract of its kind (`isBodyOf`):
- *  only such a body may end its stored addresses. `RequestError`/`CryptoError` with the
- *  code. */
+ *  header. `RequestError`/`CryptoError` with the code. */
 export async function openSubscription(
   context: RequestsContext,
   id: string,
   answer: unknown,
   keys: readonly OwnKey[],
-): Promise<Opened & OpenedRecord & { readonly contract: boolean }> {
+): Promise<Opened & { readonly version: number }> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) throw new RequestError('unauthorized');
   const record = isRecord(answer) ? answer.record : null;
@@ -455,14 +446,8 @@ export async function openSubscription(
   const checked = await verifyCredential(record, sigKey);
   const key = keys.find((found) => found.epoch === checked.epoch);
   if (key === undefined) throw new RequestError('epoch_stale');
-  const body = parseJson(await openCredential(key.key, record, sigKey));
-  const opened = openedBody(body, provider);
-  return {
-    ...opened,
-    version: checked.version as number,
-    sig: recordSig(record),
-    contract: isBodyOf(provider, body),
-  };
+  const opened = openedBody(parseJson(await openCredential(key.key, record, sigKey)), provider);
+  return { ...opened, version: checked.version as number };
 }
 
 function recordRow(item: Listed, opened: Opened | null, code: string | null): SubscriptionRow {
@@ -481,7 +466,6 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
       status: 'unverifiable',
       code,
       use: null,
-      state: null,
       reading: item.reading,
       changedAt: item.updatedAt,
       need: null,
@@ -492,7 +476,9 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
   // never "not readable" (2026-12-01): what is needed - the hub's `need`, also for an unreadable reading (owner rule
   // 2026-12-10: the browser infers no state) -, else whether it is logged in
   const found = item.need;
-  const status: Status = found !== null ? needStatus(found) : !opened.token ? 'not_logged_in' : 'logged_in';
+  // - and no verdict, never "logged in", while an older hub's word on it is not read
+  const fine: Status = item.needCode === undefined ? 'logged_in' : 'measured';
+  const status: Status = found !== null ? needStatus(found) : opened.token ? fine : 'not_logged_in';
   return {
     key: item.id,
     provider: item.provider,
@@ -504,7 +490,6 @@ function recordRow(item: Listed, opened: Opened | null, code: string | null): Su
     status,
     code,
     use: item.primary ? 'own' : (opened.use ?? { pool: false, orgs: [] }),
-    state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
     need: found,
@@ -530,7 +515,6 @@ function unloadedRow(item: Listed, code: string): SubscriptionRow {
     status: item.need !== null ? needStatus(item.need) : 'measured',
     code,
     use: item.primary ? 'own' : null,
-    state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
     need: item.need,
@@ -547,44 +531,9 @@ export const unverifiable = (row: SubscriptionRow): boolean => row.status === 'u
 export const unloaded = (row: SubscriptionRow): boolean =>
   row.source === 'record' && row.status !== 'unverifiable' && row.code !== null;
 
-/** The row of one token file (an operator subscription, KOR-50) from its entry of `GET /v1/orgs/{org}/quotas` as the
- *  summary names it (`summary.ts`): its label, its plan state and what it needs; its figures are the summary's. */
-export function operatorRow(sub: OperatorSubscription): SubscriptionRow {
-  return {
-    key: `operator:${sub.label}`,
-    provider: 'claude',
-    source: 'operator',
-    primary: false,
-    name: sub.label,
-    note: null,
-    email: null,
-    // a token file that cannot be read is replaced by the operator: a login, never "not readable"
-    status: sub.readable ? 'measured' : 'login_needed',
-    code: null,
-    use: { pool: true, orgs: [] },
-    state: sub.state,
-    reading:
-      sub.fetchedAt === null
-        ? null
-        : {
-            fetchedAt: sub.fetchedAt,
-            deviceId: null,
-            unreadable: !sub.readable,
-            windows:
-              sub.usedPercent === null
-                ? []
-                : [{ window: FULLEST, usedPercent: sub.usedPercent, resetsAt: sub.resetsAt }],
-          },
-    changedAt: null,
-    need:
-      sub.readable || sub.fetchedAt === null ? null : { cause: 'unreadable', blocker: 'manual', since: sub.fetchedAt },
-    mailbox: false,
-  };
-}
-
 export type LoadContext = RequestsContext & { readonly refreshLog: (org: string) => Promise<boolean> };
 
-/** What "alphabetical" sorts a subscription by: a token file its label, a record its own sealed name; a record that
+/** What "alphabetical" sorts a subscription by: its own sealed name; a record that
  *  does not verify, that the browser could not load or without a name its key (`_sort_name` of the tool). */
 const sortName = (row: SubscriptionRow): string =>
   (row.source === 'record' && (unverifiable(row) || unloaded(row)) ? null : row.name) ?? row.key;
@@ -600,6 +549,15 @@ function compare(a: string, b: string): number {
   return left.length - right.length;
 }
 
+/** The order by title: by the address, one without an address first, then by the subscription's own name. */
+export function byTitle(
+  a: { readonly email: string | null; readonly name: string | null },
+  b: { readonly email: string | null; readonly name: string | null },
+  locale: string,
+): number {
+  return (a.email ?? '').localeCompare(b.email ?? '', locale) || (a.name ?? '').localeCompare(b.name ?? '', locale);
+}
+
 /** The one alphabetical order of page and tool (the default of "Sort by", 2026-12-04, and the order within one rank
  *  of the hub's orders): the own subscription first, then by the name in lower case (`sortName`), then by key. The
  *  names are sealed: only the client can sort by them. */
@@ -607,18 +565,6 @@ export const byName = (a: SubscriptionRow, b: SubscriptionRow): number =>
   Number(b.primary) - Number(a.primary) ||
   compare(sortName(a).toLowerCase(), sortName(b).toLowerCase()) ||
   compare(a.key, b.key);
-
-/** The organizations whose token files the hub shows the user: none without the platform role `operator`, else those
- *  of the user's organizations the verified platform log grants the operator's subscriptions. Only then can the hub use
- *  the keys of the names (`summary.ts`: a token file named like a record is that record). */
-export function operatorOrgs(context: RequestsContext): string[] {
-  const { userId, profile } = context.store.getState().me;
-  const platform = context.store.getState().orgs.platform?.state ?? null;
-  if (platform === null || !isPlatformOperator(platform, userId)) return [];
-  return meOrgs(profile)
-    .map((org) => org.org_id)
-    .filter((org) => platform.operatorSubscribed(org));
-}
 
 /** The record `item` as the hub answers it now (owner rule 2026-12-10: "Das Frontend zeigt an, was in der Datenbank
  *  steht."): read at every load, never an answer kept from an earlier one; `not_found` and every refusal are thrown. */
@@ -651,6 +597,9 @@ export interface SubscriptionList {
   readonly body: unknown;
 }
 
+/** Whether an older hub answered `list` (`ownList`): its figures may take up to a minute. */
+export const figuresLate = (list: SubscriptionList): boolean => isRecord(list.body) && list.body.older === true;
+
 /** Reads the one list of both providers (`ownList`, one request): everything the hub names of the subscriptions, before
  *  a record is opened. */
 export async function listSubscriptions(context: RequestsContext): Promise<SubscriptionList> {
@@ -673,7 +622,6 @@ function listedRow(item: Listed): SubscriptionRow {
     status: item.need !== null ? needStatus(item.need) : 'measured',
     code: null,
     use: item.primary ? 'own' : null,
-    state: null,
     reading: item.reading,
     changedAt: item.updatedAt,
     need: item.need,
@@ -686,12 +634,11 @@ function listedRow(item: Listed): SubscriptionRow {
 /** A row whose record the load is still opening (`listedRow`). */
 export const opening = (row: SubscriptionRow): boolean => row.opening === true;
 
-/** The address of its account a row shows: the one its own opened record names (`email`), the same through an expired
- *  or refused login (a renewal and its refusal keep the record's address). A record without one - a setup token, whose
- *  account the provider never names, or a login whose program reported none - shows nothing: no placeholder such as
- *  "e-mail unknown", which read as a lost account beside "login needed", and never an address taken from another
- *  record or account. A row still opening, one the browser could not load now, one that does not verify and a row of
- *  another owner show none either. */
+/** The address of its account a row shows: the one its own opened record names, the same through an expired or refused
+ *  login (a renewal and its refusal keep the record's address), else the one the hub holds sealed for this record's
+ *  owner (`storedAddress`). Never an address
+ *  taken from another record or account. A row still opening, one the browser could not load now, one that does not
+ *  verify and a row of another owner show none here. */
 export const shownEmail = (row: SubscriptionRow): string | null =>
   row.source === 'record' && row.code === null && row.status !== 'unverifiable' && !opening(row) ? row.email : null;
 
@@ -703,23 +650,17 @@ export function listedRows(list: SubscriptionList): SubscriptionRow[] {
 
 /** Opens the records of `list` (module comment): the logs of the user's organizations, the own keys and every record
  *  are read side by side (the records at most `RECORD_READS` at once), then each record is verified and opened.
- *  Every load reads each record and the logs it needs from the hub again: nothing of an earlier load is reused.
- *  `writable` receives, by ID, the version in the verified header and the signature of every record that opened and
- *  whose body passes its contract: the record the owner's writes of its addresses name (`syncOwnAddresses`). */
-export async function openSubscriptions(
-  context: LoadContext,
-  list: SubscriptionList,
-  writable?: Map<string, OpenedRecord>,
-): Promise<SubscriptionRow[]> {
+ *  Every load reads each record and the logs it needs from the hub again: nothing of an earlier load is reused. */
+export async function openSubscriptions(context: LoadContext, list: SubscriptionList): Promise<SubscriptionRow[]> {
   const { listed, body } = list;
   const { userId, identity, profile } = context.store.getState().me;
   const own = meOrgs(profile).map((item) => item.org_id);
   const shared = sharedRows(body);
-  // the page names the organization and the owner of a shared one from that organization's verified log and names
-  // (ADR-754): its log is read like the logs of the own records' organizations (each once per load), and so is the log
-  // of the organization a shared row's address is sealed for, whose member key opens it (`openSharedAddresses`)
-  const sealedFor = (row: SubscriptionRow): string[] =>
-    row.shared?.hub != null && 'sealed' in row.shared.hub ? [row.shared.hub.sealed.orgId] : [];
+  // the page names the organization that shares a subscription (`sharedOrg`), not its owner, from that organization's
+  // verified log (ADR-754): its log is read like the logs of the own records' organizations (each once per load), and
+  // so is the log of the organization a shared row's address is sealed for, whose member key opens it
+  // (`openSharedAddresses`)
+  const sealedFor = (row: SubscriptionRow): string[] => (row.shared?.hub != null ? [row.shared.hub.orgId] : []);
   const orgs = new Set([
     ...(listed.length > 0 ? own : []),
     ...shared.flatMap((row) => sharedOrg(row) ?? []),
@@ -757,6 +698,10 @@ export async function openSubscriptions(
   // the platform log is where one of them needs it (the keys of a device that wrote a record come from them);
   // otherwise no verdict now
   const logsMissing = logsIncomplete(context.store.getState().orgs, own);
+  // a record whose body names no address shows the one the hub holds sealed for its owner (`storedAddress`); without
+  // one there it has no row (`holdsNone`)
+  const held = isRecord(body) ? body.own_addresses : undefined;
+  const stored = addressEntries(held);
   const rows = await Promise.all(
     listed.map(async (item, index): Promise<SubscriptionRow | null> => {
       const { answer, error } = read[index]!;
@@ -766,10 +711,10 @@ export async function openSubscriptions(
       }
       try {
         const found = await openSubscription(context, item.id, answer, opened);
-        if (found.contract) writable?.set(item.id, { version: found.version, sig: found.sig });
-        // an older hub's word on what it needs could not be read: no verdict, never "logged in"
-        if (item.needCode !== undefined && found.token) return unloadedRow(item, item.needCode);
-        return recordRow(item, found, null);
+        // the record opened, so there is a user
+        const email = found.email ?? (await storedAddress(userId!, opened, stored.get(item.id), found.version));
+        if (email === null && holdsNone(held, item.id)) return null;
+        return recordRow(item, { ...found, email }, null);
       } catch (failure) {
         const code = requestErrorCode(failure);
         // the record itself does not verify - unless only the session, the own keys or the logs were missing
@@ -788,33 +733,70 @@ export async function openSubscriptions(
   ];
 }
 
-/** Every own subscription record of the user (module comment), in the alphabetical order (`byName`), then those of
- *  other owners the user's sessions may use (`sharedRows`, ADR-703): the list, then its records opened
- *  (`openSubscriptions`). */
-export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
-  return openSubscriptions(context, await listSubscriptions(context));
+/** What the logins of `list` need that an older hub names in its figures alone (`needIn`), by ID: the need, or the code
+ *  when it could not be read; empty from every other hub. Asked for only while `live`. */
+export async function ownNeeds(
+  context: RequestsContext,
+  list: SubscriptionList,
+  live: () => boolean,
+): Promise<ReadonlyMap<string, Need | string | null>> {
+  const waiting = list.listed.filter((item) => item.needCode === NEED_LOADING);
+  const found = waiting.map(async ({ id }) => {
+    const answer = await needIn(context, id, live);
+    return [id, 'need_code' in answer ? answer.need_code : need(answer.need)] as const;
+  });
+  return new Map(await Promise.all(found));
 }
 
-/** The subscriptions that ask their owner to act ("Needs your decision" of the home page): the rows the hub names in
- *  `asking` (`ownerAsks`), the longest waiting first. */
-export function ownerRequests(rows: readonly SubscriptionRow[], asking: readonly string[] | null): SubscriptionRow[] {
-  const since = (row: SubscriptionRow): number => row.need?.since ?? 0;
-  return rows.filter(ownerAsks(asking)).sort((a, b) => since(a) - since(b) || a.key.localeCompare(b.key));
+/** `rows` with what `ownNeeds` found: only a row that waits for its need changes. */
+export const withNeeds = (
+  rows: readonly SubscriptionRow[],
+  needs: ReadonlyMap<string, Need | string | null>,
+): SubscriptionRow[] => rows.map((row) => settled(row, needs.get(row.key)));
+
+function settled(row: SubscriptionRow, found: Need | string | null | undefined): SubscriptionRow {
+  if (row.needCode === undefined || found === undefined || unverifiable(row)) return row;
+  const { needCode: _waited, ...rest } = row;
+  const without = row.status === 'not_logged_in';
+  if (typeof found === 'string')
+    return { ...rest, status: without ? row.status : 'measured', need: null, needCode: found };
+  if (found !== null) return { ...rest, status: needStatus(found), need: found };
+  // a record that is not opened has no verdict of the browser either
+  const fine: Status = row.code === null && !opening(row) ? 'logged_in' : 'measured';
+  return { ...rest, status: without ? row.status : fine, need: null };
+}
+
+/** `rows` of a new load in which a login that waits for its need keeps the verdict `held` has on the same version of its
+ *  record, so a page that reads again does not lose it for the time the figures take. */
+export function keptNeeds(rows: readonly SubscriptionRow[], held: readonly SubscriptionRow[]): SubscriptionRow[] {
+  const before = new Map(held.map((row) => [row.key, row]));
+  return rows.map((row) => {
+    const known = before.get(row.key);
+    const waits = row.needCode === NEED_LOADING && row.status === 'measured' && row.code === null;
+    if (!waits || known === undefined || known.code !== null || opening(known)) return row;
+    return known.changedAt === row.changedAt ? { ...row, status: known.status, need: known.need } : row;
+  });
+}
+
+/** Every own subscription record of the user (module comment), in the alphabetical order (`byName`), then those of
+ *  other owners the user's sessions may use (`sharedRows`, ADR-703): the list, then its records opened
+ *  (`openSubscriptions`). It waits for no need of an older hub's figures (`ownNeeds`): its callers name the
+ *  subscriptions only. */
+export async function loadSubscriptions(context: LoadContext): Promise<SubscriptionRow[]> {
+  return openSubscriptions(context, await listSubscriptions(context));
 }
 
 /** The search parameter of the list `/subscriptions/all` that starts the login of one subscription at once. */
 export const LOGIN_PARAM = 'login';
 
-/** Whether an own subscription logs in on the page "Model access": the one of the own sessions, and every login of the
- *  second provider, whose device login stands there. */
-export const onAccessPage = (row: Pick<SubscriptionRow, 'primary' | 'provider'>): boolean =>
-  row.primary || row.provider === 'openai';
+/** Whether an own subscription logs in on the page "Model access": the one of the own sessions, of either provider. A
+ *  further one never does: the login there fills the primary record. */
+export const onAccessPage = (row: Pick<SubscriptionRow, 'primary'>): boolean => row.primary;
 
 /** Where one click leads to log a subscription in (or to its check for humans): a further subscription's login on
  *  the list of the subscriptions (started at once), the own subscription's in its credentials on the page "Model access"
- *  (ADR-642), a token file's place in the list. */
-export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
-  if (row.source === 'operator') return '/subscriptions/all';
+ *  (ADR-642). */
+export function loginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary'>): string {
   if (onAccessPage(row)) return '/subscriptions/access#settings-credentials';
   return `/subscriptions/all?${LOGIN_PARAM}=${encodeURIComponent(row.key)}`;
 }
@@ -826,10 +808,11 @@ export const RENEW_PARAM = 'renew';
 export const RENEW_OPENAI = 'openai';
 
 /** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription of either provider
- *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). */
+ *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). Of a
+ *  provider this version does not know no login is opened, never the first one's. */
 export function startLoginPath(row: Pick<SubscriptionRow, 'key' | 'source' | 'primary' | 'provider'>): string {
-  const own = row.source === 'record' && row.primary;
-  if (!own) return loginPath(row);
+  const known = SUBSCRIPTIONS.some((entry) => entry.family === row.provider);
+  if (row.source !== 'record' || !row.primary || !known) return loginPath(row);
   const value = row.provider === 'openai' ? RENEW_OPENAI : '1';
   return `/subscriptions/access?${RENEW_PARAM}=${value}#settings-credentials`;
 }

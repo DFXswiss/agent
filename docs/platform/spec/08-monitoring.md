@@ -577,17 +577,6 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_model_spend_usd` (platform key, daily; target of ADR-538, rule E-62: measured by the central executor from step P2, not by a runner device of the platform)
   - Type: gauge
   - Labels: `window`
-- Metric: `agent_runner_operator_subscription_files` (token files of the operator's subscriptions by state `usable`, `ignored`; only while `OPERATOR_SUBSCRIPTION_DIR` is set; ADR-052; the states `exhausted`, `blocked` and `deferred` ended with ADR-818 §10, because the hub keeps the limits of an access).
-  Token files only: the further subscriptions the pool uses (`sub-<record ID>`, ADR-090 §3) are not counted here, nor by `doctor` `operator_subscriptions` or the snapshot `operator_quota`; this is a device figure, never the count of the subscriptions (that is the provider line of "My subscriptions", ADR-091 §3b).
-  Target of ADR-538 (rule E-62): the token files end with the strip (P6), and the operator pool's figures come from the central executor; this and the next two rows describe the state built today
-  - Type: gauge
-  - Labels: `state`
-- Metric: `agent_runner_operator_subscription_sessions` (sessions bound to a token file)
-  - Type: gauge
-  - Labels: `file` (file name without `.token`, chosen by the operator)
-- Metric: `agent_runner_operator_subscription_newest_change_age_seconds` (since the newest change of a token file)
-  - Type: gauge
-  - Labels: –
 - Metric: `agent_runner_subscription_unmeasurable_seconds` (since a subscription this device measures could last not be measured; only while it cannot, 05-runner.md section 10.6a; target of ADR-538, rule E-62: measured and reported by the central executor from step P2, not by a runner device of the platform)
   - Type: gauge
   - Labels: `subscription` (record ID), `cause`, `blocker` (`none` while the platform logs it in itself)
@@ -1200,8 +1189,8 @@ The count of VMs and work VMs with a memory alarm is a figure of VM monitoring, 
 Only presentation stays in the
 client: units and locale (a byte count in GiB, a share in percent, the hub's `cost_micro_usd` in USD) and the age of a
 value on its own clock, greyed once that clock is past the hub's `stale_at`.
-Smartphone: one column, sparklines
-(`06-web.md`).
+Smartphone: one column, every chart drawn across the content width of its card with its value range and its time range (`06-web.md` §12.1, ADR-3670).
+At every width every chart fills the full width of its content area and never stands beside another chart ([ADR-3757](../adr/3757-every-chart-fills-the-full-width.md)).
 
 CPU state of a VM (CPU-HEALTH): the overview gives every VM and work VM `cpu_state` - `ok`, `tight` or `full`, the
 light names of the memory state - from its newest fresh sample that measured the CPU, null without one (`cpu_state`,

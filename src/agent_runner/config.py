@@ -47,8 +47,6 @@ CONTAINER_HOST_REFUSED = (
     "WORKVM_TEMPLATE",
     "WORKVM_SLOTS_SELF",
     "MAC_MDM_COMMAND",
-    "OPERATOR_SUBSCRIPTION_DIR",
-    "OPERATOR_SUBSCRIPTION_ORGS",
     "OPERATOR_GITHUB_TOKEN_FILE",
     "OPERATOR_GITHUB_USERS",
     "OPERATOR_GITHUB_ORG",
@@ -109,11 +107,17 @@ Fixed in the code, no device setting (`quota.program_quota`)."""
 OPERATOR_GITHUB_ONE_USER = "OPERATOR_GITHUB_USERS:one_user_only"
 """The error name of an `OPERATOR_GITHUB_USERS` with more than one user (`doctor` and the daemon refuse it)."""
 DeviceKind = Literal["org", "platform"]
-RETIRED_NAMES = ("POOL_SIZE", "VM_DISK_GIB")
+TOKEN_FILE_NAMES = ("OPERATOR_SUBSCRIPTION_DIR", "OPERATOR_SUBSCRIPTION_ORGS")
+"""The former settings of the operator's token files (KOR-23): a token file is no subscription and no access any more
+(ADR-538). `doctor` (`operator_subscriptions`) and the log at the start name the one that is set and what replaces the
+files: a further subscription with `use: pool`. The runner reads and deletes no file there."""
+TOKEN_FILES_REPLACED = "replaced_by_further_subscription_use_pool"
+"""What the line at the start and `doctor` name in the place of a token file."""
+RETIRED_NAMES = ("POOL_SIZE", "VM_DISK_GIB", *TOKEN_FILE_NAMES)
 """Former settings that are no longer read: a set one is accepted (no `config_invalid`, so an old `runner.env` or plist
 still starts), listed in `Config.ignored` and reported once at the daemon's start. `VM_DISK_GIB`: the disk of every VM
 is 15 GiB per core (`agent_runner.vm_size`, ADR-1085 D3), the golden's the disk of one package. `POOL_SIZE`: the warm
-pools are the hub's decision (`pool`, ADR-820)."""
+pools are the hub's decision (`pool`, ADR-820). `TOKEN_FILE_NAMES`: the operator's token files."""
 OPERATOR_ROOT_VALUES: Mapping[str, bool] = {"on": True, "off": False}
 """The explicit values of the former `GUEST_OPERATOR_ROOT` (`Config.moved_operator_root`)."""
 MOVED_TO_HUB = (
@@ -181,8 +185,6 @@ NAMES = (
     "GOLDEN_TEMPLATE",
     "TEST_MODE",
     "VM_PREFIX",
-    "OPERATOR_SUBSCRIPTION_DIR",
-    "OPERATOR_SUBSCRIPTION_ORGS",
     "OPERATOR_GITHUB_TOKEN_FILE",
     "OPERATOR_GITHUB_USERS",
     "OPERATOR_GITHUB_ORG",
@@ -318,8 +320,6 @@ class Config:
     golden_template: Path | None
     test_mode: bool
     vm_prefix: str
-    operator_subscription_dir: Path | None = None
-    """Directory of the operator's subscription token files (platform devices only; KOR-23, ADR-052)."""
     relay_url: str | None = None
     """`RELAY_URL`: the base URL at which the guests reach this central executor's model relay (`https://…/relay/v1`,
     named in every grant it issues; ADR-538 section 3a). Unset: this installation runs no relay."""
@@ -342,8 +342,6 @@ class Config:
     rule's credentials are read at each step (`agent_runner.central.credsocket`; DFX's per-device age and YubiKey
     mechanism of the operator's per-device secrets repository). Unset: every step of an external rule is refused
     (`credential_socket_unavailable`); its credentials never come from the central records."""
-    operator_subscription_orgs: frozenset[str] = frozenset()
-    """Organizations whose sessions may use the operator's subscriptions; only together with the directory."""
     operator_github_token_file: Path | None = None
     """The operator's GitHub token file (platform devices only; KOR-27, ADR-053)."""
     operator_github_users: frozenset[str] = frozenset()
@@ -521,9 +519,10 @@ class Config:
 
     @property
     def workvm_run_limit(self) -> int | None:
-        """The cores a limit gives the test VM of a `test.run`: `workvm.max_size` only where a person set it for this
-        one device (`workvm.max_size_by_person`), None (no limit but the hardware, `service.run_max_cpus`) where it is
-        a default (ADR-2054 as corrected on 2026-12-24). An older hub names no such word: the limit holds as before."""
+        """The cores a limit gives the VM of a `test.run` or a CI check: `workvm.max_size` only where a person set it
+        for this one device (`workvm.max_size_by_person`), None (no limit but the hardware, `service.run_max_cpus`)
+        where it is a default (ADR-2054 as corrected since). An older hub names no such word: the limit holds as
+        before."""
         if (decisions.current() or {}).get("workvm.max_size_by_person") is False:
             return None
         return self.workvm_max_cpus
@@ -649,7 +648,6 @@ def load_config(
     )
     if management is not None and device_kind == "org":
         raise RunnerError("config_invalid", "OPENROUTER_MANAGEMENT_KEY_FILE")
-    operator_dir, operator_orgs = _operator(raw, require, device_kind)
     github_file, github_users, github_org = _operator_github(raw, require, device_kind)
     automation_raw = raw("LOGIN_AUTOMATION") or ("on" if device_kind == "platform" else "off")
     if automation_raw not in ("on", "off"):
@@ -701,8 +699,6 @@ def load_config(
         ),
         test_mode=test_mode,
         vm_prefix=_vm_prefix(raw("VM_PREFIX")),
-        operator_subscription_dir=operator_dir,
-        operator_subscription_orgs=operator_orgs,
         operator_github_token_file=github_file,
         operator_github_users=github_users,
         operator_github_org=github_org,
@@ -876,8 +872,6 @@ def environment(config: Config) -> dict[str, str]:
         "GITHUB_APP_SLUG": config.github_app_slug,
         "GOLDEN_TEMPLATE": config.golden_template,
         "VM_PREFIX": config.vm_prefix or None,
-        "OPERATOR_SUBSCRIPTION_DIR": config.operator_subscription_dir,
-        "OPERATOR_SUBSCRIPTION_ORGS": ",".join(sorted(config.operator_subscription_orgs)) or None,
         "OPERATOR_GITHUB_TOKEN_FILE": config.operator_github_token_file,
         "OPERATOR_GITHUB_USERS": ",".join(sorted(config.operator_github_users)) or None,
         "OPERATOR_GITHUB_ORG": config.operator_github_org,
@@ -1054,46 +1048,6 @@ def usd_text(micro: int) -> str:
     """The shortest decimal text of a micro-USD amount (`5`, `2.5`, `0.000001`); the inverse of `_usd_micro`."""
     whole, fraction = divmod(micro, _MICRO)
     return f"{whole}.{fraction:06d}".rstrip("0").rstrip(".")
-
-
-def _operator(
-    raw: Callable[[str], str], require: frozenset[str], device_kind: DeviceKind | None
-) -> tuple[Path | None, frozenset[str]]:
-    """`OPERATOR_SUBSCRIPTION_DIR` and `OPERATOR_SUBSCRIPTION_ORGS` (KOR-23): platform devices only; the list needs the
-    directory, the directory alone is valid (the organizations come from the platform log, ADR-079)."""
-    directory = _optional(raw("OPERATOR_SUBSCRIPTION_DIR"), "OPERATOR_SUBSCRIPTION_DIR", require, _operator_dir)
-    orgs = _org_ids(raw("OPERATOR_SUBSCRIPTION_ORGS"))
-    if directory is not None and device_kind == "org":
-        raise RunnerError("config_invalid", "OPERATOR_SUBSCRIPTION_DIR")
-    if orgs and directory is None:
-        raise RunnerError("config_invalid", "OPERATOR_SUBSCRIPTION_DIR")
-    return directory, orgs
-
-
-def _operator_dir(value: str) -> Path:
-    """A directory (not a symlink) with no rights for group and others (0700); its owner is checked at each scan."""
-    path = _absolute(value, "OPERATOR_SUBSCRIPTION_DIR")
-    try:
-        info = path.lstat()
-    except OSError:
-        raise RunnerError("config_invalid", "OPERATOR_SUBSCRIPTION_DIR") from None
-    if not stat.S_ISDIR(info.st_mode) or info.st_mode & 0o077:
-        raise RunnerError("config_invalid", "OPERATOR_SUBSCRIPTION_DIR")
-    return path
-
-
-def _org_ids(value: str) -> frozenset[str]:
-    """Comma-separated organization IDs (UUIDs, normalized to lower case); empty = nobody."""
-    if not value.strip():
-        return frozenset()
-    found: set[str] = set()
-    for part in value.split(","):
-        try:
-            parsed = uuid.UUID(part.strip())
-        except ValueError:
-            raise RunnerError("config_invalid", "OPERATOR_SUBSCRIPTION_ORGS") from None
-        found.add(str(parsed))
-    return frozenset(found)
 
 
 def _operator_github(

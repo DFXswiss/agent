@@ -33,6 +33,7 @@ from agent_hub.subscriptions import hours, jobs, tokens, usagedays
 from agent_hub.subscriptions.hours import HOUR, Query
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter
 
 Connection = psycopg.Connection[Any]
@@ -253,9 +254,8 @@ class Use:
         return records
 
     def _record(self, owner: UUID, kind: str) -> UUID:
-        """A further subscription of `owner`. A person holds no further one of the second program
-        (`credential_primary_check`), so the organization holds those; `listed` alone says what each is to the
-        caller."""
+        """A further subscription of `owner`; the organization holds those of the second program. `listed` alone says
+        what each is to the caller."""
         held = kind == "openai_subscription"
         record = UUID(new_id())
         self.meter.execute(
@@ -268,6 +268,7 @@ class Use:
             secrets.token_bytes(32),
             secrets.token_bytes(64),
         )
+        seen(self.meter.hub)
         return record
 
     def token_row(self, slot: datetime, tokens_: int = 10, **fields: Any) -> tuple[Any, ...]:

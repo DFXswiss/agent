@@ -6,7 +6,8 @@
 // the full list. Shown only to an active admin of an organization while the hub has `org_subscriptions` on
 // (`useAdminOrgs`); with several organizations one is chosen first, in a line that opens on request, and only that one
 // is read.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { nextInOrder } from '../../core/subscriptions/order';
 import { loadOrgManaged, type OrgManaged } from '../../core/subscriptions/orgmanage';
 import { CopyButton } from '../calm/CopyButton';
 import { Disclosure } from '../calm/Disclosure';
@@ -17,29 +18,34 @@ import { PRIMARY } from '../settings/sections/credentials/DevicePicker';
 import { useAppEnv } from '../shell/context';
 import { AddOrgSubscription } from './AddOrgSubscription';
 import {
+  AddedNote,
   compactRow,
-  foundOf,
   type Loaded,
   LoadState,
   managedKey,
   ManagedRow,
+  useAdded,
   useLoaded,
   useShortList,
 } from './managed';
 import { useAdminOrgs } from './orgNames';
 import { OrgPicker } from './OrgPicker';
 import { OrgName } from './UseEditor';
+import { useListReload } from './writes';
 import '../../core/i18n/lazy/calm';
 import '../../core/i18n/lazy/subscription-login';
 
-/** The organization's subscriptions, read when shown, on `reload` and after every move (`round`). */
+/** The organization's subscriptions, read when shown, on `reload`, after a write (`useListReload`) and after every
+ *  move (`round`). */
 export function useOrgManaged(
   org: string,
   round = 0,
 ): { readonly state: Loaded<OrgManaged>; readonly reload: () => void } {
   const { app } = useAppEnv();
-  const load = useCallback(() => loadOrgManaged(app.tasks, org), [app, org]);
+  const load = useCallback(() => loadOrgManaged(app.tasks, org, nextInOrder()), [app, org]);
   const { state, reload } = useLoaded(load);
+  const owners = useMemo(() => [org], [org]);
+  useListReload(owners, reload);
   const read = useRef(round);
   useEffect(() => {
     if (read.current === round) return;
@@ -84,11 +90,14 @@ function OrgList({
   const { t } = useI18n();
   const { state, reload } = useOrgManaged(org, round);
   const [adding, setAdding] = useState(false);
-  const found = foundOf(state);
+  const { found } = state;
+  const { waiting, expect } = useAdded(state, found?.items ?? null, reload);
   const { count, shown, limit } = useShortList(found?.items, room, reload, onMoved);
+  // no number of a list that is being read or could not be read, as for the own one
+  const whole = state.kind === 'ready';
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="orgmanage.org" data-org={org}>
-      {/* what the organization holds decides how the second provider's login is named, so the form waits for the list */}
+      {/* once the list was read; an adding never relies on it, so it is there beside a failed read, too */}
       {found !== null && !adding && (
         <button
           type="button"
@@ -102,19 +111,27 @@ function OrgList({
       {found !== null && adding && (
         <AddOrgSubscription
           org={org}
-          primaryHeld={found.primaryHeld}
-          onAdded={() => {
+          onAdded={(ids) => {
             setAdding(false);
-            reload();
+            expect(ids);
           }}
           onClose={() => setAdding(false)}
         />
       )}
       {found !== null && found.rotationDue && <RotationDue org={org} />}
-      <LoadState state={state} reload={reload} testId="orgmanage" />
-      {found !== null && count === 0 && <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>}
+      <AddedNote waiting={waiting} testId="orgmanage" />
+      <LoadState state={state} reload={reload} testId="orgmanage" rows={count} />
+      {whole && count === 0 && waiting.length === 0 && (
+        <p data-testid="orgmanage.empty">{t('subscription-login.org.empty')}</p>
+      )}
       {count > 0 && (
-        <Overview total={count} limit={limit} allTo={allTo} testId="orgmanage.overview">
+        <Overview
+          total={whole ? count : null}
+          more={count > limit}
+          limit={limit}
+          allTo={allTo}
+          testId="orgmanage.overview"
+        >
           {limit > 0 && (
             <OverviewList
               items={shown}

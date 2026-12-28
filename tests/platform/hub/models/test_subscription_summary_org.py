@@ -1,19 +1,18 @@
 """U-HUB-subscriptions (ADR-1148 section 1): the net free figure of an organization - `summary.org_rows` and
 `summary.org_figure` - against a real PostgreSQL: the further subscriptions the one rule releases for the organization
-(by name, and the operator's pool only for a granted organization and an owner with the verified role), the token files
-only while the verified platform log grants them, never a member's own subscription, and the subscriptions without a
-figure left out; equal to the headline of a viewer who sees the same rows."""
+(by name, and the operator's pool only for a granted organization and an owner with the verified role), never a member's
+own subscription nor a leftover snapshot of a token file, and the subscriptions without a figure left out; equal to the
+headline of a viewer who sees the same rows."""
 
 from __future__ import annotations
 
-from dataclasses import replace
 from datetime import timedelta
 from uuid import UUID
 
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.device.features import PROGRAM_RECORDS
+from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.orgs.logs import platform_state
@@ -23,6 +22,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import LATER, T0, _file, _files, _further, _limit, _session, org_further
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import window
+from tests.platform.kind_cases import each_kind
 
 UNREADABLE = "UPDATE hub.subscription_quota SET unreadable = true, windows = NULL WHERE credential_id = %s"
 """A reading the device could not take (an unreadable reading has no windows)."""
@@ -83,14 +83,13 @@ def _scene(keys: Keys, *, own: bool = True) -> dict[str, str]:
         found["primary"] = _further(keys, writer, 0)
         keys.execute("UPDATE hub.credential SET is_primary = true WHERE id = %s", found["primary"])
     device = keys.bill.platform(keys.device)
-    # 70 free; one the device cannot read; one never read
+    # token files an earlier hub kept - 70 free, one the device cannot read, one never read: in no row of the tests
     _files(keys, device, _file("max-01", 30), _file("max-02", 10, readable=False), _file("max-03"))
     return found
 
 
 RELEASED = ("named", "forged", "unmeasured", "unreadable")
 """The records the organization's sessions may use by name, whatever their figure."""
-FILES = ["operator:max-01", "operator:max-02", "operator:max-03"]
 
 
 def _keys(rows: list[Row], found: dict[str, str]) -> set[str]:
@@ -98,23 +97,23 @@ def _keys(rows: list[Row], found: dict[str, str]) -> set[str]:
     return {names.get(row.key, row.key) for row in rows}
 
 
-def test_the_releases_by_name_and_pool_and_the_granted_token_files_make_the_figure(keys: Keys) -> None:
+def test_the_releases_by_name_and_pool_make_the_figure(keys: Keys) -> None:
     scene = keys.bill.scene
     found = _scene(keys, own=False)
     platform = _platform(keys, operators=(scene.admin.id, scene.writer.id), granted=True)
     rows = _rows(keys, platform)
-    # the token files first, once each, then the releases; never another organization's release
-    assert [row.key for row in rows[:3]] == FILES
-    assert _keys(rows, found) == {*FILES, *RELEASED, "pooled"}
-    assert {row.source for row in rows[3:]} == {"shared"}
-    # 70 (max-01), 80 (named) and 50 (pooled); unreadable, unmeasured, unverifiable and never read left out
-    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected((70 + 80 + 50) / 3, 3)
-    assert _figure(summary.org_figure(rows, T0, fable=True)) == _expected((70 + 80 * 10 / 100 + 50) / 3, 3)
+    # the releases, once each; never another organization's release and never a token file
+    assert len(rows) == len(RELEASED) + 1
+    assert _keys(rows, found) == {*RELEASED, "pooled"}
+    assert {row.source for row in rows} == {"shared"}
+    # 80 (named) and 50 (pooled); unreadable, unmeasured, unverifiable and never read left out
+    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected((80 + 50) / 2, 2)
+    assert _figure(summary.org_figure(rows, T0, fable=True)) == _expected((80 * 10 / 100 + 50) / 2, 2)
     # a viewer who sees the same rows - an operator without own records - reads the same headline
     with keys.hub.pool.connection() as connection:
-        inputs = summary.read(connection, UUID(scene.writer.id), Query({}, None), platform, T0)
+        inputs = summary.read(connection, UUID(scene.writer.id), Query(None), platform, T0)
     assert [row.key for row in inputs.rows] == [row.key for row in rows]
-    answer = summary.compute(inputs, Query({}, None), T0)
+    answer = summary.compute(inputs, Query(None), T0)
     for name, fable in (("general", False), ("fable", True)):
         headline = answer[name]["sections"][0]["headline"]
         figure = summary.org_figure(rows, T0, fable=fable)
@@ -137,14 +136,14 @@ def test_the_releases_by_name_and_pool_and_the_granted_token_files_make_the_figu
 
 def test_the_pool_needs_the_owners_verified_role_and_no_own_record_counts(keys: Keys) -> None:
     found = _scene(keys)
-    # granted, but the pool's owner holds no verified role: the token files count, the pool does not
+    # granted, but the pool's owner holds no verified role: the pool does not count
     platform = _platform(keys, operators=(keys.bill.scene.writer.id,), granted=True)
     rows = _rows(keys, platform)
-    assert _keys(rows, found) == {*FILES, *RELEASED}
-    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected((70 + 80) / 2, 2)
+    assert _keys(rows, found) == set(RELEASED)
+    assert _figure(summary.org_figure(rows, T0, fable=False)) == _expected(80, 1)
 
 
-def test_without_the_grant_neither_the_pool_nor_the_token_files_count(keys: Keys) -> None:
+def test_without_the_grant_the_pool_does_not_count(keys: Keys) -> None:
     found = _scene(keys)
     platform = _platform(keys, operators=(keys.bill.scene.admin.id,), granted=False)
     assert _keys(_rows(keys, platform), found) == set(RELEASED)
@@ -237,6 +236,103 @@ def test_the_second_programs_subscriptions_make_the_figure_of_their_own_part(key
     assert figures(rows)[1] == _expected(70, 1)
 
 
+@pytest.mark.parametrize("hidden", ["no outcome", "unfinished", "no address"])
+def test_a_subscription_no_list_shows_yet_is_in_no_figure(keys: Keys, hidden: str) -> None:
+    """ADR-1892 sections 6d and 6e: a subscription of either program without an outcome of its measurement, with a login
+    that never completed or without an address stored for the organization is in no list, so the figure of the
+    organization does not count it either."""
+    scene = keys.bill.scene
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_RECORDS, keys.device.id
+    )
+    shown = {
+        _further(keys, scene.reader.id, 20),
+        org_further(keys, scene.admin, 30, "openai_subscription", primary=True),
+    }
+    others = {scene.reader.id: _further(keys, scene.reader.id, 90)}
+    others[keys.org] = org_further(keys, scene.admin, 90, "openai_subscription")
+
+    def figures() -> list[tuple[float, str, int] | None]:
+        rows = _rows(keys, None)
+        return [_figure(summary.org_figure(rows, T0, fable=False, provider=name)) for name in ("claude", "openai")]
+
+    assert {row.key for row in _rows(keys, None)} == {*shown, *others.values()}
+    assert figures() == [_expected((80 + 10) / 2, 2), _expected((70 + 10) / 2, 2)]
+    for owner, record in others.items():
+        if hidden == "no outcome":
+            keys.execute("DELETE FROM hub.subscription_quota WHERE credential_id = %s", record)
+            keys.execute("DELETE FROM hub.subscription_failure WHERE credential_id = %s", record)
+        elif hidden == "unfinished":
+            keys.execute(
+                "INSERT INTO hub.subscription_need (credential_id, owner_id, cause, record_version, since, fetched_at,"
+                " device_id) VALUES (%s, %s, 'login_incomplete', 1, %s, %s, %s)",
+                record,
+                owner,
+                T0,
+                T0,
+                keys.device.id,
+            )
+        else:  # a login with a new account ended the stored address
+            keys.execute(
+                "INSERT INTO hub.subscription_address (record_id, org_id, reason, written_at)"
+                " VALUES (%s, %s, 'login', %s)",
+                record,
+                keys.org,
+                T0,
+            )
+    assert {row.key for row in _rows(keys, None)} == shown
+    assert figures() == [_expected(80, 1), _expected(70, 1)]
+
+
+def test_the_figure_of_the_second_program_counts_only_what_a_session_can_get(keys: Keys) -> None:
+    """A subscription of the second program whose use names nobody serves nobody, and one a member released, by name or
+    through the operator's pool, is a row of the organization's figure once a device opens it (`Release.needs`), with
+    `devices` only through one that does - of the pool alone a platform device."""
+    scene = keys.bill.scene
+    kind = "openai_subscription"
+    primary = org_further(keys, scene.admin, 30, kind, primary=True)
+    lent = _further(keys, scene.writer.id, 5, kind=kind)
+    pooled = _further(keys, scene.writer.id, 5, orgs=[], pool=True, kind=kind)
+    platform = _platform(keys, operators=(scene.writer.id,), granted=True)
+
+    def on(device: str) -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            return {row.key for row in summary.org_rows(connection, UUID(keys.org), T0, platform, [UUID(device)])}
+
+    assert {row.key for row in _rows(keys, platform)} == {primary} == on(keys.device.id)
+    announced = "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s"
+    keys.execute(announced, PROGRAM_PERSONAL, keys.device.id)
+    assert {row.key for row in _rows(keys, platform)} == {primary, lent, pooled}
+    assert on(keys.device.id) == {primary, lent}
+    keys.bill.platform(keys.device)
+    assert on(keys.device.id) == {primary, lent, pooled}
+    assert {row.key for row in _rows(keys, None)} == {primary, lent}
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", primary)  # an empty use is no row
+    assert {row.key for row in _rows(keys, None)} == {lent}
+
+
+@each_kind()
+def test_the_figure_of_some_devices_counts_the_operators_pool_only_with_a_platform_device(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """`org_rows` with `devices`, for either program: the pool alone serves no session on another device, a use that
+    names the organization as well does."""
+    owner = keys.bill.scene.writer.id
+    keys.execute("UPDATE hub.device SET features = array_append(features, %s)", PROGRAM_PERSONAL)
+    pooled = _further(keys, owner, 5, orgs=[], pool=True, kind=subscription_kind)
+    named = _further(keys, owner, 5, pool=True, kind=subscription_kind)
+    platform = _platform(keys, operators=(owner,), granted=True)
+
+    def on(*devices: str) -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            asked = [UUID(device) for device in devices]
+            return {row.key for row in summary.org_rows(connection, UUID(keys.org), T0, platform, asked)}
+
+    assert on(keys.device.id, keys.issuer.id) == {named}
+    keys.bill.platform(keys.issuer)
+    assert (on(keys.device.id), on(keys.device.id, keys.issuer.id)) == ({named}, {named, pooled})
+
+
 @pytest.mark.parametrize("family_key", [False, True])
 def test_a_limit_of_the_primary_record_of_the_second_program_counts_under_both_keys(
     keys: Keys, family_key: bool
@@ -255,16 +351,23 @@ def test_a_limit_of_the_primary_record_of_the_second_program_counts_under_both_k
 
 def test_a_row_only_to_look_at_is_in_no_figure() -> None:
     """Only `workspace` makes the figure: a row of the category `view` is left out (no row of `org_rows` has it)."""
-    entry = {
-        "label": "max-01",
-        "state": "usable",
-        "until": None,
-        "used_percent": 40.0,
-        "resets_at": format_time(LATER),
-        "fetched_at": format_time(T0),
-        "readable": True,
-    }
-    shown = summary.file_row(entry)
-    view = replace(shown, key="operator:view", category=summary.VIEW)
-    assert _figure(summary.org_figure([shown, view], T0, fable=False)) == _expected(60, 1)
+
+    def row(key: str, category: str) -> Row:
+        reading = {
+            "fetched_at": format_time(T0),
+            "unreadable": False,
+            "windows": [window("five_hour", 40, format_time(LATER))],
+        }
+        return Row(
+            key=key,
+            source="shared",
+            category=category,
+            verdict=summary.VERIFIED,
+            reading=summary.reading_of(reading),
+            usage=summary.usage_of({"usable": True, "binding": None, "release": None}),
+            fable_usage=None,
+        )
+
+    counted, view = row("counted", summary.WORKSPACE), row("view", summary.VIEW)
+    assert _figure(summary.org_figure([counted, view], T0, fable=False)) == _expected(60, 1)
     assert summary.org_figure([view], T0, fable=False) is None

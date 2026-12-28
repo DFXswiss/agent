@@ -44,9 +44,11 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
    Central hosts are left out of every figure, also one removed since, so the platform shows the runner devices alone.
    On the overview the charts stand open at load, by the owner's order of 2026-12-26 ("Here I miss the charts"): an exception to calm-page rule C6 (06-web.md section 12.3c), as on "My subscriptions".
    A person can close them; the address keeps that choice (`?charts=0`, `?charts=1` opens) and the padlock holds it.
-   The page keeps calm-page rule C2 with the charts open, without an exception.
-   It shows two compact charts, the platform load and the work carried, side by side from `lg` on, with plots 80 px high with their time axis (`OVERVIEW_HEIGHT`).
+   With the charts open the page kept calm-page rule C2 while they stood side by side; one below the other it is higher than C2 on the desktop, an accepted exception by [ADR-3757](3757-every-chart-fills-the-full-width.md) point 9 (section below).
+   It shows two compact charts, the platform load and the work carried, one below the other at every width, each in the full width of the section, with plots 80 px high with their time axis (`OVERVIEW_HEIGHT`).
+   Amended on 2026-12-28 (section below): until then they stood side by side from `lg` on.
    Their cards are compact and draw no legend: each chart has one line, whose name repeats the card's title, and the tooltip and the data table still name it.
+   Below 861 px the phone measurements of the table below were taken with the small drawings beside their labels; since [ADR-3670](3670-every-chart-spans-its-card.md) each compact card draws its chart across its width, 64 px high, with its value range and newest value in one row above it and its time range below it, and the page keeps C2 on the phone with them, as ADR-3670 measures.
    The range switch stands on the line of the section's heading while the charts are open.
    The device counts of each step stand in the data table of the load chart, as columns without a line.
    The landing page shows the first five devices of the chosen order at every size, with "Show all" to every device.
@@ -105,3 +107,14 @@ It builds on [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.m
 - The overview loses the columns CPU, RAM and disk; they move to the device's page.
 - The chart of a range longer than the history shows steps that are not computed until the back-fill reached them.
 - No feature switch: the change is on wherever it is deployed.
+
+## Amendment of 2026-12-28
+
+[ADR-3757](3757-every-chart-fills-the-full-width.md) forbids two charts side by side and requires every chart to fill the full width of its content area, at every width.
+
+- Point 4: the charts of the platform load and of the work carried stand one below the other in the section "Load over time", each in the full width of the section, also from `lg` on.
+- The figures of the table of point 4 were measured with the two charts side by side on the desktop.
+  One below the other, the second chart's card adds 162 px on the desktop (154 px for the two cards side by side, 316 px one below the other, both measured in the measuring rig of #3758 at 1 470 × 923 with plots 80 px high); on the 1 340 px of `tr-8fd0cb603556` that is about 1 502 px, above the 1 385 px of C2.
+  On the phone they stood one below the other before already, and the phone height is unchanged.
+  C2 cannot be kept by other means: the charts stand open at load by the owner's order of 2026-12-26, the page already shows only five devices, and no spacing of the page saves 117 px.
+  So `C2_ACCEPTED` of `web/e2e/volume/calm.ts` names `route:/platform/fleet` with ADR-3757 point 9; every other criterion still applies.

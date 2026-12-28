@@ -327,20 +327,24 @@ The tool refuses such an account
 For a token that lasts a year (recommended), run once:
 
 ```sh
-agent-platform claude setup-token
+agent-platform claude setup-token --email me@example.com   # the address of the account your user authorizes
 ```
 
 This opens a claude.ai page; your user clicks "Authorize" there.
 No code needs to be copied.
+Nothing names the account of such a token, and no subscription is stored without its e-mail address, so without `--email`
+the command is refused before the page opens (`email_required`).
 
 `claude_login_missing`: Claude Code is not logged in on this computer – use `claude setup-token`.
 `claude_login_expired`: use Claude Code once, then `claude sync`, or use `claude setup-token` (not for an account that
 is already an organization's subscription).
-`subscription_duplicate_account`: the account is already a subscription of one of your user's organizations; nothing
+`subscription_duplicate_account` (either program): the account is already a subscription of one of your user's organizations; nothing
 was stored and nothing needs to be done – do not sync it again.
 `subscriptions list` marks an older copy `duplicate`;
 remove it with `subscriptions remove --id <id>`.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
+`login_unnamed`: neither the provider nor Claude Code names the e-mail address of the login, so nothing was stored; sign
+Claude Code in again, then repeat the command.
 
 **How much is left of the subscriptions: look it up, never compute it.**
 For every question like "how much is left",
@@ -367,7 +371,7 @@ These names and that command are the tool's own: the page's sentence below the c
 every figure stays the page's.
 Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
-subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
+subscriptions count, the rule of the windows), so a figure of your own is wrong.
 
 ## 3. Set up the rest
 
@@ -599,9 +603,9 @@ subagent of a task handled by an orchestrator session prefers when its request n
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
 runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
-orchestrator session always runs the first agent program, Claude Code: `task create --handling orchestrator` with
-another agent program is refused (`/agent_program`), and `task handling --handling orchestrator` for a task pinned to
-another program ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
+orchestrator session runs on the first and on the second agent program alike; only the third runs none: `task create
+--handling orchestrator` with it is refused (`/agent_program`), and `task handling --handling orchestrator` for a task
+pinned to it ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
 program.
 `--set NAME=VALUE` is repeatable and changes only the named values; a model the
 platform does not offer is `model_unknown` naming the `field` (look it up with `agent-platform models`), and only an
@@ -1354,13 +1358,20 @@ agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or 
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
+agent-platform wg hub-leads --wg <wg_id>               # whether the hub leads the workgroup's pull requests (off by default); --on/--off (admins, never a session)
 ```
+
+`wg hub-leads` answers `enabled`, and `set_by` and `set_at`, both null while nobody ever set it.
+It is a setting of each workgroup, off by default (owner order of 2026-12-28).
+On: the hub leads every open pull request of the workgroup's tasks; it switches the working mode `coordinator` on by itself for a task whose open pull request nobody leads, and orders the jobs of those pull requests itself.
+Off: the hub switches no working mode on by itself; a task has `coordinator` only when a person chooses it, and a mode the hub switched on before stays until a person switches it off.
+Only an admin of the organization sets it; the hub refuses everyone else and an archived workgroup with `forbidden`, and an agent that acts as a platform session with `mode_needs_instruction`.
 
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 While the hub has the switch `hub_self_merge` on, it merges every finished pull request of an admin into `develop` by itself and at once, and takes a finished draft out of draft first, also while a session still works on it: nobody asks for that merge, and `pr auto-merge ... off` keeps a pull request open.
 An admin's pull request is one that a task of an admin of the organization created; every other one waits `not_admin`, and a person asks for its merge with the commands below.
 The commands below then serve what the hub does not merge by itself, and show what it does.
-A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
+A person with a merge grant asks it to merge exactly one head of one pull request; no agent merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
 Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
 Your user's local agents and hosted orchestrator ask for a merge and cancel it as your user, under your user's grant (ADR-1905).
@@ -1396,6 +1407,7 @@ agent-platform pr merge --all --repo <owner>/<name>                 # every open
 **Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
 It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
 The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
+The head of a release pull request (`develop` -> `staging`, `staging` -> `main`) gets no Review 1 and needs none here.
 The CI controller takes the start on its next poll, at most once.
 `pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
@@ -1529,6 +1541,8 @@ workgroup's switch is off or names no merge account (`wg auto-merge`, a company 
 its admins).
 It never merges into `staging` or `main` by itself: an agent merges a release into `staging` with
 `merge request --release`, and only a person merges one into `main`.
+What the hub refuses you, your user may still merge on the pull request's page through their own GitHub account, as
+GitHub lets them (ADR-3726); no command of this tool does that, so name the page to them and go on.
 It never merges a pull request that
 changes a protected path (every file below `.github/`, the guard and its configuration, the hub's CI configuration
 `.agent/ci.json`, and the code that decides and carries out the merges with its documents and contracts): those stay
@@ -1610,7 +1624,7 @@ The command refuses a pull request whose state in the hub shows no conflict (`pr
 `checking`, `clean`, `closed`, `merged`) and one the hub holds no row of (`pr_state_unavailable` with the
 `status_error` as `reason` and the `state_line`) unless `--anyway`; a pull request linked to no task needs `--task`,
 one linked to several tasks as well.
-The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than CSV files conflicted or anything else was changed by hand, and then goes back to its work.
+The instruction is version 3 (`instruction_version: 3`): the session finishes the step it is in, fixes the conflict before any other work, repeats the reviews only when more than Markdown and CSV files conflicted or anything else was changed by hand, and then goes back to its work.
 
 **Auto-fix of conflicts** (ADR-1088, while the hub has `auto_fix_conflicts` on): the hub keeps the current state of every pull request of the core repositories and reads GitHub itself.
 When a linked pull request turns conflicting there, the platform sends the same instruction to the responsible task as priority 1, once per pull request, head and base.
@@ -1857,8 +1871,8 @@ same count, and equal devices take turns.
 ```sh
 agent-platform credentials list
 printf '%s' "$KEY" | agent-platform credentials set-api-key
-printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the second agent program's key
-printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # its subscription login's token
+printf '%s' "$KEY" | agent-platform credentials set-api-key --family openai          # the OpenAI key
+printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family openai  # the token of your ChatGPT login; --email <address> when the token names none
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -1870,15 +1884,15 @@ agent-platform credentials provider remove --kind google_api_key    # also a kep
 agent-platform claude sync                                       # store the local Claude login again (own account only)
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
-agent-platform claude login                                      # Claude login through a device; then
-printf '%s' "<code>" | agent-platform claude login --request <request_id> --code
-agent-platform program login           # the second agent program's subscription on a device (multi_agent on): your
+agent-platform claude login --email me@example.com               # Claude login through a device; then
+printf '%s' "<code>" | agent-platform subscriptions login --request <request_id> --code
+agent-platform program login           # your ChatGPT subscription on a device (multi_agent on): your
                                        # user opens the address and enters the code; the device stores the login
-agent-platform program login --org <org_id>  # admins: the organization's subscription of that program, stored under
+agent-platform program login --org <org_id>  # admins: the organization's ChatGPT subscription, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
-agent-platform program login --request <request_id> --wait 120  # until done; a login of an account the organization
-                                             # has already is taken back (`same_account_login`)
+agent-platform subscriptions login --request <request_id> --wait 120  # follows a login of either until it is done; one of
+                                             # an account the organization has already is taken back (`same_account_login`)
 agent-platform github status
 agent-platform github connect --from-gh    # the GitHub CLI login of this computer: no browser, every repository
 agent-platform github connect              # opens GitHub's device page for your user; returns request_id, user_code
@@ -2077,13 +2091,13 @@ revoked or expired: run that command.
 `mailbox list` shows `sign_in` (`password` or `provider`), never a token or
 secret; `mailbox check` is for password mailboxes (`invalid_argument` `provider_sign_in`); the web shows such a
 mailbox, releases and deletes it, but has no sign-in form.
-Such a mailbox serves `mail.find`, not the automatic Claude
-login.
+Such a mailbox serves `mail.find`, not the automatic login of a
+subscription.
 
 Mailboxes (ADR-099, rule E-31): your user keeps any number of mailboxes, each sealed under your user's credential key;
 the hub never sees host, user, password, address, name or purpose.
 The first one is the primary one, the mailbox of
-the automatic Claude login (`credentials set-mailbox` writes it too).
+the automatic login of a subscription of either provider (`credentials set-mailbox` writes it too).
 `mailbox add` reads the password from stdin
 only, never from the command line; `--name` (`[a-z0-9][a-z0-9._-]`, at most 64 characters) is unique among your
 user's mailboxes, `--purpose` says what it is for, `--wg` releases it at once (repeatable, workgroup IDs).
@@ -2589,10 +2603,11 @@ agent-platform subscriptions limits --id <subscription_id>       # every limit t
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use); `note`: older hours may still be missing
 agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
+agent-platform subscriptions add --program --name "Team"          # a ChatGPT subscription: every option of `add`, `login`, `mailbox` and `add-many` is the same
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
-agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org
+agent-platform subscriptions add --name "Ada" --automatic --email ada@example.com --org <org_id>   # used by that org once its login is done (`then` when it still runs)
 printf '%s' "$PASSWORD" | agent-platform subscriptions add --name "Ada" --mailbox-host imap.example.com --mailbox-user ada@example.com --mailbox-email ada@example.com --mailbox-password-stdin   # its own mailbox
-agent-platform subscriptions add --name "Ben" --automatic --register-name "Ben Example" --birth-date 1990-04-01 --consent terms --consent age   # a new account; only consents the account holder gave
+agent-platform subscriptions add --name "Ben" --automatic --email ben@example.com --register-name "Ben Example" --birth-date 1990-04-01 --consent terms --consent age   # a new account; only consents the account holder gave
 agent-platform subscriptions add-many --file subscriptions.json --wait 120   # several at once, each in its own sandbox; one result each
 agent-platform subscriptions check --request <request_id> --out frame.jpg   # a check for humans: the picture for a person
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
@@ -2612,7 +2627,7 @@ agent-platform subscriptions mailbox --from-kas --id <subscription_id>   # one s
 agent-platform subscriptions login --id <subscription_id>        # log it in again ("not_logged_in", refused token)
 agent-platform subscriptions rename --id <subscription_id> --name "Review"
 agent-platform subscriptions note --id <subscription_id> --note "..."   # or --clear
-agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it
+agent-platform subscriptions use --id <subscription_id> --org <org_id>   # sessions of that org may use it, either program
 agent-platform subscriptions use --id <subscription_id> --measure      # only measured again (the default)
 agent-platform subscriptions logout --id <subscription_id>       # drops the token; revoke it at the provider too
 agent-platform subscriptions remove --id <subscription_id>       # `removal_hub_outdated`: this hub cannot remove it safely yet, log it out
@@ -2742,31 +2757,61 @@ It also names the hub time the answer was built for (`built_at`) and whether it 
 Subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
 `subscriptions add` answers the authorization link in `next`: your
-user opens it, approves and gives you the code, which you send with `claude login --request <request_id> --code`
+user opens it, approves and gives you the code, which you send with `subscriptions login --request <request_id> --code`
 (stdin); with `--automatic` the device signs in through your user's mailbox credential.
+Both providers take the same commands and options; `--program` adds a ChatGPT subscription (`"program": true` in an
+entry of `add-many`).
+Its page works the other way round: `next` names the address **and** the code your user enters there, nothing comes
+back to you, and `subscriptions login --request <request_id> --wait 120` follows it until it is done.
+`device_code_off` as the `reason` of such a step means that the account does not allow a login with a code yet: its
+holder switches it on in the security settings of ChatGPT, for a workspace its admin does, then the login is started
+again.
 A new subscription is only
 measured until your user switches it on with `subscriptions use` (organizations by ID; `--pool` for the shared
 pool of DFX); nobody else's session uses it otherwise.
+Every list shows a subscription with its address and its reading from the first moment on: the device reads it right
+after the login, and it appears in the lists with that reading, seconds after `add` or `login` ended.
+A measurement that failed shows `failure` with its `cause`, the time `at` and a `text`, instead of the figures or beside those of an older reading.
+No subscription is stored without the e-mail address of its account: whatever creates, uploads, moves or releases one
+stores the address with it, sealed for its owner and for the members who see it.
+A subscription exists only once its login completed: `add` and `add-many` send the login, and the device stores the
+record with the address the login itself names; a login that fails leaves nothing behind.
+The use of `--org` (`orgs` in the file) is set right after the login: `use` in the answer says so, and while the login
+still runs, or when that step failed (`use_failed`), `then` names the command that sets it - run it once the login is
+done.
+Where no login names the account, a pasted or setup token, name it with `--email`; else the command is refused before
+anything is sent (`email_required`).
+A subscription from before whose account nobody names is in no list once its device reported it; its owner is notified.
+Until then it shows its ID as `title` and is `login_needed`: the login (`next`) stores the address.
+One whose login never completed is in no list and the platform removes it: add it again.
+One whose login completed and has ended since is never removed: the next login brings it back with its name and use.
+`address_required` is the hub's refusal of a write without it, and `address_key_missing` says that the current member key
+of an organization is not here yet, so its members could not read the address.
+`subscriptions addresses` is needed only when a member key changed and no device of the platform stores the addresses
+again.
 `subscriptions list` also lists, under `shared`, the
 subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
-operator's pool last; one another member shared with an organization names its owner (`owner_id`, `owner`: the
-member name in that organization).
+operator's pool last; each carries `title`, its e-mail address, and `owner_id`: the user
+ID of the member who shared it, the organization's ID for one the organization owns, null for one of the pool; never
+the owner's member name.
 You cannot change them.
 Every entry names its `provider`: `claude` (Claude) or `openai` (ChatGPT).
 So do the plans of `subscriptions transfer --dry-run` and `subscriptions mailbox --from-kas`.
-So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `quotas --org`, of `decision` in `session show` and of `moved` and `items` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
+So do the subscriptions of `subscriptions usage` (also those of each person in `people`), of `decision` in `session show` and of `moved` and `items` in `subscriptions transfer`; null there means that the hub names none (an older hub, or a record that is gone).
 So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`, `owner_requests`), of `held` in `subscriptions history --preview`, and the results of `subscriptions addresses` and `subscriptions add-many`; null there means that neither the hub nor the kind of the record names one.
 `providers` counts the entries per provider, at the top for your user's own `subscriptions` and in each group of `shared` for that organization, so "how many ChatGPT subscriptions does the organization hold" is `providers.openai` of its group.
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` and `mailbox` take a Claude subscription only (`first_program_only`).
+`use` takes any further one the same way and refuses only your user's primary ones (`primary`).
+`mailbox` takes a subscription of either provider by its `--id`, except your user's primary Claude one (`primary`).
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),
 `relogin` (the device could not renew the login: log it in again, `next`), `login_needed` (log it in again, `next`),
 `check_needed` (a check for humans waits, `next`), `renewing` (the platform logs it in itself), `unverifiable` or, only at a hub before the one list,
 `unchecked` (whether it needs a login could not be read, `code`: run the command again).
+`summary` is null then, and `summary_code` says why.
 `login_needed`, `check_needed` and `renewing` come with `since` and the hub's `need` (`cause`, `blocker`).
 An own subscription the provider refuses is `login_needed` since the block (cause `provider_refused`), unless the
 measuring device stored a need of its own.
@@ -2775,7 +2820,8 @@ that reading), unless the measuring device stored a need of its own or the provi
 (`provider_refused`).
 An older hub names no need: there such a subscription is `login_needed` with `since` that reading and without `need`.
 No status is `not_readable`.
-For the primary one no status gives a login command as `next`: log it in with `claude login`.
+For the primary one only a missing address gives a login command as `next`: log it in with
+`claude login --email <address>`, the one of ChatGPT with `program login`.
 A primary one marked `duplicate` gets as `next` the command that removes it.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
@@ -2798,9 +2844,19 @@ makes the checks right after the answer, so list again to see whether one of the
 `@<domain>` to the organization without a new login: the tool seals each one again under the organization's key, one
 request per subscription, and the hub shows the job to every admin (`--dry-run` first; `--job` goes on after an
 interruption; `--back --job` moves them back to you).
+More than 200 of them move in several jobs one after another: `transfers` names every job, and `--job` and
+`--back --job` take one each.
+When one of them stops, `transfer_id` names it and `transfers` the ones before it: go on with `--job`, then run the same
+command again for the rest.
+It compares each of them, for both agent programs, with the organization's subscriptions and with each other before it
+starts: one of an account that is there already stays yours (`same_account_as`), and so does one whose renewal is due
+(`renewal_due`, move it after `retry_after`); the others move.
+The dry run names this in each entry, and the answer lists in `left_out` what stayed, with its `reason`.
 `subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
 either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
-`subscriptions transfer --org <org> --program` moves your own subscription login of the second agent program to the
+One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
+organization's in `same_account_as`), for both agent programs and with `--program` too.
+`subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job
 (`renewal_due_job`: go on with `--job <transfer_id>`), and `--back --job` brings it back to you.
@@ -2808,10 +2864,11 @@ Every refusal after the job's start names its `transfer_id` (a lost answer to th
 it up with `--job`); a new transfer while an earlier job's item is pending is
 `transfer_pending` naming that job, until the item is an hour old, its starter is no admin any more or it moves the
 login to another organization - then a new transfer releases it.
-`not_compared` in the answer of `transfer --program` or of a `program login` of the organization names its
-subscriptions of that program whose records do not open here (`id`, `provider`, and why in `unverifiable`): whether
-one of them is of the same account is unknown, so tell your user; an admin whose tool opens them sees it in `subscriptions org`
-(`same_account_as`).
+`not_compared` in the answer of a `transfer` to the organization or of a login of it names its subscriptions of the
+compared program that were not compared (`id`, `provider`, and why in `unverifiable`): their records do not open here,
+or one of the two logins names no address (`no_address`).
+One that is logged out holds no account to compare: it is not named, and it may lie beside a login of its address.
+Whether one of them is of the same account is unknown, so tell your user; the subscription moved or stayed logged in.
 `address_fallback` (`token_unreadable`) in an answer that names, stores or compares a login of that program: its
 token could not be decoded, so the address is the one its record keeps and may be of an earlier account; tell your user.
 When `subscriptions org` answers `rotation_due` (an admin was removed or demoted), an admin runs
@@ -3065,7 +3122,7 @@ The answer has `totals` (`tokens`, `spread_tokens`, `tasks`, `people`), `api` an
 `tiers` lists per tier its subscriptions, active days, the monthly price in force at the end of the period and its cost; `unassigned` counts the subscriptions without a tier, left out of the cost.
 A subscription whose tier had no price at any time it was active is left out of the cost too (`tiers_without_price`); a price cleared within the period still counts for the days before.
 Then come `series`, `tasks`, `people` (each with the `name` of the member list), `models`, `limits` (the caps the lists were cut at) and `assumptions` (codes of what the figures assume or leave out).
-`subscriptions` (each counted subscription with its `label`, `provider`, tier, cost, `owner_id` with its `owner_name`, and `pool`) is in the answer of an admin only.
+`subscriptions` (each counted subscription with its address as `title`, `provider`, tier, cost, `owner_id` with its `owner_name`, and `pool`) is in the answer of an admin only.
 The owner is a member, or the organization itself when it holds the subscription (`owner_id` is then `org_id`), and null when it is neither.
 A subscription of either program counts when the organization owns it, when the rule of the shared subscriptions releases it for the organization, or when it served one of the organization's sessions in the period (`counted_by` `use`, `served` or `both`).
 The rule releases a further record whose use names the organization while its owner is an active member of it, and one the operator's pool reaches the organization through.

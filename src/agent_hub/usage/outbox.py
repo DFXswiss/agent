@@ -56,30 +56,34 @@ an owner without such a record drops it silently) - windows, or `unreadable` for
 neither the first program's windows, its limit nor its samples. It keeps its own sample for the course of "My
 subscriptions", under that record (`agent_hub.subscriptions.history.record_program_reading`, `record_family_reading`).
 The hub decides from it under the keys of the record (`agent_hub.models.outbox.quota_read`,
-`agent_hub.models.access.program_step`). An item with `subscription_id` but without `family` never is a reading of
+`agent_hub.models.access.own_step`). An item with `subscription_id` but without `family` never is a reading of
 such a login: the device that renews it reports its need that way, a person's as an organization's
 (`agent_runner.quota.program_renewal`). The reading
 belongs to the feature `multi_agent` (condition 3 of the owner decision of 2026-12-14, as the second program's kinds in
 `agent_hub.credentials.routes`): while it is off in the hub's bound switches (`agent_hub.usage.binding.family_ignored`,
 the one predicate this handler and `quota_read` share) such an item is dropped silently - acknowledged like an item
 the hub ignores, from any device, nothing stored, no sample written, no limit ended and no decision left.
-While it is on, only a central executor that takes the measurement reads that quota (decision of 2026-12-22, variant B,
-ADR-1027; `agent_hub.usage.polling.reads_family`): such an item from any other device is `403 forbidden` like a report
-of a device that does not poll the owner (`agent_hub.usage.binding.family_refused`, the one predicate this handler and
-`quota_read` share) - nothing stored, no sample written, no limit ended and no decision left.
+While it is on, the item is taken from the owner's polling device alone, as every `quota` item
+(`agent_hub.usage.polling.polls_for`, one election for both programs); from any other device it is `403 forbidden` -
+nothing stored, no sample written, no limit ended and no decision left.
 
 Either form then keeps the sample of the measured subscription - the further one, or the owner's primary record - for
 the course of "net free" (`agent_hub.subscriptions.history.record_reading`, ADR-091 section 3c).
 
-A windows report may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured token, kept for
-the further subscription or, without `subscription_id`, for the owner's primary record
+A windows report of either program may carry `account_ref` (HOT-39, ADR-081 section 8): the account behind the measured
+token, kept for the named subscription or, without `subscription_id`, for the owner's primary record of the program
 (`agent_hub.subscriptions.accounts.measured`; the newer naming wins), so a duplicate own subscription is recognised at
 the next measurement.
 A measurement of the account an upload named already leaves that naming as it is (`accounts.NAME`).
 
+With `failure` (ADR-1892 section 6d; only from a runner told `subscriptions.outcomes`) the measurement gave no reading:
+its cause is kept for the record (`agent_hub.subscriptions.outcomes.fail`) and nothing else of the item's owner changes;
+the next reading, or `unavailable: true`, ends it.
+
 Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
-(`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit).
+(`agent_hub.subscriptions.need.store`; a new blocker notifies the owner after the commit); a refused reading without one
+gets the hub's own need `unreadable` (`need.refused`).
 
 Without `subscription_id`, either form may carry `limited` (KOR-50, ADR-081 section 6): the latest observed limit of
 the owner's subscription, kept in `hub.quota_limit` (a newer observation replaces an older one, never the reverse). A
@@ -100,11 +104,13 @@ from agent_hub.costs.periods import hour_of
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
-from agent_hub.subscriptions import accounts, history, need
+from agent_hub.subscription_kinds import BY_FAMILY
+from agent_hub.subscriptions import accounts, history, need, outcomes
+from agent_hub.subscriptions.reported import kind_of
 from agent_hub.subscriptions.store import store_family_reading, store_reading
 from agent_hub.usage import binding
 from agent_hub.usage.budget import utc_day
-from agent_hub.usage.polling import polls_for, reads_family, subscription_kinds
+from agent_hub.usage.polling import opened_failed, polls_for, subscription_kinds
 
 COUNTERS = (
     "requests",
@@ -270,52 +276,121 @@ def _queue_frames(pending: dict[UUID, tuple[UUID, UUID]]) -> None:
     frames.queue(pending)
 
 
-def handle_quota(item: ItemContext, body: QuotaBody) -> None:
-    """Store the windows of the owner when this device polls them (module docstring)."""
-    if binding.family_ignored(body.family):
-        return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
-    central = binding.measuring(item)  # kept on the item context: `quota_read` of the same item reads it no more
-    if binding.family_refused(body.family, item.device, central):
-        raise HubError("forbidden")  # the second program's quota: a central executor only, nothing read for it
-    kinds = subscription_kinds(binding.features())
-    elected = polls_for if body.family is None else reads_family
-    if not elected(
-        item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
-    ):
-        raise HubError("forbidden")
-    fetched = moment(body.fetched_at)
-    subscription = None if body.subscription_id is None else UUID(body.subscription_id)
-    if body.family is not None:
-        windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
-        store_family_reading(
+def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
+    """Keep the cause of a measurement that gave no reading, or end the kept one with this report (module
+    docstring); True for a failure, whose item changes nothing else."""
+    owner = UUID(body.owner_id)
+    kind = kind_of(body.family)
+    record = subscription or outcomes.primary(item.connection, owner, kind)
+    if record is not None and body.failure is not None:
+        outcomes.fail(item.connection, record=record, owner=owner, cause=body.failure, at=fetched, device=item.device)
+    elif record is not None:
+        outcomes.ended(item.connection, record=record, owner=owner, kind=kind, at=fetched)
+    return body.failure is not None
+
+
+def _need(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> None:
+    """Keep what the report says the subscription needs; a refused reading without a need gets the hub's own."""
+    owner = UUID(body.owner_id)
+    if body.need is None and body.unavailable:
+        # before the reported need is cleared, so that `since` stays; none for a renewal report of the second program
+        told = need.refused(
             item.connection,
-            owner=UUID(body.owner_id),
-            family=body.family,
-            windows=windows,
+            owner=owner,
+            subscription=subscription,
             fetched_at=fetched,
             device=item.device,
-            record=subscription,
+            now=item.now,
         )
-        # its sample for the course of "My subscriptions", under the record the reading belongs to
-        if subscription is None:
-            history.record_family_reading(item.connection, UUID(body.owner_id), body.family)
-        else:
-            history.record_program_reading(item.connection, UUID(body.owner_id), body.family, subscription)
-        return
-    if body.account_ref is not None:
-        accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
-    wanted = None if body.need is None else (body.need.cause, body.need.blocker)
+        item.notices.extend(told)
+    wanted = None if body.need is None else (body.need.cause, body.need.blocker, body.need.version)
     item.notices.extend(
         need.store(
             item.connection,
-            owner=UUID(body.owner_id),
+            owner=owner,
             subscription=subscription,
             need=wanted,
             fetched_at=fetched,
             device=item.device,
             now=item.now,
+            readable=not body.unavailable,
         )
     )
+
+
+def _program_need(item: ItemContext, body: QuotaBody, record: UUID, fetched: datetime) -> None:
+    """The hub's own need of a second-program record by its reading; its device reports every other one apart."""
+    owner = UUID(body.owner_id)
+    if not body.unavailable:
+        need.read(item.connection, owner=owner, record=record, fetched_at=fetched)
+        return
+    item.notices.extend(
+        need.refused(
+            item.connection,
+            owner=owner,
+            subscription=record,
+            fetched_at=fetched,
+            device=item.device,
+            now=item.now,
+            family=body.family,
+        )
+    )
+
+
+def _program_reading(item: ItemContext, body: QuotaBody, family: str, subscription: UUID | None) -> None:
+    """Store the second program's reading and its sample for the course of "My subscriptions", under the record the
+    reading belongs to."""
+    owner, fetched = UUID(body.owner_id), moment(body.fetched_at)
+    windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
+    store_family_reading(
+        item.connection,
+        owner=owner,
+        family=family,
+        windows=windows,
+        fetched_at=fetched,
+        device=item.device,
+        record=subscription,
+    )
+    if subscription is None:
+        history.record_family_reading(item.connection, owner, family)
+        return
+    _program_need(item, body, subscription, fetched)
+    history.record_program_reading(item.connection, owner, family, subscription)
+
+
+def handle_quota(item: ItemContext, body: QuotaBody) -> None:
+    """Store the windows of the owner when this device polls them (module docstring)."""
+    if binding.family_ignored(body.family):
+        return  # the second program's reading while `multi_agent` is off: dropped like an ignored item
+    central = binding.measuring(item)
+    kinds = subscription_kinds(binding.features())
+    if not polls_for(
+        item.connection, item.device, body.owner_id, item.now, binding.online_window(), central=central, kinds=kinds
+    ):
+        raise HubError("forbidden")
+    if body.unopened is not None:  # no reading: the election prefers a device that opens the record (`usage.polling`)
+        opened_failed(
+            item.connection,
+            record=UUID(body.subscription_id or ""),
+            owner=UUID(body.owner_id),
+            device=item.device,
+            version=body.unopened,
+            now=item.now,
+        )
+        return
+    fetched = moment(body.fetched_at)
+    subscription = None if body.subscription_id is None else UUID(body.subscription_id)
+    if _gave_none(item, body, subscription, fetched):
+        return  # the stored reading, limit and need stay as they are
+    if body.family is not None:
+        if body.account_ref is not None:
+            kind = BY_FAMILY[body.family].kind
+            accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched, kind=kind)
+        _program_reading(item, body, body.family, subscription)
+        return
+    if body.account_ref is not None:
+        accounts.measured(item.connection, UUID(body.owner_id), subscription, body.account_ref, fetched)
+    _need(item, body, subscription, fetched)
     if body.subscription_id is not None:
         windows = None if body.unavailable else [entry.model_dump() for entry in body.windows]
         store_reading(

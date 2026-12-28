@@ -1086,6 +1086,15 @@ describe('"My tasks" of the task overview', () => {
     if (mineBox()!.checked !== (value === '1')) fireEvent.click(mineBox()!);
   };
 
+  it('lists the tasks finished today of the address `done_today=1`, named, until it is removed', async () => {
+    const { t } = await ownWorld();
+    mount(t, 'en', '?done_today=1');
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('done_today=UTC&order=activity'));
+    expect(screen.getByTestId('tasks.filter.reset')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    await waitFor(() => expect(lists(t, t.wg).at(-1)).toBe('order=activity'));
+  });
+
   it('is "Only my tasks" of the filter card, a native checkbox, and opens calm', async () => {
     const { t } = await ownWorld();
     mount(t);
@@ -1272,16 +1281,20 @@ const deployItem = (wg: string) => ({
   not_after: '2099-12-22T09:00:00.000Z',
 });
 
-describe('the open deploy requests at the head of "Waiting for me" (ADR-849 section 7)', () => {
-  it('lists them first and counts them as entries, so the list does not say nothing waits', async () => {
+describe('the open deploy requests beside "Waiting for me" (ADR-849 section 7)', () => {
+  it("leads to their page with the hub's number above the tasks", async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/orgs/${t.org}/attention`, () => ({ items: [], next_before: null }));
-    const answer = { items: [deployItem(t.wg)], next_before: null, total: 1 };
-    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => answer);
+    t.client.on(`GET /v1/orgs/${t.org}/deploy-attention`, () => ({
+      items: [deployItem(t.wg)],
+      next_before: null,
+      total: 1,
+    }));
     mount(t, 'en', '?situation=mine&filters=1');
-    const row = await screen.findByTestId('tasks.situation.deploys.list.item');
-    expect(within(row).getByTestId('home.deploys.open')).toHaveAttribute('href', deployItem(t.wg).link);
-    await waitFor(() => expect(screen.getByTestId('attention.group.needs_decision')).toBeInTheDocument());
-    expect(screen.queryByTestId('attention.empty')).toBeNull();
+    const way = await screen.findByTestId('tasks.situation.deploys');
+    expect(way).toHaveTextContent(/^Production deploys waiting for your approval \(1\)$/);
+    expect(way).toHaveAttribute('href', `/o/${t.org}/deploys`);
+    expect(await screen.findByTestId('attention.empty')).toHaveTextContent('No task of yours waits for your decision.');
+    expect(screen.queryByTestId('home.deploys.open')).toBeNull();
   });
 });

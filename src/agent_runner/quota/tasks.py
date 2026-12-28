@@ -2,11 +2,9 @@
 (`subscription.SubscriptionPoller`) for the owners of the last desired state and of their further subscriptions
 (`further.FurtherPoller`, KOR-69), the renewal of the second agent program's subscription logins of the same owners
 (`program_renewal.ProgramRenewer`, owner decision of 2026-12-14) and the quota windows of those logins
-(`program_quota.ProgramQuotaPoller`, only on a central executor: decision of 2026-12-22, variant B), the spend of the
-platform key
-(`openrouter.SpendPoller`) and, on a platform device with the operator's pool, the quotas of the operator's
-subscriptions and their snapshot `operator_quota` (`operator.OperatorPoller`, `operator.report`; KOR-50, ADR-081
-section 6). Each poller keeps its own 900 s schedule per owner, key or file; a tick only checks what is due.
+(`program_quota.ProgramQuotaPoller`, for the same owners by the same election) and the spend of the platform key
+(`openrouter.SpendPoller`). At its start the round writes the addresses that are due (`addresses.AddressWriter`). Each
+poller keeps its own 900 s schedule per owner or key; a tick only checks what is due.
 After a `429` of the provider on a subscription access the read of that access is brought forward and one round runs
 at once (`after_limit`, `Round`): measurement only - the hub keeps the limits (ADR-818 sections 6 and 10). After a
 login of a subscription one round runs at once as well (`after_login`).
@@ -23,8 +21,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from agent_runner.model.gateways import running_service
-from agent_runner.quota import after_limit, operator, program_quota, program_renewal
-from agent_runner.quota.further import FurtherPoller
+from agent_runner.quota import addresses, after_limit, program_quota, program_renewal, unopened
+from agent_runner.quota.further import FurtherPoller, owners
 from agent_runner.quota.openrouter import spend_poller
 from agent_runner.quota.reader import QuotaOptions, client_of
 from agent_runner.quota.subscription import SubscriptionPoller
@@ -33,7 +31,6 @@ from agent_runner.sync.runtime import runtime
 
 TICK_S = 30.0
 __all__ = ["TASKS", "TICK_S", "QuotaOptions", "run", "tick"]
-OPERATOR = "quota_operator_poller"
 FURTHER = "quota_further_poller"
 
 
@@ -56,10 +53,6 @@ class Round:
         found = getattr(self.context, FURTHER, None)
         return found if isinstance(found, FurtherPoller) else None
 
-    def operator(self) -> operator.OperatorPoller | None:
-        found = getattr(self.context, OPERATOR, None)
-        return found if isinstance(found, operator.OperatorPoller) else None
-
     def program(self) -> program_quota.ProgramQuotaPoller:
         return program_quota.poller(self.context)
 
@@ -75,6 +68,9 @@ async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> No
     service = running_service(context)
     desired = None if service is None else service.env.desired
     after_limit.recheck(context, wall())  # the reads after a `429` the usage endpoint did not answer yet
+    writing = addresses.writer(context)  # first: a new record has its address when its reading makes it listed
+    writing.client, writing.usage_url = subscriptions.client, getattr(subscriptions, "url", "")
+    await writing.tick(desired, owners(desired), wall())
     await subscriptions.tick(desired, wall())
     further = getattr(context, FURTHER, None)
     if not isinstance(further, FurtherPoller):
@@ -85,19 +81,15 @@ async def tick(context: Any, subscriptions: SubscriptionPoller, wall: Any) -> No
     renewing = program_renewal.renewer(context)  # the second program's logins, same owners (one renewing party)
     renewing.client = subscriptions.client
     await renewing.tick(desired, wall())
-    program = program_quota.poller(context)  # the windows of the same logins, after their renewal: central only
+    program = program_quota.poller(context)  # the windows of the same logins, after their renewal
     program.client = subscriptions.client
     program.settle = renewing.usage_settled  # what each login needs, by its readings
     await program.tick(desired, wall())
+    await unopened.refused(context, desired, owners(desired), wall())  # what the fetches of every poller refused
     spend = spend_poller(context, wall)
     if spend is not None:
         spend.client = subscriptions.client
         await spend.tick(wall())
-    found = getattr(context, OPERATOR, None)
-    poller = found if isinstance(found, operator.OperatorPoller) else operator.OperatorPoller(context=context)
-    setattr(context, OPERATOR, poller)
-    await poller.tick(wall())
-    await operator.report(context, desired, wall())
 
 
 async def run(context: Any) -> None:
@@ -119,6 +111,7 @@ async def run(context: Any) -> None:
     further = getattr(context, FURTHER, None)
     if isinstance(further, FurtherPoller):
         await further.stop()  # the platform's own logins end with the daemon
+    await program_renewal.renewer(context).stop()
 
 
 TASKS = [TaskSpec("quota", run)]

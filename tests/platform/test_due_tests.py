@@ -118,6 +118,15 @@ def test_a_red_run_is_entered_red_and_the_others_still_run(
     assert len(capfd.readouterr().out.splitlines()) == 2
 
 
+@pytest.mark.parametrize(("value", "code", "result"), [("0", 0, "pass"), ("1", 1, "fail")])
+def test_a_strict_expected_failure_is_a_result(repository: Repository, value: str, code: int, result: str) -> None:
+    """What pytest itself writes: the mark that holds passes, one a repair made needless fails the run."""
+    expected = f"@pytest.mark.xfail(strict=True, reason='later')\ndef test_later(): assert {value}\n"
+    repository.write("tests/test_a.py", TESTS + expected)
+    assert call(repository, "run", ONE) == code
+    assert {name: run.result for name, run in rows(repository).items()} == {ONE: result}
+
+
 def test_every_test_passed_and_the_command_failed_is_a_failure(
     repository: Repository, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -547,6 +556,35 @@ def test_the_overrun_of_the_base_holds_no_newer_failure(
     capfd.readouterr()
     assert call(repository, "check", "--base", base, now=NOW) == int(bool(message))
     assert (f"- {UNITS}: {message}" in capfd.readouterr().out.splitlines()) == bool(message)
+
+
+@pytest.mark.parametrize(
+    ("base", "covered"),
+    [
+        ("2026-12-29T23:00:00Z", True),
+        ("2026-12-29T22:59:59Z", False),
+        ("2026-12-29T23:00:00+00:00", False),  # no check reads this form
+        ("2027-02-10T00:00:00Z", False),  # nor a time over 30 days ahead
+        ("", False),
+    ],
+)
+def test_only_a_time_in_force_on_the_base_covers_a_row(
+    repository: Repository, capfd: pytest.CaptureFixture[str], *, base: str, covered: bool
+) -> None:
+    """The branch changes the time in the CSV file, which can name no reason. Red on the old state: a time that ignored
+    nothing on the base let the one that does through unjudged."""
+    until = "2026-12-29T23:00:00Z"
+    run = due.results.Run("2026-12-24T09:00:00Z", "1.000", "4", "fail", until)
+    old = run._replace(last_run="2026-12-24T09:00:00+00:00", ignored_until=base)
+    assert due.covers(old, TASK, run, "", NOW) is covered
+    assert due.covers(old, OVER, run, OVER, NOW) is covered  # the same run, whichever form it is written in
+    repository.rows[UNITS] = f"2026-12-24T09:00:00Z,1.000,4,fail,{base}"
+    start = repository.commit()
+    repository.rows[UNITS] = f"2026-12-24T09:00:00Z,1.000,4,fail,{until}"
+    repository.save()
+    capfd.readouterr()
+    assert call(repository, "check", "--base", start, now=NOW) == int(not covered)
+    assert (f"- {UNITS}: {until} {FAR}" in capfd.readouterr().out.splitlines()) is not covered
 
 
 def test_a_task_named_for_a_far_overrun_lets_no_newer_failure_through(

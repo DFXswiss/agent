@@ -16,10 +16,10 @@ What `model.ordered` and the renewal (`model.gateways`) build an ordered access 
   decrypted for this call only) - `MISSING` without such a record, `UNUSABLE` for a record this device cannot open (no
   `CK`), a malformed body or a hub/transport failure while fetching. An own `claude_subscription` record with the body
   of a further subscription (measured only, or shared) is no own access: it counts as missing, not as unusable;
-- `on_entry(env, desired, base, name, held)`: the provisioning of a subscription of the organization - a token file
-  of the operator or a further subscription (`model.operator`, KOR-23, ADR-052). It is reported as `subscription`
+- `on_entry(env, desired, base, name, held)`: the provisioning of a subscription of the organization - a further
+  subscription (`model.operator`, ADR-090 section 3). It is reported as `subscription`
   like the owner's own; the session is bound to the entry (`operator.bind`) and the stamp carries the entry's name
-  and identity, so the renewal follows the file;
+  and identity, so the renewal follows the record;
 - `platform_body(env, org_id, key)`: the provisioning of DFX access with the organization's daily platform budget
   (`platform_budget` of `GET /v1/device/state`, plus what the hub has not counted yet);
 - `serves(env, desired, step)`: the catalog of an access kind allows the session's required model
@@ -165,7 +165,7 @@ class Stamp:
     key_digest: str | None = None
     budget: tuple[float, float] | None = None
     operator: tuple[str, operator.Identity] | None = None
-    """Name and identity of the operator's token file the provisioning was built from (KOR-23)."""
+    """Name and identity of the pool entry the provisioning was built from (`model.operator`)."""
     grant: str | None = None
     """The session grant of the central model relay the provisioning carried (ADR-538 section 3a, `model.relay`): a
     provisioning in the relay form holds no secret and is renewed when the hub lists another grant."""

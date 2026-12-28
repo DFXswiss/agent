@@ -1,11 +1,8 @@
 {
-  "ceiling": 16,
+  "ceiling": 15,
   "names": {
     "agent_runner.credentials.cache": {
       "PUT_ATTEMPTS": "CR-06"
-    },
-    "agent_runner.quota.further": {
-      "RETRY_S": "MQ-50"
     },
     "agent_runner.quota.need": {
       "EXPIRING_S": "MQ-49"
@@ -13,8 +10,8 @@
     "agent_runner.quota.openrouter": {
       "STALE_S": "MQ-47"
     },
-    "agent_runner.quota.operator": {
-      "POLL_S": "MQ-48"
+    "agent_runner.quota.own_logins": {
+      "RETRY_S": "MQ-50"
     },
     "agent_runner.quota.reader": {
       "MAX_RETRY_AFTER_S": "MQ-47",
@@ -24,13 +21,13 @@
     },
     "agent_runner.quota.renewal": {
       "EARLY_RETRY_S": "MQ-47",
+      "REFUSED_AGAIN_S": "MQ-47",
       "RENEW_BEFORE_S": "MQ-51",
       "RETRY_S": "MQ-51"
     },
     "agent_runner.quota.subscription": {
       "POLL_S": "MQ-47",
-      "SubscriptionPoller.eligible": "MQ-47",
-      "UNAVAILABLE_S": "MQ-47"
+      "SubscriptionPoller.eligible": "MQ-47"
     },
     "agent_runner.quota.tasks": {
       "TICK_S": "MQ-47"
