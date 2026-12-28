@@ -1,7 +1,8 @@
 """The audited ways to set the decisions of the devices (ADR-820, WP-00; `agent_hub.device.decisions`):
 `PUT /v1/platform/decisions` for a platform operator (platform default, kind default, device override) and
 `PUT /v1/orgs/{org}/devices/{device}/operator-root` for an admin of the organisation that owns the device; each writes
-the audit row `device.decision`, answers within 100 ms (ADR-1191) and reaches the device in its next device state."""
+the audit row `device.decision` and reaches the device in its next device state; how fast each answers is judged by the
+measurement of the response times, no test (ADR-1191, ADR-3753)."""
 
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.tasks.support import Desk, audit_rows
+
 
 def _put(actor: Actor, body: dict[str, Any], *, contract: bool = True) -> Any:
     return actor.browser.put("/v1/platform/decisions", json=body, extensions={"contract": contract})
