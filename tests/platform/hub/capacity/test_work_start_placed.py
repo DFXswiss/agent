@@ -28,6 +28,7 @@ import jsonschema
 import pytest
 
 from agent_hub.capacity import disk, held, rebalance, starts
+from agent_hub.capacity import later as later_store
 from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
@@ -384,9 +385,17 @@ def test_a_session_on_an_old_runner_moves_to_a_less_occupied_device(scene: Moves
     assert placements(scene, session) == []
 
 
-def test_a_device_whose_runner_is_rolled_back_keeps_the_placements_it_has(scene: Moves) -> None:
-    """`B` falls below the version while it holds a running VM and a start not begun: both stay in its list, since a
-    disk the list does not name is deleted, and its reports count; only a new start goes to it no more."""
+def listed(scene: Moves, device: Actor) -> list[tuple[str, str]]:
+    """The placements the device's desired state orders, each with its state."""
+    orders = scene.fleet.client(device).get(STATE).json()["work_placements"]
+    return [(item["placement_id"], item["state"]) for item in orders]
+
+
+@pytest.mark.parametrize("version", [140, None])
+def test_a_device_whose_runner_is_rolled_back_keeps_the_running_vm_it_has(scene: Moves, version: int | None) -> None:
+    """`B` falls below the version while it holds a running VM and a start not begun: the running one stays in its list,
+    since a disk the list does not name is deleted, and its reports count; the other start and a new one go to it no
+    more."""
     task, session = scene.task(state="working")
     sub, new = child(scene, task, session), child(scene, task, session)
     scene.desk.online(scene.short, FULL)
@@ -394,14 +403,119 @@ def test_a_device_whose_runner_is_rolled_back_keeps_the_placements_it_has(scene:
     assert report(scene, scene.room, running, "accepted").json() == {"state": "accepted"}
     assert report(scene, scene.room, running, "started").json() == {"state": "running"}
     begun = poll(scene, sub, 2)["placement_id"]
-    runs(scene, scene.room, 140)
-    listed = scene.fleet.client(scene.room).get(STATE).json()["work_placements"]
-    assert [item["placement_id"] for item in listed] == [running, begun]
+    assert listed(scene, scene.room) == [(running, "running"), (begun, "placed")]
+    runs(scene, scene.room, version)
+    assert listed(scene, scene.room) == [(running, "running")]
     assert report(scene, scene.room, running, "alive").json() == {"state": "running"}
-    assert report(scene, scene.room, begun, "accepted").json() == {"state": "accepted"}
     assert poll(scene, session)["placement_state"] == "running"
     assert waits(poll(scene, new, 3)) == ("waiting", starts.DISK)
     assert placements(scene, new) == []
+    assert report(scene, scene.room, begun, "accepted").json() == {"state": "cancelled"}
+
+
+def begun_on_room(scene: Moves, state: str) -> tuple[str, str, Actor]:
+    """A start of the full `A` in `state` (`placed`, `accepted`) on `B`, beside a more occupied `C` with room:
+    `(session, placement, C)`."""
+    third = scene.device(ROOMY)
+    _task, session = scene.task(state="working", away=(third,))
+    announced(scene, third)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(third, ROOMY, load=(60, 60))
+    first = poll(scene, session)
+    assert first["device_id"] == scene.room.id
+    if state == "accepted":
+        assert report(scene, scene.room, first["placement_id"], "accepted").json() == {"state": "accepted"}
+    return session, str(first["placement_id"]), third
+
+
+@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_start_not_begun_leaves_a_device_that_is_rolled_back(scene: Moves, state: str, version: int | None) -> None:
+    """`B` falls below the version before it receives the start, or after it accepted it: its list names the start no
+    more, the source's next poll places it on `C`, and whatever `B` still reports is answered `cancelled`."""
+    session, placement, third = begun_on_room(scene, state)
+    runs(scene, scene.room, version)
+    assert listed(scene, scene.room) == []
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    answer = poll(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", third.id)
+    withdrawn = (scene.room.id, "cancelled", work.WITHDRAWN)
+    assert placements(scene, session) == [withdrawn, (third.id, "placed", None)]
+    for event in ("accepted", "started", "ended"):
+        assert report(scene, scene.room, placement, event).json() == {"state": "cancelled"}
+    assert placements(scene, session) == [withdrawn, (third.id, "placed", None)]
+
+
+@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("event", ["accepted", "alive", "started", "stopped", "ending"])
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_late_report_of_a_device_that_is_rolled_back_starts_nothing(
+    scene: Moves, state: str, event: str, version: int | None
+) -> None:
+    """`B` received the start at 141 and falls below the version before its report, also of a VM that booted: the answer
+    is `cancelled`, so `B` deletes that VM, the ticket is open again with no target, and the start goes to `C` once."""
+    session, placement, third = begun_on_room(scene, state)
+    runs(scene, scene.room, version)
+    assert report(scene, scene.room, placement, event).json() == {"state": "cancelled"}
+    withdrawn = (scene.room.id, "cancelled", work.WITHDRAWN)
+    assert placements(scene, session) == [withdrawn]
+    assert ticket_of(scene, session) == (None, None, False, starts.REFUSED, scene.now())
+    assert poll(scene, session)["device_id"] == third.id
+    assert report(scene, scene.room, placement, event).json() == {"state": "cancelled"}
+    assert placements(scene, session) == [withdrawn, (third.id, "placed", None)]
+
+
+def test_a_held_ticket_never_answers_the_start_of_a_device_that_is_rolled_back(scene: Moves) -> None:
+    """Another transaction holds the ticket's row, so this poll can withdraw nothing: it is told to wait instead of the
+    placement on `B`, and the hub's worker places the start on `C`."""
+    session, _placement, third = begun_on_room(scene, "placed")
+    runs(scene, scene.room, 140)
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    with scene.desk.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (session,))
+        answer = poll(scene, session)
+        assert (answer["state"], later_store.POLL_AFTER in answer) == ("waiting", True)
+    later_store.wait()
+    withdrawn = (scene.room.id, "cancelled", work.WITHDRAWN)
+    assert placements(scene, session) == [withdrawn, (third.id, "placed", None)]
+
+
+@pytest.mark.parametrize("event", ["refused", "ended"])
+def test_the_end_a_rolled_back_device_reports_itself_counts(scene: Moves, event: str) -> None:
+    """`B` gave the start up by itself: its own word is kept, not the withdrawal, and the start goes to `C`."""
+    session, placement, third = begun_on_room(scene, "placed")
+    runs(scene, scene.room, 140)
+    assert report(scene, scene.room, placement, event, "no_room").json() == {"state": event}
+    assert poll(scene, session)["device_id"] == third.id
+    assert placements(scene, session)[0] == (scene.room.id, event, "no_room")
+
+
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_device_updated_again_before_anyone_asked_goes_on_with_the_start(scene: Moves, state: str) -> None:
+    """Nothing but `B`'s list was read while it was below the version, and that read writes nothing."""
+    session, placement, _third = begun_on_room(scene, state)
+    runs(scene, scene.room, 140)
+    assert listed(scene, scene.room) == []
+    runs(scene, scene.room, 141)
+    assert listed(scene, scene.room) == [(placement, state)]
+    assert poll(scene, session)["placement_id"] == placement
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    assert placements(scene, session) == [(scene.room.id, "running", None)]
+
+
+def test_a_device_updated_again_after_the_withdrawal_takes_the_start_at_once(scene: Moves) -> None:
+    """The withdrawal is no refusal: `B`, of the version again, is not held back and gets a placement of its own, while
+    the old one stays over."""
+    session, placement, _third = begun_on_room(scene, "accepted")
+    runs(scene, scene.room, 140)
+    assert report(scene, scene.room, placement, "started").json() == {"state": "cancelled"}
+    runs(scene, scene.room, 141)
+    again = poll(scene, session)
+    assert (again["state"], again["device_id"]) == ("placed", scene.room.id)
+    assert again["placement_id"] != placement
+    assert report(scene, scene.room, placement, "started").json() == {"state": "cancelled"}
+    assert listed(scene, scene.room) == [(again["placement_id"], "placed")]
 
 
 def test_impossible_only_when_no_device_can_ever_hold_the_disk(scene: Moves) -> None:

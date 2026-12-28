@@ -1902,7 +1902,12 @@ Example, two parts and their combination:
   While the switch `work_vm_anywhere` is off the hub places none and the list is empty, so nothing else of this section runs.
 - The hub gives a device whose runner is below version 141 or unknown no placed work VM, neither a new one nor a resumed one, because such a runner may delete a disk the hub still keeps (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
   The sessions of such a device start their work VMs on it as with the switch off.
-  A device that falls below it keeps the placements it has: they stay in its list, since a disk the list does not name is deleted, and a stopped one is resumed after the update.
+  A device that falls below it keeps the running and the stopped placements it has: they stay in its list, since a disk the list does not name is deleted, and a stopped one is resumed after the update.
+  What has not started yet does not start on it any more, also when the device received or accepted it before.
+  A first start leaves its list, and the next request of the source or report of the device ends it `cancelled` with the reason `withdrawn`, so the hub judges the start anew for another device.
+  A resume is listed `stopped` with its first `kept_until`, and the same request or report puts it back to `stopped` with the reason `device_outdated`.
+  A report that comes later, also `started`, is answered with that state: the device deletes the VM of a first start, and stops the one of a resume and keeps its disk.
+  A device that is of the version again before such a request or report goes on with the start.
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
 - Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.
