@@ -21,6 +21,7 @@ Amended on 2026-12-27 by the owner's order to treat both programs the same (sect
 Amended on 2026-12-27 by the owner's order to treat both kinds of subscription the same in every part (section "Built: one list and one shape"): one list, one shape and one set of routes by ID for both providers.
 Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
 Amended a third time on 2026-12-27 by the owner's order of equal rights (section "Amendment of 2026-12-27: one login for both programs"): every login command, option and flow of the first program exists for the second one, the automatic login and the own mailbox included.
+Amended on 2026-12-28 by the owner's decision that no subscription is a primary one (section "Built: every subscription of a person takes a use (2026-12-28)"): the owner chooses the use of every own subscription, and the record stored first loses its mark with that choice.
 Amended on 2026-12-28 by the same order (section "Amendment of 2026-12-28: one account, one record for both programs"): the check after a login and the marks of a second login of one account hold for both programs.
 Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
@@ -583,7 +584,7 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    Since #2780 this holds for the second program's primary record as well, an organization's or a person's; before, one `404` of its read ended its pending renewal.
    A hub below `subscriptions.api` 9 does not list the second program's records, so towards it the pending renewal of a primary record stays (`record=unproven reason=hub_api` in the log).
    While `multi_agent` is off the hub answers the second program's list empty, so an empty one counts, for a pending renewal and for the purge of cached records, only when the device state read after it announces `subscriptions.api` 9.
-   A pending renewal wins over the mark `renewal_refused` that another device wrote meanwhile, as in the first program.
+   A pending renewal wins over the mark `renewal_refused` that another device wrote over exactly the renewed version, as in the first program; a mark of a later login ends it ([ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) section 2).
 6. **The withdrawal.**
    A deleted record is purged by its ID and withdrawn from the sessions that hold exactly it.
    A session that holds another record of the organization keeps it while this device still caches that one; an unknown holder is withdrawn, as before.
@@ -946,6 +947,37 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
    A session bound to DFX access keeps `openrouter`.
    The column and the device state keep their two values: every decision that needs the family reads the combination.
 
+### Built: every subscription of a person takes a use (2026-12-28)
+
+Defect: the hub refused the use of exactly one record per person and program, the one stored first (`403 forbidden`), and the web and the agent tool offered none.
+Two people with one subscription each could therefore not lend it, while a second one of the same person could be lent.
+
+1. `PUT /v1/subscriptions/{id}` with `use` takes every subscription of a person, of both programs, the primary one too.
+   The record loses its mark in the same transaction (`agent_hub.subscriptions.routes._released`), and no other record gets it.
+   Only this write of the owner ends the mark, with a use the owner sealed in the record: the hub still cannot make a subscription serve anybody its owner did not choose.
+2. From then on it is a record like every other one: it serves the sessions its use releases it for, the owner's own ones there included, and is measured, limited and renewed by its ID.
+   These are the sessions of the organizations the use names, with the pool of an operator those of the organizations the pool serves, and those of an admin's private organization while [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) is switched on.
+   A session of the owner anywhere else no longer runs on it; the web says so before the owner chooses.
+   A repeat of the stored bytes seals no use, so it is `409 version_conflict` while the record has its mark.
+   The web saves a release only with at least one place chosen; to serve nobody is the choice "only measure".
+   The empty use ("only measure") serves nobody.
+3. The change itself loses nothing: the login stays in the record, the newest reading and the marks of a used-up quota that hold go with it (`agent_hub.subscriptions.store.carry`, `agent_hub.models.limits.carry`).
+   A block is not taken over, because every new version of a record ends one.
+4. No renewal on a device holds this write back: a claim is for devices alone ([ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) section 2).
+   The first form refused the write with `409 conflict` while a claim was younger than 15 minutes.
+   No duration was right there: a device may hold an unwritten renewal for longer, which was lost, and a longer wait keeps a person from an own record.
+   Instead the device's renewal follows the record: its write without an ID finds no primary record, the owner's list names the record as a further one, and the renewal is written by the ID, only over the login it was made of (`agent_runner.quota.renewal`, step 8).
+   A runner from before this does not do so: a renewal under way on it at that moment is lost, and the owner logs in again.
+   As with every edit of which the hub cannot tell whether the login stayed, the claim ends with this write; only when the hub elects another device before the renewal is written, that device may ask the provider after 15 minutes, and the owner may have to log in again.
+5. A write of the primary record without `use` stays `403 forbidden` there, and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
+   After the change they find no record, and a login through them stores a new one.
+   The sync service of the agent tool is such a login: where it runs, it stores the local login of the first program as a new record for the own sessions.
+6. Beside point 4 no runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
+   A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
+
+The login of the sync service does not find its record by its ID yet.
+Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+
 ### Built: one list and one shape
 
 The owner's order of 2026-12-27: a subscription of the second provider and one of the first are treated the same in every part of the platform, with no path, right, limit, state, text or figure for one and not for the other.
@@ -1007,9 +1039,10 @@ The owner's order of 2026-12-27: the subscriptions of both programs are treated 
    It keeps the need a `401` showed for the same version and withdraws the one of another version, also after a restart, and it starts no login of the platform itself.
    The renewed and the refused version are kept per record in `runner.login_refusal`: tracked by the record alone, a login that replaced a renewed one was called refused without a renewal of its own.
    A person's own login of the first program with a refresh token is renewed by the same rule, towards a hub that names `subscriptions.primary_renewal`.
-   This renewal is new, so only a central executor makes it ([KONZEPT E-62](../KONZEPT.md#e-62), [E-95](../KONZEPT.md#e-95)); an ordinary runner reports such a login at its first `401`, as before.
-   A device that is no central executor any more, or that the hub no longer names for the owner, still writes the renewal it stored, because the row is the only copy of the new refresh token.
-   Every renewal that existed before stays where it runs: the device the hub names renews the second program's logins, a person's and an organization's, and the first program's further subscriptions, an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2).
+   *Amended 2026-12-28:* the device the hub names makes it, as every other renewal: only central executors once one is eligible for the owner ([KONZEPT E-62](../KONZEPT.md#e-62), [E-95](../KONZEPT.md#e-95)), an ordinary runner until then.
+   Before, only a central executor renewed this one login, so without one the same person's login of the second program stayed alive and the one of the first program ended at its first `401`; both programs are treated the same everywhere.
+   A device that the hub no longer names for the owner still writes the renewal it stored, because the row is the only copy of the new refresh token.
+   The device the hub names is an ordinary runner until a central executor measures ([ADR-538](538-a-runner-is-only-hardware.md) step P2), for the logins of both programs, primary and further, a person's and an organization's.
    Until this change a `403` was reported as `token_refused` or `renewal_failed` for a login of the first program.
    Until this change the first program's further subscriptions reported a renewal that failed for a passing reason as `renewal_failed` for up to 24 hours; now both programs follow the one rule (`agent_runner.quota.renewal`, step 5a).
    So `renewal_failed` proves a dead login for either program, and the hub places no session on such a record, like on one with `token_expired` or `token_refused` (`access.LOGIN_CAUSES`).

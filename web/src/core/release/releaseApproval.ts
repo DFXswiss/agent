@@ -460,7 +460,8 @@ export async function send(
               act: {
                 passed_over: own.conditions,
                 request: sealed,
-                ...(own.right.account_id !== null && { account_id: own.right.account_id }),
+                // a rollout writes nothing on GitHub, so it names no account
+                ...(own.act === 'merge' && own.right.account_id !== null && { account_id: own.right.account_id }),
               },
             }
           : { ...(exception !== undefined && { exception }), ...(sealed && { review: sealed }) }),

@@ -192,6 +192,21 @@ def test_the_act_is_the_only_request(store_dsn: str, name: str, method: str, pat
     assert asked == [{"account_id": 101}]
 
 
+def test_a_rerun_of_the_failed_jobs_alone(store_dsn: str) -> None:
+    github, act = GitHub(), {**act_of("rerun"), "failed_only": True}
+    assert run(store_dsn, github, sealed(act), write(act))[1] == "done"
+    assert github.calls == [("POST", f"/repos/{REPO}/actions/runs/99/rerun-failed-jobs", None)]
+
+
+@pytest.mark.parametrize("hub", [act_of("rerun"), {**act_of("rerun"), "failed_only": False}])
+def test_the_failed_jobs_alone_are_what_the_hub_judged_too(store_dsn: str, hub: Json) -> None:
+    """The person signed the failed jobs; a hub that names the whole run gets nothing written, and so vice versa."""
+    github, act = GitHub(), {**act_of("rerun"), "failed_only": True}
+    ends(run(store_dsn, github, sealed(act), write(hub)), "act_invalid")
+    ends(run(store_dsn, github, sealed(act_of("rerun")), write(act)), "act_invalid")
+    assert github.calls == []
+
+
 READY_CALL = ("POST", "/graphql", {"query": ready_shapes.TO_READY, "variables": {"id": NODE}})
 
 
@@ -237,11 +252,12 @@ def test_nothing_is_merged_when_github_marked_another_pull_request(store_dsn: st
     assert github.calls == [READY_CALL]
 
 
-@pytest.mark.parametrize(("name", "outcome"), [("merge", "act_stale"), ("ready", "act_unclear")])
+@pytest.mark.parametrize(("name", "outcome"), [("merge", "act_stale"), ("ready", "done")])
 def test_a_draft_that_goes_into_another_branch_by_now_is_not_merged(store_dsn: str, name: str, outcome: str) -> None:
-    """Its head is the same, so GitHub's pin of the merge would let it through."""
+    """Its head is the same, so GitHub's pin of the merge would let it through. The Ready alone was written as asked;
+    red before: `act_unclear`."""
     github, act = GitHub(marked(base="main")), act_of(name)
-    ends(run(store_dsn, github, sealed(act, node=NODE), write(act, NODE)), outcome)
+    assert run(store_dsn, github, sealed(act, node=NODE), write(act, NODE))[1] == outcome
     assert github.calls == [READY_CALL]
 
 
@@ -275,6 +291,8 @@ def test_an_agent_of_the_person_is_refused(store_dsn: str) -> None:
         pytest.param(sealed(act_of("close"), node=NODE), id="a node beside an act that marks nothing ready"),
         pytest.param({**sealed(act_of("ready")), "node_id": None}, id="ready without its node"),
         pytest.param({**sealed(act_of("merge")), "force": True}, id="a further field"),
+        pytest.param({**sealed(act_of("merge")), "failed_only": True}, id="failed jobs of a merge"),
+        pytest.param({**sealed(act_of("rerun")), "failed_only": False}, id="failed_only that is not true"),
         pytest.param(sealed(act_of("merge", method=None)), id="a field missing"),
         pytest.param(sealed(act_of("merge", run_id=1)), id="a field of another act"),
         pytest.param(sealed(act_of("merge", number=0)), id="no number"),
@@ -323,12 +341,33 @@ def test_another_act_than_the_hub_judged_writes_nothing(store_dsn: str, other: J
         ("right_unread", "act_no_access"),
         ("rights_lost", "act_no_access"),
         ("account_unknown", "act_no_access"),
+        ("account_unconfirmed", "act_no_access"),
+        ("release_base", "act_stale"),
+        ("method_not_allowed", "act_stale"),
         ("written", "act_unclear"),
     ],
 )
 def test_an_act_the_hub_ended_writes_nothing(store_dsn: str, reason: str, outcome: str) -> None:
     github = GitHub()
     ends(run(store_dsn, github, sealed(act_of("merge")), ended(reason)), outcome)
+    assert github.calls == []
+
+
+def test_the_hub_is_asked_again_while_it_reads_the_pull_request_anew(
+    store_dsn: str, patched: pytest.MonkeyPatch
+) -> None:
+    patched.setattr(person_act, "AGAIN_S", 0.01)
+    act, asked, github = act_of("merge"), list[Any](), GitHub()
+    answers = [ended(person_act.AWAITED), ended(person_act.AWAITED), write(act)]
+    assert run(store_dsn, github, sealed(act), lambda: (200, answers.pop(0)), asked=asked)[1] == "done"
+    assert (len(asked), len(github.calls)) == (3, 1)
+
+
+def test_a_read_that_does_not_come_ends_the_act_unwritten(store_dsn: str, patched: pytest.MonkeyPatch) -> None:
+    patched.setattr(person_act, "AGAIN_S", 0.01)
+    patched.setattr(person_act, "READ_WAIT_S", 0.03)
+    github = GitHub()
+    ends(run(store_dsn, github, sealed(act_of("merge")), ended(person_act.AWAITED)), "act_stale")
     assert github.calls == []
 
 

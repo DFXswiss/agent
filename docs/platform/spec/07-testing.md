@@ -761,8 +761,9 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   per kind costs at most twice the chat at 1 000 (time until usable, heap).
   `measure(page, info, id, …)` prints
   `KOR-35 <project> <id>: …` with every value and appends the measurement to `web/test-results/.volume/measured.jsonl`.
-- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and must show its content within 100 ms (phone 400 ms), with every request of the visit within 50 ms at the hub (`Server-Timing`), both scaled by the slowdown.
-  A visit that reads nothing from the hub, or a request without `Server-Timing`, fails as well; each visit prints a `PAGE-BUDGET …` line.
+- **Page budget** (`web/e2e/volume/page-budget.ts`, 06-web.md section 12.2a): every page in `HELD` is opened a second time inside the app from `/settings` (`/notifications` for a settings page) and timed until it shows its content, with the hub time of every request of the visit (`Server-Timing`).
+  A time over its bound (100 ms, phone 400 ms, 50 ms at the hub) fails no test (ADR-3753): each visit prints a `PAGE-BUDGET …` line and the line `PAGE-TIME` with its times as measured, and the list of the page times ([page-times.csv](../measurements/page-times.csv), `scripts/page_times.py`) judges them at the bounds.
+  The test fails only when the content did not show, the visit read nothing from the hub or a request has no `Server-Timing`.
 - **Load independence** (ADR-086 §4): before the count, `measure` uses the list's window controls up to five times
   (earlier rows, next page), so a list that is not windowed exceeds the element bound; the time budgets are
   multiplied by the slowdown of the tab calibrated in the run (`web/e2e/volume/speed.ts`: a fixed piece of work timed
@@ -991,7 +992,9 @@ No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light
 starts on an ordinary pull request before the Review 1 of its current head.
 The reviews of this repository are records, so on that record the hub itself (its job `prflow.dispatch`)
 then dispatches `platform-pr-check` and `platform-static` for that head, whatever the change touches, on a draft as well ([ADR-1921](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
-The gate `ci after review 1` (`ci-after-review-1.yml`) starts only on a Review 1 comment that names the current head and dispatches the same two workflows, on a draft only with the label `ci`, set before the comment.
+The gate `ci after review 1` (`ci-after-review-1.yml`) starts on a new Review 1 comment or by a dispatch with the pull request's number (`workflow_dispatch`).
+After either start its job itself checks that a defect-free Review 1 comment names the current head, and only then dispatches the same two workflows, on a draft only with the label `ci`.
+On a draft that label is set before the comment, since setting it later starts nothing on GitHub by itself; then only a dispatch of the gate starts them.
 A dispatched job whose head moved fails in its first step.
 Only
 the release pull requests and the pushes of `develop`, `staging` and `main` run them without it: a release pull request

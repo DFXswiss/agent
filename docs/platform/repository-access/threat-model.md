@@ -162,18 +162,35 @@ All of these are closed by RA-07 unless another package is named; until then the
 | T70 | A revert of RA-07 shows every member everything | the filters are no part of a revert; a faulty route answers `404` to everybody but admins until it is repaired |
 | T71 | A revert of RA-09 lets a workgroup without a release roll out again | the check stays, and the migration of the revert retires such a target (section 10.5) |
 | T74 | One writer of a workgroup publishes a list with more repositories before the cutover | only what an admin confirmed in person is assigned (RA-03, RA-05; below) |
+| T75 | The cutover brings back an assignment an admin removed after the confirmation | a removal is an exclusion by the repository's ID (RA-02, RA-03, RA-05; below) |
+| T76 | An old grant, order or use names a repository whose name another one bears today | resolved only by an ID bound to the row (RA-05, RA-06; below) |
+| T77 | The cutover replaces unknown or outdated merge constraints by weaker rules | the rules stay undecided and block the hub's merges (RA-04, RA-05; below) |
+| T78 | A stricter workgroup gets the repository after its rules were computed | a version of the contributing workgroups makes the rules incomplete at once (RA-04, RA-05; below) |
 
 - **T50:** a registration under way excludes the removal (section 3.5 of the specification).
   A request already at GitHub finishes, and a token already minted lives at most one hour (section 4.6 of the specification).
 - **T54:** what was public before was public.
 - **T63:** each package has a floor that stays in every revert, also in one of an earlier package (section 10.5 of the specification).
-  A runner that got the hub's decision once takes an older hub's answer for none, so a rollback of the hub stops operations and opens nothing.
+  A runner that got the hub's decision once for a workgroup takes an older hub's answer for none, so a rollback of the hub stops operations and opens nothing.
 - **T74:** the list of a workgroup is sealed, so a person of the workgroup publishes it, and one writer is enough.
   Whatever that person adds would become an assignment for the whole workgroup, also after the admins looked at the proposal.
   Therefore an admin confirms one version with its source event, its repository IDs and its exclusions.
   The cutover applies the newest confirmation and can only narrow it: what was added since is reported to the admins and never assigned (sections 2.9 and 10.3 of the specification).
   So a later change by a writer neither opens a repository nor takes the confirmed ones from the workgroup.
   Without the confirmation the severity would be high.
+- **T75:** assignments can be removed from RA-02 on, before the proposal of RA-03 exists.
+  The removal is kept under the lock for requests, and RA-03 takes it over as an exclusion before the first confirmation is possible (section 2.9 of the specification).
+- **T76:** a row without such an ID grants nothing until an admin names the repository; an "off" on it still holds (section 2.14 of the specification).
+  Of an ambiguous merge rule only what restricts holds; one that lets the hub merge before Review 2 grants nothing, and both reviews are needed until an admin names the repository or sets its rule anew.
+  An admin can also answer "none of these": the row then grants nothing for good, what it restricts stays, and an old review or task link counts for no repository.
+  The same name before and after the row is no proof, because another repository can bear it unobserved in between.
+  The number and head of a pull request are none either, because two repositories can share both.
+  A later read replaces only pure copies of GitHub and resolves no older setting, record, order or rule.
+- **T77:** constraints that are missing, stale or disputed stop the hub's merges of a workgroup today, and a published list does not prove them.
+  They are checked before the release and again when a workgroup is switched over, under the lock a settings save takes (sections 2.10, 10.2 and 10.3 of the specification).
+  During the cutover the block holds for every workgroup of a shared repository; an admin ends it in one step by setting the rules.
+- **T78:** every change of an assignment raises the version in its own transaction.
+  Until the rules are computed again, a merge also needs the own constraints of every contributing workgroup, and no workgroup is switched over on incomplete rules (section 2.10 of the specification).
 - **T56:** GitHub keeps the objects of a fork network together.
 
 ## 6. What cannot be closed, and why
@@ -220,7 +237,15 @@ Each line is a test of the named package, beside its acceptance criteria.
 - RA-05: a member of another workgroup, with a personal account that reaches the private repository, tries every `github.*` type with its name, its old name, its name in capitals, as `upstream` and as the head of a pull request; no request with an able credential leaves the device.
 - RA-05: an account that may only read writes through a fork whose parent is not assigned, a fork of another account, a fork made during the operation and a record of the connection reported as a fork.
 - RA-05: `github.rebase` without `upstream` on a fork whose private parent is not assigned, with a person's account and with a company account's App; nothing of the parent is asked for, also not through the fork.
-- RA-05: after the admin confirmed, a writer publishes a list with one more private repository, before and during the migration; it is not assigned.
+- RA-05: after the admin confirmed, a writer publishes a list with one more private repository, before and during the cutover; it is not assigned.
+- RA-05: an admin removes an assignment before, during and after the cutover of the workgroup; it does not come back without an explicit assignment.
+- RA-03: an admin removes an assignment before, during and after the deployment of RA-03; it is an exclusion before the first confirmation.
+- RA-05: a repository is renamed and another one takes its name before older rows are resolved; no grant, order or use moves to the new one.
+- RA-05: a name goes to another repository and back unobserved, and a row was written in between; it is not resolved.
+- RA-05: two repositories have a pull request with the same number and head; no row is resolved by them.
+- RA-05: a settings save protects a branch between the check of the constraints and the switch-over; no merge passes on the older values.
+- RA-05: a workgroup with one more protected branch, and one with disputed constraints, gets the repository after its rules were computed; no merge passes on the older rules.
+- RA-05: while the cutover of a workgroup is not done, its operations are decided as today; from its last step on the sealed list opens nothing more, and a workgroup without a stored state is decided by its assignments.
 - RA-05: the registration names another fork than the ask did, one that is not allowed; it is refused.
 - RA-05: an assignment is removed at every point between the decision and the commit of a registration; no registration commits after the removal.
 - RA-05: for every type that names a repository, a device registers the operation without `repositories`, with a wrong list, with a foreign session and with a foreign ID.

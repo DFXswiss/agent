@@ -28,7 +28,10 @@ production. After the two routes, `POST /v1/tasks` is measured again `RESTARTS` 
 restart (`_restart`, after `test_access_candidates_timing._restart`): the process's caches and kept results that
 `_restart` names emptied (not the further kept results `test_access_candidates_timing.KEPT` names) and every
 connection of the general lane - the only lane the measured route borrows from - replaced by a new one, opened by the
-pool as the served hub opens its connections; the device lane keeps its connection."""
+pool as the served hub opens its connections; the device lane keeps its connection.
+
+The test marked `timing` holds the bound. The test of every run (ADR-3753) makes the same calls for a task of each
+program on the scene's two devices and judges no time: every session is placed with one read of the reservations."""
 
 from __future__ import annotations
 
@@ -53,6 +56,7 @@ from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler import test_runner_version_timing as estate
 from tests.platform.hub.scheduler.test_reach import FIRST, SECOND, by_default, crossing
 from tests.platform.hub.scheduler.test_runner_version_timing import SEEDED, TRIES, V7, HubTime, _at_hub, _estate, _ok
 from tests.platform.hub.tasks.support import Desk
@@ -257,6 +261,35 @@ def _measured(desk: Desk, hub_time: HubTime) -> dict[str, list[float]]:
     # (ADR-2431 decision 9 as amended): the read before it was replaced unread
     assert reads == {CREATE: TRIES, PROMPT: TRIES}, reads
     return figures
+
+
+def test_each_placement_after_an_answer_reads_the_disk_reservations_once(
+    world: World,
+    *,
+    fleet: Fleet,
+    migrated_db: HubDatabase,
+    owner: psycopg.Connection[Any],
+    monkeypatch: pytest.MonkeyPatch,
+    central_images: Switched,
+) -> None:
+    module = sys.modules[__name__]
+    for name, small in {"TRIES": 2, "RESTARTS": 0, "OWN_LIMITS": 30, "REFUSALS": 30, "FURTHER": 3}.items():
+        monkeypatch.setattr(module, name, small)
+    monkeypatch.setattr(estate, "TRIES", 2)  # the calls of `_at_hub`
+    desk = Desk(org_device_scene(world))
+    for device in (desk.scene.device, desk.scene.other_device):
+        desk.online(device)
+    _seed(desk, owner)
+    crossing(desk)
+    central_images.seed(migrated_db)
+    stack = desk.hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(desk.hub.app, "middleware_stack", hub_time)
+    for walk in (FIRST, SECOND):
+        by_default(desk, walk)
+        _measured(desk, hub_time)
+    central_images.check()
 
 
 @pytest.mark.timing

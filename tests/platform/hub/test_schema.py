@@ -127,6 +127,9 @@ NOT_PULL_REQUEST_PREFIXES = (
     # 20261227120033_pull_person_wait): it names the row of `hub.core_pull` or `hub.pull_record_pull`, whose facts the
     # hub keeps in the clear, and the login only for a core repository
     "pull_person_wait",
+    # a pull request a person named for an act of their own outside the kept repositories, `person_pull` and its index
+    # (ADR-3819, migration 20261228191500_person_acts_any_repository): only the facts the act pins, for that person
+    "person_pull",
     # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of the core
     # repositories, which the owner's decision of 2026-12-14 keeps in the clear (ADR-1137, E-83)
     "pr_fix",
@@ -149,8 +152,9 @@ NOT_PULL_REQUEST_NAMES = frozenset(
         # whose pull requests a rule of `hub.core_merge_rule` holds for, `all` or `admins`: an organization's setting
         # that names no pull request (ADR-1153, amendment of 2026-12-26, migration 20261227090552_core_merge_rule)
         "pulls",
-        # the index of the acts of a person on GitHub by their pull request, always of a listed core repository, whose
-        # pull requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts)
+        # the index of the acts of a person on GitHub by their pull request, of a listed core repository, whose pull
+        # requests the hub keeps in the clear (ADR-1137, ADR-3726, migration 20261228123000_person_acts), or of one the
+        # person named themselves (`person_pull` above)
         "person_act_pull",
     }
 )
@@ -299,6 +303,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("device_request_binding_kept",),
             ("device_retired_final",),
             ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
+            # the free percentages of the fleet's stored steps (E-101, migration 20261228174450_fleet_step_free)
+            ("fleet_device_step_free",),
+            ("fleet_platform_step_free",),
             # the held requests and the newest hour of the GitHub identities (ADR-1914, migration
             # 20261227150750_github_quota_shares)
             ("github_quota_kept",),
@@ -519,8 +526,13 @@ def test_closed_value_lists(owner: psycopg.Connection[Any], table: str, column: 
     tied = {"closed", "completed"} if table == "task" else set()
     if (table, column) == ("pull_record", "carried_proof"):
         tied = {"carried_review"}
-    if (table, column) == ("person_act", "role"):  # only a rollout has no account and no role (ADR-3726)
-        tied = {"rollout"}
+    if (table, column) == (
+        "person_act",
+        "role",
+    ):  # only a rollout has no account and no role, a re-run may have none (ADR-3726, ADR-3819)
+        tied = {"rollout", "rerun"}
+    if (table, column) == ("person_pull", "state"):  # the facts belong to a read that brought them (ADR-3819)
+        tied = {"read"}
     assert set(listed) - set(values) <= {"session.state"} | tied
 
 

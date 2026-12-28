@@ -158,6 +158,46 @@ def test_fed_lines_enter_the_slowest_value_with_the_newest_time(
     assert rows(path)["volume route:/community visit"] == ("0.0", "2026-12-27T17:00:00.000Z", "")
 
 
+def test_a_known_overrun_of_an_incomplete_visit_enters_and_a_value_within_the_bound_proves_nothing(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`hub=61+` (`pageTimeLine`): a request of the visit named no hub time, another took 61 ms. The overrun is known
+    and enters the row, so an older passing value does not stay; `hub=9+` is no proof that the page keeps the bound and
+    renews no row, neither alone nor beside a complete line."""
+    path, _ = files
+    assert run(files, "--pages") == 0
+    passing = "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=41 hub=9"
+    assert run(files, stdin=passing) == 0
+    capsys.readouterr()
+    assert run(files, stdin="PAGE-TIME 2026-12-27T16:05:00.000Z volume route:/community visit=40 hub=61+") == 0
+    assert rows(path)["volume route:/community hub"] == ("61", "2026-12-27T16:05:00.000Z", "")
+    assert rows(path)["volume route:/community visit"] == ("40", "2026-12-27T16:05:00.000Z", "")
+    assert "over its bound: volume route:/community hub: 61 ms > 50 ms" in capsys.readouterr().err
+    # within the bound, the incomplete value renews nothing: the overrun stays with its time
+    assert run(files, stdin="PAGE-TIME 2026-12-27T16:10:00.000Z volume route:/community visit=30 hub=9+") == 0
+    assert rows(path)["volume route:/community hub"] == ("61", "2026-12-27T16:05:00.000Z", "")
+    assert rows(path)["volume route:/community visit"] == ("30", "2026-12-27T16:10:00.000Z", "")
+    # beside a complete line of the same feed it neither adds its time nor its value
+    lines = "\n".join(
+        [
+            "PAGE-TIME 2026-12-27T16:20:00.000Z volume-mobile route:/community visit=300 hub=12",
+            "PAGE-TIME 2026-12-27T16:25:00.000Z volume-mobile route:/community visit=310 hub=40+",
+            "PAGE-TIME 2026-12-27T16:30:00.000Z volume-mobile route:/community visit=- hub=+",
+        ]
+    )
+    assert run(files, stdin=lines) == 0
+    assert rows(path)["volume-mobile route:/community hub"] == ("12", "2026-12-27T16:20:00.000Z", "")
+    assert rows(path)["volume-mobile route:/community visit"] == ("310", "2026-12-27T16:25:00.000Z", "")
+    assert "0 PAGE-TIME lines skipped" in capsys.readouterr().err
+    # a lower bound just over the bound is over it, one at the bound is within it
+    _, bounds = pages.budget(BUDGET)
+    assert pages.value_of("50.4+", "volume route:/community hub", bounds) == "50.4"
+    assert pages.value_of("50+", "volume route:/community hub", bounds) is None
+    assert pages.value_of("401+", "volume-mobile route:/community visit", bounds) == "401"
+    assert pages.value_of("61+", "other route:/community visit", bounds) == "61"  # no row: left out by `update`
+    assert pages.value_of("-", "volume route:/community hub", bounds) is None
+
+
 def test_a_value_within_its_bound_takes_the_ignore_back_and_a_slower_one_keeps_it(files: tuple[Path, Path]) -> None:
     path, _ = files
     assert run(files, "--pages") == 0
@@ -224,6 +264,73 @@ def test_check_judges_every_row_at_its_bound_and_its_age(
     assert run(files, "--check") == 1
     unreadable = "- volume-mobile route:/community hub: 51 ms > 50 ms; with an unreadable ignored_until"
     assert unreadable in capsys.readouterr().out
+
+
+def test_a_value_just_over_its_bound_is_over_it_as_measured(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The volume gate writes its times unrounded (`pageTimeLine`): 100.4 ms of a visit and 50.4 ms at the hub are over
+    100 and 50 ms, and so is 400.4 ms on the phone; a value at its bound is within it."""
+    assert run(files, "--pages") == 0
+    lines = "\n".join(
+        [
+            "PAGE-TIME 2026-12-27T16:00:00.000Z volume route:/community visit=100.4 hub=50.4",
+            "PAGE-TIME 2026-12-27T16:00:00.000Z volume-mobile route:/community visit=400.4 hub=50",
+        ]
+    )
+    assert run(files, stdin=lines) == 0
+    err = capsys.readouterr().err
+    assert "over its bound: volume route:/community visit: 100.4 ms > 100 ms" in err
+    assert "over its bound: volume route:/community hub: 50.4 ms > 50 ms" in err
+    assert "over its bound: volume-mobile route:/community visit: 400.4 ms > 400 ms" in err
+    assert "volume-mobile route:/community hub:" not in err
+    assert run(files, "--check") == 1
+    out = capsys.readouterr().out
+    assert "- volume route:/community visit: 100.4 ms > 100 ms" in out
+    assert "- volume route:/community hub: 50.4 ms > 50 ms" in out
+
+
+@pytest.mark.parametrize("changed", [[], ["web/e2e/volume/page-budget.ts"]])
+def test_the_guard_of_the_light_check_judges_the_list_when_the_change_touches_it(
+    files: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    changed: list[str],
+) -> None:
+    """`--touched` (`scripts/light_consistency.py`): a change of the held pages or of the list must leave the list
+    passing; a change of neither passes, and without the history of develop it judges nothing (2)."""
+    monkeypatch.setattr(pages, "touched", lambda root: changed)
+    assert run(files, "--touched") == (1 if changed else 0)
+    out = capsys.readouterr().out
+    assert ("- without row: volume route:/community visit" in out) == bool(changed)
+
+    def missing(root: Path) -> list[str]:
+        raise OSError("git merge-base failed")
+
+    monkeypatch.setattr(pages, "touched", missing)
+    assert run(files, "--touched") == 2
+    assert "page times: not judged: git merge-base failed" in capsys.readouterr().err
+
+
+def test_the_guard_compares_with_the_merge_base_of_develop(tmp_path: Path) -> None:
+    def git(*args: str) -> None:
+        subprocess.run(["git", "-C", str(tmp_path), *args], check=True, capture_output=True)
+
+    git("init", "-q", "-b", "develop")
+    git("config", "user.email", "t@t")
+    git("config", "user.name", "t")
+    for name in (*pages.TOUCHING, "other.txt"):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("a\n", encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-q", "-m", "base")
+    git("update-ref", "refs/remotes/origin/develop", "HEAD")
+    (tmp_path / "other.txt").write_text("b\n", encoding="utf-8")
+    assert pages.touched(tmp_path) == []
+    (tmp_path / pages.TOUCHING[1]).write_text("b\n", encoding="utf-8")
+    assert pages.touched(tmp_path) == [pages.TOUCHING[1]]
+    with pytest.raises(OSError, match="fetch origin/develop first"):
+        pages.touched(tmp_path / "no checkout")
 
 
 def test_an_ignored_row_within_its_bound_is_named_without_a_verdict(

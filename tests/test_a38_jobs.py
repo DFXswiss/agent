@@ -2616,7 +2616,6 @@ def _adapter_process(repo: Path, base: str, head: str, config: dict[str, object]
     )
 
 
-@pytest.mark.timing
 def test_signal_terminates_active_child_and_grandchild_group(tmp_path: Path) -> None:
     repo = tmp_path / "repo"
     base, head = _repo(repo)
@@ -2626,7 +2625,10 @@ def test_signal_terminates_active_child_and_grandchild_group(tmp_path: Path) -> 
         "import os, subprocess, sys, time\n"
         "from pathlib import Path\n"
         "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
-        "Path(sys.argv[1]).write_text(f'{os.getpid()}\\n{child.pid}\\n')\n"
+        # The file appears with both PIDs in it, so the signal never comes between its creation and its text.
+        "written = Path(sys.argv[1] + '.part')\n"
+        "written.write_text(f'{os.getpid()}\\n{child.pid}\\n')\n"
+        "written.replace(sys.argv[1])\n"
         "time.sleep(60)\n",
         encoding="utf-8",
     )
@@ -2642,11 +2644,11 @@ def test_signal_terminates_active_child_and_grandchild_group(tmp_path: Path) -> 
         while not ready.exists() and time.monotonic() < deadline:
             time.sleep(0.02)
         assert ready.exists()
-        started = time.monotonic()
         process.send_signal(signal.SIGTERM)
         stdout, stderr = process.communicate(timeout=30)
         assert process.returncode == 143, (stdout, stderr)
-        assert time.monotonic() - started < 25
+        # The adapter saw the whole group end; it did not give up when its cleanup budget ran out.
+        assert "process-group cleanup uncertain" not in stderr, stderr
         step_pid, child_pid = [int(line) for line in ready.read_text().splitlines()]
         assert _wait_pid_gone(step_pid)
         assert _wait_pid_gone(child_pid)

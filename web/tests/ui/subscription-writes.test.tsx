@@ -14,10 +14,12 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { type Labels, MAX_ORGS, type Subscription } from '../../src/core/credentials/subscriptions';
 import { HubError, type RequestOptions } from '../../src/core/net/signedFetch';
 import { setIdentity } from '../../src/core/store/slices/me';
+import { setPhase } from '../../src/core/store/slices/session';
 import { nextInOrder } from '../../src/core/subscriptions/order';
+import { routes } from '../../src/ui/screens/subscriptions/routes';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
-import { Writes } from '../../src/ui/subscriptions/writes';
+import { OWN, Writes } from '../../src/ui/subscriptions/writes';
 import {
   fill,
   manageDevices,
@@ -227,6 +229,12 @@ const watch = () => {
       [...all()]
         .flatMap((value) => (value instanceof Map ? [...value.keys()] : []))
         .filter((key) => typeof key === 'function').length,
+    /** The owners of these lists, each as often as a list shows it. */
+    owners: () =>
+      [...all()]
+        .flatMap((value) => (value instanceof Map ? [...value] : []))
+        .flatMap(([key, owners]) => (typeof key === 'function' ? (owners as readonly string[]) : []))
+        .sort(),
     kept: () => {
       const values = [...all()].flatMap((value) => (value instanceof Map ? [...value.values()] : []));
       return values.filter((value) => value instanceof Writes).length;
@@ -927,7 +935,7 @@ describe('a record whose read started before a write ended says nothing of that 
     expect(found.getByTestId('subcard.name')).toHaveValue('Written');
   });
 
-  // an organization's subscription and a person's primary one have no use to choose
+  // an organization's subscription has no use to choose; every own one of a person has
   it.each(
     [
       { provider: 'claude', id: SEAT },
@@ -1539,6 +1547,32 @@ describe('the focus after a save that failed', () => {
   });
 });
 
+// two lists of one owner could stand at different records, and what a save left is forgotten with the last card while the
+// newer one proves it: the pages show no such two
+describe('the pages that show subscriptions', () => {
+  it('have at most one list of each owner, also after going from one to the next', async () => {
+    const w = await manageWorld();
+    await fill(w);
+    manageDevices(w);
+    setPhase(w.t.store, 'unlocked');
+    const held = watch();
+    const { router } = mount(w.t, routes as never, MANAGE);
+    const both = [OWN, w.t.org];
+    for (const [path, owners] of [
+      [MANAGE, both],
+      [ALL, [OWN]],
+      [`${ALL}?org=${w.t.org}`, [w.t.org]],
+      ['/subscriptions/orgs', [w.t.org]],
+      [MANAGE, both],
+    ] as const) {
+      await flush(() => router.navigate(path));
+      await waitFor(() => expect(held.owners(), path).toEqual(owners));
+      await settle();
+      expect(held.owners(), path).toEqual(owners);
+    }
+  });
+});
+
 describe('what is kept of a subscription once its card is gone', () => {
   it('is nothing after the page was left', async () => {
     const w = await page();
@@ -1681,7 +1715,7 @@ describe('what is kept of a subscription once its card is gone', () => {
   });
 });
 
-// an organization's subscription and a person's primary one have no use to choose
+// an organization's subscription has no use to choose; every own one of a person has
 describe('the form "Use"', () => {
   const FURTHER = [
     { provider: 'claude', id: SEAT, login: body },
@@ -1696,12 +1730,12 @@ describe('the form "Use"', () => {
     return w.put(one.id, one.login(content), { own: true, program: one.provider === 'openai' });
   };
 
-  it('is there for the own further subscriptions of both providers alone', async () => {
+  it('is there for every own subscription of both providers and for none of an organization', async () => {
     await page((w) => store(w, FURTHER[1]));
     for (const id of [SEAT, SECOND, A, P2, MINE]) {
       const found = await card(id);
       fireEvent.click(found.getByTestId('subcard.actions.more'));
-      expect(found.queryByTestId('subcard.use') !== null, id).toBe(id === SEAT || id === SECOND);
+      expect(found.queryByTestId('subcard.use') !== null, id).toBe(id !== A && id !== P2);
     }
   });
 

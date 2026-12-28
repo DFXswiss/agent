@@ -164,7 +164,7 @@ import { PAGE, Page, PageHead } from '../../calm/Page';
 import { DeviceResources } from './DeviceResources';
 import { DeviceChartsSection, PlatformChartsSection } from './FleetChartsSection';
 import { FreeOf, HostValue, STATE_TONE, StartsInfo, StateOf, useStartsText } from './FleetState';
-import { FreeCapacity } from './FreeCapacity';
+import { FreeCapacity, FreeInfo } from './FreeCapacity';
 import { LiveLine } from './LiveLine';
 import { POLL_MS, useFleet } from './useFleet';
 
@@ -857,10 +857,11 @@ function Landing(props: {
       <Truncated fleet={fleet} />
       {/* from `lg` every tile in one row: the four states of the hub, adding up to its devices, then the work and the
           inventory (six figures, C14) */}
-      <Card title={t('platform-fleet.devices')} testId="platform-fleet.tiles">
+      <Card title={t('platform-fleet.devices')} info={<FreeInfo fleet={fleet} />} testId="platform-fleet.tiles">
         {/* the first thing of the page: how much of the platform is still free, the hub's figure */}
         <FreeCapacity fleet={fleet} />
-        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
+        {/* on a phone the tiles stand 8 px apart, which makes up for the height of the figure above them (C2) */}
+        <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 md:gap-4 md:grid-cols-[repeat(auto-fit,minmax(150px,1fr))] lg:grid-flow-col lg:grid-cols-none lg:auto-cols-fr">
           {STATES.map((shown) => (
             <Tile
               key={shown}
@@ -868,13 +869,16 @@ function Landing(props: {
               label={t(`platform-fleet.status.${shown}`)}
               value={states?.[shown] ?? null}
               tone={stateTileTone(shown, states?.[shown] ?? null)}
-              // the hub's number of devices once, below the first state: the four counts add up to it
-              {...(shown === STATES[0] && {
-                hint:
-                  counts.devices === 1
-                    ? t('platform-fleet.figure.of-devices.one')
-                    : t('platform-fleet.figure.of-devices.many', { count: units.number(counts.devices) }),
-              })}
+              // the hub's number of devices, to which the four counts add up, once on the card: the line of the free
+              // capacity names it ("10 of 14 devices usable"), and without that count it stands below the first state
+              // (named twice it made a phone's page higher than ADR-796 C2 allows)
+              {...(shown === STATES[0] &&
+                counts.usable === null && {
+                  hint:
+                    counts.devices === 1
+                      ? t('platform-fleet.figure.of-devices.one')
+                      : t('platform-fleet.figure.of-devices.many', { count: units.number(counts.devices) }),
+                })}
               // FLEET-SUMMARY-TOTALS: the hub's devices low on capacity below "Restricted", the figure the page had
               // before the one state - whatever their state, so no part of the restricted ones; an older hub sends none
               {...(shown === 'restricted' &&
@@ -2043,15 +2047,24 @@ function DeviceDetail(
       <DeviceWorkStarts device={device} />
 
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
-      <FilterBar filters={filters} values={values} onChange={set} onReset={reset} testId="platform-fleet.vms.filter" />
-      {/* the page reads the first VMs of each group alone, so the search over all of them is on their list page */}
-      <Link
-        className={`${LINK} self-start`}
-        to={addressWith(vmsPath(device.device_id), { state: values.state! })}
-        data-testid="platform-fleet.vms.search-all"
-      >
-        {t('platform-fleet.vms.search')}
-      </Link>
+      {/* the page reads the first VMs of each group alone, so the search over all of them is on their list page: its link
+          stands beside the filter, since a line of its own made the page higher than ADR-796 C2 allows */}
+      <div className="flex min-w-0 flex-wrap items-end gap-x-4 gap-y-2" data-testid="platform-fleet.vms.tools">
+        <FilterBar
+          filters={filters}
+          values={values}
+          onChange={set}
+          onReset={reset}
+          testId="platform-fleet.vms.filter"
+        />
+        <Link
+          className={LINK}
+          to={addressWith(vmsPath(device.device_id), { state: values.state! })}
+          data-testid="platform-fleet.vms.search-all"
+        >
+          {t('platform-fleet.vms.search')}
+        </Link>
+      </div>
       {/* from `lg` the closed groups stand two by two and an opened one takes the whole width below its row, in the order
           of the hub (no dense packing: the order on screen is the order of reading); one below the other the closed
           groups made the page higher than ADR-796 C2 allows */}

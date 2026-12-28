@@ -10,7 +10,11 @@ of `COORDINATOR_HOLD`. The coordinator leads the measured pull request as the la
 
 The calls are measured as ADR-1191 section 2 says, by the auto-fix timing test's timer around the hub app's whole ASGI
 stack, the statements one by one on a connection of the hub's pool; the printed 99th percentile and median are an aid
-for reports only."""
+for reports only.
+
+The timed test runs only in a measuring run of the response times (ADR-3753). That the usual time of a running check is
+read by the index made for it is judged in every test run by
+`test_the_usual_time_of_a_running_check_is_read_by_its_own_index`, on a few hundred check runs and without a clock."""
 
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from agent_hub.merging import conditions, requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Bench, Timer, figures
@@ -113,6 +118,41 @@ SEEDED = (
     "hub.task_mode",
 )
 STATEMENT_CALLS = 200
+REPOSITORY = (
+    "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at) VALUES (%(repo)s, %(org)s, 'dfxswiss/agent', now())"
+)
+RUNS_OF_OTHER_HEADS = f"""
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion, github_id, read_at,
+  started_at, completed_at)
+SELECT {V7}, %(org)s, %(repo)s, md5(n::text) || repeat('0', 8), 'check_run', 'CI', 'check-' || c, 'completed',
+  'success', n * 100 + c, now(), now() - n * interval '1 minute' - interval '5 minutes',
+  now() - n * interval '1 minute' FROM generate_series(1, 40) n CROSS JOIN generate_series(1, 10) c
+"""
+"""Ten checks of 40 other heads, each run of five minutes."""
+RUNNING_CHECK = f"""
+INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, github_id, read_at, started_at)
+VALUES ({V7}, %(org)s, %(repo)s, %(head)s, 'check_run', 'CI', 'check-1', 'in_progress', 1, now(), now())
+"""
+
+
+def test_the_usual_time_of_a_running_check_is_read_by_its_own_index(
+    owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`conditions.CHECKS` answers a running check with the median of its last successful runs and finds them by
+    `core_check_usual`, the index of exactly these runs, never by the checks of every head. The plan must enter the
+    index by the repository, the workflow and the name: a read that walks the whole index names it too."""
+    values = {"org": uuid7(), "repo": uuid7(), "head": HEAD}
+    for statement in (REPOSITORY, RUNS_OF_OTHER_HEADS, RUNNING_CHECK):
+        owner.execute(statement, values)
+    owner.execute("ANALYZE hub.core_check")
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
+        [check] = writer.execute(conditions.CHECKS, (values["repo"], [HEAD])).fetchall()
+        rows = writer.execute(f"EXPLAIN {conditions.CHECKS}", (values["repo"], [HEAD])).fetchall()
+    plan = " ".join(str(row[0]) for row in rows)
+    assert (check[1], check[3], float(check[8])) == ("check-1", "in_progress", 300.0)
+    assert "core_check_usual" in plan, plan
+    assert "Index Cond: ((repo_id = c.repo_id) AND (workflow = c.workflow) AND (name = c.name))" in plan, plan
+    assert "Seq Scan" not in plan, plan
 
 
 @pytest.mark.timing

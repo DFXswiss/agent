@@ -794,7 +794,7 @@ def _late(history: History) -> History:
     three hours after that."""
     runs = []
     for run in history.runs or ():
-        left = parity._left(history, run.head, parity._began(run))
+        left = parity._left(history, run.head, run.made.by)
         ended = run.ended if left is None else left + 3 * HOUR
         gone = run if left is None else replace(run, conclusion="cancelled", status="completed")
         runs.append(replace(gone, ended=ended))

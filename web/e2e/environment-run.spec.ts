@@ -139,9 +139,14 @@ test('a run keeps its pace over the API requests', async ({ browserName: _browse
     const tests = of(log, 'test');
     expect(tests.map((line) => line.result)).toEqual(['passed', 'failed', 'passed']);
     expect(String(tests[1]!.error)).toContain('more than the 3 API requests the topic of the test names');
-    // the reporter's one, then three tests with 3 each; the times of arrival differ a little from those of sending.
-    // The pace holds: no 4 requests within the window, the new process of the third test included
-    received.slice(4).forEach((time, index) => expect(time - received[index]!).toBeGreaterThan(5_900));
+    // the reporter's one, then three tests with 3 each, judged by the times the guard logged as sent: a late arrival
+    // fails nothing. The pace holds: no 5 requests within 5.9 s, the new process of the third test included
+    const sent = of(log, 'request')
+      .filter((line) => line.outcome === 'finished' && new URL(String(line.url)).pathname === '/v1/health')
+      .map((line) => Date.parse(String(line.start)))
+      .sort((one, other) => one - other);
+    expect(sent).toHaveLength(10);
+    sent.slice(4).forEach((time, index) => expect(time - sent[index]!).toBeGreaterThan(5_900));
     expect(received).toHaveLength(10);
     // each test reports its wait apart from its own time. The wait has no minimum here: the longer the work before it,
     // the shorter the wait, so no time of the work fails this test (ADR-3753). The tests passed whatever the wait, also

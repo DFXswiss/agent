@@ -121,6 +121,10 @@ class Combination:
     access: str | None = field(default=None, compare=False)
     """The key of the access the hub chose the program for, which counts there until the task is placed
     (`agent_hub.agents.choice`); None when nothing was compared. No part of the row either."""
+    devices: frozenset[str] | None = field(default=None, compare=False)
+    """The devices a session on that access can run on: they run the program, open the record and their runners did not
+    refuse it. Named only for a subagent the hub chose another program for (`agent_hub.agents.choice.for_child`), whose
+    placement takes no other device; None: nothing restricts it. No part of the row either."""
     defaulted: bool | None = field(default=None, compare=False)
     """The task's model came from its workgroup's admin-set default, not from the request; None for a task stored before
     the hub kept it (`agent_hub.tasks.service`). No part of the row either."""

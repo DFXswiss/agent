@@ -8,14 +8,17 @@ anything (`central.role.current`), with no outcome.
 The body (`contracts/requests/github.person_act.request.json`) names the act with its head pinned. The executor trusts
 neither the hub nor the body alone and writes only when every check holds, in this order:
 
-1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`);
-2. the body has the form of its act (`_formed`); the merge of a release of DFXswiss/agent carries the approval of the
-   release text, which verifies as in `release_review` and names exactly this pull request and head, and no other act
-   carries one (`_governed`);
+1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`).
+   What an agent of the person asked for the person confirmed in their browser, which sealed and signed this request
+   (`agent_hub.stepconfirm.gate.ACT`), so this check knows no exception for an agent;
+2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge
+   of a release of DFXswiss/agent carries the approval of the release text, which verifies as in
+   `release_review` and names exactly this pull request and head, and no other act carries one (`_governed`);
 3. the person's own GitHub account is connected on their record and named there, never a GitHub App's record or the
    operator's account (`credentials.acting.opened_for_approval`);
 4. the hub lets it write (`POST /v1/device/requests/{id}/person-act`, `agent_hub.personacts.store.ask`) and names
-   exactly the act of the body: the hub judged another act than this one otherwise, since the body is sealed. A
+   exactly the act of the body: the hub judged another act than this one otherwise, since the body is sealed. While it
+   reads the pull request of a repository it does not keep anew (`read_awaited`), it is asked again (`READ_WAIT_S`). A
    draft it names to mark ready must be the `node_id` the person signed, which only a merge and Ready carry.
 
 Then it writes the act (`_write`): the merge with the pinned `sha`, a draft marked ready first, which must be the pull
@@ -71,6 +74,7 @@ RULE_HOLDS = frozenset({405})
 REASONS = {
     "written": UNCLEAR,
     "account_unknown": NO_ACCESS,
+    "account_unconfirmed": NO_ACCESS,
     "right_unread": NO_ACCESS,
     "right_missing": NO_ACCESS,
     "rights_lost": NO_ACCESS,
@@ -78,6 +82,8 @@ REASONS = {
 """The outcome of an act the hub ended, by its reason; every other one is `act_stale`."""
 FIELDS = ("act", "repo", "number", "base", "head_sha", "method", "run_id", "workflow", "branch")
 """The act as the body and the hub's answer name it."""
+ONLY = "failed_only"
+"""A re-run of the failed jobs alone: beside `FIELDS`, in a `rerun` alone, and never any other value than true."""
 PULL = frozenset({"number", "base", "head_sha"})
 NEEDS: dict[str, frozenset[str]] = {
     "merge": PULL | {"method"},
@@ -102,6 +108,11 @@ READIES = frozenset({"merge", "ready"})
 """The acts that may mark a draft ready, so the only ones whose body names a node ID."""
 WRITE_S = 60.0
 """The longest the write takes, the opening of the person's record and the Ready before a merge included."""
+AWAITED = "read_awaited"
+"""The hub reads the pull request anew before it judges the write; it gave no permission yet."""
+AGAIN_S = 2.0
+READ_WAIT_S = 30.0
+"""How often and how long the hub is asked again; after that the act is `act_stale`."""
 
 
 class Ended(Exception):
@@ -122,7 +133,8 @@ def _well(name: str, value: object) -> bool:
 def _formed(body: dict[str, Any]) -> dict[str, Any]:
     """The act of the body (check 2 of the module docstring); `act_invalid` for anything else."""
     needs = NEEDS.get(str(body.get("act")))
-    if needs is None or set(body) != {*FIELDS, "node_id", "approval"}:
+    only = {ONLY: True} if body.get("act") == "rerun" and body.get(ONLY) is True else {}
+    if needs is None or set(body) != {*FIELDS, *only, "node_id", "approval"}:
         raise Ended(INVALID)
     node = body["node_id"]
     if node is None:
@@ -134,7 +146,7 @@ def _formed(body: dict[str, Any]) -> dict[str, Any]:
     named = needs | {"repo"}
     if not all(_well(name, body[name]) if name in named else body[name] is None for name in FIELDS[1:]):
         raise Ended(INVALID)
-    return {name: body[name] for name in FIELDS}
+    return {name: body[name] for name in FIELDS} | only
 
 
 def _governed(flow: Flow, act: dict[str, Any]) -> None:
@@ -163,6 +175,11 @@ async def _ask(flow: Flow, account: int, act: dict[str, Any]) -> str | None:
     """The hub's one permission (check 4): the node ID of a draft to mark ready first, None without one."""
     path = f"/v1/device/requests/{flow.id}/person-act"
     answer = await flow.service.sync.client.request("POST", path, {"account_id": account})
+    waited = 0.0
+    while answer.get("reason") == AWAITED and waited < READ_WAIT_S:
+        await asyncio.sleep(AGAIN_S)
+        waited += AGAIN_S
+        answer = await flow.service.sync.client.request("POST", path, {"account_id": account})
     if answer.get("state") != "write":
         reason = str(answer.get("reason"))
         flow.service.line(f"person_act request_id={flow.id} ended={reason}")
@@ -175,7 +192,7 @@ async def _ask(flow: Flow, account: int, act: dict[str, Any]) -> str | None:
 
 async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
     """Mark the draft ready; `act_unclear` unless GitHub names the pull request of the act as the one it marked. A merge
-    ends `act_stale` when it goes into another branch by now, before anything is merged."""
+    ends `act_stale` when it goes into another branch by now, before anything is merged; the Ready alone is done."""
     with ready_shapes.person_ready(node):
         answer = await github.graphql(ready_shapes.TO_READY, {"id": node})
     found: Any = answer
@@ -185,8 +202,8 @@ async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
     owner = repository.get("nameWithOwner") if isinstance(repository, dict) else None
     if owner is None or str(owner).lower() != act["repo"] or found.get("number") != act["number"]:
         raise Ended(UNCLEAR)
-    if found.get("baseRefName") != act["base"]:
-        raise Ended(STALE if act["act"] == "merge" else UNCLEAR)
+    if act["act"] == "merge" and found.get("baseRefName") != act["base"]:
+        raise Ended(STALE)
 
 
 async def _merge(github: GitHubClient, act: dict[str, Any]) -> None:
@@ -214,7 +231,8 @@ async def _write(github: GitHubClient, act: dict[str, Any], node: str | None) ->
     elif name in ("close", "reopen"):
         await github.request("PATCH", pull, body={"state": "closed" if name == "close" else "open"})
     elif name == "rerun":
-        await github.request("POST", f"{repo}/actions/runs/{act['run_id']}/rerun")
+        again = "rerun-failed-jobs" if act.get(ONLY) else "rerun"
+        await github.request("POST", f"{repo}/actions/runs/{act['run_id']}/{again}")
     elif name == "dispatch":
         await github.request(
             "POST", f"{repo}/actions/workflows/{act['workflow']}/dispatches", body={"ref": act["branch"]}

@@ -207,12 +207,15 @@ export function SubscriptionCard({
   }, [form]);
   // a record that does not open (or is not checked yet) offers no change; one not checked yet offers nothing at all -
   // unless it opened and only what it needs is not known (`needCode`)
-  const locked = owned === undefined && item.primary && item.provider !== 'openai';
+  const ownSessions = owned === undefined && item.primary;
+  const locked = ownSessions && item.provider !== 'openai';
   const changeable = !locked && isOpened(item);
-  // the use the record was last read with: a read that fails below the open form "Use" leaves the form and what the
-  // person chose there
-  const [lastUse, setLastUse] = useState(item.use);
-  if (item.use !== null && item.use !== lastUse) setLastUse(item.use);
+  // every own subscription that opened has a use to choose, the one of the own sessions too
+  const usable = isOpened(item) && (ownSessions || item.use !== null);
+  // the record as it last opened: a read that fails below the open form "Use" leaves the form and what the person chose
+  // there, also below a subscription of the own sessions, which had no use to read before its first save
+  const [lastRead, setLastRead] = useState(item);
+  if (item !== lastRead && isOpened(item)) setLastRead(item);
   const edit = () => {
     setForm(form + 1);
     setFrom(writes.startLabels(item));
@@ -279,6 +282,7 @@ export function SubscriptionCard({
     testId: `subcard.${id === 'mailbox' ? 'mailbox.open' : id}`,
   });
   const login = action('login', t(asksLogin ? 'subscription-login.login-now' : 'subscription-login.login-again'));
+  const chooseUse = action('use', t('subscription-login.use.open'));
   const remove = action('remove', t('subscription-login.remove'));
   const logout = action(
     'logout',
@@ -357,7 +361,7 @@ export function SubscriptionCard({
             {t(locked && asksLogin ? 'subscription-login.login-now' : 'shell.page.access')}
           </Link>
         )}
-        {open === 'none' && (changeable || removable) && (
+        {open === 'none' && (changeable || removable || usable) && (
           // at the end of the row, also where the row breaks: the actions of every subscription stand in one column
           <span className={`${owned === undefined && item.primary ? '' : 'ml-auto '}flex min-w-0`}>
             <ActionGroup
@@ -368,9 +372,8 @@ export function SubscriptionCard({
                   ? [
                       ...(asksLogin ? [] : [login]),
                       action('edit', t('subscription-login.edit'), edit),
-                      // the use of a further one alone is a choice: a primary one serves the own sessions, an
-                      // organization's its own
-                      ...(item.use === null ? [] : [action('use', t('subscription-login.use.open'))]),
+                      // an organization's subscription serves its own sessions
+                      ...(usable ? [chooseUse] : []),
                       action('mailbox', t('subscription-login.mailbox')),
                       ...(owned !== undefined
                         ? [action('move', t('subscription-login.move.back'))]
@@ -378,10 +381,12 @@ export function SubscriptionCard({
                           ? [action('move', t('subscription-login.move.to-org'))]
                           : []),
                     ]
-                  : []
+                  : usable
+                    ? [chooseUse]
+                    : []
               }
               // apart, at the end of the menu: what signs out or removes
-              destructive={changeable && item.status !== 'not_logged_in' ? [logout, remove] : [remove]}
+              destructive={locked ? [] : changeable && item.status !== 'not_logged_in' ? [logout, remove] : [remove]}
               label={t('subscription-login.actions', { name: title })}
               testId="subcard.actions"
             />
@@ -448,9 +453,14 @@ export function SubscriptionCard({
           </button>
         </form>
       )}
-      {open === 'use' && lastUse !== null && (
+      {open === 'use' && (
         <>
-          <UseEditor id={item.id} from={writes.useNow(item, lastUse)} writes={writes} />
+          <UseEditor
+            id={item.id}
+            from={writes.useNow(lastRead.use ?? { pool: false, orgs: [] }, lastRead.readAt ?? 0)}
+            own={ownSessions}
+            writes={writes}
+          />
           <button type="button" className={BUTTON} onClick={() => setOpen('none')} data-testid="subcard.use.close">
             {t('subscription-login.close')}
           </button>

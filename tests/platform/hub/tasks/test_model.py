@@ -33,6 +33,7 @@ from tests.platform.hub.failover.test_sweep import context_object
 from tests.platform.hub.failover.test_sweep import fail as failover_fail
 from tests.platform.hub.failover.test_sweep import sweep as failover_sweep
 from tests.platform.hub.failover.test_sweep import working as failover_working
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.sessions.test_device_state import org_desk, state
@@ -343,7 +344,8 @@ def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk,
     task, session = desk.started()
     assert desk.session(session)["device_id"] == old.id
     published.clear()
-    assert _put(writer, task, OPUS_48).status_code == 200
+    with counts_the_occupancy():
+        assert _put(writer, task, OPUS_48).status_code == 200
     ended = desk.session(session)
     assert (ended["device_id"], ended["state"], ended["state_reason"]) == (old.id, "failed", "model_outdated")
     successor, device = _newest_main(desk, task)

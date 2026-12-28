@@ -245,6 +245,7 @@ EXPECTED = {
     "changes_requested": False,
     "approvals": 1,
     "protected": False,
+    "changes_workflows": False,
     "head_at": "2026-12-15T09:00:00.000Z",
     "change_class": "none",
     "class_check": None,
@@ -361,6 +362,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "changes_unread": True,  # nobody requests changes: the reviews did not read
         "approvals": 0,
         "protected": True,
+        "changes_workflows": None,  # the file list did not read: not known whether it changes a workflow file
         "head_at": "2026-12-15T20:00:00.000Z",
         "migration_files": True,
         "wording": False,
@@ -599,8 +601,8 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
                                      "ran": [".github/workflows/check.yml"]}),
         (CONFIG["lifecycle"], None, {"missing": [], "running": [], "read": False}),
         ({"required_workflows": [".github/workflows/none.yml", ".github/workflows/check.yml"]}, "skipped",
-         {"missing": [".github/workflows/none.yml"], "running": [], "read": True}),
-        (CONFIG["lifecycle"], "skipped", None),
+         {"missing": [".github/workflows/check.yml", ".github/workflows/none.yml"], "running": [], "read": True}),
+        (CONFIG["lifecycle"], "skipped", {"missing": [".github/workflows/check.yml"], "running": [], "read": True}),
     ],
     ids=["nothing open", "a workflow and a check without a run", "a running workflow", "workflow runs unread",
          "a skipped workflow beside a missing one", "a skipped workflow alone"],
@@ -621,6 +623,10 @@ def test_what_the_lifecycle_waits_for_is_kept_by_name(
     built = build(read)
     assert built.facts.get(checks.LIFECYCLE_OPEN) == named
     assert (checks.LIFECYCLE_OPEN in built.facts) is (named is not None)
+    # a workflow GitHub only skipped has no result, so the start of the light checks belongs to the head
+    # (Review 1 of #3852; red before: "a skipped workflow alone" was not missing and never started)
+    lacks = named is not None and any(name.startswith(".github/workflows/") for name in named["missing"])
+    assert built.facts["light_missing"] is lacks
 
 
 ANSWERS = [(True, "clean"), (True, "unstable"), (True, "blocked"), (False, "dirty"), (None, "unknown")]
@@ -649,6 +655,34 @@ def test_githubs_two_answers_on_the_merge_are_kept_for_the_release_alone(
         facts = build(read).facts
         assert facts["mergeable"] is (word == "clean")
         assert facts.get(hubfacts.GITHUB_MERGE) == ({"mergeable": mergeable, "state": word} if kept else None)
+
+
+@pytest.mark.parametrize(
+    ("login", "origin", "counted"),
+    [
+        ("dfx-agent[bot]", ("staging", "main", "DFXswiss/agent"), 1),
+        ("dfx-agent[bot]", ("staging", "main", "somebody/agent"), 0),
+        ("app[bot]", ("staging", "main", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("feature", "main", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("staging", "develop", "DFXswiss/agent"), 0),
+        ("dfx-agent[bot]", ("develop", "staging", "DFXswiss/agent"), 0),
+    ],
+)
+def test_the_platforms_app_approves_a_release_and_nothing_else(
+    rules: Rules, monkeypatch: pytest.MonkeyPatch, login: str, origin: tuple[str, str, str], counted: int
+) -> None:
+    """ADR-1821 section 7: the App writes the review a person's passkey approval ordered. Red on the old state: no
+    approval of an App counted, so the merge never saw it."""
+    head, base, source = origin
+    monkeypatch.setitem(globals(), "REPO", "dfxswiss/agent")
+    read = world()
+    read.answers[f"/repos/{REPO}/rules/branches/{base}"] = []
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/reviews"] = [
+        {"id": 1, "user": {"login": login}, "state": "APPROVED", "commit_id": HEAD}
+    ]
+    found = {"sha": HEAD, "ref": head, "repo": {"full_name": source}}
+    read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
+    assert build(read).facts["approvals"] == counted
 
 
 @pytest.mark.parametrize("other", ["success", "failure"])
@@ -780,6 +814,36 @@ def test_a_head_without_merge_commit_and_a_cut_file_list(rules: Rules) -> None:
     built = build(read)
     assert built.checked == hubfacts.Checked(True, None)  # the head is its own: nothing to keep beside the reader's
     assert built.facts["protected"] is True  # fewer files than GitHub counts: the list may be cut
+    assert built.facts[hubfacts.WORKFLOWS] is None  # and so it is not known whether it changes a workflow file
+
+
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [
+        ([{"filename": "src/a.py"}, {"filename": ".github/pr-guard.json"}], False),  # below .github/, no workflow
+        ([{"filename": ".github/workflows/ci.yml", "status": "modified"}], True),
+        ([{"filename": ".github/workflows/old.yml", "status": "removed"}], True),  # a deletion
+        # a rename out of the directory and one into it: the old path counts as much as the new one
+        ([{"filename": "ci/old.yml", "previous_filename": ".github/workflows/old.yml", "status": "renamed"}], True),
+        ([{"filename": ".github/workflows/new.yml", "previous_filename": "ci/new.yml", "status": "renamed"}], True),
+        ([{"filename": ".github/workflows-notes.md"}], False),  # only the directory itself
+    ],
+)
+def test_the_fact_whether_the_head_changes_a_workflow_file(
+    rules: Rules, files: list[dict[str, str]], expected: bool
+) -> None:
+    """ADR-1759 section 3: the merge writer asks for the permission `workflows` exactly when the head changes a file
+    below `.github/workflows/`; the fact comes from the file list the build reads anyway."""
+    read = world()
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = files
+    read.pulls = [pull(changed_files=len(files))]
+    assert build(read).facts[hubfacts.WORKFLOWS] is expected
+
+
+def test_an_unknown_file_list_is_not_known_to_change_workflows() -> None:
+    assert hubfacts.changes_workflows(None) is None
+    assert hubfacts.changes_workflows([]) is False
+    assert hubfacts.changes_workflows(["docs/a.md", ".github/workflows/a.yml"]) is True
 
 
 def test_a_protected_path_and_a_class(rules: Rules) -> None:

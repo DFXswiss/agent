@@ -7,7 +7,10 @@ E-66), a thousand candidate keys and a session with a long history of its own.
 The read starts from the index `access_observation_session` (`session_id`, `at`) and never scans the table.
 
 The volume is an estimate: no production row was read. Every statement of these tests is judged by the statement
-budget as in every hub test (`tests/platform/hub/statement_budget.py`)."""
+budget as in every hub test (`tests/platform/hub/statement_budget.py`).
+
+The bound is judged only by a measuring run (ADR-3753). The plan of the read is judged in every test run as well, over
+fewer rows (`test_the_read_of_a_sessions_own_429_starts_from_the_sessions_index`)."""
 
 from __future__ import annotations
 
@@ -16,6 +19,7 @@ import os
 import re
 import time
 from collections.abc import Iterator
+from datetime import timedelta
 from uuid import UUID
 
 import pytest
@@ -27,11 +31,10 @@ from agent_hub.models import limits
 from agent_hub.notifications import signals
 from agent_hub.scheduler import settings
 from tests.platform.hub import statement_budget
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _current, _further, _settings
 from tests.platform.hub.models.test_deferral import _now, _placed
-
-pytestmark = [pytest.mark.timing, pytest.mark.timeout(1200)]
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 """The run on the base branch's source for the figure before the change (ADR-1191 section 6: this file copied into a
@@ -74,28 +77,34 @@ def bound(keys: Keys) -> Iterator[None]:
     settings.unbind()
 
 
-@pytest.fixture
-def estate(keys: Keys) -> tuple[str, list[str]]:
-    """A placed session on the first of two subscriptions and the volume (module docstring), loaded as the fixture's
-    setup (`statement_budget.fixture_setup`); the session and the candidate keys of the read."""
-    with statement_budget.fixture_setup("estate"):
-        _settings(keys, "subscription")
-        reader = keys.bill.scene.reader.id
-        first, _second = _further(keys, reader, 10), _further(keys, reader, 20)
-        session, _order = _placed(keys)
-        candidates = [first, *(uuid7() for _ in range(CANDIDATES - 1))]
-        values = {"org": keys.org, "device": keys.device.id, "now": _now(keys), "session": session}
-        with keys.hub.pool.connection() as connection:
-            with connection.transaction():
-                connection.execute(_VOLUME, {**values, "count": OBSERVATIONS})
-                connection.execute(_OWN, {**values, "keys": candidates, "n": len(candidates), "count": OWN})
-            connection.execute("ANALYZE hub.access_observation")
+def _load(
+    keys: Keys, *, observations: int = OBSERVATIONS, own: int = OWN, among: int = CANDIDATES
+) -> tuple[str, list[str]]:
+    """A placed session on the first of two subscriptions and the volume (module docstring), `among` candidates; the
+    session and the candidate keys of the read."""
+    _settings(keys, "subscription")
+    reader = keys.bill.scene.reader.id
+    first, _second = _further(keys, reader, 10), _further(keys, reader, 20)
+    session, _order = _placed(keys)
+    candidates = [first, *(uuid7() for _ in range(among - 1))]
+    values = {"org": keys.org, "device": keys.device.id, "now": _now(keys), "session": session}
+    with keys.hub.pool.connection() as connection:
+        with connection.transaction():
+            connection.execute(_VOLUME, {**values, "count": observations})
+            connection.execute(_OWN, {**values, "keys": candidates, "n": len(candidates), "count": own})
+        connection.execute("ANALYZE hub.access_observation")
     return session, candidates
 
 
-@AFTER_ONLY
-def test_the_read_of_a_sessions_own_429_answers_within_100_ms(keys: Keys, estate: tuple[str, list[str]]) -> None:
-    session, candidates = estate
+@pytest.fixture
+def estate(keys: Keys) -> tuple[str, list[str]]:
+    """`_load` at the volume like production's, as the fixture's setup (`statement_budget.fixture_setup`)."""
+    with statement_budget.fixture_setup("estate"):
+        return _load(keys)
+
+
+def _starts_from_the_session(keys: Keys, session: str, candidates: list[str]) -> None:
+    """The plan of the read starts from the session's index and never scans the table."""
     arguments = {
         "session": session,
         "since": _now(keys) - limits.DEFER,
@@ -104,9 +113,30 @@ def test_the_read_of_a_sessions_own_429_answers_within_100_ms(keys: Keys, estate
     }
     with keys.hub.pool.connection() as connection:
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + limits._RATE_LIMITED, arguments))
-    # the plan starts from the session's index and never scans the table
     assert "access_observation_session" in plan, plan
     assert "Seq Scan" not in plan, plan
+
+
+def test_the_read_of_a_sessions_own_429_starts_from_the_sessions_index(keys: Keys, migrated_db: HubDatabase) -> None:
+    """`_starts_from_the_session` in every test run, over 10,000 observations of other sessions; the read finds the
+    session's own refusals among them."""
+    session, candidates = _load(keys, observations=10_000, own=200, among=100)
+    with migrated_db.admin() as admin:  # only the owner of a table or a superuser may analyze it
+        admin.execute("ANALYZE hub.access_observation")
+    _starts_from_the_session(keys, session, candidates)
+    with keys.hub.pool.connection() as connection:
+        found = limits.rate_limited(connection, UUID(session), candidates, _now(keys))
+    # one own refusal every ten seconds back, each of the next candidate: those within `limits.DEFER` count
+    refused = range(1, int(limits.DEFER.total_seconds() / 10))
+    assert found == {candidates[i]: _now(keys) - timedelta(seconds=10 * i) + limits.DEFER for i in refused}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+@AFTER_ONLY
+def test_the_read_of_a_sessions_own_429_answers_within_100_ms(keys: Keys, estate: tuple[str, list[str]]) -> None:
+    session, candidates = estate
+    _starts_from_the_session(keys, session, candidates)
     reads = []
     for _ in range(TRIES):
         with keys.hub.pool.connection() as connection:
@@ -118,6 +148,8 @@ def test_the_read_of_a_sessions_own_429_answers_within_100_ms(keys: Keys, estate
     assert max(reads) < BOUND, reads
 
 
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
 def test_the_outbox_with_a_429_answers_within_100_ms(
     keys: Keys, estate: tuple[str, list[str]], caplog: pytest.LogCaptureFixture
 ) -> None:

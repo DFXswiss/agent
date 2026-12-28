@@ -2329,6 +2329,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   The code of the start on push runs only while the switch `coordinator_light_on_push` is on.
 - **Seit 2026-12-21 [ADR-1929](adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)** (Entscheid des Owners vom 2026-12-21, wörtlich aus dem Auftrag: „the CI controller starts ALL heavy checks of the base's `.agent/ci.json` on that head by itself“ und „implement in the controller with tests“):
   Der CI-Controller startet auf dem Head des Release-Pull-Requests `staging` → `main` einer Release-Regel `staging>main` jede aufwendige Prüfung der Basis selbst, einmal pro Head, wie ein Kommentar `/agent-ci run <Head-SHA>`; ein neuer Head ersetzt sie, ein Entwurf ohne das Label `ci` startet keine.
+  Seit 2026-12-28 läuft eine aufwendige Prüfung, die ein Neustart des Runners abbrach, auf demselben Head einmal von selbst wieder (`ci_retry.heavy`, Nachtrag der ADR).
   Die Sätze oben, dass aufwendige Prüfungen der Plattform nur von Hand starten, gelten für jeden anderen Head weiter: `develop` → `staging`, Feature-Pull-Requests, Forks; der Befehl `/agent-ci run` bleibt unverändert, und die GitHub-Workflows von `DFXswiss/agent` behalten ADR-863 und ADR-1065 Abschnitt 11.
   Die Startregel liegt auf Anordnung des Owners im CI-Controller, der heute auf einem Runner-Gerät läuft: eine enge Ausnahme von [E-76](#e-76), die als Teil von EE-02 mit dem Arbeitspaket WP-20 an den Hub wandert.
   Seit 2026-12-24 nennt der Eintrag von `DFXswiss/agent` diese Release-Regel nie (ADR-2559).
@@ -2490,6 +2491,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Exception of 2026-12-26 – token use per hour on the start page:**
   - **Scope:** The charts "Net free over time" and "Token use per hour" stand on "My subscriptions" and on the start page `/o/:org`, at every width one below the other, each over the full width, with one range switch and one time axis.
     On the start page both stand in the card "Model availability", whatever the switch `start_net_free`, from the same answers of the hub and the same component; nothing is computed a second time.
+    There the range is the one period of the page and the charts have no switch of their own ([ADR-3861](adr/3861-start-page-overview-only.md)).
   - **Implementation:** [ADR-1189](adr/1189-start-page-net-free.md) §11; the check `web/tests/ui/one-place.test.tsx` names the two modules with this exception as the reason.
 - **Ausnahme (2026-12-15) – Gerätekapazität auf der Startseite:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): Das Diagramm „Netto frei im Verlauf“ der Gerätekapazität soll zusätzlich auf die Startseite, direkt unter das Diagramm „Netto frei“ der Abos: „das sind die 2 wichtigsten Kernmarken“.
@@ -4695,8 +4697,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes [E-60](#e-60) as far as it binds the owner: the merge grant, and the forks, protected paths and releases it leaves to a merge outside the hub.
   Changes [E-59](#e-59) as far as its order of reviews and checks holds a merge the owner orders.
   Any other older text that refuses the owner on the platform what GitHub allows is superseded as far as it contradicts this rule.
-- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), pull request #3726; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
-  A person merges, marks ready, approves, closes, reopens, re-runs a run and starts a workflow in the browser through their own GitHub account, past every open condition of the platform they name; GitHub judges the right at the write.
+- **Umsetzung:** built – [ADR-3726](adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md) and [ADR-3819](adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md), pull requests #3726 and #3819; the rule text is `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act").
+  A person merges, marks ready, approves, closes, reopens, re-runs a run and starts a workflow through their own GitHub account, past every open condition of the platform they name; GitHub judges the right at the write.
+  They do it on the pull request's page or with a request of their own agent they confirm with the passkey, also in a repository the hub does not keep.
   A release into `main` goes the same way beside its approval, and a release merged on GitHub is rolled out by an approval given after the merge ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
   The hub's own merges and those of sessions keep every condition; the limits stand in ADR-3726, "Limits".
 
@@ -5270,10 +5273,11 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md) (vorgeschlagen) nennt in seiner Zusammenfassung eine Antwort unter 100 ms als p95 und für seine Routen einen Test des p95 unter 100 ms und einen Alarm beim p95; beides ist gebaut.
     Die Alarmregel `agent-hub-pulls-read-slow` ([08-monitoring.md](spec/08-monitoring.md)) meldet erst, wenn das p95 einer der vier Leserouten der Core-Pull-Requests 10 Minuten über 100 ms liegt, gemessen im Histogramm `agent_hub_pulls_read_seconds`, das weniger als die Messgrösse von E-87 erfasst (ADR-1191 Kontext).
     [ADR-048](adr/048-outbox-push-pacing-start-to-start.md) wählt seinen Abstand der Pushes so, dass PERF-03 als p95 höchstens 240 ms bleibt.
-    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/tasks/test_query_cost.py` (5 s) und `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
+    Tests mit Zeitgrenzen, die der Regel widersprechen (5 s je Anfrage oder ein Perzentil statt jeder Anfrage): `tests/platform/hub/contexts/test_pr_who_timing.py` und `test_pr_who.py` (100 ms als p95 oder Median).
     Ebenso `tests/platform/hub/mainagents/test_volume.py` und `tests/platform/hub/starts/test_volume.py` (5 s).
     Ebenso `tests/platform/hub/pulls/routes/test_pulls_read_timing.py` und `tests/platform/hub/pulls/test_pulls_read_timing.py` (100 ms als p95 von 200 Aufrufen je Leseroute der Core-Pull-Requests oder je Lesung dahinter).
-    Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`) und `tests/platform/hub/stream/test_terminal_e2e.py` (Median von der Taste bis zum Echo über das Terminal-WebSocket unter 1000 ms).
+    Dazu `tests/platform/hub/models/test_subscription_summary_rules.py` (0,5 s, 2 s und 2,5 s für die Berechnung von `GET /v1/me/subscriptions/summary`).
+    `tests/platform/hub/stream/test_terminal_e2e.py` hielt den Median von der Taste bis zum Echo über das Terminal-WebSocket bis ADR-3753 unter 1000 ms; seither gibt er diese Zeit nur aus und beurteilt keine Grenze.
     `tests/platform/hub/stream/test_latency.py` (nicht als `timing` markiert) hielt ein Ereignis vom Empfang des Hubs bis zum Bild des Browsers bis ADR-3753 an 300 ms als p95; seither gibt er die Latenz nur aus und beurteilt keine Grenze.
     Ebenso die End-to-End-Prüfungen `e2e/platform/perf/perf-03-event-latency.spec.ts` (300 ms als p95, `EVENT_LIMIT_MS`), `perf-03-reconnect-latency.spec.ts` (Nachholen nach dem Wiederverbinden in 5 s, `CATCH_UP_LIMIT_MS`), `perf-05-parallel-vms.spec.ts` und `perf-06-device-capacity.spec.ts` (`GET /v1/health` in 1 s als p95).
     Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
@@ -5283,7 +5287,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
     Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
     Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request.
-    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) meldet seit Pull Request #3763 jede Anfrage und jede Anweisung, die bei einem Volumen wie in Produktion länger als 100 ms braucht, am Ende seiner Ausgabe und im JSON-Bericht, und schlägt dafür nicht fehl; die Regel von 100 ms beurteilt nach ADR-3753 allein die Messung der Antwortzeiten.
+    `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`, seit Pull Request #1382) meldet seit Pull Request #3763 jede Anfrage und jede Anweisung, die bei einem Volumen wie in Produktion länger als 100 ms braucht, am Ende seiner Ausgabe und schlägt dafür nicht fehl.
+    Sein JSON-Bericht hält je Aufruf und Zelle die Zahl der Überschreitungen und ihr Maximum; die Regel von 100 ms beurteilt nach ADR-3753 allein die Messung der Antwortzeiten.
     Ein Lauf dieses Tests in CI auf einem eigenen Runner ist nicht mehr geschuldet: nach ADR-3753 tritt die getrennte Messung der Antwortzeiten an die Stelle des CI-Tests von ADR-1191 Abschnitt 7.
     Die getrennte Messung muss auch die Routen ausserhalb der Testtabelle, die Aufrufe in `KNOWN_OVER`, kalte Zellen mit leerem Seitencache und die Tabellen erfassen, die der Test leer lässt.
     Ebenso fehlt eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.

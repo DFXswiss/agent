@@ -11,22 +11,25 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import runpy
 import shutil
 import subprocess
 import sys
+import textwrap
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from importlib import resources
 from pathlib import Path
+from random import Random
 from types import ModuleType
 
 import pytest
 
 import agent_hub.subscription_kinds
 import agent_runner.subscription_kinds
-from tests.platform import kind_cases
+from tests.platform import kind_cases, kind_generated
 
 SCRIPT = kind_cases.ROOT / "scripts/subscription_kinds.py"
 
@@ -428,6 +431,15 @@ def test_a_kind_below_another_operator_or_a_call_is_judged_by_itself(tmp_path: P
 def test_every_format_string_that_fills_a_kind_is_found(tmp_path: Path, gap: str) -> None:
     assert python(tmp_path, f'TEXT = "a {gap}_subscription"') == ["TEXT | built | _subscription"]
     assert python(tmp_path, f'TEXT = "a {gap}_subscriptions"') == []
+
+
+@pytest.mark.parametrize(
+    "gap", ["{0:{1}}", "{x:>{w}}", "{x!r:{w}.{p}}", "{0: >{1}}", "{0: >9}", "{:{}}", "{0:{1: >1}}"]
+)
+def test_a_width_that_is_a_field_itself_hides_no_kind(tmp_path: Path, gap: str) -> None:
+    for text in (f'"{gap}_subscription"', f'"{gap}_subscription".format(family, len(family))'):
+        assert python(tmp_path, f"TEXT = {text}") == ["TEXT | built | _subscription"]
+        assert python(tmp_path, f"TEXT = {text.replace('_subscription', '_subscriptions')}") == []
 
 
 def test_an_imported_ending_and_a_text_that_goes_on_are_found(tmp_path: Path) -> None:
@@ -875,6 +887,18 @@ HIDING = {
     "a division by a name called `of`": "const u = of / (kind === 1 ? 2 : 3) / 2 + of / 2 + (of ? /`/ : 1); // it's `",
     "a name called `of` in the head of a loop": "for (const of of xs) f(of / 2); for (let i = of / 2; ;) g; // it's `",
     "a regular expression a loop goes over": "for (const [a] of /`/.exec(b)) f(a); for await (const c of /'/g) f(c);",
+    "a loop over one with a binding called `using`": "for (const using of /'/.test(a) ? xs : ys) f(using);",
+    "a loop over one with `using` alone": "for (using of /'/.exec(a)) f(using);",
+    "a loop over one with a binding called `let`": "for (var let of /'/.exec(a)) f(let);",
+    "a loop over one with a binding called `yield`": "for (var yield of /'/.exec(a)) f(1);",
+    "a loop over one with a binding called `of`": "for (const of of /'/.exec(a)) f(of);",
+    "a loop over one that disposes of `of`": "for (await using of of /'/.exec(a)) f(of);",
+    "a loop over one with a member called `let`": "for (a.let of /'/.exec(b)) f(a);",
+    "a loop over one with a value in parentheses": "for ((a) of /'/.exec(b)) f(a);",
+    "a loop over one with a value that is not null": "for (a! of /'/.exec(b)) f(a);",
+    "a loop over one with a value of a type": "for (a as Array<b> of /'/.exec(c)) f(a);",
+    "a loop over a name called `of`": "for (x of of / 2 ? a : b) f(x); for (using of of / 2 ? a : b) f(1); // it's `",
+    "a loop over the keys of `of`": "for (const k in of / 2 ? a : b) f(k); // it's `",
     "a division by a name of another script": "const u = π / 2 + größe / 2 + \\u0061b / 2 + \\u{f6} / 2; // it's `",
     "a division behind an object": "const u = {} / 'a/b' / 2;",
     "a division behind one without another slash": "const u = {} / 2;",
@@ -971,6 +995,46 @@ def test_a_type_parameter_before_a_parenthesis_begins_no_element(tmp_path: Path,
         "web/src/rule.tsx: own | kind | claude_subscription",
         "web/src/rule.tsx: use | alias | own",
     ]
+
+
+@pytest.mark.parametrize(
+    ("head", "expression"),
+    [
+        ("a as Array<b> of /x/.exec(c)", "/x/"),
+        ("a satisfies Map<b, Array<c>> of /x/g[d](e)", "/x/g"),
+        ("a[b = 1] as Rule<{ c: d; e: f }, (g: h) => i> of /x/.exec(j)", "/x/"),
+        ("let i = a < b || c > of / 2 / 3; ;", None),
+        ("; a < b || c > of / 2 / 3;", None),
+        ("a > of / 2 / 3; ;", None),
+    ],
+)
+def test_a_type_ends_the_value_a_loop_binds_and_a_comparison_does_not(head: str, expression: str | None) -> None:
+    reader = TOOL.Reader(f"for ({head}) f(a);", False)
+    assert reader.problem == ""
+    assert [token.text for token in reader.tokens if token.form == "regex"] == ([expression] if expression else [])
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "type Id<T> = T;\nconst of = 12;\nconst result = (of as Id<number> / 2) / 3;\n" + "of / 2 / 3;\n" * 200,
+        "const a = b[c as Id<number> / 2] / 3;\n" + "{ d; }\n/'/.test(e);\n" * 200,
+        "const a = `${b as Id<number> / 2}` + c / 3;\n" + "{ d; }\n/2/.test(e);\n" * 200,
+        "for (a.b as Id<c> of /'/.exec(d)) f(a);\n" * 200,
+    ],
+)
+def test_the_number_of_places_with_two_readings_does_not_decide(tmp_path: Path, code: str) -> None:
+    assert problem(code) == ""
+    assert script(tmp_path, f"{code}export const kind = 'claude_subscription';\n") == [
+        "kind | kind | claude_subscription"
+    ]
+
+
+def test_a_source_without_a_reading_to_its_end_is_given_up_quickly() -> None:
+    """Every reading that comes to a place with the same brackets open goes on in the same way: it is tried once."""
+    started = time.process_time()
+    assert problem("{ a; } / b[1 / c] / 2;\n" * 200 + "'d") == "line 201: ' has no end"
+    assert time.process_time() - started < 5
 
 
 def test_what_a_doubtful_regular_expression_holds_is_read_as_code() -> None:
@@ -1227,6 +1291,27 @@ PROVEN = {
     "a class field of its own": "class Rule:\n    NAME = 'z'\n    y = @",
 }
 """Places where the name stands for something else for certain."""
+REBINDING = {
+    "a default of a lambda in a comprehension": "print([lambda a=(NAME := z): a for z in x])",
+    "a keyword default of a lambda in a comprehension": "print([lambda *, a=(NAME := z), b: a for z in x])",
+    "a comprehension in such a default": "print([lambda a=[w for w in z if (NAME := w)]: a for z in x])",
+    "a default of a lambda": "print(lambda a=(NAME := z): a)",
+    "a default of a function": "def other(a=(NAME := z)): pass",
+    "a keyword default of a function": "def other(*, a=(NAME := z)): pass",
+    "an annotation of an argument": "def other(a: (NAME := z)): pass",
+    "an annotation of a result": "async def other() -> (NAME := z): pass",
+    "a decorator of a function": "@wrap(NAME := z)\ndef other(): pass",
+    "a decorator of a class": "@wrap(NAME := z)\nclass Other: pass",
+    "a base of a class": "class Other(wrap(NAME := z)): pass",
+    "a keyword of a class": "class Other(metaclass=wrap(NAME := z)): pass",
+}
+"""The `:=` in the parts of a function, a class or a lambda that run around it: they bind the name there, and take no
+finding away."""
+DOUBT |= {f"behind {what} in the module": f"{code}\ny = @" for what, code in REBINDING.items()}
+DOUBT |= {
+    f"behind {what} in a function": f"def use(x, row, z):\n{textwrap.indent(code, '    ')}\n    return @"
+    for what, code in REBINDING.items()
+}
 SCRIPT_NAMES = """export const OWN = 'claude_subscription';
 export const KEY = 'renew_' + OWN;
 export const FIRST = 'claude';
@@ -1409,6 +1494,112 @@ def test_a_name_bound_again_is_no_certain_text() -> None:
         text, line = placed(NAMES, code, "PREFIX + '_subscription'", "PREFIX")
         wanted = {} if place in PLAIN else {"built": 1}
         assert here("src/agent_hub/rule.py", text, line, {}) == wanted, place
+
+
+ENDINGS = 'ENDING = "_subscription"\nHEAD, TAIL = "_sub", "scription"\nFAMILY = "claude"\n'
+UNSURE = [
+    ("def other(arg=(ENDING := '')): pass", "family + ENDING", {"built": 1}),
+    ("ENDING = ''", "f'{family}{ENDING}'", {"built": 1}),
+    ("def put():\n    global ENDING\n    ENDING = ''", "family + ENDING", {"built": 1}),
+    ("HEAD = TAIL = ''", "family + HEAD + TAIL", {"built": 1}),
+    ("for ENDING in ('', 'x'): pass", "family + ENDING + '/a'", {"built": 1}),
+    ("FAMILY = ''", "FAMILY == family", {"provider": 1}),
+    ("print(FAMILY := '')", "row.get('family', FAMILY)", {"value": 1}),
+]
+
+
+@pytest.mark.parametrize(("again", "form", "shapes"), UNSURE)
+def test_a_name_bound_again_takes_no_finding_away(again: str, form: str, shapes: dict[str, int]) -> None:
+    rule, names = "src/agent_hub/rule.py", "src/agent_hub/names.py"
+    imported = "from agent_hub.names import ENDING, FAMILY, HEAD, TAIL\n"
+    for text, others in (
+        (f"{ENDINGS}y = {form}\n{again}\n", {}),
+        (f"{ENDINGS}{again}\ny = {form}\n", {}),
+        (f"{imported}y = {form}\n", {names: f"{ENDINGS}{again}\n"}),
+        (
+            f"import agent_hub.names as names\nz = names.FAMILY\ny = {re.sub('([A-Z]{4,})', r'names.\1', form)}\n",
+            {names: ENDINGS + again},
+        ),
+    ):
+        line = text[: text.index("y = ")].count("\n") + 1
+        assert here(rule, text, line, others) == shapes, text
+
+
+@pytest.mark.parametrize(
+    ("bound", "place"),
+    [
+        ("text = 'claude'\ntext = text + '_subscription'\n", "text"),
+        ("text = 'claude'\ntext = text + '_sub'\ntext = f'{text}scription'\n", "text"),
+        ("text = 'claude'\ntext += '_subscription'\ntext = text + text\n", "text"),
+        ("text = 'claude'\nother = text + '_sub'\ntext = other + 'scription'\nother = text + 'x'\n", "text"),
+        ("text = 'x'\ntext = text + 'y'\n", "f'{text}_subscription'"),
+        ("text = 'x'\n" + "text = text + text\n" * 40, "text + '_subscription'"),
+        ("text = other + '_sub'\nother = text + 'scription'\n", "x + other"),
+    ],
+)
+def test_a_name_may_be_bound_from_itself(bound: str, place: str) -> None:
+    text = f"z = 'claude'\n{bound}y = {place}\n"
+    assert here("src/agent_hub/rule.py", text, text.count("\n"), {}), text
+
+
+def test_many_names_bound_from_each_other_are_read_quickly() -> None:
+    """Without the readings that are kept (`Names`) each more name doubles the time."""
+    lines = [
+        f"a{at} = a{(at + 1) % 15} + 'y' + a{(at + 7) % 15}\na{at} = a{at * 3 % 15} + '_sub'\n" for at in range(15)
+    ]
+    chain = [f"b{at} = b{at - 1} + 'y'\nb{at} = b{at} + b{at - 1}\n" for at in range(1, 60)]
+    text = "".join(("b0 = 'claude'\n", *lines, *chain, "y = a1 + 'scription'\n"))
+    began = time.process_time()
+    assert here("src/agent_hub/rule.py", text, text.count("\n"), {})["built"]
+    assert time.process_time() - began < 30
+
+
+def test_a_text_with_more_readings_than_are_told_apart_is_a_kind() -> None:
+    names = [f"PART{number}" for number in range(12)]
+    bound = "z = 'claude'\n" + "".join(f"{name} = '_sub'\n{name} = 'scription'\n" for name in names)
+    assert here("src/agent_hub/rule.py", f"{bound}y = {' + '.join(names)}\n", 26, {})["built"] >= 1
+
+
+def test_of_many_readings_the_one_with_the_most_kinds_stays() -> None:
+    twice = "print([lambda a=(FULL := f'{FULL}{FULL}'): a for w in rows])"
+    text = f"{kind_generated.NAMES}{twice}\nprint(lambda a=(FAMILY := FAMILY + KEY): a)\nFAMILY = 'openai'\n"
+    assert here("src/agent_hub/rule.py", text, kind_generated.NAMES.count("\n") + 1, {})["built"] == 2
+
+
+@pytest.mark.parametrize("again", ["", "EMPTY = 'openai'", "EMPTY = 'openai'\nprint(EMPTY := EMPTY + '_sub')"])
+def test_a_provider_a_name_may_hold_hides_no_other_one(again: str) -> None:
+    text = f"{kind_generated.NAMES}y = FAMILY + EMPTY == x\n{again}\n"
+    assert here("src/agent_hub/rule.py", text, kind_generated.NAMES.count("\n") + 1, {}) == {"provider": 1}
+
+
+def test_no_generated_rebinding_takes_a_finding_away() -> None:
+    random, rule = Random(3383), "src/agent_hub/rule.py"
+    registry = TOOL.Registry((FIRST, SECOND))
+    for _ in range(300):
+        place, again = kind_generated.python_case(random)
+        before = f"{kind_generated.NAMES}{place}\n"
+        sure, unsure = (
+            Counter((found.line, found.shape) for found in TOOL.scan(registry, {rule: text}))
+            for text in (before, before + "\n".join(again))
+        )
+        assert not sure - unsure, (place, again)
+
+
+def test_every_generated_script_is_read_to_its_end() -> None:
+    random = Random(3383)
+    for _ in range(300):
+        code = kind_generated.script_case(random)
+        assert problem(code) == "", code
+        assert here("web/src/rule.ts", code, code.count("\n") + 1, {}) == {"kind": 1, "built": 1}, code
+
+
+def test_what_earlier_versions_of_the_script_found_is_found() -> None:
+    """The cases of `kind_generated.json` with every line and shape that one of two earlier versions found there."""
+    for case in json.loads((kind_cases.ROOT / "tests/platform/kind_generated.json").read_text())["cases"]:
+        texts = {case["source"]: case["text"].replace("NAMES\n", kind_generated.NAMES)}
+        now = Counter(f"{one.line} {one.shape}" for one in TOOL.scan(TOOL.Registry((FIRST, SECOND)), texts))
+        assert not Counter(case["found"]) - now, case["text"]
+        assert not case["source"].endswith(".ts") or problem(case["text"]) == "", case["text"]
 
 
 # --- catalogs and prose -----------------------------------------------------------------------------------------------

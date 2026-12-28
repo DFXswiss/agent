@@ -150,6 +150,8 @@ OTHER_BRACES = {
     "20261227094623_task_history_indexes": "`GET /v1/tasks/{task}/history`",
     # the route that sets whether the hub leads a workgroup, named in a comment (ADR-3398, #3661)
     "20261228084800_wg_hub_leads": "`PUT /v1/workgroups/{wg}/hub-leads`",
+    # the quantifiers of the check of the refused orders of a pull request (#3801)
+    "20261228154800_core_pull_order_refused": "'^[0-9a-f]{32}(,[0-9a-f]{32})*$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

@@ -46,7 +46,8 @@ of an organization is `403 forbidden` for the write).
 `put_identity` / `delete_identity` address one record of a kind in `MULTI_KINDS` by its ID (`make_primary` a `github`
 record) (`agent_hub.github`, `agent_hub.subscriptions`): a new user `github` record becomes primary only when the user
 has no primary record, a new subscription of either program never (ADR-090 section 1: measure only until its owner
-switches it on, and no endpoint moves its mark); the records of each program an owner holds, a person or an
+switches it on); no endpoint gives a subscription the mark, and a person's loses it when its owner chooses its use
+(`unmark`, ADR-1882 as amended on 2026-12-28); the records of each program an owner holds, a person or an
 organization, have a limit of their own (`held_subscriptions`, `program_full`); more than `MAX_RECORDS[kind]` records of
 one owner are `size_exceeded`. A user's first `mailbox` record becomes primary too (ADR-099 section 2). A
 `personal_rules` record of `put_identity` is the user's record for one workgroup (`wg`, ADR-478 section 3) and never
@@ -89,7 +90,7 @@ import psycopg.errors
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices
+from agent_hub.credentials import claims, notices
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto import credential as credential_format
@@ -506,6 +507,14 @@ def _created_under(connection: Connection, kind: str, record_id: UUID, now: date
         addresses.clear(connection, record_id, now)
 
 
+def _first_of(connection: Connection, owner: UUID, kind: str) -> None:
+    """A new primary subscription starts without the reading and the refusal of the one before it
+    (`agent_hub.subscriptions.outcomes.forget`)."""
+    from agent_hub.subscriptions import outcomes  # noqa: PLC0415 - the subscriptions area imports this module
+
+    outcomes.forget(connection, owner=owner, kind=kind)
+
+
 def _update(
     connection: Connection,
     record_id: UUID,
@@ -679,6 +688,7 @@ def put_record(
             connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True, address=address
         )
         _created_under(connection, kind, record_id, now)
+        _first_of(connection, owner, kind)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
@@ -1016,6 +1026,14 @@ def delete_identity(
     return Change(version=row[0], devices=tuple(devices))
 
 
+def unmark(connection: Connection, identity: Identity, *, now: datetime, root_key: bytes) -> tuple[UUID, ...]:
+    """A person's subscription is no primary one any more (its owner chose its use, module docstring); no other record
+    gets the mark. The devices that are told, as after every change of a record. The caller holds the owner's lock
+    (`lock_owner`)."""
+    connection.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", (identity.id,))
+    return tuple(notices.note_change(connection, identity.owner.id, [identity.kind], now, root_key=root_key))
+
+
 def make_primary(
     connection: Connection, identity: Identity, *, actor: Author, now: datetime, root_key: bytes
 ) -> Change:
@@ -1133,6 +1151,7 @@ def rotate(
             " WHERE id = %s",
             values,
         )
+    claims.carry(connection, [values[-1] for values in updates])  # the same logins under a new key
     _audit(
         connection,
         "credential.rotate",

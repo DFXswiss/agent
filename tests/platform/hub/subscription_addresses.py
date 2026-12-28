@@ -18,13 +18,15 @@ from typing import Any
 
 import psycopg
 
+from tests.platform.kind_cases import registered
+
 SEALED = "A" * 496
 """A sealed address in form; the hub reads none."""
-KINDS = ("claude_subscription", "openai_subscription")
-FIXTURES = """
+KINDS = registered()
+FIXTURES = f"""
 CREATE FUNCTION hub.fixture_address() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
-  IF NEW.kind IN ('claude_subscription', 'openai_subscription') AND NEW.address IS NULL AND NOT NEW.address_legacy THEN
+  IF NEW.kind = ANY ('{{{",".join(KINDS)}}}') AND NEW.address IS NULL AND NOT NEW.address_legacy THEN
     NEW.address := repeat('A', 496);
     NEW.address_epoch := NEW.epoch;
   END IF;

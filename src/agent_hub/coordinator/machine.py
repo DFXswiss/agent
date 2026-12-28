@@ -2019,26 +2019,34 @@ def _expired(
 
 
 def _job_ends(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
-    """Until when `_review` waits for the result of the job of run `run` given already, else for what holds its first
-    one (`_held_until`)."""
+    """Until when `_review` waits for the result of the job of run `run` given already and, before the run's second
+    start, for an unknown merge state (`_merge_until`), else for what holds its first one (`_held_until`)."""
     given = state.step == (REVIEW_1 if run == 1 else REVIEW_2)
     began = _began(state) if given else state.running_since if state.running == run else None
-    return _held_until(facts, state, run, now) if began is None else [_run_until(facts, began)]
+    if began is None:
+        return _held_until(facts, state, run, now)
+    return [_run_until(facts, began), *(_merge_until(facts, state) if state.tries < REVIEW_TRIES else [])]
+
+
+def _merge_until(facts: Facts, state: State) -> list[datetime]:
+    """Until when an unknown merge state whose wait began already holds a review (`_merge_unknown`); empty where it
+    holds none. A wait that begins later is a new one with its own reason and end."""
+    if facts.mergeable != UNKNOWN or _merge_open(facts) or state.merge_since is None:
+        return []
+    if not _merge_conflicts(facts) and state.order is not None:
+        return []
+    return [state.merge_since + (FIX_WAIT if facts.fix_open else MERGE_WAIT)]
 
 
 def _held_until(facts: Facts, state: State, run: int, now: datetime) -> list[datetime]:
-    """Until when `_first_review` holds the first job of run `run`: for an unknown merge state whose wait began already
-    (`_merge_unknown`; one that begins later is a new wait with its own reason and end), then for a review that runs
-    already or for the author - but not where the conflict job takes the place of the review, or was given already."""
+    """Until when `_first_review` holds the first job of run `run`: for an unknown merge state (`_merge_until`), then
+    for a review that runs already or for the author - but not where the conflict job takes the place of the review,
+    or was given already."""
     if facts.mergeable == UNKNOWN and _conflict_stands(facts, state):
         return [_pushed_until(facts, state)]
-    ends: list[datetime] = []
-    if facts.mergeable == UNKNOWN and not _merge_open(facts):
-        conflicts = facts.fix_open or facts.merge_last is not None  # as `_merge_unknown` decides
-        if state.merge_since is not None and (conflicts or state.order is None):
-            ends.append(state.merge_since + (FIX_WAIT if facts.fix_open else MERGE_WAIT))
-        if conflicts:
-            return ends
+    ends = _merge_until(facts, state)
+    if facts.mergeable == UNKNOWN and not _merge_open(facts) and _merge_conflicts(facts):
+        return ends
     since = cast(datetime, state.since)
     if _review_running(facts, state, now):
         ends.append(since + REVIEW_WAIT)
@@ -2284,6 +2292,12 @@ def _merge_open(facts: Facts) -> bool:
     return facts.merge_last == CLEAN or (facts.merge_last is None and facts.unreadable)
 
 
+def _merge_conflicts(facts: Facts) -> bool:
+    """Where no review may be ordered on the unknown merge state (`_merge_open`): the conflict job follows its wait,
+    since auto-fix works on a conflict or the last answer, not `clean`, was one."""
+    return facts.fix_open or facts.merge_last is not None
+
+
 def _conflict_stands(facts: Facts, state: State) -> bool:
     """The conflict job of the head was given and nothing the hub holds says that the conflict is over: a last answer
     `clean` for exactly this head, given after it while the session's turn ran, ends the job's wait (`FIX_WAIT`)."""
@@ -2304,7 +2318,7 @@ def _merge_unknown(facts: Facts, state: State, now: datetime, make_id: MakeId) -
         return _unpushed(facts, state, now, make_id)  # the base merge of the head was given already
     if _merge_open(facts):
         return None
-    conflicts = facts.fix_open or facts.merge_last is not None  # the last answer, not `clean`, was a conflict
+    conflicts = _merge_conflicts(facts)
     if not conflicts and state.order is not None:
         return None
     since = state.merge_since or now

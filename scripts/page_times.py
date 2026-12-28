@@ -22,9 +22,12 @@ fed here and enter the rows of that page:
         -g 'route:/community$' | python3 ../scripts/page_times.py
 
 A row gets the slowest value of the fed lines with the time of the newest one, when that is newer than its row (of the
-same time, the slower one stays). `-` is no value: the content did not show, or a request named no hub time, which the
-test itself fails. A line of a page or project without a row is left out and named on standard error, and so is every
-value over its bound. A value within its bound takes the row's `ignored_until` back, a slower one leaves it.
+same time, the slower one stays). `-` is no value: the content did not show, or no request named a hub time, which the
+test itself fails. A hub time with `+` behind it (`hub=61+`, `INCOMPLETE`) is the slowest of a visit in which another
+request named none: the true value is at least that. Over its bound it enters the row, since the overrun is known;
+within it, it is no value, because an incomplete visit is no proof that the page keeps the bound, so it renews no row.
+A line of a page or project without a row is left out and named on standard error, and so is every value over its
+bound. A value within its bound takes the row's `ignored_until` back, a slower one leaves it.
 
     python3 scripts/page_times.py --pages
     python3 scripts/page_times.py --ignore "<row>" 2027-01-10T00:00:00Z
@@ -37,6 +40,12 @@ work as those of the response times, at most `IGNORE_DAYS` ahead. `--check` judg
 one that is not ignored was measured within `MAX_AGE_HOURS` and lies within its bound; it names every other row with its
 value and bound. Exit code: 0 done or passed, 1 not passed, 2 for a file of another shape or a refused option; nothing
 is written then. Standard library only.
+
+    python3 scripts/page_times.py --touched
+
+is the guard of the light check (`scripts/light_consistency.py`, `TOUCHED_GUARDS`): when the change touches the held
+pages or the list (`TOUCHING`, against its merge base with `origin/develop`), it judges the list as `--check` does;
+otherwise it passes. 2 without that history.
 """
 
 from __future__ import annotations
@@ -44,6 +53,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import re
+import subprocess
 import sys
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import UTC, datetime, timedelta
@@ -66,6 +76,12 @@ LINE = re.compile(
     r"\bPAGE-TIME\s+(?P<at>\S+)\s+(?P<project>\S+)\s+(?P<page>\S+)\s+visit=(?P<visit>\S+)\s+hub=(?P<hub>\S+)\s*$"
 )
 """A line of a visit (`pageTimeLine` of `page-budget.ts`)."""
+INCOMPLETE = "+"
+"""What follows a hub time from a visit in which another request named none: a lower bound of the true value."""
+BASE_REF = "origin/develop"
+"""What a change is compared with (`--touched`), as `scripts/inventory_additions.py` does."""
+TOUCHING = ("web/e2e/volume/page-budget.ts", "docs/platform/measurements/page-times.csv")
+"""The files whose change makes the guard judge the list: the held pages and their bounds, and the list itself."""
 CONSTANT = r"export const {name} = (?P<value>[0-9]+);"
 HELD_BLOCK = re.compile(r"export const HELD\b.*?\n\]\);", re.DOTALL)
 HELD_ID = re.compile(r"^\s*\[?\s*'(?P<id>(?:route|tab):[^']+)'", re.MULTILINE)
@@ -123,9 +139,22 @@ def order(row: Any) -> tuple[str, str, str]:
     return page, project, kind
 
 
-def fed(lines: Iterable[str]) -> tuple[dict[str, Any], int]:
-    """What the lines say of every row: the slowest value with the time of the newest line, and the count of lines
-    `PAGE-TIME` that were skipped because a field does not parse."""
+def value_of(text: str, name: str, bounds: Mapping[str, float]) -> str | None:
+    """The value of the row `name` in a field of a line, None for none: `-`, a field that does not parse, and a lower
+    bound (`INCOMPLETE`) within the row's bound, which proves nothing; one over it is a known overrun and counts."""
+    value: str | None = times.duration(text.removesuffix(INCOMPLETE))
+    if value is None or not text.endswith(INCOMPLETE):
+        return value
+    project, _, kind = name.split(" ")
+    bound = bounds.get("hub" if kind == "hub" else f"visit {project}")
+    # a project without a bound has no row: its line is left out and named all the same (`update`)
+    return value if bound is None or float(value) > bound else None
+
+
+def fed(lines: Iterable[str], bounds: Mapping[str, float]) -> tuple[dict[str, Any], int]:
+    """What the lines say of every row: the slowest value with the time of the newest line that gives one
+    (`value_of`, with the bounds of `budget`), and the count of lines `PAGE-TIME` that were skipped because a field
+    does not parse."""
     found: dict[str, Any] = {}
     skipped = 0
     for line in lines:
@@ -137,10 +166,10 @@ def fed(lines: Iterable[str]) -> tuple[dict[str, Any], int]:
             skipped += 1
             continue
         for kind in KINDS:
-            value = times.duration(match.group(kind))
-            if value is None:
-                continue  # `-`: the visit gives no value of this kind
             name = f"{match.group('project')} {match.group('page')} {kind}"
+            value = value_of(match.group(kind), name, bounds)
+            if value is None:
+                continue  # `-`, or a lower bound within the bound: the visit gives no value of this kind
             row = Row(name, "0.0" if value == times.NEVER else value, moment)
             held = found.get(name, row)
             last = row if times.newer(row, held) else held
@@ -169,7 +198,7 @@ def update(path: Path, lines: Iterable[str], text: str) -> tuple[list[str], list
     over its bound, and the count of skipped lines."""
     pages, bounds = budget(text)
     wanted = set(names(pages))
-    found, skipped = fed(lines)
+    found, skipped = fed(lines, bounds)
     with times.alone(path):
         held = read(path)
         rows = dict(held)
@@ -238,6 +267,35 @@ def check(path: Path, text: str, now: datetime) -> tuple[bool, list[str]]:
     return passed, lines
 
 
+def touched(root: Path) -> list[str]:
+    """The files of `TOUCHING` the checkout at `root` changed since its merge base with `BASE_REF`, also uncommitted
+    ones; OSError without that history."""
+
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise OSError(f"git {' '.join(args[:2])} failed: {done.stderr.strip()} (fetch {BASE_REF} first)")
+        return done.stdout
+
+    start = git("merge-base", BASE_REF, "HEAD").strip()
+    return sorted(filter(None, git("diff", "--name-only", "--no-renames", start, "--", *TOUCHING).splitlines()))
+
+
+def guard() -> int | None:
+    """`--touched`: the exit code when the change leaves the list alone (0) or there is no history (2); None when the
+    list is to be judged."""
+    try:
+        changed = touched(ROOT)
+    except OSError as error:
+        print(f"page times: not judged: {error}", file=sys.stderr)
+        return 2
+    if not changed:
+        print("page times: the change touches no held page and not the list")
+        return 0
+    print(f"page times: the change touches {', '.join(changed)}")
+    return None
+
+
 def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: datetime | None = None) -> int:
     """Enter the lines `PAGE-TIME` of standard input, or do what one of the options says (module docstring)."""
     parser = argparse.ArgumentParser(description="The list of the page times of the held pages.")
@@ -248,8 +306,14 @@ def main(argv: Sequence[str] | None = None, stdin: TextIO | None = None, now: da
     parts.add_argument("--ignore", nargs=2, metavar=("ROW", "TIME"), help="ignore this row until TIME (UTC)")
     parts.add_argument("--unignore", metavar="ROW", help="count this row again")
     parts.add_argument("--check", action="store_true", help="judge every row at its bound and its age")
+    parts.add_argument("--touched", action="store_true", help="judge the list when the change touches it")
     args = parser.parse_args(argv)
     moment = now or datetime.now(UTC)
+    if args.touched:
+        judged = guard()
+        if judged is not None:
+            return judged
+        args.check = True
     try:
         text = args.budget.read_text(encoding="utf-8")
         if args.ignore or args.unignore:
