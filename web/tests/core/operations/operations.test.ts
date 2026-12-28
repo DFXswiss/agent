@@ -150,23 +150,26 @@ describe('operations slice', () => {
 });
 
 describe('loading', () => {
-  it('loads a page of the task, keeps the paging position and drops foreign rows', async () => {
+  it("loads a page of the task with the hub's cursor and number and drops foreign rows", async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/tasks/${TASK}/operations`, (_body, target) => ({
       operations: [row(t), row(t, { operation_id: 'x', task_id: 'other' })],
       next_before: target.includes('before=') ? null : 'cursor',
+      ...(target.includes('before=') ? { total: 10_001 } : { total: 7 }),
     }));
-    await loadOperations(t.context, TASK);
+    expect(await loadOperations(t.context, TASK)).toMatchObject({ next: 'cursor', total: 7 });
     expect(Object.keys(t.store.getState().operations.rows)).toEqual([OP]);
-    expect(t.store.getState().operations.tasks[TASK]).toEqual({ nextBefore: 'cursor', loaded: true });
-    await loadOperations(t.context, TASK, 'cursor');
-    expect(t.client.calls.at(-1)!.target).toBe(`/v1/tasks/${TASK}/operations?limit=50&before=cursor`);
-    expect(t.store.getState().operations.tasks[TASK]).toEqual({ nextBefore: null, loaded: true });
+    // past the bound of its count the hub's number says "more than that": the link says it
+    const last = await loadOperations(t.context, TASK, 10, 'cursor');
+    expect(last).toMatchObject({ next: null, total: 10_001 });
+    expect(last.rows.map((item) => item.operation_id)).toEqual([OP]);
+    expect(t.client.calls.at(-1)!.target).toBe(`/v1/tasks/${TASK}/operations?limit=10&before=cursor`);
     for (const bad of [
       null,
       { operations: null, next_before: null },
       { operations: [{}], next_before: null },
       { operations: [], next_before: 3 },
+      { operations: [], next_before: null, total: -1 },
     ]) {
       t.client.on(`GET /v1/tasks/${TASK}/operations`, () => bad);
       await expect(loadOperations(t.context, TASK)).rejects.toMatchObject({ code: 'unavailable' });
@@ -267,7 +270,7 @@ describe('rounds and sign-out', () => {
       return { operations: [row(t)], next_before: 'x' };
     });
     await loadOperations(t.context, TASK);
-    expect(t.store.getState().operations).toEqual({ rows: {}, transitions: {}, tasks: {}, round: 0 });
+    expect(t.store.getState().operations).toEqual({ rows: {}, transitions: {}, round: 0 });
     t.client.on(`GET /v1/operations/${OP}`, () => {
       t.store.reset();
       return { operation: row(t), transitions: [] };

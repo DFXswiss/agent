@@ -162,6 +162,24 @@ def test_the_list_pages_newest_first(bench: Bench) -> None:
     assert ([item["id"] for item in rest["targets"]], rest["more"]) == ([min(made)], False)
 
 
+def test_the_page_and_its_total_see_the_same_targets(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A target created between the page and the count is in neither. Red without the snapshot: the total named four."""
+    scene = bench.desk.scene
+    for _ in range(3):
+        bench.created(scene.writer)
+    original = targets.total
+
+    def late(connection: Any, wg: Any) -> int:
+        monkeypatch.setattr(targets, "total", original)
+        bench.created(scene.writer)
+        return original(connection, wg)
+
+    monkeypatch.setattr(targets, "total", late)
+    path = f"/v1/workgroups/{bench.wg}/deploy-targets"
+    counted = [scene.reader.browser.get(path, params={"limit": "1", "total": "true"}).json()["total"] for _ in range(2)]
+    assert counted == [3, 4]
+
+
 def test_the_first_page_names_the_total_when_asked(bench: Bench, monkeypatch: pytest.MonkeyPatch) -> None:
     """contracts/changes/LISTS-RELEASE.md. Red without the change: the parameter was refused."""
     scene = bench.desk.scene

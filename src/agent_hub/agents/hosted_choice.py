@@ -5,9 +5,10 @@ workgroup's default says which program that is, the hub compares the subscriptio
 task, the same for both:
 
 - Of each program the subscriptions of the first organization by ID take part whose records some device of the workgroup
-  can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`). While no device can run one of
-  either program, the first organization that holds any counts, so the task waits for a device with the program it has a
-  subscription for.
+  can run a session on, as the walk serves them (`agent_hub.models.access.pool_org`), and only those the hub verified
+  (`agent_hub.subscriptions.verdict`): the walk places no session on another one, of either program. While no
+  device can run one of either program, the first organization that holds any counts, so the task waits for a device
+  with the program it has a subscription for.
 - The free subscription with the highest selection figure wins (`access.choose`: the figure, then the fewest placements,
   then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
 - While none is free, the one released first wins; an unknown release comes last, a tie goes to the first program.
@@ -33,7 +34,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load
-from agent_hub.subscriptions import shared
+from agent_hub.subscriptions import shared, verdict
 from agent_hub.subscriptions.store import readings_of
 from agent_hub.subscriptions.verdict import VERIFIED
 from agent_hub.usage import binding
@@ -51,7 +52,7 @@ OWNER_ORGS = (
 )
 """The organizations whose subscriptions may serve the user's hosted orchestrator."""
 DEVICES = (
-    "SELECT d.id, d.kind = 'platform', %(second)s::text[] <@ d.features, %(further)s = ANY(d.features),"
+    "SELECT d.id, %(second)s::text[] <@ d.features, %(further)s = ANY(d.features),"
     " p.disconnected_at IS NULL AND COALESCE(p.last_heartbeat_at > %(after)s, false)"
     " AND d.placement_paused_at IS NULL AND "
     + runner_version.meets_sql("d")
@@ -68,7 +69,6 @@ class Device:
     """A device of the workgroup."""
 
     id: UUID
-    platform: bool
     second: bool
     """It runs a hosted orchestrator of the second program."""
     further: bool
@@ -112,13 +112,11 @@ class Pool:
     """The subscriptions of one program an organization serves its hosted orchestrators with."""
 
     items: list[Access] = field(default_factory=list)
-    operator: bool = False
-    """The operator's subscriptions as well, which a platform device serves."""
     usable: bool = False
     """Some device of the workgroup can run a session on what the pool holds."""
 
     def __bool__(self) -> bool:
-        return self.operator or bool(self.items)
+        return bool(self.items)
 
 
 def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: datetime) -> str | None:
@@ -128,16 +126,13 @@ def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: 
     devices, platform = _devices(connection, wg, now), platform_state(connection, root_key)
     pools = {
         FIRST: _pool(connection, devices, (_first(connection, org, platform) for org in orgs)),
-        SECOND: _pool(connection, devices, (_second(connection, org) for org in orgs)),
+        SECOND: _pool(connection, devices, (_second(connection, org, platform) for org in orgs)),
     }
     usable = any(pool.usable for pool in pools.values())
     pools = {name: pool for name, pool in pools.items() if pool and (pool.usable or not usable)}
     if len(pools) < 2:
         return next(iter(pools), None)
-    judged = _judged(connection, now, [item for pool in pools.values() for item in pool.items])
-    if pools[FIRST].operator:
-        judged.append((FIRST, access.Candidate(limits.OPERATOR, access.OPERATOR, None)))
-    return _best(judged, now)
+    return _best(_judged(connection, now, [item for pool in pools.values() for item in pool.items]), now)
 
 
 def _best(judged: Sequence[tuple[str, access.Candidate]], now: datetime) -> str:
@@ -165,7 +160,7 @@ def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:
         "after": load.online_after(now, binding.online_window()),
     }
     rows = connection.execute(DEVICES, values).fetchall()
-    found = [(bool(row[4]), Device(UUID(str(row[0])), bool(row[1]), bool(row[2]), bool(row[3]))) for row in rows]
+    found = [(bool(row[3]), Device(UUID(str(row[0])), bool(row[1]), bool(row[2]))) for row in rows]
     return [device for online, device in found if online] or [device for _online, device in found]
 
 
@@ -178,29 +173,31 @@ def _pool(connection: Connection, devices: Sequence[Device], pools: Iterable[Poo
             continue
         opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in pool.items})
         items = [item for item in (item.on(devices, opened) for item in pool.items) if item.devices]
-        found = Pool(items, pool.operator and any(device.platform for device in devices), usable=True)
-        if found:
-            return found
+        if items:
+            return Pool(items, usable=True)
         held = held or pool
     return held
 
 
 def _first(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
-    """The first program's: the releases of the organization the hub verified, and the operator's by the verified
-    platform log."""
+    """The first program's: the releases for the organization the hub verified, the operator's pool included while the
+    verified platform log grants it. A token file of a device is no subscription (ADR-538)."""
     found = candidate_rows.current(connection, org, platform)
-    items = [
-        Access(FIRST, release.owner, release.id, found.readings.get(release.id))
-        for release, verdict in zip(found.releases, found.verdicts, strict=True)
-        if verdict == VERIFIED
-    ]
-    return Pool(items, platform is not None and platform.operator_subscribed(str(org)))
+    return Pool(
+        [
+            Access(FIRST, release.owner, release.id, found.readings.get(release.id))
+            for release, judged in zip(found.releases, found.verdicts, strict=True)
+            if judged == VERIFIED
+        ]
+    )
 
 
-def _second(connection: Connection, org: UUID) -> Pool:
-    """The second program's: the organization's primary login and its further ones."""
+def _second(connection: Connection, org: UUID, platform: PlatformState | None) -> Pool:
+    """The second program's: the organization's primary login and its further ones, those the hub verified."""
     primary = access.org_record(connection, org, SECOND_KIND)
     records = [*(() if primary is None else (primary,)), *shared.org_further(connection, org, SECOND_KIND)]
+    judged = verdict.of_records(connection, ((record, org) for record in records), platform, kinds=(SECOND_KIND,))
+    records = [record for record in records if judged[record] == VERIFIED]
     readings = readings_of(connection, records)
     family = (limits.own_key(org, combinations.OPENAI),)
     return Pool(
@@ -238,16 +235,17 @@ def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> l
 
 def _state(item: Access, marks: Sequence[limits.Limit], now: datetime) -> tuple[str | None, datetime | None]:
     """Why the subscription is no candidate now and when it is one again (None: unknown), by the limits `marks` and its
-    newest reading; `(None, None)` while it is free."""
+    newest reading; `(None, None)` while it is free. One that is blocked or used up is that first, also while the runner
+    of every device refused it, as for the access decision (`access.candidates`)."""
     if any(limit.kind == limits.BLOCKED for limit in marks):
         return REFUSED, None
-    if item.devices and all(limits.refused_by(marks, {device}, now) is not None for device in item.devices):
-        return UNUSABLE, None
     windows = [] if item.reading is None else list(item.reading["windows"])
     ends = [limit.until for limit in marks if limit.kind == limits.EXHAUSTED]
     release = quotas.subscription_state(windows, now, limited=bool(ends), until=_last(ends))
     if release is not None:
         return limits.EXHAUSTED, release if release > now else None
+    if item.devices and all(limits.refused_by(marks, {device}, now) is not None for device in item.devices):
+        return UNUSABLE, None
     ends = [limit.until for limit in marks if limit.kind == limits.DEFERRED]
     return (limits.DEFERRED, _last(ends)) if ends else (None, None)
 

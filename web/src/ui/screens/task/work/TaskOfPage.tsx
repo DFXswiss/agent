@@ -1,11 +1,14 @@
 // The shared parts of the sub-pages of the task page (`/o/:org/t/:task/...`: WM-08's children, WM-17's watchers and
 // work logs). `TaskOfPage`: the task's row from the store, read once when a link opened the page directly; a failed read
 // is said as a failure with "Try again", never as an empty list, and belongs to the task it was for (another address
-// reads its own task, without the retries of the one before and the focus they waited to give). `FailedRead`: a read
+// reads its own task, without the retries of the one before and the focus they waited to give), and the task's title,
+// which these pages say in their heading, read once when a link opened the page directly. `FailedRead`: a read
 // of the page's list that failed, in words with its retry.
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
+import { selectTitle, TITLE_KIND } from '../../../../core/tasks/directory';
+import { pullOnce } from '../../../../core/tasks/pull';
 import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -93,6 +96,18 @@ export function TaskOfPage({
   useEffect(() => {
     if (!known) void load();
   }, [known, load]);
+  // the title is an event of its own: only this task's are read, and only while the store has none
+  const untitled = useStore(
+    (state) => row !== null && selectTitle(row.wg_id, row.task_id, row.title_event_id)(state).status === 'missing',
+    app.store,
+  );
+  const org = row?.org_id;
+  const wg = row?.wg_id;
+  useEffect(() => {
+    // without an answer the heading keeps saying that the title is loading; the page's list does not wait for it
+    if (untitled && org !== undefined && wg !== undefined)
+      pullOnce(app.tasks, org, wg, { kinds: [TITLE_KIND], task }).catch(() => 0);
+  }, [app, untitled, org, wg, task]);
   const focusAfter = useFocusAfter();
   // after "Try again" the line that says the task is read takes the focus at once (focusable only then: the page reads
   // as before until a retry); once the task is read the page's search field takes it, after another failure the new

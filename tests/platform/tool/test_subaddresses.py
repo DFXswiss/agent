@@ -196,9 +196,27 @@ def test_the_hubs_reason_with_the_id_and_the_repair(reason: str) -> None:
     if reason.startswith("admins"):
         assert f"--org {ORG}" in found["title"]
     # finding 4 of the second review of #2312: the pool's repair names the operator who owns the subscription, never
-    # any operator
+    # any operator; a subscription that went to an owner elsewhere has the same reason, so the owner is not called one
     if reason == "outside":
-        assert "only the platform operator who owns this subscription" in found["title"]
+        assert "it belongs to nobody in this organization, and only its owner can store it" in found["title"]
+        assert "for a subscription of the DFX pool" in found["title"]
+        assert "the platform operator who owns it" in found["title"]
+
+
+@pytest.mark.parametrize("owner", [None, SECOND, OTHER_ORG, ORG])
+def test_an_address_that_does_not_open_names_the_organization_only_where_it_owns_the_subscription(
+    owner: str | None,
+) -> None:
+    # Review 1 of #3606: the owner of a shared row can be a person, for whom `--org` is no command, or another
+    # organization than the one the address is sealed for; neither ID stands in the title
+    broken = {"sealed": sealed("seat@example.com", record=SECOND), "missing": None}
+    found = subaddresses.named(subaddresses.Opener(Account()), REC, broken, owner)
+    named = ORG if owner == ORG else None
+    assert found == subaddresses.missing("unopened", REC, org=named)
+    assert ("--org <org_id>" in found["title"]) == (named is None)
+    assert (f"--org {ORG}" in found["title"]) == (named is not None)
+    if owner not in (None, ORG):
+        assert str(owner) not in found["title"]
 
 
 def test_an_address_that_does_not_open_or_has_no_key_is_never_called_not_stored() -> None:
@@ -218,14 +236,9 @@ def test_an_address_that_does_not_open_or_has_no_key_is_never_called_not_stored(
         assert subaddresses.named(opener, REC, value)["address_missing"] == "unloaded", value
 
 
-def test_the_sentences_name_the_id_and_a_token_files_label() -> None:
+def test_the_sentences_name_the_id_and_no_token_file() -> None:
     assert subaddresses.missing("gone", REC)["title"].startswith(f"Subscription {REC} is no longer in your list")
-    found = subaddresses.missing("file", "operator:seat-b", label="seat-b")
-    assert found == {
-        "title": "Token file seat-b (subscription operator:seat-b) - it has no address; add the subscription under"
-        " “Add subscription” to show its address.",
-        "address_missing": "file",
-    }
+    assert "file" not in subaddresses.MISSING
     # an admin's step without a known organization names the placeholder, never another organization
     assert "--org <org_id>" in subaddresses.missing("admins", REC)["title"]
 

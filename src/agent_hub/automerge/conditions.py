@@ -240,6 +240,9 @@ class Facts:
     summary_both: bool = True
     """The text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); Ready alone asks it
     (`ready_wanted`), no condition of a merge does."""
+    rows_open: bool = False
+    """The check of the rows of the heavy runs is red or has no result yet (`rules.checks.LIGHT_ALONE`, ADR-3478);
+    Ready alone asks it (`ready_wanted`), since a merge waits for `checks`."""
 
 
 def classed(facts: Facts) -> bool:
@@ -440,8 +443,9 @@ def ready_wanted(facts: Facts, conditions: Conditions, now: datetime, missing: s
     (`red_checks` exactly `False`), and every condition outside `READY_WAITS` holds - Review 2, no fork, no release, an
     allowed base, no change requested, the text, no protected path, a merge method. Where Review 2 follows the merge
     (`Conditions.review2_after`) a missing one is enough and the checks passed as well. A text without a required
-    summary block waits (`Facts.summary_both`), though no merge waits for it."""
-    if facts.summary_both is not True:
+    summary block waits (`Facts.summary_both`), though no merge waits for it, and so does a head whose rows of the
+    heavy runs nobody found complete (`Facts.rows_open`)."""
+    if facts.summary_both is not True or facts.rows_open is not False:
         return False
     if missing != "draft" or facts.draft_hold != "none" or facts.review1 != "clean" or facts.red_checks is not False:
         return False
@@ -455,6 +459,28 @@ def author_alone(facts: Facts, conditions: Conditions, now: datetime) -> bool:
     draft (`ready_wanted`)."""
     beside = beside_author(facts, conditions, now, NOT_ADMIN)
     return beside is None or ready_wanted(facts, replace(conditions, merge_order=True), now, beside)
+
+
+SUMMARY_MISSING = "summary_missing"
+"""The text of a draft lacks a summary block its repository requires (`Facts.summary_both`), the one hold of Ready
+beside the open rows of the heavy runs (`Facts.rows_open`) that is no condition of the merge (`holding`)."""
+SESSION_ENDS = ("pr_text", SUMMARY_MISSING, "migrations", "changes_requested")
+"""What holds a finished head that a session can remove (`holding`), in the order it is named: a change of the text
+needs no new head, a requested change does."""
+
+
+def holding(facts: Facts, conditions: Conditions, now: datetime) -> str | None:
+    """What keeps the hub from the next step of a finished head - Ready of a draft (the conditions outside
+    `READY_WAITS` and the summary blocks), else the merge -, None when nothing does. Of several the first one a session
+    can remove (`SESSION_ENDS`), whoever has to merge: everything before a person's step is finished first. The
+    coordinator orders the next job by it (`agent_hub.coordinator.finish`), only of a head whose rows of the heavy runs
+    are complete, so `Facts.rows_open` is no hold here."""
+    draft = facts.draft is not False
+    missing = [reason for reason, test in CHECKS if test(facts, conditions, now)]
+    left = [reason for reason in missing if not (draft and reason in READY_WAITS)]
+    if draft and facts.summary_both is not True:
+        left.append(SUMMARY_MISSING)
+    return next((reason for reason in SESSION_ENDS if reason in left), left[0] if left else None)
 
 
 def dispatch_wanted(facts: Facts, missing: str | None) -> bool:

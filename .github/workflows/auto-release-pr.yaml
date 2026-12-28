@@ -18,14 +18,20 @@ name: Auto Release PR
 # A pull request this workflow's token opens gets its `pull_request` runs held by GitHub until a person approves them.
 # So right after it opened a release pull request, the job starts the release source check itself: a dispatch of
 # platform-release-source.yml on the head branch with the pull request's number, which the workflow token may start
-# (`actions: write`), and whose run judges the pull request's head by the facts GitHub has then. The check's result
-# stands on the head before anybody marks the draft ready for review, which starts no further run. A dispatch that fails
-# fails this run, which names how to start the check by hand.
+# (`actions: write`), and whose run judges the pull request's head by the facts GitHub has then. For staging -> main it
+# starts the release gate the same way (platform-release-gate.yml), so the status `release gate` stands on the head
+# without a person approving a run. Marking a draft ready for review starts no further run. A dispatch that fails fails
+# this run, which names how to start the check by hand.
 #
-# On a push to develop the job then posts the commit status `light checks of develop` as `pending` on the pushed commit,
-# the head of the release pull request develop -> staging (ADR-957, addendum "Every head of develop gets its light
-# result"). Only the finished run of platform-pr-check.yml for that commit replaces it, so a light run that is missing,
-# waiting or cancelled shows on the release pull request as not passed instead of not at all. No ruleset requires it.
+# staging -> main opens ready for review: a person's one approval on the page of agent.dfx.swiss merges it (ADR-1821),
+# GitHub merges no draft, and what the hub's merge waits for is that approval with the release gate and its two review
+# records, never the draft. develop -> staging opens as a draft, as before.
+#
+# On a push to develop the job then posts the commit status `light checks of develop` as `pending` on the pushed commit
+# and on the tip of develop, the head of the release pull request develop -> staging (ADR-957, addendum "Every head of
+# develop gets its light result"). The run of platform-pr-check.yml for that commit replaces it, by `running` at its
+# start and by its result at its end, so a head without a finished light run shows there as not passed instead of not
+# at all; that addendum names the exceptions under "Limits". No ruleset requires it.
 on:
   push:
     branches: [develop, staging]
@@ -122,8 +128,11 @@ jobs:
               "- [ ] Verify CI passes" \
               "- [ ] The environment that follows $head runs these commits and is healthy" \
               > /tmp/pr-body.md
+            # the release approval merges staging -> main, and GitHub merges no draft (ADR-1821)
+            draft=(--draft)
+            if [ "$base" = main ]; then draft=(); fi
             if ! url=$(gh pr create \
-              --draft \
+              "${draft[@]}" \
               --base "$base" \
               --head "$head" \
               --title "Release: $head -> $base" \
@@ -149,19 +158,29 @@ jobs:
                 continue
                 ;;
             esac
+            unstarted=""
             if ! gh workflow run platform-release-source.yml --ref "$head" -f pr="$number"; then
               echo "::error::$head -> $base: the release source check of #$number could not be started; start it by hand: Actions -> platform-release-source -> Run workflow on $head with pr $number"
-              failed="$failed $head->$base"
+              unstarted=yes
             fi
+            # the hub's merge into main waits for its status, which would be missing until a person approved the held run
+            if [ "$base" = main ] && ! gh workflow run platform-release-gate.yml --ref "$head" -f pr="$number"; then
+              echo "::error::$head -> $base: the release gate of #$number could not be started; start it by hand: Actions -> release gate -> Run workflow on $head with pr $number"
+              unstarted=yes
+            fi
+            if [ -n "$unstarted" ]; then failed="$failed $head->$base"; fi
           done
           if [ -n "$failed" ]; then
             echo "::error::The release step failed for:$failed (see above)"
             exit 1
           fi
 
-      # After the release pull requests, so they still open within seconds, and also when that step failed. The job
-      # `check` of platform-pr-check.yml posts the result over it; a status that is there already stays, so a later run
-      # of this workflow never opens a finished result again.
+      # After the release pull requests, so they still open within seconds, and also when that step failed. The runs of
+      # platform-pr-check.yml for the commit post `running` and their result; the newest of those always stands on top:
+      # the step posts nothing where one is there, and one that came between its read and its post it posts again, with
+      # `#shown-again` at its link: so the step knows a post of its own also when GitHub's answer to it was lost.
+      # It also opens the tip of develop: a run of this workflow for an older commit may have replaced the waiting one
+      # of the tip, since GitHub keeps one waiting run per group.
       - name: Show the light checks of this head of develop as open
         if: always() && github.ref == 'refs/heads/develop'
         env:
@@ -171,20 +190,51 @@ jobs:
           CONTEXT: light checks of develop
         run: |
           set -euo pipefail
+          page="$GITHUB_SERVER_URL/$REPO/actions/workflows/platform-pr-check.yml"
+          tab=$'\t'
+          again="#shown-again"
+          open="pending${tab}no finished run of platform-pr-check for this commit yet${tab}${page}"
+          show() {
+            local sha="$1" try list top other value state text url
+            for try in 1 2 3 4 5 6; do
+              if [ "$try" -gt 1 ]; then sleep 1; fi
+              # newest first; the link tells a light run's own status from the posts of this step
+              list=$(gh api --paginate "repos/$REPO/commits/$sha/statuses?per_page=100" \
+                --jq '.[] | select(.context == env.CONTEXT) | [.state, .description, .target_url] | @tsv') || continue
+              top="" other=""
+              while IFS="$tab" read -r state text url; do
+                if [ -z "$state" ]; then continue; fi
+                value="${state}${tab}${text}${tab}${url%"$again"}"
+                if [ -z "$top" ]; then top="$value"; fi
+                if [ "$url" != "$page" ] && [[ "$url" != *"$again" ]]; then
+                  other="$value"
+                  break
+                fi
+              done <<< "$list"
+              if [ -n "$top" ] && { [ -z "$other" ] || [ "$top" = "$other" ]; }; then
+                echo "$sha shows '$CONTEXT': ${top%%"$tab"*}"
+                return 0
+              fi
+              IFS="$tab" read -r state text url <<< "${other:-$open}"
+              if [ -n "$other" ]; then url="$url$again"; fi
+              gh api -X POST "repos/$REPO/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
+                -f description="$text" -f target_url="$url" > /dev/null || continue
+            done
+            echo "::error::the commit status '$CONTEXT' was not confirmed on $sha"
+            return 1
+          }
+          failed=""
+          show "$SHA" || failed=yes
+          tip=""
           for try in 1 2 3; do
-            if known=$(gh api "repos/$REPO/commits/$SHA/statuses?per_page=100" \
-              --jq '[.[] | select(.context == env.CONTEXT)] | length'); then
-              if [ "$known" != 0 ]; then
-                echo "$SHA has the status '$CONTEXT' already"
-                exit 0
-              fi
-              if gh api -X POST "repos/$REPO/statuses/$SHA" -f state=pending -f context="$CONTEXT" \
-                -f description="no finished run of platform-pr-check for this commit yet" \
-                -f target_url="$GITHUB_SERVER_URL/$REPO/actions/workflows/platform-pr-check.yml" > /dev/null; then
-                exit 0
-              fi
-            fi
-            if [ "$try" -lt 3 ]; then sleep 2; fi
+            if tip=$(gh api "repos/$REPO/git/ref/heads/develop" --jq .object.sha); then break; fi
+            tip=""
+            sleep 1
           done
-          echo "::error::the commit status '$CONTEXT' (pending) was not posted on $SHA"
-          exit 1
+          if [ -z "$tip" ]; then
+            echo "::error::the tip of develop was not read"
+            failed=yes
+          elif [ "$tip" != "$SHA" ]; then
+            show "$tip" || failed=yes
+          fi
+          if [ -n "$failed" ]; then exit 1; fi

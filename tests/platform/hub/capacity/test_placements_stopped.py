@@ -104,6 +104,11 @@ def stopped(scene: Moves) -> tuple[str, str, str]:
     return session, placement, kept_until
 
 
+def kept(until: str) -> dict[str, str]:
+    """The answer to a report of a VM that must not run: the target keeps its disk until then."""
+    return {"state": "stopped", "kept_until": until}
+
+
 def online(scene: Moves, seconds: float = 0) -> None:
     """`seconds` later both devices are online."""
     scene.desk.hub.clock.advance(seconds)
@@ -153,9 +158,10 @@ def test_a_stop_ends_the_vm_and_keeps_its_disk_for_24_hours(scene: Moves, monkey
     assert hinted == [(UUID(scene.room.id), "reconcile")]
     assert orders(scene) == [(placement, "stopped", until)]
     assert polled(scene, session) == ("stopped", None)
-    assert report(scene, scene.room, placement, "alive").json() == {"state": "stopped"}
+    assert report(scene, scene.room, placement, "alive").json() == kept(until)
     online(scene, 3600)
     assert act(scene, "stop", placement) == ("stopped", until, None)
+    assert report(scene, scene.room, placement, "alive").json() == kept(until)
     assert placements(scene, session) == [(scene.room.id, "stopped", None)]
 
 
@@ -214,7 +220,7 @@ def test_a_refused_resume_leaves_the_disk_where_it_is(
         assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
     hinted: list[tuple[UUID, str]] = []
     monkeypatch.setattr(routes, "hint", lambda device, kind: hinted.append((device, kind)))
-    assert report(scene, scene.room, placement, "refused", "no_room").json() == {"state": "stopped"}
+    assert report(scene, scene.room, placement, "refused", "no_room").json() == kept(until)
     assert hinted == [(UUID(scene.short.id), "reconcile")]
     assert polled(scene, session) == ("stopped", "no_room")
     assert orders(scene) == [(placement, "stopped", until)]
@@ -233,7 +239,7 @@ def test_a_resume_whose_target_falls_silent_is_stopped_again(scene: Moves, state
     assert row(scene, placement, "ended_at") == (None,)
     assert orders(scene) == [(placement, "stopped", until)]
     if state == "accepted":  # its VM boots after all: it is told to stop it
-        assert report(scene, scene.room, placement, "started").json() == {"state": "stopped"}
+        assert report(scene, scene.room, placement, "started").json() == kept(until)
 
 
 def test_a_resume_reports_on_past_the_time_of_its_ticket(scene: Moves) -> None:
@@ -283,7 +289,7 @@ def test_a_resume_that_only_reports_ends_after_its_time(scene: Moves, state: str
     later(scene, 59)
     assert report(scene, scene.room, placement, "alive").json() == {"state": state}
     later(scene, 1)
-    assert report(scene, scene.room, placement, "alive").json() == {"state": "stopped"}
+    assert report(scene, scene.room, placement, "alive").json() == kept(until)
     assert placements(scene, session) == [(scene.room.id, "stopped", START_TIMEOUT)]
     assert orders(scene) == [(placement, "stopped", until)]
 
@@ -291,11 +297,11 @@ def test_a_resume_that_only_reports_ends_after_its_time(scene: Moves, state: str
 @pytest.mark.parametrize("event", ["accepted", "alive"])
 def test_a_target_that_comes_back_hours_later_boots_no_vm(scene: Moves, event: str) -> None:
     """The target went away right after the resume and nobody polled: its first word finds the resume over."""
-    session, placement, _until = stopped(scene)
+    session, placement, until = stopped(scene)
     assert act(scene, "resume", placement)[0] == "placed"
     online(scene, 5 * 3600)
     assert orders(scene)[0][1] == "placed"  # neither a request nor the job has judged it yet
-    assert report(scene, scene.room, placement, event).json() == {"state": "stopped"}
+    assert report(scene, scene.room, placement, event).json() == kept(until)
     assert placements(scene, session)[0][1] == "stopped"
 
 
@@ -375,12 +381,156 @@ def test_a_late_request_of_an_older_attempt_changes_nothing(scene: Moves) -> Non
     assert placements(scene, session) == [(scene.room.id, "placed", None)]
 
 
-@pytest.mark.parametrize("event", ["accepted", "refused", "alive", "started", "ended"])
+@pytest.mark.parametrize("repeated", [True, False], ids=["repeated", "source-restarted"])
+@pytest.mark.parametrize("before", [False, True], ids=["first-resume", "after-a-resume"])
+def test_a_resume_given_up_while_its_target_is_offline_starts_nothing_later(
+    scene: Moves, before: bool, repeated: bool
+) -> None:
+    """The first resume is on its way. The repeated one finds the target offline - a source that restarted no longer
+    knows of it and repeats none - and the stop gives both up, so the first one starts nothing once the target is back.
+    The next resume does, under a name of its own."""
+    session, placement, until = stopped(scene)
+    if before:
+        assert act(scene, "resume", placement)[0] == "placed"
+        assert act(scene, "stop", placement)[0] == "stopped"
+    known = attempt(scene, placement)
+    scene.desk.offline(scene.room)
+    if repeated:
+        assert late(scene, "resume", placement, known) == ("stopped", until, TARGET_OFFLINE)
+        assert attempt(scene, placement) == known
+    assert late(scene, "stop", placement, known) == ("stopped", until, None)
+    given_up = attempt(scene, placement)
+    assert given_up not in {None, known}
+    online(scene, 60)
+    assert late(scene, "resume", placement, known) == ("stopped", until, None)
+    assert orders(scene) == [(placement, "stopped", until)]
+    assert placements(scene, session) == [(scene.room.id, "stopped", None)]
+    assert late(scene, "resume", placement, given_up) == ("placed", until, None)
+    assert attempt(scene, placement) not in {None, known, given_up}
+
+
+def test_a_resume_that_arrives_just_before_its_stop_is_stopped_by_its_own_name(scene: Moves) -> None:
+    """The other order of the same two: the repeated resume found the target offline, the target came back, and the
+    first resume starts the disk before the stop. The stop learns that attempt and ends it, and a third delivery of the
+    resume starts nothing."""
+    _session, placement, until = stopped(scene)
+    scene.desk.offline(scene.room)
+    assert late(scene, "resume", placement, None) == ("stopped", until, TARGET_OFFLINE)
+    online(scene, 1)
+    assert late(scene, "resume", placement, None) == ("placed", until, None)
+    started = attempt(scene, placement)
+    assert late(scene, "stop", placement, None) == ("placed", until, None)
+    assert late(scene, "stop", placement, started) == ("stopped", until, None)
+    assert late(scene, "resume", placement, None) == ("stopped", until, None)
+    assert reported(scene, scene.room, placement, "accepted", started).json() == kept(until)
+
+
+def test_a_target_that_had_stopped_the_vm_itself_says_so(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """After a restart of its runner (`agent_runner.workvm.placed_target`): the disk is kept as after a stop of the
+    source, from the report on, a repeated report renews nothing, and the source resumes it."""
+    session, placement = _running(scene)
+    hinted: list[tuple[UUID, str]] = []
+    monkeypatch.setattr(routes, "hint", lambda device, kind: hinted.append((device, kind)))
+    until = format_time(scene.now() + DAY)
+    assert report(scene, scene.room, placement, "stopped", "restart").json() == kept(until)
+    assert hinted == [(UUID(scene.short.id), "reconcile")]
+    assert orders(scene) == [(placement, "stopped", until)]
+    assert polled(scene, session) == ("stopped", "restart")
+    online(scene, 3600)
+    assert report(scene, scene.room, placement, "stopped", "restart").json() == kept(until)
+    assert orders(scene) == [(placement, "stopped", until)]
+    assert act(scene, "stop", placement)[:2] == ("stopped", until)  # the source follows
+    assert act(scene, "resume", placement) == ("placed", until, None)
+
+
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+@pytest.mark.parametrize("resumed", [False, True], ids=["first-start", "resume"])
+def test_only_a_vm_that_runs_is_reported_stopped(scene: Moves, state: str, resumed: bool) -> None:
+    """A start that does not succeed is `refused`; only the target reports at all."""
+    if resumed:
+        _session, placement, _until = stopped(scene)
+        assert act(scene, "resume", placement)[0] == "placed"
+    else:
+        _session, placement = _placed(scene)
+    if state == "accepted":
+        assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    refused = report(scene, scene.room, placement, "stopped", "restart")
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert report(scene, scene.short, placement, "stopped", "restart").status_code == 404
+    assert row(scene, placement, "state") == (state,)
+
+
+@pytest.mark.parametrize("event", ["stopped", "ending"])
+@pytest.mark.parametrize("gone", list(GONE))
+def test_a_vm_reported_stopped_for_a_session_that_ended_is_not_kept(scene: Moves, gone: str, event: str) -> None:
+    session, placement = _running(scene)
+    GONE[gone](scene, session)
+    assert report(scene, scene.room, placement, event, "restart").json() == {"state": "cancelled"}
+    assert placements(scene, session) == [(scene.room.id, "cancelled", gone)]
+
+
+def test_the_end_a_target_asks_for_is_decided_before_a_later_stop(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A target that serves the running VM no more asks for its end before it deletes the disk: the hub ends the
+    placement, so a stop and a resume that come later find it ended, and the source is told."""
+    session, placement = _running(scene)
+    hinted: list[tuple[UUID, str]] = []
+    monkeypatch.setattr(routes, "hint", lambda device, kind: hinted.append((device, kind)))
+    assert report(scene, scene.short, placement, "ending", "restart").status_code == 404
+    assert report(scene, scene.room, placement, "ending", "restart").json() == {"state": "ended"}
+    assert hinted == [(UUID(scene.short.id), "reconcile")]
+    for event in ("ending", "ended"):  # the answer was lost, and the disk is gone
+        assert report(scene, scene.room, placement, event, "idle").json() == {"state": "ended"}
+    for action in ("stop", "resume"):
+        assert act(scene, action, placement) == ("ended", None, "restart")
+    assert orders(scene) == []
+    assert placements(scene, session) == [(scene.room.id, "ended", "restart")]
+
+
+@pytest.mark.parametrize("resumed", [False, True], ids=["stop", "stop-and-resume"])
+def test_a_stop_before_the_end_its_target_asks_for_keeps_the_disk(scene: Moves, resumed: bool) -> None:
+    """Review 2 of #3629: the target heard `running`, and the source stopped the VM, and resumed it, before the target
+    asked. The answer is `stopped` with the time of the disk, and the placement stays as the source left it."""
+    session, placement = _running(scene)
+    assert report(scene, scene.room, placement, "alive").json() == {"state": "running"}
+    _state, until, _reason = act(scene, "stop", placement)
+    assert until is not None
+    state = "stopped"
+    if resumed:
+        state = "placed"
+        assert act(scene, "resume", placement)[0] == state
+    before = row(scene, placement, "state, reason, kept_until, resumed_at, expires_at, ended_at")
+    assert reported(scene, scene.room, placement, "ending", None, reason="restart").json() == kept(until)
+    assert row(scene, placement, "state, reason, kept_until, resumed_at, expires_at, ended_at") == before
+    assert orders(scene) == [(placement, state, until)]
+    assert placements(scene, session) == [(scene.room.id, state, None)]
+
+
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+@pytest.mark.parametrize("resumed", [False, True], ids=["first-start", "resume"])
+def test_an_end_asked_for_a_start_that_goes_on_only_names_its_state(scene: Moves, state: str, resumed: bool) -> None:
+    """The target asks before it deletes what a former daemon left of the start: the hub says that no VM ran."""
+    if resumed:
+        session, placement, _until = stopped(scene)
+        assert act(scene, "resume", placement)[0] == "placed"
+    else:
+        session, placement = _placed(scene)
+    if state == "accepted":
+        assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    before = row(scene, placement, "state, reason, kept_until, expires_at, ended_at")
+    assert report(scene, scene.room, placement, "ending", "restart").json() == {"state": state}
+    assert row(scene, placement, "state, reason, kept_until, expires_at, ended_at") == before
+    assert placements(scene, session) == [(scene.room.id, state, None)]
+
+
+@pytest.mark.parametrize("event", ["accepted", "refused", "alive", "started", "stopped", "ending", "ended"])
 @pytest.mark.parametrize("state", ["placed", "accepted", "running"])
 def test_a_late_report_of_an_older_attempt_changes_nothing(scene: Moves, state: str, event: str) -> None:
     """Of the first start and of a resume that was stopped: `stopped`, so the target ends that VM, while the newer
-    attempt goes on - also after a stop and a resume so quick that the target never saw the stop."""
-    session, placement, _until = stopped(scene)
+    attempt goes on - also after a stop and a resume so quick that the target never saw the stop. Once the newer one
+    runs, no time of the disk is named."""
+    session, placement, until = stopped(scene)
     assert act(scene, "resume", placement)[0] == "placed"
     first = attempt(scene, placement)
     assert act(scene, "stop", placement)[0] == "stopped"
@@ -389,8 +539,9 @@ def test_a_late_report_of_an_older_attempt_changes_nothing(scene: Moves, state: 
         assert report(scene, scene.room, placement, step).status_code == 200
     before = row(scene, placement, "state, reason, kept_until, resumed_at, expires_at, ended_at")
     later(scene, 1)
+    answer = {"state": "stopped"} if state == "running" else kept(until)
     for older in (None, first):
-        assert reported(scene, scene.room, placement, event, older, reason="no_room").json() == {"state": "stopped"}
+        assert reported(scene, scene.room, placement, event, older, reason="no_room").json() == answer
         assert row(scene, placement, "state, reason, kept_until, resumed_at, expires_at, ended_at") == before
     assert report(scene, scene.room, placement, "alive").json() == {"state": state}
     release = {"placement_id": placement, "reason": "released"}
@@ -513,6 +664,43 @@ def test_a_resume_of_a_disk_kept_no_longer_ends_it(scene: Moves, why: str) -> No
     assert placements(scene, session) == [(scene.room.id, "cancelled", why)]
 
 
+@pytest.mark.parametrize("named", ["newest", "older"])
+def test_a_repeated_stop_at_the_deadline_ends_the_placement(scene: Moves, named: str) -> None:
+    """The job has not run yet: no answer says `stopped` with a time that passed, whichever attempt the request names.
+    One second earlier the repeated stop changes nothing."""
+    session, placement, until = stopped(scene)
+    assert act(scene, "resume", placement)[0] == "placed"
+    assert act(scene, "stop", placement) == ("stopped", until, None)
+    resumed_at = attempt(scene, placement) if named == "newest" else None
+    online(scene, DAY.total_seconds() - 1)
+    assert late(scene, "stop", placement, resumed_at) == ("stopped", until, None)
+    later(scene, 1)
+    assert late(scene, "stop", placement, resumed_at) == ("cancelled", until, EXPIRED)
+    assert row(scene, placement, "ended_at") == (scene.now(),)
+    assert late(scene, "stop", placement, resumed_at) == ("cancelled", until, EXPIRED)
+    assert placements(scene, session) == [(scene.room.id, "cancelled", EXPIRED)]
+    assert orders(scene) == []
+
+
+@pytest.mark.parametrize("given_up", [False, True], ids=["finishes", "stopped"])
+def test_a_resume_past_the_deadline_finishes_unless_it_is_stopped(scene: Moves, given_up: bool) -> None:
+    """The time runs out while the target starts the disk: a repeated resume and a late stop of an older attempt leave
+    the start alone, and the VM runs; a stop of this attempt leaves no disk to keep."""
+    session, placement, until = stopped(scene)
+    online(scene, DAY.total_seconds() - 10)
+    assert act(scene, "resume", placement)[0] == "placed"
+    later(scene, 10)
+    assert act(scene, "resume", placement) == ("placed", until, None)
+    assert late(scene, "stop", placement, None) == ("placed", until, None)
+    if given_up:
+        assert act(scene, "stop", placement) == ("cancelled", until, EXPIRED)
+        assert placements(scene, session) == [(scene.room.id, "cancelled", EXPIRED)]
+        return
+    assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
+    assert act(scene, "stop", placement) == ("stopped", format_time(scene.now() + DAY), None)
+
+
 @pytest.mark.parametrize("gone", list(GONE))
 def test_a_stop_for_a_session_that_ended_keeps_nothing(scene: Moves, gone: str) -> None:
     session, placement = _running(scene)
@@ -583,6 +771,8 @@ def test_a_stopped_vm_takes_disk_but_no_ram_and_no_cpu(scene: Moves) -> None:
     assert promised(before) == (charged, 0, 0)
     online(scene, 1200)
     measured = scene.now() - timedelta(seconds=30)
+    assert promised(measured) == (0, 0, 0)
+    assert act(scene, "stop", placement)[0] == "stopped"  # repeated it names a new attempt and promises nothing
     assert promised(measured) == (0, 0, 0)
     assert act(scene, "resume", placement)[0] == "placed"
     assert promised(measured) == (charged, memory, 1)

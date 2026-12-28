@@ -71,7 +71,7 @@ class ReportRequest(Closed):
     """Body of `POST /v1/device/work-placements/report`."""
 
     placement_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
-    event: Literal["accepted", "refused", "alive", "started", "ended"]
+    event: Literal["accepted", "refused", "alive", "started", "stopped", "ending", "ended"]
     reason: Annotated[StrictStr, Field(pattern=REASON_PATTERN)] | None = None
     resumed_at: Annotated[StrictStr, Field(pattern=TIME_PATTERN)] | None = None
 
@@ -130,7 +130,7 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
         return answer, store.source_of(connection, UUID(body.placement_id))
 
     answer, source = await _write(context, work)
-    if body.event == "refused" or answer["state"] in ("ended", "running", "cancelled"):
+    if body.event in ("refused", "stopped") or answer["state"] in ("ended", "running", "cancelled"):
         hint(source, "reconcile")
     return answer
 

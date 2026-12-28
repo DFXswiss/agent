@@ -44,12 +44,15 @@ It adds a field to the setting of [ADR-1153](1153-a-merge-never-waives-review-2-
    A time is new or extended when it lies ahead and is later than the row's time on the base branch.
    The check `heavy test rows` compares with the commit the branch left and with the tip of `develop`, the hub with its rows of the base branch.
    A time that comes from the base branch is none of the branch.
+   For that check only a time in force on the base branch counts: one in a form no check reads, or over 30 days ahead, ignored nothing there, so any time in its place is new.
    One the base branch has for an overrun holds no newer run, so a new time of such a run is judged although it is earlier.
    That check reads the reason in the entries of the base branch.
    It holds that run only while the row still names an overrun: a task or no reason in its place is judged as new, because nothing would end the time with the next run any more.
    The hub's rows hold no reason, so it judges every time of a newer run that names one, also the time the base branch has.
-   Of two runs with the same time it judges the reason of the one that counts.
-   What takes the place of an overrun for the same run and time only `heavy test rows` judges.
+   Of two runs ignored until the same time it judges the reason of the one that counts, and a task of the other one only when that one names none.
+   A task that takes the place of an overrun for the same run is judged by both: `heavy test rows` judges its time and form, the hub whether it is open and may be named.
+   The hub cannot see what the base branch says, so it judges every task an entry of the pull request names for the run that counts with a time at most 3 days ahead.
+   A row whose run and time come from the base branch alone is none of the pull request, whatever its entries name for an older run.
 4. **The script refuses first.**
    `scripts/last_test_results.py --ignore "<run>" <time> <task ID>` takes no time over 3 days ahead, none without a task ID, and none for a list without a folder of entries, because a line of the CSV file can name no task.
    With `"106.2 ms: <statement or call>"` in place of the task ID it takes a time up to 30 days ahead, but only for a value over 100 ms and a row whose last run is red.

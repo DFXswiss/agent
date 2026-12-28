@@ -1,0 +1,200 @@
+{
+  "org_id": "01930000-0000-7000-8000-000000000001",
+  "currency": "USD",
+  "at": "2026-12-27T12:00:00.000Z",
+  "period": "7d",
+  "from": "2026-12-20T12:00:00.000Z",
+  "to": "2026-12-27T12:00:00.000Z",
+  "bucket": "day",
+  "time_zone": "UTC",
+  "recorded_since": "2026-12-12T10:00:00.000Z",
+  "totals": {
+    "tokens": 10000000,
+    "spread_tokens": 0,
+    "tasks": 1,
+    "people": 1
+  },
+  "api": {
+    "value_micro_usd": 140000001,
+    "per_million_micro_usd": 14000000,
+    "spread_micro_usd": 0,
+    "bases": [
+      "list_price",
+      "subscription_equivalent"
+    ]
+  },
+  "subscription": {
+    "value_micro_usd": 93333334,
+    "per_million_micro_usd": 9333333,
+    "cost_micro_usd": 93333334,
+    "subscriptions": 2,
+    "priced_subscriptions": 2
+  },
+  "factor": 1.5,
+  "factor_reason": null,
+  "tiers": [
+    {
+      "tier": "max_20x",
+      "subscriptions": 1,
+      "active_days": 7.0,
+      "monthly_price_micro_usd": 200000000,
+      "price_valid_from": "2026-12-14T09:00:00.000Z",
+      "price_changes": 0,
+      "cost_micro_usd": 46666667,
+      "share": 0.5
+    },
+    {
+      "tier": "openai_pro_200",
+      "subscriptions": 1,
+      "active_days": 7.0,
+      "monthly_price_micro_usd": 200000000,
+      "price_valid_from": "2026-12-14T09:00:00.000Z",
+      "price_changes": 0,
+      "cost_micro_usd": 46666667,
+      "share": 0.5
+    }
+  ],
+  "unassigned": {
+    "subscriptions": 0,
+    "active_days": 0
+  },
+  "subscriptions": [
+    {
+      "subscription_id": "01a26000-0000-7000-8000-00000000000a",
+      "provider": "claude",
+      "tier": "max_20x",
+      "created_at": "2026-11-01T08:00:00.000Z",
+      "active_days": 7.0,
+      "cost_micro_usd": 46666667,
+      "counted_by": "both",
+      "owner_id": "01930000-0000-7000-8000-000000000005",
+      "pool": false,
+      "offered_tiers": [
+        "pro",
+        "max_5x",
+        "max_20x",
+        "team_standard",
+        "team_premium",
+        "enterprise"
+      ]
+    },
+    {
+      "subscription_id": "01a26000-0000-7000-8000-00000000000c",
+      "provider": "openai",
+      "tier": "openai_pro_200",
+      "created_at": "2026-11-01T08:00:00.000Z",
+      "active_days": 7.0,
+      "cost_micro_usd": 46666667,
+      "counted_by": "use",
+      "owner_id": "01930000-0000-7000-8000-000000000001",
+      "pool": false,
+      "offered_tiers": [
+        "openai_plus",
+        "openai_pro_100",
+        "openai_pro_200",
+        "openai_pro_500",
+        "openai_business_standard",
+        "openai_business_premium",
+        "openai_enterprise",
+        "openai_edu"
+      ]
+    }
+  ],
+  "series": {
+    "buckets": [
+      "2026-12-20T12:00:00.000Z",
+      "2026-12-21T00:00:00.000Z",
+      "2026-12-22T00:00:00.000Z",
+      "2026-12-23T00:00:00.000Z",
+      "2026-12-24T00:00:00.000Z",
+      "2026-12-25T00:00:00.000Z",
+      "2026-12-26T00:00:00.000Z",
+      "2026-12-27T00:00:00.000Z"
+    ],
+    "tokens": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      10000000
+    ],
+    "api": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      140000001
+    ],
+    "subscription": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      93333334
+    ]
+  },
+  "tasks": [
+    {
+      "task_id": "01930000-0000-7000-8000-000000000003",
+      "number": 42,
+      "wg_id": "01930000-0000-7000-8000-000000000002",
+      "readable": true,
+      "responsible_id": "01930000-0000-7000-8000-000000000005",
+      "tokens": 10000000,
+      "api_micro_usd": 140000001,
+      "subscription_micro_usd": 93333334
+    }
+  ],
+  "tasks_more": 0,
+  "people": [
+    {
+      "user_id": "01930000-0000-7000-8000-000000000005",
+      "tasks": 1,
+      "tokens": 10000000,
+      "api_micro_usd": 140000001,
+      "subscription_micro_usd": 93333334,
+      "api_share": 1,
+      "tokens_share": 1
+    }
+  ],
+  "people_more": 0,
+  "models": [
+    {
+      "model_id": "claude-fable-5-2",
+      "tokens": 10000000,
+      "api_micro_usd": 140000001,
+      "subscription_micro_usd": 93333334,
+      "api_share": 1,
+      "tokens_share": 1
+    }
+  ],
+  "models_count": 1,
+  "limits": {
+    "tasks": 10,
+    "people": 10,
+    "models": 1000,
+    "subscriptions": 1000
+  },
+  "assumptions": [
+    "active_until_span_end",
+    "all_tokens_denominator",
+    "api_value_excludes_compute",
+    "month_is_30_days",
+    "pool_token_files_not_counted",
+    "removed_subscriptions_not_counted",
+    "rounding_per_part",
+    "shared_subscription_full_cost",
+    "subscription_value_spread_by_tokens",
+    "tier_assigned_by_admin",
+    "view_only_not_counted"
+  ]
+}

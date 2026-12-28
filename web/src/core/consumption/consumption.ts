@@ -12,6 +12,7 @@
 // `agent_platform/consumption.py`.
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
+import { LIMIT, type ListPage, readHubPage } from '../org/pages';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type HubAddress, hubAddress } from '../subscriptions/addresses';
@@ -126,6 +127,13 @@ export interface ServedBy {
   readonly address: HubAddress | null;
 }
 
+/** The subscription in use now: its record and the owner of the use. A record that was transferred during a session has
+ *  one entry per owner in `served`, so only both name one of them. */
+export interface InUse {
+  readonly subscriptionId: string;
+  readonly ownerId: string;
+}
+
 /** The subscriptions that served a session: `access` its model access (only `subscription` is served by one), the one
  * in use now (null: none, the session runs on another access or was served by none yet), every one that served it, the
  * latest use first, and the tokens no subscription holds. `decision`: why the session runs on its model access, the
@@ -133,7 +141,7 @@ export interface ServedBy {
  * the hub never decided for and for a malformed one, absent in every other block). */
 export interface SessionSubscriptions {
   readonly access: string | null;
-  readonly current: string | null;
+  readonly current: InUse | null;
   readonly served: readonly ServedBy[];
   readonly unattributedTokens: number;
   readonly decision?: AccessDecision | null;
@@ -234,23 +242,25 @@ function servedBy(value: unknown): ServedBy | null {
   };
 }
 
+/** The subscription in use now, named by its ID, owner and flag, as the agent tool checks it (`_served_valid`);
+ *  undefined when malformed. */
+function inUse(value: unknown): InUse | null | undefined {
+  if (value === null) return null;
+  if (!isRecord(value) || typeof value.subscription_id !== 'string') return undefined;
+  if (typeof value.owner_id !== 'string' || typeof value.primary !== 'boolean') return undefined;
+  return { subscriptionId: value.subscription_id, ownerId: value.owner_id };
+}
+
 /** The `subscriptions` of a session row: null when the hub sent none (an older hub), undefined when malformed. */
 export function sessionSubscriptions(value: unknown): SessionSubscriptions | null | undefined {
   if (value === undefined) return null;
   if (!isRecord(value) || !Array.isArray(value.served)) return undefined;
   const access = textOrNull(value.access);
-  // `current` names the record by its ID, owner and flag, as the agent tool checks it (`_served_valid`)
-  const now = value.current;
-  const current =
-    now === null
-      ? null
-      : isRecord(now) && typeof now.owner_id === 'string' && typeof now.primary === 'boolean'
-        ? now.subscription_id
-        : undefined;
+  const current = inUse(value.current);
   const unattributedTokens = count(value.unattributed_tokens);
   const served = value.served.map(servedBy);
   if (access === undefined || unattributedTokens === null || served.includes(null)) return undefined;
-  if (current !== null && typeof current !== 'string') return undefined;
+  if (current === undefined) return undefined;
   const found = { access, current, served: served as ServedBy[], unattributedTokens };
   // the decision of the model access comes in the block of the session's detail answer only; a malformed one is
   // none, and the rest of the block stays
@@ -540,11 +550,44 @@ function sizes(value: unknown): Sizes | null {
   return found;
 }
 
-export async function loadTaskConsumption(context: RequestsContext, task: string): Promise<TaskConsumption> {
-  const found = taskConsumption(
-    await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}/consumption`),
-    task,
-  );
+const pathOf = (task: string): string => `/v1/tasks/${encodeURIComponent(task)}/consumption`;
+
+/** The consumption of `task`; with `limit` at most that many of its newest sessions and work VMs (the numbers of all
+ *  are `total.sessions` and `total.workvms`). */
+export async function loadTaskConsumption(
+  context: RequestsContext,
+  task: string,
+  limit?: number,
+): Promise<TaskConsumption> {
+  const query = limit === undefined ? '' : `?limit=${limit}`;
+  const found = taskConsumption(await context.client.request('GET', `${pathOf(task)}${query}`), task);
   if (found === null) throw new HubError('unavailable', 200);
   return found;
 }
+
+async function rowsPage<T>(
+  context: RequestsContext,
+  task: string,
+  key: 'sessions' | 'workvms',
+  before: string | null,
+  make: (row: Record<string, unknown>) => T | null,
+): Promise<ListPage<T>> {
+  const page = await readHubPage(context.client, `${pathOf(task)}/${key}`, key, before, LIMIT);
+  const found = rows(page.items, make);
+  if (found === null) throw new HubError('unavailable', 200);
+  return { rows: found, nextBefore: page.nextBefore, truncated: page.truncated };
+}
+
+/** A page of the sessions of `task` with their consumption, newest first by creation. */
+export const loadConsumptionSessions = (
+  context: RequestsContext,
+  task: string,
+  before: string | null,
+): Promise<ListPage<SessionRow>> => rowsPage(context, task, 'sessions', before, session);
+
+/** A page of the measured work VMs of `task`, newest first by their last measurement. */
+export const loadConsumptionWorkvms = (
+  context: RequestsContext,
+  task: string,
+  before: string | null,
+): Promise<ListPage<WorkvmRow>> => rowsPage(context, task, 'workvms', before, workvm);

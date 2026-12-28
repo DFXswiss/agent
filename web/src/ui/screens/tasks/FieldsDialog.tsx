@@ -1,8 +1,11 @@
 // "Fields of this topic" (ADR-455 section 2): the custom fields of a topic, edited as a working copy and written as
 // one full set (a newer sealed `topic.fields`; any member of the organization). Add a field (name and type), rename it,
 // set the range of an integer, mark a text unique, add, rename and archive options, archive or restore a field. Nothing
-// is removed: an archived field or option keeps the values tasks hold.
-import { useEffect, useId, useRef, useState } from 'react';
+// is removed: an archived field or option keeps the values tasks hold. The fields and the options of a field are
+// searchable pickers as the labels of an organization are (`LabelsDialog.tsx`): ten at a time, those added last first
+// while there are more; the search looks for the name an entry had when the dialog showed it first, so nothing leaves
+// while it is renamed.
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   FIELD_TYPES,
   type FieldDef,
@@ -17,7 +20,10 @@ import {
 } from '../../../core/tasks/fields';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { Info, InfoField } from '../../calm/Info';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useI18n } from '../../i18n';
+import { noneChosen, Picker } from '../../lists/Picker';
+import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { Dialog } from '../members/Dialog';
 import { readError, useFieldDefs, useNewest, valueError } from './fieldkit';
@@ -27,19 +33,32 @@ const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 
-function OptionRow({
-  option,
-  onChange,
-  disabled,
-}: {
+/** The text a search finds an entry by: the name it had when it was shown first (module comment). */
+function useFirstNames(): (id: string, name: string) => string {
+  const names = useRef(new Map<string, string>());
+  return useCallback((id, name) => {
+    if (!names.current.has(id)) names.current.set(id, name);
+    return names.current.get(id)!;
+  }, []);
+}
+
+/** The entries in the order of the dialog: up to ten as they are, of more those not yet stored first. */
+const inOrder = <T,>(items: readonly T[], stored: (item: T) => boolean): readonly T[] =>
+  items.length <= OVERVIEW_LIMIT
+    ? items
+    : [...items.filter((item) => !stored(item)).reverse(), ...items.filter((item) => stored(item))];
+
+interface OptionItem {
   readonly option: FieldOption;
   readonly onChange: (option: FieldOption) => void;
   readonly disabled: boolean;
-}) {
+}
+
+function OptionRow({ item: { option, onChange, disabled } }: RowProps<OptionItem>) {
   const { t } = useI18n();
   const id = useId();
   return (
-    <li className="flex flex-wrap items-center gap-2" data-testid="fields.option" data-option={option.id}>
+    <div className="flex flex-wrap items-center gap-2" data-testid="fields.option" data-option={option.id}>
       <label htmlFor={id} className="sr-only">
         {t('ticketing.fields.option.label')}
       </label>
@@ -62,26 +81,26 @@ function OptionRow({
       >
         {t(option.archived === true ? 'ticketing.fields.restore' : 'ticketing.fields.archive')}
       </button>
-    </li>
+    </div>
   );
 }
 
-function FieldEditor({
-  field,
-  saved,
-  onChange,
-  disabled,
-}: {
+interface FieldItem {
   readonly field: FieldDef;
-  /** The field is in the stored definitions: its type is fixed (a change would drop its options, range or unique). */
-  readonly saved: boolean;
+  /** The field as the stored definitions hold it, null for a new one. The type of a stored field is fixed (a change
+   *  would drop its options, range or unique). */
+  readonly stored: FieldDef | null;
   readonly onChange: (field: FieldDef) => void;
   readonly disabled: boolean;
-}) {
+}
+
+function FieldEditor({ item: { field, stored, onChange, disabled } }: RowProps<FieldItem>) {
+  const saved = stored !== null;
   const { t } = useI18n();
   const id = useId();
   const { app } = useAppEnv();
   const [label, setLabel] = useState('');
+  const firstName = useFirstNames();
   const choice = field.type === 'single' || field.type === 'multi';
   const setType = (type: FieldType) => {
     const { min: _min, max: _max, unique: _unique, options, ...rest } = field;
@@ -89,7 +108,7 @@ function FieldEditor({
     onChange({ ...rest, type, ...(choiceType && { options: options ?? [] }) });
   };
   return (
-    <li
+    <div
       className="flex flex-col gap-2 rounded border border-gray-200 p-2"
       data-testid="fields.field"
       data-field={field.id}
@@ -197,18 +216,25 @@ function FieldEditor({
       )}
       {choice && (
         <div className="flex flex-col gap-2">
-          <ul className="flex flex-col gap-2">
-            {field.options!.map((option) => (
-              <OptionRow
-                key={option.id}
-                option={option}
-                disabled={disabled}
-                onChange={(next) =>
-                  onChange({ ...field, options: field.options!.map((item) => (item.id === next.id ? next : item)) })
-                }
-              />
-            ))}
-          </ul>
+          {field.options!.length > 0 && (
+            <Picker<OptionItem>
+              items={inOrder(
+                field.options!,
+                (option) => stored?.options?.some((item) => item.id === option.id) === true,
+              ).map((option) => ({
+                option,
+                disabled,
+                onChange: (next) =>
+                  onChange({ ...field, options: field.options!.map((item) => (item.id === next.id ? next : item)) }),
+              }))}
+              getKey={(item) => item.option.id}
+              text={(item) => firstName(item.option.id, item.option.label)}
+              Row={OptionRow}
+              testId="fields.option.picker"
+              label={t('ticketing.fields.option.search', { name: field.name })}
+              chosen={noneChosen}
+            />
+          )}
           <div className="flex flex-wrap items-end gap-2">
             <label htmlFor={`${id}-option`} className="sr-only">
               {t('ticketing.fields.option.new')}
@@ -237,7 +263,7 @@ function FieldEditor({
           </div>
         </div>
       )}
-    </li>
+    </div>
   );
 }
 
@@ -257,6 +283,7 @@ export function FieldsDialog({
   const { t, error, locale } = useI18n();
   const id = useId();
   const stored = useFieldDefs(org, topic);
+  const firstName = useFirstNames();
   // the topic's newest definitions are read from the hub first: nothing is edited over the bounded pull
   const newest = useNewest(org, TOPIC_FIELDS_KIND, [topic]);
   // the working copy and the definitions it started from: only the user's change is written over the newest ones
@@ -308,17 +335,24 @@ export function FieldsDialog({
           {t('ticketing.fields.empty')}
         </p>
       )}
-      <ul className="flex flex-col gap-2">
-        {fields.map((field) => (
-          <FieldEditor
-            key={field.id}
-            field={field}
-            saved={stored.some((item) => item.id === field.id)}
-            disabled={busy}
-            onChange={(next) => change(fields.map((item) => (item.id === next.id ? next : item)))}
+      {fields.length > 0 && (
+        <div className="flex flex-col gap-2" data-testid="fields.list">
+          <Picker<FieldItem>
+            items={inOrder(fields, (field) => stored.some((item) => item.id === field.id)).map((field) => ({
+              field,
+              stored: stored.find((item) => item.id === field.id) ?? null,
+              disabled: busy,
+              onChange: (next) => change(fields.map((item) => (item.id === next.id ? next : item))),
+            }))}
+            getKey={(item) => item.field.id}
+            text={(item) => firstName(item.field.id, item.field.name)}
+            Row={FieldEditor}
+            testId="fields.picker"
+            label={t('ticketing.fields.search')}
+            chosen={noneChosen}
           />
-        ))}
-      </ul>
+        </div>
+      )}
       <div className="flex flex-wrap items-end gap-2" data-testid="fields.new">
         {/* the (i) reaches 12 px beyond its place (`Explain`): the padding keeps it off the type beside it */}
         <div className="min-w-52 flex-1 pr-3">

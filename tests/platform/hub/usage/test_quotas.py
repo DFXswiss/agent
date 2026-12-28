@@ -23,6 +23,8 @@ from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import Meter, window
+from tests.platform.hub.walking import refused, walk
+from tests.platform.kind_cases import each_kind
 
 
 def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
@@ -36,7 +38,9 @@ def _expected_owners(meter: Meter, device: str, owners: list[str]) -> list[str]:
     return sorted(found)
 
 
-def test_the_smallest_online_eligible_device_polls(meter: Meter) -> None:
+@each_kind()
+def test_the_smallest_online_eligible_device_polls(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     scene = meter.scene
     # no stored subscription: nobody polls
     assert meter.poll_owners(meter.low) == []
@@ -55,7 +59,9 @@ def test_the_smallest_online_eligible_device_polls(meter: Meter) -> None:
     assert meter.poll_owners(meter.low) == [scene.writer.id]
 
 
-def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter) -> None:
+@each_kind()
+def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     writer = meter.scene.writer
     meter.subscribe(writer)
     assert (meter.poll_owners(meter.low), meter.poll_owners(meter.high)) == ([writer.id], [])
@@ -80,7 +86,9 @@ def test_the_duty_moves_when_the_polling_device_goes_offline(meter: Meter) -> No
     ) == [(30.0, meter.high.id)]
 
 
-def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter) -> None:
+@each_kind()
+def test_unassigned_or_disabled_devices_do_not_poll(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     writer = meter.scene.writer
     meter.subscribe(writer)
     meter.execute("UPDATE hub.principal SET disabled_at = %s WHERE id = %s", meter.hub.clock(), meter.low.id)
@@ -201,7 +209,9 @@ def test_quota_snapshots_keep_the_newest_fetch(meter: Meter) -> None:
     ) == [("update", "five_hour", {"used_percent": 12.5}, "user", writer)]
 
 
-def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Meter) -> None:
+@each_kind()
+def test_a_quota_of_the_wrong_device_or_owner_is_rejected_and_audited(meter: Meter, subscription_kind: str) -> None:
+    meter.kind = subscription_kind
     scene = meter.scene
     for owner in (scene.writer, scene.stranger):
         meter.subscribe(owner)
@@ -321,3 +331,16 @@ def test_an_unavailable_quota_drops_the_older_windows_of_the_owner(meter: Meter)
         response = meter.push("quota", body, meter.low, extensions={"contract": False})
         assert response.json()["results"][0]["error"] == "request_invalid", body
     assert meter.rows("SELECT count(*) FROM hub.quota_snapshot WHERE owner_id = %s", writer) == [(1,)]
+
+
+def test_the_own_quotas_are_read_by_pages(meter: Meter) -> None:
+    writer = meter.scene.writer
+    meter.subscribe(writer)
+    windows = [window("five_hour", 5), window("seven_day", 50), window("weekly:opus", 90)]
+    assert meter.quota(writer.id, *windows) == ("ok", None)
+    whole = writer.browser.get("/v1/me/quotas").json()
+    assert (len(whole["quotas"]), sorted(whole)) == (3, ["quotas", "unreadable"])
+    for limit in (1, 2, 3):
+        assert walk(writer.browser, "/v1/me/quotas", "quotas", limit=limit) == (whole["quotas"], {3})
+    assert walk(meter.scene.admin.browser, "/v1/me/quotas", "quotas", limit=1) == ([], {0})
+    assert refused(writer.browser, "/v1/me/quotas", before="x") == ["/before"]

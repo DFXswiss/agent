@@ -1,0 +1,8 @@
+{
+  "source": "src/agent_runner/model/ordered.py",
+  "why": "An ordered access is provided by comparing with one provider.",
+  "found": {
+    "provider": 3,
+    "value": 1
+  }
+}

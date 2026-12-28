@@ -23,6 +23,38 @@
     {
       "tier": "enterprise",
       "monthly_price_micro_usd": 120000000
+    },
+    {
+      "tier": "openai_plus",
+      "monthly_price_micro_usd": 140000000
+    },
+    {
+      "tier": "openai_pro_100",
+      "monthly_price_micro_usd": 160000000
+    },
+    {
+      "tier": "openai_pro_200",
+      "monthly_price_micro_usd": 180000000
+    },
+    {
+      "tier": "openai_pro_500",
+      "monthly_price_micro_usd": 200000000
+    },
+    {
+      "tier": "openai_business_standard",
+      "monthly_price_micro_usd": 220000000
+    },
+    {
+      "tier": "openai_business_premium",
+      "monthly_price_micro_usd": 240000000
+    },
+    {
+      "tier": "openai_enterprise",
+      "monthly_price_micro_usd": 260000000
+    },
+    {
+      "tier": "openai_edu",
+      "monthly_price_micro_usd": 280000000
     }
   ],
   "assignments": [

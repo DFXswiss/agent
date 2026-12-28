@@ -44,6 +44,7 @@ from tests.platform.hub.pulls.routes.support import Seed
 MIGRATIONS = Path(agent_hub.__file__).parent / "db" / "migrations"
 MIGRATION = MIGRATIONS / "20261227090552_core_merge_rule.sql"
 RELEASE_GATE = MIGRATIONS / "20261227185500_core_merge_rule_release_gate.sql"
+GATES_OF_THE_CONSTANT = MIGRATIONS / "20261227235950_release_gates_of_the_constant.sql"
 
 
 def seeding_of(migration: Path) -> str:
@@ -163,7 +164,7 @@ def test_an_admin_says_where_an_ignored_test_run_names_its_repair(checkpoints: C
 
     def asked(repo: str = AGENT, base: str = "develop") -> bool:
         with desk.hub.pool.connection() as connection:
-            return mergerules.repair_ignores(connection, org, repo, base)
+            return base in mergerules.repairing(connection, org, repo)
 
     def values() -> tuple[bool, bool]:
         detail = audited(checkpoints)[-1][1]
@@ -553,3 +554,27 @@ def test_the_migration_names_the_release_gate_of_packages(checkpoints: Checkpoin
     assert put(checkpoints, repo=packages, base="main", merge_after="both")[0] == 200
     desk.execute(seeding_of(RELEASE_GATE))
     assert [row[2] for row in stored(checkpoints)] == ["both"]
+
+
+def test_the_migration_keeps_the_gates_the_constant_held(checkpoints: Checkpoints) -> None:
+    """20261227235950: the constant held a release of the three repositories whatever the setting and the list said, so
+    each gets its row, a stored `both` becomes `release_gate`, and every other rule stays."""
+    seed, desk, packages = seed_of(checkpoints), checkpoints.outbox.desk, "dfxswiss/packages"
+    app, wallet = "dfxswiss/app", "dfxswiss/wallet-api"
+    for repo in (AGENT, app, packages):
+        seed.repo(repo)
+    seed.repo(wallet, coordinated=False)
+    merge_rule(desk, AGENT, base="develop")
+    for repo in (app, packages):
+        assert put(checkpoints, repo=repo, base="main", merge_after="release_gate")[0] == 200
+        assert put(checkpoints, repo=repo, base="main", merge_after="both")[0] == 200
+    desk.execute(seeding_of(GATES_OF_THE_CONSTANT))
+    found = {(repo, base): merge_after for repo, base, merge_after, _pulls, _by in stored(checkpoints)}
+    assert found == {
+        (AGENT, "develop"): "review1",
+        (AGENT, "main"): "release_gate",
+        (app, "main"): "release_gate",
+        (wallet, "main"): "release_gate",
+        (packages, "main"): "both",
+    }
+    assert all(row[4] is None for row in stored(checkpoints) if row[:2] == (app, "main"))

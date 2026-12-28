@@ -27,8 +27,8 @@ from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.candidate_support import key_of
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import T0, _decide, _session
-from tests.platform.hub.models.test_access_none import PROGRAMS, _admins, _held, _platform, _used_up
+from tests.platform.hub.models.test_access import T0, _decide, _session, _settings
+from tests.platform.hub.models.test_access_none import PROGRAMS, _admins, _held, _used_up
 from tests.platform.hub.models.test_org_program_records import _announce
 from tests.platform.hub.quiet import quiet
 
@@ -42,7 +42,7 @@ WAITING = 50_000
 OTHERS = 200_000
 """Decisions of other organizations."""
 SUBSCRIPTIONS = 20
-"""Used-up subscriptions of each agent program beside the token file."""
+"""Used-up subscriptions of each agent program beside the one with the earliest release."""
 NOTIFICATIONS = 100_000
 """Other notifications of each admin."""
 SEEDED = ("hub.access_decision", "hub.notification", "hub.org_member")
@@ -52,7 +52,7 @@ _LOG = """
 INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait, reason,
   candidates, applied, decided_at)
 SELECT gen_random_uuid(), gen_random_uuid(), 1, %(org)s, %(device)s, 'timer',
-  CASE WHEN free THEN 'subscription' END, CASE WHEN free THEN 'file' END, CASE WHEN free THEN 'operator:herni' END,
+  CASE WHEN free THEN 'subscription' END, CASE WHEN free THEN 'shared' END, CASE WHEN free THEN %(record)s END,
   CASE WHEN free THEN NULL ELSE '{"until": "2026-12-14T21:40:00.000Z", "dfx_choice": false}'::jsonb END,
   CASE WHEN free THEN NULL ELSE 'model_quota_exhausted' END, '[]'::jsonb, true, %(t0)s - i * interval '1 second'
 FROM generate_series(1, %(count)s) i, LATERAL (SELECT i > %(waiting)s AS free) f
@@ -60,8 +60,8 @@ FROM generate_series(1, %(count)s) i, LATERAL (SELECT i > %(waiting)s AS free) f
 _OTHERS = """
 INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait, reason,
   candidates, applied, decided_at)
-SELECT gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid(), %(device)s, 'timer', 'subscription', 'file',
-  'operator:other', NULL, NULL, '[]'::jsonb, true, %(t0)s - i * interval '1 second'
+SELECT gen_random_uuid(), gen_random_uuid(), 1, gen_random_uuid(), %(device)s, 'timer', 'subscription', 'shared',
+  gen_random_uuid()::text, NULL, NULL, '[]'::jsonb, true, %(t0)s - i * interval '1 second'
 FROM generate_series(1, %(count)s) i
 """
 _NOTIFICATIONS = """
@@ -83,8 +83,8 @@ def bound(keys: Keys) -> Iterator[None]:
 def _estate(keys: Keys) -> list[str]:
     """Every subscription of the organization of both agent programs used up, with the candidate list the job
     prepares, its log and its admins' notifications at production's size."""
-    _platform(keys)
-    _used_up(keys, T0 + timedelta(hours=1))
+    _settings(keys, "subscription")
+    record = _used_up(keys, T0 + timedelta(hours=1))
     for program in PROGRAMS:
         for _ in range(SUBSCRIPTIONS):
             _held(keys, program, 100)
@@ -95,6 +95,7 @@ def _estate(keys: Keys) -> list[str]:
     values: dict[str, Any] = {
         "org": keys.org,
         "device": keys.device.id,
+        "record": record,
         "t0": T0 - timedelta(seconds=1),
         "count": DECISIONS,
         "waiting": WAITING,

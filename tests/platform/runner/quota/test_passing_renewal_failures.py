@@ -51,6 +51,10 @@ class Provider:
     forbidden: set[str] = field(default_factory=set)
     during: Callable[[], object] | None = None
     """What happens at the hub while the next renewal is under way."""
+    reading: Callable[[], object] | None = None
+    """What happens at the hub while the next reading is under way."""
+    empty: bool = False
+    """The usage document names no window."""
     renewals: list[Answer] = field(default_factory=list)
     broken: Answer | None = None
     """The answer to every renewal while it is set."""
@@ -83,10 +87,15 @@ class Provider:
             raise httpx.ConnectError("down", request=request)
         token = request.headers["authorization"].removeprefix("Bearer ")
         self.reads.append(token)
+        if self.reading is not None:
+            happens, self.reading = self.reading, None
+            happens()
         if token in self.refused:
             return httpx.Response(401, json={"error": {"type": "authentication_error"}})
         if token in self.forbidden:
             return httpx.Response(403, json={"error": {"type": "permission_error"}})
+        if self.empty:
+            return httpx.Response(200, json={})
         return httpx.Response(200, json=USAGE if request.url.host == "chatgpt.com" else FIRST_WINDOWS)
 
     def client(self) -> httpx.AsyncClient:
@@ -350,6 +359,31 @@ def test_a_newer_login_that_wins_over_a_refused_renewal_is_not_reported(store_ds
         assert await scene.causes() == []
         assert (True, None) in await scene.items()
         assert need.unmeasurable(scene.env.context) == []
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_new_login_that_does_not_open_is_not_judged_by_the_one_before(store_dsn: str, kind: str, owner: str) -> None:
+    """A login without a refresh token ends soon, and a new one is stored under a key this device does not hold. The end
+    of the old one is no need of the new one: the hub would count it for that (`agent_hub.models.access.LOGIN_CAUSES`)
+    and cross from an own login to the organization's subscriptions without a consent."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        primary = kind == PROGRAM_KIND and owner == ALICE
+        ends = {**login_of(kind, "0"), "expires_at": time_text(NOW + 3600)}
+        del ends["refresh_token"]
+        scene.hub.add(ends, owner=owner, kind=kind, primary=primary, version=2, record_id=scene.id)
+        await scene.tick(NOW)
+        assert await scene.causes() == ["token_expiring"]
+        before = await scene.items()
+        scene.hub.add(
+            login_of(kind, "new"), owner=owner, kind=kind, primary=primary, version=3, epoch=2, record_id=scene.id
+        )
+        for at in range(int(NOW + POLL_S), int(NOW + 7200), 300):
+            await scene.tick(float(at))
+        assert await scene.items() == before
 
     run(store_dsn, kind, owner, body)
 

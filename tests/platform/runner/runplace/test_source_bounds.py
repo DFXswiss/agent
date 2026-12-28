@@ -264,6 +264,108 @@ def test_a_hub_that_is_away_or_busy_is_asked_again_and_a_refusal_ends_the_run() 
     assert hub.actions() == [*["poll"] * 4, "close"]
 
 
+SILENT = [HubRefusal(400, "request_invalid"), {"state": "closed"}]
+"""A hub that answers the ticket no more: its switch went off, or it closed the ticket."""
+
+
+@pytest.mark.parametrize("silent", SILENT)
+@pytest.mark.parametrize("state", ["running", "ended"])
+def test_a_command_that_started_is_never_tried_again_when_the_hub_answers_no_more(state: str, silent: Any) -> None:
+    """Red before: the run failed retryable, and the operation's next attempt ran the command a second time on the
+    session's own device. It ends as one whose target the hub lost after the start."""
+    hub = Hub([placed(state), silent])
+    made, _logs = make(hub, connect=streams(End([])))
+    ended = go(made, Path("unused"))
+    lost, _logs = make(Hub([placed("running"), placed("lost")]))
+    assert ended == go(lost, Path("unused"))
+    assert (ended["state"], ended["reason"], ended["tail"]) == ("error", "vm_lost", source.MAY_HAVE_RUN)
+    assert hub.actions() == ["poll", "poll", "cancel:operation_ended", "close"]
+
+
+@pytest.mark.parametrize("silent", SILENT)
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_command_that_cannot_have_started_may_be_tried_again(tmp_path: Path, state: str, silent: Any) -> None:
+    """The target never got the whole workspace: without its last record nothing starts."""
+    made, _logs = make(Hub([placed(state), silent]), connect=streams(End([], fail_send=stream.StreamBroken("gone"))))
+    with pytest.raises(OperationFailed) as failed:
+        go(made, exported(tmp_path))
+    assert failed.value.retryable
+
+
+@pytest.mark.parametrize("silent", SILENT)
+def test_a_workspace_that_was_sent_whole_may_have_started_its_command(tmp_path: Path, silent: Any) -> None:
+    """The target has not answered `S`, and the hub's last word was `accepted`: unknown, so never a second start."""
+    made, _logs = make(Hub([placed("accepted"), silent]), connect=streams(End([])))
+    assert go(made, exported(tmp_path))["reason"] == "vm_lost"
+
+
+@pytest.mark.parametrize("silent", SILENT)
+def test_a_new_attempt_says_that_the_one_before_never_started(tmp_path: Path, silent: Any) -> None:
+    """The hub places a run again only after an attempt that ended before its start."""
+    again = {**placed("placed"), "placement_id": OWN}
+    made, _logs = make(Hub([placed("accepted"), again, silent]), connect=streams(End([])))
+    with pytest.raises(OperationFailed) as failed:
+        go(made, exported(tmp_path))
+    assert failed.value.retryable
+
+
+@pytest.mark.parametrize("begun", [False, True])
+def test_a_run_taken_up_after_a_restart_may_have_started_its_command(begun: bool) -> None:
+    """`begun`: the hub had named an attempt before the restart, and this runner has not heard of it since."""
+    made, _logs = make(Hub([HubRefusal(400, "request_invalid")]))
+    run = made.run("run-1", ORDER, Path("unused"), stopped=lambda: None, begun=begun)
+    if begun:
+        assert asyncio.run(run)["reason"] == "vm_lost"
+        return
+    with pytest.raises(OperationFailed) as failed:
+        asyncio.run(run)
+    assert failed.value.retryable
+
+
+@pytest.mark.parametrize(
+    ("answers", "sent", "unstarted"),
+    [
+        ([placed("accepted"), HubRefusal(400, "request_invalid")], False, True),
+        ([{"state": "unplaced", "reason": "busy"}], False, True),
+        ([placed("accepted"), {"state": "unplaced", "reason": "busy"}], True, False),
+        ([placed("accepted"), {"state": "impossible", "reason": "wait"}], True, True),
+        ([placed("lost", duplicate=True)], False, False),
+    ],
+    ids=["never sent", "never placed", "sent, then no word", "ended by the hub", "another start"],
+)
+def test_a_failed_run_says_whether_its_command_is_proven_never_to_have_started(
+    tmp_path: Path, answers: list[Any], sent: bool, unstarted: bool
+) -> None:
+    """The proofs are a closed list; what is not on it is none, whatever the failure's code says."""
+    end = End([], fail_send=None if sent else stream.StreamBroken("gone"))
+    made, _logs = make(Hub(answers), connect=streams(end), queue_seconds=5.0)
+    with pytest.raises(OperationFailed):
+        go(made, exported(tmp_path))
+    assert made.unstarted is unstarted
+
+
+def test_a_target_that_still_waits_for_a_workspace_that_is_gone_never_started(tmp_path: Path) -> None:
+    """Also for a run taken up after a restart, whose command may have started for all this runner knew."""
+    made, _logs = make(Hub([placed("accepted")]), connect=streams(End([])))
+    with pytest.raises(OperationFailed) as failed:
+        asyncio.run(made.run("run-1", ORDER, tmp_path / "gone.tar", stopped=lambda: None, begun=True))
+    assert (failed.value.message, made.unstarted) == (source.GONE, True)
+
+
+def test_a_failure_nobody_foresaw_after_the_start_proves_nothing(tmp_path: Path) -> None:
+    """The store fails while the target's result is recorded: the command ran."""
+
+    async def fails(_result: Mapping[str, Any]) -> None:
+        raise RuntimeError("the store is away")
+
+    hub = Hub([placed("ended")])
+    made, _logs = make(hub)
+    made.connect = streams(End([result_record(made, {"state": "passed", "exit_code": 0})]))
+    with pytest.raises(RuntimeError):
+        go(made, exported(tmp_path), record=fails)
+    assert made.unstarted is False
+
+
 def test_a_run_stopped_before_its_first_ask_sends_nothing() -> None:
     hub = Hub([{"state": "unplaced", "reason": "busy"}])
     made, _logs = make(hub)
@@ -523,9 +625,21 @@ def test_a_transfer_and_its_result_in_order_are_recorded_before_the_target_learn
     assert logs[0].startswith(f"runner.runplace transferred placement_id={PLACEMENT} device_id={TARGET} bytes=")
 
 
-def test_an_attempt_the_hub_cancelled_ends_the_run() -> None:
-    made, _logs = make(Hub([placed("cancelled")]))
-    assert go(made, Path("unused"))["state"] == "cancelled"
+@pytest.mark.parametrize("reason", [None, "operation_ended", "session_ended"])
+def test_an_attempt_the_hub_cancelled_ends_the_run(reason: str | None) -> None:
+    made, _logs = make(Hub([placed("cancelled", reason=reason)]))
+    ended = go(made, Path("unused"))
+    assert (ended["state"], ended["reason"], ended["tail"]) == ("cancelled", "cancelled", "")
+
+
+def test_a_run_the_switch_cut_off_is_lost_also_when_it_is_on_again_before_the_next_ask() -> None:
+    """Red before: the source missed the time the switch was off and answered `cancelled`, though nobody had cancelled
+    the run."""
+    hub = Hub([placed("running"), placed("cancelled", reason=source.SWITCHED_OFF)])
+    made, logs = make(hub)
+    ended = go(made, Path("unused"))
+    assert (ended["state"], ended["reason"], ended["tail"]) == ("error", "vm_lost", source.MAY_HAVE_RUN)
+    assert logs == [f"runner.runplace lost placement_id={PLACEMENT} device_id={TARGET}"]
 
 
 def test_a_result_of_a_target_without_verified_keys_is_not_taken() -> None:

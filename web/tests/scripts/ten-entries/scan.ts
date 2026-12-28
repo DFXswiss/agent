@@ -2,15 +2,16 @@
 // more than ten entries of a list outside a list page, or offers a control for further entries. It reads the source as
 // text, so it finds what the source says; what only a running page shows is found by the volume suite (`calm.ts`).
 //
-// - `list`: the windowed list (`<WindowedList`) and the section around it (`<FullListSection`), which show as many rows
-//   as there are. They belong to a list page only (`LIST_PAGES`).
+// - `list`: the windowed list (`<WindowedList`), which shows as many rows as there are. It belongs to a list page only
+//   (`LIST_PAGES`).
 // - `form`: a component that is told to bring rows on request only (`byHand` of `WindowedList`, also where a component
 //   passes it on): the page shows something below the list, which rows that come by themselves would push away. The
 //   place is open until its list has ten entries and a list page of its own; the form goes with the last one.
 // - `limit`: a `<ResponsiveTable` or an `<OverviewList` whose `limit` is not a number of at most ten, or that takes its
 //   attributes from a value the source does not spell out there (`{...props}`), which may hold a `limit`. Without a
-//   `limit` both show ten (their default, held by `ten-entries.test.ts`), so that is no place.
-// - Any of the four components under another name (`import { WindowedList as Rows }`, `const Rows = WindowedList`) is a
+//   `limit` both show ten (their default, held by `ten-entries.test.ts`), so that is no place. In a file of
+//   `LIST_PAGES` the table shows the rows of the list's window, which bounds them itself.
+// - Any of the three components under another name (`import { WindowedList as Rows }`, `const Rows = WindowedList`) is a
 //   place of the same kind: under its new name nothing else here would find it.
 // - `request`: a module with a preview and no list page that asks the hub for more than ten entries, itself or through
 //   a module of `src/core/` it imports. A number that comes from elsewhere is found where the page asks for it: the
@@ -27,6 +28,18 @@ export const MOST = 10;
 /** The files whose windowed list is that of a list page, each with its reason. */
 export const LIST_PAGES: Readonly<Record<string, string>> = {
   'src/ui/calm/FullListPage.tsx': 'the shell of every list page',
+  'src/ui/screens/community/Messages.tsx': 'the conversation of the community, nothing below it',
+  'src/ui/screens/notifications/NotificationsScreen.tsx': 'the notifications of the user, a page of their own',
+  'src/ui/screens/starts/StartsScreen.tsx': 'the one tree of the starts of an organization, a page of its own',
+  'src/ui/screens/tasks/TableView.tsx': 'the table of the Tasks page, a mode of its one list, nothing below it',
+  'src/ui/screens/tasks/TaskCardTable.tsx':
+    '`TaskCardList`, the task list as a card table on its list pages; `TaskCardTable` shows ten',
+  'src/ui/screens/tasks/TaskTable.tsx': 'the task list on its list pages; every other page has its form `short`',
+  'src/ui/screens/support/SupportScreen.tsx': 'the released workgroups and the tasks of one, each a page of its own',
+  'src/ui/task-tabs/chat/Timeline.tsx': 'the conversation of a task or a session, older items come by scrolling',
+  'src/ui/whiteboard/BoardEntries.tsx': 'the notes of a whiteboard on its own page, nothing below them',
+  'src/ui/screens/home/AttentionGroup.tsx':
+    'the one list of a page of a situation (`/o/:org/situation`, `?situation=` of the Tasks page), the rest are links',
   'src/ui/screens/subscriptions/SubscriptionsAllScreen.tsx':
     'the list page "All subscriptions", which gives the shell its own body (nothing stands below the rows)',
 };
@@ -35,7 +48,7 @@ export const LIST_PAGES: Readonly<Record<string, string>> = {
 const CONTROLS = ['WindowMoves'];
 
 /** The lists that show as many rows as there are, and the previews that show at most their `limit`. */
-const LONG = ['WindowedList', 'FullListSection'];
+const LONG = ['WindowedList'];
 const SHORT = ['ResponsiveTable', 'OverviewList'];
 
 type Sources = ReadonlyMap<string, string>;
@@ -214,17 +227,17 @@ export function places(sources: Sources, table: string, more: readonly string[])
         for (const [name, times] of formed) add(file, 'form', name, times);
       }
       const known = seen(text, all);
-      const short = SHORT.flatMap((name) => tags(text, name));
+      const short = file in LIST_PAGES ? [] : SHORT.flatMap((name) => tags(text, name));
       const limits = short
         .map((tag) => attribute(tag, 'limit'))
         .filter((limit) => limit !== null)
         .filter((limit) => (valueOf(limit, known) ?? Infinity) > MOST);
       const spreads = short.flatMap((tag) => parts(tag).spreads).filter(mayLimit);
       limits.push(...spreads.map((spread) => `...${spread}`));
-      for (const name of SHORT) limits.push(...aliases(text, name));
+      if (!(file in LIST_PAGES)) for (const name of SHORT) limits.push(...aliases(text, name));
       for (const limit of new Set(limits)) add(file, 'limit', limit, limits.filter((other) => other === limit).length);
       const preview = /<(?:CalmOverview|Overview|OverviewList)[\s<>]/.test(text);
-      const page = /<(?:FullListPage|FullListSection|WindowedList)[\s<>]/.test(text);
+      const page = /<(?:FullListPage|WindowedList)[\s<>]/.test(text);
       if (preview && !page) {
         if (asksFor(text, all) > MOST) add(file, 'request', file, 1);
         for (const module of new Set(imports(file, text, sources)))

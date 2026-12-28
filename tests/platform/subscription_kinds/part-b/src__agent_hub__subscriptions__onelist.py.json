@@ -1,0 +1,7 @@
+{
+  "source": "src/agent_hub/subscriptions/onelist.py",
+  "why": "The one list reads the records of one kind by a rule of their own.",
+  "found": {
+    "alias": 2
+  }
+}

@@ -8,7 +8,6 @@ failed `guest_unreachable` while they worked. Each was restarted by a person; no
 
 from __future__ import annotations
 
-import secrets
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -22,6 +21,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.failover.test_sweep import context_object
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.scheduler.access_cases import FIRST, PROGRAMS, SECOND, Case, lacking, started, stored
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
 
 FIELDS = "id, state, state_reason, device_id, recovery_of, recovery_cause, recovery_attempt, failover_of, not_before"
@@ -457,32 +457,25 @@ def test_a_person_who_writes_ends_the_wait(desk: Desk) -> None:
     assert pending(desk, task, attempt["id"]) == prompt_ids(desk, task)
 
 
-def store_model_credential(desk: Desk) -> None:
-    now = desk.hub.clock()
-    desk.execute(
-        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
-        " is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, '{}', %s, %s, %s, %s, true)",
-        new_id(),
-        desk.scene.writer.id,
-        secrets.token_bytes(40),
-        secrets.token_bytes(64),
-        now - timedelta(hours=1),
-        now - timedelta(hours=1),
-    )
-
-
-def test_a_model_sign_in_the_platform_could_not_use(desk: Desk) -> None:
-    """`model_access_unavailable` although the owner holds a model credential: the platform could not use it (a lost
-    or unreadable sign-in) - started again. Without any credential the owner must connect one first (ADR-079)."""
-    task, first = desk.started()
-    desk.transition(first, "failed", "model_access_unavailable")
+@pytest.mark.parametrize("case", PROGRAMS.values(), ids=PROGRAMS)
+def test_a_model_sign_in_the_platform_could_not_use(desk: Desk, case: Case) -> None:
+    """A session of either agent program found no access although the owner holds a model credential: the
+    platform could not use it (a lost or unreadable sign-in) - started again. Without any credential the owner
+    must connect one first (ADR-079), and the other program's credential serves the task no better."""
+    other_kind = (SECOND if case is FIRST else FIRST).kind
+    owner = str(desk.scene.writer.id)
+    stored(desk, owner, other_kind, desk.hub.clock() - timedelta(hours=1))
+    task, first = started(desk, case)
+    lacking(desk, case, first)
+    desk.transition(first, "failed", case.reason)
     assert len(mains(desk, task)) == 1
-    assert task_state(desk, task) == ("failed", "model_access_unavailable")
-    store_model_credential(desk)
+    assert task_state(desk, task) == ("failed", case.reason)
+    stored(desk, owner, case.kind, desk.hub.clock() - timedelta(hours=1))
     desk.offline(desk.scene.other_device)  # one device: the second task's session reports from it (ADR-1452)
-    other, second = desk.started()
-    desk.transition(second, "failed", "model_access_unavailable")
-    assert mains(desk, other)[-1]["recovery_cause"] == "model_access_unavailable"
+    other, second = started(desk, case)
+    lacking(desk, case, second)
+    desk.transition(second, "failed", case.reason)
+    assert mains(desk, other)[-1]["recovery_cause"] == case.reason
 
 
 @pytest.mark.parametrize("case", ["stopped_by_user", "stopping", "closed", "child", "older", "interrupted", "nothing"])

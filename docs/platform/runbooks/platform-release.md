@@ -24,6 +24,8 @@ releases a commit of `main` by hand with the steps of §0, and only after the ap
 The release without SSH, one approval of the merged commit on the approval page and the device's gate deploying it,
 is not yet switched on on the device:
 [production-release-without-ssh.md](production-release-without-ssh.md).
+The one-step release, one approval before the merge on the page of the release pull request:
+[one-step-release.md](one-step-release.md).
 
 A commit reaches `staging` and `main` only through
 the release pull requests `develop` -> `staging` and `staging` -> `main`, which only the release automation opens

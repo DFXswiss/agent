@@ -41,7 +41,7 @@ readings are kept with the record (`subscription_quota`), those of its primary o
 - `store_family_reading(connection, ...)` / `family_reading(...)`: the `quota` item with `family` (a subscription login
   of the second agent program, owner decision of 2026-12-14), kept in `subscription_quota` with the record it names -
   without a named one (an older runner) with the one record that runner reads -, and read back for the decision of the
-  family's own step (`agent_hub.models.access.program_step`). `record_keys(...)`: the limit keys of a named record.
+  family's own step (`agent_hub.models.access.own_step`). `record_keys(...)`: the limit keys of a named record.
 - `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
   their newest readings and stored needs in one read, the rows of "My subscriptions" of the second agent program
   (`agent_hub.subscriptions.summary.program_rows`).
@@ -71,6 +71,7 @@ from agent_hub.credentials.records import (
 )
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
+from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.models.quotas import further_state, own_usage
@@ -130,6 +131,20 @@ def owner_records(connection: Connection, owner: UUID, kind: str = SUBSCRIPTION)
         (owner, kind),
     ).fetchall()
     return [identity_of(row) for row in rows]
+
+
+def place(identity: Identity) -> tuple[int, int]:
+    """The place of a record in the order of `owner_records` (`agent_hub.events.ordered`)."""
+    return ordered.newest(identity.updated_at, identity.id)
+
+
+def placed(identity: Identity) -> tuple[int, int, int]:
+    """`place` in the form of a chosen list (`agent_hub.subscriptions.choice.PLACE`)."""
+    return (0, *place(identity))
+
+
+PLACE = (int, int)
+"""The types of `place`, for the cursor of a page."""
 
 
 def _primary_reading(connection: Connection, user: UUID) -> dict[str, Any] | None:
@@ -275,7 +290,7 @@ def rows_for(
     already (`owner_records`), so they are read once. Also the rows of an organization's records of both programs
     (`orgowned.org_records`), in the same statements: a record of the second program is judged as a further one, and the
     limits of its primary one are those under its ID and under the family's key of the organization, as the access
-    decision reads them (`agent_hub.models.access.org_program_step`). `held`: the limits that hold for the keys of
+    decision reads them (`agent_hub.models.access._program_reads`). `held`: the limits that hold for the keys of
     every record (`access_keys`) and for the owner's own one, when the caller read them already (`limits.active`).
     Nothing is read for no record."""
     if identities is not None and not identities:

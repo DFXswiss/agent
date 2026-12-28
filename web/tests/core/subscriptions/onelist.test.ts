@@ -3,11 +3,13 @@
 // before is mapped to the new shape - the organization's records of the second provider, the user's own login of it,
 // the source of its figures, a read and a removal by its ID. A hub that serves the one list is never asked twice, and
 // every other refusal is passed on.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
   asked,
   asOne,
+  NEED_LOADING,
+  needIn,
   orgList,
   OWN_LIST,
   ownList,
@@ -22,9 +24,15 @@ import { FakeClient } from '../tasks/world';
 const OWN = 'GET /v1/me/subscriptions';
 const ORG = 'GET /v1/orgs/o/subscriptions';
 const BY_KIND = '/v1/me/credentials/openai_subscription';
+const CREDENTIALS = 'GET /v1/me/credentials';
 const FIRST = { id: 'a', primary: true, version: 1, reading: null };
 const TS = '2026-12-27T08:00:00.000Z';
 const record = (id: string) => ({ header: { id, owner: 'u', version: 3, ts: TS }, ct: 'x', sig: 'y' });
+
+/** `GET /v1/me/credentials` with the time the hub stored the user's own login of the second provider. */
+const stored = (updated_at: unknown, kind = 'openai_subscription') => ({
+  credentials: [{ kind, version: 3, epoch: 1, updated_at }],
+});
 
 /** A hub that answers `routes`; `older`: it refuses the parameter of the one list as the hub does an unknown one. */
 function hub(routes: Record<string, unknown>, older = true) {
@@ -76,30 +84,140 @@ describe("the user's own list", () => {
 
   it('of an older hub holds the login of the second provider as a row, and only when there is one', async () => {
     const routes = { [OWN]: { subscriptions: [FIRST], own_addresses: [] } };
-    const found = await ownList(hub({ ...routes, [`GET ${BY_KIND}`]: { record: record('p') } }).context);
+    const own = { [`GET ${BY_KIND}`]: { record: record('p') }, [CREDENTIALS]: stored('2026-12-27T09:00:00.000Z') };
+    const found = await ownList(hub({ ...routes, ...own }).context);
     expect(found).toEqual({
       subscriptions: [
-        FIRST,
         {
           id: 'p',
           kind: 'openai_subscription',
           provider: 'openai',
           primary: true,
           version: 3,
-          updated_at: TS,
+          updated_at: '2026-12-27T09:00:00.000Z',
           // what the older hub does not say of it
           reading: null,
           need: null,
+          // what is still to be read is never "nothing needed", and its limits have no route by its ID
+          need_code: NEED_LOADING,
+          by_kind: true,
         },
+        FIRST,
       ],
       own_addresses: [],
+      older: true,
     });
-    expect(await ownList(hub(routes).context)).toEqual(routes[OWN]);
+    expect(await ownList(hub(routes).context)).toEqual({ ...routes[OWN], older: true });
     // a malformed answer is passed on as it is, for its reader to refuse
     for (const wrong of [null, { subscriptions: 'x' }]) {
       const { context, targets } = hub({ [OWN]: wrong });
       expect(await ownList(context)).toBe(wrong);
       expect(targets()).toHaveLength(2);
+    }
+  });
+});
+
+/** Four records in the order of the one list: the newest change first, then the ID descending. */
+const TIMES: Readonly<Record<string, string>> = { d: '12', c: '11', b: '11', a: '10' };
+const changed = (id: string) => ({ id, updated_at: `2026-12-27T${TIMES[id]!}:00:00.000Z` });
+const ids = (body: unknown) => (body as { subscriptions: { id: string }[] }).subscriptions.map((row) => row.id);
+
+describe('the order of both providers of an older hub', () => {
+  it.each(['d', 'c', 'b', 'a'])("puts the user's login %s where its last change belongs", async (id) => {
+    const first = Object.keys(TIMES).filter((other) => other !== id);
+    const own = { [`GET ${BY_KIND}`]: { record: record(id) }, [CREDENTIALS]: stored(changed(id).updated_at) };
+    const routes = { [OWN]: { subscriptions: first.map(changed) }, ...own };
+    expect(ids(await ownList(hub(routes).context))).toEqual(['d', 'c', 'b', 'a']);
+  });
+
+  const signedAt = (id: string, hour: string) => {
+    const sealed = record(id);
+    return { ...sealed, header: { ...sealed.header, ts: `2026-12-27T${hour}:00:00.000Z` } };
+  };
+
+  // the record stored last was signed first, whichever provider's it is
+  it.each([
+    ['first', 'user'],
+    ['second', 'user'],
+    ['first', 'organization'],
+    ['second', 'organization'],
+  ])("puts a record of the %s provider stored late by the hub's time (%s)", async (late, owner) => {
+    const [first, second] = late === 'first' ? ['d', 'b'] : ['b', 'd'];
+    const sealed = signedAt(second!, late === 'first' ? '13' : '09');
+    const subscriptions = [changed(first!), changed('a')];
+    const item = { ...changed(second!), kind: 'openai_subscription', record: sealed };
+    const own = { [`GET ${BY_KIND}`]: { record: sealed }, [CREDENTIALS]: stored(changed(second!).updated_at) };
+    const found =
+      owner === 'user'
+        ? await ownList(hub({ [OWN]: { subscriptions }, ...own }).context)
+        : await orgList(hub({ [ORG]: { subscriptions, program_records: [item] } }).context, 'o');
+    expect(ids(found)).toEqual(['d', 'b', 'a']);
+  });
+
+  it('puts the own login by the time it was signed when the hub names no other, and never loses the list', async () => {
+    const subscriptions = [changed('d'), changed('a')];
+    const time = changed('d').updated_at;
+    const unnamed = [new HubError('unavailable', 503), null, { credentials: [] }, stored(null), stored(time, 'github')];
+    for (const named of unnamed) {
+      const own = { [`GET ${BY_KIND}`]: { record: signedAt('p', '11') }, [CREDENTIALS]: named };
+      expect(ids(await ownList(hub({ [OWN]: { subscriptions }, ...own }).context))).toEqual(['d', 'p', 'a']);
+    }
+  });
+
+  it("mixes an organization's records, its primary one not before the others", async () => {
+    const second = (id: string) => ({
+      ...changed(id),
+      kind: 'openai_subscription',
+      primary: id === 'a',
+      record: record(id),
+    });
+    const answer = { subscriptions: ['d', 'b'].map(changed), program_records: ['a', 'c'].map(second) };
+    expect(ids(await orgList(hub({ [ORG]: answer }).context, 'o'))).toEqual(['d', 'c', 'b', 'a']);
+  });
+});
+
+describe('what the own login of the second provider needs at an older hub', () => {
+  const FIGURES = 'GET /v1/me/subscriptions/summary';
+  const NEED = { cause: 'provider_refused', blocker: 'manual', since: TS };
+  const figures = (row: object) => ({ general: { subscriptions: ['x', { key: 'p', ...row }] }, fable: null });
+  const own = async (answer: unknown) => {
+    const { context, client } = hub({ [FIGURES]: answer });
+    const found = (await needIn(context, 'p', () => true)) as { need?: unknown; need_code?: string };
+    expect(client.of(FIGURES)).toHaveLength(1);
+    return [found.need, found.need_code];
+  };
+
+  it('is what its figures name', async () => {
+    expect(await own(figures({ source: 'program', program: { need: NEED } }))).toEqual([NEED, undefined]);
+    expect(await own(figures({ source: 'program', program: { need: null } }))).toEqual([null, undefined]);
+    // another record's need is not its
+    expect(await own(figures({ key: 'q', source: 'program', program: { need: NEED } }))).toEqual([null, undefined]);
+  });
+
+  it('is not known while the figures cannot be read', async () => {
+    expect(await own(new HubError('rate_limited', 429))).toEqual([undefined, 'rate_limited']);
+    for (const wrong of [null, { general: null }, { general: { subscriptions: 'x' } }])
+      expect(await own(wrong)).toEqual([undefined, 'unavailable']);
+  });
+
+  it('is not asked for again once nobody waits for it', async () => {
+    const { context, client } = hub({ [FIGURES]: { order: { id: 'o' } } });
+    let waits = true;
+    const found = needIn(context, 'p', () => waits);
+    await vi.waitFor(() => expect(client.of(FIGURES).length).toBeGreaterThan(1));
+    waits = false;
+    expect(await found).toEqual({ need_code: 'unavailable' });
+    const asks = client.of(FIGURES).length;
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(client.of(FIGURES)).toHaveLength(asks);
+  });
+
+  it('is never asked for by the list itself', async () => {
+    const routes = { [OWN]: { subscriptions: [FIRST] }, [`GET ${BY_KIND}`]: { record: record('p') } };
+    for (const older of [true, false]) {
+      const { context, client } = hub(routes, older);
+      await ownList(context);
+      expect(client.of(FIGURES)).toEqual([]);
     }
   });
 });
@@ -121,13 +239,14 @@ describe("an organization's list", () => {
         ],
       },
     });
-    const found = (await orgList(context, 'o')) as Record<string, unknown> & { subscriptions: unknown[] };
+    const found = (await orgList(context, 'o')) as Record<string, unknown> & { subscriptions: { id?: string }[] };
+    const row = (id: string) => found.subscriptions.find((item) => item.id === id);
     const path = '/v1/orgs/o/subscriptions?records=sealed';
     expect(targets()).toEqual([`${path}&list=one`, path]);
     expect(found.subscriptions).toHaveLength(4);
-    expect(found.subscriptions[1]).toMatchObject({ id: 'p', provider: 'openai', primary: false, reading: { r: 1 } });
-    expect(found.subscriptions[1]).not.toHaveProperty('record');
-    expect(found.subscriptions[2]).toMatchObject({ id: 'q', provider: 'openai', primary: true, reading: null });
+    expect(row('p')).toMatchObject({ provider: 'openai', primary: false, reading: { r: 1 } });
+    expect(row('p')).not.toHaveProperty('record');
+    expect(row('q')).toMatchObject({ provider: 'openai', primary: true, reading: null });
     // a record without its header has no ID, so nothing reads it
     expect([...sealedRecords(found)]).toEqual([
       ['a', record('a')],
@@ -171,11 +290,12 @@ describe('a subscription by its ID', () => {
   const path = '/v1/subscriptions/p';
   const stored = { [`GET ${path}`]: gone, [`DELETE ${path}`]: gone, [`DELETE ${BY_KIND}`]: {} };
 
-  it("is read and removed by its kind where an older hub does not serve the second provider's by its ID", async () => {
+  it("is read by its kind where an older hub does not serve the second provider's by its ID, and not removed", async () => {
     const { context, client } = hub({ ...stored, [`GET ${BY_KIND}`]: { record: record('p') } });
     expect(await readById(context, 'p', true)).toEqual({ owner_id: 'u', primary: true, record: record('p') });
-    await removeById(context, 'p', true);
-    expect(client.of(`DELETE ${BY_KIND}`)).toHaveLength(1);
+    // that hub removes whatever login is there, also one that replaced this one meanwhile: it is never asked to
+    await expect(removeById(context, 'p', true)).rejects.toMatchObject({ code: 'removal_hub_outdated' });
+    expect(client.of(`DELETE ${BY_KIND}`)).toHaveLength(0);
   });
 
   it('is gone when that login is another one or none, and of the first provider at once', async () => {

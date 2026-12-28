@@ -527,7 +527,7 @@ Decision:
   Its **model access** is re-scoped: a main session whose effective profile is the built-in
   `orchestrator` (no operation type) in the private organization of its owner in the verified log (private, the owner
   its only active user member: `orgs.book.private_refusal`, the test of the main orchestrator's keys) takes the pool
-  (token files and shared subscriptions, `model.operator`) **of the first organization (by ID) of the owner that the
+  (further subscriptions with `use: pool`, until 2026-12-27 also token files, `model.operator`) **of the first organization (by ID) of the owner that the
   pool serves** (`agent_runner.model.hosted.pool_org`) - never the owner's own subscription or API key and never
   `platform` (that budget is the private organization's).
   The pool's own rules apply: the most room first, a pause

@@ -1,7 +1,7 @@
 // U-WEB-ui-chat: the task page with tabs, the chat timeline and every chat item (also with odd bodies), the composer
 // and the session controls with their failures, the usage slot, Markdown link rules and the Sessions tab in jsdom
 // against the core task world. The Playwright specs (`e2e/devices/{chat,sessions}.spec.ts`) run them against the hub.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -50,6 +50,7 @@ async function taskPage(
     ...(options.attention === undefined ? {} : { attention: options.attention }),
   }));
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({ sessions: [], next_before: null, total: 0 }));
   // the tab "Details" shows the task's links (ADR-455); a hub with the route needs no extra read of the task
   t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
   const search = options.search ?? '?tab=chat';
@@ -305,11 +306,11 @@ describe('chat timeline and items', () => {
     expect(screen.queryByTestId('chat.file')).toBeNull();
     fireEvent.click(screen.getByTestId('chat.files.toggle'));
     expect(screen.getAllByTestId('chat.file').map((item) => item.getAttribute('data-op'))).toEqual([
+      'edit',
+      'edit',
       'delete',
-      'edit',
-      'edit',
     ]);
-    expect(screen.getAllByTestId('chat.file')[0]).toHaveTextContent('Deleted');
+    expect(screen.getAllByTestId('chat.file')[2]).toHaveTextContent('Deleted');
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();
     expect(screen.getByTestId('chat.hook')).toHaveTextContent('Blocked: action');
     const statuses = oldestFirst(screen.getAllByTestId('chat.status'));
@@ -549,6 +550,73 @@ describe('chat timeline and items', () => {
     expect(screen.queryByTestId('chat.model-access')).toBeNull();
   });
 
+  it.each([
+    ['claude', 'subscription', 'a subscription'],
+    ['claude', 'api_key', 'an API key'],
+    ['openai', 'subscription', 'a subscription'],
+    ['openai', 'api_key', 'an API key'],
+  ])('shows the card for a task pinned to %s with %s that misses its access: %s', async (family, kind, asked) => {
+    const program = family === 'claude' ? 'claude-code' : 'codex-app-server';
+    const combination = { agent_program: program, provider_family: family, access_kind: kind, model_id: null };
+    const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
+    const { t } = await taskPage({ session: failed, task: { state: 'failed', combination } });
+    const card = screen.getByTestId('chat.model-access');
+    expect(card).toHaveTextContent(`Connect ${asked} – the task continues by itself`);
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
+    expect(within(card).getByTestId('chat.model-access.connect').textContent).toBe(`Connect ${asked}`);
+    act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
+    expect(screen.getByTestId('chat.model-access')).toHaveTextContent('the owner has been asked');
+    // a combination that misses something else is no matter of a login
+    const other = { ...failed, combination_detail: 'device_runtime' };
+    act(() => putSession(t.store, sessionRow(t, other) as never, [], 0));
+    expect(screen.queryByTestId('chat.model-access')).toBeNull();
+  });
+
+  it.each([
+    ['api_key', 'einen API-Schlüssel', 'API-Schlüssel verbinden'],
+    ['subscription', 'ein Abo', 'Abo verbinden'],
+    ['auto', 'ein Abo', 'Abo verbinden'],
+  ])('asks the owner of a task without a pin for the access of the preference %s: %s', async (access, asked, link) => {
+    const failed = { state: 'failed', state_reason: 'model_access_unavailable' };
+    const { t } = await taskPage({ session: failed, task: { state: 'failed' }, locale: 'de' });
+    const settings = { model_access: access };
+    act(() => t.store.update('me', (me) => ({ ...me, profile: { ...me.profile, settings } })));
+    const card = screen.getByTestId('chat.model-access');
+    expect(card).toHaveTextContent(`Verbinde ${asked} – die Aufgabe läuft von selbst weiter`);
+    expect(within(card).getByTestId('chat.model-access.connect').textContent).toBe(link);
+  });
+
+  it.each([
+    ['en', 'Choose another access, then write to the task', 'Choose another access'],
+    ['de', 'Wähle einen anderen Zugang und schreibe dann der Aufgabe', 'Anderen Zugang wählen'],
+  ] as const)('promises no continuation to an owner with DFX access alone (%s)', async (locale, asked, link) => {
+    const failed = { state: 'failed', state_reason: 'model_access_unavailable' };
+    const { t } = await taskPage({ session: failed, task: { state: 'failed' }, locale });
+    const settings = { model_access: 'platform' };
+    act(() => t.store.update('me', (me) => ({ ...me, profile: { ...me.profile, settings } })));
+    const card = screen.getByTestId('chat.model-access');
+    expect(card).toHaveTextContent(asked);
+    expect(card).not.toHaveTextContent(/by itself|von selbst/);
+    expect(within(card).getByTestId('chat.model-access.connect').textContent).toBe(link);
+    expect(within(card).getByTestId('chat.model-access.connect')).toHaveAttribute('href', '/subscriptions/access');
+  });
+
+  it('shows no card for a pinned access no login of the owner gives, and says it in German', async () => {
+    const failed = { state: 'failed', state_reason: 'combination_unavailable', combination_detail: 'credential' };
+    const pinned = (agent_program: string, provider_family: string, access_kind: string) => ({
+      state: 'failed',
+      combination: { agent_program, provider_family, access_kind, model_id: null },
+    });
+    await taskPage({ session: failed, task: pinned('claude-code', 'openrouter', 'platform') });
+    expect(screen.queryByTestId('chat.model-access')).toBeNull();
+    cleanup();
+    await taskPage({ session: failed, task: pinned('codex-app-server', 'openai', 'subscription'), locale: 'de' });
+    expect(screen.getByTestId('chat.model-access')).toHaveTextContent(
+      'Verbinde ein Abo – die Aufgabe läuft von selbst weiter, sobald eines verbunden ist, das ihr Agent nutzen kann.',
+    );
+    expect(screen.getByTestId('chat.model-access.connect')).toHaveTextContent('Abo verbinden');
+  });
+
   it('shows no model-access card without a main session', async () => {
     await taskPage({ session: null, task: { main_session_id: null } });
     expect(screen.queryByTestId('chat.model-access')).toBeNull();
@@ -655,7 +723,7 @@ describe('sessions tab', () => {
   it('says that the hub ended a session because its device failed (KOR-58)', async () => {
     const { t } = await taskPage({ session: { state: 'stopped', state_reason: 'device_failed' } });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
-    await screen.findByTestId('sessions.tree');
+    await screen.findByTestId('sessions.overview');
     sessionSheet(screen.getByTestId('sessions.node'));
     expect(screen.getByTestId('sessions.device-failed')).toHaveTextContent('Cancelled because the device failed');
     // another reason, or a live session: no such line
@@ -666,7 +734,7 @@ describe('sessions tab', () => {
   it('says that the hub moved a session after a release because its device was not updated in time', async () => {
     const { t } = await taskPage({ session: { state: 'stopped', state_reason: 'runner_not_updated' } });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
-    await screen.findByTestId('sessions.tree');
+    await screen.findByTestId('sessions.overview');
     sessionSheet(screen.getByTestId('sessions.node'));
     expect(screen.getByTestId('sessions.runner-not-updated')).toHaveTextContent(
       'Moved after a release: the device was not updated in time; it did not fail',
@@ -678,10 +746,10 @@ describe('sessions tab', () => {
     expect(screen.getByTestId('sessions.device-failed')).toBeInTheDocument();
   });
 
-  it('shows the tree with state, device and model, and an empty tab', async () => {
+  it('shows the sessions, the newest first, with state, device and model, and an empty tab', async () => {
     const { t } = await taskPage({ session: { model_id: 'claude-x' }, locale: 'de' });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
-    await screen.findByTestId('sessions.tree');
+    await screen.findByTestId('sessions.overview');
     act(() =>
       putSession(
         t.store,
@@ -691,12 +759,13 @@ describe('sessions tab', () => {
           depth: 1,
           device_id: null,
           state: 'suspended',
+          created_at: '2026-11-21T12:05:00.000Z',
         }) as never,
         [],
         0,
       ),
     );
-    const nodes = screen.getAllByTestId('sessions.node');
+    const nodes = screen.getAllByTestId('sessions.node').reverse();
     expect(nodes.map((node) => node.getAttribute('data-depth'))).toEqual(['0', '1']);
     // the model in its column; the device, the usage and the model in words in the row's sheet
     expect(within(nodes[0]!).getByTestId('sessions.model')).toHaveTextContent('claude-x');

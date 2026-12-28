@@ -53,10 +53,16 @@ SUMS = 7
 """accounts, admins, passkeys, removed passkeys, agents, inactive agents, sessions."""
 
 _REQUEST = (
-    "INSERT INTO hub.org_access_totals (org_id, requested_at) VALUES (%(org)s, %(now)s)"
+    "INSERT INTO hub.org_access_totals (org_id, requested_at) SELECT %(org)s, %(now)s"
+    " WHERE NOT EXISTS (SELECT 1 FROM hub.org_access_totals f WHERE f.org_id = %(org)s"
+    " AND f.requested_at >= %(now)s - make_interval(secs => %(renew)s))"
     " ON CONFLICT (org_id) DO UPDATE SET requested_at = EXCLUDED.requested_at"
     " WHERE hub.org_access_totals.requested_at < EXCLUDED.requested_at - make_interval(secs => %(renew)s)"
 )
+"""The ask. A fresh row gives the statement nothing to insert, so it neither locks nor writes: the read waits for no
+disk at its commit and for no other holder of the row (`ON CONFLICT` alone locks the row also when its `WHERE` then
+changes nothing). Of several requests that find the row stale at once one renews it: the others wait for its commit and
+find it fresh by the second `WHERE`."""
 
 _READ = (
     "SELECT counted_at, accounts, admins, passkeys, removed_passkeys, agents, inactive_agents, sessions, org_devices,"
@@ -69,9 +75,7 @@ _DUE = (
     " ORDER BY requested_at DESC, org_id LIMIT %(limit)s"
 )
 
-_STEP = (
-    "SELECT om.principal_id, om.role = 'admin', k.live, k.removed, a.active, a.inactive, s.sessions"
-    " FROM hub.org_member om"
+COUNTS = (
     " CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE removed_at IS NULL) AS live,"
     " count(*) FILTER (WHERE removed_at IS NOT NULL) AS removed"
     " FROM hub.passkey WHERE user_id = om.principal_id) k"
@@ -82,12 +86,20 @@ _STEP = (
     " JOIN hub.passkey pk ON pk.credential_id = bs.credential_id AND pk.user_id = bs.user_id"
     " AND pk.removed_at IS NULL"
     " WHERE bs.user_id = om.principal_id AND bs.ended_at IS NULL AND bs.expires_at > %(at)s) s"
+)
+"""The counts of the account `om.principal_id` at `%(at)s`: `k.live`, `k.removed`, `a.active`, `a.inactive` and
+`s.sessions`, each by one probe of an index of the user's ID (`passkey_user`, `agent_user`, `browser_session_live`). One
+rule for a step of the totals and for the figures of single members (`agent_hub.orgs.access`)."""
+
+_STEP = (
+    "SELECT om.principal_id, om.role = 'admin', k.live, k.removed, a.active, a.inactive, s.sessions"
+    f" FROM hub.org_member om{COUNTS}"
     " WHERE om.org_id = %(org)s AND om.kind = 'user' AND om.removed_seq IS NULL AND om.principal_id > %(after)s"
     " AND (SELECT p.disabled_at IS NULL FROM hub.principal p WHERE p.id = om.principal_id)"
     " ORDER BY om.principal_id LIMIT %(limit)s"
 )
-"""One step: the counts of the next `STEP_MEMBERS` enabled current user members after the cursor, each by one probe of
-its principal and of each index of its user ID (`passkey_user`, `agent_user`, `browser_session_live`)."""
+"""One step: the counts (`COUNTS`) of the next `STEP_MEMBERS` enabled current user members after the cursor, each by one
+probe of its principal."""
 
 _DEVICES = (
     "SELECT d.kind, count(*) FROM hub.org_member om JOIN hub.device d ON d.id = om.principal_id"

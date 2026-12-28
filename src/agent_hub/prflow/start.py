@@ -36,8 +36,10 @@ start still follows while the hub can send it (`store.LIVE_WINDOW`). The moment 
 start, the last reopening, and the last pass that saw no start belong to the head (`BLOCKED`: a hold, a conflict, light
 checks that are not missing). A start counts as carried out as `store.read_done` counts it, once it is claimed: its call
 may have been sent, and a run that never comes is the planner's `ci_recover`. One that was refused, failed or ended
-`stale` was not carried out; one that surely never left the hub is planned again (`dispatch`, "A lost start is planned
-again").
+`stale` was not carried out; one that surely never left the hub is planned again, and so is, a few times, one GitHub
+refused for its rate limit before it accepted any request of it (`dispatch`, "A lost start is planned again"). Once
+every attempt was lost, the question `ci_lost` follows on the kept facts too (`plan.record_dispatch`), also for a head
+without a record.
 """
 
 from __future__ import annotations

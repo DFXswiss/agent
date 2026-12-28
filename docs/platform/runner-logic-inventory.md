@@ -508,7 +508,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit, local-state, schedule
-  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (185), `REFUSED_MODEL` (181); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
+  - Where: `src/agent_runner/model/gateways.py` `misbound` (584), `_ended_misbound` (597), `check_binding` (613), `refresh` (621), `refresh_all` (663), `CHECKED` (125); `src/agent_runner/model/usage.py` `_foreign` (189), `REFUSED_MODEL` (185); `src/agent_runner/model/access.py` `Provisions.refused` (168), `bound` (339), `NOT_ALLOWED` (74)
   - Decides: at every renewal run, also for suspended sessions, that a session fails with `model_not_allowed` and its guest session is stopped when its gateway answered `400` for a model the device's catalog classes as another family, when its binding names another family than its access, or when its bound model is of the other family; a start or resume with such a binding is refused the same way.
   - Package: WP-21
 - ID: EB-01
@@ -1004,8 +1004,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, policy-check, local-state
-  - Where: `src/agent_runner/model/operator.py` `Pool.allows` (346), `Pool.allowed` (294), `Pool._sealed` (314), `Pool._listed` (310), `Pool.former` (303), `Pool.ended` (323), `Pool.unsettled` (336), `configured` (578)
-  - Decides: an organization gets token files by the verified platform log, else by the device's `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_ORGS`; a shared subscription by the hub's `orgs` row and the record's sealed `use`; when a release has ended.
+  - Where: `src/agent_runner/model/operator.py` `Pool.allows`, `Pool.allowed`, `Pool.seals`, `Pool.lists`, `Pool.ended`, `Pool.unsettled`
+  - Decides: an organization gets the pool by the verified platform log alone (until 2026-12-27 also by the device's environment list); a shared subscription by the hub's `orgs` row and the record's sealed `use`; when a release has ended, which for a token file is always.
   - Package: WP-21
 - ID: MQ-25
   - Risk: high
@@ -1018,8 +1018,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: measure-decide, threshold, local-state
-  - Where: `src/agent_runner/model/operator.py` `Pool.state` (346)
-  - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`) and only knows whether a token file is usable or ignored.
+  - Where: `src/agent_runner/model/operator.py` (the state of a token file, `Pool.state`, ended on 2026-12-27)
+  - Decides: the blocks and deferrals of an entry after `401`, `403` and `429` are kept by the hub (`agent_hub.models.limits`); the device reports what it observed (`access_observation`).
     A record the gateway answered itself (`gateway_refusal`, guest change OWN-REFUSAL) is no observation of the provider and is reported as no `access_observation`.
     A `401`, `403` or `402` of a further subscription also names the record version the gateway held (`record_version`, `src/agent_runner/model/orders.py` `provisioned` (491), `version_at` (510)): a measurement, and the hub judges what it means (ADR-818 §6, amendment 2026-12-14).
   - Package: WP-21
@@ -1042,14 +1042,14 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: choose, fallback, local-state, policy-check
-  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (166); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
+  - Where: `src/agent_runner/model/selection.py` `choose_model` (88), `platform_env` (94); `src/agent_runner/model/access.py` `serves` (474), `refusal` (483); `src/agent_runner/model/catalog.py` `load_catalog` (202); `src/agent_runner/model/provision.py` `platform_credential` (99), `_models` (118)
   - Decides: the owner's model when the device's catalog allows it for the access kind, else silently the kind's default; the allowed models, context limits and provider allow-list given to the gateway.
   - Package: WP-21
 - ID: MQ-31
   - Risk: high
   - Verdict: moves
   - Kind: estimate
-  - Where: `src/agent_runner/model/usage.py` `usage_item` (154), `COST_BASIS` (85); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (88)
+  - Where: `src/agent_runner/model/usage.py` `usage_item` (158), `COST_BASIS` (89); `src/agent_runner/model/catalog.py` `Catalog.list_cost_micro_usd` (112)
   - Decides: `cost_micro_usd` of every request: the provider's cost for `platform`, else tokens times the list price of the device's catalog; a model without price costs 0.
   - Package: WP-21
 - ID: MQ-33
@@ -1084,8 +1084,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: schedule, measure-decide, local-state
-  - Where: `src/agent_runner/quota/operator.py` `OperatorPoller.tick` (41)
-  - Decides: reads the usage endpoint of each token file and shared entry every 900 s and reports it (`operator_quota`); the hub decides exhaustion and choice on it (ADR-818), the device uses the reading for nothing else.
+  - Where: gone since 2026-12-27 (until then `quota/operator.py` `OperatorPoller.tick`)
+  - Decides: nothing any more: a token file is no subscription (ADR-538 section 5a) and no device reads or reports one; the entries of the pool are measured like every further subscription (MQ-47).
   - Package: WP-24
 - ID: MQ-50
   - Risk: high
@@ -1485,15 +1485,15 @@ covers that.
   - Risk: high
   - Verdict: removed
   - Kind: choose, admit, threshold, local-state
-  - Where: `src/agent_runner/config.py` `load_config` (417-430, 458-478, 493-496), `_operator` (779), `_operator_github` (819), `_URL_DEFAULTS` (194), `_usd_micro` (760); listed in `doctor/checks.py` `CREDENTIAL_SETTINGS` (168)
-  - Decides: Which provider endpoints and credentials the device uses, which organizations and users may use the operator's subscriptions and GitHub token, and the spend caps of DFX keys (5 USD headroom, 50 per organization, 1000 keys, 500 USD per day).
+  - Where: `src/agent_runner/config.py` `load_config` (417-430, 458-478, 493-496), `_operator_github` (819), `_URL_DEFAULTS` (194), `_usd_micro` (760); listed in `doctor/checks.py` `CREDENTIAL_SETTINGS` (168)
+  - Decides: Which provider endpoints and credentials the device uses, which organizations and users may use the operator's GitHub token, and the spend caps of DFX keys (5 USD headroom, 50 per organization, 1000 keys, 500 USD per day).
   - Package: WP-32
 - ID: MQ-27
   - Risk: high
   - Verdict: removed
   - Kind: local-state, threshold, retry-policy, fallback
-  - Where: `src/agent_runner/model/operator.py` `Pool.scan` (365), `Pool._entry` (409), `_stale` (908), `_fetch` (918), `_shared_entry` (943), `_expired` (987), `refresh_shared` (996), `ensure` (880); `src/agent_runner/model/access.py` `upstream_anthropic` (182)
-  - Decides: which files are tokens, when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s), and to which upstream URL the credential goes (the device's upstream setting, else the default).
+  - Where: `src/agent_runner/model/operator.py` `_stale`, `_fetch`, `_shared_entry`, `refresh_shared`, `ensure`; `src/agent_runner/model/access.py` `upstream_anthropic` (182)
+  - Decides: when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s), and to which upstream URL the credential goes (the device's upstream setting, else the default); no token file since 2026-12-27.
   - Package: WP-21
 - ID: MQ-38
   - Risk: high
@@ -4005,8 +4005,8 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: local-state, schedule
-  - Where: `src/agent_runner/metrics/sampler.py` `Sampler.operator` (241), `Sampler.tick` (258-262); `src/agent_runner/metrics/textfile.py` `_operator` (470), `_unmeasurable` (536), `_device` (241); `src/agent_runner/metrics/counters.py` `_operator_connects` (135)
-  - Decides: every 15 s to scan the operator's token directory (`pool.scan()`), and to export the platform key's spend, unmeasurable subscriptions and operator GitHub connects from this device.
+  - Where: `src/agent_runner/metrics/sampler.py` `Sampler.tick` (275-309); `src/agent_runner/metrics/textfile.py` `_unmeasurable` (570), `_device` (181); `src/agent_runner/metrics/counters.py` `_operator_connects` (138)
+  - Decides: every 15 s to export the platform key's spend, unmeasurable subscriptions and operator GitHub connects from this device (until 2026-12-27 also to scan the operator's token directory; a token file is no subscription any more, ADR-538).
   - Package: WP-16
 - ID: EA-04
   - Risk: low
@@ -4882,6 +4882,8 @@ covers that.
   - Items: GU-12
 - Module: `src/agent_guest/api_routes/orchestrator_mcp.py`
   - Items: none - forwards to tool
+- Module: `src/agent_guest/answers.py`
+  - Items: none - recognizes the form and the events of a provider's answer; decides nothing
 - Module: `src/agent_guest/antigravity_runtime.py`
   - Items: none - drives the third agent program over ACP with the hub's model and tool lists (rule E-76); checks each location of a permission request against the guest policy (like GU-04)
 - Module: `src/agent_guest/apisock.py`
@@ -6375,8 +6377,6 @@ covers that.
   - Items: MQ-49
 - Module: `src/agent_runner/quota/openrouter.py`
   - Items: MQ-47
-- Module: `src/agent_runner/quota/operator.py`
-  - Items: MQ-48
 - Module: `src/agent_runner/quota/parsers.py`
   - Items: none - parsing only
 - Module: `src/agent_runner/quota/program_quota.py`
@@ -6902,7 +6902,7 @@ covers that.
 - Module: `src/agent_runner/workvm/placed_source.py`
   - Items: none - carries out the hub's placement of a work VM on another device (ML-18) for the session on this one: it records the placement the hub names, sends the calls to its target, ends the placement with the VM, reports the placements it holds and ends the VM when the hub says that the placement ended; the hub decides what a missing one means, and the idle time is the hub's figure (WV-15)
 - Module: `src/agent_runner/workvm/placed_target.py`
-  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that a running placement does not outlive a restart of the daemon, so no command runs twice
+  - Items: none - carries out the work VMs the hub placed on this device (ML-18) and reports their life: the hub decides the device, the size, the lease and the end; what the device answers itself is its physical check (`WorkVms.obtain`) and that it serves no running placement on after a restart of the daemon, so no command runs twice; whether and until when a disk stays is the hub's answer
 - Module: `src/agent_runner/workvm/proof.py`
   - Items: WV-52
 - Module: `src/agent_runner/workvm/reconcile.py`
@@ -6915,7 +6915,7 @@ covers that.
   - `TIMEOUT_MAX` (transport): the longest timeout a sealed call may name; the target refuses a call outside the closed shapes of `KINDS` or beyond it (zero trust, ADR-820 section 3)
   - `MARGIN` (transport): how long the source waits beyond the call's own timeout for the next record of its answer before it counts the stream as broken
   - `IDLE_SECONDS` (transport): how long the source keeps the calls stream open after the last call answered, so the calls of one tool call share a stream and an idle session holds no place of a device socket
-  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent) before the start counts as failed; it is never repeated
+  - `START_SECONDS` (transport): how long the source waits for the stream and for the start of a long-lived process (the screencast, the relay of a job's SSH agent, the connection of a person to the browser's screen) before the start counts as failed; it is never repeated
   - `END_SECONDS` (transport): how long a process that was killed waits for its end over the stream before it counts as ended
   - `WINDOW_BYTES`, `PIECE_BYTES` (format): the bytes of one direction of a long-lived process that may be on their way, so a slow reader holds no other call and no memory beyond it
   - `OPEN_PROCESSES` (physics): the processes one placement runs at once on the target, a bound of the device's own processes (ADR-820 section 3); beyond it the start is refused visibly (`process_limit`)

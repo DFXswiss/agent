@@ -130,6 +130,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
   if (!options.unnamed)
     putEvents(t.store, t.org, [event(1, { kind: 'wg.profile', wg: t.wg, author: t.me.id }, { name: 'Default' })]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+  t.client.on(`GET /v1/orgs/${t.org}/tasks`, () => ({ tasks: [], next_before: null, total: 0 }));
   t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
   // the reader's waiting tasks (Home's card "Waiting for you" and the badge of Home) are 4; every other list is empty
   t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
@@ -330,16 +331,12 @@ describe('the numbers and the other organizations of the situations', () => {
     expect([...order].sort()).toEqual([...TILES].sort());
   });
 
-  it('names the other organizations with tasks of the situation on its sub-page while the switch is on', async () => {
+  it('leads to the other organizations with tasks of the situation from its sub-page while the switch is on', async () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation?show=done`);
     const elsewhere = await screen.findByTestId('overview.elsewhere');
-    expect(within(elsewhere).getByTestId('overview.elsewhere.toggle')).toHaveTextContent('In other organizations (1)');
-    fireEvent.click(within(elsewhere).getByTestId('overview.elsewhere.toggle'));
-    const [other] = within(elsewhere).getAllByTestId('overview.elsewhere.org');
-    expect(other).toHaveAttribute('href', `/o/${OTHER}/situation?show=done`);
-    expect(other).toHaveAttribute('data-count', '5');
-    expect(other).toHaveTextContent(/^5 in another organization: /);
+    expect(elsewhere).toHaveTextContent(/^In other organizations \(1\)$/);
+    expect(elsewhere).toHaveAttribute('href', `/o/${t.org}/situation/organizations?show=done`);
   });
 
   it('names no other organization where none has tasks of the situation, and the others with the switch off too', async () => {
@@ -720,32 +717,16 @@ describe('the numbers of a situation on its sub-page', () => {
     expect(link).not.toHaveAttribute('data-total');
   };
 
-  it('lead an operator to the list as well while the list the figures wait for cannot be read', async () => {
+  it("lead an operator to the list with the hub's number although the list itself cannot be read", async () => {
     const t = await world(true);
     await operatorOf(t);
+    own(t, 2);
     t.client.on(LIST, unavailable);
     mount(t, `/o/${t.org}/situation?show=decision`);
-    await screen.findByTestId('home.situation.subscriptions');
-    plain();
-    // the figures were never asked for: only the failed list says that their number is not known
-    expect(t.client.of(FIGURES)).toHaveLength(0);
-    // the list is there again: the way stays until the figures answer, and also when they fail
-    let fail: () => void = () => undefined;
-    t.client.on(LIST, () => ({ subscriptions: [] }));
-    t.client.on(FIGURES, () => new Promise((_, reject) => (fail = () => reject(new HubError('unavailable', 503)))));
-    signal(t, 1);
-    // asked for with the rows the list names and again with its opened records: only the newest answer counts
-    await waitFor(() => expect(t.client.of(FIGURES)).toHaveLength(2));
-    plain();
-    await act(async () => fail());
-    plain();
-    own(t, 2);
-    signal(t, 2);
+    // the figures wait for no list and send no name
     await waitFor(() => expect(screen.getByTestId('home.situation.subscriptions')).toHaveAttribute('data-total', '2'));
-    // a later list fails: the number of before counts nothing any more
-    t.client.on(LIST, unavailable);
-    signal(t, 3);
-    await waitFor(plain);
+    for (const { target } of t.client.of(FIGURES))
+      expect(new URLSearchParams(target.split('?')[1]).has('names')).toBe(false);
   });
 
   it('lead to the list after a failed refresh, whatever number an earlier read named', async () => {
@@ -807,7 +788,7 @@ describe('the numbers of a situation on its sub-page', () => {
 });
 
 describe('the other organizations on the sub-page of every person', () => {
-  it('names them with their open tasks while the switch is on, each a link to its people, in German too', async () => {
+  it('leads to them while the switch is on, in German too', async () => {
     const t = await world(true);
     const served = t.client.routes.get('GET /v1/me/attention/summary')!;
     t.client.on('GET /v1/me/attention/summary', async (body, target) => {
@@ -822,18 +803,11 @@ describe('the other organizations on the sub-page of every person', () => {
     mount(t, `/o/${t.org}/people`);
     const elsewhere = await screen.findByTestId('overview.elsewhere');
     expect(screen.getByTestId('home.people.intro')).toContainElement(elsewhere);
-    expect(within(elsewhere).getByTestId('overview.elsewhere.toggle')).toHaveTextContent('In other organizations (1)');
-    fireEvent.click(within(elsewhere).getByTestId('overview.elsewhere.toggle'));
-    const links = within(elsewhere).getAllByTestId('overview.elsewhere.org');
-    expect(links).toHaveLength(1);
-    expect(links[0]).toHaveAttribute('href', `/o/${OTHER}/people`);
-    expect(links[0]).toHaveAttribute('data-count', '3');
-    expect(links[0]).toHaveTextContent(/^3 in another organization: /);
+    expect(elsewhere).toHaveTextContent(/^In other organizations \(1\)$/);
+    expect(elsewhere).toHaveAttribute('href', `/o/${t.org}/situation/organizations?by=person`);
     cleanup();
     mount(t, `/o/${t.org}/people`, 'de');
-    expect(
-      within(await screen.findByTestId('overview.elsewhere')).getByTestId('overview.elsewhere.toggle'),
-    ).toHaveTextContent('In anderen Organisationen (1)');
+    expect(await screen.findByTestId('overview.elsewhere')).toHaveTextContent(/^In anderen Organisationen \(1\)$/);
   });
 
   it('names none where no other organization has open tasks, and none while the switch is off', async () => {

@@ -7,6 +7,7 @@ session with the title of each task the user reads, and narrows to one session o
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -23,8 +24,9 @@ from .fakes.sessions import state_of as sessions_of
 from .fakes.subscriptions import add, second, state_of
 from .hubfake import HubFake, Json, User
 from .seeding import default_wg, new_task
+from .test_admit import team
 from .test_orgsubs import _jwt
-from .test_subscriptions import body, reading, sealed
+from .test_subscriptions import _sealed_for, _shared_row, body, reading, sealed
 
 CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 SPAN = {"first_at": "2026-12-04T10:00:00.000Z", "last_at": "2026-12-04T10:05:00.000Z"}
@@ -103,6 +105,189 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
     ):
         sessions_of(hub).served[session] = broken
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
+
+
+def test_the_one_in_use_now_takes_the_address_of_the_entry_of_its_owner(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """A record that was transferred during the session has one entry per owner at the use."""
+    record = uuid7()
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    now = {**_served(record, uuid7(), 0.5), "address": {"sealed": None, "missing": "owner"}}
+    before = {**_served(record, uuid7(), 0.5), "address": {"sealed": None, "missing": "absent"}}
+    sessions_of(hub).served[session] = _block("subscription", _now(now), now, before)
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    found = shown["subscriptions"]
+    titles = [subaddresses.missing(reason, record)["title"] for reason in ("owner", "absent")]
+    assert titles[0] != titles[1]
+    assert [item["title"] for item in found["served"]] == titles
+    assert found["now"]["title"] == titles[0]
+
+
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_subscription_the_user_gave_away_is_a_shared_one_named_by_the_address_its_entry_carries(
+    tool: Tool, hub: HubFake, account: User, provider: str
+) -> None:
+    """The user held it at the use and holds another one of the same program now, which stays the user's own: `own`
+    false with the label and no owner, as every shared one, and as title the address the hub returns with the entry, or
+    why there is none; "no longer in your list" only for an entry of an older hub that carries neither."""
+    acme = team(tool, "Acme")
+    if provider == "openai":
+        kept = second(hub, account, PROGRAM_LOGINS["decodable"][0])
+    else:
+        kept = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(40.0))
+    session = add_session(hub, new_task(tool, default_wg(hub, account)))
+    org = sessions_of(hub).rows[session]["org_id"]
+    given, unstored, broken, silent, colleagues, outside = gone = [uuid7() for _ in range(6)]
+    entries = [_served(record, account.id, 0.1, provider=provider) for record in (*gone, kept)]
+    entries[0]["address"] = _sealed_for(tool, acme, given, "given@example.com")
+    # the reason by the present holder: the session's organization, a member of it, somebody outside
+    entries[1]["address"] = {"sealed": None, "missing": "admins"}
+    entries[4]["address"] = {"sealed": None, "missing": "owner"}
+    entries[5]["address"] = {"sealed": None, "missing": "outside"}
+    entries[2]["address"] = _sealed_for(tool, acme, uuid7(), "given@example.com")  # sealed for another record
+    sessions_of(hub).served[session] = _block("subscription", _now(entries[0]), *entries)
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    found = shown["subscriptions"]
+    *away, mine = found["served"]
+    assert [item["title"] for item in away] == [
+        "given@example.com",
+        # an admin's step names the organization that holds it now, never the user who held it at the use
+        subaddresses.missing("admins", unstored, org=org)["title"],
+        subaddresses.missing("unopened", broken)["title"],
+        subaddresses.missing("gone", silent)["title"],
+        subaddresses.missing("owner", colleagues)["title"],
+        subaddresses.missing("outside", outside)["title"],
+    ]
+    assert account.id not in json.dumps([item["title"] for item in away])
+    for item, record in zip((found["now"], *away), (given, *gone), strict=True):
+        assert (item["own"], item["name"], item["label"]) == (False, None, f"shared-{record[-8:]}")
+        assert (item["subscription_id"], item["provider"]) == (record, provider)
+        assert "owner_id" not in item
+        assert "email_text" not in item
+    assert found["now"]["title"] == "given@example.com"
+    assert "sealed" not in found["served"][0]
+    assert (mine["own"], mine["owner_id"], "label" in mine) == (True, account.id, False)
+
+
+def _both_views(tool: Tool, hub: HubFake, account: User, make: Callable[[str], Json]) -> tuple[str, list[Json]]:
+    """The organization of a new session that the entry `make(organization)` served, and the entry as `session show`
+    (in use now, and served) and `task usage` (the same) show it."""
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    org = str(sessions_of(hub).rows[session]["org_id"])
+    entry = make(org)
+    block = _block("subscription", _now(entry), entry)
+    sessions_of(hub).served[session] = block
+    consumption(hub).answers[task] = {**empty(task), "sessions": [_session_row(session, block)]}
+    code, shown = tool.run("session", "show", "--session", session)
+    assert code == 0, shown
+    code, usage = tool.run("task", "usage", "--task", task)
+    assert code == 0, usage
+    found = [shown["subscriptions"], usage["sessions"][0]["subscriptions"]]
+    return org, [item for view in found for item in (view["now"], *view["served"])]
+
+
+@pytest.mark.parametrize("case", [("admins", False), ("admins", True), ("admins_login", False), ("admins_login", True)])
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_subscription_the_sessions_organization_holds_names_the_step_of_its_admins(
+    tool: Tool, hub: HubFake, account: User, provider: str, case: tuple[str, bool]
+) -> None:
+    """The hub names these reasons only for a record the session's organization holds now, whoever held it at the use
+    (`owner_id`; the second value of `case`: somebody else did): the command in the title names the session's
+    organization, never the holder at the use."""
+    record, former = uuid7(), uuid7()
+    reason, moved = case
+
+    def entry(org: str) -> Json:
+        served = _served(record, former if moved else org, 0.5, provider=provider)
+        return {**served, "address": {"sealed": None, "missing": reason}}
+
+    org, items = _both_views(tool, hub, account, entry)
+    assert len(items) == 4
+    for item in items:
+        assert (item["own"], item["provider"], item["label"]) == (False, provider, f"shared-{record[-8:]}")
+        assert "owner_id" not in item
+        assert item["title"] == subaddresses.missing(reason, record, org=org)["title"]
+        assert f"--org {org}`" in item["title"]
+        assert former not in json.dumps(item)
+
+
+@pytest.mark.parametrize("held", ["person", "organization"])
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_address_that_does_not_open_never_names_a_person_as_the_organization(
+    tool: Tool, hub: HubFake, account: User, provider: str, held: str
+) -> None:
+    """Review 1 of #3606: `--org` with the ID of the person who held it is no command and shows an owner the tool hides;
+    the organization stands there only when it held the subscription itself."""
+    record, person = uuid7(), uuid7()
+
+    def entry(org: str) -> Json:
+        served = _served(record, person if held == "person" else org, 0.5, provider=provider)
+        return {**served, "address": _sealed_for(tool, org, uuid7(), "seat@example.com")}  # for another record
+
+    org, items = _both_views(tool, hub, account, entry)
+    named = None if held == "person" else org
+    assert len(items) == 4
+    for item in items:
+        assert item["title"] == subaddresses.missing("unopened", record, org=named)["title"]
+        assert ("--org <org_id>`" in item["title"]) == (held == "person")
+        assert person not in json.dumps(item)
+        assert "owner_id" not in item
+
+
+@pytest.mark.parametrize("address", ["none", "stored", "missing"])
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_a_served_login_the_hub_calls_the_users_primary_one_stays_the_own_one(
+    tool: Tool, hub: HubFake, account: User, provider: str, address: str
+) -> None:
+    """`primary` is true only while the owner at the use holds the login, so it is the user's own one although the list
+    does not hold it; its title is the address its entry carries, and without one that the list does not hold it."""
+    record = uuid7()
+
+    def entry(org: str) -> Json:
+        served = _served(record, account.id, 0.5, primary=True, provider=provider)
+        carried = {
+            "none": {},
+            "stored": {"address": _sealed_for(tool, org, record, "mine@example.com")},
+            "missing": {"address": {"sealed": None, "missing": "owner"}},
+        }
+        return {**served, **carried[address]}
+
+    titles = {
+        "none": subaddresses.missing("gone", record)["title"],
+        "stored": "mine@example.com",
+        "missing": subaddresses.missing("owner", record)["title"],
+    }
+    _org, items = _both_views(tool, hub, account, entry)
+    assert len(items) == 4
+    for item in items:
+        assert (item["own"], item["owner_id"], "label" in item) == (True, account.id, False)
+        assert item["title"] == titles[address]
+
+
+@pytest.mark.parametrize("workspace", [True, False])
+@pytest.mark.parametrize("provider", ["claude", "openai"])
+def test_usage_names_a_subscription_the_user_gave_away_as_the_shared_one_it_is_now(
+    tool: Tool, hub: HubFake, account: User, provider: str, workspace: bool
+) -> None:
+    """The hub names the owner at the use, here the user, and says `own` false: the subscription is named by its row
+    among the shared ones; one that is not shared with the user has no row."""
+    acme, record = team(tool, "Acme"), uuid7()
+    address = _sealed_for(tool, acme, record, "given@example.com")
+    row = _shared_row(record, None, pool=False, org=acme, owner=acme, address=address, provider=provider)
+    state_of(hub).shared = [row] if workspace else []
+    entry = {**_entry(record, account.id, _person(account.id)), "own": False, "workspace": workspace}
+    state_of(hub).usage = {"period": "week", "subscriptions": [{**entry, "provider": provider}]}
+    code, found = tool.run("subscriptions", "usage", "--period", "week")
+    assert code == 0, found
+    [shown] = found["subscriptions"]
+    assert (shown["own"], shown["provider"], shown["label"]) == (False, provider, f"shared-{record[-8:]}")
+    # as every other shared one: by its address and label, never by an owner
+    assert "owner_id" not in shown
+    assert shown["title"] == ("given@example.com" if workspace else subaddresses.missing("gone", record)["title"])
 
 
 def test_an_own_record_is_named_with_its_address_or_without_one(tool: Tool, hub: HubFake, account: User) -> None:

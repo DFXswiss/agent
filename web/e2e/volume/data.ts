@@ -15,6 +15,8 @@ export interface VolumeData {
   readonly big_session: string;
   readonly big_child: string;
   readonly big_operation: string;
+  /** The operation that answered with 100 issues: the list page of its result. */
+  readonly listed_operation: string;
   readonly small_task: string;
   readonly small_session: string;
   readonly deep_session: string;
@@ -22,6 +24,9 @@ export interface VolumeData {
   /** The deploy target of the volume workgroup and its one open request (ADR-849 section 7). */
   readonly deploy_target: string;
   readonly deploy_request: string;
+  /** The deploy target of the open release pull request and its device's key line (ADR-1821). */
+  readonly release_target: string;
+  readonly release_device: string;
   /** The first topic by name (`topics` of the seed: work management, WM-18). */
   readonly topic: string;
   /** The newest automation rule, with the runs of the seed (work management, WM-15a). */

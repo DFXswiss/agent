@@ -76,8 +76,10 @@ It is a `ScopedReaderApp` over E2 when the settings of the DFX Agent App exist, 
 - **E1 and E2, the reader client:**
   - Job `pulls.read` → `reader.read_pulls` → `Reader._pass` → `reconcile` and `read_pull`.
   - Job `pulls.ready` (every 5 s and at once by an event, #2939) → `ready.run` → `hubfacts.build_told`, with a client of its own under the same rate guard.
-    While less than half of one of the installation's two REST budgets or of its GraphQL quota is left (`ready.RESERVE`), it builds only the pulls whose merge or Ready waits for these facts alone (`hubfacts._AWAITED`, #3336).
+    While less than half of one of the installation's two REST budgets or of its GraphQL quota is left (`ready.RESERVE`), it builds only the pulls with a live merge request, or with the clean reviews their base needs, no failed check and no conflict, also while their checks still run (`hubfacts._AWAITED`, #3336).
+    It also builds the release pull request then (`_RELEASE`, note 7).
     It sends the rows of a build of the facts, no new exit and no new request row.
+    After a Ready that changed nothing else it sends H-14 and the checks of the merge commit, usually 4 requests, in place of a build (note 7, #3487).
   - The same pass → `hubfacts.build_due` → `build` and the rule modules, `mergepolicy.inputs.with_inputs`, `coordinator.basemerge.with_overlap`.
   - The same pass → `coordinator.carry.judge_due` and `coordinator.scope.judge_due`.
   - Job `glance.stages` → `check_stages` → `run_pass` → `_check` → `stages.decide` → `AppSource.ask`.
@@ -182,7 +184,7 @@ One row per distinct call site: one endpoint in one function.
 | H-11 | src/agent_hub/pulls/reader.py | `read_pull` | GraphQL | `Pull`: list fields, merged state, comment bodies, head contexts (note 6) | Queue key `pull` from deliveries, reconcile, `mergeable` retry | Once per queued pull × pages of 100; ≥ 3 s apart | Reader guard, GraphQL points (note 1) | `store.write_pull`: `hub.core_pull`, `hub.core_check`, review rows | Seconds; feeds merge readiness |
 | H-12 | src/agent_hub/glance/github.py | `ask` | GraphQL | Per branch `ref{target{oid} compare{status behindBy}}`, per pull `mergeCommit{oid}` | Timer `glance.stages` `PASS_SECONDS` 150 | ≤ `TAKE` 5 pulls per pass × ≤ 5 queries; only while the guard is `ok` | Hub reader guard, GraphQL points; reader (note 1) | `hub.core_pull_stage` | Minutes; display of stages |
 | H-13 | src/agent_hub/centralbuilds/jobs.py | `_one` | REST | `GET /repos/{o}/{r}/branches/{branch}` | Timer `centralbuilds.loop` `INTERVAL_SECONDS` 60 | Once per rule in force per 60 s, conditional | Hub reader guard, core bucket, 304 free; reader (note 1) | Head SHA for the build decision | 60 s |
-| H-14 | src/agent_hub/automerge/hubfacts.py | `build` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Facts build of a due pull (note 7) | Twice per build (start and head-moved check) | Reader, core bucket, 304 free (note 1) | Facts `open`, `draft`, `fork`, `mergeable`, base and head | Seconds before a merge decision |
+| H-14 | src/agent_hub/automerge/hubfacts.py | `build` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Facts build of a due pull, or its Ready alone (note 7) | Twice per build (start, head-moved check), once per Ready alone, up to 3 more while `mergeable` is null | Reader, core bucket, 304 free (note 1) | Facts `open`, `draft`, `fork`, `mergeable`, base and head | Seconds before a merge decision |
 | H-15 | src/agent_hub/automerge/hubfacts.py | `build` | REST | `GET /repos/{o}/{r}` | Facts build, only when the pull names no default branch | At most once per build | Reader, core bucket, 304 free (note 1) | Default branch | Hours |
 | H-16 | src/agent_hub/automerge/hubfacts.py | `changed_files` | REST | `GET /repos/{o}/{r}/pulls/{n}/files?per_page=100&page=` | Facts build | Once per build × pages ≤ `FILE_PAGES` 30 | Reader, core bucket, always counted (note 1), once per base and head SHA (note 7) | Facts `protected`, `change_class`, `fork_approval` | Per head |
 | H-17 | src/agent_hub/automerge/rules/guard_config.py | `trusted` | REST | `GET /repos/{o}/{r}/contents/.github/pr-guard.json?ref={default}` | Facts build, `light_passes`, `with_inputs` | Up to 3 per build, same address | Reader, core bucket, 304 free (note 1) | Trusted guard configuration | Minutes; changes by a merge to the default branch |
@@ -193,7 +195,7 @@ One row per distinct call site: one endpoint in one function.
 | H-22 | src/agent_hub/automerge/hubfacts.py | `check_lists` | REST | `GET …/commits/{sha}/check-runs?per_page=100&page=` | Facts build; also `mergepolicy.inputs.release_gate` | Head and merge commit per build × pages ≤ 10 (note 8) | Reader, core bucket, 304 free (note 1); a draft from the mirror (7) | Facts `checks`, `red_checks`; merge commit rows in `hub.core_check` | Seconds before a merge |
 | H-23 | src/agent_hub/automerge/hubfacts.py | `check_lists` | REST | `GET …/commits/{sha}/status?per_page=100` | Same as H-22 | Head and merge commit per build (note 8) | Reader, core bucket, 304 free (note 1); a draft head from the mirror (7) | Commit statuses for the same facts | Seconds before a merge |
 | H-24 | src/agent_hub/automerge/hubfacts.py | `workflow_runs` | REST | `GET …/actions/runs?head_sha=&per_page=100&page=` | Facts build when the lifecycle names workflows | Head and merge commit per build × pages ≤ 10 | Reader, core bucket, 304 free (note 1); a draft head from the mirror (7) | `light_missing`, required workflows, ignored suites | Seconds to a minute |
-| H-25 | src/agent_hub/coordinator/checks.py | `_annotations` | REST | `GET …/check-runs/{id}/annotations?per_page=50` | Facts build with cancelled or failed runs | ≤ `READS` 10 per build, and as many for the other red runs of a coordinator pull | Reader, core bucket, 304 free (note 1) | Facts `check_details`: runs a time limit stopped, and `triage`: kind of each red check | Per head |
+| H-25 | src/agent_hub/coordinator/checks.py | `annotations_of` | REST | `GET …/check-runs/{id}/annotations?per_page=50` | Facts build with ended runs | ≤ `READS` 10 per build, as many for the other red runs of a coordinator pull, + 1 to 21 (note 7) | Reader, core bucket, 304 free (note 1) | Facts `check_details`: runs a time limit stopped, and `triage`: kind of each red check | Per head |
 | H-26 | src/agent_hub/coordinator/checks.py | `_workflow_runs` | REST | `GET …/actions/runs?head_sha=` | Facts build of a coordinator pull, in `rerun` | Once per build × pages ≤ 10 | Reader, core bucket, 304 free (note 1); a draft head from the mirror (7) | Triage: whether a failed run may be re-run | Minute |
 | H-27 | src/agent_hub/automerge/rules/gate.py | `light_passes` | REST | `GET /repos/{o}/{r}/pulls/{n}` | Facts build | Once per build, same address as H-14 | Reader, core bucket, 304 free (note 1) | Base and labels for the light-check rule | Seconds |
 | H-28 | src/agent_hub/automerge/rules/gate.py | `branches` | REST | `GET /repos/{o}/{r}` | Facts build, only without a default branch in the pull | At most once per build | Reader, core bucket, 304 free (note 1) | Default branch | Hours |
@@ -297,6 +299,8 @@ Notes:
 6. `Pull` adds `baseRefOid merged mergedAt closedAt changedFiles mergedBy`, `allComments{databaseId createdAt body author}` and the head's `contexts`.
    A context is a `CheckRun` with its suite, app and workflow name, or a `StatusContext`.
 7. A pull is due (`hubfacts._DUE`) when it is open in a coordinated repository and named by an open task link not set `off`, by a coordinator task or by a live merge request, or, while `records_decide` is on, when its current head has a review record (`_RECORDED`, #2501).
+   Since #3586 the open release pull request `staging` -> `main` of DFXswiss/agent is due without any of these (`_RELEASE`), with the rank of a live merge request.
+   There is at most one, and a fork's `staging` is built once: one more pull request that is built when it changes and after `REBUILD_S`, whose unchanged rebuilds send nothing or conditional requests as below.
    It must also have no facts row, a moved head, a `changed_at` after the build's `source_read_at`, or a build older than `REBUILD_S` 300.
    Before #2576, at most `PER_PASS` 5 builds ran per pass of 1 s.
    Amended on 2026-12-24 (#2576): a pass builds the changes first, up to `URGENT_PER_PASS` 24, then up to `PER_PASS` 24 of all, `CONCURRENT` 4 builds at once, each taking the next due pull when it starts.
@@ -328,8 +332,17 @@ Notes:
    A commit the mirror holds only a workflow run of is always asked at GitHub.
    Without the ledger the workflow runs of a draft's head are asked as well (`agent_hub.automerge.heldchecks`).
    The activity of the head's branch (H-47) is asked once per head and then kept, and the annotations (H-25) once per ended check run.
+   Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of `DFXswiss/agent`, which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
+   Where a job that passed names no verdict, it reads the workflow file at the head as well, once per head (`GET …/contents/.github/workflows/platform-pr-check.yml?ref={sha}`).
+   Where that file has the check, the job is a copy of a partial re-run; there, and with several runs of the workflow at one head, the build lists the job's attempts (`GET …/commits/{sha}/check-runs?check_name=&filter=all&status=completed`) and reads the annotations of its original and of the other runs, at most `READS` 10 each.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
    A due pull whose inputs did not change is not built at all and sends no request (`agent_hub.automerge.unchanged`, measured in `test_hubfacts_unchanged.py`), except once in `WHOLE_S` 3600 s.
+   Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts without a build (`agent_hub.automerge.readied`, measured in `test_readied.py`): usually with 4 requests, one read of the pull (H-14) and the check runs, statuses and workflow runs of its merge commit.
+   When GitHub made another merge commit at the Ready, those three are asked of both, so 7 requests; the hub's own rows prove them only once the ledger looked about 65 seconds beyond the Ready.
+   Only a merge state `unstable` adds the checks of the head.
+   While GitHub names no merge state for a pull that is no draft, every build and every such Ready reads it again after each of `MERGEABLE_WAITS`; before, only `pulls.ready` did.
+   Still without one, the pull is built again up to 4 times (`told.AGAIN_S`).
+   A delivered GitHub review, and while the comments decide an edited or deleted comment, makes the pull due at once (`handoff.OUTDATED`): one build more when the reader's read then changes the row too.
    A pull request outside the core repositories is never due here: it has no row of `hub.core_pull`, and its facts come from H-97 alone (#2531).
 8. `release_gate` calls `check_lists` for the head a second time in the same build; the second call is a conditional request of the same address.
 9. `gate_passes` returns true before any request unless `gated` is passed, and `hubfacts._gate_holds` never passes it.
@@ -408,6 +421,7 @@ Notes:
 | `STANDS_S`, `SETTLES_S`, `RECONCILED_S` | `automerge/standing.py` | 300 s, 10 s, 120 s | How long shared answers of a repository stand, and what proves a branch's tip (note 7) |
 | `PROJECTED_S`, `DRAFTS_MAX`, `PAGES_MAX` | `automerge/hubfacts.py`, `automerge/mirrored.py` | 2 s, 50, 20 | Wait for the projector, and the draft events and pages of a list taken from the mirror (note 7) |
 | `WHOLE_S`, `SEEN_MAX` | `automerge/unchanged.py` | 3600 s, 4096 | Longest time without a whole build, and the builds remembered (note 7) |
+| `MERGEABLE_WAITS`, `DRAFTED_MAX` | `automerge/hubfacts.py`, `automerge/readied.py` | 1, 1, 1 s, 4096 | Re-reads of H-14 while `mergeable` is null, and the drafts remembered for their Ready (note 7) |
 | `LISTING_MAX` | `automerge/hubfacts.py` | 1000 | Entries from which a directory's listing no longer proves a file missing (note 7) |
 | `RECONCILED_S` | `automerge/heldchecks.py` | 120 s | Oldest reconciliation beside which the mirror's checks of a draft are taken (note 7) |
 | `COMMENT_PAGES`, `FILE_PAGES` | `automerge/rules/guard.py` | 20, 30 | H-32 to H-34 |

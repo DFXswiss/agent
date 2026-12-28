@@ -6,22 +6,19 @@ checks `org:member`):
 - `own`: the caller's own subscription - its quota windows (as `GET /v1/me/quotas`), since when it refuses the read
   (`unreadable`) and the latest observed limit (`limited`, `hub.quota_limit`).
 - `operator`: `granted` when the verified platform log grants the organization the operator's subscriptions (the
-  latest `org_operator_subscriptions`, ADR-079); only then `subscriptions`: the newest snapshot of every active
-  platform device that is an active member of the organization (`hub.operator_quota`), ordered by device and name,
-  each with its `provider` as every list of subscriptions names it (`PROVIDER`; ADR-1882).
-  `used_percent` / `resets_at` are those of the subscription's fullest window of the whole subscription
-  (`five_hour`, `seven_day`; per-model windows do not count, ADR-081 section 2); null without one. `fable`: for
-  using Fable only (ADR-091 section 3a) the fullest of the 5 hours, the week and the week of Fable - Fable use counts
-  in all three, the week of Fable is a cap inside the week (2026-12-02), so the Fable value is never freer than the
-  general one - and `release`, the time the last of them at 100 % or more resets (`subscription_state` with `fable`;
-  null while none is used up).
+  latest `org_operator_subscriptions`, ADR-079): the further subscriptions its owner released for the pool then serve
+  its sessions (`agent_hub.subscriptions.shared`). `subscriptions` is always empty: it listed the token files of the
+  platform devices, which are no subscriptions any more (ADR-538, amended 2026-12-27), and stays for older clients.
 - `platform.available`: an online, active platform device is an active member of the organization, or one of the
   organization's devices holds a live per-device DFX key.
 
-There is no count here (ADR-091 section 3b): it listed only the own subscription and the token files, never the
-further subscriptions the pool uses, and so contradicted the one count of the subscriptions - the hub's `GET
-/v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3e), over every own subscription and
-the token files of this answer (`operator_subscriptions`), by the states below.
+With `limit` at most that many of `own.windows` with `windows_total`, and `subscriptions_total`; with
+`part=subscriptions` the page of the operator's subscriptions alone with `next_before` and `total`: empty like the
+list, so both totals are 0.
+
+There is no count here (ADR-091 section 3b): the one count of the subscriptions is the hub's `GET
+/v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3e), over every own subscription, by
+the states below.
 
 The rule for one subscription is shared with `GET /v1/me/subscriptions` (ADR-091 section 3), which names it for every
 subscription record of the caller (`subscription_usage`, `own_usage`; there always over the windows the record's
@@ -32,8 +29,6 @@ reading shows, for the own subscription those of the newest measuring device wit
 - `subscription_state(windows, now, ...)`: None while it is usable, else its release: it is exhausted while a window
   of the whole subscription reads at least 100 % with a reset in the future (released when the last of them resets)
   or without a known reset (then for an unknown time), or its latest limit has no release time or one in the future.
-  A token file brings from its device only whether it can be read; the hub decides by the same rule over its windows
-  whether it is used up (`used_up_file`).
 
 The same rule with `fable=True` is the state for using Fable only (the switch "Fable" of "My subscriptions", ADR-091
 section 3a): the counted windows are the 5 hours, the week and the week of Fable (`weekly:<model>` whose model names
@@ -54,6 +49,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
@@ -66,9 +62,6 @@ MODEL_WEEK = "weekly:"
 FABLE = "fable"
 FAMILIES = (FABLE, "opus", "sonnet", "haiku")
 """The model families a week per model can count for (ADR-641 section 6)."""
-PROVIDER = "claude"
-"""The provider of every token file of a platform device: the first program's (ADR-1882, the amendment of 2026-12-27).
-Named here, since `agent_hub.subscriptions.store` with the same word reads this module."""
 
 
 def _when(value: datetime | None) -> str | None:
@@ -211,6 +204,7 @@ def own_release(
     family: str | None = None,
     blocked: bool = True,
     held: Sequence[limits.Limit] | None = None,
+    program: str | None = None,
 ) -> datetime | None:
     """The release of the caller's own subscription by the rule of `subscription_state` with its latest limit (None
     while it is usable); `family` counts the week of that model family (ADR-641 section 6). The limit the hub keeps
@@ -219,11 +213,17 @@ def own_release(
     Without `blocked` a block of the record does not count: the release besides the block, which the decision and the
     model picker read next to the block itself (`agent_hub.models.access.own_step`, `own_refusal`) - "My
     subscriptions" shows the block. `held`: the limits that hold for `limits.own_key`, when the caller read them
-    already (`limits.active`)."""
-    limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
+    already (`limits.active`). `program`: the provider family of a further agent program whose subscription `windows`
+    are of; its limits are those of the family's key, and `hub.quota_limit` - what an older runner reported of the first
+    program's subscription - says nothing of it."""
+    limit = (
+        connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
+        if program is None
+        else None
+    )
     until = None if limit is None else limit[0]
     found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]
-    key = limits.own_key(user)
+    key = limits.own_key(user, program)
     kept = limits.active(connection, [key], now).get(key, []) if held is None else held
     central = limits.state([item for item in kept if blocked or item.kind != limits.BLOCKED])
     if central is not None:
@@ -278,53 +278,9 @@ def _own(connection: Connection, user: UUID) -> dict[str, Any]:
     }
 
 
-def operator_entry(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """One token file of a device's snapshot as `operator.subscriptions` names it at `now` (module docstring); also the
-    entry of its history sample (`agent_hub.subscriptions.history`, at its measurement time)."""
-    fullest = binding_window(entry["windows"], now)
-    # for Fable the fullest of the 5 hours, the week and the week of Fable: Fable use counts in all three (the week of
-    # Fable is a cap inside the week, 2026-12-02), so the general week limits it as much as its own
-    fable = binding_window(entry["windows"], now, fable=True)
-    fable_release = subscription_state(entry["windows"], now, fable=True)
-    # what the page shows of it, by the hub (owner rule 2026-12-10: the client computes no figure): what is left of
-    # its fullest window at `now`, and the time it is usable again (exhausted: the device's release) or the reset
-    exhausted = entry["state"] == "exhausted" and entry["until"] is not None
-    return {
-        "label": entry["name"],
-        "state": entry["state"],
-        "readable": entry["readable"],
-        "used_percent": None if fullest is None else fullest["used_percent"],
-        "free_percent": None if fullest is None else max(0.0, FULL - float(fullest["used_percent"])),
-        "release_at": entry["until"] if exhausted else None if fullest is None else fullest["resets_at"],
-        "resets_at": None if fullest is None else fullest["resets_at"],
-        "limited_at": entry["limited_at"],
-        "until": entry["until"],
-        "fetched_at": entry["fetched_at"],
-        "fable": {
-            "used_percent": None if fable is None else fable["used_percent"],
-            "resets_at": None if fable is None else fable["resets_at"],
-            "release": _when(fable_release),
-        },
-    }
-
-
-OPERATOR_DEVICES = (
-    "SELECT d.id FROM hub.device d JOIN hub.org_member m ON m.org_id = %s AND m.principal_id = d.id"
-    " AND m.removed_seq IS NULL WHERE d.kind = 'platform' AND d.state = 'active'"
-)
-"""The active platform devices that are active members of an organization: whose token files it is granted."""
-
-
-def operator_files(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
-    """The token files of the newest snapshots of the platform devices whose files the organization is granted, as
-    the devices reported them (`name`, `state`, `windows`, `until`, ...), ordered by device and name, each with the
-    limit the hub keeps centrally for its label at `now` (`limited_files`)."""
-    rows = connection.execute(
-        f"SELECT q.snapshot FROM hub.operator_quota q WHERE q.device_id IN ({OPERATOR_DEVICES}) ORDER BY q.device_id",
-        (org,),
-    ).fetchall()
-    found = [entry for (snapshot,) in rows for entry in sorted(snapshot, key=lambda entry: entry["name"])]
-    return limited_files(connection, found, now)
+PARTS = ("subscriptions",)
+"""The list of the answer a request with `part` reads page by page, always empty (module docstring); the own windows
+have their pages in `GET /v1/me/quotas`."""
 
 
 def whole_used_up(windows: list[dict[str, Any]], now: datetime) -> tuple[bool, datetime | None]:
@@ -333,55 +289,6 @@ def whole_used_up(windows: list[dict[str, Any]], now: datetime) -> tuple[bool, d
     unknown release (such a window without a known reset). A week per model never counts."""
     release = subscription_state(windows, now)
     return release is not None, None if release is None or release <= now else release
-
-
-def used_up_file(entry: dict[str, Any], now: datetime) -> dict[str, Any]:
-    """A token file its device calls usable whose reading shows it used up (`whole_used_up`) is `exhausted` - decided
-    by the hub from the windows, not by the device's state, which knows no exhaustion
-    (`agent_runner.model.operator.STATES`): until its release, or with an unknown release (`until` null). Every other
-    entry is returned as it is."""
-    if entry["state"] != "usable":
-        return entry
-    used, release = whole_used_up(entry["windows"], now)
-    if not used:
-        return entry
-    return {**entry, "state": limits.EXHAUSTED, "until": _when(release)}
-
-
-def limited_files(connection: Connection, entries: list[dict[str, Any]], now: datetime) -> list[dict[str, Any]]:
-    """Token files as their devices reported them, with the state their windows give them (`used_up_file`) and the
-    limit the hub keeps centrally for each label (`agent_hub.models.limits.state`, ADR-818 section 6), so every
-    reader sees one state: a blocked label is `blocked`; a used-up one `exhausted` until the later of the windows'
-    and the hub's release (a release nobody knows stays unknown); a deferred one `deferred` until the end of the hub's
-    deferral while it is usable otherwise (a start with nothing else waits for that end,
-    `agent_hub.models.access.pool`). A file its device cannot read stays `ignored`."""
-    held = limits.states(connection, [limits.operator_key(entry["name"]) for entry in entries], now)
-    found = []
-    for reported in entries:
-        entry = used_up_file(reported, now)
-        limit = held.get(limits.operator_key(entry["name"]))
-        if limit is None or entry["state"] == "ignored":
-            found.append(entry)
-        elif limit.kind == limits.BLOCKED:
-            found.append({**entry, "state": limits.BLOCKED})
-        elif limit.kind == limits.DEFERRED:
-            deferred = {**entry, "state": limits.DEFERRED, "until": _when(limit.until)}
-            found.append(deferred if entry["state"] == "usable" else entry)
-        elif entry["state"] == limits.BLOCKED:
-            found.append(entry)
-        else:
-            unknown = entry["state"] == limits.EXHAUSTED and entry["until"] is None
-            later = entry["until"] is not None and limit.until is not None and parse_time(entry["until"]) > limit.until
-            until = entry["until"] if unknown or later else _when(limit.until)
-            limited_at = entry["limited_at"] or format_time(limit.at)
-            found.append({**entry, "state": limits.EXHAUSTED, "until": until, "limited_at": limited_at})
-    return found
-
-
-def operator_subscriptions(connection: Connection, org: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`operator.subscriptions` of a granted organization at `now`; also the token files of the figures of "My
-    subscriptions" (`agent_hub.subscriptions.summary`)."""
-    return [operator_entry(entry, now) for entry in operator_files(connection, org, now)]
 
 
 def platform_available(connection: Connection, org: UUID, now: datetime, window: int) -> bool:
@@ -405,28 +312,31 @@ def org_quotas(
     window: int,
     platform: PlatformState | None,
     admin: bool = False,
+    wanted: ordered.Wanted | None = None,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring). For the owner of an admin's private organization
+    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring); `wanted`: the request of `limit`, `part` and
+    `before`. For the owner of an admin's private organization
     while the switch `admin_private_accesses` is on (`admin`, ADR-1907) the operator's subscriptions are granted when
-    one of the organizations its sessions are served for is granted (`shared.admin_orgs`, the first granted one's
-    snapshots), as the decision places its sessions; never the other way, and nobody else's answer changes. While the
-    rule names such organizations the answer says whether they serve it (`admin_private`: `state` `served`, or
-    `withheld` while its candidates exceed the volume bound `bound`, `shared.ADMIN_PRIVATE_LIMIT`; then nothing of
-    theirs counts here); every other answer stays as before."""
+    one of the organizations its sessions are served for is granted (`shared.admin_orgs`), as the decision places its
+    sessions; never the other way, and nobody else's answer changes. While the rule names such organizations the answer
+    says whether they serve it (`admin_private`: `state` `served`, or `withheld` while its candidates exceed the volume
+    bound `bound`, `shared.ADMIN_PRIVATE_LIMIT`; then nothing of theirs counts here); every other answer stays as
+    before."""
     reading = admin_reading(connection, org, user, on=admin)
     served = [org, *(UUID(found) for found in reading.orgs)]
-    granted_to = [found for found in served if platform is not None and platform.operator_subscribed(str(found))]
-    granted = bool(granted_to)
+    granted = platform is not None and any(platform.operator_subscribed(str(found)) for found in served)
+    if wanted is not None and wanted.part is not None:
+        if wanted.before is not None:
+            ordered.parsed(wanted.before, (str, str))  # one no hub wrote stays `400 request_invalid`
+        return {"part": wanted.part, "subscriptions": [], **ordered.Page([], None, 0).extra()}
+    own = _own(connection, user)
+    operator: dict[str, Any] = {"granted": granted, "subscriptions": []}
+    if wanted is not None:
+        own = {**own, "windows": own["windows"][: wanted.limit], "windows_total": len(own["windows"])}
+        operator["subscriptions_total"] = 0
     answer: dict[str, Any] = {
-        "own": _own(connection, user),
-        "operator": {
-            "granted": granted,
-            "subscriptions": [
-                {**entry, "provider": PROVIDER} for entry in operator_subscriptions(connection, granted_to[0], now)
-            ]
-            if granted
-            else [],
-        },
+        "own": own,
+        "operator": operator,
         "platform": {"available": platform_available(connection, org, now, window)},
     }
     if reading.paired:

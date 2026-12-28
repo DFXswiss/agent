@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 from datetime import UTC, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -506,32 +507,73 @@ def test_a_ready_that_ended_without_the_write_is_found(
 
 
 @pytest.mark.parametrize(
-    ("change", "outcome"),
+    ("change", "outcome", "reason"),
     [
-        ({}, readying.RECORDED),
-        ({"found": dataclasses.replace(CLEAN, ready_hold="held")}, readying.HELD),
-        ({"found": dataclasses.replace(CLEAN, ready_hold="unavailable")}, readying.NOT_NOW),
-        ({"found": dataclasses.replace(CLEAN, review2_model_read=False)}, readying.NOT_NOW),
-        ({"found": None}, readying.NOT_NOW),
-        ({"writer": False}, readying.NO_WRITER),
-        ({"draft": False}, readying.NOT_NOW),
+        ({}, readying.RECORDED, None),
+        ({"found": dataclasses.replace(CLEAN, ready_hold="held")}, readying.HELD, "draft_hold"),
+        ({"found": dataclasses.replace(CLEAN, ready_hold="unavailable")}, readying.NOT_NOW, "facts_unavailable"),
+        ({"found": dataclasses.replace(CLEAN, review2_model_read=False)}, readying.NOT_NOW, "review_unreadable"),
+        ({"found": None}, readying.NOT_NOW, "facts_unavailable"),
+        ({"writer": False}, readying.NO_WRITER, "hub_writer_unavailable"),
+        ({"draft": False}, readying.NOT_NOW, "no_draft"),
+        ({"state": "closed"}, readying.NOT_NOW, "not_open"),
+        ({"head_sha": "b" * 40}, readying.NOT_NOW, "stale_head"),
     ],
 )
 def test_auto_merges_ready_is_recorded_only_where_the_hubs_rule_allows_it(
-    ops: Ops, facts: Any, change: dict[str, Any], outcome: str
+    ops: Ops,
+    facts: Any,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    change: dict[str, Any],
+    outcome: str,
+    reason: str | None,
 ) -> None:
     """`readying.ordered` (auto-merge's Ready): the same rule as H3e - a person's hold exactly `none` (`HELD` when one
     stands, so auto-merge tells the task), fresh facts, an open draft at the head - and `NO_WRITER` where the hub cannot
-    write (auto-merge then keeps the order of an older runner)."""
+    write (auto-merge then keeps the order of an older runner). One that is not recorded names its reason in the log
+    (ADR-3487)."""
     task, session = ops.session()
     repo = seed(ops, task, session, draft=change.get("draft", True))
     Fixed.found = change.get("found", CLEAN)
     if change.get("writer") is False:
         set_writer(False)
     with ops.hub.pool.connection() as connection:
-        found = readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=ops.hub.clock())
+        for name in change.keys() & {"state", "head_sha"}:
+            connection.execute(f"UPDATE hub.core_pull SET {name} = %s", (change[name],))
+        with caplog.at_level(logging.INFO, logger=readying.LOG.name):
+            found = readying.ordered(connection, repo, 7, HEAD, head_key="k" * 43, now=ops.hub.clock())
     assert found == outcome
     assert intents(ops) == ([("ready", "hub", HEAD, "auto_merge")] if outcome == readying.RECORDED else [])
+    logged = [record.getMessage() for record in caplog.records if record.name == readying.LOG.name]
+    wanted = f"ready not recorded pull={repo}#7 head={HEAD} reason={reason}"
+    assert logged == ([] if reason is None else [wanted])
+
+
+def test_a_ready_that_is_not_recorded_is_logged_again_only_for_another_reason(
+    ops: Ops, facts: Any, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every report asks for the Ready again; at the bound the memory is emptied, which costs only a line again."""
+    monkeypatch.setattr(readying, "_LOGGED", {})
+    task, session = ops.session()
+    repo = seed(ops, task, session)
+    unread = dataclasses.replace(CLEAN, review2_model_read=False)
+    with ops.hub.pool.connection() as connection, caplog.at_level(logging.INFO, logger=readying.LOG.name):
+
+        def reasons(*asked: tuple[int, Assessment | None]) -> list[str]:
+            caplog.clear()
+            for number, found in asked:
+                Fixed.found = found
+                readying.ordered(connection, repo, number, HEAD, head_key="k" * 43, now=ops.hub.clock())
+            lines = [record.getMessage() for record in caplog.records if record.name == readying.LOG.name]
+            return [line.rpartition("reason=")[2] for line in lines]
+
+        changed = ["facts_unavailable", "review_unreadable", "facts_unavailable"]
+        assert reasons((7, None), (7, None), (7, unread), (7, None)) == changed
+        assert reasons((8, None), (7, None), (8, None)) == ["not_open"]  # the hub keeps no pull request #8
+        monkeypatch.setattr(readying, "LOGGED_MAX", 1)
+        monkeypatch.setattr(readying, "_LOGGED", {})
+        assert reasons((7, None), (8, None), (7, None)) == ["facts_unavailable", "not_open", "facts_unavailable"]
 
 
 @pytest.mark.parametrize(

@@ -23,6 +23,7 @@ import { AgentName } from '../../src/ui/agents/AgentName';
 import { I18nProvider } from '../../src/ui/i18n';
 import { HomeScreen, HomeSituationScreen } from '../../src/ui/screens/home/HomeScreen';
 import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
+import { HomePersonScreen } from '../../src/ui/screens/home/people/PersonAgentsScreen';
 import { TaskAgent } from '../../src/ui/screens/task/TaskAgent';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
@@ -70,6 +71,7 @@ function mountHome(t: TaskWorld, query = '?by=person') {
       { path: '/o/:org', element: <HomeScreen /> },
       { path: '/o/:org/situation', element: <HomeSituationScreen /> },
       { path: '/o/:org/people', element: <HomePeopleScreen /> },
+      { path: '/o/:org/people/:person', element: <HomePersonScreen /> },
       { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
     ],
     { initialEntries: [`/o/${t.org}${query}`] },
@@ -254,24 +256,24 @@ describe("a person's agents", () => {
       if (target.includes(`task=${T2}`)) throw new HubError('unavailable', 503);
       return { events: [], next_after: null };
     });
-    t.client.on(`GET /v1/tasks/${T1}`, () => ({
-      task: taskRow(t, { task_id: T1, main_session_id: 'm', number: 1 }),
-      sessions: [
-        { session: sessionRow(t, { session_id: 'm', task_id: T1, state: 'working', triggered_by: t.me.id }) },
-        {
-          session: sessionRow(t, {
-            session_id: 'c',
-            task_id: T1,
-            parent_session_id: 'm',
-            depth: 1,
-            agent_path: '1',
-            state: 'working',
-            created_at: at(1),
-            github_identity: IDENTITY,
-            origin_operation_id: '0190f000-0000-7000-8000-0000000000b1',
-          }),
-        },
-      ],
+    const agents = [
+      sessionRow(t, {
+        session_id: 'c',
+        task_id: T1,
+        parent_session_id: 'm',
+        depth: 1,
+        agent_path: '1',
+        state: 'working',
+        created_at: at(1),
+        github_identity: IDENTITY,
+        origin_operation_id: '0190f000-0000-7000-8000-0000000000b1',
+      }),
+      sessionRow(t, { session_id: 'm', task_id: T1, state: 'working', triggered_by: t.me.id }),
+    ];
+    t.client.on(`GET /v1/tasks/${T1}/sessions`, () => ({
+      sessions: agents.map((session) => ({ session, usage: null, children: 0 })),
+      next_before: null,
+      total: 2,
     }));
     mountHome(t);
     const toggle = await screen.findByTestId('agents.person.toggle');
@@ -437,21 +439,6 @@ describe("a person's agents", () => {
 });
 
 describe('windows', () => {
-  function observe() {
-    const observed: { callback: IntersectionObserverCallback | null } = { callback: null };
-    vi.stubGlobal(
-      'IntersectionObserver',
-      class {
-        constructor(callback: IntersectionObserverCallback) {
-          observed.callback = callback;
-        }
-        observe() {}
-        disconnect() {}
-      },
-    );
-    return observed;
-  }
-
   const owners = Array.from(
     { length: 120 },
     (_, index) => `0190f000-0000-7000-8000-${String(index).padStart(12, '0')}`,
@@ -619,67 +606,77 @@ describe('windows', () => {
     expect(screen.getByTestId('home.people.count')).toHaveTextContent('0 entries');
   });
 
-  it("keep at most 50 of a person's agents in the DOM and page from the hub", async () => {
-    const t = await world((w) => [person(w.me.id)]);
-    const tasks = Array.from(
-      { length: 120 },
-      (_, index) => `0190f000-0000-7000-8000-${String(index).padStart(12, '0')}`,
-    );
+  it("show ten of a person's agents and lead to the page of all, which reads on as it is scrolled", async () => {
+    const t = await world((w) => [person(w.me.id, { agents: 120 })]);
+    const tasks = owners;
     t.client.on(`GET /v1/orgs/${t.org}/main-agents`, (_body, target) => {
-      const start = Number(new URLSearchParams(target.split('?')[1]).get('before') ?? 0);
+      const query = new URLSearchParams(target.split('?')[1]);
+      const start = Number(query.get('before') ?? 0);
+      const end = start + Number(query.get('limit'));
       const items = tasks
-        .slice(start, start + 50)
+        .slice(start, end)
         .map((task, index) =>
           agentItem(t, task, 0, null, { last_activity_at: at(59 - Math.floor((start + index) / 2)) }),
         );
-      return { items, next_before: start + 50 < tasks.length ? String(start + 50) : null };
+      return { items, next_before: end < tasks.length ? String(end) : null };
     });
-    const observed = observe();
-    mountHome(t);
+    const limits = () =>
+      t.client
+        .of(`GET /v1/orgs/${t.org}/main-agents`)
+        .map((call) => new URLSearchParams(call.target.split('?')[1]).get('limit'));
+    const router = mountHome(t);
     fireEvent.click(await screen.findByTestId('agents.person.toggle'));
-    const list = () => screen.getByTestId('agents.list');
-    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(50));
-    expect(screen.getByTestId('agents.more')).toHaveTextContent('Load more agents');
-    await act(async () =>
-      observed.callback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver),
-    );
-    await waitFor(() => expect(list()).toHaveAttribute('data-total', '100'));
-    await waitFor(() => expect(list()).toHaveAttribute('data-from', '25'));
-    expect(screen.getAllByTestId('agents.item')).toHaveLength(50);
-    expect(screen.getByTestId('agents.more')).toHaveTextContent('Show later agents');
-    // the end of the list out of view again: nothing moves by itself
-    await act(async () =>
-      observed.callback!([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver),
-    );
-    expect(list()).toHaveAttribute('data-from', '25');
-    // enough agents loaded: the window moves without a request
-    const requests = t.client.of(`GET /v1/orgs/${t.org}/main-agents`).length;
-    fireEvent.click(screen.getByTestId('agents.more'));
-    await waitFor(() => expect(list()).toHaveAttribute('data-from', '50'));
-    expect(t.client.of(`GET /v1/orgs/${t.org}/main-agents`)).toHaveLength(requests);
-    fireEvent.click(screen.getByTestId('agents.more'));
-    await waitFor(() => expect(list()).toHaveAttribute('data-total', '120'));
-    await waitFor(() => expect(list()).toHaveAttribute('data-from', '70'));
-    expect(screen.queryByTestId('agents.more')).toBeNull();
-    fireEvent.click(screen.getByTestId('agents.earlier'));
-    expect(list()).toHaveAttribute('data-from', '45');
-    expect(screen.getByTestId('agents.more')).toHaveTextContent('Show later agents');
-    // the first agent of the moved window closes: the window stays at its place
-    const first = screen.getAllByTestId('agents.item')[0]!.dataset.task!;
-    act(() =>
-      putTasks(t.store, [
-        taskRow(t, { task_id: first, state: 'closed', last_activity_at: '2026-11-21T13:00:00.000Z' }) as TaskRow,
-      ]),
-    );
-    expect(list()).toHaveAttribute('data-total', '119');
-    expect(list()).toHaveAttribute('data-from', '45');
-    expect(screen.getAllByTestId('agents.item')[0]!.dataset.task).not.toBe(first);
-    // the shown agents' titles are pulled once the window rests
+    await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(10));
+    expect(limits()).toEqual(['10']);
+    const all = screen.getByTestId('agents.overview.show-all');
+    expect(all).toHaveTextContent('Show all 120');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/people/${t.me.id}`);
+    fireEvent.click(all);
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/people/${t.me.id}`);
+    expect(await screen.findByTestId('home.person')).toHaveAttribute('data-calm-page', 'full-list');
+    expect(screen.getByTestId('home.person.title')).toHaveTextContent(/^Your agents$/);
+    expect(screen.getByTestId('home.person.back')).toHaveAttribute('href', `/o/${t.org}/people`);
+    const rows = 'home.person.rows';
+    const total = () => screen.getByTestId(rows).dataset.total;
+    await waitFor(() => expect(total()).toBe('50'));
+    toEnd(rows);
+    readOn(rows);
+    await waitFor(() => expect(total()).toBe('100'));
+    // no number while the hub has a further page
+    expect(screen.queryByTestId('home.person.count')).toBeNull();
+    toEnd(rows);
+    readOn(rows);
+    await waitFor(() => expect(total()).toBe('120'));
+    expect(limits()).toEqual(['10', '50', '50', '50']);
+    expect(screen.getByTestId('home.person.count')).toHaveTextContent(/^120 entries$/);
+    // by title: the whole list is there already, none is read again and none is lost
+    fireEvent.change(screen.getByTestId('home.person.sort'), { target: { value: 'title' } });
+    await waitFor(() => expect(total()).toBe('120'));
+    expect(limits()).toHaveLength(4);
+    // the shown agents' titles are pulled once the list rests
     await waitFor(() =>
       expect(t.client.of(`GET /v1/scopes/${t.wg}/events`).some((call) => call.target.includes('kinds=task.meta'))).toBe(
         true,
       ),
     );
+  });
+
+  it('name the person of the page, say that nobody works for them and read again after a failure', async () => {
+    const t = await world((w) => [person(w.me.id)]);
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/main-agents`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: [], next_before: null };
+    });
+    mountHome(t, `/people/${ANNA}`);
+    expect(await screen.findByTestId('agents.error')).toBeInTheDocument();
+    expect(screen.getByTestId('home.person.title')).toHaveTextContent('Anna');
+    // a failed read is no empty list
+    expect(screen.queryByTestId('agents.empty')).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByTestId('agents.reload'));
+    expect(await screen.findByTestId('agents.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('agents.error')).toBeNull();
   });
 });
 
@@ -824,7 +821,8 @@ describe('labels and sessions tab', () => {
       0,
     );
     render(wrap(t, <MemoryRouter>{<SessionsTab orgId={t.org} taskId={T1} />}</MemoryRouter>));
-    const nodes = screen.getAllByTestId('sessions.node');
+    // the newest first; read from the main session on
+    const nodes = screen.getAllByTestId('sessions.node').reverse();
     expect(nodes.map((node) => node.dataset.handle)).toEqual(['#5', '#5.3', '#5.4']);
     expect(within(nodes[0]!).getAllByTestId('sessions.link')[0]).toHaveTextContent('Main session #5');
     expect(within(nodes[1]!).getByTestId('sessions.link')).toHaveTextContent('Subagent #5.3');

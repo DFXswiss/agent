@@ -2,7 +2,7 @@
 records are kept under keys of their own (`own:<family>:<owner>`, `apikey:<family>:<owner>`), never under the first
 program's. An observation, a success or a runner's refusal of a session pinned to the second program's family limits
 only that family's record, one of a first-program session only the first program's - and the second program's own
-step (`agent_hub.models.access.program_step`) honours the limits and refusals of its record."""
+step (`agent_hub.models.access.own_step`) honours the limits and refusals of its record."""
 
 from __future__ import annotations
 
@@ -298,9 +298,10 @@ def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_n
     assert _held(keys, first) == []
 
 
-def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
+def test_the_grace_read_of_a_record_and_of_a_key_without_one(keys: Keys) -> None:
     """`_renewed_since` beside the own keys: an access key that is a record's ID is judged by the write of that record
-    (after `since`, not at it), and a token file (`operator:<label>`) has no record, so it was never renewed."""
+    (after `since`, not at it), and the key of a former token file (`operator:<label>`) has no record, so it was
+    never renewed."""
     _record(keys, "subscription")
     [(record, written)] = keys.rows(
         "SELECT id::text, updated_at FROM hub.credential WHERE owner_id = %s AND kind = %s",
@@ -311,7 +312,7 @@ def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
     with keys.hub.pool.connection() as connection:
         assert limits._renewed_since(connection, record, written - timedelta(seconds=1)) is True
         assert limits._renewed_since(connection, record, written) is False
-        assert limits._renewed_since(connection, limits.operator_key("max-01"), written - timedelta(days=1)) is False
+        assert limits._renewed_since(connection, f"{limits.OPERATOR}max-01", written - timedelta(days=1)) is False
 
 
 @pytest.mark.parametrize("kind", ["subscription", "api_key"])
@@ -346,7 +347,7 @@ def test_a_runner_refusal_bars_only_the_refused_programs_own_step(keys: Keys, ki
 
 
 def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys) -> None:
-    """`program_step` with the limits the hub keeps of the second program's subscription: used up until the end of a
+    """`own_step` with the limits the hub keeps of the second program's subscription: used up until the end of a
     streak mark or of a refused model (for the session's model), refused for the session that runs on it while its
     provider refuses it, with the release it has besides that - and none of the first program's limits counts. The
     session that runs on the refused record keeps its order exactly as a first-program session on its own
@@ -368,13 +369,15 @@ def test_the_second_programs_own_step_reads_the_limits_of_its_record(keys: Keys)
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
         assert facts.model != REFUSED
-        assert access.program_step(connection, facts) == access.Step(access.USED_UP, until=soon)
+        assert access.own_step(connection, facts, "subscription") == access.Step(access.USED_UP, until=soon)
         # the refused model of the session's model ends later: the latest end counts
-        found = access.program_step(connection, dataclasses.replace(facts, model=REFUSED))
+        found = access.own_step(connection, dataclasses.replace(facts, model=REFUSED), "subscription", REFUSED)
         assert found == access.Step(access.USED_UP, until=later)
         # a block of its provider: refused, with the release besides it
         _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
-        assert access.program_step(connection, facts) == access.Step(access.REFUSED, until=soon, why=access.BLOCKED)
+        assert access.own_step(connection, facts, "subscription") == access.Step(
+            access.REFUSED, until=soon, why=access.BLOCKED
+        )
     # the session that runs on it keeps its order, as the first program's session does while its own record is
     # refused by its provider with a mark besides it (the first program's limits above): its runner continues it on
     # the renewed record - no wait, no other access, and the stored order stays as it was

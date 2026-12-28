@@ -181,6 +181,13 @@ class Standing:
             self._first.clear()
 
 
+def whole(stood: Stood, repo: str, base: str) -> bool:
+    """Whether `stood` holds both an answer about the repository and one about the rules of its branch `base`: a change
+    said during a build drops the answers it read before, and the ones it read after say nothing of those."""
+    paths = {key[0].partition(":")[2] for key, _hash in stood}
+    return paths == {f"/repos/{repo}", f"/repos/{repo}/rules/branches/{base}"}
+
+
 STANDING = Standing()
 """The set of the hub process, which the pull reader and the job `pulls.ready` share."""
 

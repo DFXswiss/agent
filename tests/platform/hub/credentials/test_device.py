@@ -19,12 +19,14 @@ import pytest
 
 from agent_hub.credentials import jobs, notices, records
 from agent_hub.crypto.credential import ORCHESTRATOR_KINDS
+from agent_hub.sessions import model_retry
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import WINDOW, online, polls
 from tests.platform.hub.conftest import SignedClient, switched_off
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.kind_cases import each_kind
 
 NO_CONTRACT = {"contract": False}
 
@@ -269,7 +271,9 @@ def test_with_multi_agent_off_a_rotated_record_of_the_second_program_leaves_the_
 
 
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
-def test_a_primary_subscription_is_renewed_without_a_request_for_both_programs(desk: Desk, kind: str) -> None:
+def test_a_primary_subscription_is_renewed_without_a_request_for_both_programs(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
     """`renewal: true` instead of a `request_id` (`subscriptions.api` 7, `subscriptions.primary_renewal`;
     `agent_hub.credentials.renewal.measures_owner`): only the device the hub names for the owner in
     `quota_poll_owners` - the one renewing party, as for the first program's further subscriptions, by the real
@@ -306,7 +310,10 @@ def test_a_primary_subscription_is_renewed_without_a_request_for_both_programs(d
     assert (polls(desk, device), polls(desk, other)) == ([], [writer.id])
     by_other = desk.record(writer, kind, author=other, version=2, record_id=record_id, body=renewed)
     assert _renew(desk.client(device), writer, both, 1).json() == {"error": "forbidden"}
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, kind, *_rest: continued.append(kind))
     assert _renew(desk.client(other), writer, by_other, 1).json() == {"version": 2}
+    assert continued == []  # a renewal is no login: no task that waits for an access gets an attempt for it
     [*_earlier, (actor_kind, actor_id, *_rest)] = desk.audit("credential.put")
     assert (actor_kind, str(actor_id)) == ("device", other.id)
     # the usual checks: a stale `expected_version` is `409 version_conflict`, the author must be the writing device
@@ -421,18 +428,19 @@ def test_notices_of_ineligible_devices_are_hidden_and_pruned(desk: Desk) -> None
     assert [job.name for job in jobs.JOBS] == ["credentials.prune_notices"]
 
 
-def test_a_re_read_of_one_kind_never_hides_the_change_of_another(desk: Desk) -> None:
+@each_kind()
+def test_a_re_read_of_one_kind_never_hides_the_change_of_another(desk: Desk, subscription_kind: str) -> None:
     """Review M4: notices are kept per kind."""
     writer, device = desk.scene.writer, desk.scene.device
     assert desk.put(writer, desk.record(writer, "github"), 0).status_code == 200
-    assert desk.put(writer, desk.record(writer, "claude_subscription"), 0).status_code == 200
+    assert desk.put(writer, desk.record(writer, subscription_kind), 0).status_code == 200
     client = desk.client(device)
     assert client.get(f"/v1/device/credentials/{writer.id}/github").status_code == 200
     assert _changed(client) == [writer.id]
-    assert writer.browser.delete("/v1/me/credentials/claude_subscription").status_code == 200
+    assert writer.browser.delete(f"/v1/me/credentials/{subscription_kind}").status_code == 200
     assert client.get(f"/v1/device/credentials/{writer.id}/github").status_code == 200
     assert _changed(client) == [writer.id]
-    assert client.get(f"/v1/device/credentials/{writer.id}/claude_subscription").status_code == 404
+    assert client.get(f"/v1/device/credentials/{writer.id}/{subscription_kind}").status_code == 404
     assert _changed(client) == []
 
 

@@ -36,6 +36,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { ChunkBoundary } from '../../lazy/ChunkBoundary';
 import { useAppEnv } from '../../shell/context';
+import { taskPages } from '../../task-pages';
 import { LoadError } from '../errors/pages';
 import { SessionState } from '../../task-tabs/sessions/SessionsTab';
 import { ChildrenTab } from './children/ChildrenTab';
@@ -140,7 +141,14 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
   return (
     <>
       {writer && row !== null && row.main_session_id === session && <ChatComposer task={row} main={entry} />}
-      <Timeline listId="session.chat" items={items} paging={paging} newestFirst empty={t('session.chat.empty')} />
+      <Timeline
+        listId="session.chat"
+        pages={taskPages(org, task)}
+        items={items}
+        paging={paging}
+        newestFirst
+        empty={t('session.chat.empty')}
+      />
     </>
   );
 }
@@ -157,7 +165,11 @@ function SessionServed({ session }: { readonly session: string }) {
   // the times of the uses read relative to now ("12:10"), refreshed each minute
   const now = useNow(true, 60_000);
   return (
-    <p className="text-sm text-gray-600" data-testid="session.subscriptions" data-current={found?.current ?? ''}>
+    <p
+      className="text-sm text-gray-600"
+      data-testid="session.subscriptions"
+      data-current={found?.current?.subscriptionId ?? ''}
+    >
       {servedText(t, locale, found, name, now)}
     </p>
   );

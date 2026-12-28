@@ -162,6 +162,10 @@ store as before.
 capacity has the three counters alone (`LOG_CAPACITY`). The hub refuses to append one while an active device of any
 kind has not announced it (`agent_hub.platform.log`, `409 peer_outdated`): an older runner would stop at that entry
 and miss every later decertification.
+
+`work.placed` (ML-18, contracts/changes/ML-18-ANNOUNCED.md): the runner holds a work VM the hub placed on another device
+and serves one placed on itself (`WORK_PLACED`). While the switch `work_vm_anywhere` is on, the hub places a work start
+only of such a caller and only on such a device; every other runner keeps today's answers.
 """
 
 from __future__ import annotations
@@ -289,7 +293,7 @@ PROGRAM_RECORDS = "model.program_records"
 """The runner keeps the subscriptions of the second agent program an organization holds by their record ID, renews and
 opens each of them (ADR-1882, "Amendment of 2026-12-24: several subscriptions of the second program per organization").
 An older runner keeps one per organization, the primary one, so the hub judges and orders a further record only for a
-session on a device that announced this (`agent_hub.models.access.org_program_steps`). While no device of the
+session on a device that announced this (`agent_hub.models.access._program_reads`). While no device of the
 organization did (`agent_hub.subscriptions.shared.taking_further`), it counts none for a reviewer, for the question
 whether a task can start the preferred Review 2 model or for the model picker, and the lists of subscriptions show it as
 not usable. A reviewer that needs one, and its next attempt after a refusal, goes only to such a device
@@ -337,8 +341,8 @@ SELF_PULL = "wait.self_pull"
 """The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
 so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
 connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
-`agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token, so a hub of an
-older, smaller `MAX_FEATURES`, which never reads it, cuts this token before any other."""
+`agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token but
+`work.placed`, so a hub of an older, smaller `MAX_FEATURES` cuts these two before any other."""
 PROGRAM_SESSIONS = "program.sessions"
 """The runner runs the session types of the second agent program that need more of it than the program's runtime
 (`agent_hub.agents.session_types`): a window of the agent tool only in a VM whose guest holds the entry's
@@ -361,7 +365,7 @@ of ADR-1774): the entry of `sessions` carries `child_prompts` without `parent_el
 child over as one its session requested (`agent_runner.subagents.remote.BESIDE`). With it the parent's device is
 a candidate of a waiting child like every other one (`agent_hub.sessions.child_retry.taking`); a device without it
 refuses such a child (`subagent_not_requested`), so the hub places none there."""
-MAX_FEATURES = 64
+MAX_FEATURES = 72
 """Room for every token a runner announces (its history: 44 with `central.revocation`, ADR-538 step P4,
 `code.runner_outdated` (`agent_hub.compat.KNOWS_CODE`), `subagent.retry`, the owner's order of 2026-12-15,
 `review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
@@ -444,9 +448,20 @@ cuts only `wait.self_pull`, which it reads: until that hub is updated it sends a
 hint. A hub of 56, 52 or 48 cuts one more token each, `terminal.files`, `subscriptions.parallel` and `start.confirmed`,
 only of a fully configured central executor.
 
-Since `program.sessions` (ADR-544, ADR-320) `agent_runner.sync.ws.FEATURES` holds 45, so the largest valid announcement
-is 62 tokens and 64 still leaves room for two. The token sorts in the middle and stays; a hub of 60, 56, 52 or 48 cuts
-one more token each of a fully configured central executor, `vnc`, `terminal`, `subscriptions` and `run.placed`."""
+Since `work.placed` (ML-18, contracts/changes/ML-18-ANNOUNCED.md) `agent_runner.sync.ws.FEATURES` holds 45, so the
+largest valid announcement is 62 tokens and 64 still leaves room for two. The token sorts last, so a hub of 60, 56, 52
+or 48 cuts it beside the tokens it cut before, only of a fully configured central executor: until that hub is updated it
+places no work VM from or to that device.
+
+Since `program.sessions` (ADR-544, contracts/changes/SECOND-PROGRAM-TERMINAL.md) `agent_runner.sync.ws.FEATURES` holds
+46, so the largest valid announcement is 63 tokens and 64 leaves room for one. The token sorts in the middle and stays;
+a hub of 60, 56, 52 or 48 cuts one more token for it, `vnc`, `terminal`, `subscriptions` and `run.placed`.
+
+72 (contracts/changes/AGENT-FEATURES-BOUND.md): several features come at the same time, each with its own change, and 64
+has no room for all of them on a fully configured central executor. The bound leaves room beyond those, as every raise
+before did; a feature that fits needs no change here. At most 2,375 bytes of header value, and `devices[].features` of
+`GET /v1/me/devices` takes as many (`maxItems` 72). A hub that is still on a smaller bound keeps the first sorted tokens
+and cuts the last ones, `work.placed` first (`tests/platform/hub/device/test_features.py` names them in their order)."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

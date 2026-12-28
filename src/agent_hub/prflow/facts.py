@@ -13,8 +13,13 @@ The mapping:
   While the switch `records_decide` is on (`FactsAssessor.records`), both come from the review columns of the pull
   request's row instead (`from_records`), which only review records set then (docs/platform/pull-request-records.md,
   "The record decides"); the rest of the facts stays as built.
-- `heavy_rows_open`: the check of the rows of the heavy runs is not green (`checks.LIGHT_ALONE`, ADR-3478). It is no
-  light check, so `light` is judged without it.
+- `unchanged`: the head adds nothing to its base, from the reader's count of its changed files on the pull request's row
+  (`coordinator.store.UNCHANGED`, the condition the coordinator waits by).
+- `heavy_rows_open`: the check of the rows of the heavy runs is red (`checks.LIGHT_ALONE`, ADR-3478). It is no light
+  check, so `light` is judged without it.
+- `heavy_rows_unjudged`: nobody judged those rows yet, or the build could not read the verdict
+  (`agent_hub.automerge.heavyrows`). No proof that nothing is missing, so light checks that passed are `pending` until
+  it is there, and Ready waits.
 - `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
   exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
   check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
@@ -73,6 +78,7 @@ from agent_hub.automerge import conditions, holds, hubfacts, review_columns, sel
 from agent_hub.automerge.rules import checks, policy
 from agent_hub.automerge.rules.draft_hold import hold_for
 from agent_hub.automerge.rules.guard_copy import _utc
+from agent_hub.coordinator import store as coordinator
 
 from .plan import Assessment, LightState, ReviewState
 from .store import LIVE_WINDOW, Pull
@@ -81,7 +87,7 @@ _FACTS = (
     "SELECT p.head_sha, f.head_sha, "
     + holds.FACTS
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
-    " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref"
+    f" r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, {coordinator.UNCHANGED}"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
@@ -93,7 +99,7 @@ _FACTS_RECORDED = (
     + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read, now(), f.base_ref, "
     + review_columns.COLUMNS
-    + ", (r.unlisted_at IS NULL AND r.coordinated)"
+    + f", (r.unlisted_at IS NULL AND r.coordinated), {coordinator.UNCHANGED}"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
@@ -103,6 +109,9 @@ _FACTS_RECORDED = (
 _IN_SCOPE = 13 + review_columns.COUNT
 """The column of `_FACTS_RECORDED` that says whether the repository is listed and coordinated (the scope of
 `records_decide`)."""
+_UNCHANGED = 13
+"""The column of `_FACTS` that says whether the head adds nothing to its base; in `_FACTS_RECORDED` the one after
+`_IN_SCOPE`."""
 
 
 def from_records(facts: conditions.Facts, row: Any) -> conditions.Facts:
@@ -148,21 +157,19 @@ def _review(value: object) -> ReviewState:
     return "clean" if value == "clean" else "defects" if value == "defects" else "missing"
 
 
-def _rows_open(kept: Mapping[str, Any]) -> bool:
-    """`Assessment.heavy_rows_open` from the kept facts."""
-    return isinstance(kept.get(checks.LIGHT_ALONE), Mapping)
-
-
 def _light(facts: conditions.Facts, kept: Mapping[str, Any]) -> LightState:
-    """The state of the light checks; the check of the rows of the heavy runs is none (`checks.LIGHT_ALONE`)."""
-    red, state = facts.red_checks, facts.checks
-    if _rows_open(kept):
-        red, state = kept[checks.LIGHT_ALONE].get("red"), kept[checks.LIGHT_ALONE].get("checks")
+    """The state of the light checks; the check of the rows of the heavy runs is none (`checks.LIGHT_ALONE`), but
+    `passed` waits until somebody judged them."""
+    red: Any = facts.red_checks
+    state: Any = facts.checks
+    alone = kept.get(checks.LIGHT_ALONE)
+    if isinstance(alone, Mapping):
+        red, state = alone.get("red"), alone.get("checks")
     if red is True:
         return "failed"
     if facts.light_missing is True:
         return "missing"
-    return "passed" if state == "success" else "pending"
+    return "passed" if state == "success" and checks.rows_state(kept) != "pending" else "pending"
 
 
 def fork_approval_allowed(facts: conditions.Facts, kept: Mapping[str, Any]) -> bool:
@@ -271,7 +278,8 @@ def assessment_of(
         review2=_review(facts.review2),
         review2_after=review2_after,
         light=_light(facts, kept or {}),
-        heavy_rows_open=_rows_open(kept or {}),
+        heavy_rows_open=checks.rows_state(kept or {}) == "failure",
+        heavy_rows_unjudged=checks.rows_state(kept or {}) == "pending",
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,
@@ -284,6 +292,19 @@ def assessment_of(
         review2_model_read=model_read if isinstance(model_read, bool) else None,
         ready_hold=ready_hold if isinstance(ready_hold, Mapping) and isinstance(ready_hold.get("state"), str) else None,
     )
+
+
+@dataclass(frozen=True)
+class Read:
+    """The usable facts of a head (`FactsAssessor.read`): the facts the decisions take, the time of the statement that
+    read them, the kept facts as built, whether Review 2 follows the merge (`selfmerge.review2_after`) and whether the
+    head adds nothing to its base (`coordinator.UNCHANGED`)."""
+
+    facts: conditions.Facts
+    now: datetime
+    kept: Mapping[str, Any]
+    after: bool
+    unchanged: bool
 
 
 @dataclass(frozen=True)
@@ -302,27 +323,36 @@ class FactsAssessor:
         while it is None (class docstring)."""
         return review_columns.records() if self.records is None else self.records
 
-    def assess(self, connection: Any, pull: Pull) -> Assessment | None:
-        """The assessment of the head, None without fresh facts of exactly it and of the base the view names (a pull
-        request retargeted without a push keeps fresh facts of its old base: they decide nothing until rebuilt, as the
-        guard's `fresh_pull` refuses a changed base). The time is the transaction's (`now()` of the same statement),
-        the instant every statement of the decision runs at."""
+    def read(self, connection: Any, repo_id: UUID, number: int, base: str) -> Read | None:
+        """The usable facts of the head of a pull request, None without fresh ones of exactly it and of the base `base`
+        (a pull request retargeted without a push keeps fresh facts of its old base: they decide nothing until rebuilt,
+        as the guard's `fresh_pull` refuses a changed base). The time is the transaction's (`now()` of the same
+        statement), the instant every statement of the decision runs at."""
         records = self.recording()
         statement = _FACTS_RECORDED if records else _FACTS
-        row = connection.execute(statement, (pull.repo_id, pull.view.number)).fetchone()
+        row = connection.execute(statement, (repo_id, number)).fetchone()
         if row is None:
             return None
         now = cast(datetime, row[11])
         # with the records, facts of a build without the switch that may carry what a comment decided wait
         recorded = records and row[_IN_SCOPE] is True
-        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != pull.view.base:
+        if not hubfacts.fresh(row[:10], now, records=recorded) or row[12] != base:
             return None
-        kept = hubfacts.Kept(pull.repo_id, pull.view.number, str(row[1]), dict(row[2]), bool(row[10]), ())
+        kept = hubfacts.Kept(repo_id, number, str(row[1]), dict(row[2]), bool(row[10]), ())
         facts = hubfacts.facts_of(kept, conditions.Conditions())
         if recorded:
             facts = from_records(facts, row)
-        after = selfmerge.review2_after(kept.facts, pull.view.base)
-        found = assessment_of(facts, now, kept.facts, review2_after=after)
+        unchanged = row[_IN_SCOPE + 1 if records else _UNCHANGED] is True
+        return Read(facts, now, kept.facts, selfmerge.review2_after(kept.facts, base), unchanged)
+
+    def assess(self, connection: Any, pull: Pull) -> Assessment | None:
+        """The assessment of the head, None without usable facts of it (`read`) for the base the view names."""
+        usable = self.read(connection, pull.repo_id, pull.view.number, pull.view.base)
+        if usable is None:
+            return None
+        kept = usable.kept
+        found = assessment_of(usable.facts, usable.now, kept, review2_after=usable.after)
+        found = replace(found, unchanged=usable.unchanged)
         event = _ready_event(found.ready_hold)
         if found.holds and found.send_back is None and event is not None and event[0] == "hub":
             found = replace(found, send_back=_judged(connection, pull, found.ready_hold, event[1]))
@@ -330,5 +360,5 @@ class FactsAssessor:
             found = replace(found, send_back=None)
         if found.light != "failed":
             return found
-        limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept.facts)
+        limited = time_limited(connection, pull.repo_id, found.head_sha, pull.view.base, kept)
         return replace(found, light_timed_out=bool(limited))

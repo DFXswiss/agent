@@ -197,6 +197,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of its view "By person": every person with open main agents, with search and order (§4.0a, ADR-796)
   - Way back while the feature `start_net_free` is on: "All tasks" to `/o/:org/tasks`, which links this sub-page with "By person" (§5.1a, ADR-1189)
   - Right: org:member
+- Route: `/o/:org/situation/organizations`
+  - Screen: the list page behind "In other organizations": every other organization with tasks of one situation (`?show=`) or with open tasks (`?by=person`), each with the hub's number, with search by name and the orders of the hub, by number and by name (§4.0, ADR-796)
+  - Right: org:member
+- Route: `/o/:org/people/:person`
+  - Screen: the full list of the open main agents of one person, newest activity first or by title, 50 a page from the hub while scrolling, with search over the titles (§4.0a, ADR-796)
+  - Right: org:member
 - Route: `/o/:org/tasks`
   - Screen: the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796)
   - Right: org:member
@@ -216,6 +222,57 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/t/:task/pulls`
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
+- Route: `/o/:org/t/:task/links`
+  - Screen: the full list of the links of the task (§5.2b, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/fields`
+  - Screen: the full list of the custom fields of the task (§5.2b, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/labels`
+  - Screen: the full list of the labels of the task (§5.2b, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/queue`
+  - Screen: the full list of the waiting instructions of the task (§5.2, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/operations`
+  - Screen: the full list of the operations of the task (§5.4, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/operations/:operation/result`
+  - Screen: the full list of the issues, pull requests or comments one operation answered with (§5.4, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/sessions`
+  - Screen: the full list of the sessions of the task (§5.3, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/charges`
+  - Screen: the full list of the charges of the task per session (§5.2c, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/charges/people`
+  - Screen: the full list of the charges of the task per person (§5.2c, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/consumption/sessions`
+  - Screen: the full list of the sessions of the task with their consumption (§5.2c, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/consumption/machines`
+  - Screen: the full list of the work VMs and test runs of the task (§5.2c, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/sessions/:session/record`
+  - Screen: the full action record of the session's platform browser (§5.4b, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/sessions/:session/files`
+  - Screen: the full list of a run of file changes of the session (§5.2, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/people`
+  - Screen: the full list of the people of the task (§5.2, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/history`
+  - Screen: the full list of the history of the task (§5.2d, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/whiteboard`
+  - Screen: the whiteboard of the task with every entry (§6.1, ADR-796)
+  - Right: task:read
+- Route: `/o/:org/t/:task/whiteboard/:entry/history`
+  - Screen: every version of an entry of the task's whiteboard (§6.1, ADR-796)
+  - Right: task:read
 - Route: `/o/:org/s/:session`
   - Layout (DFX Work design, §12.3a): the whole content column; the head with the task's title, below it the session's name ("Main session", "Subagent 1.2 · started by subagent 1") and on its right the session's state ring and the row menu of the head with "Make this session an orchestrator";
     then the cards "Sessions", "Overview" (the facts as tiles: state, where it runs - the device, quiet below it its VM and whether the hub reaches the device -, the model's name with its ID quiet below it, tokens, cost, and the work VM time of the session with the task's quiet below it - the session's runtime while the task had no work VM), "Subscriptions" beside "Work VM",
@@ -233,15 +290,17 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     a session without an access says the text of the error catalog for the hub's reason (the `body` of `model_access_unavailable` or `model_quota_exhausted`, §2.5 - no second wording), for a reason the catalog does not know "No model access: no subscription was eligible";
     then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" to that list, `/subscriptions/all` (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording).
     The other subscriptions are counted, never listed: their list is `/subscriptions/all` (E-61; `one-place.test.tsx` holds the link).
-    The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization".
+    The chosen one is named as the reader may read it - a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization", a token file of a decision from before 2026-12-27 by its label.
     The client computes and compares no figure (E-58).
     Nothing is shown for a session the hub never decided for.
-    Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`) with the number of the task's sessions; it starts collapsed: the path from the task's main session down to this one, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
-    Its head holds "Show all" and "Back to the task"; "Show all" expands the whole tree of the task's sessions - the one implementation of that tree, `TaskSessionTree` of `SessionsTab.tsx`, the body of the task tab "Sessions", with this session marked - and "Hide" collapses it again (E-61: one implementation, shown on the task tab and, collapsed, on the session page; `one-place.test.tsx`).
-    Target (§12.3c C3): the path shows at most ten sessions, and one link "Show all {n}" leads to the list page of the task's sessions, with this session marked, in place of expanding the tree here.
+    Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`): the path from the task's main session down to this one, at most ten sessions, each session above a plain link named as the task tab "Sessions" names them, with the handle where the task has a number (`sessionName` of `SessionsTab.tsx`), then this session with its state.
+    "Show all {n}" with the hub's number leads to the list page of the task's sessions with this session marked (`/o/:org/t/:task/sessions?session=<id>`, §5.3); its head holds "Back to the task".
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
   - Screen: whiteboards (§6.1)
+  - Right: org:member / wg:read
+- Route: `/o/:org/whiteboard/:entry/history` and `/o/:org/w/:wg/whiteboard/:entry/history`
+  - Screen: every version of an entry (§6.1, ADR-796)
   - Right: org:member / wg:read
 - Route: `/o/:org/members`
   - Screen: members and rights (§7.1)
@@ -280,10 +339,10 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: none: the default workgroup's addresses of before are replaced by the same page of the default workgroup (`/o/:org/w/:wg/pulls/all`, `/people`, `/obligations`), query and fragment kept (ADR-1516 section 6)
   - One page: while the feature `pulls_one_page` is on, the landing page `/o/:org/w/:wg/pulls` leads to `/o/:org/pulls?wg=<wg>` instead, query kept, and takes the defaults of the one page (ADR-1516 section 9)
   - List pages: the sub-pages `/all`, `/people` and `/obligations` of the workgroup are the list pages of the one page's lists, whatever the switch says (ADR-1516 section 12)
-    - until the pull request of this area brings them (§12.3c), they lead to the one page with the fragment of their section (`#list`, `#people`, `#obligations`), query kept and each of the two filters it does not carry named as `all`
+    - they have no defaults: an address that names no person and no age shows every entry, so a link of the one page names both choices
   - Right: wg:read
-- Route: `/o/:org/repos`, `/o/:org/repos/all` and `/o/:org/repos/:owner/:name`
-  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository's pull requests with the user's own ignore list (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
+- Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/:owner/:name` and `/o/:org/repos/:owner/:name/pulls`
+  - Screen: the central repository overview: the core repositories with the hub's figures, every one, one repository with its first ten pull requests and the user's own ignore list, and every pull request of it (§5.5b, ADR-1035 section 7, ADR-1137 sections 7 and 9)
   - Right: org:member
 - Route: `/o/:org/repos/measuring`
   - Screen: the measuring runs of develop: the repositories a run can be started for, the setting, the newest runs with their state, counts and pull request (§5.5b, ADR-2852)
@@ -294,7 +353,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
-- Route: `/o/:org/pulls` and `/o/:org/pulls/repos`
+- Route: `/o/:org/pulls`, `/o/:org/pulls/open` and `/o/:org/pulls/repos`
   - Screen: the landing page of the one entry "Pull Requests" (ADR-1516 sections 4 and 5, owner decisions of 2026-12-18 and 2026-12-19), the open pull request overview, a calm page
     - heading, the chart, the hub's two figures, the filter "Responsible person" above the table, the first ten rows "Organization" / "Repository" / "Open PRs" of the setting with "Show all {n}", and every row on the sub-page
     - each repository a link to its open pull requests, and a link to the pull request pages of the workgroups; a dash where the hub holds no count; one read at a time, live and every 20 s while visible
@@ -303,7 +362,6 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - One page: while the feature `pulls_one_page` is on, `/o/:org/pulls` is the one page with every view of the pull requests instead (ADR-1516 sections 9 and 12, ADR-796 sections 11 and 12, `OnePullsPage.tsx`)
     - each of its lists has at most ten entries and reads no more (§12.3c C3); with more, one link "Show all {n}" with the hub's total leads to its list page, which keeps the chosen workgroup, person, age and filters
     - the list pages: `/o/:org/pulls/open` for every open pull request (`?kind=release` for the release ones), `/o/:org/pulls/repos` for the repositories, and `/o/:org/w/:wg/pulls/all`, `/people` and `/obligations` for the workgroup's linked ones, its persons and its merged ones
-    - the limit of ten and these list pages come with the pull request of this area (§12.3c)
     - top to bottom: the heading; the filter "Responsible person" of the whole page, what it filters behind the i symbol beside it (C15); directly below it the chart; while no person is chosen each person's open and old pull requests (`#people`); the chosen workgroup (`?wg=`, the default without it) with its tabs and the hub's five figures, each filtering the list in place
     - defaults: an address without a person means "Mine" and one without an age "> 24h", each for itself; with `#people` or `otask=none` an address without a person means "All"; the controls show it, nothing is read without it and the address stays as it was opened (`core/pulls/filters.ts`, `open-pulls/filters.ts`, ADR-1516 section 9, amendment of 2026-12-26)
     - "All" stands in the address as `?person=all` and `?age=all`; the links of the page and the way back from one repository name both choices, and a link inside the platform that promises every pull request names both as `all`
@@ -314,7 +372,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - filters repository, state, age and "No task" (while no person is chosen), orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `osort`); "Show all {n}" takes them to the list page
     - then the workgroup's list of linked pull requests (`#list`, "Linked to tasks of {wg}") with search, filters, orders, its first ten rows with their actions; the first ten merged ones with reviews or fixes pending (`#obligations`), "Who worked on a pull request?", the production release and "Link a pull request"
     - the chosen person reaches the hub as the query `person` of the workgroup's lists (contracts/changes/PULLS-ONE-PAGE.md) and of the list of every open pull request, on the page and on the list pages alike
-    - until the pull request of this area, `/o/:org/pulls/repos` leads to `#repos`, query kept and each of the two filters it does not carry named as `all`
+    - without the feature `pulls_one_page` the hub answers no list of every open pull request, and `/o/:org/pulls/open` leads to the landing page
     - volume: at most ten rows per list keep the page within the budget of the volume gate; the list pages of pull requests keep the window of heavy rows (`PULLS_MAX_ROWS`, §5.6 "Volume")
     - age filter: while the feature `pulls_age_filter` is also on, the filter "Age" (All, > 24h, > 3d, > 7d; the segmented control, `age.tsx`) stands beside "Responsible person" (ADR-1516 section 11)
     - the chosen age stands in the address as `?age=` (`24h`, `3d`, `7d`, `all`; the former `stale` reads as `24h`), goes with the links between the pages and reaches every read of the page as the query `age` (contracts/changes/PULLS-AGE-FILTER.md)
@@ -337,6 +395,18 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/w/:wg/settings`
   - Screen: workgroup settings: repositories, protected branches, PR draft default (§8.1)
   - Right: wg:read (edit: wg:write)
+- Route: `/o/:org/w/:wg/settings/merge-grants`
+  - Screen: the full list of the merge grants of the workgroup, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Right: wg:read (revoke: merge manager)
+- Route: `/o/:org/w/:wg/settings/merge-managers`
+  - Screen: the full list of the merge managers of the organization, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Right: org:member (end a right: admin)
+- Route: `/o/:org/w/:wg/settings/deploy-targets`
+  - Screen: the full list of the deploy targets of the workgroup, newest first or by name, 50 a page from the hub while scrolling, with search, each with its status and its actions (§8.1, ADR-796)
+  - Right: wg:read (retire: wg:write)
+- Route: `/o/:org/w/:wg/settings/deploy-targets/:target/people`
+  - Screen: the full list of the people whom a session may ask to approve a deployment to that target, in the order of the target or by name, with search (§8.1, ADR-796)
+  - Right: wg:read
 - Route: `/o/:org/devices`
   - Screen: devices (§7.3)
   - Right: org:member (edit: admin / private-org writer)
@@ -355,6 +425,15 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/github`
   - Screen: company GitHub accounts of the organization (§8.1, KOR-47)
   - Right: org:admin
+- Route: `/support/:org/:wg/:task/sessions/:session/files`
+  - Screen: the full list of a run of file changes of a released task (§12.8a, ADR-096, ADR-796)
+  - Right: an active release of the workgroup to support
+- Route: `/support/:org/:wg/:task/operations/:operation/result`
+  - Screen: the full list of the issues, pull requests or comments one operation of a released task answered with (§12.8a, ADR-096, ADR-796)
+  - Right: an active release of the workgroup to support
+- Route: `/community/mutes`
+  - Screen: the full list of the muted users of the community, behind "Show all {n}" of the dialog "Muted users" (`14-community.md` §6)
+  - Right: community moderator
 - Route: `/notifications`
   - Screen: notification center (§6.2)
   - Right: user
@@ -384,11 +463,26 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/github/:owner/:repo/pull/:number/notes/:org`
   - Screen: the full list of the notes of tasks about that pull request in one organization, newest first, 20 a page from the hub while scrolling, with search, the filter by class and the orders newest and oldest first (§5.6b, ADR-796, ADR-2925)
   - Right: user (the notes: org:member; their texts: wg:read)
+- Route: `/github/:owner/:repo/pull/:number/merge-history/:org/:wg`
+  - Screen: the full list of the transitions of the newest merge of that pull request in one workgroup, newest or oldest first, 50 a page from the hub's audit while scrolling, with search (§5.6b, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Right: user (the merge: wg:read; its transitions: the right of the audit)
+- Route: `/github/:owner/:repo/pull/:number/release/:org/:wg`
+  - Screen: everything the release pull request `staging` -> `main` brings, as one list: its checks, pull requests, migrations and feature switches, by part or by name, with search and the filter `?part=` (§5.6b, ADR-796, ADR-1821 section 12); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Right: user (the overview: wg:read)
+- Route: `/github/:owner/:repo/pull/:number/release-steps/:org/:wg`
+  - Screen: the full list of the steps the production target reported of that release, in the order of the rollout or newest first, with search (§5.6b, ADR-796, ADR-1821 section 11); only while the hub has `merge_requests` on, else it says that the hub merges nothing
+  - Right: user (the status of the target: wg:read)
+- Route: `/github/:owner/:repo/pull/:number/release-sign/:org/:wg`
+  - Screen: the page a release is approved on: every line of the release text with the approval's one button, and as steps (`?step=`) every open check to confirm (`checks`), every check GitHub requires (`required`) and every approval given (`approvals`), without search and sort (the exception of C4, §12.3c) (§5.6b, ADR-1821); only while the hub has `merge_requests` on
+  - Right: user (the overview and the approvals: wg:read; the approval: a live release grant)
 - Route: `/github/:owner`
   - Screen: the overview page of a GitHub owner: its maintained repositories with their pull requests, branches, release pull requests, test runs and endpoints (§5.6c, ADR-2895); outside the navigation tree, reached by its address
   - Right: user (every repository: org:member)
 - Route: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored`
   - Screen: the full lists behind its figures: the test runs, the endpoints and the ignored entries of both, 100 a page from the hub while scrolling, filtered by repository, state and branch (§5.6c, ADR-796)
+  - Right: user (every repository: org:member)
+- Route: `/github/:owner/ignored/repositories`
+  - Screen: every maintained repository of that owner with its ignored measurements and tests, with a search over the names and two orders (§5.6c, ADR-3234)
   - Right: user (every repository: org:member)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
@@ -401,6 +495,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user
 - Route: `/settings/connections/vault`
   - Screen: the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796)
+  - Right: user
+- Route: `/settings/connections/vault/workgroups`
+  - Screen: every workgroup one item of the agent vault may be used in (`?item=`, §8.5)
   - Right: user
 - Route: `/subscriptions`
   - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, how many subscriptions wait for the user, the totals per category and provider, one link to the list of the subscriptions and the two charts, no list (§4.0 "My subscriptions", ADR-091, ADR-796)
@@ -453,7 +550,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule, which offers the release gate for `main` alone and the repair of ignored test runs for every other branch (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
-  - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
+  - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off).
+    The page of one milestone reads and shows at most ten rows of each section and of "What is missing", with the hub's numbers on the ways to the lists; `?missing=1` on `…/prs` and `…/items` lists only what is missing.
+    The lists have a search; the pull requests stand with the not merged ones first, the tasks in the order they were added (or the newest first), the checklist in its own order, and each list can be ordered by name.
   - Right: org:member (a workgroup milestone: wg:read)
 - Route: `/platform/invites`
   - Screen: platform invitations (§7.4)
@@ -862,7 +961,8 @@ The list is read again on a new `task.attention` notification, when the hub's nu
 A failed read, also the first one, says so at both places with "Reload" (`home.steps.failed`) and keeps the rows of the last good one, so a failure never looks like "nothing waits".
 
 The page's opening summary is the five tiles of the organization card, five figures (C14).
-A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the rows of the card table of the task list.
+A tile is the switch of its list in the card (`home.org-card.result`): the hub's filter `work_state` of the state, for "Finished today" its filter `done_today`, the first ten rows of the card table of the task list.
+With more, "Show all {n}" (`home.org-card.show-all`) names the hub's number of the tile and leads to `/o/:org/tasks/all` with the same filter: `?work_state=<state>`, for "Finished today" `?done_today=1`.
 "Model availability" is a card of its own, not part of the summary.
 The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
 An address of the situation view of before leads there: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people` (§4.0a), and `?by=person` wins where an address holds both.
@@ -874,13 +974,21 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Its introduction holds, in this order, the overview (`overview`) and the numbers of the shown situation (`home.situation.scope`); what that situation means stands behind the i symbol of the heading (`home.situation.info`, C15).
   The overview shows six figures, the situations that need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of the list below.
   The other situations (`paused`, `pull`, `todo`, `working`) and "Finished today" stand in the open below "More situations" (`overview.more`), each a line with its number and name; none is removed, and what each means stands behind the one i symbol beside "More situations" (`overview.more.info`, C15).
-  The other organizations with tasks of the shown situation stand in "In other organizations" (`overview.elsewhere`), each a link to the same sub-page there.
+  The other organizations with tasks of the shown situation stand behind one link with their number, "In other organizations ({n})" (`overview.elsewhere`), to the sub-page `/o/:org/situation/organizations` of the same situation (list `home.situation.organizations`), whose every row leads to the same sub-page there.
+  That page finds an organization by its name and orders by the hub (`newest`), the most tasks first (`?sort=count`) or the name (`?sort=name`); `?show=person` is the situation "With a person", `?by=person` every open task for the view by person.
   The switch "By person" leads to `/o/:org/people` (§4.0a).
   For "Needs a decision" the introduction also holds the link "Show all {n} subscriptions that need you" (`home.situation.subscriptions`) to exactly them on the list of the subscriptions (`/subscriptions/all?waiting=1`) with the hub's number, and for an admin beside it the link to those of the organizations (`/subscriptions/orgs`, `home.situation.subscriptions.orgs`).
+  For the same tile it holds the link "Production deploys waiting for your approval ({n})" (`home.situation.deploys`) to `/o/:org/deploys`, with the hub's number, while one waits.
+  The page shows one list only, the tasks, which reads on while scrolling (§12.3c C3): everything else that waits is a link to its own page.
   The list is every task of the situation in this organization: a search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or by title, `?sort=title`) and the shared windowed list (`attention.list`, §12.4) that loads the hub's next page while scrolling.
   An entry is one line: the title once, as the link to the task, the card's one state, and since when as a relative time or a duration (never milliseconds, C7).
   Its detail is closed until it is asked for; its control reads "Next step" when the entry has one, else "Details".
   The detail holds the other columns of a task row (the agent's handle – its name only when a person gave it one, the automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the exact time, the pull requests with "Fix conflicts", the next step and the agent tree.
+  The agent tree is read when it is opened: the ten newest agents of the task (`GET /v1/tasks/{task}/sessions?limit=10`), each below the agent it reports to where that one is among them, else at the top with its own handle; with more agents one link "Show all {n}" (`attention.tree.all.show-all`, the hub's number) leads to the task's tab "Sessions" (§5.3).
+  The hub counts the agents up to 10,000; above that the link says "Show all, more than 10,000".
+  The open deploy requests that wait for the reader (`DeployApprovalList`) stand on Home the same way: the first ten (`GET /v1/orgs/{org}/deploy-attention?limit=10`) and "Show all {n}" with the hub's `total` to `/o/:org/deploys`, which reads 50 a page while scrolling, with search and the order by workgroup (`?sort=workgroup`).
+  The hub counts these requests up to 10,000; above that the link says "Show all, more than 10,000".
+  Above the lists "Needs a decision" and "Waiting for me" (`tasks.situation.deploys`), which read on while scrolling, only the link with this number stands (`DeployApprovalsLink`, `limit=1`: only the number is read).
 
 - **One overview of all tasks** at the top of the sub-page of the situations (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
@@ -981,11 +1089,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The number of the organizations counts only for an active admin: once that role ended, the one read before warns of nothing.
   A read that answers after a later one has answered changes nothing, neither with its figures nor with its failure (`useRead`, for the number of the organizations `loadAcross`).
   After a later read that failed, a late answer still brings its figures; the number of the organizations takes none then.
-  What was read before the role `operator` began or ended is dropped: it is not shown again either when the role comes back, before a new read answered.
-  A page that shows the list reads it again at once then, so a failure of before does not hold the figures until the next minute.
   A first part of new figures that does not replace complete ones shown ends no failure; the figures taken over do.
   The overview reads the hub's summary and no list: neither `GET /v1/me/subscriptions` nor a record, and it stores no address.
-  One exception: for the holder of the role `operator` with a granted organization the hub matches a token file to the record of its name by the keys of the sealed names, so for that holder the overview reads and opens the list as well (`useNamedSummary`); otherwise its totals would differ from those of the list.
+  It holds for every reader: no row needs a name from a record any more.
   Directly
   below the figures, open without a click or a parameter, the two charts described below with their range switch
   (the visible label "Time range") and the switch "Preview" in one row above both, one below the other in the full
@@ -1018,7 +1124,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The rows are ONE windowed list (`subscriptions.all`, §12.4), one row per subscription, own ones and those of other owners alike, that loads while the reader scrolls, without a control "show more" and without numbered pages.
   A row shows the name, "usable" or "not usable" (or "view only", "not verifiable", what it needs, "no data", "not measured yet") with the time to its reset or until it is usable again, the share left as a bar with "net 23.5% free" and its (i), and its row menu; a click on the name opens its windows and facts (level 3 below).
   Behind the name stands its provider ("· Claude", "· ChatGPT"), the one the hub names for its figures, by which the list filters.
-  Its facts are status, note, use, listed, plan and changed.
+  Its facts are status, note, use, listed and changed.
   The row menu holds the one login or check the subscription asks for ("Log in now", "Check now") and, for one of another owner, "Copy ID" (C9); a row without either has no menu.
   A row of another owner's subscription says through which organization it is usable ("Shared with the organization <name>") or that it is of the operator's pool.
   The search looks through the names and stays in the state of the page, never in the address, because the names are e-mail addresses (`localSearch`, C4).
@@ -1029,10 +1135,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   A search, a filter or an order changes no figure and no (i): they stay the hub's.
   The rows that need something are every row that asks its owner for a login or a check, also when it has a figure (one the provider refused, the own subscription only once it has a reading), and a row the platform logs in again by itself while it has no figure.
   A refused subscription has the figure 0 % until a new login or, for a further record whose block is not confirmed, until a reading or an answered request shows its current version works.
-  Such a row says so in that word, by its status (the hub's `need`; a token file's from its readability): "Login needed", "Check needed" or "Login being renewed".
+  Such a row says so in that word, by its status (the hub's `need`): "Login needed", "Check needed" or "Login being renewed".
   Beside it such a row shows since when, the cause of its need and what stops the platform, for example "the provider refused the subscription".
-  A token file that is not readable has a need only once a device has read it, which the browser builds from its readability ("the provider does not show the quota"); one no device has read has none and shows nothing in that place.
-  A record that asks its owner for a login or a check has that one action in its row and in its row menu ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); a token file, another owner's subscription, a record that does not verify and the own subscription without a token have none.
+  A record that asks its owner for a login or a check has that one action in its row and in its row menu ("Log in now", "Check now"), and so has a further record that holds no token ("Log in now"); another owner's subscription, a record that does not verify and the own subscription without a token have none.
   A further record's login or check opens on the page, the own subscription's in its credentials on the page "Model access" (`/subscriptions/access#settings-credentials`).
   `/subscriptions/all?waiting=1` is the same list with exactly the subscriptions that ask for a login or a check, titled "Waiting for your login or check" (a chip "Action needed: Waiting for your login or check" with "Reset", which leads to the whole list): the rows whose key the hub names in `owner_requests` of `GET /v1/me/subscriptions/summary`, so the browser adds none of its own.
   Without a choice it orders the rows as the hub's order "least free first".
@@ -1070,8 +1175,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   ("23,5 %" in German).
   The pages show every subscription of the user, measured centrally, showing everywhere what is
   LEFT ("82% free": 100 % less the used share, at least 0 %, a window whose reset has passed free again – the hub's
-  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e; "Model access and quotas" shows the hub's
-  `free_percent` of each token file the same way – nothing is computed in the browser, owner rule 2026-12-10) – in
+  figures of `GET /v1/me/subscriptions/summary`, ADR-091 §3e
+  – nothing is computed in the browser, owner rule 2026-12-10) – in
   three levels
   (ADR-091 §3, 2026-11-30: "ganz oben total nutzbar, zum beispiel 10 Abos, netto 30% noch frei / dann klick ich drauf
   und ich sehe die info pro abo / dann klick ich drauf und ich sehe die details mit 5h und 7d aufschlüsselung"):
@@ -1093,7 +1198,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      or the own keys do not answer, or a log is missing) keeps its reading and the hub's need but counts as usable nowhere (ADR-091 §1).
      This line is the ONE count of
      the subscriptions on the platform (ADR-091 §3b): the counter "Subscriptions: n available · m used up" that stood
-     right above it counted only the own subscription and the token files (`summary` of `GET /v1/orgs/{org}/quotas`)
+     right above it counted only the own subscription and the operator's token files (`summary` of `GET /v1/orgs/{org}/quotas`)
      and is gone, with that `summary`;
   2. on `/subscriptions/all`, per subscription ONE row: its name (and address), "usable" or "not
      usable", when it is usable again (not usable: the hub's release) or its tightest counted window resets (usable),
@@ -1105,28 +1210,25 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      One that does not verify is named
      "Subscription (not verifiable)" (never its sealed name), with "not verifiable (code)", that it is never usable and
      offered to no session, and the error catalog's text of the code (§2.5);
-  3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
-     binding one), each with share left, a thinner bar and its reset as time of day and the time to it, and the source
+  3. a click on a subscription opens its details: the counted windows one by one (5 hours and week),
+     each with share left, a thinner bar and its reset as time of day and the time to it, and the source
      and age of its reading.
      The clicks replace the former switch "detailed"; there are no totals per window.
      Whether an account is usable and
      the release of an exhausted one ("usable again 14:05 (in 1 hr 30 min)") are the hub's, by
-     the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
+     the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`); "usable
      now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
      Amber at 30 % left or less, red at 10 % or
      less, a reading older than 60 minutes marked old.
      Data of the list: `GET /v1/me/subscriptions` and every record opened in the
      browser (name, note, address, logged in or not, use; ADR-090), and every figure from the hub's `GET
-     /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none; the query names the records that do
-     not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
-     token-file subscriptions of the granted organizations (a token file named like an own record, ignoring case, is not
-     listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
-     (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
-     "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
-     by a sentence ("Shared subscription"), each with its ID behind a copy control ("Copy ID" of the row menu,
-     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well;
-     the accessible name of its bars keeps the ID, so a
-     screen reader tells several apart), counted once in
+     /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none, and the query names no record and no key of a name),
+     and the subscriptions of other owners the user's sessions may use
+     (`shared`, ADR-703: the operator's pool, an organization's share), each named by its e-mail address like an own one,
+     never by its owner: the address the hub returns sealed for the reader's organization, else the sentence that says
+     why there is none, with its ID and the step that repairs it (`subscriptionNames` of
+     `web/src/ui/subscriptions/texts.ts`, ADR-1892 §6c); the (i) texts and the accessible name of its bars name it the
+     same way, and its ID stands behind a copy control ("Copy ID" of the row menu, ADR-796 C9), counted once in
      the totals of "DFX Workspace" and listed as a row of the one list, which says through which organization they are
      usable ("Shared with the organization <name>", the first organization their use names, by organization ID) or that
      they are of the operator's pool, without any action that changes them, their details with a link to "Who used how
@@ -1139,7 +1241,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      A hub from before that form refuses the parameter; the page asks once more without it, and the same module maps the
      answer of before, the one place that knows it.
      Every account names the source of its
-     reading (device or token file); a line of a total one of whose counted headline readings is older than 60
+     reading (the device); a line of a total one of whose counted headline readings is older than 60
      minutes is marked old.
      "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
      place of its forms (ADR-642).
@@ -1159,10 +1261,15 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      release and the old mark; a category with one provider names it in its line,
      one with several has a line per provider below.
      The third level of the page adds what the former table showed and the
-     levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
+     levels did not: status (where the line does not say it), note, use, listed and changed
      (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
      set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line.
      The third level of an own subscription also leads to its page "Refusals and limits" (`/subscriptions/limits/:subscription`, SUB-LIMITS).
+     The own login of the second provider of a hub before the one list has no such link, because that hub serves no limits by its ID.
+     What that login needs such a hub names in its summary alone: the lists show it at once with its name, its address and its actions, without a verdict until the summary is there or when it fails.
+     A list that is read again keeps the verdict it showed for the same version of the record until the new summary is there or fails.
+     `/subscriptions/all` waits for no figure of such a hub: until its summary is there, or when it fails, every row stands by name with its provider, what the list says it needs and its actions, without a figure; the search works, the one order is "alphabetical", a chosen category lists nothing yet, and `?waiting=1` says that it is not known how many wait.
+     Its place in the order is the time the hub stored it, from `GET /v1/me/credentials`; only when that cannot be read, or for an organization's record listed without a time, the time it was signed.
      The table
      is gone.
      Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
@@ -1208,7 +1315,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      Each part is named after the provider the hub sends with it, one the page has no name for by its ID, so a further provider needs no change of the chart (SUB-HOURS-PROVIDER).
      The chart names six series colours, whose first four are those of the course, so with up to six parts no two share one.
      The note behind
-     the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use; the chart of the whole workspace below, ADR-896 §8, counts it as pool).
+     the (i) beside the title (`subscriptions.hours.note`) says so.
      The
      hours are those of the viewer's clock (they begin at the minute of
      the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
@@ -1232,7 +1339,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      Read when shown, when the range changes and every minute; only the user
      reads it.
      A person whose page lists no subscription (none of their own, none of another owner their sessions may
-     use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
+     use) has no course: the chart is shown alone, with the range switch of its own, and counts that
      person's use of other people's subscriptions (`subscriptions.hours.note.own`).
      **The whole workspace** (WS-HOURS, ADR-896 §8; the owner, 2026-12-12: "Ich will hier beim Tokenverbrauch den
      Gesamtverbrauch sehen, nicht nur meinen."): while the hub has the feature `workspace_usage` on (`GET /v1/config`;
@@ -1275,14 +1382,13 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
      notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
      The
-     subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
-     sub-page of the situations (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
-     they are no task; at most three of them there, and above the list the link "Show all {n} subscriptions that need you" to
+     subscriptions that ask for a login or a check are counted in the number of the tile "Needs a decision" of the
+     sub-page of the situations (§4.0; not in the sum of the open tasks, they are no task), where above the list of tasks
+     the link "Show all {n} subscriptions that need you" leads to
      exactly them (`/subscriptions/all?waiting=1`) with the hub's `count` of `owner_requests`, `home.situation.subscriptions`, beside it for an
-     admin the link to the organizations' ones, `home.situation.subscriptions.orgs`) as long as the hub names the need; a `subscription.attention`
+     admin the link to the organizations' ones, `home.situation.subscriptions.orgs`, as long as the hub names the need; a `subscription.attention`
      notification arriving live (the stream is opened with `account=1`) loads them again at once.
-     Each names its provider below its name (`attention.subscription.provider`, ADR-1882 as amended on 2026-12-27).
-     The list holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
+     `/subscriptions/all?waiting=1` holds the rows whose key the hub names in `owner_requests` of its summary (`ownerAsks`); only while the hub names none (an older hub, or its summary not read) the rows whose status asks.
      The tile's number beside it is the hub's `subscription_requests`, counted by the hub's same rule without the names.
      The page is the
      overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
@@ -1362,9 +1468,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     (a dash without a measured window), and quieter the tokens and sessions.
     Which subscriptions the person used is
     the detail: closed until asked for (an inline disclosure "Subscriptions n"), then each subscription by its name as
-    the pages name it (an own one as in the list; a further one of another owner "Shared subscription", never its
-    owner – ADR-703 §6, ADR-754 §9 –; another person's own one "Subscription of <name>") with the person's estimated
-    share of its quota and of its tokens, leading to its page.
+    the pages name it (its e-mail address, an own one as in the list, one of another owner by the address sealed for the
+    reader's organization or the sentence that says why there is none, never its owner – ADR-1892 §6c) with the person's
+    estimated share of its quota and of its tokens, leading to its page.
     "Show all {n}" leads to the full list of the people; the
     view per subscription is one secondary link ("Show by subscription", `/subscriptions/usage/all`), and so are the
     unused subscriptions (that list filtered by them).
@@ -1407,8 +1513,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
     What the usage through DFX access is stands behind the i symbol of its heading (`subusage.dfx.info`, C15).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first.
-  The sub-page of the situations shows every entry of it (the subscriptions above the tasks of "Needs a
-  decision" are no entries of the list and lead to their login on `/subscriptions/all`) in the shared windowed list of §12.4 (`attention.list`), paged by
+  The sub-page of the situations shows every entry of it (the subscriptions counted in "Needs a
+  decision" are no entries of the list; the link above it leads to them on `/subscriptions/all`) in the shared windowed list of §12.4 (`attention.list`), paged by
   the hub (50 per page, the next one while scrolling; at most 50 entries in the DOM, moved by 25);
   an empty list shows one short line.
   It carries no number of its own: the tile does.
@@ -1561,15 +1667,17 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   Each is the component of the monitoring page (§9.1) with its read, its range switch and its range in the address, open.
   The part belongs to the lazily loaded chunk of the screens like the start page (§12.2), and its chart code loads on first use; it reads `GET /v1/monitoring/capacity` and `GET /v1/monitoring/runner-hours` with the rights of the monitoring page, and shows nothing while the organization's log is not verified for the user.
 
-  "Model availability" reads what "My subscriptions" reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
+  "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   Below its two charts a platform admin also sees the chart "GitHub quota" (`GitHubQuotaChart.tsx`, the owner's order of 2026-12-27): the share of the hourly GitHub quota left over the chosen period, one line per App installation and account with its name, from `GET /v1/platform/github-quota`.
   It follows the period of the section and its time axis, names the scarcest credential's current share and the requests held back in the period above the lines, and writes 0 % as a line on the ground of the axis, never as a gap.
+  More than four lines take the eight colours of `QUOTA_PALETTE`; from the ninth on they are dashed, dotted, then in dashes and dots, with the same look beside the name, with one dot more for each further round of the colours, so no two lines look alike.
+  The hub answers in pages (`next_after`), all of one window (`to`), and the chart shows the lines of all of them; the scarcest credential and the held requests are the hub's figures of all identities, and the browser adds and compares nothing; a failed read takes the figures away and shows its reason with "Reload", so no old figure stands as the current one.
   Nobody else sees it or asks for it, because the route's right is `platform:admin`; it has no feature switch.
-  "Model availability" reads what the list of the subscriptions (`/subscriptions/all`) reads, with the same rights (`GET /v1/me/subscriptions`, `GET /v1/me/subscriptions/summary` with the course of the chosen range, first 24 hours, `useSubscriptionsRead`; the token use per hour, `useTokenUse`), and nothing is computed in the browser.
   One range switch and one switch "Preview" hold for both charts; the milestones "When free again" stay on "My subscriptions", and the controls "Data table" are out of sight until they have the keyboard focus.
   The hours are asked for beside the figures, the code of the charts beside both: no part of the page waits for them, and a failed read of the hours is one line with "Reload" in place of that chart.
   Until its figures are there the card says "Loading the subscriptions…"; a failed read shows its reason and "Reload"; a user without a subscription sees the empty text of "My subscriptions" (`home.availability.empty`) and the token use per hour alone with its own range switch, as there; a locked session signs in again.
   The tiles and the cards read the counters and lists of the task list (`GET /v1/orgs/{org}/tasks/counts`, the hub's filters `work_state`, `done_today`, `mine` and `overview`).
+  The list below a tile and each of the two cards read the ten newest tasks of the organization in one request (`GET /v1/orgs/{org}/tasks?limit=10`), no list of each workgroup.
   An address of the situation view leads to the sub-page of its list: `/o/:org?show=<tile>` to `/o/:org/situation?show=<tile>`, `/o/:org?by=person` to `/o/:org/people`.
   An address with both, `/o/:org?show=<tile>&by=person`, leads to `/o/:org/people`, as "By person" won on the situation view.
   `/o/:org?new=1` leads to "New task" of the workgroup the composer of Home preselects, `/o/:org/w/<wg>?new=1` (§5.1): the default workgroup, else the first one the user may write; a user who may write none stays on the page.
@@ -1581,7 +1689,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - the link to the task dashboard (`home.dashboard`): the navigation entry "Tasks" (`shell.nav.work`, `shell.bottom.tasks`), which opens the same page `/o/:org/tasks`;
   - the link to the open tasks by responsible person (`home.dashboard.people`, `/o/:org/tasks/all?group=person`): the full list `/o/:org/tasks/all` from the figure of all tasks on "Tasks" (`tasks.summary.link.total`), with the grouping by responsible person of its control "Group by" (`tasks.group.by`) while work management is on;
   - the name of the organization of the composer's context line (`home.org`): the organization switcher of the header (`org-switcher.current`);
-  - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: every other organization with tasks of that situation, with the hub's number of it, as a link to the same sub-page there;
+  - "In other organizations" above the list of the sub-page `/o/:org/situation?show=<tile>`: the link with the number of the other organizations with tasks of that situation to their page, where each stands with the hub's number of it, as a link to the same sub-page there;
   - "New task" with the suggestions on each workgroup page (§5.1), and "Optimize processes" of the organization on "Tasks" (§4.0b);
   - the subscriptions that wait for a login: "Action needed: {n}" on "My subscriptions", and the milestones on their navigation entry "Milestones".
     The badge of `needs_decision_mine` stands on the navigation entry "Tasks" (§12.1).
@@ -1616,8 +1724,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
   the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4), which
   reads the hub's next page while scrolling.
-  Opening a row lists the person's first ten open main agents, and with more "Show all" leads to their list page (§12.3c C3;
-  `GET /v1/orgs/{org}/main-agents?owner=`, there paged by 50 while scrolling, at most 50 in the DOM): name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
+  Opening a row lists the person's first ten open main agents (`GET /v1/orgs/{org}/main-agents?owner=&limit=10`), and
+  with more "Show all {n}" (`agents.overview.show-all`, the hub's number of the row) leads to their list page
+  `/o/:org/people/:person` (§12.3c C3; list `home.people.agents`, paged by 50 while scrolling, with a search over the titles and the order by title, `?sort=title`, which reads the whole list); each agent shows: name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
   (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
   rights profile, KOR-51), active/total subagents, "Rename" for writers and the agent tree on demand; the title is the link to the task (`agents.item.open`).
   Works on a phone (single column,
@@ -1909,7 +2018,7 @@ While that feature is on, the pages around it also keep what the start page offe
 - for an admin beside it "Show the subscriptions of your organizations that need an admin" (`home.situation.subscriptions.orgs`) leads to `/subscriptions/orgs` while the hub's `org_subscription_requests` names one;
   while that number is not known (its newest read failed, or an older hub) the link is the plain "Subscriptions of your organizations" while the tile counts a subscription;
   a user who is no active admin (any more) sees neither, whatever number was read before;
-- the sub-page `/o/:org/people` names above its list the other organizations with open tasks and the hub's `open_total` of each (`overview.elsewhere`), each a link to `/o/<other>/people`, as the view "By person" of the situation view did.
+- the sub-page `/o/:org/people` has above its list the link "In other organizations ({n})" (`overview.elsewhere`) to `/o/:org/situation/organizations?by=person`: there the other organizations with open tasks and the hub's `open_total` of each, each a link to `/o/<other>/people`, as the view "By person" of the situation view did;
 
 The link of "Finished today" to the tasks of the default workgroup has no replacement on this page.
 The task list of every workgroup the user may read and that is not archived is a link in the sidebar's list of workgroups (`shell.sidebar.workgroup`, from `lg`, §12.1), and on the page "Workgroups" (`/o/:org/workgroups`, every width, §7.2) the name of every workgroup the user has an access to is such a link (`workgroups.item.name`).
@@ -2119,6 +2228,7 @@ A row in the state `noagent` whose record is `done/pull_*` shows the words of th
 A filter by one of the five states (the Home tiles, the status select of the filter bar) is the hub's query parameter `work_state` of the list and of the counters (filter key `work_state`); the hub decides which rows such a list holds, so a changed row does not move into it from a frame and the list loads again instead.
 Each entry of the hub's `people` names the person's open tasks per state (`by_work_state`); "Members" shows Open, Waiting and Running per person from it and adds up nothing.
 The tile "Finished today" opens the list with the hub's query parameter `done_today`, the zone of the reader's day the counters counted in (`UTC` for counters read without `tz`; filter key `done_today`, `withDoneToday`), so the list holds exactly the tasks `done_today` counts; the hub decides its rows, as for `work_state`.
+The address `/o/:org/tasks/all?done_today=1` holds that list on the Tasks page, for the hub's UTC day as Home counts it: the page names the filter as "Status: Finished today" with its "Remove", and "Reset" clears it; the page's counters do not narrow by it.
 "More filters" of the filter bar contains those counters and the remaining
 filters.
 Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
@@ -2151,11 +2261,10 @@ status mark (ADR-108); the same segmented control, `ToggleGroup`, as Home's "By 
 table (`TableView`) or the board as further modes of the same view:
 
 - Rows are the dashboard's rows with its hub filters and paging – every loaded row, never cut, counted once ("Tasks
-  loaded: N", `table.count`; while a browser filter searches, the search status names it): a sliding window of 200 of
-  them is rendered at a time and moves while scrolling (`RowWindow.tsx`: "Rows 1–200 of 650", without a control that
-  moves it; never more than 200 rows; a window moved back because the rows became fewer stays there when they become
-  more again, it never jumps forward); columns are chosen and ordered by the user
-  ("Columns": show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
+  loaded: N", `table.count`; while a browser filter searches, the search status names it), said above the table: at
+  most 200 of them are rendered at a time, in the window of the shared `WindowedList` (`table.rows`, §12.4), which moves
+  while scrolling without a control; columns are chosen and ordered by the user
+  ("Columns", the shared searchable picker, ten at a time: show or hide, move left or right, narrower or wider, a display name of its own – `table.columns.title`,
   empty gives the column its own name back; a column's edge can be dragged): number, title, status, urgency, person,
   topic, GitHub organisation, repository, labels, workgroup, created, last activity, and the custom fields of the topic
   filter once one is set.
@@ -2245,9 +2354,9 @@ ever stored in a view's `collapsed`; status and urgency groups follow their code
 high, normal, low), every other grouping is sorted by name; a task with several labels stands in the group of each of
 them.
 The groups are formed in the browser over every loaded row and count all of them (the names are sealed; the
-further pages the list reads by itself complete them); a sliding window of 200 rows is rendered at a time and moves while scrolling ("Rows 201–400 of
-650", `tasks.groups.*` and `table.*`; a task in two groups is two rows of the window,
-a collapsed group renders none, the window moves back when the rows become fewer); inside a group the rows keep the list's order or the table's sort; the list renders one section per
+further pages the list reads by itself, one request at a time, complete them); at most 200 rows are rendered at a time, in
+the window of the shared `WindowedList` (`tasks.groups.rows` and `table.rows`, §12.4), which moves while scrolling, with
+the headers of the groups its rows stand in (a task in two groups is two rows of the window, a collapsed group has none); inside a group the rows keep the list's order or the table's sort; the list renders one section per
 group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one `<tbody>` per group.
 A field grouping applies only by a
 single-choice field of the topic filter that is not archived; a view's grouping by another field groups nothing.
@@ -2753,7 +2862,7 @@ The task list links here
   with the task's list (`ui/records/TodoList.tsx`), read from `GET /v1/tasks/{task}/todos` at every visit, by position,
   each to-do with its text, its origin (a pull request the hub names without its repository by its number, without a
   link), its state in words, for a done one the pull request that did it, and when it changed.
-  The answer is `{todos, next_after, open_todos}` ([03-api](03-api.md), the to-dos of a task); the summary shows the
+  The answer is `{todos, next_after, open_todos, total}` ([03-api](03-api.md), the to-dos of a task); the summary shows the
   hub's `open_todos`, from the list and from every write's answer, never a count of the loaded rows.
   The text is read from the workgroup's events (`kinds=task.todo,operation.params&task=…`) into the event reader and
   opened there, only from the writer that created the to-do: a person's to-do the event `task.todo` whose `ref` is the
@@ -2766,9 +2875,8 @@ The task list links here
   A session's to-do is named by its operation and an order's by its event, so the event found is its text; a person's
   to-do names no event, so its text opens only after the walk over the task's events reached their start (bounded; at
   the bound or on a failure it stays unopened).
-  The card is the compact overview of the list (calm pages C3): the first ten of the hub's first page, then "Show all
-  {n}" (`todos.overview.show-all`) - or, while the hub has a further page, "Show all to-dos"
-  (`todos.overview.remainder`) - to the task's full list.
+  The card is the compact overview of the list (calm pages C3): the first ten (`limit=10`), then "Show all {n}"
+  (`todos.overview.show-all`) with the hub's `total` to the task's full list.
   The full list is the sub-page `/o/:org/t/:task/todos` (`ui/screens/task/todos/TodosScreen.tsx`, calm pages C4), a route
   of the switch `task_todos` (`TODOS_ROUTE`; off, the address is the not-found page): the shared sub-page shell with the
   list `task.todos`, the way back to the task, the search over the opened texts, origins and states (`#q=`), the orders
@@ -2804,9 +2912,9 @@ The task list links here
   `todos.no_write`, `todos.done.dialog`, `todos.done.text`, `todos.done.pull`, `todos.done.info`, `todos.drop.dialog`,
   `todos.drop.question`, `todos.reopen`, `todos.reopen.dialog`, `todos.reopen.question`; on the sub-page `task.todos.page` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`,
   `.none`, `.empty`, `.failed`, `.more-failed`, `.loading`, `.error`).
-- **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
-  created it, its person and who started its sessions - one row each with Name and Role, without a count of sessions
-  per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
+- **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task as the hub answers them (`GET /v1/tasks/{task}/people`) - who created it, its person and who started its sessions - one row each with Name and Role.
+  No sessions are counted per person (rule E-58); the consumption per person is the tab "Costs".
+  The tab reads and shows the first ten, and "Show all {n}" with the hub's number leads to `/o/:org/t/:task/people`, every one, read 100 at a time while scrolling (§12.3c C3).
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
   task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default"; the
   (i) beside the select names what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
@@ -2864,6 +2972,8 @@ The task list links here
   holds this value." or that not every task could be read (`task.custom.checked`).
   Values of
   fields the current topic does not define stay under "Fields of another topic".
+  The task page shows ten lines in all, those of the topic first; with more, "Show all custom fields" leads to the list page `/o/:org/t/:task/fields` (`CustomFieldsScreen.tsx`, the windowed list `task.custom-fields`) with a search over names and values, where a writer edits as on the task page.
+  The link names no number: the values are sealed, so the hub cannot count them.
   "Fields of this topic" opens the
   definitions (any member): add a field (name, type), rename, set the range, mark a text unique, add, rename and
   archive options (two options of a field never share a label, in any case), archive or restore a field; the type of a
@@ -2879,6 +2989,7 @@ The task list links here
   label has already, in any case, is refused, and a new name is refused unchecked, never checked on part of the labels,
   when the read of every label of the organization stopped before the start: `names_unchecked`);
   the labels of both are a searchable list of at most ten at a time.
+  The fields of a topic and the options of a field are such a list, new ones first while there are more; the search finds an entry by the name it had when the dialog opened, so nothing leaves the list while it is renamed.
   "Fields of this topic" and "Manage labels" are the
   modal dialog of the screens (the responsive sheet with its focus trap; Escape closes it, not while the fields are
   being saved).
@@ -2898,14 +3009,14 @@ The task list links here
   (`ticketing_unsupported`).
 - **Links** (ADR-455 §4, `TaskLinks`): `GET /v1/tasks/{task}/links`, both directions ("blocks", "is blocked by",
   "relates to", "duplicates", "is duplicated by"), newest first: the first ten, and "Show all {n}" leads to
-  their list page (§12.3c C3; at most 1000, the hub's bound per task, in the windowed list `task.links`, 100 rows at first, 50 per move, at most 200 rendered), with the other task's number and title (a
+  their list page `/o/:org/t/:task/links` (`LinksScreen.tsx`, §12.3c C3; at most 1000, the hub's bound per task, read in pages of 100 with the hub's cursor in the windowed list `task.links`), with the other task's number and title (a
   linked task not loaded is read with `GET /v1/tasks/{task}` when its link is shown, at most 8 at a time); "Remove"
   for writers (`DELETE /v1/tasks/{task}/links/{link}`; "Removing …" while it runs, every "Remove" waits meanwhile; the
   links are read again after it, also after a refusal – the link may be gone already);
   "Add link": the kind and a
   task picked by number or by title among the task lists of the readable workgroups – also one not loaded yet: the
   bounded search of §5.1a reads further pages until the number's task or a page of title matches is found (at most
-  `SCAN_PAGES` pages per step, with "Searched the N most recent tasks."; the next step starts by itself while scrolling) –,
+  `SCAN_PAGES` pages at once, then one page after each pause of a second, with "Searched the N most recent tasks.") –,
   `POST /v1/tasks/{task}/links` on this task (the inverse kinds "is blocked by" and "is duplicated by" with
   `direction: in`).
   A hub without the routes (404) shows "The hub does not support links between tasks yet."
@@ -2942,7 +3053,8 @@ The task list links here
 - The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`;
   the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions.
   What the GitHub account means (a company account, a private organization) stands behind the (i) of its title, never in a sentence below it; why an analysis task keeps its profile is a state and stands below it.
-- The card "Labels" shows the task's labels with their count ("No labels yet." without one); "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
+- The card "Labels" shows the first ten of the task's labels with their count ("No labels yet." without one); with more, "Show all", without a number since the labels are sealed, leads to the list page `/o/:org/t/:task/labels` (`LabelsScreen.tsx`, the windowed list `task.labels`) with a search over the names;
+  "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel";
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
 - The head is the title, below it one quiet line - the task's number, its workgroup, its pull requests (the first three as links to the tab "Pull requests", where the page holds them,
@@ -2950,6 +3062,16 @@ The task list links here
   The notices of the task (§5.2) and a decision the task waits for (§5.1e) stand between the head and the tabs.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
+
+**Search and order of the list pages of a task** (C4 of §12.3c; `useListSorts` of `ui/screens/task/work/sorts.ts`): each has a search over what its rows show and offers the hub's order first.
+
+- Sessions, their charges and consumption, operations, history, links, the action record and the versions of a whiteboard entry: newest first or oldest first; the links by name as well.
+- The files of a run: newest first, oldest first or by path.
+- The queue: the next one first or last.
+- Custom fields, labels and people: the order of the task or by name.
+- The charges per person: the highest amount first or by name.
+- Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
+- Exception: the page of a whiteboard (`…/whiteboard`) has no search and no order, because it is the board itself, where people write and edit, with its notes newest first.
 
 ### 5.2e The tab Details in two columns (work management, WM-08; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
 
@@ -3031,11 +3153,11 @@ blocks (§12.3c).
   "Change the parent" opens the picker: the hub's tasks
   one level above (an epic above a standard task, a standard task above a sub-task, built-in and own types of that
   level) in the task's workgroup other than the task itself - the task list with the hub part of a query, 50 a page, at
-  most 4 pages, each read by itself while scrolling ("N tasks one level above searched.", "Every task one level above was searched.") -
+  most 4 pages, each read by itself while fewer than eight tasks match or a search has found no task titled exactly so, which then stands first ("N tasks one level above searched.", "Every task one level above was searched.") -
   filtered by a word of the title (titles are sealed: D-906-11 case 1), a number (`12`, `#12`: the hub's query) or a
   key (resolved through the hub, §5.2e "Keys"); a key of another level or workgroup says so, a former key is named
   one.
-  How far its search went is said by the shared status of a bounded search (`ScanStatus` of the task lists), which says so while a page of the picker is read.
+  How far its search went is said by the shared status of a bounded search (`ScanWords` of the task lists), which offers "Try again" after a failed read.
   "Remove the parent" for a standard task; a sub-task always keeps one.
   `PUT …/fields` with `parent_id`; `409 hierarchy` reads "… is not one level above it in the same workgroup."
 - **Epic** (`task.epic`, `task.color`): on an epic, a writer chooses its colour among the eight label colours (buttons
@@ -3075,6 +3197,7 @@ blocks (§12.3c).
   stays (`aria-disabled`) until the parent arrives and then gives it to the parent's link; "Search again" of a number
   gives it to the picker's search field; a page the picker reads while scrolling never takes the focus; "Read the children again" stays until the children are
   read and then gives it to the section; "Try again" of the full list's first page gives it to the page's search field.
+  A menu or step with more than ten choices (types, moves, resolutions, "Move to …") shows ten and a search field, which a menu gives the focus when it opens; the arrow down leads from it to the choices.
   The step that asks for a resolution takes the focus on its group while the resolutions are read, the retry when
   their read failed ("Read the resolutions again"), the first resolution once they arrive while the focus is still in
   the step; Escape cancels it from anywhere in it and gives the focus back to the status button.
@@ -3128,17 +3251,23 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model, in the same facts list; "Model not reported" for what no model was reported for.
 - **Sessions** (`consumption.sessions`, in the same card, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime.
-  The card shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.sessions`.
+  The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's number (`total.sessions`) leads to `/o/:org/t/:task/consumption/sessions` (§12.3c C3).
+  That page reads `GET /v1/tasks/{task}/consumption/sessions` in pages while scrolling and shows every figure of a session in words (the windowed list `task.consumption.sessions`).
   The row menu's "Details" opens a sheet with every figure of the session in words (`consumption.session`): role, model, state, runtime, USD equivalent, tokens, comparison value, CPU and memory.
   The sheet also names the subscriptions that served the session, each with its provider (`consumption.session.subscriptions`, ADR-103 §5).
-  An own record is named as "My subscriptions" names it (the records are opened once, only when an own record served a session), a further one of another owner "Shared subscription (ID: …)" (ADR-703 §6, ADR-754 §9, by its `primary` flag, no list read), another person's own one "Subscription of <person>", never by its ID.
+  Each is named by its e-mail address, for both providers alike, and never by its owner's name (ADR-703 §6, ADR-754 §9).
+  An own record is named as "My subscriptions" names it; the records are opened once, only when an own record served a session.
+  One of another owner, also another person's own one, is named by the address its entry carries, sealed for the members of the session's organization and opened in the browser (ADR-1892 §6c).
+  One the reader held at the use and gave away since is named the same way.
+  One without an address to show says why, with its ID and the repair.
   Each comes with its tokens and the four counts, requests, its share of the session's tokens, its first and last use and "(in use now)" for the current one.
   A session on an API key, the platform or not started reads "now on no subscription (<access>)"; the tokens no subscription holds are named; an older hub's answer reads "not reported by the hub".
   While the task row is not known yet, the sessions stand in a card of their own without the figures.
 - **Per work VM and test run** (`consumption.breakdown`, one order newest first: a work VM by its newest measurement, a test run by its request, the key breaking a tie): measured runtime, CPU and memory per work VM; per test run requested at (the log time), waiting, run time, result and reserved size.
   A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not name it).
-  The tab shows the first ten rows, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.consumption`.
-- When the hub cut the list (1000 rows) a line says so; the figures of the sessions and work VMs cover all.
+  The tab shows the ten newest rows, and "Show all" leads to `/o/:org/t/:task/consumption/machines` (§12.3c C3), the windowed list `task.consumption`.
+  The link names no number, because the test runs are sealed events the hub cannot count.
+  That page reads the work VMs from `GET /v1/tasks/{task}/consumption/workvms` in pages while scrolling and merges the test runs into the same order; a test run older than the last work VM read waits for the next page, so a further page only adds rows below.
 
 The tab reads at most ten pages of the machine events (`consumption.machines-cut`): when older ones remain, a line says that the figures of the test runs and the Mac runtime miss them.
 The stored work VM jobs have a read of their own of at most five pages, so they never take a page from the test runs and Macs, and the event store drops them first.
@@ -3150,27 +3279,30 @@ Each opening, "Reload" and a resync read anew.
 A count whose noun changes with the number names it first ("requests: 4", "test VMs: 1", "error: 2"), so any number reads right.
 
 The tab "Costs" is the one place of the charges (their total, per session the token and runtime charges, per person; [ADR-642](../adr/642-every-view-in-one-place.md)).
+It reads and shows the ten newest sessions and the first ten people; "Show all {n}" with the hub's number leads to `/o/:org/t/:task/charges` (every session, `GET /v1/tasks/{task}/charges`) and to `/o/:org/t/:task/charges/people` (every person with a search by name, `GET /v1/tasks/{task}/charges/people`), each read in pages of 100 while scrolling.
 
 ### 5.2d History (`/o/:org/t/:task?tab=history`, tab History, ADR-455 §1)
 
-Who changed which field of the task when, old → new, oldest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
-The tab is the design's card "History" with a capped card table (its first ten entries, the others on its list page, §12.3c C3): When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
+Who changed which field of the task when, old → new, newest first (`ui/task-tabs/history/`, `core/tasks/history.ts`).
+The tab is the design's card "History" with a card table of the ten newest entries (§12.3c C3); with more, "Show all {n}" leads to `/o/:org/t/:task/history`, every entry with a search over who and what.
+The columns of both: When (the kit's relative time with the exact local time on demand), Who and Change, the change in bold as the table's title column.
 On a phone the time and who stand on one line and the change below.
-Not a store of its own: the join of the task's audit rows (`GET /v1/orgs/{org}/audit?task=`, paged back to the start, at most 20 pages of 200 rows) and its verified `task.meta` and `task.fields` events (`GET /v1/scopes/{wg}/events?kinds=task.meta,task.fields&task=`, at most 20 pages).
-When a source has more pages than are read, the tab names it and how far it read: "Only the newest N audit rows of this task were read …" and/or "Only the newest N sealed field events of this task were read …".
-On the list page the entries are a windowed list (list `task.history`, ADR-086).
-A refused audit read (for example `403`) is the reason with "Try again".
+Not a store of its own: the hub joins the task's audit rows and its sealed `task.meta` and `task.fields` events and answers them in pages, newest first, with the number of all entries (`GET /v1/tasks/{task}/history`, `before` and `limit`).
+An entry is one audit row or one event, with every field it changed as a line of its own; it comes with the values before it, an event with the event of its kind before it, so no page needs another one.
+The tab reads ten entries, shows at most ten changes of each (more: "Show all changes" to the list page), and its link names the hub's number of entries; past the 10,000 the hub counts to, it says "Show all, more than 10,000".
+On the list page the entries are a windowed list (list `task.history`, ADR-086) of pages of 100, read on while scrolling; its search looks at texts only the browser can open and reads the further pages by itself, one at a time.
+A refused read (for example `403`) is the reason with "Try again"; a failed further page is said above the list.
 Entries: created, captured or imported (`task.create`, with the initial status – to do when captured, else in progress – and the initial urgency, person and topic of a newer hub; an older task shows them as "not recorded").
-Further entries: status, urgency, person and topic (`task.fields` rows: the new value, the old one is the previous value), closed (the status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`).
+Further entries: status, urgency, person and topic (`task.fields` rows: the new value and the one before it, "not recorded" where the audit never held it), closed (the status becomes completed unless it was already), reopened (a status leaving completed), links added and removed (`task.link`, `task.unlink`).
 From the events come title, description, GitHub organisation and repository, every custom value (named by the topic's definitions) and the labels.
 Each entry names who and when.
 Who is a person from the member directory (for an agent account the person behind it, marked "by agent"), for an agent session the person whose instruction it followed when the hub names one (`on_behalf_of`, marked "by agent"), else "An agent", a device or the platform.
-Entries of the same moment keep the order of their sources, the initial values of a creation first.
 An event the browser holds no key for, or whose body does not fit the contract whole, shows as "locked", never as empty, and the next readable event of its kind names "locked" as the old value of what it holds.
-A live change of the task reads the audit again without throwing away the reading that runs: each one answers, and the newest started one wins.
+An event that failed verification is an entry that says so and shows none of its content, and an entry that changed nothing reads "Saved without a change".
+A live change of the task reads the loaded pages again and keeps what is shown meanwhile; one reading runs at a time, and changes that arrive while it runs ask for one more.
 The hub's own status changes (a prompt that starts or reopens a task) arrive as `task.fields` rows and read like any change.
 A link names the other task by its number.
-The other task of a link row that the browser has not loaded is looked up once (`GET /v1/tasks/{task}`, at most 50 per history), and one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
+The other task of a link row that the browser has not loaded is looked up once per page (`GET /v1/tasks/{task}`), and one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.2 Chat (`/o/:org/t/:task?tab=chat`, tab Chat)
 
@@ -3178,9 +3310,14 @@ The other task of a link row that the browser has not loaded is looked up once (
   The chat of the session page (§1, `/o/:org/s/:session`) reads newest first as well; the page "Claude Code" (§5.2a) keeps the order of a protocol, the newest last.
 - The composer is one box (`chat.composer.box`): the field, below it a bar with "Ctrl+Enter to send" on the left and on the right "Attach file", the session menu, "Stop" while the session works and "Send" last as the primary action.
 - The usage of the task (`chat.usage`), the queue of waiting instructions and the read-only notice are quiet lines of the conversation in its inset, no boxes of their own.
-- When the main session failed with `model_access_unavailable`, the task's owner sees a card that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
+- When the main session failed with `model_access_unavailable`, or with `combination_unavailable` and the detail
+  `credential` because its task is pinned to a combination of either agent program, the task's owner sees a card
+  that says that the task needs access to an AI model and continues by itself once a subscription its agent can use is connected, with the button "Connect a subscription", which leads to the connection (§8.2).
   Others see that the owner was asked.
-  The hub continues the task when a model credential is stored (ADR-079 §4, E-05).
+  A task pinned to an API key, and one without a pin whose owner prefers the API key (`settings.model_access`), asks for an API key instead, as no subscription continues it.
+  An owner without a pin whose preference is `platform` is asked to choose another access and then to write to the task, as no login continues it.
+  The start page's button for `model_access_missing` (§4.0) names the same access as the card.
+  The hub continues the task when a model credential that serves it is stored (ADR-079 §4, E-05).
 
 - Timeline from events of the wg scope filtered by `task` (`GET /v1/scopes/{wg}/events?task=…` + SSE), ordered by
   `(ts, scope_seq)`:
@@ -3223,8 +3360,10 @@ The other task of a link row that the browser has not loaded is looked up once (
     By the owner's decision of 2026-12-15 the class `event-contents-2026-12` removes, by hand, the `session.file` events stored before 2026-12-14 above 8192 sealed bytes, and the chat shows the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ where each stood ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents).
     Two or more
     consecutive `session.file` items of one session are one row "N files changed" with the time span (HOT-05); it
-    expands to its first ten files and, with more, the link "Show all {n}" to the list page of these files
-    (§12.3c C3), each with its path, size and, when stored, its patch.
+    expands to its newest ten files and, with more, the link "Show all" to the list page of the run, `/o/:org/t/:task/sessions/:session/files?from=…&to=…`, whose address names its first and last event
+    and which reads 100 at a time while scrolling (§12.3c C3), each with its path, size and, when stored, its patch.
+    In the support area the page lies below the released task (§12.8a).
+    The session of the address is the one the events name, so the link needs no session the client has loaded.
     A link to the commit or pull request of a
     change is not shown: the event names neither, and the client derives no such link of its own (the frontend shows
     what the database holds).
@@ -3283,7 +3422,7 @@ The other task of a link row that the browser has not loaded is looked up once (
 - Read-only users see no composer and no control buttons; a notice "You have read access" is shown.
 - **Queue (KOR-46, ADR-083 §3)**, above the composer for every reader: `GET /v1/tasks/{task}/queue`, reloaded when
   the task's prompts, sessions or the task change.
-  "N instructions waiting" (none: nothing shown), the waiting prompts
+  "N instructions waiting" with the hub's number (none: nothing shown), the first ten waiting prompts (`limit=10`)
   in event order with the sender's name ("you", "<name> (through their agent)") and their state: waiting, "waiting
   for the device" (the session's device is offline) or "being withdrawn".
   A prompt the hub marks `undelivered` (still
@@ -3294,6 +3433,7 @@ The other task of a link row that the browser has not loaded is looked up once (
   Writers see **Withdraw** on their own
   waiting prompts (`POST /v1/tasks/{task}/prompts/{event}/withdraw`; `peer_outdated` reads "the device has to be
   updated first").
+  "Show all {n}" leads to the list page of the queue `/o/:org/t/:task/queue` (`QueueScreen.tsx`, §12.3c C3 and C4), which reads every waiting prompt in pages of 100 (`after`, the hub's `next_after`) with the same rows and "Withdraw", in the windowed list `task.queue`.
   The prompt bubble shows the outcome of a withdrawal: "Withdrawn", "Being withdrawn" or "Could
   not be withdrawn: it had already reached the AI".
 - **Triggered by**: operation cards and the operation drawer, and session rows of the Sessions tab, name the person
@@ -3317,23 +3457,23 @@ The other task of a link row that the browser has not loaded is looked up once (
 
 A session's state reads in the words of the DFX Work design wherever a session is named (this tab, the session page, the agent tree of §4.0, the monitoring): Running for a working session, Waiting for an idle one, Finished for an ended one, each with its ring; the other states keep their words.
 
-Tree of sessions (main session, subagent children by `parent_session_id`, any depth, ADR-088) as the design's card
-table: Session (the name indented 16 px a level, the link to `/o/:org/s/:session`), Id (the short ID), Model, Started
+The ten newest sessions of the task (main sessions and subagents of any depth, ADR-088) as the design's card
+table: Session (its name with its place, `#42` or `#42.1.2`, the link to `/o/:org/s/:session`), Id (the short ID), Model, Started
 (the relative time, the exact time on demand) and Status (ring and word), and the row menu with "Start tmux" (below) and
 "Details": a sheet with the device and its reachability, the runtime, the usage, the role, who triggered the session,
 why the hub ended it, how many subagents it started, a subagent's identity and purpose.
-The tab shows the first ten rows, and "Show all {n}" leads to the list page of the task's sessions (§12.3c C3).
-The tree is flattened depth first (the depth indents a row), on the list page into a
-windowed list `task.sessions` (100 rows at first, 50 per move, at most 200 rendered); one selector delivers the task's
-sessions and their usage, rows are memoized.
+The tab reads `GET /v1/tasks/{task}/sessions?limit=10`, newest first, and "Show all {n}" with the hub's `total` leads to the list page of the task's sessions `/o/:org/t/:task/sessions` (`SessionsScreen.tsx`, §12.3c C3).
+The hub counts up to 10,000 sessions; above that the link says "Show all, more than 10,000".
+The list page has the same columns, a search over the session's name, state and ID, and the windowed list `task.sessions`; it reads pages of 100 while scrolling and marks the session named by `?session=`.
+A new session appears live in both; the hub's page and number are read again one second later, and after every reconnect.
+One selector delivers the task's sessions and their usage.
 The reachability of the sessions' devices is read once for the list
 (`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
 10 000 is read), not per row.
 Every row's sheet, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
 in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
-The tab is the start tree of the task (rule
-E-61, ADR-715): every row also shows when the session started, its sheet how many subagents it started; above the tree a link
+Every row also shows when the session started, its sheet how many subagents it started (the hub's `children`, ADR-715); in the head of the card a link
 "Who started whom in the organization" leads to the same view at the scope of the organization (§5.3a).
 
 The row menu of every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as
@@ -3432,9 +3572,15 @@ View type of the UI health report: `starts`.
 word), When (the relative time) and the row menu, whose "Details" opens the dialog with the operation's card (subject,
 facts, errors, who did it), its transitions (with the log time), decrypted params and result, with
 the same readable views of issue and pull request lists and of a read issue as the chat card (§5.2).
-The tab shows the first ten rows, and "Show all {n}" leads to the list page of the task's operations (§12.3c C3).
-On the list page the rows are a windowed list `task.operations` (100 rows at first, 50 per move, at most 200 rendered); older pages
-(50 each) are loaded while scrolling, when the window reaches the loaded end.
+A card shows the first ten issues, pull requests or comments of a result and the first ten labels of an entry.
+With more, "Show all" leads to the list page of that result, `/o/:org/t/:task/operations/:operation/result` (`ResultScreen.tsx`), with a search and the windowed list `operation.result`.
+The link names no number: the result is sealed, so the hub cannot count its entries.
+"All labels" leads to the labels of the entry on that page (`?labels=<number>`), not to GitHub, where not every reader of the task may read the entry.
+The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's `total` leads to the list page of the task's operations `/o/:org/t/:task/operations` (`OperationsScreen.tsx`, §12.3c C3).
+The hub counts up to 10,000 operations; above that the link says "Show all, more than 10,000".
+The list page has the same columns, a search over the operation and its state, and the windowed list `task.operations`; it reads pages of 100 while scrolling.
+A new operation appears live in both; the hub's page and number are read again one second later, and after every reconnect.
+"Details" opens the dialog on the page shown (`?op=<id>`), and closing it leaves the rest of the address as it was.
 One selector builds the views of the task's
 operations (memoized per row and per operation's events).
 The detail's params and result are pretty-printed JSON,
@@ -3505,7 +3651,7 @@ The Browser tab of the session detail (§5.5) shows:
   browser (local storage) and sent as `browser_kbps`;
 - the **action record**: the session's `browser.action` events, newest first
   (`GET /v1/scopes/{wg}/events?session=…&kinds=browser.action`), the newest ten beside the live view; "Show all" leads to the list page of
-  the record, which loads page by page while scrolling and shows a window (§12.3c C3): time, tool and action, target, typed text (masked for passwords and for a typing that did not succeed), URL, title, result or error and notice, as
+  the record, `/o/:org/t/:task/sessions/:session/record`, which reads 100 at a time while scrolling (§12.3c C3): time, tool and action, target, typed text (masked for passwords and for a typing that did not succeed), URL, title, result or error and notice, as
   text - no picture per action (ADR-085 amendment of 2026-12-12; an entry stored before carries `image` and
   `image_omitted`, which the client drops unread, `LEGACY_FIELDS`, and shows the entry like any other); live entries arrive as `browser_action` frames (not replayed on
   reconnect: the tab pulls the newest page again);
@@ -3513,6 +3659,7 @@ The Browser tab of the session detail (§5.5) shows:
 
 
 - Tabs: **Terminal**, **Chat** (outputs of this session only), **Children**, **Browser** (§5.4b, KOR-44).
+  Children shows the ten newest sessions this session started itself (`GET /v1/tasks/{task}/sessions?parent=<session>&limit=10`), each with how many it started in turn, and "Show all {n}" with the hub's `total` leads to the list page of the task's sessions with only these (`?parent=<session>`, §5.3).
   The Terminal
   tab of a recorded terminal is gone with [E-46](../KONZEPT.md#e-46) (the session view shows the text log); the
   description below is kept as it was built, and its read-only rules (no input, the label) are removed by
@@ -3558,7 +3705,11 @@ read ("not configured" without the hub's GitHub App, "throttled until <time>" wh
 pull requests the user ignores (left out of every figure), and a table with one row per core repository - open,
 drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the age or the error of the
 newest read (a readable text per error code) or the reader's state - and the total row with the hub's totals, the one
-place of the column totals (no figure repeats them); at most ten rows, "Show all" leads to `/o/:org/repos/all`.
+place of the column totals (no figure repeats them).
+The table has at most ten rows, which the hub filters and orders (`show`, `sort` and `limit=10` of the summary), and "Show all {n}" with the hub's `repos_total` leads to `/o/:org/repos/all`, the list page of all of them.
+The chosen figure (`?show=blocked` or `superseded`) stands in the address and goes with that link; every figure stays that of all repositories.
+The search opens the list page with its text (`#q=`, in the fragment, so no address log holds it): the hub takes no search text, and a search among the first ten rows would look like one of all.
+The note of the blocked repositories names at most ten (`blocked_repos`) and with more leads to all of them (`/o/:org/repos/all?show=blocked`); the note of the reader is the hub's (`reader`).
 A row opens `/o/:org/repos/:owner/:name` (a repository the hub names only by its alias does not link): the repository's
 facts and its link to GitHub, and its pull requests of `GET /v1/orgs/{org}/pulls?repo=<owner/name>` (number and title
 linking to GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page
@@ -3568,7 +3719,11 @@ The filter `counted` (`counted_as`) lists exactly the pull requests a count of t
 counts (§5.6c), the ones the user ignores included; the switches for release and ignored ones are not shown with it,
 nor is the number of open ones in the facts, which leaves the ignored ones out.
 When a filter changes, the rows of the filter before go at once: the list says that it reads until the hub answered.
-The page shows the first ten of them, and "Show all {n}" leads to their list page (§12.3c C3), which keeps the filters and reads the hub's pages after `next` while scrolling.
+The author is typed by name, because the page reads only a part of the pull requests and so cannot offer every author to choose from.
+The page shows the first five of them (`limit=5`), since more rows below the facts and the filters exceed the height of C2, and "Show all {n}" with the hub's `total` leads to their list page `/o/:org/repos/:owner/:name/pulls` (§12.3c C3), which keeps the filters and reads the hub's pages of 50 after `next` while scrolling.
+Its orders are the newest number first (the hub's), the oldest first and the last change first (`?sort=oldest`, `?sort=updated`).
+The hub counts up to 1,000; above that the link says "Show all, more than 1,000".
+A live frame reads the pages the list holds again and shows them at once, so the reader keeps the place.
 The user's own ignore list (ADR-1035 amendment 1): "Ignore" and "Unignore" on each pull request
 (`POST /v1/orgs/{org}/pulls/ignores`, `POST .../ignores/{id}/remove`) and "Show ignored" (`ignored=1`), which lists only
 the ignored ones.
@@ -3663,7 +3818,7 @@ Until the setting names a task no run can start, and the page says so.
   off or by default (the hub merges once the pull request is finished, if it is tests only, ADR-1276), the optional extra conditions (GitHub approvals of the head 0-10,
   at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
   named and nothing is sent).
-  That the platform never merges into staging or main nor a change of a protected path stands behind the i symbol beside the heading of the settings (C15).
+  That an agent merges the release of develop into staging and a person everything else the platform does not merge, also every change of a protected path and every merge into the production branch, stands behind the i symbol beside the heading of the settings (C15).
   "Save" sends `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` and
   the row shows the hub's answer; a refusal is shown in words.
   The browser computes neither `effective` nor the state
@@ -3716,7 +3871,7 @@ Until the setting names a task no run can start, and the page says so.
   the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
   sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
-  for the entries on screen).
+  for the entries on screen): the first three, and with more "Show all {n}" to the task's tab "Pull requests".
   Whether a task has links, and how many, the hub says on the task row (`pr_links`,
   `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
   ended shows its outcome at once) and never reads the
@@ -3869,6 +4024,17 @@ Until the setting names a task no run can start, and the page says so.
 - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
   What stands below loads meanwhile and is shown once these cards have their first answers, after 2 seconds at the latest (`MergeSections`).
   A card without its first answer by then keeps a fixed height from that moment on and scrolls inside, so what stands below never jumps.
+- The card reads the newest merge of the pull request alone (`GET /v1/workgroups/{wg}/merge-requests?repo=&number=&limit=1`) and its newest ten transitions (`GET /v1/orgs/{org}/audit?limit=10`), newest first.
+  While the hub has more, one link with their number leads to their list page `/github/:owner/:repo/pull/:number/merge-history/:org/:wg` (list `merge.history`).
+  The hub counts them up to 1,000 (`total` of the audit); above that the link says "Show all, more than 1,000", and it names no number where the hub names none.
+  That page reads on while scrolling and stays with the merge it began with, also when a new one starts meanwhile.
+- On the release pull request `staging` -> `main` the card of the release shows at most ten entries of each part - its pull requests, checks, migrations and feature switches (`GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=10`) - and at most the newest ten steps of its rollout.
+  Each part with more has one link with its total to the list page `/github/:owner/:repo/pull/:number/release/:org/:wg?part=` (list `release.brings`), the steps one to `/github/:owner/:repo/pull/:number/release-steps/:org/:wg` (list `release.steps`).
+  Both show the steps in the order of the rollout, because they are numbered and each follows from the one before; the list page offers the newest step first as well (`?sort=newest`).
+  Nothing is signed or confirmed on the card: a person signs and confirms only a list they see as a whole.
+  The first ten of the thirteen lines of the release text lead to the page of the approval, `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` (list `release.sign`), which shows every line with the approval's button above them.
+  Its step `?step=checks` shows every open check with the one button that releases in spite of them and leads back to the text; that confirmation lives in the memory of the page and ends with a new head, a further open check or one that got worse.
+  Its steps `?step=required` and `?step=approvals` show every check GitHub requires and every approval given for the request, whose first ten the card shows.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
@@ -3928,6 +4094,9 @@ Until the setting names a task no run can start, and the page says so.
 - Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.pages`, `.list`, `.none`, `.loading`, `.failed`, `.more`, `.limit`).
 - The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
+  The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for each linked one the user holds a grant in.
+  Once the hub answered for the grants, the page shows and asks for the first ten of these workgroups, those the hub names before the linked ones, and with more "Show all" to the sub-page `…/all?list=release`, without a number, because the hub names no total of them.
+  That view of the sub-page lists every one in the shared sub-page shell, those of a grant first or by name (`?sort=name`), with a search over the names of organization and workgroup.
   An organization that answers `404` shows nothing and is not asked again until the page is opened anew, and several that keep the release are told apart by their name.
   The hub derives each state for exactly the present head: not started, running, passed, not passed, not finished, or outdated (a result exists only for an older head); the page counts nothing itself and refuses an answer of another form as a whole.
   The result may be of a review another release pull request with the same head has; its task and its report are linked all the same.
@@ -3963,7 +4132,8 @@ Until the setting names a task no run can start, and the page says so.
 - Head: the owner with "On GitHub" and seven figures, each a link to the rows it counts: maintained repositories, open pull requests, ignored entries, red and due test runs, due endpoints and endpoints over 100 ms.
   Seven figures and one card per repository are the owner's approved design, an exception to C14 and C2 (ADR-2895 point 12).
   The whole tile is the link; where two tiles stand in a row, the third one takes its row alone, so no spot stays empty.
-- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table with one row for every maintained repository, in the order of the hub, the most ignored entries first; its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
+- Ignored per repository ([ADR-3234](../adr/3234-ignored-measurements-and-tests-per-repository.md)): a table of the first ten maintained repositories in the order of the hub, the most ignored entries first, then "Show all {n}" to `/github/:owner/ignored/repositories?org=<id>`, the list of all of them.
+  Its three columns are the repository (the link to its page `/o/:org/repos/:owner/:name`), its ignored measurements and its ignored tests.
   Each number is the link to its entries (`/github/:owner/endpoints?state=ignored&repo=<name>`, `/github/:owner/tests?state=skipped&repo=<name>`), with the time it was read beside it.
   A number that is not the newest says why in a word (being read, newer state to follow, last read failed); "none kept here" stands where the repository has no such list and, for the tests, no marker, and "not read yet" where the hub knows nothing, never a 0.
 - Ignored test runs and endpoints: at most five of the ten the hub sends, so the page keeps the height of C2 (§12.3c), the soonest expiry first, then "Show all {n}" to `/github/:owner/ignored`; each with its repository, result, expiry and the task or pull request that repairs it, or the mark "Assigned to nobody".
@@ -3975,6 +4145,9 @@ Until the setting names a task no run can start, and the page says so.
   Each count of the test runs and endpoints is a link, also in its colour, to exactly the rows of this repository and this list it counts, for example its ignored test runs (`/github/:owner/tests?state=ignored&repo=<name>`).
   What holds a release stands in plain words (`holds.tsx`), one line per kind and all items of the gate in one, each number a link to its rows on the branch the release is judged on; an item of the gate the client does not know is shown with its name and state.
   From 1181 px two cards stand side by side, below one under the other; a single card takes the whole width.
+- The list of the repositories (list `github-owner.ignored-repos`) shows the same numbers and links per repository and reads the answer of the overview, which holds every row.
+  It has a search over the names and two orders in the address (`?sort=`): the hub's, the most ignored entries first (the default), and by name.
+  Its organization comes with the link (`?org=`); without one it is the first organization of the user that maintains a repository of the owner.
 - Lists: `/github/:owner/tests`, `/github/:owner/endpoints` and `/github/:owner/ignored` in the shared sub-page shell (list `github-owner.entries`), filtered by the hub by repository (`?repo=`), state (`?state=`) and branch (`?branch=`), 100 a page while scrolling (§12.4).
   No control brings rows (§12.4), and a failed read of a further page keeps the rows and says so at their end with "Try again".
   A live frame reads as many rows again as are shown; one read is under way at a time, and a frame or a further page asked for meanwhile comes after or with it.
@@ -3991,9 +4164,10 @@ Until the setting names a task no run can start, and the page says so.
   While the hub holds none of the lists asked for (`total` null), they show no number and say that no list was read yet, or that none is kept.
 - The hub serves the pages with status 200 for their routes and every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`).
 - The view type of the UI health report is `other`; the volume gate measures the pages in `e2e/volume/github-owner.spec.ts`.
-- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`),
+- Test IDs of the overview: `github-owner.screen` (`data-status`), `github-owner.summary`, `github-owner.missing`, `github-owner.by-repo` (`.info`, `.table`, `.repo`, `.count`, `.state`, `.all.show-all`),
   `github-owner.ignored`, `github-owner.expiry` (also in the lists), `github-owner.repo`, `github-owner.pulls`, `github-owner.ci`, `github-owner.branch.age`, `github-owner.releases`, `github-owner.count` (`data-state`), `github-owner.none`,
   `github-owner.failed` (`data-org`), `github-owner.retry`.
+- Test IDs of the list of the repositories: `github-owner.ignored-repos` (`.back`, `.rows`), `github-owner.ignored-repo`, and `github-owner.by-repo.repo`, `.count` and `.state` of the table.
 - Test IDs of the lists: `github-owner.entries` (`.back`, `.rows.older`, `.rows.newer`, `.rows.retry`, `.total`, `.none`, `.unread`, `.stale`, `.empty`, `.failed`, `.retry`, `.no-repo`), `github-owner.entry` (`data-state`, `.reason`, `.result`, `.marker`).
 
 ## 6. Whiteboards and notifications
@@ -4010,16 +4184,20 @@ Until the setting names a task no run can start, and the page says so.
   previous version (line-based, client-side).
 - Volume (ADR-086 §1): the board selects only the `whiteboard.*` events of its scope (chat traffic in a workgroup
   scope does not re-render it).
-  The task tab shows the newest ten entries, and "Show all" leads to the list page of the task's whiteboard (§12.3c C3).
+  The task tab reads the newest ten rows (`limit=10`) and shows the newest ten entries, and "Show all {n}" with the hub's `total` leads to the page of the task's whiteboard, `/o/:org/t/:task/whiteboard` (§12.3c C3).
+  The number is read again (`limit=1`) one second after a newer entry arrived.
   On the pages of their own the entries are a windowed list (`whiteboard.entries`, newest first, 40 rows at first,
   20 more per move, at most 60 rendered), rows memoized on their content, the Markdown parsed only near the viewport;
-  the board reads its events (newest 10 pages) and the first page of rows (`limit=200`); older pages of rows only while
-  scrolling (`before=<next_before>`, ADR-086 §2), never all pages in a loop.
+  the board reads the first page of rows (`limit=50`); older pages of rows only while scrolling
+  (`before=<next_before>`, ADR-086 §2), never all pages in a loop.
+  Each row brings the events that say what the entry is now (`events=true`: its creating event, its newest edit and its
+  delete), so the board reads no other event of its scope.
   An entry known from its events but
   missing from the rows read so far counts as unlisted (`event_conflict`) only when every page is read or the hub
   received its creating event strictly (ms) after the `created_at` of the oldest row read (the hub orders rows by
   `created_at DESC`); otherwise it is shown from its verified events.
-  The history drawer shows the newest ten versions, and "Show all" leads to their list page (§12.3c C3).
+  The history drawer reads and shows the newest ten versions (`limit=10`), and "Show all {n}" with the hub's `total` leads to their list page, `…/whiteboard/:entry/history` (§12.3c C3).
+  A version whose predecessor is not read yet says so in place of its diff.
   The list page reads pages newest first
   (`limit=50`, then `before=<next_before>` while scrolling); a hub that refuses `before`/`limit`
   (`400 request_invalid`) is asked once more without them (whole history, capped) and remembered per client.
@@ -4083,7 +4261,8 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   search by name and an order.
 - **One conversation** (`/o/:org/messages/:member`): the hub's unread count and the time of the newest message, the
   newest five messages in the order of a chat (`MESSAGES_SHOWN`: ten message cards made the page 1 493 px high on the
-  desktop and 2 711 px on the phone in the volume gate, over C2 of §12.3c), "Show all {n}", and the composer (the
+  desktop and 2 711 px on the phone in the volume gate, over C2 of §12.3c; the page reads these five and no more, so an
+  answer to an older one reads "In reply to an earlier message"), "Show all {n}", and the composer (the
   shared text composer: Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message
   answers it).
   A message shows who wrote it
@@ -4100,6 +4279,7 @@ Both pages are calm pages (ADR-796): a landing page (the newest ten conversation
   The full list
   (`/o/:org/messages/:member/all`) shows every message, newest first, whole, with a search in the texts and the order;
   further pages come while scrolling.
+  After a new message or a reconnect both full lists read every page they have loaded again and show them at once, so what the reader scrolled to stays.
 
 ## 7. Organization management
 
@@ -4487,8 +4667,8 @@ all still shown, in these places:
   A sum no device reported is left out, and an older hub without `hardware_total` adds nothing.
   These sums stand there only: the i symbol of the full list names the source of the rows alone, and no row or tile holds them (one place per figure, rule E-61).
   "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
-  While a search, a state or a kind narrows the rows (an order alone changes no count), the link names the matches instead, "Show all {n} matches" / "Alle {n} Treffer anzeigen", where the page knows them exactly: it holds every device of the hub (no `devices_truncated`), or the state alone is chosen and {n} is the hub's count of that state (`summary.states`).
-  Otherwise it reads "Show all matches" / "Alle Treffer anzeigen" without a number.
+  While the state alone narrows the rows (an order alone changes no count), the link names the hub's count of that state, "Show all {n} matches" / "Alle {n} Treffer anzeigen" ({n} from `summary.states`), whether the hub cut the list or not.
+  With a search or a kind, or from an older hub without `summary.states`, it reads "Show all matches" / "Alle Treffer anzeigen" without a number: the page counts no rows of its own (CONTRIBUTING.md, the client computes no count).
   The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
   The landing page shows the first five rows of the chosen order at every size (`LANDING_ROWS`, the shared table's `limit`, so no further row is rendered), as stacked cards below `md`, and "Show all {n}" appears once there are more than five rows or the hub has more devices (or matches) than the page holds, so every device stays reachable.
   Otherwise the same place holds "Open the full list" / "Vollständige Liste öffnen" (`platform-fleet.full-list`), so a small fleet keeps its way to the filter "needs attention" and the orders by hardware of the full list; it takes the chosen filters along in the same way.
@@ -4689,6 +4869,14 @@ The data behind these three pages, as the hub delivers it (where each value stan
 - Workgroup settings (`/o/:org/w/:wg/settings`, `wg:write`): optional repository allow-list (`owner/name`, validated
   with the regex of `03-api.md` §9; empty = every repository of the GitHub connection, ADR-054), protected branch patterns (defaults prefilled), PR draft default; saved as
   `settings.workgroup` event (latest wins; concurrent edit warning when a newer event arrived meanwhile).
+- While the hub has `merge_requests` on, the card "Merge grants" of the same page shows the newest ten open grants of the workgroup and the newest ten merge managers of the organization, each with the hub's total.
+  "Show all {n}" leads to the list page of the open or present ones, a second link to the revoked grants or the former managers (`/o/:org/w/:wg/settings/merge-grants`, `/o/:org/w/:wg/settings/merge-managers`; lists `merge.grants` and `merge.managers`, filter `?state=`).
+  The hub counts each of these lists up to 10,000; above that the link says "Show all, more than 10,000".
+  A revoked grant and an ended right leave the card; on the list page the row says so in its place.
+- The card of the deploy targets beside it shows the first ten with the hub's total (`?total=true`) and leads to their list page `/o/:org/w/:wg/settings/deploy-targets` (list `deploy.targets`).
+  The hub counts the targets up to 200; above that the link says "Show all, more than 200".
+  A target whose sealed record does not open is named in words, with its ID on demand (C9).
+  A target names the first ten people a session may ask; the link with their number leads to `/o/:org/w/:wg/settings/deploy-targets/:target/people` (list `deploy.people`).
 
 **Several accounts, company accounts, defaults (KOR-47, ADR-078).**
 Below the primary connection the section lists the
@@ -4777,9 +4965,12 @@ logged-in ones with the most room first); "Show all {n}" leads to the full list 
 "most room", and the filters provider, use and state.
 The list and every count cover the own subscriptions of both providers (owner order of 2026-12-27): one list of the hub (`GET /v1/me/subscriptions?list=one`), which holds the ChatGPT login of the person while the hub has `multi_agent` on (`core/subscriptions/ownmanage.ts`).
 Whether a login has to be renewed is the hub's answer (`need` of the row in that list).
-The records are read side by side and each row appears as soon as it is read, so none waits for another; a record that cannot be read is a row "Not checked yet", never "Logged in", beside the others, with "Try again" above the list.
+The check of the record comes before that need, for either provider: one that does not verify is "Not verifiable" and is not named by what it claims.
+The records are read side by side and each row appears as soon as it is read, so none waits for another; a record that cannot be read is a row "Not checked yet", never "Logged in", beside the others, with "Try again" above the list as soon as that failure is known, also while another read still runs.
 When the list itself cannot be read again, the rows shown before stay below "Not all subscriptions could be loaded" with "Try again".
 Until every row is read, and after such a failure, the figures read "–" and the full list states no number.
+The same holds while the list is read again after a change: its rows stay, and the numbers come back when every row is read again.
+All of this holds for the list of an organization as well: its rows stay while it is read again and beside a failure, and no number of it is stated until it is read.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
 detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
@@ -4792,6 +4983,15 @@ The Claude one is changed there only, so its link reads "Log in now" and opens t
 "Remove" asks for confirmation as before.
 Every form opens below the line and works
 as before; while one is open the actions are away.
+A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.
+In the full list it stays as well when a read changes its name, its state, its use or its place in the order: it passes the search and the filters "State" and "Use", and while a form is open the list shows every row, wherever its window stood; closed, the window is there again.
+"Name and note" opens with what the record holds now, or with what was just written until the record is read again, and saving writes only the field the person changed there.
+A name that was written stays written when the note could not be saved; the form then compares with that name.
+A save whose form was closed goes on and changes no form opened after it; the same holds for a mailbox that is stored.
+The saves of one subscription's name and note run one after the other, so an older one never writes over a later one; while its save runs or waits, a form sends no second one.
+A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
+A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before.
+The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
 German addresses the person as "du" and says "Session".
 
 - Preference (`auto`, `subscription`, `api_key`, `platform`) and model choice (`PUT /v1/me/settings`).
@@ -4832,12 +5032,8 @@ German addresses the person as "du" and says "Session".
   `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
   and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
   subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on that list), then "The organization's subscriptions" (the operator's pool) when the organization may use them (label, provider, state, what is left
-  of the binding window or "quota not readable", release or "used up until", last observed limit) and whether DFX
-  access over OpenRouter is available.
-  Shares and the time named are the hub's (`free_percent`, `release_at` of each
-  token file, by the rule of the figures of the page "My subscriptions", ADR-091 §3 and §3e; owner rule 2026-12-10:
-  never computed on the browser's clock).
+  on that list), then "The organization's subscriptions" (the operator's pool): whether shared subscriptions are released for the organization; the list shows them one by one, this section none –
+  and whether DFX access over OpenRouter is available.
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
@@ -5014,11 +5210,13 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   "Show all {n}" leads to `/subscriptions/manage/all?org=<id>` (list `subscriptions.manage.org`) with search, order and the filters provider and state.
   With several organizations the admin chooses one first, in a line that opens on request, and only that one is read.
 - The landing page stays a calm page with both lists (ADR-796 C2): beside this section they show at most seven rows together, the own ones first, each the ones that need attention first.
+  The organization's list gets its rows as soon as the own list has all of its own, also while an older hub's summary is still to come.
   Where the own list leaves no row, "Add a subscription" and "Show all {n}" of the organization stay.
 - A row is the row of an own subscription (`SubscriptionCard`), which names its provider in both lists ("Provider not reported" for one the web does not know, whose record does not open here).
   A subscription without a name is titled by its address; a second login of one account says whose quota it shares ("Same account as {title}").
 - "Add a subscription" asks for the provider, a name (optional for the second program) and a note, and logs it in on an online device that holds the organization's key.
-  The first subscription of the second program without a name and note is the primary one and takes a plain `program.login`; every other one is logged in by its new record ID.
+  Every new one is logged in by its new record ID, also the first one of the second program without a name and note: a login without an ID would replace a subscription this page does not know yet, after a failed read of the list or when another admin added one meanwhile.
+  A device that does not keep the records of the second program by their ID is refused with its reason before anybody signs in.
   After a login of the second program the page checks whether the organization already has that account.
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
   Subscriptions that do not open in this browser could not be compared: the page names each with its short ID and reason after the login, and after a move of the own login to the organization, until the admin closes the message.
@@ -5255,6 +5453,10 @@ The core is
   user's collections falls back to the personal one, which is read anew.
   An item that does not open is "not
   verifiable" with its code.
+  "Details" names the first ten workgroups of the policy; "Show all" leads to
+  `/settings/connections/vault/workgroups?item=<id>`, the list of all of them, with a search and two orders in the address (`?sort=`): the policy's (the default) and by name.
+  There an item that does not open says "not verifiable" with its code above its workgroups, and is read again once the log or the keys of its organization arrive.
+  Its way back leads to the full list of the item's collection, and to the vault's page while the item is not known.
   The volume gate measures the section and the full list with the 24 items of the volume
   user's personal collection (`counts.vault_items`).
 - **Actions** (where the user writes the collection; one primary action, the others in the card's menu, "Revoke" apart
@@ -5656,9 +5858,15 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   The search filters the rows the page holds (tasks by "Task #N" and the responsible person, people by name, models by name).
   A list the hub cut says so in the line of §9.3 with the hub's cap (`limits`).
 - **Assumptions and prices** (`/o/:org/costs/value/assumptions`, a calm landing page).
-  The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers` in a `ResponsiveTable`: tier, subscriptions, active days, the monthly price in force at the end of the period ("No price" while null, with "{n} other prices in the period" while `price_changes` is above 0), the cost and the hub's share as a `UsageBar`.
+  The subscription cost of the period ("{cost}, from {priced} of {count} counted subscriptions"), then the hub's `tiers`.
+  They stand in one card table (`ResponsiveTable`) per provider under its name (`PLANS` of `core/costs/value.ts` in the order of `PROGRAMS`); a provider without a tier in the answer has no group.
+  The columns are the tier, its subscriptions, its active days, its monthly price at the end of the period, its cost and the hub's share as a `UsageBar`.
+  The price says "No price" while null, with "{n} other prices in the period" beside it while `price_changes` is above 0.
+  On a phone a tier is its name and its subscriptions, price and cost with their names beside each other, which keeps the page within its height with every plan of both providers priced (C2).
+  Every plan of a provider is shown, in the tables as in the price fields, because no provider has more than ten (C3); a test fails with the eleventh.
+  With the eleventh plan of a provider comes the page of all its plans with a route of its own, a search and a sort (C4).
   One line names the counted subscriptions without a tier (`unassigned`) while there are some.
-  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise").
+  The tiers are the closed list of the contract, translated by the client ("Pro", "Max 5x", "Max 20x", "Team Standard", "Team Premium", "Enterprise" of the one provider, "ChatGPT Plus", "ChatGPT Pro 100", "ChatGPT Pro 200", "ChatGPT Pro 500", "ChatGPT Business Standard", "ChatGPT Business Premium", "ChatGPT Enterprise", "ChatGPT Edu" of the other).
   "What applies to this period" lists every code of `assumptions` that is not one of the method as a sentence; "How the values are computed" (`?method=1`, closed by default) lists the eleven codes of the method.
   Every one of the 18 codes has a sentence in German and English, `view_only_not_counted` among them (a subscription only shared to look at - not assigned to the organization by an active member or through the operator pool, and not serving one of its sessions in the period - is not counted).
 - **Stored settings.**
@@ -5666,16 +5874,20 @@ The code is `web/src/core/costs/value.ts` and `web/src/ui/screens/costs/value/`,
   They read them on every visit and again after every save, keeping the settings shown until the new ones are read; until they are read the page says so, and a failed read names its reason with "Reload".
   A member who is no admin never asks for them (the hub refuses them with `403 forbidden`, and anyone who is no member of the organization with `404 not_found`).
 - **Prices per tier.**
-  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price).
+  An admin gets one field per tier in US dollars, prefilled with the stored price, not with the price of a period (an empty field: no price), one group of fields per provider under its name as in the tables of the tiers.
+  The fields are closed until asked for (`?prices=1`, C6); what was typed stays while they are closed.
+  The assumptions page and the subscriptions page belong to one organization: a change of the organization in the address starts them anew, so nothing typed, saved or refused for one is shown or sent for the next.
   "Save prices" sends the tiers whose field changed (`PUT /v1/orgs/{org}/costs/value/settings`, `prices`), says "Saved" or "Saved: nothing changed" from the hub's `written`, and reads the stored settings and the answer again; the page shows no figure computed from the change.
   A field that holds no price is marked and stops the save; a refused save names its reason.
-  Every other member reads the prices in the table of the tiers and one line says that an admin sets them.
+  Every other member reads the prices in the tables of the tiers and one line says that an admin sets them.
 - **Counted subscriptions** (`/o/:org/costs/value/subscriptions`, `FullListPage`, list id `value.subscriptions`).
-  The hub's `subscriptions` (an admin's answer only), each named by its owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
+  A record the organization itself holds (`owner_id` is the organization of the page) is named by the organization's name, "Organization" while the name is not known, for either kind of record.
+  The hub's `subscriptions` (an admin's answer only) are otherwise each named by the owner from the organization's member list (`owner_id`), as "Operator pool" (`pool`), or as "No active member of the organization" while it has neither (`owner_id` null and `pool` false: its owner is no active member, also an operator whose pool no longer reaches the organization).
   No part of its ID is shown (C9 of §12.3c): the row's tier and the creation of its record tell two records of one owner apart, and the copy control of `NameWithId` gives the ID on request.
   Each row also shows its provider, its stored tier, when its record was created, its active days, its cost and why it is counted.
   The search filters by that name and the provider.
   An admin chooses the tier in a select, which waits until the stored settings are read; the choice is saved at once (`assignments`) and the page reads the stored settings and the answer again.
+  The select offers the plans of the subscription's provider only (`offered_tiers`); an older hub names none and counts subscriptions of the first provider only, so its six plans are offered.
   The client suggests no tier: the plan of a subscription is sealed in its record, and the client does not read it for this page.
   A member is told that only an admin sees the single subscriptions.
 - **Overlap with the cost monitoring.**
@@ -6304,9 +6516,11 @@ The parts are `web/src/ui/screens/automation/`, their reads and writes `web/src/
 a condition `web/src/core/work/rule-text.ts`.
 
 - **What the lists show.**
-  The organization's page shows how many rules are switched on and off and the first ten that are not archived, the
-  switched-on ones first, each newest first as the hub sends them; a topic's view shows the rules of the topic and those
-  of the whole organization, which act on its tasks too.
+  The organization's page shows how many rules are switched on and off and the newest ten that are not archived, in
+  the hub's order and all it reads; with more than ten a line says so.
+  The full list shows the switched-on ones first, each newest first as the hub sends them.
+  A topic's view shows the newest ten of the topic's rules and those of the whole organization, which act on its
+  tasks too, with the same line when there are more.
   The two figures are those of the live state; the archived rules are reached through the full list.
   The figures are the hub's answer for the list's scope, and whether the organization reached a bound and which one
   the hub's answer for the whole organization, also on a topic's view (`figures`, `full`, `full_reason`, #2323); where
@@ -7082,7 +7296,6 @@ withdrawn.
 One exception stands by the owner's order of 2026-12-14: while the feature `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page, as the same components from the same reads ([ADR-1189](../adr/1189-start-page-net-free.md) §7).
 The exception is recorded in KONZEPT at [E-61](../KONZEPT.md#e-61) ("Ausnahme (2026-12-14)"); everything else of the subscriptions stays at its one place.
 The chart "Token use per hour" stands on the start page as well ("Exception of 2026-12-26" there, ADR-1189 §11), and both charts do so whatever `start_net_free`.
-A second exception stands by the owner's order of 2026-12-18 (the DFX Work design): the tree of a task's sessions has one implementation (`TaskSessionTree`), shown on the task tab "Sessions" and, collapsed until "Show all", in the card "Sessions" of the session page (§1, the route `/o/:org/s/:session`).
 `web/tests/ui/one-place.test.tsx` checks it.
 Reviews check this rule for every change of the web client: a
 second rendering of the same data is a defect (REVIEW.md "Every view in one place").
@@ -7153,6 +7366,9 @@ A **list page** is a sub-page whose single purpose is one list.
     Exception: the subscription pages (the full list, usage, limits, the manager and the costs page's search by owner) keep the search text in the state of the page only (`localSearch` of `FullListPage`).
     It never stands in the address, its fragment or the history, so the search does not survive a reload there (ADR-796 D-796-4).
     The list rules of §12.4 stay; newest first, where it applies, is the default sort.
+    Another order than the hub's is one of the whole list: while it is chosen, the page reads the hub's further pages one after the other.
+    A failed read of the first page says so with "Try again".
+    Exception: the page a release is approved on (`release-sign`) and its steps have no search and no sort, because a person signs or confirms a list seen as a whole, in the order of the release text; a filtered list would hide what is signed.
 - #: C5
   - Criterion: At most three filter controls are visible, the search included; every other filter is behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters.
     Every active filter is a removable chip; "Zurücksetzen" / "Reset" is offered while any is active.
@@ -7162,7 +7378,7 @@ A **list page** is a sub-page whose single purpose is one list.
     For an explanation the disclosure is the i symbol of C15.
     Deep links keep working (`?tab=`, `?show=`, `?situation=`, `?login=`), and an address that names a disclosure opens it.
     Exception: on "My subscriptions" (`/subscriptions`) the two charts are the page's main content and stand open; the list is a page of its own (§4.0 "My subscriptions", ADR-796 §2 C6 and §13).
-    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions on the start page whatever that feature (ADR-1189 §11).
+    The same exception holds for the chart "Net free over time" on the start page of net free while the feature `start_net_free` is on (§4.0, ADR-1189 §1), and for both charts of the subscriptions and the chart "GitHub quota" below them on the start page whatever that feature (ADR-1189 §11).
     It holds as well, by the owner's order of 2026-12-19, for the chart "Open pull requests over time" at the top of the open pull request overview (ADR-796 §10, ADR-1516 §8).
     It holds as well, by the owner's order of 2026-12-26, for the charts "Load over time" of the platform overview (`/platform/fleet`): open at load, closable, `?charts=` keeps the choice; the charts on the page of one device stay closed by default (§7.6, ADR-3035).
 - #: C7
@@ -7251,8 +7467,10 @@ Every list of the client is the shared windowed list (`ui/lists/WindowedList.tsx
 `tests/scripts/list-markup.test.ts`, allows other list markup only for fixed small lists named there): only a window
 of at most `maxRows` rows is rendered (chat 150, tables 200, heavy rows fewer), in follow mode at the newest end or
 anchored after a move away from it.
+While a person works in a row, a caller can have every row rendered (`every`), so no read takes that row away: the full lists of "Manage subscriptions" do so while a form is open.
 On a list page the window moves by itself while scrolling: near either end of the window the next rows are shown and the
 rows at the other end are dropped, so the number of rows in the document stays bounded.
+In a capped table the rows at the edges of its frame stand for the ends, also after the table was ordered anew or a row that was kept for its focus is gone.
 When the window reaches the loaded end and the hub has more, the list reads the hub's next page by its cursor, one page
 at a time and only while the person scrolls on, never all pages in a loop.
 The hub does the filter, the order or the grouping wherever it can.
@@ -7291,6 +7509,13 @@ A choice that can grow with the organization is no list but a searched field, on
   A text that reaches the closed field without a key (pasted, from a phone's keyboard) takes the place of the shown name and is searched alone.
   The choices stand in the flow of a form or dialog, so nothing cuts them off, and lie over the page in a row of filters, so the fields beside it stay in place.
   Every select of the web client whose options come from data or can be more than ten is a `PickerSelect`; a plain `<select>` is only for a closed set of at most ten.
+
+A search ranks its matches, because only the first ten are shown: the entry whose whole text is the search first, then an entry that holds it as whole words, then one with a word that starts with it, then any other; within a rank the order of the source stays (`ui/lists/choices.ts`).
+So "Team 1" can be chosen beside "Team 10" to "Team 19".
+Entries of the same text are told apart by a number, counted in the order of their IDs, that is shown with the name and found by the search ("Team 1 – no. 2"); it is never a part of an ID (§12.3c C9).
+A number that would give an entry the name another one really has is left out: beside an entry called "Ops – no. 1", two called "Ops" are "Ops – no. 2" and "Ops – no. 3".
+The people of a mention in a prompt (ADR-906 section 9) follow both rules, and the candidates for a parent task the ranking alone, since each shows its key or number.
+The custom fields of a topic in "Capture task" are rows of the `Picker` as well: at most ten at a time, and the line of the chosen ones names every field that holds a value.
 
 Each says how many entries match, names every chosen entry while it is searched - also one the search hides - and has no control for further entries: the search narrows them.
 The one dialog whose choices come from the hub page by page, the platform candidates of §7.3, keeps its own "Load more" below the `Picker`, and the search matches the loaded ones.
@@ -7379,7 +7604,7 @@ Results recorded in
 
 ### 12.8 Community
 
-The community screen (`/community`), its navigation entry with the unread badge, the settings section "Account" and
+The community screen (`/community`) with the full list of its muted users (`/community/mutes`), its navigation entry with the unread badge, the settings section "Account" and
 the background job are specified in `14-community.md` §6 (KOR-26, ADR-069).
 The badge shows the hub's unread count,
 the message menu the hub's actions of the message and the first-post notice the hub's `posted`; the client computes none
@@ -7397,8 +7622,10 @@ of them (`14-community.md` §4.2).
   batch (`support_grant` with the wraps of every epoch the browser holds to every person of the roster of the
   verified platform log and the `support.info` event; `support_revoke` with `rotate` and the wraps of the new epoch).
 - **Support area** (`/support`, only for a person of the support roster of the verified platform log): the releases
-  (`GET /v1/support/releases`) with the names of `support.info`, a read-only workgroup view (tasks, conversation)
+  (`GET /v1/support/releases`, 100 at a time while the list is scrolled) with the names of `support.info`, a read-only workgroup view (tasks, conversation)
   and, with a write release, the composer of an existing task.
+  "Show all" of a row of the conversation leads to a list page of the support area, since a support person can read no page of the organization: the files of a run at `/support/:org/:wg/:task/sessions/:session/files`, the result of an operation at `/support/:org/:wg/:task/operations/:operation/result` (`SupportListScreens.tsx`).
+  They are the lists of the task page, read with the person's own keys, and end with the release like the conversation.
   The view refreshes by polling (no org live channel).
 - **Members see support:** support authors as "Support <Name>", support persons in the audit view as
   "Support <Name> #XXXX", the notifications `support.release`, `support.access`, `support.people`.

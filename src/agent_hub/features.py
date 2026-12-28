@@ -381,7 +381,8 @@ ticket from before the switch went off is answered); no route (`404`); no stream
 `runplace.switched_off` ends every attempt that still lives and closes every open ticket of kind `run`, which no device
 can carry any further (`agent_hub.runplace.jobs`; on, it runs no statement). The physical acceptance
 run of ADR-1774 section 6 is the condition for switching it on, first in `dev`; its open violations of ADR-1191 (V1,
-V7, V23, V66 of docs/platform/hub-call-inventory.md) are repaired before `stg` or `prd`."""
+V7, V23, V66 of docs/platform/hub-call-inventory.md) are no condition for `stg` or `prd` since the amendment of
+2026-12-27 of ADR-1776."""
 WORK_VM_ANYWHERE = "work_vm_anywhere"
 """A work VM and a browser VM start on any eligible device with room (ML-18 of docs/platform/runner-host-inventory.md,
 second part; ADR-1774 V1 and V4, ADR-2020 D-2020-13 and D-2020-14, `agent_hub.workplace.store`): the hub's admission of
@@ -395,8 +396,9 @@ a placement made while it was on is settled after it went off - an unstarted one
 poll or close, and the job `workplace.switched_off` ends every running one, whose VM no session can call any more,
 every stopped one with its kept disk, and an unstarted one whose source fell silent (`agent_hub.workplace.jobs`; on, it
 runs no statement); the reports, the cancel and the target's `work_placements` are served meanwhile - so switching off
-never strands a live placement. It stays off until the session's calls can reach a placed VM between two devices (the
-stream of #1776, the runner's wiring)."""
+never strands a live placement. The session's calls reach a placed VM between two devices, and the runners announce
+`work.placed` (contracts/changes/ML-18-ANNOUNCED.md). Its environments are in `src/agent_hub/features.json`; the
+acceptance run on `dev` with three devices is the condition for switching it on."""
 GITHUB_HOOK_KINDS = "github_hook_kinds"
 """The kinds `owner` and `app` of a GitHub webhook (ADR-1937 W2, ADR-2032 S2, `agent_hub.webhooks`): on, the webhook
 route accepts a delivery signed with an `app` hook for an installation of its App that a public organization of the

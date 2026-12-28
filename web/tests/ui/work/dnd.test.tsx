@@ -372,6 +372,51 @@ describe('the menu "Move to …"', () => {
   });
 });
 
+describe('a menu with more than ten targets', () => {
+  /** One item that can go to twelve targets. */
+  function Many({ onMove }: { readonly onMove: (item: string, to: string) => Promise<void> }) {
+    const drag = useDragDrop({
+      targets: Array.from({ length: 12 }, (_, n) => `t${n + 1}`),
+      targetName: (target) => `Status ${target.slice(1)}`,
+      itemName: () => 'Task a',
+      onMove,
+    });
+    return <MoveMenu drag={drag} item="a" from="here" testId="menu.a" />;
+  }
+
+  it('shows ten and a search with the focus, which finds the others, by keyboard alone', async () => {
+    const t = await workWorld();
+    const onMove = vi.fn(async () => undefined);
+    mountWork(t, <Many onMove={onMove} />);
+    const button = screen.getByTestId('menu.a');
+    fireEvent.click(button);
+    const search = screen.getByRole('searchbox', { name: 'Move Task a to: Search' });
+    expect(search).toHaveFocus();
+    expect(screen.getAllByRole('menuitem')).toHaveLength(10);
+    expect(screen.getByTestId('menu.a.list.found')).toHaveTextContent('Showing 10 of 12');
+    // the arrow down leads into the menu, the arrow up from its first item back
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+    expect(screen.getAllByRole('menuitem')[0]).toHaveFocus();
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'ArrowUp' });
+    expect(search).toHaveFocus();
+    fireEvent.change(search, { target: { value: 'nothing' } });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.getByTestId('menu.a.list.found')).toHaveTextContent('Nothing matches the search');
+    fireEvent.change(search, { target: { value: 'STATUS 12' } });
+    expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Status 12']);
+    expect(screen.getByTestId('menu.a.list.found')).toBeEmptyDOMElement();
+    fireEvent.keyDown(search, { key: 'Escape' });
+    expect(screen.queryByRole('searchbox')).toBeNull();
+    expect(button).toHaveFocus();
+    // it opens again without the search of before
+    fireEvent.click(button);
+    expect(screen.getByRole('searchbox')).toHaveValue('');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '12' } });
+    fireEvent.click(screen.getByRole('menuitem'));
+    await waitFor(() => expect(onMove).toHaveBeenCalledWith('a', 't12'));
+  });
+});
+
 describe('a move the place keeps while it is not shown (option `place`)', () => {
   function answered() {
     const answer: { accept: () => void; refuse: (error: unknown) => void } = {

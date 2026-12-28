@@ -60,6 +60,8 @@ def test_the_hubs_rule_is_the_rule_of_adr_1298_only() -> None:
     # the check of the rows of the heavy runs is the one check that holds a Ready a session asks for (ADR-3478)
     assert readying.refusal_of(assessment(heavy_rows_open=True)) == "checks_not_green"
     assert readying.refusal_of(assessment(heavy_rows_open=True, review2="missing")) == "checks_not_green"
+    # a verdict nobody gave or the hub could not read is no proof that no row is missing
+    assert readying.refusal_of(assessment(heavy_rows_unjudged=True, light="pending")) == "checks_not_green"
     assert readying.refusal_of(assessment(heavy_rows_open=True, review1="missing")) == "review1_missing"
     assert "checks_not_green" in readying.REASONS
     assert readying.refusal_of(assessment(review2="missing")) == "review2_missing"

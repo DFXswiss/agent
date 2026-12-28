@@ -2740,8 +2740,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {
                     "type": "string",
                     "pattern": (
-                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise)(,(pro|max_5x|max_20x"
-                        "|team_standard|team_premium|enterprise)){0,5}$"
+                        "^(pro|max_5x|max_20x|team_standard|team_premium|enterprise|openai_plus|openai_pro_100"
+                        "|openai_pro_200|openai_pro_500|openai_business_standard|openai_business_premium"
+                        "|openai_enterprise|openai_edu)(,(pro|max_5x|max_20x|team_standard|team_premium|enterprise"
+                        "|openai_plus|openai_pro_100|openai_pro_200|openai_pro_500|openai_business_standard"
+                        "|openai_business_premium|openai_enterprise|openai_edu)){0,13}$"
                     ),
                 }
             ],
@@ -3424,6 +3427,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "not_judged": [{"type": "integer", "minimum": 0}],
             "compared": [{"type": "integer", "minimum": 0}],
             "listed": [{"type": "integer", "minimum": 0}],
+            "unlisted": [{"type": "integer", "minimum": 0}],
             "no_data": [{"type": "boolean"}],
         },
         "required": ["event", "repository", "day"],
@@ -3627,6 +3631,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.orchestration_passes": {"properties": {}, "required": []},
     "read.me.orchestrator": {"properties": {}, "required": []},
     "read.me.personal_rules": {"properties": {}, "required": []},
+    "read.me.passkeys": {"properties": {}, "required": []},
+    "read.org.members_count": {"properties": {}, "required": []},
+    "read.org.access_entries": {"properties": {}, "required": []},
     "read.me.pr_involvement": {"properties": {}, "required": []},
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
@@ -3999,10 +4006,15 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.subscription.limits": {"properties": {}, "required": []},
     "read.support.releases": {"properties": {}, "required": []},
     "read.task.charges": {"properties": {}, "required": []},
+    "read.task.charges.people": {"properties": {}, "required": []},
     "read.task.consumption": {"properties": {}, "required": []},
+    "read.task.consumption.sessions": {"properties": {}, "required": []},
+    "read.task.consumption.workvms": {"properties": {}, "required": []},
+    "read.task.ci_runs": {"properties": {}, "required": []},
     "read.task.contexts": {"properties": {}, "required": []},
     "read.task.follow": {"properties": {}, "required": []},
     "read.task.glance": {"properties": {}, "required": []},
+    "read.task.history": {"properties": {}, "required": []},
     "read.task": {"properties": {}, "required": []},
     "read.task.links": {"properties": {}, "required": []},
     "read.task.log.chunk": {"properties": {}, "required": []},
@@ -4010,6 +4022,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.task.monitor": {"properties": {}, "required": []},
     "read.task.offers": {"properties": {}, "required": []},
     "read.task.operations": {"properties": {}, "required": []},
+    "read.task.people": {"properties": {}, "required": []},
     "read.task.queue": {"properties": {}, "required": []},
     "read.task.rule_runs": {"properties": {}, "required": []},
     "read.task.sessions": {"properties": {}, "required": []},
@@ -5181,6 +5194,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "carry_pending",
                         "review2_unread",
                         "silent",
+                        "person_merge",
+                        "earlier_open",
                         "review_late",
                         "light_late",
                     ],

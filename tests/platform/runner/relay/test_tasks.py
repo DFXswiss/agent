@@ -290,13 +290,11 @@ def test_the_task_waits_for_the_service(monkeypatch: pytest.MonkeyPatch) -> None
     assert found.log.getvalue() == ""
 
 
-def test_the_pool_rule_of_a_real_executor_without_a_token_directory(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Review 2, defect 1: a central executor has no `OPERATOR_SUBSCRIPTION_DIR`, so the operator's pool is not
-    configured there (`operator.pool_for` is None). The relay built by `tasks.build` still applies the runner's rule
-    of a sealed `use.pool` from the verified platform log - the organization granted the operator's subscriptions and
-    the record's owner holding the role `operator` - and refuses everything else."""
+def test_the_pool_rule_of_a_real_executor_without_a_pool(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2, defect 1: a central executor has no pool of its own (`operator.pool_for` is None).
+    The relay built by `tasks.build` still applies the runner's rule of a sealed `use.pool` from the verified platform
+    log - the organization granted the operator's subscriptions and the record's owner holding the role `operator` -
+    and refuses everything else."""
     from agent_runner.crypto.log import vectors as v  # noqa: PLC0415
 
     from ..credentials.kit import ALICE, BOB  # noqa: PLC0415
@@ -305,7 +303,6 @@ def test_the_pool_rule_of_a_real_executor_without_a_token_directory(
 
     async def body(env: Env) -> None:
         found = relay_ready(env)
-        assert getattr(found.config, "operator_subscription_dir", None) is None
         assert operator.pool_for(found) is None
         env.world.platform.add("user_certify", user=pid("alice"), pub=v.pub("alice"))
         env.world.platform.add("role_grant", subject=pid("alice"), role="operator")

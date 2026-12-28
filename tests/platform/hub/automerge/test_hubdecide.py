@@ -7,6 +7,7 @@ finished pull request waited for the next tick of a device of its task (two minu
 
 from __future__ import annotations
 
+import logging
 import threading
 import time
 from collections.abc import Iterator
@@ -16,7 +17,7 @@ from typing import Any
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.automerge import hubdecide, jobs, store
+from agent_hub.automerge import hubdecide, hubfacts, jobs, store
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.merging import policy
 from agent_hub.operations import readying
@@ -147,6 +148,63 @@ def test_a_decision_without_an_order_is_rolled_back_and_left_to_the_report(
     assert found["tell"] is not None
     assert found["tell"]["reason"] == "guard"
     assert len(calls) == 2
+
+
+def test_a_build_decides_its_pull_request_also_on_the_facts_decided_before(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-3487: a Ready keeps the facts with the time of their build. Red on the old state: the link was left alone for
+    `TRIED_SECONDS` on that build, so the decision after the Ready came a minute later."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts(guard="failure"))
+    desk = checkpoints.outbox.desk
+    [(repo,)] = desk.rows("SELECT repo_id FROM hub.core_pull WHERE number = %s", NUMBER)
+    calls: list[Any] = []
+    real = store.decide
+
+    def counted(*args: Any, **kwargs: Any) -> Any:
+        calls.append(args)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(store, "decide", counted)
+    assert hub_pass(checkpoints) == 0
+    assert hub_pass(checkpoints, pulls=[(repo, NUMBER)]) == 0
+    assert len(calls) == 2
+    assert hub_pass(checkpoints) == 0  # the sweep leaves it alone again
+    assert len(calls) == 2
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        assert hub_pass(checkpoints, pulls=[(repo, NUMBER)]) == 0
+    assert hubdecide.TRIED == {}  # the lock kept it from the build's decision: the next sweep decides it
+
+
+def test_no_merge_is_decided_while_github_computes_the_merge_state(checkpoints: Checkpoints) -> None:
+    """ADR-3487: facts whose merge state is not computed yet order nothing, whatever else they say."""
+    ready(checkpoints)
+    core_repo(checkpoints)
+    finished(checkpoints, facts())
+    flag = "UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object(%s::text, true)"
+    checkpoints.outbox.desk.execute(flag, hubfacts.MERGEABLE_UNREAD)
+    assert hub_pass(checkpoints) == 0
+    assert requests(checkpoints) == 0
+    hubdecide.TRIED.clear()
+    checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = facts - %s", hubfacts.MERGEABLE_UNREAD)
+    assert hub_pass(checkpoints) == 1
+
+
+def test_a_rolled_back_ready_names_its_reason_in_the_log(caplog: pytest.LogCaptureFixture) -> None:
+    key, tell = ("wg", 1, "tag"), {"event": store.NOT_READY, "reason": "draft_held"}
+    with caplog.at_level(logging.INFO, logger="agent_hub.automerge"):
+        hubdecide._dropped(key, {"tell": None}, ["waiting"])
+        assert caplog.records == []
+        hubdecide._dropped(key, {"tell": tell}, [store.NOT_READY])
+        hubdecide._dropped(key, {}, [store.READIED, "dispatched"])
+    start = "automerge.hub_decide ready dropped link=tag"
+    assert [record.getMessage() for record in caplog.records] == [
+        f"{start} events=not_ready tell=not_ready reason=draft_held",
+        f"{start} events=readied,dispatched tell=None reason=None",
+    ]
 
 
 def test_a_finished_draft_is_left_to_the_devices_report_for_its_ready(

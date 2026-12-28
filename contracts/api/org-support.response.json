@@ -65,11 +65,94 @@
         ],
         "additionalProperties": false
       }
+    },
+    "releases_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "only with `limit`: every row of `releases`; counted up to 10001, which means that many or more"
+    },
+    "people_total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "only with `limit`: every row of `people`; counted up to 10001, which means that many or more"
+    },
+    "part": {
+      "type": "string",
+      "enum": [
+        "releases",
+        "people"
+      ],
+      "description": "the list this page is of; only in an answer to `part`"
+    },
+    "next_before": {
+      "$ref": "../common.json#/$defs/next_before",
+      "description": "the `before` of the next page, null at the end; only in an answer to a page"
+    },
+    "total": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 10001,
+      "description": "only in an answer to `part`: every row of the list, the same on every page; counted up to 10001, which means that many or more"
     }
   },
-  "required": [
-    "releases",
-    "people"
-  ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "type": "object",
+      "description": "the whole answer, with `limit` its lists cut to so many rows with their totals; each field is checked by the properties above",
+      "properties": {
+        "releases": {},
+        "people": {},
+        "releases_total": {},
+        "people_total": {}
+      },
+      "required": [
+        "releases",
+        "people"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part releases, without the other lists and figures",
+      "properties": {
+        "releases": {},
+        "part": {
+          "type": "string",
+          "const": "releases"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "releases",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "description": "one page of the part people, without the other lists and figures",
+      "properties": {
+        "people": {},
+        "part": {
+          "type": "string",
+          "const": "people"
+        },
+        "next_before": {},
+        "total": {}
+      },
+      "required": [
+        "part",
+        "people",
+        "next_before",
+        "total"
+      ],
+      "additionalProperties": false
+    }
+  ]
 }

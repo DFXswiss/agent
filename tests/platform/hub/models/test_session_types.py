@@ -39,6 +39,7 @@ from tests.platform.hub.models.test_access import (
     _read,
     _session,
     _task,
+    org_credential,
 )
 from tests.platform.hub.models.test_pinned import (
     CLAUDE_KEY,
@@ -237,13 +238,15 @@ EITHER = pytest.mark.parametrize("second", [False, True], ids=["first", "second"
 USED_UP = window("five_hour", 100, format_time(LATER))
 
 
-def _subscription(keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER) -> str:
+def _subscription(
+    keys: Keys, second: bool, used: float | None = None, resets: datetime = LATER, *, forged: bool = False
+) -> str:
     """A subscription of either program that serves the scene's organization on its device, its five-hour window `used`
-    percent full until `resets` (None: never read)."""
+    percent full until `resets` (None: never read); `forged`: signed with a stranger's key."""
     windows = [window("five_hour", used or 0, format_time(resets)), window("seven_day", 0, format_time(LATER))]
     if not second:
-        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows)
-    record = _org_record(keys)
+        return _further(keys, keys.bill.scene.writer.id, windows=None if used is None else windows, forged=forged)
+    record = org_credential(keys, _desk(keys).org, "openai_subscription", primary=True, forged=forged)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
     _holds_key(keys)
     if used is not None:
@@ -295,8 +298,8 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
     keys: Keys, second: bool
 ) -> None:
     """The release is the one the platform names for a subscription (`quotas.subscription_state`): the last of its
-    used-up windows and of its limit. An unknown one comes after every known one; with equal ones, and with nothing to
-    wait for, the first program stays."""
+    used-up windows and of its limit, also while the runner of every device refused it. An unknown one comes after every
+    known one; with equal ones, and with nothing to wait for, the first program stays."""
     sooner = _subscription(keys, second, 100, T0 + timedelta(hours=1))
     later = _subscription(keys, not second, 100, T0 + timedelta(hours=2))
     assert _hosted(keys) == CHOSEN[second]
@@ -304,6 +307,9 @@ def test_while_no_subscription_is_free_the_one_released_first_serves_a_hosted_or
     _limit(keys, sooner, "exhausted", session, until=T0 + timedelta(hours=3))
     assert _hosted(keys) == CHOSEN[not second]
     keys.execute("UPDATE hub.access_limit SET ended_at = at")
+    assert _hosted(keys) == CHOSEN[second]
+    for device in (keys.device, keys.issuer):
+        _limit(keys, sooner, "runner_refused", session, until=LATER, device_id=device.id)
     assert _hosted(keys) == CHOSEN[second]
     keys.execute(
         "UPDATE hub.subscription_quota SET windows = %s WHERE credential_id = %s",
@@ -345,26 +351,36 @@ def test_a_freer_subscription_that_cannot_serve_now_yields_to_the_other_program(
 
 
 @EITHER
+def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Keys, second: bool) -> None:
+    """The walk places no session on a record of either program that another key signed, so it does not count here."""
+    _subscription(keys, second, 0, forged=True)
+    assert _hosted(keys) == (None, None)
+    _subscription(keys, not second, 60)
+    assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
 def test_a_program_no_device_can_run_for_the_hosted_orchestrator_yields_to_the_other(keys: Keys, second: bool) -> None:
     """While no device of the workgroup can run either, the program with a subscription is taken all the same: the task
     waits for a device. The second program needs its runtime, its session types and the organization's key there, a
-    further login of it one feature more, as the walk asks for."""
+    further login of it one feature more, as the walk asks for. The grant of the operator's subscriptions alone is none:
+    a token file of a platform device serves no session (ADR-538)."""
     free = _subscription(keys, second, 0)
     other = _subscription(keys, not second, 60)
     login = free if second else other
     _obeying(keys, AGENT_CODEX)
     assert _hosted(keys) == CHOSEN[False]
+    keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", login)
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
+    assert _hosted(keys) == CHOSEN[False]
+    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
+    assert _hosted(keys) == CHOSEN[second]
+    _obeying(keys, AGENT_CODEX)
     keys.execute("DELETE FROM hub.subscription_use")
     assert _hosted(keys) == CHOSEN[True]
-    keys.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", login)
     keys.bill.platform(keys.device)
     _grant_operator_subscriptions(keys)
-    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
-    assert _hosted(keys) == CHOSEN[False]  # the operator's, on the platform device
-    _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
-    assert _hosted(keys) == CHOSEN[True]  # the login's figure, which the operator's subscriptions have none of
-    keys.execute("UPDATE hub.subscription_quota SET windows = %s", json.dumps([USED_UP]))
-    assert _hosted(keys) == CHOSEN[False]
+    assert _hosted(keys) == CHOSEN[True]
 
 
 @BOTH

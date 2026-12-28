@@ -264,6 +264,12 @@ TABLES = {
         "remote_target",
         "remote_ticket",
         "remote_key",
+        # 20261227194730_workvm_kept_placement (ML-18): the hub's placement of a work VM this device runs for it
+        "placement",
+        # the same migration: the newest resume the hub named for a work VM on another device
+        "remote_resumed_at",
+        # 20261228081500_workvm_kept_until (ML-18): until when the hub has this device keep the disk of its placement
+        "kept_until",
     ],
     "workvm_mirror": ["workvm_id", "session_id", "root", "manifest", "updated_at"],
     "workvm_image": ["name", "state", "built_at"],
@@ -718,7 +724,17 @@ TABLES = {
     # 20261224224035_program_renewal: the same for an organization's further records, one row per record (ADR-1882)
     "program_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
     # 20261227214605_login_refusal: what a 401 of the usage endpoint already led to, per version of a login
-    "login_refusal": ["id", "renewed_version", "refused_version", "refused_at"],
+    "login_refusal": [
+        "id",
+        "renewed_version",
+        "refused_version",
+        "refused_at",
+        # 20261228005000_login_refusal_times: the time of the renewal, and the failed own login with its next try
+        "renewed_at",
+        "failed_version",
+        "failed_blocker",
+        "retry_at",
+    ],
     # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items
     "central_kept_copy": [
         "operation_id",

@@ -13,6 +13,7 @@ import {
   listMilestones,
   type MilestonePage,
   milestoneErrorCode,
+  PART_LIMIT,
   showMilestone,
 } from '../../../core/milestones/api';
 import type { Figures, Milestone, MilestoneState, PrState, Reason } from '../../../core/milestones/model';
@@ -159,10 +160,10 @@ export function useMilestoneList(org: string, query: ListQuery): Read<MilestoneP
   return useHubRead(key, () => listMilestones(app.tasks, org, query));
 }
 
-/** One milestone with its scope. */
-export function useMilestoneDetail(org: string, milestone: string): Read<Detail> {
+/** One milestone with the first `limit` rows of each of its parts. */
+export function useMilestoneDetail(org: string, milestone: string, limit: number = PART_LIMIT): Read<Detail> {
   const { app } = useAppEnv();
-  return useHubRead(JSON.stringify([org, milestone]), () => showMilestone(app.tasks, org, milestone));
+  return useHubRead(JSON.stringify([org, milestone, limit]), () => showMilestone(app.tasks, org, milestone, limit));
 }
 
 /** The way back to a page above. */

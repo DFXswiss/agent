@@ -105,7 +105,7 @@ OPERATOR = "operator"
 SHARED_ANSWER = 5000
 """The most subscriptions of other owners one answer of `GET /v1/me/subscriptions` and of its summary holds within the
 8 MiB the signed clients accept (about 0.6 KB a row of the list and 1.1 KB of the summary; the summary also holds 200
-own records and 1000 token files). Reported when exceeded, never a cut (module docstring)."""
+own records). Reported when exceeded, never a cut (module docstring)."""
 OWNER_IN_ORG = (
     "({owner}::text = {org} OR EXISTS (SELECT 1 FROM hub.org_member m WHERE m.principal_id = {owner}"
     " AND m.org_id::text = {org} AND m.removed_seq IS NULL))"
@@ -730,12 +730,12 @@ def admin_records(
     """The primary records of `kind` the organizations `admin` hold - the organizations the private organization
     `private` is served for (ADR-1907, "The organization's own subscription of the second program") -, by organization;
     nothing is read without `admin`. The records served of the second program: the decision's walk
-    (`agent_hub.models.access._admin_records`), the model picker (`agent_hub.models.choice._admin_record`) and the
+    (`agent_hub.models.access._program_reads`), the model picker (`agent_hub.models.choice._family_pool`) and the
     Review 2 reviewer (`agent_hub.agents.review_child._access`) read them here. Like `released_in` with `private` the
     read judges the volume bound again in its own statement (`ADMIN_RECORDS`: the aggregate count of `CANDIDATES` over
     `private` and `admin`, both programs, and the records from one snapshot) and fails closed: above
     `ADMIN_PRIVATE_LIMIT` no record of `admin` is served (the private organization's own record is read on its own,
-    `access.org_program_step`)."""
+    `access.org_record`)."""
     return dict(_admin_held(connection, private, admin, kind, ADMIN_RECORDS))
 
 
@@ -771,7 +771,7 @@ def taking_further(connection: Connection, orgs: Iterable[UUID | str]) -> set[st
     """The organizations of `orgs` one of whose devices can run a session on a further record of the second program
     (ADR-1882): an active one assigned to a workgroup of the organization whose runner keeps those records by ID
     (`TAKES_FURTHER`, one statement for all of them, none without an organization). Without such a device no decision
-    could order the record (`access.org_program_steps`), so nothing that says what can start counts it - the reviewer,
+    could order the record (`access._program_reads`), so nothing that says what can start counts it - the reviewer,
     the live read of a task that cannot start the preferred model, the model picker -, and a list of the
     organization's subscriptions shows it as not usable (`Shared.opened`). Every caller asks only for an organization
     it already found a further record of."""

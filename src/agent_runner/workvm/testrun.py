@@ -87,8 +87,13 @@ A placed run (below) goes on as well when the device of its session restarts: th
 hub before the first ask (`_run_placed`), a runner that stops leaves the attempt alone, and the next one follows it by
 the same ticket (`_go_on_placed`). A run whose record is gone ends `restart` and its attempt is cancelled; one it gives
 up is cancelled and its ticket closed (`_give_up_placed`). The operation's next attempt places it again, unless its
-command had started - that never runs twice (`source.STARTED`). It goes on as well when the device it runs on restarts:
-`reconcile` finds that device's attempts whose VM still runs (`_placed_go_on`), and its target takes them up.
+command had started - that never runs twice (`source.STARTED`). When the hub places no more runs of this device, a run
+it had named an attempt for may have started: it ends `vm_lost`, also one that ended `restart` first, and nothing starts
+here (`_go_on_placed`). No attempt of an operation runs the command here after earlier runs of it that the hub had named
+an attempt for, unless every one of them is proven never to have started it (`UNSTARTED`): the one that ended answers
+with its result, else the hub decides or, where it places none, the operation ends `vm_lost` (`_earlier`). It goes on as
+well when the device it runs on restarts: `reconcile` finds that device's attempts whose VM still runs
+(`_placed_go_on`), and its target takes them up.
 
 The end of the output is kept as well while a run goes (`_checkpoint`), so a run whose VM did not outlive the restart
 still tells its last lines. That is written beside the polls, which never wait for it.
@@ -224,6 +229,12 @@ RESTARTED = (
     " starts it again by itself."
 )
 """The sentence of an attempt of `test.run` whose run a restart ended (`TestRuns._resume`)."""
+UNSTARTED = "unstarted"
+"""The key of a row's result (never of an answer) that says that the command of a placed run is proven never to have
+started, by the closed list of `agent_runner.runplace.source.Source.unstarted`. The reason alone proves nothing: a
+target ends a run `start_failed` as well when its VM did not answer the start in time."""
+OUTPUT_LOST = "[platform] The test run ended with this result, but its output could not be kept."
+"""The tail of a result only the run's row still has (`TestRuns._earlier`)."""
 SETTLED_SECONDS = 60.0
 """How long an attempt of a new run waits for the judgement of the runs before a restart (`TestRuns.settled`)."""
 UNSETTLED = (
@@ -625,7 +636,7 @@ class TestRuns:
             if result["reason"] != RESTART:
                 return await self._for_guest(ctx.session, result)
         else:  # first the result of a run that ended, however often the end of the operation could not be stored
-            ended = await self._kept(runkeep.RESULT, task_id, operation.id)
+            ended = await self._kept(runkeep.RESULT, task_id, operation.id) or await self._earlier(ctx, asks_hub=True)
             if ended is not None:
                 self.store.log(f"runner.testrun answered run_id={ended.get('run_id')} operation_id={operation.id}")
                 return await self._for_guest(ctx.session, ended)
@@ -644,11 +655,56 @@ class TestRuns:
         except CallFailed as failed:
             raise OperationFailed("upstream_error", retryable=True, message=failed.message) from None
 
+    async def _earlier(self, ctx: OperationContext, *, asks_hub: bool) -> dict[str, Any] | None:
+        """The answer of an operation with earlier runs the hub had named an attempt for, None when its command may run.
+        Every such run counts, whatever the times say: the clock of this device may have been set back between two.
+
+        - One whose command is proven never to have started (`UNSTARTED`) holds nothing back.
+        - When exactly one of the others ended with a result, that is the answer: the kept one, else the one of its row,
+          which has no output (`OUTPUT_LOST`).
+        - Else one of them may have started the command, whatever their reasons. With `asks_hub` the hub decides: it
+          knows every start and gives none twice (`source.STARTED`). Without it the operation ends `vm_lost`, also when
+          the hub had placed it again because that run never started: only the hub knows that."""
+        from agent_runner.runplace.source import MAY_HAVE_RUN, VM_LOST  # noqa: PLC0415 - it imports this module
+
+        operation_id = ctx.operation.id
+        async with self.store.db.connection() as conn:
+            cursor = await conn.execute(
+                "SELECT run_id, result FROM runner.test_run WHERE operation_id = %s AND placement_id IS NOT NULL"
+                " ORDER BY run_id",  # only so that the same run is named every time
+                (operation_id,),
+            )
+            found = [(str(row[0]), row[1] or {}) for row in await cursor.fetchall()]
+        unproven = [(run_id, stored) for run_id, stored in found if stored.get(UNSTARTED) is not True]
+        if not unproven:
+            return None
+        kept = await self._kept(runkeep.RESULT, ctx.session.task_id, operation_id)
+        answers: list[dict[str, Any]] = []
+        for run_id, stored in unproven:
+            if kept is not None and kept.get("run_id") == run_id:
+                answers.append(kept)
+            elif stored and stored.get("reason") not in (RESTART, "start_failed"):
+                answers.append({**stored, "tail": MAY_HAVE_RUN if stored.get("reason") == VM_LOST else OUTPUT_LOST})
+        if len(answers) == 1:
+            if answers[0] is not kept:
+                ended = answers[0].get("run_id")
+                self.store.log(f"runner.testrun output_lost run_id={ended} operation_id={operation_id}")
+            return answers[0]
+        if asks_hub:
+            return None
+        run_id = unproven[0][0]
+        self.store.log(f"runner.testrun may_have_run run_id={run_id} operation_id={operation_id}")
+        empty: dict[str, Any] = {"exit_code": None, "duration_ms": 0, "ready_ms": 0, "summary": None, "log": None}
+        return {"run_id": run_id, "state": "error", **empty, "reason": VM_LOST, "tail": MAY_HAVE_RUN}
+
     async def _execute(self, ctx: OperationContext, exported: Path) -> dict[str, Any]:
         session, params = ctx.session, ctx.params
         requested = requested_cpus(params)  # a size name or invalid cores: `vm_size_invalid` before anything runs
         ask, policy = self._asked(params)
         source = self._source(ctx)
+        earlier = await self._earlier(ctx, asks_hub=source is not None)
+        if earlier is not None:
+            return await self._for_guest(session, earlier)
         if source is None and params.get("model") is not None:  # only a placed run has the attempt a grant hangs on
             raise OperationFailed("params_invalid", message=MODEL_UNPLACED)
         if source is not None:
@@ -721,11 +777,11 @@ class TestRuns:
         record = await self._kept(runkeep.SNAPSHOT, session.task_id, operation_id)
         kept = self.keep is not None and await self.keep.take_workspace(session.task_id, operation_id, exported)
         digest, given = "", None
-        if kept:
+        if kept and self.keep is not None:
             try:
-                digest = await _digest_of(exported)
+                digest = await _digest_of(exported, self.keep)
                 if record is None and runs:
-                    given = await bulkio.run(resultfiles.merged, exported, runs)
+                    given = await self.keep.again(resultfiles.merged, exported, runs)
             except (OSError, RunnerError, CryptoError):
                 digest, record = "", record or {}
             if record is not None and digest and record.get("digest") == digest:
@@ -1284,6 +1340,7 @@ class TestRuns:
                 record=record,
                 ticket=str(begun["ticket"]),
                 goes_on=run.begun is not None,
+                begun=run.placement is not None,
             )
         except BaseException as error:
             stopped = isinstance(error, asyncio.CancelledError)
@@ -1291,6 +1348,7 @@ class TestRuns:
                 self._survive(run, None, run.begun, active.cancel)
                 self.store.log(f"runner.testrun left_running run_id={run.run_id} placed=true")
             elif not recorded:
+                run.unstarted = source.unstarted
                 await _to_end(self._end_placed(run, RESTART if stopped else "start_failed", answer=stopped))
             raise
         if not recorded:  # ended without a result of its target: cancelled, lost, transfer or result lost
@@ -1299,6 +1357,8 @@ class TestRuns:
 
     async def _end_placed(self, run: Run, reason: str, *, state: str = "error", answer: bool = True) -> None:
         """End a placed run without a result of a target."""
+        from agent_runner.runplace.source import MAY_HAVE_RUN, VM_LOST  # noqa: PLC0415 - it imports this module
+
         run.result = {
             "run_id": run.run_id,
             "state": state,
@@ -1307,7 +1367,7 @@ class TestRuns:
             "ready_ms": 0,
             "summary": None,
             "log": None,
-            "tail": "",
+            "tail": MAY_HAVE_RUN if reason == VM_LOST else "",
             "reason": _result_reason(reason),
             "resources": run.resources,
         }
@@ -1316,8 +1376,17 @@ class TestRuns:
     async def _go_on_placed(self, ctx: OperationContext, survivor: Survivor, scratch: Path) -> None:
         """Go on with a placed run of the runner before this one: its attempt at the hub is followed by the kept
         ticket, whatever became of it meanwhile. A record this runner cannot read, or a hub that places none of this
-        device's runs any more, ends the run as the restart does (`RESTART`), and the attempt with it."""
+        device's runs any more, ends the run as the restart does (`RESTART`), and the attempt with it. Such a hub had
+        named an attempt already: its command may have started, so the run ends `vm_lost` and is not started again. A
+        result the runner before this one kept without a word of it in the row is the run's end."""
+        from agent_runner.runplace.source import VM_LOST  # noqa: PLC0415 - the placed path imports this module
+
         run, active, begun = survivor.run, survivor.active, survivor.begun
+        kept_result = await self._kept(runkeep.RESULT, run.identity.task_id, run.operation_id)
+        if kept_result is not None and kept_result.get("run_id") == run.run_id:
+            run.result = kept_result
+            await _to_end(self._end(run, str(kept_result["state"])))
+            return
         try:
             files = _placed_files_of(begun, scratch)
         except (AttributeError, KeyError, TypeError, ValueError) as error:
@@ -1336,14 +1405,14 @@ class TestRuns:
             except OperationFailed:
                 await self.workvms.deps.sleep(self.poll_seconds)
         if source is None:
-            await _to_end(self._give_up_placed(run, begun, RESTART))
+            await _to_end(self._give_up_placed(run, begun, RESTART if run.placement is None else VM_LOST))
             return
         exported = scratch / "export.tar"
         assert self.keep is not None  # the run's record came from it
         # without the workspace the run was requested on only one whose workspace still has to be sent ends
         # (`source.GONE`); the result of every other one is taken
         kept = await self.keep.take_workspace(run.identity.task_id, run.operation_id, exported)
-        if kept and not await _has_digest(exported, begun["digest"]):
+        if kept and not await _has_digest(exported, begun["digest"], self.keep):
             self.store.log(f"runner.testrun snapshot_mismatch operation_id={run.operation_id}")
             await bulkio.run(os.unlink, exported)
         self.store.log(f"runner.testrun taken_up run_id={run.run_id} operation_id={run.operation_id} placed=true")
@@ -2295,6 +2364,8 @@ class TestRuns:
         # result, sealed with the task's key (`operations.records`, ADR-776 section 2a), and reaches only the session
         # (never the hub, `_event`); a plaintext copy here would outlive the task's wipe as dead row versions
         kept = {key: value for key, value in (run.result or {}).items() if key not in RESULT_OUTPUT}
+        if run.unstarted:
+            kept[UNSTARTED] = True
         async with self.store.db.connection() as conn:
             await conn.execute(
                 "UPDATE runner.test_run SET state = %s, ended_at = %s, result = %s::jsonb WHERE run_id = %s",
@@ -2377,6 +2448,8 @@ class Run:
     """The record as it was kept (`TestRuns._begin`, `_run_placed`)."""
     placement: str | None = None
     """The newest attempt of a placed run."""
+    unstarted: bool = False
+    """The command of a placed run is proven never to have started (`UNSTARTED`)."""
     attempt: str | None = None
     """On the device a placed run runs on: the attempt it carries for the session's device, which names its record."""
 
@@ -2495,18 +2568,19 @@ def _gone(saved: Any) -> dict[str, Any]:
     return _ended(outcome, tail, log)
 
 
-async def _digest_of(exported: Path) -> str:
-    """The digest of an exported workspace (module docstring, step 2)."""
-    manifest = (await bulkio.run(sync.read_export, exported)).manifest
+async def _digest_of(exported: Path, keep: runkeep.Folder | None = None) -> str:
+    """The digest of an exported workspace (module docstring, step 2); one that `keep` gave is read as its files are."""
+    reading = bulkio.run(sync.read_export, exported) if keep is None else keep.again(sync.read_export, exported)
+    manifest = (await reading).manifest
     # each file's content and execute bit (HOT-62: a `chmod` alone is another state)
     values = {path: sync.mirror_value(entry) for path, entry in manifest.items()}
     return hashlib.sha256(json.dumps(values, sort_keys=True).encode()).hexdigest()
 
 
-async def _has_digest(exported: Path, digest: object) -> bool:
+async def _has_digest(exported: Path, digest: object, keep: runkeep.Folder) -> bool:
     """The kept workspace can be read and is the one with `digest` (`_digest_of`)."""
     try:
-        return await _digest_of(exported) == digest
+        return await _digest_of(exported, keep) == digest
     except (OSError, RunnerError, CryptoError):
         return False
 

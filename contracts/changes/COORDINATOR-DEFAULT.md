@@ -16,7 +16,7 @@ The setting belongs to task handling and is there while the switch `task_handlin
 
 ## Hub
 
-- The hub keeps and answers the setting (`agent_hub.handling.settings`, hub migration `20261227204500_org_default_modes`); it chooses no mode for anybody (ADR-098 section 2).
+- The hub keeps and answers the setting (`agent_hub.handling.settings`, hub migrations `20261227204500_org_default_modes` and `20261228012000_org_default_modes_flat`); it chooses no mode for anybody (ADR-098 section 2).
 - It refuses a mode named by an agent that acts as a platform session (`mode_needs_instruction`, `agent_hub.modes.choice.person_choice`): the refused creation leaves no task (`tests/platform/hub/modes/test_routes.py`).
 
 ## Clients
@@ -49,6 +49,7 @@ The setting belongs to task handling and is there while the switch `task_handlin
 
 ## Fixtures
 
+- `api/config.response/invalid/features-coordinator-default-removed.json`: the removed switch is refused.
 - `api/org-task-handling.response/valid/default-modes.json`, `invalid/default-modes-not-a-list.json`.
 - `api/org-task-handling-put.request/valid/default-modes.json`, `invalid/default-mode-unknown.json`.
 - `audit/org.task_handling/valid/default-modes.json`, `invalid/default-modes-list.json`.

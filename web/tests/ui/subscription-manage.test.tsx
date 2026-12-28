@@ -4,6 +4,7 @@
 // in the address, and its rows are the same cards with the same actions and forms. The dialogs themselves are the
 // subject of `subscription-logins.test.tsx`.
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Profiler } from 'react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
@@ -49,11 +50,11 @@ async function seed(hub: SubHub) {
   await hub.add(id(11), body(), { owner: ORG });
 }
 
-async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed) {
+async function page(path: string, fill: (hub: SubHub) => Promise<void> = seed, pages = PAGES) {
   const { t, hub } = await world();
   await fill(hub);
   t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
-  const mounted = mount(t, PAGES, path);
+  const mounted = mount(t, pages, path);
   return { t, hub, ...mounted };
 }
 
@@ -259,10 +260,10 @@ describe.each([
       throw new HubError('unavailable', 503);
     });
     fireEvent.click(await screen.findByTestId('submanage.retry'));
-    // no number of a list that is not read
+    // no number of a list that is not read, neither while it is read again nor after the failure
     await waitFor(() => expect(figure('all')).toHaveTextContent(/^Subscriptions–$/));
+    expect(await screen.findByTestId('submanage.failed')).toHaveTextContent('Not all subscriptions could be loaded');
     expect(figure('logged_in')).toHaveTextContent(/–$/);
-    expect(screen.getByTestId('submanage.failed')).toHaveTextContent('Not all subscriptions could be loaded');
     expect(screen.getByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getByTestId(`subcard.${id(0)}`)).toBeVisible();
     hub.failGet.clear();
@@ -284,6 +285,188 @@ describe.each([
     fireEvent.click(screen.getByTestId('calm.filter.more'));
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'own' } });
     expect(cards('submanage.all.rows')).toEqual([id(0)]);
+  });
+});
+
+const OWN_LIST = 'GET /v1/me/subscriptions';
+
+/** What the hub's answers wait for (`until`), until `release`. */
+function late() {
+  let release: () => void = () => undefined;
+  const until = new Promise<void>((resolve) => (release = resolve));
+  return { until, release: () => release() };
+}
+
+/** Chooses an action of the menu of the card `index`. */
+function choose(index: number, action: string) {
+  const card = within(screen.getByTestId(`subcard.${id(index)}`));
+  fireEvent.click(card.getByTestId('subcard.actions.more'));
+  fireEvent.click(card.getByTestId(`subcard.${action}`));
+  return card;
+}
+
+describe('Manage subscriptions: while the list is read', () => {
+  it('keeps a card with an open form among the ten until it is closed, whatever comes before it', async () => {
+    const { until, release } = late();
+    await page('/subscriptions/manage', async (hub) => {
+      await ownSessions('openai', true)(hub);
+      for (let index = 2; index <= 10; index += 1) await hub.add(id(index), body({ name: `Seat ${index}` }));
+      hub.heldGet.set(id(0), until);
+    });
+    const ids = (...from: number[]) => from.map(id);
+    await screen.findByTestId('submanage.list');
+    await waitFor(() => expect(cards('submanage.list')).toEqual(ids(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)));
+    const last = choose(10, 'edit');
+    fireEvent.change(last.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // the login of the other provider arrives and needs its owner first
+    release();
+    await counted(11);
+    expect(cards('submanage.list')).toEqual(ids(0, 1, 2, 3, 4, 5, 6, 7, 8, 10));
+    expect(last.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(last.getByTestId('subcard.cancel'));
+    expect(cards('submanage.list')).toEqual(ids(0, 1, 2, 3, 4, 5, 6, 7, 8, 9));
+  });
+
+  it.each([
+    { what: 'the list', slow: null },
+    { what: 'the Claude record', slow: 1 },
+    { what: 'the ChatGPT record', slow: 0 },
+  ])('keeps the rows and names no number until $what is read again', async ({ slow }) => {
+    const { t, hub } = await page('/subscriptions/manage', ownSessions('openai', false));
+    await screen.findByTestId('submanage.list');
+    await counted(2);
+    const { until, release } = late();
+    if (slow === null) t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    else hub.heldGet.set(id(slow), until);
+    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(figure('all')).toHaveTextContent(/^Subscriptions–$/));
+    expect(figure('logged_in')).toHaveTextContent(/–$/);
+    expect(screen.getByTestId('submanage.loading')).toBeVisible();
+    expect(cards('submanage.list')).toEqual([id(0), id(1)]);
+    release();
+    await counted(2);
+    expect(screen.queryByTestId('submanage.loading')).toBeNull();
+  });
+
+  it.each([
+    { provider: 'Claude', broken: 1, slow: 0 },
+    { provider: 'ChatGPT', broken: 0, slow: 1 },
+  ])('offers to try a failed $provider record again while another read hangs', async ({ broken, slow }) => {
+    const { hub } = await page('/subscriptions/manage', async (hub) => {
+      await ownSessions('openai', false)(hub);
+      hub.heldGet.set(id(slow), new Promise(() => undefined));
+      hub.failGet.set(id(broken), new HubError('unavailable', 503));
+    });
+    expect(await screen.findByTestId('submanage.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(figure('all')).toHaveTextContent(/^Subscriptions–$/);
+    hub.heldGet.clear();
+    hub.failGet.clear();
+    fireEvent.click(screen.getByTestId('submanage.retry'));
+    // the old failure is over at once, not only with the next answer
+    expect(screen.queryByTestId('submanage.failed')).toBeNull();
+    await counted(2);
+    expect(figure('logged_in')).toHaveTextContent(/2$/);
+  });
+
+  /** A further subscription of either provider as the row `id(0)`, beside one of the first provider, `id(1)`. */
+  const further = (provider: string) => async (hub: SubHub) => {
+    const login = { token: 'not-real', kind: 'oauth_login', name: 'Open', email: 'open@example.com' };
+    await hub.add(id(0), provider === 'claude' ? body({ name: 'Open' }) : login, {
+      ...(provider === 'openai' && { kind: 'openai_subscription' }),
+    });
+    await hub.add(id(1), body({ name: 'Beside' }));
+  };
+  const PROVIDERS = [{ provider: 'claude' }, { provider: 'openai' }];
+
+  it.each([
+    { provider: 'claude', path: PAGES[0]!.path, count: 'submanage.overview.figure.all', none: 'Subscriptions–' },
+    { provider: 'openai', path: PAGES[0]!.path, count: 'submanage.overview.figure.all', none: 'Subscriptions–' },
+    { provider: 'claude', path: PAGES[1]!.path, count: 'submanage.all.count', none: null },
+    { provider: 'openai', path: PAGES[1]!.path, count: 'submanage.all.count', none: null },
+  ])('names no number from the first render of a new read on ($provider, $path)', async (view) => {
+    // what each render of the page has put into the document
+    let seen: (string | null)[] = [];
+    const number = () => screen.queryByTestId(view.count)?.textContent ?? null;
+    const watched = PAGES.map(({ path, element }) => ({
+      path,
+      element: (
+        <Profiler id={path} onRender={() => seen.push(number())}>
+          {element}
+        </Profiler>
+      ),
+    }));
+    const fill = async (hub: SubHub) => {
+      await further(view.provider)(hub);
+      hub.failGet.set(id(0), new HubError('unavailable', 503));
+    };
+    const { t, hub } = await page(view.path, fill, watched);
+    await waitFor(() => expect(number()).toMatch(/2/));
+    const { until, release } = late();
+    t.client.on(OWN_LIST, () => until.then(() => hub.list()));
+    const retry = await screen.findByTestId('submanage.retry');
+    seen = [];
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('submanage.loading')).toBeVisible();
+    expect(new Set(seen)).toEqual(new Set([view.none]));
+    hub.failGet.clear();
+    release();
+    await waitFor(() => expect(number()).toMatch(/2/));
+  });
+
+  it.each(PROVIDERS)(
+    'keeps the form "Use" and its choices when the record cannot be read again ($provider)',
+    async ({ provider }) => {
+      const { t, hub } = await page('/subscriptions/manage', further(provider));
+      await screen.findByTestId('submanage.list');
+      await counted(2);
+      const card = choose(0, 'use');
+      fireEvent.click(card.getByTestId('subuse.shared'));
+      fireEvent.click(card.getByTestId(`subuse.org.${t.org}`));
+      const chosen = () => {
+        expect(card.getByTestId('subuse.shared')).toBeChecked();
+        expect(card.getByTestId(`subuse.org.${t.org}`)).toBeChecked();
+      };
+      chosen();
+      hub.failGet.set(id(0), new HubError('unavailable', 503));
+      fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+      await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+      chosen();
+      hub.failGet.clear();
+      fireEvent.click(await screen.findByTestId('submanage.retry'));
+      await counted(2);
+      await waitFor(() => expect(card.getByTestId('subcard.state')).toHaveTextContent(/^Logged in$/));
+      chosen();
+      fireEvent.click(card.getByTestId('subcard.use.close'));
+      expect(card.getByTestId('subcard.actions')).toBeVisible();
+    },
+  );
+
+  it.each(PROVIDERS)('keeps an open card in the filtered full list ($provider)', async ({ provider }) => {
+    const { hub } = await page('/subscriptions/manage/all?state=logged_in&use=measure', further(provider));
+    await waitFor(() => expect(screen.getByTestId('submanage.all.count')).toHaveTextContent(/^2 of 2 entries$/));
+    const open = choose(0, 'edit');
+    fireEvent.change(open.getByTestId('subcard.name'), { target: { value: 'Half typed' } });
+    // without its record neither its state nor its use is known
+    hub.failGet.set(id(0), new HubError('unavailable', 503));
+    fireEvent.click(choose(1, 'edit').getByTestId('subcard.save'));
+    await waitFor(() => expect(open.getByTestId('subcard.state')).toHaveTextContent(/^Not checked yet$/));
+    expect(open.getByTestId('subcard.name')).toHaveValue('Half typed');
+    fireEvent.click(open.getByTestId('subcard.cancel'));
+    await waitFor(() => expect(cards('submanage.all.rows')).toEqual([id(1)]));
+  });
+
+  it('shows an own login that does not verify as "Not verifiable", also while the hub names its need', async () => {
+    await page('/subscriptions/manage', async (hub) => {
+      await ownSessions('openai', true)(hub);
+      hub.rows.get(id(0))!.owner = ORG;
+    });
+    const own = within(await screen.findByTestId(`subcard.${id(0)}`));
+    await counted(2);
+    expect(own.getByTestId('subcard.state')).toHaveTextContent(/^Not verifiable$/);
+    expect(figure('unverifiable')).toHaveTextContent(/1$/);
+    expect(figure('login_needed')).toHaveTextContent(/0$/);
+    expect(own.getByTestId('subcard.title')).toHaveTextContent('Address cannot be read');
+    expect(own.queryByTestId('subcard.login')).toBeNull();
   });
 });
 
@@ -420,7 +603,8 @@ describe('Manage subscriptions: the full list', () => {
       ),
     );
     expect(screen.queryByTestId('submanage.failed')).toBeNull();
-    two();
+    // the number comes back when that read has ended
+    await waitFor(two);
   });
 
   it('opens through its lazy route', async () => {
