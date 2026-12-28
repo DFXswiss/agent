@@ -294,6 +294,24 @@ def fresh(ops: Ops, repo: UUID) -> None:
     ops.desk.execute("ANALYZE hub.core_pull_facts, hub.pull_record, hub.core_review, hub.core_pull")
 
 
+DEVICES = 2_000
+"""Removed devices of other organizations beside the scene's: PostgreSQL reads a table of a few rows by a sequential
+scan once it is analyzed, so only on a filled one does the plan of the device's read say anything."""
+
+
+def devices(database: HubDatabase) -> None:
+    """`DEVICES` rows of `hub.device`, written as the superuser without the triggers and the key to a principal."""
+    with database.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        admin.execute(
+            "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os,"
+            " arch, updated_at) SELECT md5('device-' || n)::uuid, 'org', sha256(n::text::bytea),"
+            " sha256(n::text::bytea), md5('org-' || n)::uuid, 'removed', now(), '0.1.0', 'macos', 'arm64', now()"
+            " FROM generate_series(1, %s) AS n",
+            (DEVICES,),
+        )
+
+
 PLANS = ("force_custom_plan", "force_generic_plan")
 """The values of `plan_cache_mode`: the hub's statements run prepared, and PostgreSQL may switch a prepared statement
 to its generic plan, which knows no parameter value."""
@@ -343,7 +361,8 @@ def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[str, str, UUID, str]:
         wg = ops.scene.sessions[session][1]
         volume(ops, repo, wg, other, other_session)
         fresh(ops, repo)
-        quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.pull_record", "hub.core_review")
+        devices(migrated_db)
+        quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.pull_record", "hub.core_review", "hub.device")
     return task, session, repo, wg
 
 
