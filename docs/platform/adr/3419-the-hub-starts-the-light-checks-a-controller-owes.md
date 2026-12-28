@@ -1,6 +1,6 @@
 # ADR-3419: The hub starts the light checks a CI controller owes a reviewed head
 
-Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest; points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596).
+Status: Accepted (2026-12-27), on the owner's order of 2026-12-27 that no open pull request may rest; points 2 to 7 made exact on the same day (DFXswiss/agent#3539), point 6 on 2026-12-28 (DFXswiss/agent#3596, DFXswiss/agent#3607).
 It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-66](../KONZEPT.md#e-66)
@@ -49,9 +49,11 @@ It extends [ADR-889](889-one-ci-start-rule.md) and [ADR-1417](1417-coordinator-m
    The controller starts for them every light check of the definition it follows the head with, and never a heavy one.
    It ends an order as `unknown_check` when that definition has no light check.
    An order a controller from before this list saved with names becomes one for the light checks as long as its end was not asked.
-   While the controller cannot read the hub's list, it asks no start's end for the first time, so such an order never starts under its old names; the hub's expiry bounds the wait.
-   An order whose `taken` that older controller had asked and whose answer was lost keeps its names.
-   That happens only in the minutes of one update, and the names are the light checks the hub named.
+   While the controller cannot read the hub's list, it asks no start's end for the first time, so such an order never starts under its old names.
+   That wait lasts until a read succeeds, however long the reads fail: the hub's expiry does not end it, but the first read that succeeds no longer lists an order that expired meanwhile, and the controller drops it.
+   An order whose `taken` that older controller had asked and whose answer was lost keeps its names, which are the light checks the hub named when it ordered.
+   Only an order saved before the update can be one, but the controller asks its end again until the hub answers, which can be long after the update.
+   When the hub had recorded that `taken`, it confirms it again also after the hour of the expiry, and the checks start under those names if the pull request is still open at that head.
    Members' starts stay as they are, and an open order of the hub makes none of them a duplicate.
    They come first in the device's page of 20 starts, and the hub's orders fill the places that are left.
 7. It is repeated for as long as the checks have not begun: an order nobody takes ends after an hour, and the next pass orders again.
