@@ -428,6 +428,8 @@ class WrittenHead(Strict):
 
     repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")]
     branch: Annotated[str, StringConstraints(min_length=1, max_length=255)]
+    """Characters, as `hub.core_head_write.branch` counts them (`char_length`), so a name of letters outside ASCII the
+    model takes never fails the row and with it the operation's end."""
     head_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")]
     before_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")] | None = None
     boundaries: (

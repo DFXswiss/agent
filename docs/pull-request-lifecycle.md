@@ -353,7 +353,9 @@ Auto-merge ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md),
 Since [ADR-1276](platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) the hub merges by itself only a pull request whose head is in a class that changes nothing in production.
 Since the owner decision of 2026-12-26 it merges by itself only the pull requests of an admin ([The hub merges by itself](#the-hub-merges-by-itself)).
 Every other finished pull request into `develop` is merged on request ([ADR-1905](platform/adr/1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md), the owner's decision of 2026-12-21).
-An authorized agent - the authoring session with `github.merge`, a local agent or the hosted orchestrator with `agent-platform pr merge` - or a person asks the hub under the merge grant of the person it acts for, and the hub's executor merges exactly the pinned head once every condition below holds.
+An authorized agent - the authoring session with `github.merge`, a local agent or the hosted orchestrator with `agent-platform pr merge` - or a person asks the hub under the merge grant of the person it acts for.
+An admin's own request into a base that is no release branch needs none, `github.merge` always does.
+The hub's executor merges exactly the pinned head once every condition below holds.
 No person's click and no separate approval is needed because the requester is an agent; without a grant the hub answers `no_grant` and names who provides it.
 An agent asks only when its instructions ask for the merge: the task's instructions stay binding, and an order that says draft only, no merge or Ready only (the hand-off of `pr ready`) asks for no merge.
 The classes are tests only, a bug fix with its test, and a feature behind a feature switch that stays off on staging and production (ADR-1276, correction of 2026-12-16).
@@ -362,6 +364,7 @@ Finished means, on exactly its current head: Review 1 and Review 2 without a def
 Both review comments name exactly that head and report the integer defects 0; every check run and status of the head and of GitHub's merge commit ran and concluded success, so a skipped, neutral or cancelled check fails.
 The one exception to the head the comments name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the comments name the reviewed head, and the approved visual review names the merged head.
 Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
+A run of an ignored workflow is left out also when GitHub links it only to another pull request, such as one stacked on this branch.
 A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
 The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when its merge executor refused the merge (GitHub's rules, a stale head, the workgroup's criteria or a person's cancel), and why a finished head cannot be merged.
 When a finished head has no run of its light checks, the hub has the CI gate started once for that head and merges once they are green.

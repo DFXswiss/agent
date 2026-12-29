@@ -702,6 +702,8 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    `checks` is `success` only when every check run and status of the head and of GitHub's merge commit ran and concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
    Skipped, neutral, cancelled and every other conclusion fail, except the documented skips, which are left out (`documented_skip`).
    Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows`, matched by their check suite whatever their conclusion (`ignored_suites`), and, for a run without a check suite, the cancellers' skipped `nothing to run` job of ADR-957, plus the placeholder of a matrix job that never expanded.
+   Since 2026-12-29 such a run is left out also when GitHub links it only to another pull request, for example one stacked on this branch, because its check run stands at the same head.
+   A required workflow still needs a run that GitHub does not link only to others.
    A head with nothing but such runs and the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
    Workflow runs that do not read keep `checks` `failure`.
    The light-check rule of every merge (`checks_rule`, ADR-1153 decision 10) holds the head as well (`light_passes`); it judges the newest run of each light check, while `ran_state` judges every check that ran.
@@ -890,6 +892,9 @@ The walk passes over the task's own commits (`results.own_commits`, read from th
 It names none - no proof - when neither way answers in full, the head is more than 250 commits ahead, the head itself is not one of the task's own commits, or more remain.
 The `succeeded` transition carries them (`written`, 03-api.md), and the hub keeps them in the same transaction as the operation's end.
 The device reads the hub's list of core repositories for it whenever its own is older than five minutes, waits at most two seconds and asks no more for a minute after a failure; it names no repository outside the list in the clear (ADR-650).
+Without the hub's answer it names no head and never takes an older list, so a repository the hub unlisted meanwhile is not named in the clear.
+The repository is the one the write moved: a write into a fork names the fork, so a branch of a fork that bears the name of the owner's branch is no write to that branch.
+The model of `written` and the table count the branch in characters alike, so every name the hub takes it keeps, and the row never rolls back the operation's end.
 `hub.core_head_chain` proves a head when a row with boundaries names it and each boundary is itself a proven head, at most 200 heads; in a core repository the exemption holds only while every task of those rows is such a person's and no task of anybody else wrote to the branch since two days before the pull request was opened.
 A row that names its own head as a boundary, or a boundary its proof already rests on (a cycle), breaks the proof; two heads that rest on the same proven head are no cycle, and a head reached on two ways counts twice toward the 200.
 A commit of anybody else therefore stops the proof wherever it sits: put on the owner's branch and built upon, also when the branch was forced back or deleted and recreated afterwards, brought by a branch created from another branch, or the second parent of a merge commit.
@@ -928,11 +933,13 @@ An assessment that lifted the exemption (`Assessment.owned`) is written only whi
 The request keeps that it rests on the exemption, so each look at it in GitHub's merge queue asks again and takes it out of the queue when the authority ended.
 Then it goes back to `queued` without an attempt, with the reason `owner_changed`, and its next claim assesses the head again under the rules of everybody else.
 This holds for every origin whose assessment lifted the exemption: auto-merge, a merge order, the path without a link and the records outside the core repositories.
+A request that waited in GitHub's merge queue when the column came may rest on the exemption without a record of it, so the repair migration marks each such request still waiting; its next look asks the authority again, and one the authority does not hold leaves the queue once and is assessed again.
 
 Reads: the proof is one PL/pgSQL function, a probe of an index that carries the task and the boundaries per head, at most 200 heads.
 The branch is one range of an index that carries the task, each distinct task by its keys; one probe of the request's key and one of the pull request's keys in the executor's checks (ADR-1191, `test_merge_owners_timing.py`, which also measures every other statement that asks it, and `test_outside_hub_timing.py`).
 `hubfacts.kept_many` and `attention.pulls.lacks_sent` read without JIT compilation, since these probes raise their estimate over `jit_above_cost`.
 Data: hub migration `20261229120000_owner_head_writes`, additive: the table `hub.core_head_write`, the function `hub.core_head_chain` and the column `hub.merge_request.owner_exempt` with the default false.
+Its repair, hub migration `20261229142415_owner_head_write_repairs` (Review 2 of #4172), counts the branch of `hub.core_head_write` in characters and sets `owner_exempt` on every request still waiting in GitHub's merge queue that was enqueued before the column came.
 Hub migration `20261229160000_core_default_head` adds `hub.core_head_write.base_sha`, the table `hub.core_default_head`, seeded from the listed default branches' last delivered heads, and the line in `hub.core_head_chain`; the rows of before have no `base_sha` and prove nothing until the owner's task's next push.
 The line costs one insert per delivered push to a default branch and, per proof, one probe of the newest row and one range of the line (`test_merge_owners_timing.py`).
 There is no new feature switch; the owner asked for none.

@@ -701,6 +701,8 @@ HEAD = "c" * 40
 BEFORE = "d" * 40
 CORE: involvement.Core = (ORG, frozenset({REPO.lower(), "owner/reached"}), False, frozenset({"owner/reached"}))
 TIED = {"repo": REPO, "branch": BRANCH}
+FORK = "member/fork"
+FORKED = {"repo": FORK, "branch": BRANCH}
 ANSWER = {"org_id": ORG, "repositories": [REPO.lower(), "owner/reached"], "reached": ["owner/reached"]}
 
 
@@ -723,11 +725,23 @@ ANSWER = {"org_id": ORG, "repositories": [REPO.lower(), "owner/reached"], "reach
         (
             "github.rebase",
             ORG,
-            {"branch": BRANCH},
-            {"upstream": REPO, "new_sha": HEAD, "old_sha": BEFORE},
+            TIED,
+            {"upstream": "owner/parent", "new_sha": HEAD, "old_sha": BEFORE},
             {**TIED, "before_sha": BEFORE},
         ),
         ("github.rebase", ORG, {"branch": BRANCH}, {"up_to_date": True}, {}),
+        # Review 2 of #4172 at 1735f402, finding 1: a write into a fork is no write to the repository it belongs to
+        ("github.rebase", ORG, FORKED, {"upstream": REPO, "new_sha": HEAD, "old_sha": BEFORE}, {}),
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": None, "fork": FORK}, {}),
+        ("github.create_branch", ORG, {**TIED, "from": "main"}, {"branch": BRANCH, "sha": HEAD, "fork": FORK}, {}),
+        # finding 2: a name longer than the hub keeps is cut to it, in characters
+        (
+            "github.push",
+            ORG,
+            {**TIED, "branch": "ü" * 300},
+            {"sha": HEAD, "before": None},
+            {**TIED, "branch": "ü" * 255, "before_sha": None},
+        ),
         (
             "github.create_branch",
             ORG,
@@ -789,16 +803,23 @@ def test_a_write_after_a_restart_reads_the_hubs_list_before_any_round() -> None:
     assert (hub.asked, lines) == (2, [])
 
 
-def test_without_any_list_and_without_the_hubs_answer_a_write_names_no_head() -> None:
-    """The hub does not answer the read and the process has no list: `written` is left out (one log line) and the hub
-    keeps no proof of the head; with a list of before the write is named by it."""
+def test_without_a_fresh_list_and_without_the_hubs_answer_a_write_names_no_head() -> None:
+    """The hub does not answer the read: `written` is left out (one log line) and the hub keeps no proof of the head,
+    also while the process still has a list older than `CORE_FRESH_S` (Review 2 of #4172 at 1735f402, finding 5: a
+    repository the hub unlisted since was named in the clear for as long as the hub stayed out of reach), and also in
+    the pause after that failure (`CORE_PAUSE_S`)."""
     lines: list[str] = []
     refused = HubRefusal(503, "unavailable")
     assert asyncio.run(involvement.core_known(ListHub(refused), lines.append)) is None
     assert involvement.written("github.push", ORG, TIED, {"sha": HEAD}, None) is None
     assert lines == ["pr_involvement_written_list HubRefusal"]
-    involvement.LAST_CORE[:] = [(CORE, -involvement.CORE_FRESH_S)]
-    assert asyncio.run(involvement.core_known(ListHub(refused), lines.append)) == CORE
+    now = [10_000.0]
+    involvement.CORE_FAILED.clear()
+    involvement.LAST_CORE[:] = [(CORE, now[0] - involvement.CORE_FRESH_S)]
+    assert asyncio.run(involvement.core_known(ListHub(refused), lines.append, clock=lambda: now[0])) is None
+    now[0] += 1
+    assert asyncio.run(involvement.core_known(ListHub(), lines.append, clock=lambda: now[0])) is None
+    assert lines == ["pr_involvement_written_list HubRefusal"] * 2
 
 
 def test_a_hung_hub_delays_one_write_by_seconds_and_no_write_for_a_minute_after() -> None:

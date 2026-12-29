@@ -73,6 +73,7 @@ from agent_hub.agents.keys import key_id_of
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.capacity import rebalance, room
+from agent_hub.clock import Clock
 from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
@@ -480,6 +481,7 @@ def apply(
     cut_prompt: str | None = None,
     after_turn: rebalance.AfterTurn | None = None,
     move_plan: room.Plan | None = None,
+    clock: Clock | None = None,
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
@@ -495,7 +497,9 @@ def apply(
     a task with `move_after_turn`, computed by the outbox handler before this transition takes its locks
     (`agent_hub.capacity.rebalance.prepare_after_turn`); an `idle` then asks for the release at once. `move_plan`: the
     room of the task of a session a move released, computed by the outbox handler before the locks
-    (`prompts.move_plan`), with which the end's carry-over places the next session (`prompts.moved_to`).
+    (`prompts.move_plan`), with which the end's carry-over places the next session (`prompts.moved_to`). `clock`: the
+    hub's, read under the locks for what follows a failure for want of a model access: which devices are online then
+    decides which access serves the next attempt. Without it that is judged at `received_at`.
     """
     if state not in STATES:
         raise HubError("request_invalid")
@@ -525,8 +529,9 @@ def apply(
     if state == FAILED:
         # before the failure is stored and the next attempt exists: the checkpoint this failed start had restored
         start_failures.record(connection, session.id, checked, restored_object, received_at)
+    now = received_at if clock is None or checked not in model_kinds.REASONS else max(received_at, clock())
     attempt, attempt_reason, (lost, author), plan = (
-        _next(connection, task, session, checked, received_at) if state == FAILED else (None, "", (False, None), None)
+        _next(connection, task, session, checked, now) if state == FAILED else (None, "", (False, None), None)
     )
     # a child a device refused for capacity: its next attempt on another device (`agent_hub.sessions.child_retry`)
     child = (
@@ -554,7 +559,7 @@ def apply(
         child_retry.start(connection, task, child, received_at, applied.effects)
     continued = lost and _continue(connection, task, session, author, now=received_at, effects=applied.effects)
     if plan is not None:
-        recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
+        recovery.start(connection, task, session.id, plan, now=now, effects=applied.effects)
     _follow(
         connection,
         task,

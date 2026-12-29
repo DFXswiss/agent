@@ -741,6 +741,43 @@ def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
         assert facts.get(checks.IGNORED) == (kept if head == "staging" else None)
 
 
+@pytest.mark.parametrize(
+    ("path", "conclusion", "expected"),
+    [("cancel.yml", "skipped", "success"), ("more.yml", "skipped", "failure"), ("more.yml", "failure", "failure")],
+    ids=["ignored", "not ignored, skipped", "not ignored, failed"],
+)
+def test_an_ignored_run_linked_only_to_a_stacked_pull_request_holds_no_head(
+    rules: Rules, path: str, conclusion: str, expected: str
+) -> None:
+    """ADR-695, addendum of 2026-12-15 as changed on 2026-12-29: a pull request stacked on this branch gets a
+    canceller's run of its own at this head. Red without the change: its skipped check run made `checks` a `failure`.
+    Any other workflow still counts."""
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"]["workflow_runs"].append(
+        {"id": 4, "path": f".github/workflows/{path}", "status": "completed", "conclusion": conclusion,
+         "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 12, "pull_requests": [{"number": 99}]}
+    )  # fmt: skip
+    read.answers[f"/repos/{REPO}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [
+            run_("check", ident=20),
+            run_("cancel older test run", "skipped", suite=9, ident=21),
+            run_("cancel older test run", conclusion, suite=12, ident=22),
+        ]
+    }
+    read.answers.update({f"/repos/{REPO}/check-runs/{n}/annotations": [] for n in (21, 22)})
+    assert build(read).facts["checks"] == expected
+
+
+def test_a_run_linked_only_to_another_pull_request_is_no_run_of_a_required_workflow(rules: Rules) -> None:
+    """ADR-695, addendum of 2026-12-15 as changed on 2026-12-29: only the ignored workflows look at such runs; a
+    required workflow with no other run has not run for this pull request."""
+    read = world()
+    read.answers[f"/repos/{REPO}/actions/runs"]["workflow_runs"][0].update(pull_requests=[{"number": 99}])
+    facts = build(read).facts
+    assert facts["light_missing"] is True
+    assert facts["checks"] != "success"
+
+
 def _workflow(path: str, status: str, suite: int) -> dict[str, Any]:
     return {"id": suite, "path": f".github/workflows/{path}", "status": status, "conclusion": None,
             "created_at": "2026-12-15T10:00:00Z", "check_suite_id": suite, "pull_requests": []}  # fmt: skip

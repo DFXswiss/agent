@@ -104,8 +104,8 @@ def list_orders(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
 
 def admin_of(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> UUID:
     """The organization of the workgroup after the checks every change of a merge order passes: an admin of it, a
-    person and no session, a workgroup that is not archived. A merge grant takes a live merge manager instead since the
-    owner decision of 2026-12-18 (`agent_hub.merging.grants.manager_of`, ADR-1660)."""
+    person and no session, a workgroup that is not archived. A merge grant takes an admin or a live merge manager since
+    the owner decisions of 2026-12-18 and 2026-12-29 (`agent_hub.merging.grants.manager_of`, ADR-1660)."""
     org = rights.wg_org(connection, wg)
     if org is None:
         raise HubError("not_found")

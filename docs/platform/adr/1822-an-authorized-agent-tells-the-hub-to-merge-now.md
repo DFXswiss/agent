@@ -6,6 +6,7 @@ The hosted orchestrator acts for its user as [ADR-1528](1528-the-hosted-orchestr
 It weakens no condition of ADR-1660 sections 4 and 5, [ADR-1658](1658-one-merge-assessment-of-the-hub-compared-in-shadow.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) or [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md).
 Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21): `pr merge` of a draft names its step out of draft, `pr ready`, which hands it to the pull request's task; a platform session asks for its own task's merge with `github.merge`, while `pr merge` itself stays refused to an agent acting as a session.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): after a refusal the person can merge past the named blockers on the pull request's page, through their own GitHub account; `pr merge` itself never does and keeps every condition.
+Amended on 2026-12-29: an admin needs no grant for a base that is no release branch, and a refused `no_grant` names one step ([amendment](#amendment-of-2026-12-29-one-step-after-no_grant)).
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -114,3 +115,13 @@ What failed was the integration: the refusal said nothing about who provides the
 - A person the hub refused for a missing right learns who provides it and the exact command, and nothing is queued.
 - Nothing merges that ADR-1660 would not merge; no condition, grant, route or setting changes, and the hub is not changed.
 - The tool adds two reads of existing routes: `GET .../merge-managers` after a `no_grant` and `GET .../pulls/...` after a merge, each measured under ADR-1191 in their own suites.
+
+## Amendment of 2026-12-29: one step after `no_grant`
+
+[ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (amendment of 2026-12-29) gives every admin the right to set grants, and asks an admin for none into a base that is no release branch.
+
+- `remediation` after `no_grant` therefore names one step, the `merge grant-set` of an admin or a merge manager, and no appointment.
+  The tool no longer reads the list of merge managers for it, and the fields `managers` and `can_manage` of the step end.
+- `not_mergeable` no longer hides the person's own act (`own_way`, [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
+  The hub answers it also while only a rule of GitHub holds the merge, for example a missing approval, and that is what an administrator may pass over there ([ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md)).
+  A real conflict is refused by the act itself.

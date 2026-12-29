@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 
 from agent_platform import credentials, credkey, ownlogins, subaddresses, subscriptions
+from agent_platform.account import Account
+from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -691,6 +693,34 @@ def test_a_token_a_person_enters_counts_every_login_without_an_address(  # noqa:
     else:
         assert version_of(hub, held) == 1
         assert primary_of(hub, account, subscription_kind) == new
+
+
+@each_kind()
+@pytest.mark.parametrize("use", ["pool", "others", "nobody"])
+@pytest.mark.parametrize("case", ["opaque", "same-account", "same-token"])
+def test_an_address_nobody_proves_finds_no_record(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, case: str, use: str, subscription_kind: str
+) -> None:
+    """Review 2 of #4350: the rule of every provider. Without the word of the provider, of the token or of the person
+    for the address, only the same token or the account ID the token names finds a record, whomever that one serves."""
+    new = pasted(subscription_kind)
+    if case == "opaque":  # neither side names an account ID
+        new = {**new, "token": "opaque-new", "email": "seat@example.com"}
+    old = {"opaque": {**new, "token": "opaque-old"}, "same-account": pasted(subscription_kind, "old")}.get(case, new)
+    held = further(hub, account, subscription_kind, {**old, **KEPT_WORDS[use]})
+    opened = Account.open(Home.from_env(tool.env))
+    try:
+        logins, closed = ownlogins.own_logins(opened, subscription_kind)
+    finally:
+        opened.close()
+
+    def found(*, proven: bool) -> tuple[str | None, bool]:
+        login, unclear = ownlogins.holding(logins, new, "seat@example.com", closed=closed, proven=proven)
+        return None if login is None else login.id, unclear
+
+    assert found(proven=True) == (held, False)
+    known = case == "same-token" or (case == "same-account" and program_account.account_of(new) is not None)
+    assert found(proven=False) == ((held, False) if known else (None, True))
 
 
 @each_kind()
