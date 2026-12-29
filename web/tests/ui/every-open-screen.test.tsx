@@ -9,6 +9,7 @@ import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { explained } from './explained';
 import { readOn } from './reach';
 
 const ROUTES = [...entryRoutes, ...workgroupRoutes] as never as { path: string; element: never }[];
@@ -41,12 +42,20 @@ const row = (n: number) => ({
 
 const NOTHING = { total: 0, uncounted: 0, pulls: [], more: false, next: null };
 
-/** The fake hub: `answer` for the feature pull requests, no release pull request; the queries it was asked. */
-function serve(t: TaskWorld, answer: (query: URLSearchParams) => unknown): URLSearchParams[] {
+/** The fake hub: `answer` for the feature pull requests, no release pull request; the queries it was asked. `features`
+ *  are switches it has on besides those of the one page. */
+function serve(
+  t: TaskWorld,
+  answer: (query: URLSearchParams) => unknown,
+  features: Readonly<Record<string, boolean>> = {},
+): URLSearchParams[] {
   act(() =>
     t.store.update('config', (config) => ({
       ...config,
-      config: { ...config.config, features: { pulls_one_page: true, pulls_stale_by_person: true } } as never,
+      config: {
+        ...config.config,
+        features: { pulls_one_page: true, pulls_stale_by_person: true, ...features },
+      } as never,
     })),
   );
   const asked: URLSearchParams[] = [];
@@ -152,5 +161,74 @@ describe('the list page', () => {
     fail = false;
     readOn('pulls.open.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(2));
+  });
+
+  it('shows the release pull requests under their own title, and says when there is none of a kind', async () => {
+    const t = await taskWorld();
+    serve(t, () => NOTHING);
+    const release = { ...row(5), title: 'Staging to main', release: true, base: 'main' };
+    const kinds: (string | null)[] = [];
+    let some = true;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, (_body: unknown, target: string) => {
+      const kind = new URL(target, 'https://hub.example').searchParams.get('kind');
+      kinds.push(kind);
+      return some && kind === 'release' ? { ...NOTHING, total: 1, pulls: [release] } : NOTHING;
+    });
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?kind=release`);
+    expect(await screen.findByTestId('pulls.every.row')).toHaveTextContent('Staging to main');
+    expect(kinds).toEqual(['release']);
+    expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Release pull requests');
+    expect(explained('pulls.open.info')).toContain('A release pull request carries develop to staging');
+    expect(screen.getByTestId('pulls.open.total')).toHaveTextContent(/^1 open$/);
+    cleanup();
+    some = false;
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?kind=release`);
+    expect(await screen.findByTestId('pulls.open.empty')).toHaveTextContent('No open release pull request matches.');
+    cleanup();
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    expect(await screen.findByTestId('pulls.open.empty')).toHaveTextContent('No open pull request matches.');
+    expect(screen.getByTestId('pulls.open.title')).toHaveTextContent('Feature pull requests');
+    expect(kinds.at(-1)).toBeNull();
+  });
+
+  it('asks for the age of the address where the pages have the filter "Age"', async () => {
+    const t = await taskWorld();
+    const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }), { pulls_age_filter: true });
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?age=3d`);
+    await screen.findByTestId('pulls.every.row');
+    expect(asked.map((query) => query.get('age'))).toEqual(['3d']);
+  });
+
+  it('waits for the signed-in user before it asks for their own pull requests', async () => {
+    const t = await taskWorld();
+    const asked = serve(t, () => ({ ...NOTHING, total: 1, pulls: [row(1)] }));
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    mount(t, ROUTES, `/o/${t.org}/pulls/open?person=mine`);
+    await screen.findByTestId('pulls.open.title');
+    expect(asked).toEqual([]);
+    act(() => t.store.update('me', (me) => ({ ...me, userId: t.me.id })));
+    await screen.findByTestId('pulls.every.row');
+    expect(asked.map((query) => query.get('person'))).toEqual([t.me.id]);
+  });
+
+  it('starts again at the first page with another order, and names the repositories without a current read', async () => {
+    const t = await taskWorld();
+    const asked = serve(t, (query) => {
+      const page = query.get('after') === null ? 1 : 2;
+      return { total: 9, uncounted: 3, pulls: [row(page)], more: true, next: id(page) };
+    });
+    mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    expect(await screen.findByTestId('pulls.open.uncounted')).toHaveTextContent(
+      'Repositories without a current read: 3.',
+    );
+    readOn('pulls.open.rows');
+    await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(2));
+    fireEvent.change(screen.getByTestId('pulls.open.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(screen.getAllByTestId('pulls.every.row')).toHaveLength(1));
+    expect(asked.map((query) => [query.get('sort'), query.get('after')])).toEqual([
+      [null, null],
+      [null, id(1)],
+      ['oldest', null],
+    ]);
   });
 });

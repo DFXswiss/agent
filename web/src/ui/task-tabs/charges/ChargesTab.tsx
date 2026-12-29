@@ -59,22 +59,20 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
   // the hub's numbers of the two lists, from the same page
   const [counts, setCounts] = useState<Counts>({ sessions: null, people: null });
   const [reload, setReload] = useState(0);
-  // the reads of the newest page: an answer that a newer read replaced changes none of these figures
+  // the reads of the newest page, the only one read here: an answer that a newer read replaced changes none of these
+  // figures
   const newest = useRef(0);
-  const read = useCallback(
-    async (before: string | null) => {
-      if (before === null) newest.current += 1;
-      const asked = newest.current;
-      const page = await loadTaskChargesPage(app.tasks, taskId, before, CHARGES_FIRST);
-      if (before === null && asked === newest.current) {
-        setTotal(page.totalMicroUsd!);
-        setPeople(page.people);
-        setCounts({ sessions: page.sessionsTotal, people: page.peopleTotal });
-      }
-      return page;
-    },
-    [app, taskId],
-  );
+  const read = useCallback(async () => {
+    newest.current += 1;
+    const asked = newest.current;
+    const page = await loadTaskChargesPage(app.tasks, taskId, null, CHARGES_FIRST);
+    if (asked === newest.current) {
+      setTotal(page.totalMicroUsd!);
+      setPeople(page.people);
+      setCounts({ sessions: page.sessionsTotal, people: page.peopleTotal });
+    }
+    return page;
+  }, [app, taskId]);
   const list = usePagedList(read, sessionKey, reload);
   const rows = list.rows ?? NO_ROWS;
   const pages = `/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}/charges`;

@@ -39,7 +39,7 @@ import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
 import type { Figure } from '../../../core/consumption/figures';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
-import { type RowProps, WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
+import { WindowedList, type WindowRenderContext } from '../../lists/WindowedList';
 import { TaskCardList, TaskCardTable } from './TaskCardTable';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
@@ -329,7 +329,6 @@ function GroupedRows({
         items={entries}
         loaded={items.length}
         getKey={entryKey}
-        Row={GroupedRow}
         newest="start"
         page={PAGE_SIZE}
         maxRows={MAX_ROWS}
@@ -350,9 +349,6 @@ function GroupedRows({
     </div>
   );
 }
-
-/** A row of the groups for the shared window, which draws its rows itself (`renderWindow`). */
-const GroupedRow = ({ item }: RowProps<GroupEntry<TaskItemData>>) => <TaskItem item={item.row} />;
 
 /** The write of a move between the status groups: the row's status through the fields route (WM-06). A row moves
  *  only while it is shown, so its row is in `rows`. */

@@ -1470,6 +1470,8 @@ async def workflow_runs(read: Any, repo: str, sha: str, number: int) -> list[dic
                 "conclusion": item.get("conclusion"),
                 "order": (str(item.get("created_at") or ""), ident if type(ident) is int else 0),
                 "suite": suite if type(suite) is int else None,
+                "id": ident if type(ident) is int else None,
+                "attempt": item.get("run_attempt"),  # which attempt `status` and `conclusion` are of (`heavyrows`)
             }
         )
     return runs
@@ -1829,7 +1831,7 @@ async def _check_facts(
     checks_fact, light_missing, unread = "failure", False, both is None
     # without the lists nobody knows the verdict on the rows either
     owes = heavyrows.owes(repo, pull, asked=verified_rows)
-    alone = checks.LIGHT_UNSEEN if owes else {}
+    alone = checks.light_unseen() if owes else {}
     ignored: frozenset[int] | None = frozenset()
     rows = heavyrows.UNJUDGED  # the state of the check of the rows of the heavy runs (`heavyrows`)
     required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none

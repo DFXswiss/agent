@@ -17,21 +17,23 @@ export const byText =
     return Number(one === '') - Number(other === '') || one.localeCompare(other, locale);
   };
 
-/** Reads on while the address names another order than the first of `sorts`. */
+/** Reads on while the address names another order than the first of `sorts`; `read` undefined: the list is whole. */
 export function useWholeList(
   sorts: readonly SortChoice[],
-  read: {
-    readonly hasMore: boolean;
-    readonly loading: boolean;
-    readonly failed: boolean;
-    readonly loadMore: () => void;
-  },
+  read:
+    | {
+        readonly hasMore: boolean;
+        readonly loading: boolean;
+        readonly failed: boolean;
+        readonly loadMore: () => void;
+      }
+    | undefined,
 ): void {
   const [chosen] = useQueryParam(SORT_KEY);
-  const { hasMore, loading, failed, loadMore } = read;
   const other = sorts.slice(1).some(({ id }) => id === chosen);
-  const further = other && hasMore && !loading && !failed;
+  const further = read !== undefined && other && read.hasMore && !read.loading && !read.failed;
+  const loadMore = read?.loadMore;
   useEffect(() => {
-    if (further) loadMore();
+    if (further) loadMore!();
   }, [further, loadMore]);
 }

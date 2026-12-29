@@ -185,19 +185,20 @@ def _eligible(connection: Connection, session_id: UUID) -> bool:
 def _model_credential(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:
     """A credential gives the session its access (`model_kinds.serving`: of the agent program and kind its task runs
     on), so the platform could not use it: the owner's own access or a subscription released to the task's
-    organization, for a hosted orchestrator one of the organization that serves it (`model_kinds.pooled`)."""
+    organization, for a hosted orchestrator one of the organization that serves it (`model_kinds.pooled`) or an own
+    access of a program that a device without such an organization runs (`model_kinds.own_kinds`)."""
     facts = model_kinds.facts_of(connection, session_id, cause)
     pool = model_kinds.pooled(connection, {session_id: facts}).get(session_id)
-    if pool is not None:
-        return pool
-    kinds = model_kinds.serving(facts)
+    if pool is not None and pool.counts:
+        return True
+    kinds = model_kinds.own_kinds(facts, pool)
     if not kinds:
         return False
     found = connection.execute(
         f"SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = ANY(%s) AND {model_kinds.SERVES} LIMIT 1",
         (task.owner_id, sorted(kinds)),
     ).fetchone()
-    return found is not None or model_kinds.released_to(connection, task, session_id, cause)
+    return found is not None or model_kinds.released_to(connection, task, session_id, kinds)
 
 
 def _applies(connection: Connection, task: TaskRow, session_id: UUID, cause: str | None) -> bool:

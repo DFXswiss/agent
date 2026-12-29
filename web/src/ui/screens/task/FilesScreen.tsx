@@ -99,7 +99,8 @@ export function FilesPage({
             <FailedRead
               textKey="chat-list.files.failed"
               code={list.code}
-              retry={list.paging.failed ? list.paging.loadMore : again}
+              // rows once shown are never read again here: only a further page can have failed
+              retry={list.paging.loadMore}
               testId="chat.files.page.more-failed"
             />
           ),
@@ -123,7 +124,7 @@ export function FilesPage({
 }
 
 export function FilesScreen() {
-  const { session = '' } = useParams();
+  const { session } = useParams() as { readonly session: string };
   return (
     <TaskOfPage testId="chat.files.page">
       {(row) => (

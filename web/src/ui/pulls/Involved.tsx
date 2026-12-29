@@ -221,7 +221,8 @@ type LinkTarget =
   { readonly pull: PullRef; readonly place?: undefined } | { readonly pull: null; readonly place: LinkPlace };
 
 interface ReadingProps {
-  readonly status: Status;
+  /** The state of a read that was asked for. */
+  readonly status: Exclude<Status, { kind: 'closed' }>;
   readonly org: string;
   readonly wg: string;
   readonly target: LinkTarget;
@@ -244,7 +245,7 @@ function Reading({ status, org, wg, target, own }: ReadingProps) {
       </p>
     );
   }
-  return status.kind === 'ready' ? <Found org={org} wg={wg} target={target} found={status.found} own={own} /> : null;
+  return <Found org={org} wg={wg} target={target} found={status.found} own={own} />;
 }
 
 /** The part of a pull-request row (module comment). */
@@ -253,11 +254,11 @@ export function Involved({ org, link }: { readonly org: string; readonly link: P
   const { status, read } = useInvolvement(org, link.wg);
   const { pull, epoch, tag } = link;
   const target: LinkTarget = pull === null ? { pull, place: { epoch, tag } } : { pull };
-  const reading = <Reading status={status} org={org} wg={link.wg} target={target} own={link.taskId} />;
+  const of = { org, wg: link.wg, target, own: link.taskId };
   if (status.kind === 'closed' || status.kind === 'error') {
     return (
       <div className="flex flex-col gap-2">
-        {status.kind === 'error' && reading}
+        {status.kind === 'error' && <Reading status={status} {...of} />}
         <button
           type="button"
           className="min-h-11 self-start rounded border border-gray-300 px-4"
@@ -269,7 +270,7 @@ export function Involved({ org, link }: { readonly org: string; readonly link: P
       </div>
     );
   }
-  return reading;
+  return <Reading status={status} {...of} />;
 }
 
 type Lookup =
@@ -294,8 +295,6 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
       setLookup({ kind: 'error', pull: ref, code: sendErrorCode(failure) });
     }
   };
-  const status: Status =
-    lookup.kind === 'ready' ? { kind: 'ready', found: lookup.found.involvement } : (lookup as Status);
   return (
     <form
       // the form stands in the disclosure "Who worked on a pull request?" of the landing page, which names it (ADR-796)
@@ -323,7 +322,7 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
       <button
         type="submit"
         className={`${PRIMARY} self-start`}
-        disabled={address.trim() === '' || status.kind === 'loading'}
+        disabled={address.trim() === '' || lookup.kind === 'loading'}
         data-testid="pulls.involved.lookup.submit"
       >
         {t('pulls.involved.lookup.submit')}
@@ -337,7 +336,13 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
         <ResponsibleAnswer pull={lookup.pull} org={org} wg={wg} found={lookup.found.responsible} />
       )}
       {!invalid && lookup.kind !== 'closed' && (
-        <Reading status={status} org={org} wg={wg} target={{ pull: lookup.pull }} own={null} />
+        <Reading
+          status={lookup.kind === 'ready' ? { kind: 'ready', found: lookup.found.involvement } : lookup}
+          org={org}
+          wg={wg}
+          target={{ pull: lookup.pull }}
+          own={null}
+        />
       )}
     </form>
   );

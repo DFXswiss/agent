@@ -95,7 +95,8 @@ def world() -> Answers:
             f"{base}/commits/{MERGE}/status": {"statuses": [], "total_count": 0},
             f"{base}/actions/runs": {"workflow_runs": [
                 {"id": 1, "path": ".github/workflows/check.yml", "status": "completed", "conclusion": "success",
-                 "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 1, "pull_requests": [{"number": NUMBER}]},
+                 "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 1, "run_attempt": 1,
+                 "pull_requests": [{"number": NUMBER}]},
                 {"id": 2, "path": ".github/workflows/cancel.yml", "status": "completed", "conclusion": "skipped",
                  "created_at": "2026-12-15T10:00:00Z", "check_suite_id": 9, "pull_requests": []},
                 {"id": 3, "path": ".github/workflows/other.yml", "status": "completed", "conclusion": "failure",

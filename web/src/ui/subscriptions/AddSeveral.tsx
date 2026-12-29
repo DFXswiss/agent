@@ -74,9 +74,12 @@ const emptyRow = (key: number, program: Program): Row => ({
   account: EMPTY_ACCOUNT,
 });
 
+/** The entry of a row: it always says its name, '' without one, and the organizations of the batch. */
+type RowEntry = BatchEntry & Required<Pick<BatchEntry, 'name' | 'orgs'>>;
+
 /** The batch entry of a row for a login of `program` (`null` while it is not valid); only an automatic login signs in
  *  with the address, and a row with its own mailbox is always one (`startSubscriptionLogin`). */
-export function entryOf(row: Row, orgs: readonly string[], program: Program): BatchEntry | null {
+export function entryOf(row: Row, orgs: readonly string[], program: Program): RowEntry | null {
   const { automatic } = row;
   const email = row.email.trim();
   if (!labelOr(row.name, 64)) return null;
@@ -101,7 +104,7 @@ function Started({
   onDone,
 }: {
   readonly place: BatchPlace;
-  readonly entry: BatchEntry;
+  readonly entry: RowEntry;
   readonly started: BatchStarted;
   /** The login of this subscription is stored, its use too. */
   readonly onDone: (id: string) => void;
@@ -119,7 +122,7 @@ function Started({
     onDone(id);
   }, [onDone, id]);
   const loggedIn = useCallback(() => {
-    if ((entry.orgs ?? []).length > 0) setStage('complete');
+    if (entry.orgs.length > 0) setStage('complete');
     else finished();
   }, [entry, finished]);
   const again = async () => {
@@ -139,7 +142,7 @@ function Started({
     >
       {/* by what was entered: until the login is complete there is no record that names its address */}
       <h4 className="font-semibold [overflow-wrap:anywhere]">
-        {entry.name?.trim() || entry.email || entry.mailbox?.email || id}
+        {entry.name.trim() || entry.email || entry.mailbox?.email || id}
       </h4>
       <p className="text-sm text-gray-700" data-testid="subbatch.provider" data-provider={entry.program}>
         {providerName(entry.program)}
@@ -157,7 +160,7 @@ function Started({
       {prepared !== null && (
         <LoginRequest program={entry.program} prepared={prepared} onDone={loggedIn} onRetry={() => void again()} />
       )}
-      {stage === 'complete' && <CompleteSubscription id={id} orgs={entry.orgs ?? []} onDone={finished} />}
+      {stage === 'complete' && <CompleteSubscription id={id} orgs={entry.orgs} onDone={finished} />}
       {stage === 'done' && (
         <p role="status" data-testid="subbatch.done">
           {t('subscription-login.batch.done')}
@@ -189,7 +192,7 @@ export function AddSeveral({
     | {
         readonly kind: 'started';
         readonly places: Readonly<Partial<Record<Program, BatchPlace>>>;
-        readonly entries: readonly BatchEntry[];
+        readonly entries: readonly RowEntry[];
       }
   >({ kind: 'form' });
   const [startedRows, setStartedRows] = useState<readonly BatchStarted[]>([]);
@@ -233,7 +236,7 @@ export function AddSeveral({
   }, []);
   const start = async (event: FormEvent) => {
     event.preventDefault();
-    const ready = entries.filter((entry): entry is BatchEntry => entry !== null);
+    const ready = entries.filter((entry): entry is RowEntry => entry !== null);
     setPhase({ kind: 'starting' });
     try {
       const places: Partial<Record<Program, BatchPlace>> = {};
@@ -340,13 +343,11 @@ export function AddSeveral({
             disabled={rows.length >= MAX_BATCH}
             aria-describedby={rows.length >= MAX_BATCH ? 'subbatch-most' : undefined}
             onClick={() =>
+              // one row at least always stands (it alone has no "Remove"): the new one takes its provider
               setRows((listed) =>
                 listed.length >= MAX_BATCH
                   ? listed
-                  : [
-                      ...listed,
-                      emptyRow(Math.max(...listed.map((row) => row.key)) + 1, listed.at(-1)?.program ?? chosen),
-                    ],
+                  : [...listed, emptyRow(Math.max(...listed.map((row) => row.key)) + 1, listed.at(-1)!.program)],
               )
             }
             data-testid="subbatch.add-row"
@@ -386,7 +387,7 @@ export function AddSeveral({
           <h4 className="font-semibold">{t('subscription-login.batch.progress')}</h4>
           <ul className="flex flex-col gap-2" data-testid="subbatch.progress">
             {startedRows.map((started, index) => {
-              const entry = phase.entries[index] as BatchEntry;
+              const entry = phase.entries[index] as RowEntry;
               const place = phase.places[entry.program] as BatchPlace;
               return (
                 <Started key={started.subscriptionId} place={place} entry={entry} started={started} onDone={added} />

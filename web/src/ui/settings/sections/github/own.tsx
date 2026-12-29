@@ -91,7 +91,9 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
   const notMoved = useStore((state) => state.githubIdentities.notMoved, app.store);
   const setNotMoved = (value: GithubNotMoved | null) => setGithubNotMoved(app.store, value);
   // a page of the user holds no company account (only those are owned by an organization)
-  const listed = (list.rows ?? NONE).flatMap(({ identity }) => (identity.status === 'company' ? [] : [identity]));
+  const listed = (list.rows ?? NONE)
+    .map(({ identity }) => identity)
+    .filter((identity) => identity.status !== 'company');
   // the account being connected again stays, as it was read, when a later read no longer names it on the pages read:
   // its row holds the open sign-in
   const connecting = open?.kind === 'reconnect' ? open.identity : null;

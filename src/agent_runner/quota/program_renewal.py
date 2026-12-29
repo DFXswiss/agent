@@ -781,15 +781,17 @@ class ProgramRenewer(OwnLogins):
         return found.record
 
     async def _write(
-        self, slot: Slot, sealed: Mapping[str, Any], replaced: subscriptions.State, *, renewed: bool = False
+        self, slot: Slot, sealed: Mapping[str, Any], base: Mapping[str, Any], *, renewed: bool = False
     ) -> int | None:
-        """Write `sealed` as the renewal of exactly the record `replaced`; None after a `version_conflict`. `renewed`:
+        """Write `sealed` as the renewal of exactly the record `base`; None after a `version_conflict`. `renewed`:
         it holds the login the provider gave (`cache.send_expecting`), no mark of a refused renewal."""
-        version, sig = replaced
+        version, sig = subscriptions.state_of(int(base["header"]["version"]), base)
         if slot.record is None:
-            return await cache.put_renewal(self.context, slot.owner, KIND, sealed, version, sig=sig, renewed=renewed)
+            return await cache.put_renewal(
+                self.context, slot.owner, KIND, sealed, version, sig=sig, renewed=renewed, words=base
+            )
         return await subscriptions.put_sealed(
-            self.context, slot.owner, slot.record, version, sealed, sig=sig, kind=KIND, renewed=renewed
+            self.context, slot.owner, slot.record, version, sealed, sig=sig, kind=KIND, renewed=renewed, words=base
         )
 
     async def _renew(self, slot: Slot, now: float, *, force: bool = False, refused: Login | None = None) -> bool:
@@ -829,7 +831,7 @@ class ProgramRenewer(OwnLogins):
         login, url = _login(record), PROGRAM_TOKEN_URL
         version = login[1]
         try:
-            seal = await cache.sealer(self.context, slot.owner, KIND, login[0], version=version)
+            seal = await cache.sealer(self.context, slot.owner, KIND, login[0], version=version, over=login[2])
         except cache.CredentialUnavailable as exc:
             _line(self.context, f"program_renew_failed {slot} stage=key reason={exc.reason}")
             self._hold(slot, now)
@@ -891,10 +893,10 @@ class ProgramRenewer(OwnLogins):
         """The pending record sealed again under the newest `CK` epoch this device holds, as `quota.renewal.flush`
         does on every attempt: a key rotation since the renewal (the hub refuses an older epoch with `epoch_stale`,
         before it compares the version) never strands the rotated refresh token in the row."""
-        owner = item.slot.owner
+        owner, (version, sig) = item.slot.owner, item.replaces
         body = await cache.open_record(self.context, owner, KIND, item.record)
         try:
-            return await cache.seal(self.context, owner, KIND, item.id, version=item.base_version, body=body)
+            return await cache.seal(self.context, owner, KIND, item.id, version=version, body=body, over=sig)
         finally:
             body.clear()
 
@@ -908,7 +910,7 @@ class ProgramRenewer(OwnLogins):
                 try:
                     stored = None  # never over a base from before the record was stored again: rebased or kept
                     if not await renewal.ended(self.context, item.base_record):
-                        stored = await self._write(slot, sealed, item.replaces, renewed=True)
+                        stored = await self._write(slot, sealed, item.base_record, renewed=True)
                 except cache.CredentialUnavailable as refused:
                     if refused.code != "epoch_stale":
                         raise
@@ -992,7 +994,9 @@ class ProgramRenewer(OwnLogins):
             merged.update({name: new[name] for name in TOKEN_FIELDS if name in new})
             _addressed(merged, now_body)
             _addressed(merged, new)
-            sealed = await cache.seal(self.context, slot.owner, KIND, _record_id(current), version=version, body=merged)
+            sealed = await cache.seal(
+                self.context, slot.owner, KIND, item.id, version=version, body=merged, over=cache.signature(current)
+            )
             merged.clear()
             rebased = Pending(slot, version, current, sealed)
             await _keep(self.context, rebased, instead_of=item.writes)
@@ -1021,12 +1025,13 @@ class ProgramRenewer(OwnLogins):
                     body.clear()
                 marked["relogin"] = renewal.RELOGIN
                 version = int(current["header"]["version"])
+                over = cache.signature(current)
                 sealed = await cache.seal(
-                    self.context, slot.owner, KIND, _record_id(current), version=version, body=marked
+                    self.context, slot.owner, KIND, record_id, version=version, body=marked, over=over
                 )
                 marked.clear()
                 try:
-                    stored = await self._write(slot, sealed, subscriptions.state_of(version, current))
+                    stored = await self._write(slot, sealed, current)
                 except cache.CredentialUnavailable as exc:
                     if not (slot.record is None and exc.code == renewal.REPLACED):
                         raise

@@ -51,7 +51,7 @@ export function cardOf(row: DeviceRow, context: CardContext, input: TreeInput | 
 /** The rows of the detail: the card and, while it is open or on the page of the device (`whole`), the VMs of the user's
  *  workgroups on the device, at most ten entries per opened level (`Cut`) - "No VMs" for a device the overview does not list. */
 export function detailRows(org: string, row: DeviceRow, context: CardContext, input: TreeInput | null): DetailRow[] {
-  const card = cardOf(row, { ...context, detail: true }, input);
+  const card = cardOf(row, context, input);
   if (input === null || !(card.open || context.whole === true)) return [card];
   const node = input.tree.devices.find((found) => found.device.device_id === row.id);
   const cut: Cut = { most: OVERVIEW_LIMIT, to: (vm, session) => deviceVmsPath(org, row.id, vm, session) };

@@ -6,6 +6,7 @@ import figures from '../../../../contracts/fixtures/api/platform-fleet.response/
 import oneDevice from '../../../../contracts/fixtures/api/platform-fleet.response/valid/device.json';
 import gone from '../../../../contracts/fixtures/api/platform-fleet.response/valid/device-gone.json';
 import firstPage from '../../../../contracts/fixtures/api/platform-fleet.response/valid/overview.json';
+import pageOrgs from '../../../../contracts/fixtures/api/platform-fleet.response/valid/page-orgs.json';
 import pageVms from '../../../../contracts/fixtures/api/platform-fleet.response/valid/page-vms.json';
 import { VerifiedPlatformLog } from '../../../src/core/log/platform';
 import { pairKey } from '../../../src/core/log/state';
@@ -27,6 +28,7 @@ import {
   overviewTarget,
   parseFleet,
   readFleet,
+  readFleetOrgs,
   readFleetVms,
   runnerOutdated,
   sharedOf,
@@ -678,6 +680,37 @@ describe('parseFleet', () => {
       await expect(readFleetVms(client as never, { device: 'd-1', group: '', state: '' }, null)).rejects.toMatchObject({
         code: 'unavailable',
       });
+    }
+  });
+
+  it('reads the organizations a device serves page by page, and refuses a malformed page', async () => {
+    let answer: unknown = pageOrgs;
+    const calls: string[] = [];
+    const client = {
+      request: async (_method: string, target: string) => {
+        calls.push(target);
+        return answer;
+      },
+    };
+    expect(await readFleetOrgs(client as never, 'd-1', null)).toEqual({
+      rows: pageOrgs.orgs,
+      nextBefore: pageOrgs.next_before,
+      truncated: false,
+      total: 120,
+    });
+    answer = { ...pageOrgs, orgs: [{ org_id: 5 }, pageOrgs.orgs[1]], next_before: null };
+    // a malformed row is left out
+    expect(await readFleetOrgs(client as never, 'd-1', 'x')).toMatchObject({
+      rows: [pageOrgs.orgs[1]],
+      nextBefore: null,
+    });
+    expect(calls).toEqual([
+      '/v1/platform/fleet?part=orgs&device=d-1&limit=100',
+      '/v1/platform/fleet?part=orgs&device=d-1&limit=100&before=x',
+    ]);
+    for (const bad of [null, { ...pageOrgs, next_before: 5 }, { ...pageOrgs, orgs: null }]) {
+      answer = bad;
+      await expect(readFleetOrgs(client as never, 'd-1', null)).rejects.toMatchObject({ code: 'unavailable' });
     }
   });
 });

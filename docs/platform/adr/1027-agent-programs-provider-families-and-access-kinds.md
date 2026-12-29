@@ -916,7 +916,16 @@ Decided by the pull request, each with its reason:
    Reason: with such a task nobody decided for a program and no conversation belongs to one.
 2. **The next attempt chooses the program again.**
    Before the next main session is created, the hub makes the choice of a new task (section 5) and stores the combination that wins, and with it the role model of the task's handling (`agent_hub.sessions.rechoice`).
-   That holds for the attempt after a login, for the platform's own attempt and for a person's follow-up.
+   That holds for the attempt after a login, for the platform's own attempt and for a person's follow-up, also one that opens a task closed since.
+   It holds as well for every other start of the hub after such a failure: a report on a pull request, auto-fix, the guard of open pull requests, the coordinator's wake, a monitor's run, the notices of a hosted orchestrator and the next session of one a move released (`rechoice.after_failure`).
+   When the program changed, the scheduler places the next session of one a move released, the one a person's follow-up creates as well: the stored target and the room were found for the program before.
+   When only its device kept the session from its access, the platform's own starts keep the program and try another device first.
+   A record its owner logged out of never decides the program, at the creation as here: own, released and organization records of both programs alike (`agent_hub.credentials.records.with_login`).
+   An own one still keeps the access kind: without the owner's setting `fallback_own_to_dfx` the task stays on a subscription and waits for a login of either program instead of taking DFX access.
+   An own API key does not take its place either, with or without the setting, while a device opens that record, as for every own subscription that needs a login; for a hosted orchestrator it does (point 7).
+   With the setting DFX access is chosen as if there were no such own record.
+   One of the organization, or one a person released for it, keeps the access kind as it would with a login, whatever the setting says: the task waits for a login of either program and takes neither DFX access nor an API key because of the logout.
+   A session whose walk has no paid access behind the subscriptions of the organization does not run on such a record either, so it fails for want of an access and a login continues it (`agent_hub.models.access.Scope.unpaid`).
    Reason: a login that continues a task which then starts on the other program would end in the same failure.
 3. **What somebody decided stays.**
    A combination a person named, an admin-set default, a program a named model decided and a model a person chose are never chosen again.
@@ -931,10 +940,23 @@ Decided by the pull request, each with its reason:
    The hub gives it no pin for the first program, so one created while its organization had no subscription continued only with a login of the first one.
    Without a pin, without a named model and without work it now continues with a subscription of either program of an organization of its owner, and the hub makes the choice of section 13 again before the attempt.
    The second program chosen like this is pinned with `by_hub`, so it is as open as the first one.
+   What counts is judged on every device its task may run on, each alone, and not only on the one it failed on (`agent_hub.sessions.model_kinds.pooled`): the next attempt may go to another device, and a login judged on the failed one alone was used up.
+   Where an organization serves it on some devices only, its owner's own login continues it when a device without such an organization runs the program of that login and opens it (`model_kinds.own_kinds`).
    A second program pinned before this release carries no `by_hub` and stays: the stored row does not tell the hub's choice from a person's.
 7. **While no organization of its owner has a subscription, the owner's own accesses choose the program of a hosted orchestrator.**
    It walks those then as every session does, but it got the first program whatever its owner held.
    Now the choice of a new task (section 5) decides among them, at the creation and before the next attempt.
+   Beside an own subscription its owner logged out of, of either program, it goes on to an own API key, of either program, with or without the setting `fallback_own_to_dfx`: a key needs no consent, only DFX access does.
+   No pin holds that back: the walk of a session without one bars DFX access itself, at every decision, while its owner is logged out of an own subscription of either program and allows neither the setting nor the task's consent (`access.Reader.ended`).
+   So no later write opens it, neither a deleted API key nor a logout.
+   While the task never worked, a login of either program continues it; afterwards one of its own program does.
+   The model picker and the check of a release canary ask the same (`access.logged_out`).
+   An own API key of the first program bars DFX access without the setting itself, also where the device cannot open it.
+   When its owner logs out later, the first program without a pin goes on to its own key at once; one with a pin, so every one on the second program, does when its program is chosen again, which needs that it never worked.
+   Of its owner's organizations the first one by ID serves it that has a record which holds a login and a device can open; only while none has one, the first with a logged-out record, so it waits for a login.
+   The choice of the program, the placement and the access decision ask this one rule, for both programs (`hosted_choice`, `agent_hub.scheduler.reach`, `access.pool_org`).
+   While every subscription of its owner's organizations is a logged-out one, the owner's own subscriptions choose the program, but never an own API key or DFX access: without one it waits for a login of either program.
+   Beside a logged-out one of the second program that an organization holds or a person released for it, the first program is pinned because its walk takes no session onto that record, whatever the crossing says.
 8. **The renewed choice takes no lock of its own.**
    It runs under its task's lock and so under the global audit lock, which a creation takes after the lock of the choices (`agent_hub.agents.choice.CHOICE_LOCK`): taking that one here could leave the two waiting for each other.
    The audit lock makes the renewed choices one after the other; a creation that has not stored its task yet is not seen, so equal accesses may at worst get their tasks unevenly.

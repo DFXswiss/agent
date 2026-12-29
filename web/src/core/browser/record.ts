@@ -10,7 +10,8 @@
 //   fields of an older stored event are left out when it is read (`shape.ts`);
 // - entries arrive live as `browser_action` frames (`receive`); the stream does not replay them, so after every
 //   (re)connect `pull` reads the newest page again, and further pages back only until it meets what it already holds
-//   (the actions missed while disconnected);
+//   (the actions missed while disconnected) - what it held when the pull was asked for, not what a failed attempt or a
+//   live frame brought since, else the actions in between would stay missing;
 // - entries are de-duplicated by `scope_seq`; an entry that cannot be verified, or whose body does not follow the
 //   contract, stays as a neutral row with its code (never dropped, never shown as content); a verified event of another
 //   session or kind is not part of the record.
@@ -127,6 +128,12 @@ export class ActionRecord {
   #oldest: number | null | undefined = undefined;
   #busy = false;
   #again = false;
+  /** The newest entry held before the catch-up under way or owed, null without one: it reads back to there, whatever its
+   *  failed attempts and the live frames brought meanwhile. */
+  #held: number | null = null;
+  /** The newest entry held when a pull was asked for while another read was under way; during the first read the newest
+   *  event of its page, as a live frame says nothing of what was missed before it. */
+  #asked: number | null = null;
   #timer: unknown = null;
   #stopped = false;
 
@@ -206,33 +213,48 @@ export class ActionRecord {
     if (this.#again) void this.pull();
   }
 
+  /** The `scope_seq` of the newest entry, null without one. */
+  #newest(): number | null {
+    return this.#state.entries.at(-1)?.scopeSeq ?? null;
+  }
+
   /**
    * Reads the newest page (opening, every (re)connect); after the first page, further pages back until they meet the
-   * held entries. Asked again while a read is under way, it runs once more afterwards.
+   * entries held when it was asked for, also over a failed attempt. Asked again while a read is under way, it runs once
+   * more afterwards.
    */
   async pull(): Promise<void> {
     if (this.#stopped) return;
     if (this.#busy) {
       this.#again = true;
+      if (this.#oldest !== undefined) this.#asked ??= this.#newest();
       return;
     }
     this.#again = false;
+    const held = (this.#held ??= this.#asked ?? this.#newest() ?? 0);
+    this.#asked = null;
     await this.#run(
       async () => {
         const first = this.#oldest === undefined;
-        const held = this.#state.entries.at(-1)?.scopeSeq ?? 0;
         let before = NEWEST;
         for (;;) {
           const { read, next } = await this.#page(before);
           if (this.#stopped) return false;
           this.#add(read);
           if (first) this.#oldest = next;
-          if (first || next === null || next <= held) return true;
+          if (first && this.#again) this.#asked = Math.max(0, ...read.map((entry) => entry.scopeSeq));
+          if (first || next === null || next <= held) {
+            this.#held = null;
+            return true;
+          }
           before = next;
         }
       },
       () => void this.pull(),
     );
+    // a failed one stays owed: a read of an older page that comes before its retry cancels the timer, and is followed
+    // by it, else the actions missed would stay missing until the next (re)connect
+    if (this.#state.error !== null) this.#again = true;
   }
 
   /** Reads the next older page, if there is one and no read is under way. */

@@ -201,6 +201,41 @@ describe('history of an entry', () => {
     );
   });
 
+  it('says a failed further page above the versions read, reads it again, and finds the deletion by its name', async () => {
+    const w = await boardWorld();
+    const location = orgBoard(w.org);
+    let fail = true;
+    w.client.on('GET /v1/whiteboards/long/history', (_body, target) => {
+      const further = target.includes('before=');
+      if (fail && further) throw new HubError('unavailable', 503);
+      return { events: [], next_before: further ? null : 1, total: 101 };
+    });
+    long(w);
+    put(w, [event(w, 101, 'whiteboard.delete', 'long', { base_event_id: uuid7() })]);
+    mount(w, [{ path: '/v', element: <VersionsPage location={location} entry="long" /> }], '/v');
+    const versions = () => screen.getAllByTestId('whiteboard.history.version');
+    await waitFor(() => expect(versions().length).toBeGreaterThan(10));
+    // the end is watched once the page is settled
+    await waitFor(() => toEnd('whiteboard.versions.rows'));
+    await waitFor(() => readOn('whiteboard.versions.rows'));
+    const failed = await screen.findByTestId('whiteboard.versions.failed');
+    expect(failed).toHaveTextContent('The versions could not be read');
+    expect(versions().length).toBeGreaterThan(10);
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('whiteboard.versions.failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('whiteboard.versions.failed')).toBeNull());
+    // the page that failed, not the newest one
+    expect(w.client.of('GET /v1/whiteboards/long/history').map((call) => call.target.split('?')[1])).toEqual([
+      'limit=50',
+      'limit=50&before=1',
+      'limit=50&before=1',
+    ]);
+    // a deletion holds no text: it is found by what the row says
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'deleted' } });
+    await waitFor(() => expect(versions()).toHaveLength(1));
+    expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Deleted');
+  });
+
   it('renders the ten newest versions in the dialog with collapsed diffs built on demand', async () => {
     const w = await board();
     long(w);
@@ -357,6 +392,8 @@ describe('rows and selector', () => {
       ['2', 'a'],
       ['1', ''],
     ]);
+    // a version after one without a text is compared with nothing
+    expect(versionItems([version('1', null), version('2', 'b')])[0]!.before).toBe('');
     const texts = (from: number, versions: Version[]) =>
       versionItems(versions, from).map((item) => [item.version.eventId, item.before]);
     const read = [version('1', 'a'), version('4', 'b', '1'), version('6', 'c', '5')];

@@ -18,10 +18,11 @@ bound of one not decided by then counts from the restart. Each link's decision i
 (`hubdecide._decided`): a waiting link waits, a ready one is ordered and its attempt is live from then, the end of a
 live attempt is taken.
 
-The bound (`BOUND`): the proof of `hubdecide._FINISHED_AFTER` for the most links, orders and pull requests that can be
-due ahead of one that turned - every other finished pull request -, plus the sweep that finds a new one and the sweep
-the write of sweep 25 overtakes. The test reads only what every version of the module has (`decide_finished`, `again`,
-`_decided`, `wake`), so it runs on the states before this design as well."""
+The bound (`BOUND`): the sweeps to decide the most links, orders and pull requests that can be due ahead of one that
+turned - every other finished pull request - at the limits of a pass, plus the sweep that finds a new one and the
+sweep the write of sweep 25 overtakes; this scene holds it (`hubdecide._FINISHED_AFTER` claims no general bound
+from it, Review 2 of #4209 at ac436270). The test reads only what every version of the module has
+(`decide_finished`, `again`, `_decided`, `wake`), so it runs on the states before this design as well."""
 
 from __future__ import annotations
 
@@ -65,9 +66,8 @@ BOUND = (
     + 2
 )
 """After how many sweeps at most a pull request that turned ready or whose attempt ended is decided, counted from the
-sweep in which it turned, that one included: the proof's bound (`hubdecide._FINISHED_AFTER`) for the most due ahead
-of it, 38 + 1 + 4 + 1, and two sweeps more - the one that finds a new pull request and the one the write of sweep 25
-overtakes: 46."""
+sweep in which it turned, that one included: for the most due ahead of it 38 + 1 + 4 + 1, and two sweeps more - the
+one that finds a new pull request and the one the write of sweep 25 overtakes: 46."""
 MEMORY = ("WAITING", "TRIED", "TRIED_PULLS", "_DUE", "_LIVE", "_FINISHED_AFTER", "_UNLINKED_AFTER")
 """The memory of the process in every version of the module: a restart begins with all of it empty."""
 

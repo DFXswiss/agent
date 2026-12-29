@@ -174,6 +174,7 @@ One row per distinct call site: one endpoint in one function.
 |---|---|---|---|---|---|---|---|---|---|
 | H-01 | src/agent_hub/pulls/github_app.py | `_exchange` | REST | `POST /app/installations/{id}/access_tokens` | First call of a reader client and its renewal | Once per `TOKEN_RENEW_SECONDS` 3000 s per client (note 2) | App JWT of the reader App; refused while the guard holds | Installation token in memory | 50 min, GitHub's expiry |
 | H-02 | src/agent_hub/github_access.py | `_mint` | REST | `POST /app/installations/{id}/access_tokens` | `InstalledRepositories.__call__` and `InstallationTokens.token` | Once per scope read (300 s) and per repo and scope per 1800 s; once per write with WORKFLOWS, never kept (note 10) | App JWT of the reader App; no guard | Token for H-03 or for the merge writer | Minutes |
+| H-02a | src/agent_hub/github_access.py | `verify_due` | REST | `GET /app/installations/{id}` | Executor pass (10 s) when a kept token is due | ≤ 1 per `CHECK_SECONDS` 300 s; 0 while none is kept or due | App JWT; no guard | Drops kept tokens no longer granted (ADR-1759 s. 3) | ≤ 600 s |
 | H-03 | src/agent_hub/github_access.py | `__call__` | REST | `GET /installation/repositories?per_page=100&page=` | Timer: passes that call `Scope.refresh_installed` | Once per `INSTALLED_SECONDS` 300 s × pages ≤ 10 | Reader App installation token, core bucket; no guard | In-memory scope of repositories the hub may use | 5 min; a removed repository must stop being read |
 | H-04 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app` | Timer `dfx_app.verify` and `_fresh` before a token | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Identity binding (App ID and slug) | ≤ `VERIFY_SECONDS` 600 s |
 | H-05 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app/installations/{id}` | Same as H-04 | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Installation, account, permissions, suspension | ≤ 600 s |
@@ -342,6 +343,8 @@ Notes:
    Since [ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (amended on 2026-12-28) the build also asks those of the ended job `platform tests` of a head of a repository whose merge rule asks for it (`verified_rows`), which hold the verdict on the rows of its heavy runs (`agent_hub.automerge.heavyrows`).
    Where a job that passed names no verdict, it reads the workflow file at the head as well, once per head (`GET …/contents/.github/workflows/platform-pr-check.yml?ref={sha}`).
    Where that file has the check, the job is a copy of a partial re-run; there, and with several runs of the workflow at one head, the build lists the job's attempts (`GET …/commits/{sha}/check-runs?check_name=&filter=all&status=completed`) and reads the annotations of its original and of the other runs, at most `READS` 10 each.
+   For a run in a later attempt than its first it does so always, and asks once for the jobs of that attempt (`GET …/actions/runs/{run_id}/attempts/{n}/jobs`), since a check run names no attempt.
+   For a job of that name in a check suite that belongs to no run it read, it asks for the run of that suite (`GET …/actions/runs?head_sha=&check_suite_id=`), at most `READS` 10 suites for each of the two lists.
    Measured in `tests/platform/hub/automerge/test_mirrored.py`: a build again with nothing changed sends one request instead of 14.
    A due pull whose inputs did not change is not built at all and sends no request (`agent_hub.automerge.unchanged`, measured in `test_hubfacts_unchanged.py`), except once in `WHOLE_S` 3600 s.
    Amended on 2026-12-27 (#3487): a Ready that changed nothing but the draft keeps the facts without a build (`agent_hub.automerge.readied`, measured in `test_readied.py`): usually with 4 requests, one read of the pull (H-14) and the check runs, statuses and workflow runs of its merge commit.
@@ -552,6 +555,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 |---|---|
 | H-01 | 1.2 per hour × clients (3 in reader-App mode) |
 | H-02, H-03 | 12 per hour × (1 exchange + pages), plus 2 per hour per repository and scope, plus 1 per WORKFLOWS write (note 10) |
+| H-02a | At most 12 per hour, 0 while no writer token of an own installation is kept |
 | H-04, H-05 | 12 per hour each |
 | H-06 | 0 while the switch `head_read_installation` is off |
 | H-07 | About 1.1 per hour × (operation, repository) pairs in use, plus 1 per request with `merge.workflows` (note 10) |
@@ -689,6 +693,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 |---|---|---|---|---|
 | H-01 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
 | H-02 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
+| H-02a | `c-token` | No delivery; the check of a kept token's grant | Unchanged: at most 12 an hour while a token is kept | - |
 | H-03 | `b` | `installation`, `installation_repositories`, `installation_target`, `repository` | One reconciliation read per hour | S5 |
 | H-04 | `c-token` | No delivery; the identity proof of a token | Unchanged: the identity proof before a token, 12 an hour by the job | - |
 | H-05 | `c-token` | No delivery; the identity proof of a token | Unchanged: the identity proof before a token, 12 an hour by the job | - |

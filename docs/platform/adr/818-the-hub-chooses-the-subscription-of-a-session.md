@@ -163,6 +163,7 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   The placement judges each candidate device by the same rule (`access.orchestrator_orgs`, `agent_hub.scheduler.reach`): the first organization by ID that serves it there counts alone, and the owner's own accesses count only on a device where none serves.
   The rule asks neither the program nor the pinned kind (`access._served`): while such an organization serves it, it takes neither its owner's own access nor DFX access.
   An organization serves it only with a record the hub's verdict verifies and the session's device opens, for both programs; of several such organizations the first by ID does, and one without such a record is passed over.
+  One whose only such records are logged out serves it only while no later one has a record with a login ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), amendment of 2026-12-29, point 7).
   The session's device opens the record for exactly these organizations (`agent_runner.model.ordered._served_opened`).
 - The Review 2 reviewer's request judges the accesses in the same order (`agent_hub.agents.review_child._access`): own subscription, the organization's where the crossing rules allow it, own API key.
   It asks the same verdict for the organization's records (`review_child._verified`): one that is not verified counts as not held.

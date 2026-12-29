@@ -709,27 +709,28 @@ def test_what_a_write_could_not_name_is_compared_with_the_record_the_hub_holds(
 def test_every_organization_left_out_has_its_own_cause(monkeypatch: pytest.MonkeyPatch, unsealed: bool) -> None:
     """Review 2 of #4258: one request is refused, one log cannot be read and one member key is not here. Each
     organization is named with its own cause, also one whose address was never sent; a request that was stored before
-    the refused one keeps its organization out of the list. An address that cannot be sealed is a cause as well and
-    never hides that the write is stored."""
+    the refused one keeps its organization out of the list. An address that cannot be sealed for one organization is the
+    cause of that one alone: the next one still gets its address, and the others keep their own cause."""
     monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
-    stored, unread, keyless = (f"0193002d-0000-7000-8000-0000000000e{index}" for index in range(3))
+    first, unread, keyless = (f"0193002d-0000-7000-8000-0000000000e{index}" for index in range(3))
     account = Account({"/v1/me/subscriptions": {}})
-    account.members.update((stored, unread))
+    account.members.update((first, unread))
     account.unlogged[unread] = LogUnverifiable("hub_refused", reason="log_chain")
     account.later[f"/v1/subscriptions/{REC}/addresses"] = PlatformError("hub_refused", hub_error="forbidden")
     if unsealed:
 
-        def fails(*_args: object, **_options: object) -> str:
-            raise CryptoError("decrypt_failed")
+        def fails(key: bytes, *, org_id: str, **options: Any) -> str:
+            if org_id == first:
+                raise CryptoError("decrypt_failed")
+            return seal_address(key, org_id=org_id, **options)
 
         monkeypatch.setattr(subaddresses, "seal_address", fails)
     with pytest.raises(PlatformError) as refused:
-        beyond(account, {"address": {}}, stored, ORG, unread, keyless)
-    if unsealed:
-        expected = incomplete(decrypt_failed=[stored, ORG, unread, keyless])
-    else:
-        expected = incomplete(forbidden=[ORG], log_chain=[unread], no_key=[keyless])
-    assert (refused.value.fields, len(puts(account))) == (expected, 0 if unsealed else 2)
+        beyond(account, {"address": {}}, first, ORG, unread, keyless)
+    left = {"decrypt_failed": [first]} if unsealed else {"forbidden": [ORG]}
+    assert refused.value.fields == incomplete(**left, log_chain=[unread], no_key=[keyless])
+    sent = [item["org_id"] for _path, body in puts(account) for item in body["addresses"]]
+    assert sent == ([ORG] if unsealed else [first, ORG])
 
 
 @pytest.mark.parametrize("cause", ["no_key", "log_chain", None])
@@ -757,13 +758,16 @@ def test_an_organization_left_out_below_the_limit_is_compared_as_well(cause: str
     assert [call[:2] for call in account.calls] == asked
 
 
-@pytest.mark.parametrize("due", ["owner", "org", "both", "nothing"])
+@pytest.mark.parametrize("due", ["owner", "org", "both", "older-epoch", "nothing"])
 def test_only_the_missing_addresses_are_added_before_a_record_is_replaced(due: str) -> None:
-    """Review 2 of #4243, finding 1: no stored address is written over by a login that may still be refused."""
+    """Review 2 of #4243, finding 1: no current address is written over by a login that may still be refused. One of an
+    older epoch, which the hub names due, is stored again under the current one."""
     account = Account()
     text = seal_owner_address(CRED_KEY, owner_id=USER, epoch=CRED_EPOCH, record_id=REC, email="kept@example.com")
-    stored = {**entry(REC, sealed=[] if due in ("org", "both") else [sealed("kept@example.com")], due=[], version=3)}
-    owned = due in ("org", "nothing")
+    older = due == "older-epoch"
+    held = [] if due in ("org", "both") else [sealed("kept@example.com", epoch=EPOCH - 1 if older else EPOCH)]
+    stored = entry(REC, sealed=held, due=[ORG] if older else [], version=3)
+    owned = due in ("org", "older-epoch", "nothing")
     stored.update(address={"epoch": CRED_EPOCH, "sealed": text} if owned else None, owner_due=not owned)
     # the organization whose member key is not here is left out and named to the caller (Review 2 of #4258)
     assert subaddresses.store_missing(account, WRITE, (3, SIG), "kept@example.com", stored) == [OTHER_ORG]
@@ -774,7 +778,7 @@ def test_only_the_missing_addresses_are_added_before_a_record_is_replaced(due: s
         assert ("address" in body) == (not owned)
         assert "address" not in body or own_address(body["address"]) == "kept@example.com"
         opened = [(item["org_id"], _opened(account, REC, item)) for item in body["addresses"]]
-        assert opened == ([(ORG, "kept@example.com")] if due in ("org", "both") else [])
+        assert opened == ([] if due == "owner" else [(ORG, "kept@example.com")])
 
 
 class Changing(Account):

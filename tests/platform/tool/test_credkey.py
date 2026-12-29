@@ -669,6 +669,31 @@ def test_a_released_record_needs_more_than_the_address_while_an_account_is_unkno
 
 
 @each_kind()
+@pytest.mark.parametrize("use", ["pool", "others", "nobody"])
+@pytest.mark.parametrize("beside", ["same-kind", "full-login"])
+def test_a_token_a_person_enters_counts_every_login_without_an_address(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, beside: str, use: str, subscription_kind: str
+) -> None:
+    """Whatever kind of login the record of an unknown account holds, a released one takes no token by the address
+    alone; only the login that is kept up to date unasked leaves another kind out (Review 1 of #4321)."""
+    new = {**pasted(subscription_kind), "token": "opaque-new", "email": "seat@example.com"}
+    held = further(hub, account, subscription_kind, {**new, "token": "opaque-old", **KEPT_WORDS[use]})
+    login = {**new, "token": "opaque-beside"} if beside == "same-kind" else full_login(subscription_kind)
+    # it names no address, as each provider's form leaves it out
+    nameless = {"email": None} if "email" in body_of(subscription_kind) else {}
+    unnamed = {**{name: value for name, value in login.items() if name != "email"}, **nameless}
+    other = further(hub, account, subscription_kind, unnamed)
+    code, answer = paste(tool, subscription_kind, new["token"])
+    assert (code, answer["stored"], version_of(hub, other)) == (0, True, 1), answer
+    if use == "nobody":
+        assert (answer["subscription_id"], version_of(hub, held)) == (held, 2)
+        assert (account.id, subscription_kind) not in hub.credentials
+    else:
+        assert version_of(hub, held) == 1
+        assert primary_of(hub, account, subscription_kind) == new
+
+
+@each_kind()
 @pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
 @pytest.mark.parametrize("own", [True, False])
 def test_a_full_login_alone_of_its_account_takes_the_token(  # noqa: PLR0917 - the cases

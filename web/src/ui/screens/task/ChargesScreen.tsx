@@ -47,8 +47,9 @@ function Nothing<T>(props: { readonly list: PagedList<T>; readonly again: () => 
   );
 }
 
-/** What stands above the list: that the hub cut its unpaged answer, and a failed read of a further page. */
-function intro<T>(list: PagedList<T>, again: () => void, testId: string) {
+/** What stands above the list: that the hub cut its unpaged answer, and a failed read of a further page (rows once
+ *  shown are never read again here). */
+function intro<T>(list: PagedList<T>, testId: string) {
   const failed = list.rows !== null && list.code !== null;
   if (!list.truncated && !failed) return {};
   return {
@@ -59,7 +60,7 @@ function intro<T>(list: PagedList<T>, again: () => void, testId: string) {
           <FailedRead
             textKey="billing.load-failed"
             code={list.code}
-            retry={list.paging.failed ? list.paging.loadMore : again}
+            retry={list.paging.loadMore}
             testId={`${testId}.more-failed`}
           />
         )}
@@ -101,7 +102,7 @@ function SessionsPage({ row }: { readonly row: TaskRow }) {
       failed={list.paging.failed}
       onLoadMore={list.paging.loadMore}
       testId="task.charges.page"
-      {...intro(list, again, 'task.charges.page')}
+      {...intro(list, 'task.charges.page')}
       empty={<Nothing list={list} again={again} testId="task.charges.page" />}
     />
   );
@@ -151,7 +152,7 @@ function PeoplePage({ row }: { readonly row: TaskRow }) {
       failed={list.paging.failed}
       onLoadMore={list.paging.loadMore}
       testId="task.charges.people.page"
-      {...intro(list, again, 'task.charges.people.page')}
+      {...intro(list, 'task.charges.people.page')}
       empty={<Nothing list={list} again={again} testId="task.charges.people.page" />}
     />
   );
