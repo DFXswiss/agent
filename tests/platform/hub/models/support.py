@@ -146,8 +146,10 @@ class Keys:
 
 def verified_only(monkeypatch: pytest.MonkeyPatch, record: str, *, there: bool) -> None:
     """The hub's verdict verifies `record` only with the verified platform state, as a platform device judges it, or
-    (`there` False) only without it, as every other device does (`verdict.where`); every other record as it is."""
-    asked = verdict.of_records
+    (`there` False) only without it, as every other device does (`verdict.where`); every other record as it is.
+    Both ways to a verdict are held to it: `verdict.of_records`, and `verdict.judged`, by which the prepared rows of the
+    released subscriptions are judged (`candidate_rows._judge`)."""
+    asked, judge = verdict.of_records, verdict.judged
 
     def of_records(connection: Any, records: Any, platform: Any, **kinds: Any) -> dict[UUID, str]:
         found = asked(connection, records, platform, **kinds)
@@ -155,4 +157,10 @@ def verified_only(monkeypatch: pytest.MonkeyPatch, record: str, *, there: bool) 
             found[UUID(record)] = verdict.UNVERIFIABLE
         return found
 
+    def judged(identity: Any, epochs: set[int], writers: verdict.Writers, **check: Any) -> tuple[str, bytes]:
+        answer, key = judge(identity, epochs, writers, **check)
+        refused = identity.id == UUID(record) and (writers.platform is not None) is not there
+        return (verdict.UNVERIFIABLE if refused else answer), key
+
     monkeypatch.setattr(verdict, "of_records", of_records)
+    monkeypatch.setattr(verdict, "judged", judged)

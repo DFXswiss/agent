@@ -254,8 +254,7 @@ MOVABLE = tuple(sorted(records.SUBSCRIPTION_KINDS))
 """The kinds a job moves, of each the primary and the further records alike (ADR-1882 amendment of 2026-12-29), without
 a new login - one record, so never two live copies of one login."""
 _OWNERS = (
-    "SELECT id, owner_id, owner_kind, kind FROM hub.credential WHERE id = ANY(%s::uuid[])"
-    " AND kind = ANY(%s::text[])"
+    "SELECT id, owner_id, owner_kind, kind FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = ANY(%s::text[])"
 )
 _PRIMARY_HELD = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s::text[]) AND is_primary"
 """The kinds of `MOVABLE` the new owner holds a primary record of already (one probe of the unique index
