@@ -1,5 +1,7 @@
 // Model access and quotas of an organization (ADR-081 section 6, 03-api.md `GET /v1/orgs/{org}/quotas`): the caller's
-// own subscription (its windows as `quotas.ts` reads them, since when it is not readable, the latest observed limit),
+// own subscription of every provider (`own.providers`: its windows as `quotas.ts` reads them, since when it is not
+// readable, the latest observed limit; a hub of an older release sends no `providers` and names one subscription in the
+// fields beside it, without its provider: only then they are read),
 // whether the organization may use the operator's shared subscriptions and whether DFX access over OpenRouter is
 // available. No count and no list of the shared ones: they are rows of "My subscriptions" (the hub's summary,
 // `subscriptions/summary.ts`, ADR-091 section 3b); the `summary` and the `subscriptions` of a hub of an older release
@@ -19,12 +21,17 @@ export interface Limited {
   readonly readable: boolean;
 }
 
+/** The caller's own subscription of one provider. */
+export interface OwnQuota {
+  /** The provider family (`providerName` names it), null from a hub of an older release. */
+  readonly provider: string | null;
+  readonly bars: readonly QuotaBar[];
+  readonly unreadableSince: number | null;
+  readonly limited: Limited | null;
+}
+
 export interface OrgQuotas {
-  readonly own: {
-    readonly bars: readonly QuotaBar[];
-    readonly unreadableSince: number | null;
-    readonly limited: Limited | null;
-  };
+  readonly own: readonly OwnQuota[];
   readonly operator: { readonly granted: boolean };
   readonly platformAvailable: boolean;
 }
@@ -43,6 +50,22 @@ function limited(value: unknown): Limited | null {
   return atOk && at !== null && untilOk ? { at, until, readable: value.readable } : null;
 }
 
+const ownQuota = (provider: string | null, value: Readonly<Record<string, unknown>>): OwnQuota => ({
+  provider,
+  bars: quotaBars(Array.isArray(value.windows) ? value.windows : []),
+  unreadableSince: isRecord(value.unreadable) ? when(value.unreadable.since)[1] : null,
+  limited: limited(value.limited),
+});
+
+/** The own part (module comment); a malformed provider is left out. */
+function ownQuotas(own: Readonly<Record<string, unknown>>): readonly OwnQuota[] {
+  if (own.providers === undefined) return [ownQuota(null, own)];
+  const listed: readonly unknown[] = Array.isArray(own.providers) ? own.providers : [];
+  return listed.flatMap((item) =>
+    isRecord(item) && typeof item.provider === 'string' ? [ownQuota(item.provider, item)] : [],
+  );
+}
+
 /** The answer of `GET /v1/orgs/{org}/quotas` (module comment). */
 export function parseOrgQuotas(body: unknown): OrgQuotas {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
@@ -51,13 +74,8 @@ export function parseOrgQuotas(body: unknown): OrgQuotas {
   if (typeof operator.granted !== 'boolean' || typeof platform.available !== 'boolean') {
     throw new HubError('unavailable', 200);
   }
-  const since = isRecord(own.unreadable) ? when(own.unreadable.since)[1] : null;
   return {
-    own: {
-      bars: quotaBars(Array.isArray(own.windows) ? own.windows : []),
-      unreadableSince: since,
-      limited: limited(own.limited),
-    },
+    own: ownQuotas(own),
     operator: { granted: operator.granted },
     platformAvailable: platform.available,
   };

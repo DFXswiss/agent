@@ -1051,6 +1051,77 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     },
   );
 
+  it.each(['a retry', 'the next background read'])('names the address after a failed read, by %s', async (way) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await programWorld();
+    const d = device(t);
+    let fail = false;
+    t.client.on('GET /v1/me/credentials', () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return t.hub.list();
+    });
+    credentialsPage(t);
+    await open();
+    await start();
+    await seed(t, kind, body, { author: t.device });
+    fail = true;
+    await d.respond(0, { step: 'done' }, true);
+    expect(await screen.findByTestId('credentials.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    if (way === 'a retry') {
+      // a retry that fails as well loses nothing
+      const reads = t.client.of('GET /v1/me/credentials').length;
+      fireEvent.click(screen.getByTestId('credentials.reload'));
+      await waitFor(() => expect(t.client.of('GET /v1/me/credentials').length).toBe(reads + 1));
+      expect(await screen.findByTestId('credentials.load-failed')).toBeVisible();
+      fail = false;
+      fireEvent.click(screen.getByTestId('credentials.reload'));
+    } else {
+      fail = false;
+      act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+    }
+    await waitFor(() =>
+      expect(screen.getByTestId(at('connected')).textContent).toBe(`The subscription ${email} is connected.`),
+    );
+  });
+
+  it('takes the address of a second login from a read after its own end, never from the one of the first', async () => {
+    const t = await programWorld();
+    const d = device(t);
+    credentialsPage(t);
+    await open();
+    await start();
+    await seed(t, kind, body, { author: t.device });
+    // every read of the list from here on waits for its own answer
+    const answers: ((fail: boolean) => Promise<void>)[] = [];
+    t.client.on('GET /v1/me/credentials', async () => {
+      const failed = await new Promise<boolean>((resolve) =>
+        answers.push((value) => act(async () => resolve(value)) as Promise<void>),
+      );
+      if (failed) throw new HubError('unavailable', 503);
+      return t.hub.list();
+    });
+    await d.respond(0, { step: 'done' }, true);
+    await waitFor(() => expect(answers).toHaveLength(1));
+    await open();
+    await start();
+    await d.respond(1, { step: 'done' }, true);
+    await waitFor(() => expect(answers).toHaveLength(2));
+    // the read of the first login brings the record of the first one
+    await answers[0]!(false);
+    expect(await screen.findByTestId(`credentials.item.${kind}`)).toBeVisible();
+    expect(screen.getByTestId(at('connected')).textContent).toBe('The subscription is connected.');
+    // the own read of the second fails, and the retry finds what it stored
+    const { next } = STORED[kind];
+    await seed(t, kind, next.body, { author: t.device });
+    await answers[1]!(true);
+    fireEvent.click(await screen.findByTestId('credentials.reload'));
+    await waitFor(() => expect(answers).toHaveLength(3));
+    await answers[2]!(false);
+    await waitFor(() =>
+      expect(screen.getByTestId(at('connected')).textContent).toBe(`The subscription ${next.email} is connected.`),
+    );
+  });
+
   it('says that it is connected without an address no one names', async () => {
     const t = await programWorld();
     const d = device(t);

@@ -1,9 +1,10 @@
 // U-WEB-credentials (KOR-50, ADR-081 section 6): the model access of an organization from `GET /v1/orgs/{org}/quotas` –
-// the own subscription with its windows or "not readable" and the last observed limit, whether the organization may use
+// the own subscription of every provider with its windows or "not readable" and the last observed limit, whether the organization may use
 // the shared subscriptions and DFX access; the list of token files and the count of an older hub ignored, a malformed
 // answer `unavailable`.
 import { describe, expect, it } from 'vitest';
 import { loadOrgQuotas, parseOrgQuotas } from '../../../src/core/credentials/orgQuotas';
+import { SUBSCRIPTIONS } from '../../../src/core/subscriptions/kinds';
 import { credWorld } from './world';
 
 const AT = '2026-11-24T13:05:00.000Z';
@@ -42,8 +43,11 @@ const codeOf = (run: () => unknown) => {
 describe('org quotas', () => {
   it('reads the own subscription, the grant of the shared subscriptions and DFX access, and no count', () => {
     const found = parseOrgQuotas(QUOTAS);
-    expect(found.own.bars.map((bar) => [bar.window, bar.usedPercent])).toEqual([['five_hour', 100]]);
-    expect(found.own).toMatchObject({
+    // a hub of an older release names one own subscription, without its provider
+    expect(found.own).toHaveLength(1);
+    expect(found.own[0]!.bars.map((bar) => [bar.window, bar.usedPercent])).toEqual([['five_hour', 100]]);
+    expect(found.own[0]).toMatchObject({
+      provider: null,
       unreadableSince: null,
       limited: { at: ms(AT), until: ms(LATER), readable: true },
     });
@@ -54,6 +58,35 @@ describe('org quotas', () => {
     expect(Object.keys(found).sort()).toEqual(['operator', 'own', 'platformAvailable']);
     for (const summary of [{ usable: 1, exhausted: 1, next_release: LATER }, null, { usable: -1 }])
       expect(parseOrgQuotas({ ...QUOTAS, summary })).toEqual(found);
+  });
+
+  it.each(SUBSCRIPTIONS)('reads the own quota of $family from the providers, never the older fields', ({ family }) => {
+    const { windows, limited } = QUOTAS.own;
+    const none = { windows: [], unreadable: null, limited: null };
+    // the limit is the one of this provider alone; the fields for older clients say something else
+    const providers = SUBSCRIPTIONS.map((entry) => ({
+      provider: entry.family,
+      ...(entry.family === family ? { windows, unreadable: { since: AT }, limited } : none),
+    }));
+    const { own } = parseOrgQuotas({ ...QUOTAS, own: { ...none, providers } });
+    expect(own.map((item) => item.provider)).toEqual(SUBSCRIPTIONS.map((entry) => entry.family));
+    for (const item of own)
+      expect(item).toMatchObject(
+        item.provider === family
+          ? {
+              bars: [{ window: 'five_hour', usedPercent: 100 }],
+              unreadableSince: ms(AT),
+              limited: { at: ms(AT), until: ms(LATER), readable: true },
+            }
+          : { bars: [], unreadableSince: null, limited: null },
+      );
+  });
+
+  it('drops malformed providers and shows no older field beside a list of them', () => {
+    const own = { ...QUOTAS.own, providers: ['x', { limited: QUOTAS.own.limited }, { provider: 1 }] };
+    expect(parseOrgQuotas({ ...QUOTAS, own }).own).toEqual([]);
+    for (const providers of [[], null, 'x'])
+      expect(parseOrgQuotas({ ...QUOTAS, own: { ...QUOTAS.own, providers } }).own).toEqual([]);
   });
 
   it('reads the grant alone from an older hub that lists token files', () => {
@@ -82,11 +115,14 @@ describe('org quotas', () => {
       operator: { granted: false, subscriptions: null },
     };
     const found = parseOrgQuotas(unreadable);
-    expect(found.own).toEqual({
-      bars: [],
-      unreadableSince: ms(AT),
-      limited: { at: ms(AT), until: null, readable: false },
-    });
+    expect(found.own).toEqual([
+      {
+        provider: null,
+        bars: [],
+        unreadableSince: ms(AT),
+        limited: { at: ms(AT), until: null, readable: false },
+      },
+    ]);
     expect(found.operator).toEqual({ granted: false });
     for (const limited of [
       'x',
@@ -96,7 +132,7 @@ describe('org quotas', () => {
       { at: AT, until: 'soon', readable: true },
     ]) {
       const own = { windows: [], unreadable: 'x', limited };
-      expect(parseOrgQuotas({ ...QUOTAS, own }).own).toMatchObject({ limited: null, unreadableSince: null });
+      expect(parseOrgQuotas({ ...QUOTAS, own }).own).toMatchObject([{ limited: null, unreadableSince: null }]);
     }
   });
 

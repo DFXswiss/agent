@@ -1,8 +1,8 @@
 // Settings section "Model access and quotas" of the active organization (ADR-081 section 6, `GET
 // /v1/orgs/{org}/quotas`), on the page "Model access" of the category "AI subscriptions" (ADR-642): first the link to
 // the overview of the user's subscriptions (the own one included; until ADR-642 this section repeated the card "My
-// subscriptions" and the own subscription's windows), the last observed limit of the own subscription (shown here
-// only), then whether the organization may use the operator's pool - the permission alone: it says nothing of the
+// subscriptions" and the own subscription's windows), the last observed limit of the own subscription of each provider
+// (shown here only), then whether the organization may use the operator's pool - the permission alone: it says nothing of the
 // subscriptions released, through the pool or for the organization itself, which are rows of that list - and whether
 // DFX access over OpenRouter is available. Read when the organization changes, on "Reload" and again while the page is
 // open (`useFreshReload`). The organization is named and can be chosen in place (`ActiveOrg`, KOR-68).
@@ -10,6 +10,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type Limited, loadOrgQuotas, type OrgQuotas } from '../../../../core/credentials/orgQuotas';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { providerName } from '../../../../core/subscriptions/subscriptions';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useFreshReload } from '../../../hooks/useFreshReload';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../../subscriptions/useSubscriptions';
@@ -47,13 +48,23 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
       >
         {t('shell.link.subscriptions')}
       </Link>
-      {/* the last observed limit of the own subscription is shown here only (the list shows its windows) */}
-      {own.limited !== null && (
-        <section className="flex flex-col gap-1" data-testid="model-quotas.own">
-          <h3 className="font-semibold">{t('model.org.own')}</h3>
-          <LimitLine limited={own.limited} testId="model-quotas.own.limited" />
-        </section>
-      )}
+      {/* the last observed limit of the own subscription of each provider is shown here only (the list shows its
+          windows) */}
+      {own.map(({ provider, limited }) => {
+        if (limited === null) return null;
+        // an older hub names one own subscription without its provider
+        const id = provider === null ? 'model-quotas.own' : `model-quotas.own.${provider}`;
+        return (
+          <section key={id} className="flex flex-col gap-1" data-testid={id}>
+            <h3 className="font-semibold">
+              {provider === null
+                ? t('model.org.own')
+                : t('model.org.own.provider', { provider: providerName(provider) })}
+            </h3>
+            <LimitLine limited={limited} testId={`${id}.limited`} />
+          </section>
+        );
+      })}
       <section className="flex flex-col gap-1" data-testid="model-quotas.operator">
         <h3 className="font-semibold">{t('model.org.operator')}</h3>
         <p

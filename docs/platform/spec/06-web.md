@@ -5344,9 +5344,10 @@ German addresses the person as "du" and says "Session".
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
   active organization, named and chosen in place (below) – first the link "Go to your AI subscriptions" to the list
   `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
-  and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
-  subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on that list), then "The operator's pool": whether the organization may use the operator's pool (`operator.granted`, the permission alone, which says nothing of a released subscription); the list shows which are released, this section none –
+  and the own subscription's windows that stood here are gone; the answer has no count of its own), then for each
+  provider of `own.providers` "Your Claude subscription" or "Your ChatGPT subscription" with the last observed limit of
+  the own subscription there when there is one (shown here only; its windows are
+  on that list; a hub of an older release sends no `providers`: one part "Your subscription" with `own.limited`), then "The operator's pool": whether the organization may use the operator's pool (`operator.granted`, the permission alone, which says nothing of a released subscription); the list shows which are released, this section none –
   and whether DFX access over OpenRouter is available.
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
@@ -5377,6 +5378,7 @@ German addresses the person as "du" and says "Session".
   Both logins use the same words, and the (i) beside the link to the login page says that the device stores the login encrypted and that it never reaches the page.
   Only the code differs, as the providers do it: the one of Claude is pasted here, the one of ChatGPT is shown here and entered there.
   A finished login of either closes the dialog, and the section names the connected address: the one the device answered, else the one of the record it stored, once the list is read again.
+  That address comes from the first successful read begun after the end of that login: after a failed read a retry or the next background read names it, and a read begun before that end never does.
   The next login ends that message.
   A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; one that announced `login.program_options` without `login.program` lacks the login program of ChatGPT, and the section names it there; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
