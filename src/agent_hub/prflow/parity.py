@@ -41,7 +41,7 @@ and since when (`_views`). `PLANNED` says of every kind and status whether the p
 - the runs of one start: `_act`, all within one hour, also those that only may be of it.
 - a job of the coordinator: `parity_waits.Standing`, with its head and since when it was given. Only the row that gives
   it is a fact (`History.jobs`); one that tells of it again is none. It is of one pull request of the task, decided once
-  for all of them (`parity_waits._owner`), or of none that is known (`Drive.unclear`).
+  for all of them (`parity_waits._Whose`), or of none that is known (`Drive.unclear`).
 - that the coordinator ordered the re-run: `parity_waits.gave`, from the begin of the runs that miss an attempt on. No
   wait explains one it ordered and nothing followed (`_not_rerun`).
 - the merge: `Merge`. What the head showed and what the merge answers is asked for the time it happened by GitHub's
@@ -181,6 +181,8 @@ from functools import partial
 from itertools import product
 from math import prod
 from typing import NamedTuple
+
+from agent_hub.coordinator import machine
 
 from . import parity_waits
 from .parity_waits import Drive
@@ -1178,7 +1180,7 @@ def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, st
     if drove.stood[-1][1] is None and left is not None:  # merged (`_over`)
         last = drove.drive.at(left)
         if last is None or last.step not in {*parity_waits.LET_GO, parity_waits.UNREAD}:
-            before = _ordered_before(history, intent, drove.drive)
+            before = _ordered_before(history, intent, drove.drive, left)
             return (EXPLAINED_RESULT, "ordered_before") if before else (UNEXPLAINED, NOTHING_FOLLOWED)
     drive = drove.drive.cleared(c.at for c in history.changes if c.kind == "mergeable" and c.new != "conflict")
     shown = partial(_shown, history, intent.head)
@@ -1191,13 +1193,18 @@ def _held_back(history: History, intent: Intent, drove: Driven) -> tuple[str, st
     return (NOT_JUDGED_RESULT, parity_waits.NOT_SAID) if None in said else (EXPLAINED_RESULT, "coordinator_waited")
 
 
-def _ordered_before(history: History, intent: Intent, drive: Drive) -> bool:
+def _ordered_before(history: History, intent: Intent, drive: Drive, left: datetime) -> bool:
     """A session had the coordinator's Review 2 of the head when the planner recorded `intent`, given in the same stay
-    and without a Review 2 of the head since: the order was given, only before the planner saw its state."""
-    stands = drive.at(intent.sent)
+    and without a Review 2 of the head since, and still had it at the merge (`left`): the order was given, only before
+    the planner saw its state."""
+    stands, last = drive.at(intent.sent), drive.at(left)
+    if last is not None and last.step == machine.CLOSED and left - last.at < parity_waits.PASS:
+        last = drive.at(last.at - timedelta(microseconds=1))  # the row of this merge, at the time its pass began
     if stands is None or stands.given is None or not stands.reviews(intent.kind, intent.head, intent.sent):
         return False
     given = stands.given
+    if last is None or last.given != given or not last.reviews(intent.kind, intent.head, left):
+        return False  # its session ended, or another job came after it
     came = any(r.run == 2 and r.head == intent.head and given <= r.at <= intent.sent for r in history.reviews)
     return not came and _stay_of(history, intent.head, given) == _stay_of(history, intent.head, intent.sent)
 
@@ -1486,15 +1493,19 @@ def _tries(runs: Iterable[Run]) -> dict[int, list[Run]]:
 
 
 def _alike(runs: Iterable[Run]) -> tuple[Run, ...]:
-    """The runs, each attempt with all the mirror keeps of when its run was made (`Run.made`)."""
+    """The runs, each attempt with all the mirror keeps of when its run was made (`Run.made`) and of what started it:
+    both belong to the run, whichever attempt says it."""
     kept = tuple(runs)
-    if all(run.created_at is not None for run in kept):
+    if all(run.created_at is not None and run.dispatched is not None for run in kept):
         return kept
     known = {
         ident: (next((run.created_at for run in own if run.created_at is not None), None), min(r.ended for r in own))
         for ident, own in _tries(kept).items()
     }
-    return tuple(replace(run, created_at=known[run.id][0], there=known[run.id][1]) for run in kept)
+    event = {run.id: run.dispatched for run in kept if run.dispatched is not None}
+    return tuple(
+        replace(run, created_at=known[run.id][0], there=known[run.id][1], dispatched=event.get(run.id)) for run in kept
+    )
 
 
 def _gaps(attempts: Sequence[Run]) -> list[tuple[Run | None, Run]]:
@@ -1556,16 +1567,21 @@ def _turns(history: History, head: str) -> set[datetime]:
 def _light_since(history: History, head: str, at: datetime, wanted: str, early: timedelta) -> Since | None:
     """Since when, less `early`, the light checks of `head` are `wanted` without a break, as the kept runs show it at
     `at`: at the latest since they surely are, at the earliest since they can be. None where they do not surely show it.
-    A green run whose next attempt ended only after `at` counts as green yet: the planner that ordered then saw so."""
+    A green run whose next attempt ended only after `at` counts as green yet: the planner that ordered then saw so. A
+    run whose begin and first attempt are not kept may have shown it already before the earliest time the rows name."""
     low = high = None
     sure = True
-    for time in sorted((time for time in _turns(history, head) if time <= at), reverse=True):
+    times = sorted((time for time in _turns(history, head) if time <= at), reverse=True)
+    for time in times:
         found = _may_show(history, head, time, at)
         sure = sure and found == {wanted}
         if wanted not in found or (high is None and not sure):
             break
         low = time - early
         high = low if sure else high
+    else:
+        if times and wanted in _may_show(history, head, times[-1] - timedelta(microseconds=1), at):
+            low = EVER
     return None if low is None or high is None else Since(low, high)
 
 
@@ -1713,16 +1729,16 @@ def _given_again(intents: Sequence[Intent], intent: Intent) -> bool:
 
 
 Started = dict[tuple[str, str], list[Run]]
-"""The first attempts of runs by their head and open cycle, in the order of their begins."""
+"""The first kept attempts of runs by their head and open cycle, in the order of their begins."""
 
 
-def _dispatched(history: History, runs: Sequence[Run]) -> tuple[Started, Started]:
-    """The runs surely dispatched at a known time, and those of which the mirror keeps the event or the begin not: one
-    without a kept begin may be of each open cycle until its end."""
+def _dispatched(history: History, runs: Iterable[Run]) -> tuple[Started, Started]:
+    """Of `runs`, the first kept attempt of each, those surely dispatched at a known time, and those of which the mirror
+    keeps the event or the begin not: one without a kept begin may be of each open cycle until its end."""
     begun: Started = {}
     unknown: Started = {}
     for run in sorted(runs, key=lambda run: run.made.by):
-        if run.dispatched is not False and run.attempt == 1:
+        if run.dispatched is not False:
             dated, cycle = run.made.known is not None, _cycle(history, run)
             sure = run.dispatched and dated
             for number in [cycle] if dated else map(str, range(int(cycle) + 1)):
@@ -1736,7 +1752,8 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
     for head, found in _by_head(history, *STARTS).items():
         for intent in found:
             planned.setdefault((head, intent.detail.get("cycle", "0")), []).append(intent)
-    begun, unknown = _dispatched(history, runs)
+    firsts = [own[0] for own in _tries(runs).values()]  # each has the time and the event of its run (`_alike`)
+    begun, unknown = _dispatched(history, firsts)
     cases = []
     placed: set[int] = set()  # the runs without a known begin that a case speaks of
     for key in dict.fromkeys([*planned, *begun]):
@@ -1773,16 +1790,17 @@ def _starts(history: History, runs: Sequence[Run]) -> list[Case]:
             if result[0] == UNEXPLAINED and any(run.made.until(at) is not False for run in unsure):
                 result = NOT_JUDGED_RESULT, "event_not_kept"
             cases.append(Case("ci_recover" if further else "ci_dispatch", head, at, *result))
-    return cases + _undated_starts(history, [run for run in runs if run.id not in placed])
+    return cases + _undated_starts(history, [run for run in firsts if run.id not in placed])
 
 
 def _undated_starts(history: History, runs: Iterable[Run]) -> list[Case]:
-    """The starts of runs surely dispatched at a time nobody knows, of which no other case speaks: each once, by its
-    first end, whatever open cycles it can be of. Runs of different workflows are one start."""
+    """The starts of runs (`runs`: the first kept attempt of each) surely dispatched at a time nobody knows, of which no
+    other case speaks: each once, by its first end, whatever open cycles it can be of. Runs of different workflows are
+    one start."""
     cases: list[Case] = []
     files: dict[str, set[str]] = {}
     for run in sorted(runs, key=lambda run: run.made.by):
-        if run.dispatched and run.attempt == 1 and run.made.known is None:
+        if run.dispatched and run.made.known is None:
             if run.head not in files or run.file in files[run.head]:
                 files[run.head] = set()
                 result = _uncovered(history, "ci_dispatch", run.head) or (NOT_JUDGED_RESULT, "starter_not_kept")
@@ -2009,7 +2027,8 @@ def _as_it_was(intent: Intent, own: Sequence[Run], left: datetime | None) -> lis
         lacks = replace(first, attempt=1, status="completed", conclusion="failure")
         late = min(first.ended, left or first.ended) - tiny
         ends = {min(sent - 2 * CLOCKS, late), *((late,) if late > sent + CLOCKS else ())}
-        worlds += [[replace(lacks, ended=end), *own] for end in sorted(ends) if near[:1] == [first]]
+        for end in sorted(ends) if near[:1] == [first] else ():  # each with what its second attempt can have been
+            worlds += _as_it_was(intent, [replace(lacks, ended=end), *own], left)
     elif len(own) > 1 and own[1].attempt > 2 and near[:1] == [own[1]]:
         lacks = replace(own[1], attempt=2, status="completed", conclusion="cancelled")
         ends = {max(first.ended, sent) + tiny, *((sent - 2 * CLOCKS,) if first.ended <= sent else ())}
