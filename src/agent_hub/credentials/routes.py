@@ -88,10 +88,11 @@ stored version to keep (`expected_version` 0), is `400 params_invalid`.
 
 **A write that ends the login** (`logout: true`, ADR-1882 as amended on 2026-12-29). A logout seals the record without a
 token, which the hub cannot see either, and it brings the `address` of its account, because a hub from before takes it
-for a login. With the word it has the effects of a logout by ID (`PUT /v1/subscriptions/{id}` without `address`): no
-task continues, no used-up mark, block or stored address ends, a renewal the device still makes for the former login
-ends, and the access of the owner's live sessions is decided again. It is refused where `same_login` is, with it, and
-with an `account_ref`, which names the account of a login (`400 params_invalid`).
+for a login. With the word no task continues, no used-up mark, block or stored address ends, a renewal the device still
+makes for the former login ends, and the access of the owner's live sessions is decided again. (A logout by ID, `PUT
+/v1/subscriptions/{id}` without `address`, has no such word: it continues tasks as a login without an address does.) It
+is refused where `same_login` is, with it, and with an `account_ref`, which names the account of a login
+(`400 params_invalid`).
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's

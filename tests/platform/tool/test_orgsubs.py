@@ -97,15 +97,12 @@ class Hub:
         """The user's own primary record of the second program's subscription kind (`GET /v1/me/credentials/...`)."""
         self.further: dict[str, Json] = {}
         """The user's further records of that kind, which only a hub with the one list names."""
-        self.knows_words = True
-        """False: a hub from before `own_words`, which refuses that field of an item."""
+        self.knows_words = self.knows_signature = True
+        """False: a hub from before `own_words`, or from before `expected_sig`, which refuses that field of an item."""
         self.first_primary = self.older_device = False
         """The user holds a primary record of the first program's kind; the user's one device has not announced
         `subscriptions.own_words`."""
-        self.said: list[object] = []
-        """The `own_words` of each stored item, None for one without."""
-        self.knows_signature = True
-        """False: a hub from before `expected_sig`, which refuses that field of an item."""
+        self.said: list[object] = []  # the `own_words` of each stored item, None for one without
         self.address_puts: list[tuple[str, Json]] = []
         """The addresses stored beside a record on their own (`PUT /v1/subscriptions/{id}/addresses`), by its ID."""
         self.uses: dict[str, Json | None] = {}

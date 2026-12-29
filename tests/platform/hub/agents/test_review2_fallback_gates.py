@@ -378,7 +378,7 @@ def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noq
     monkeypatch.setattr(shared, "org_further", lambda *_: ())
     _opening(monkeypatch)
     monkeypatch.setattr(opening, "of_org", lambda *_: machines)
-    monkeypatch.setattr(opening, "owners_by_device", lambda _c, asked, owners: dict.fromkeys(asked, set(owners)))
+    monkeypatch.setattr(opening, "owners_by_device", lambda _c, asked, owners: {key: set(owners) for key in asked})
     monkeypatch.setattr(access, "org_record", lambda *_: record)
     monkeypatch.setattr(access, "has_record", lambda *_: False)
     found, why = review_child._access(object(), CODEX, task=UUID(int=14), owner=owner, org=org, model=ASTRA, now=None)  # type: ignore[arg-type]
@@ -387,7 +387,7 @@ def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noq
         return
     assert found is not None
     assert (found.kind, why) == ("subscription", None)
-    assert found.devices == devices
+    assert found.devices == frozenset(devices)
 
 
 def test_a_record_of_the_pool_alone_is_judged_with_the_platform_state_only(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -64,7 +64,6 @@ from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
     SUBSCRIPTION_KINDS,
-    USER,
     Identity,
     identity_of,
     load_identity,

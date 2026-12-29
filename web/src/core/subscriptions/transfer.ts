@@ -244,12 +244,7 @@ type Stored = Pick<Moved, 'noOwnLogin'>;
 
 /** Seals the opened record for its new owner and stores it as the job's item, only over the record that was opened
  *  (`putKnown`); null when another one is stored. */
-async function store(
-  context: RequestsContext,
-  move: Move,
-  job: string,
-  login: OpenedLogin,
-): Promise<Stored | null> {
+async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<Stored | null> {
   const served = await servedBy(context, move, login.body);
   const body: Record<string, unknown> = { ...served.body, email: login.email };
   const { epoch, key } = await targetKey(context, move);

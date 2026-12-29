@@ -506,7 +506,7 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
 @pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
 def test_a_logout_says_so_where_the_hub_knows_it(kind: str) -> None:
     """By the kind alone, where the hub takes every other new version for a login; a hub from before `logout` refuses
-    the word and is asked once more without it. By the ID the missing address says it."""
+    the word and is asked once more without it. The write by the ID has no such word."""
     put = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c", "address": {"epoch": 1, "sealed": "x"}}
     path = ("PUT", f"/v1/me/credentials/{kind}")
 

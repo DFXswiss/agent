@@ -207,11 +207,14 @@ describe('a move to an organization', () => {
         w.before.item = () => create('Created again', owner === 'me');
         // its answer to a field it does not know: the pointer of the object that holds it, here the body
         // (`agent_hub.http.handlers.pointers`)
-        w.fail.item = [new HubError('request_invalid', 400, { pointers: [''] })];
+        const unknown = () => new HubError('request_invalid', 400, { pointers: [''] });
+        w.fail.item = owner === 'me' ? [unknown()] : [unknown(), unknown()];
         await expect(move()).rejects.toMatchObject({ code: 'signature_hub_outdated' });
-        // asked once, with the signature, and the new record stays where it is
+        // asked once, the way back once more without `own_words`, always with the signature; the new record stays
         const asked = writes(w).slice(sent);
-        expect(asked.map((call) => typeof (call.body as { expected_sig?: unknown }).expected_sig)).toEqual(['string']);
+        expect(asked.map((call) => typeof (call.body as { expected_sig?: unknown }).expected_sig)).toEqual(
+          Array(owner === 'me' ? 1 : 2).fill('string'),
+        );
         expect([w.owner(id), (await w.opened(id)).name]).toEqual([owner, 'Created again']);
       }
     },
