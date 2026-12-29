@@ -638,12 +638,13 @@ def test_an_unreadable_primary_record_is_replaced_only_by_a_person(store_dsn: st
 @pytest.mark.parametrize("held", [True, False])
 def test_a_login_over_a_former_version_never_signs_its_words_anew(store_dsn: str, kind: str, held: bool) -> None:
     """The hub serves a version from before a reset, which releases the record to an organization. The login a person
-    asks for goes over it, but keeps the words of the login this device holds, or none without one."""
+    asks for goes over it, but keeps the words of the login this device holds, or none without one, and of its use only
+    what the refused version names too: that one may be a withdrawal a slower clock signed."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         env.hub.renewers.add(ALICE)
-        released = login("former", name="Former", use={"pool": True, "orgs": [ORG_A]})
-        present = login("present", name="Present", use={"pool": False, "orgs": [ALICE]})
+        released = login("former", name="Former", use={"pool": False, "orgs": [ORG_A, ALICE]})
+        present = login("present", name="Present", use={"pool": True, "orgs": [ALICE, BOB]})
         record = hub.add(released, owner=ALICE, kind=kind, primary=True, version=5)
         await cache.fetch(env.context, ALICE, kind)
         hub.add(present, owner=ALICE, kind=kind, primary=True, record_id=record, ts=WALL + 10)
@@ -654,7 +655,7 @@ def test_a_login_over_a_former_version_never_signs_its_words_anew(store_dsn: str
         hub.add(released, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL - 10)
         fresh = login("fresh")
         assert await program_records.store_login(env.context, ALICE, None, fresh, None, kind=kind) == 5
-        words = {"name": "Present", "use": present["use"]} if held else {}
+        words = {"name": "Present", "use": {"pool": False, "orgs": [ALICE]}} if held else {}
         assert hub.opened(record) == {**fresh, **words}
 
     run(store_dsn, body)

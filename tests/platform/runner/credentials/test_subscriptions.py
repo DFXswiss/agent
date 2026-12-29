@@ -402,6 +402,36 @@ def test_a_write_of_this_device_keeps_the_start_of_the_generation(store_dsn: str
 
 @EITHER_KIND
 @EITHER_CACHE
+def test_a_write_over_a_login_a_faster_clock_signed_begins_no_generation(
+    store_dsn: str, kind: str, primary: bool
+) -> None:
+    """The record was never stored again. This device signs its version no earlier than the one it replaces, so an
+    answer that still names the replaced one is an older version and no login stored again."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        record = uuid7()
+        _offer(hub, record, kind, 5, at=60, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 5
+        held = hub.served[record].record
+        login = subscription_body("double-subscription-token-own")
+        sealed = await cache.seal(env.context, ALICE, kind, record, version=5, body=login)
+        assert sealed["header"]["ts"] == held["header"]["ts"]
+        if primary:
+            stored = await cache.put_renewal(env.context, ALICE, kind, sealed, 5, sig=held["sig"])
+        else:
+            stored = await subscriptions.put_sealed(env.context, ALICE, record, 5, sealed, sig=held["sig"], kind=kind)
+        assert stored == 6
+        _offer(hub, record, kind, 5, at=60, primary=primary)
+        assert await _read(env, record, kind, primary=primary) == 6
+        assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+
+    run(store_dsn, body)
+
+
+@EITHER_KIND
+@EITHER_CACHE
 def test_a_generation_ends_once_the_deleted_record_is_long_gone(store_dsn: str, kind: str, primary: bool) -> None:
     """The row of a record a cache holds stays however old it is. After the deletion its days begin anew with every
     former version the hub still serves; without one the row goes, so none is kept for ever."""

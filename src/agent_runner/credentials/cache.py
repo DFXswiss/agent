@@ -348,11 +348,18 @@ async def lock_generation(conn: AsyncConnection[Any], record: Mapping[str, Any])
         )
 
 
-async def generation_start(conn: AsyncConnection[Any], record_id: str) -> str | None:
-    """The signed time the present generation of the record began at; None for one never stored again here."""
-    cur = await conn.execute("SELECT began FROM runner.subscription_generation WHERE id = %s", (record_id,))
-    row = await cur.fetchone()
-    return None if row is None else row[0]
+async def signed_last(conn: AsyncConnection[Any], record_id: str, kind: str) -> str | None:
+    """The latest signed time this device knows of the subscription record: of a login it holds in either cache, of one
+    that left them or of the start of the present generation; None for a record it knows nothing of."""
+    cur = await conn.execute(
+        "SELECT began FROM runner.subscription_generation WHERE id = %s"
+        " UNION ALL SELECT gone_ts FROM runner.subscription_generation WHERE id = %s"
+        " UNION ALL SELECT record->'header'->>'ts' FROM runner.subscription_cache WHERE id = %s"
+        " UNION ALL SELECT record->'header'->>'ts' FROM runner.credential_cache"
+        " WHERE kind = %s AND record->'header'->>'id' = %s",
+        (record_id, record_id, record_id, kind, record_id),
+    )
+    return max((str(row[0]) for row in await cur.fetchall() if row[0] is not None), default=None)
 
 
 async def former(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
@@ -975,8 +982,9 @@ async def seal(
 async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version: int) -> Seal:
     """What seals a body as `seal` does, with the key and the identity read now: a renewal asks for it before its
     request to the provider, so nothing it needs can be missing once the answer holds the only copy of a new login.
-    A subscription is never signed at a time before its generation began (`former`): the clock of the author that began
-    it may be ahead of this device's."""
+    A subscription is never signed at a time before a login of it this device knows (`signed_last`): the clock of that
+    author may be ahead of this device's, and the login would then look like one stored again after this one
+    (`former`)."""
     sync, identity = _sync(context), context.identity
     epoch = await newest_epoch(context, owner)
     if epoch is None:
@@ -985,7 +993,7 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     signed = time_text(sync.wall())
     if kind in SUBSCRIPTION_KINDS:
         async with session(context.pool) as conn:
-            signed = max(signed, await generation_start(conn, record_id) or signed)
+            signed = max(signed, await signed_last(conn, record_id, kind) or signed)
     header = credential_format.new_header(
         id=record_id,
         owner=owner,

@@ -239,14 +239,29 @@ async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIter
 async def _previous(context: Any, owner: str, kind: str, record: Mapping[str, Any], *, former: bool) -> dict[str, Any]:
     """The opened body whose words a login over the hub's `record` keeps. This device refused a `former` one as a
     rollback: a login that kept its words would sign a release its owner withdrew anew. So the words come from the login
-    of the same record this device holds, and none are kept without one (`CredentialUnavailable`)."""
+    of the same record this device holds, and none are kept without one (`CredentialUnavailable`). The refused one may
+    be the owner's last word all the same, signed by a slower clock, so only the use both logins name is kept."""
     if not former:
         return await cache.open_record(context, owner, kind, record)
     async with session(context.pool) as conn:
         held = await cache.cached(conn, owner, kind)
     if held is None or _id(held[1]) != _id(record):
         raise CredentialUnavailable("missing")
-    return await cache.open_record(context, owner, kind, held[1])
+    refused = await cache.open_record(context, owner, kind, record)
+    use = refused.get("use")
+    refused.clear()
+    previous = await cache.open_record(context, owner, kind, held[1])
+    if use is not None or "use" in previous:
+        previous["use"] = _common_use(previous.get("use"), use)
+    return previous
+
+
+def _common_use(first: object, second: object) -> dict[str, object]:
+    """What both sealed uses release; nothing where one of the two is missing."""
+    one, other = (use if isinstance(use, Mapping) else {} for use in (first, second))
+    orgs, also = (found if isinstance(found := use.get("orgs"), list) else [] for use in (one, other))
+    pool = one.get("pool") is True and other.get("pool") is True
+    return {"pool": pool, "orgs": [org for org in orgs if org in also]}
 
 
 async def _store_primary(

@@ -576,7 +576,7 @@ def test_a_hand_over_names_when_the_replaced_login_was_signed(monkeypatch: Any) 
 
 
 def test_a_failing_hand_over_only_logs(monkeypatch: Any) -> None:
-    async def failing(*_args: Any) -> None:
+    async def failing(*_args: Any, **_named: Any) -> None:
         raise RuntimeError("pool")
 
     monkeypatch.setattr(gateways, "hand_over", failing)
