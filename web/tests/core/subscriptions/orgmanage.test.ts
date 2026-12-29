@@ -408,9 +408,10 @@ describe('changing a managed subscription', () => {
     await expect(labelManaged(w.t.context, { id: MINE }, { name: 'Mine' })).rejects.toMatchObject(outdated);
     await expect(logoutManaged(w.t.context, { id: MINE })).rejects.toMatchObject(outdated);
     const sent = w.t.client.of('PUT /v1/me/credentials/openai_subscription').map((call) => call.body as object);
-    // the words are asked for once more without `same_login`, and no write goes without the signature
+    // each is asked for once more without its word (`same_login`, `logout`), and no write goes without the signature
     expect(sent.map((put) => ['same_login' in put, 'expected_sig' in put])).toEqual([
       [true, true],
+      [false, true],
       [false, true],
       [false, true],
     ]);

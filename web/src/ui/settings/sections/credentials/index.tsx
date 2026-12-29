@@ -152,6 +152,7 @@ export function CredentialsSection() {
         login={state}
         automatic={stored('mailbox') || state.mailbox}
         connected={known && (known.email ?? (known.read ? state.email : null))}
+        unused={known?.read === true && state.unused}
         asked={asked === program}
         onOpened={opened}
         onDone={done}

@@ -78,6 +78,7 @@ from agent_hub.log.platform import PlatformState
 
 if TYPE_CHECKING:  # its imports reach this package
     from agent_hub.subscriptions.opening import Machine, Opening, Reach
+    from agent_hub.subscriptions.verdict import Where
 
 Connection = psycopg.Connection[Any]
 PROFILE = "review"
@@ -300,12 +301,14 @@ def _access(
     ADR-1882), which is read once, and only when `org` holds a further record or is served for another organization.
     The records of one organization are judged at once (`review2_fallback.judged`): one that is used up or needs a login
     is passed over for another. So is one the hub's verdict does not verify, by the rule of the walk (`_verified`): its
-    writer left the organization or is no admin any more. The combination names the device feature (`needs`) when the
-    one every runner opens is not usable, and the devices that open one of the usable records (`devices`, `_Placed`: by
-    the key of its owner, its feature and, for one of the pool alone, a platform device), so the reviewer goes only to a
-    device whose access decision can give it one. The devices are those of every usable subscription together, the own
-    login's too: the next holder is asked until every device of the organization that runs the program opens one. A
-    record no device takes serves nobody and is passed over.
+    writer left the organization or is no admin any more. The walk judges a platform device with the verified platform
+    state and every other one without it, so a record counts for the kinds of the organization's devices it verifies on
+    (`verdict.where`), and the reviewer goes to one of those. The combination names the device feature (`needs`) when
+    the one every runner opens is not usable, and the devices that open one of the usable records (`devices`,
+    `_Placed`: by the key of its owner, its feature and, for one of the pool alone, a platform device), so the reviewer
+    goes only to a device whose access decision can give it one. The devices are those of every usable subscription
+    together, the own login's too: the next holder is asked until every device of the organization that runs the program
+    opens one. A record no device takes serves nobody and is passed over.
 
     Last count the records persons released for these organizations, by name or through the operator's pool, as the walk
     reads them (`shared.lent`), while a device of the organization opens those (`PROGRAM_PERSONAL`) - of the pool alone
@@ -333,7 +336,7 @@ def _access(
 
     holders: Iterable[tuple[UUID, UUID | None, dict[UUID, frozenset[Opening]], str]] = ()
     if org is not None and subscribed and not own.barred and not placed.everywhere():
-        holders = _holders(connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes)
+        holders = _holders(connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes, kinds=placed.kinds)
     for holder, primary, found, needs in holders:
         free = set(found)
         if found and now is not None:
@@ -375,6 +378,10 @@ class _Placed:
         from agent_hub.subscriptions import opening  # noqa: PLC0415 - as in `_access`
 
         return [] if self.org is None else opening.of_org(self.connection, self.org, self.family)
+
+    def kinds(self) -> set[bool]:
+        """The kinds of `machines` a record is judged for (`_verified`): a platform device or another one."""
+        return {machine.platform for machine in self.machines} or {False}
 
     def _judging(self, org: UUID, accesses: Collection[Opening]) -> list[Machine]:
         """`machines` with the organizations whose subscriptions serve the reviewer on each: those an admin's private
@@ -494,34 +501,43 @@ def _own_login(
 
 
 def _holders(
-    connection: Connection, org: UUID, *, owner: UUID, kind: str, admin_on: bool, takes: Callable[[str], bool]
+    connection: Connection,
+    org: UUID,
+    *,
+    owner: UUID,
+    kind: str,
+    admin_on: bool,
+    takes: Callable[[str], bool],
+    kinds: Callable[[], Collection[bool]],
 ) -> Iterator[tuple[UUID, UUID | None, dict[UUID, frozenset[Opening]], str]]:
     """The organizations whose subscriptions of the kind `kind` serve a reviewer in `org`, lazily, each with the record
     every runner opens, its verified ones among that and the further ones (while `takes`), each with what opens it, the
     organizations whose sessions it serves included (`Opening.orgs`), and the feature a device needs for the further
     ones: the task's own, then - for an admin's private organization, while `admin_on` - each it is served for, then
-    what persons released for any of these; each read only when the ones before do not serve every device."""
+    what persons released for any of these; each read only when the ones before do not serve every device.
+    `kinds`: the kinds of devices a record is judged for (`_verified`), read with the first record."""
     from agent_hub.models import access  # noqa: PLC0415 - as in `_access`
     from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - the same
 
-    def of_holder(holder: UUID, primary: UUID | None, records: Iterable[UUID]) -> dict[UUID, frozenset[Opening]]:
+    def of_holder(holder: UUID, primary: UUID | None, records: Mapping[UUID, Where]) -> dict[UUID, frozenset[Opening]]:
         needs = {record: None if record == primary else PROGRAM_RECORDS for record in records}
         orgs = frozenset({str(holder)})
         return {
-            record: frozenset({opening.Opening(str(holder), feature, orgs=orgs)}) for record, feature in needs.items()
+            record: frozenset({opening.Opening(str(holder), needs[record], where=on, orgs=orgs)})
+            for record, on in records.items()
         }
 
     primary = access.org_record(connection, org, kind)
     further = shared.org_further(connection, org, kind)
     held = {org: _records(primary, further if further and takes(PROGRAM_RECORDS) else ())}
-    yield org, primary, of_holder(org, primary, _verified(connection, held, kind)[org]), PROGRAM_RECORDS
+    yield org, primary, of_holder(org, primary, _verified(connection, held, kind, kinds)[org]), PROGRAM_RECORDS
     admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
     if admin:
         # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
         records = shared.admin_records(connection, org, admin, kind)
         others = shared.admin_further(connection, org, admin, kind) if takes(PROGRAM_RECORDS) else {}
         held = {UUID(served): _records(records.get(served), others.get(served, ())) for served in admin}
-        verified = _verified(connection, held, kind)
+        verified = _verified(connection, held, kind, kinds)
         for served in admin:
             holder, named = UUID(served), records.get(served)
             yield holder, named, of_holder(holder, named, verified[holder]), PROGRAM_RECORDS
@@ -533,9 +549,11 @@ def _holders(
         for item in shared.startable(connection, org, lent):
             released.setdefault(item.owner, []).append(item.id)
             opens[item.id] = opening.Opening.of(item)
-        verified = _verified(connection, released, kind)
-        usable = [record for records in verified.values() for record in records]
-        yield org, None, {record: opens[record] for record in usable}, PROGRAM_PERSONAL
+        pooled = {record for record, ways in opens.items() if all(way.pooled for way in ways)}
+        verified = _verified(connection, released, kind, kinds, pooled)
+        usable = {record: on for records in verified.values() for record, on in records.items()}
+        found = {record: frozenset(replace(way, where=on) for way in opens[record]) for record, on in usable.items()}
+        yield org, None, found, PROGRAM_PERSONAL
 
 
 def _records(primary: UUID | None, further: Iterable[UUID]) -> list[UUID]:
@@ -552,19 +570,32 @@ def _platform(connection: Connection) -> PlatformState | None:
     return None if known is None else platform_state(connection, known.root_key)
 
 
-def _verified(connection: Connection, held: Mapping[UUID, list[UUID]], kind: str) -> dict[UUID, list[UUID]]:
-    """The records of `held` (by owner, of the credential kind `kind`) the hub's verdict verifies, each owner's in
-    their order: the verdict of the walk (`access._program_reads`), so the request counts no record the reviewer's
-    access decision would refuse. It is asked once for the records of all of them; without a record no statement
-    runs."""
+def _verified(
+    connection: Connection,
+    held: Mapping[UUID, list[UUID]],
+    kind: str,
+    kinds: Callable[[], Collection[bool]],
+    pooled: Collection[UUID] = (),
+) -> dict[UUID, dict[UUID, Where]]:
+    """The records of `held` (by owner, of the credential kind `kind`) the hub's verdict verifies on a device of `kinds`
+    (`verdict.where`), each owner's in their order and with where: the verdict of the walk (`access._program_reads`), so
+    the request counts no record the reviewer's access decision would refuse, and none is passed over that it would
+    take. Those of `pooled` come from the operator's pool alone, which only the platform state gives. It is asked once
+    per kind for the records of all of them; without a record no statement runs."""
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - as in `_access`
 
     owners = [(record, owner) for owner, records in held.items() for record in records]
     if not owners:
-        return dict(held)
-    found = verdict.of_records(connection, owners, _platform(connection), kinds=(kind,))
+        return {owner: {} for owner in held}
+
+    def verified(state: PlatformState | None) -> dict[UUID, UUID]:
+        asked = [(record, owner) for record, owner in owners if state is not None or record not in pooled]
+        judged = verdict.of_records(connection, asked, state, kinds=(kind,))
+        return {record: owner for record, owner in asked if judged[record] == verdict.VERIFIED}
+
+    found = verdict.where(verified, _platform(connection), kinds())
     return {
-        owner: [record for record in records if found[record] == verdict.VERIFIED] for owner, records in held.items()
+        owner: {record: found[record][1] for record in records if record in found} for owner, records in held.items()
     }
 
 

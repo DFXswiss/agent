@@ -39,8 +39,9 @@ measure only). The token is created on the device and never printed here.
   provider needs (its status `unchecked`), `summary` is null and `summary_code` says why: the list comes back without
   asking for the same figures again.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
-  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
-  selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
+  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true`; the selection skips the own login on a device
+  that opens the organization's one for the session, and elsewhere it still serves.
+  Apart from them, under `shared` (ADR-703): every subscription of another owner the
   user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   grouped by the organization it is usable through (ADR-754, `shared_org`: the first organization its use names; the
   groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
@@ -1221,6 +1222,7 @@ def _seal_put(
     named: dict[str, Any] | None = None,
     primary: bool = False,
     same_login: bool = False,
+    logout: bool = False,
     after: object = None,
 ) -> dict[str, Any]:
     """Seal `body` as the next version of the own further subscription under the newest `CK` - with `org` of the
@@ -1228,7 +1230,8 @@ def _seal_put(
     use: the one the body names, for a person's record without one the empty use; an organization's record without one
     names none, and the mirror stays as the hub holds it. `named` is what the write brings of the account's address
     (`address`, `addresses`; `agent_platform.subaddresses`). Only a completed login creates a record (module docstring),
-    so there is a stored version. The write says whether its login is the stored one (`same_login`, `sublist.store`).
+    so there is a stored version. The write says whether its login is the stored one or ended (`same_login`, `logout`,
+    `sublist.store`).
     The user's own primary login of either provider (`primary`) goes where the hub takes it, which knows no use.
     `after` is the `ts` of the version it replaces, before which it is never signed (`sublist.signed_at`).
     The answer is the hub's with the signature of the record written (`sig`)."""
@@ -1247,7 +1250,7 @@ def _seal_put(
     own_kind = kind if primary and org is None else None
     if own_kind is None and (org is None or "use" in body):
         put["use"] = body.get("use", {"pool": False, "orgs": []})
-    stored = sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login)
+    stored = sublist.store(account, record_id, put, own_kind=own_kind, same_login=same_login, logout=logout)
     return {**stored, "sig": record["sig"]}
 
 
@@ -1802,9 +1805,10 @@ class Addressed(NamedTuple):
 
 def _new_login(account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]) -> Addressed:
     """The account of a write that changes the login of the user's own primary record of either provider - a logout -,
-    and its `address` and `addresses`: the hub takes the write for a new login (`sublist.store`), which it stores only
-    with its account's address (ADR-1892 section 6e). `email` is the one the record named before the change or names
-    since, else the stored one is read; a record whose account nobody names is refused (`address_unknown`)."""
+    and its `address` and `addresses`: a hub from before the word `logout` takes the write for a new login
+    (`sublist.store`), and none stores it without its account's address (ADR-1892 section 6e). `email` is the one the
+    record named before the change or names since, else the stored one is read; a record whose account nobody names is
+    refused (`address_unknown`)."""
     record_id = str(header["id"])
     email = email or subaddresses.record_address(account, header, {}, None)
     if email is None:
@@ -1954,6 +1958,7 @@ def change(
     released: bool = False,
     only: sublist.Seen | None = None,
     compared: sublist.Compared | None = None,
+    ends: bool = False,
 ) -> dict[str, Any]:
     """Open the own subscription, apply `edit(body)` and seal it again (module docstring); its version. With
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
@@ -1968,7 +1973,8 @@ def change(
     that, and only over a later version of the record it opened first (`continues`); another record under the ID is
     never changed (`REPLACED`). `only`: the change is made to the record in this state alone, in every attempt;
     `compared`: and only while that other record is in its state (`sublist.Compared`). `_own_addresses` decides how the
-    address an edit gives to a record that named none is stored."""
+    address an edit gives to a record that named none is stored. `ends`: the edit ends the login (`logout`), which the
+    hub is told."""
     opened: ReadRecord | None = None
     for _attempt in range(2):
         answer = fetch(account, record_id)
@@ -2015,6 +2021,7 @@ def change(
                 named=named,
                 primary=primary,
                 same_login=same,
+                logout=ends,
                 after=header["ts"],
             )
         except PlatformError as error:
@@ -2076,7 +2083,7 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
         revoke_at[0] = PROGRAM_REVOKE_AT
 
     try:
-        result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
+        result = change(account, uuid_argument(args.id), edit, program_edit=program_edit, ends=True)
     except PlatformError as error:
         # the logout is stored when only addresses are due: where its login is revoked is said all the same
         subaddresses.add_stored(error, status="not_logged_in", revoke_at=revoke_at[0], **fallback)

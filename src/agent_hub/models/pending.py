@@ -11,9 +11,9 @@ change and one row of `hub.access_pending` in the same transaction (`owner`, `ta
 
 1. one short transaction finds the sessions of a row (`asked`): the owner's or the task's live sessions, the session
    a device reported on, the live sessions without an access that a read access may serve (each looked at without a
-   lock first, `access.changes`, as before), or the sessions of a stored or removed record - which also ends the
-   blocks a renewed own subscription ends (`occasions.credential_sessions`, the task rows locked before the first
-   audit row, as before);
+   lock first, `access.changes`, as before), or the sessions of a stored or removed record - a stored
+   one, but none that was removed or logged out, also ends the blocks a renewed own subscription ends
+   (`occasions.credential_sessions`, the task rows locked before the first audit row, as before);
 2. one short transaction per session decides it again (`access.decide_again` of that session alone, with the row's
    trigger, `after_answer`: the hold by urgency begins and ends here, as in the periodic review), and its frames,
    hints and notification rows go out after its commit - the decisions, audit rows, notifications and the lock
@@ -214,7 +214,8 @@ def credential(
     record: UUID | None = None,
     removed: bool = False,
 ) -> None:
-    """A record of the owner's model access was stored, or `removed` (`occasions.credential_sessions`): `record` names a
+    """A record of the owner's model access was stored, or `removed` - so is the login of a primary one its owner logged
+    out - (`occasions.credential_sessions`): `record` names a
     further subscription, None the owner's own record of `kind`. Nothing for a kind that is no model access."""
     if kind not in occasions.KINDS:
         return
