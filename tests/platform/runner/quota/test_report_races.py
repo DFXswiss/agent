@@ -61,7 +61,7 @@ def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_store
         first = (await quota_items(scene.env))[0]
         assert ("windows" in first, "need" in first) == (answer == "windows", answer == "401")
         async with session(scene.env.pool) as conn:
-            assert await subscriptions.stands(conn, owner, scene.id, 2)
+            assert await subscriptions.stands(conn, owner, (scene.id, 2, scene.hub.served[scene.id].record["sig"]))
         await scene.tick(NOW + 1)
         assert provider.reads == ["access-0", "access-new"]
 

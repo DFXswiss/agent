@@ -4,7 +4,7 @@ sessions again - the owner's settings, a task's consent and model and the furthe
 the owner pinned to the second program's family and one of the first program, over the session volume of the limit
 statements' timing test and the requests, records and notices of other users (`login_timing.placed`). Each route is
 measured through the hub's application, from the request to the last byte of its answer. A file of its own: the
-volume fills one part of the job `timing` (`login_timing.py`). The volume is an estimate of production's: no
+volume fills a run of its own (`login_timing.py`). The volume is an estimate of production's: no
 production row was read."""
 
 from __future__ import annotations

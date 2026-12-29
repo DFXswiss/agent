@@ -1560,6 +1560,50 @@ describe('the section "GitHub quota" of "Model availability" (the owner\'s order
     timeouts.mockRestore();
   });
 
+  it.each([
+    ['before the next poll', 1_003, false],
+    ['while the next poll is still out', 12_009, true],
+  ])('ends "renewing" at the moment the hub names, %s, in German', async (_when, left, polled) => {
+    const t = await world();
+    asPlatformAdmin(t);
+    const timeouts = vi.spyOn(globalThis, 'setTimeout');
+    /** Runs the one timer the page set for `delay` from its first answer, at its time on the mounted clock. */
+    const elapse = async (delay: number) => {
+      const due = timeouts.mock.calls.filter(([, wait]) => wait === delay);
+      expect(due).toHaveLength(1);
+      vi.setSystemTime(NOW + delay);
+      await act(async () => (due[0]![0] as () => void)());
+    };
+    let answer = { state: 'renewing', asOf: iso(NOW - 5 * 60_000), until: iso(NOW + left), then: 'behind' };
+    let held: Promise<void> | null = null;
+    let release: () => void = () => undefined;
+    t.client.on(QUOTA, async () => {
+      await held;
+      return quotaOf([EMPTY_INSTALLATION], 'installation:31', 0, answer);
+    });
+    start(t, 'de');
+    expect(await screen.findByTestId('subscriptions.github.outdated')).toHaveAttribute('data-state', 'renewing');
+    const reads = t.client.of(QUOTA).length;
+    held = new Promise<void>((done) => (release = done));
+    if (polled) {
+      await elapse(RENEW_MS);
+      expect(t.client.of(QUOTA)).toHaveLength(reads + 1);
+      expect(screen.getByTestId('subscriptions.github.outdated')).toHaveAttribute('data-state', 'renewing');
+    }
+    await elapse(left);
+    // the next state with the time of the last pass, before the hub has answered again
+    const outdated = screen.getByTestId('subscriptions.github.outdated');
+    expect(outdated).toHaveAttribute('data-state', 'behind');
+    expect(outdated).toHaveTextContent(/^Der freie Anteil ist nicht aktuell \(zuletzt berechnet vor 5\sMin\.\)\.$/);
+    expect(t.client.of(QUOTA)).toHaveLength(reads + (polled ? 2 : 1));
+    // and the answer that comes later stands in its place
+    answer = { state: 'current', asOf: iso(NOW + left), until: iso(NOW + 90_000), then: 'behind' };
+    await act(async () => release());
+    expect(await screen.findByTestId('subscriptions.github.free')).toHaveTextContent(/^34,9\s%\sfrei$/);
+    expect(screen.queryByTestId('subscriptions.github.outdated')).toBeNull();
+    timeouts.mockRestore();
+  });
+
   it('shows no figure whose end came while it was read, and reads again seconds later', async () => {
     const t = await world();
     asPlatformAdmin(t);

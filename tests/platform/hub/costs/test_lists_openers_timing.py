@@ -1,7 +1,7 @@
 """U-HUB-costs-lists (timing, rule E-87, ADR-1191): the reads of tasks without an assignee, whose person is their
 opener, within 100 ms at the volume of `lists_volume.py`.
-One test per file, so each stays within one part of the job `timing` (`scripts/affected_tests.py`, `TIMING_SECONDS`).
-Marked `timing`: CI runs it without coverage tracing."""
+One test per file, so each fits a run of its own.
+Marked `timing`: it runs only in a measuring run."""
 
 from __future__ import annotations
 

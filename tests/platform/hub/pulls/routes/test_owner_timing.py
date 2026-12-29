@@ -9,7 +9,7 @@ assignment for every fifth row, `MARKERS` tests skipped in the code of each and 
 requests for each repository, a tenth of them open, and an open release pull request with `CHECKS` checks at its head
 for each. The figures go to the job summary and to the log.
 
-Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

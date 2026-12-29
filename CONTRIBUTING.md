@@ -761,9 +761,8 @@ It runs only in a measuring run of the response times, which `python scripts/mea
 A hub statement over 100 ms in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
 The 100 ms rule is judged by the list of the response times alone (["Every hub call within 100 ms"](#every-hub-call-within-100-ms)).
 No job of the workflow files of GitHub is there for these tests alone.
-The checks `legacy` and `platform` of `.agent/ci.json` (`scripts/agent_ci_check.py`) and the step `pytest -m timing` of the job `pytest` in `.github/a38.json` still select them, and skip them.
-So does the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json`, which the workflow `due-tests` starts as well.
-The job `enter` of `heavy-results.yml` also selects and skips them, and reports their skips for the rows of its run.
+The runs of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json`, which the workflow `due-tests` starts as well, and the check `platform` of `.agent/ci.json` (`scripts/agent_ci_check.py`) select them among the others and skip them.
+The jobs of the heavy suites leave them out, so the job `enter` of `heavy-results.yml` selects and skips them, and reports their skips for the rows of its run.
 `scripts/last_test_results.py` counts such a skip neither as missing nor as a pass, and a run in which no test ran is no result.
 The rest of this paragraph says how these tests measure where they run.
 Coverage tracing slows the measured code, so they run without it.

@@ -90,6 +90,7 @@ def named(checkpoints: Checkpoints, person: str, *, ended: bool = False) -> None
 def again() -> None:
     """A new process, as after the release: the sweep's memory is empty."""
     hubdecide.TRIED.clear()
+    hubdecide.TRIED_PULLS.clear()
     unlinked.TOLD.clear()
     unlinked.LEFT.clear()
 

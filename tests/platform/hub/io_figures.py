@@ -3,8 +3,8 @@
 A timing test measures single calls of the hub; a call that commits waits for the flush of its WAL. Whether a slow call
 met a slow flush of the machine's disk is not visible in the call's own time, so every test marked `timing` prints,
 when it ends, what the server did since its measurement began: since `quiet` (`tests/platform/hub/quiet.py`) ended,
-or since the test began where it calls no `quiet`. pytest shows the output of a failing test, so a red timing part in
-CI carries the figures of the measurement that failed.
+or since the test began where it calls no `quiet`. pytest shows the output of a failing test, so a red measuring
+run carries the figures of the measurement that failed.
 
 A backend adds its WAL and I/O counters to the server's shared statistics at most once per second, and one that goes
 idle within that second only 10 s later (PostgreSQL 16; the hub's pool keeps its backends open and idle). So `report`
@@ -23,8 +23,8 @@ The figures are differences of the server's own counters (PostgreSQL 16): `pg_st
 syncs with their times, buffers full), `pg_stat_io` summed by backend type (writes, writebacks and fsyncs with their
 times) and the checkpointer of `pg_stat_bgwriter` (timed and requested checkpoints, their write and sync times). The
 times are recorded only where the server tracks them (`track_wal_io_timing`, `track_io_timing`, set by
-`scripts/ci_postgres_observe.sql` in CI); elsewhere they stay 0. The counters are the whole server's: a timing part
-runs its tests one at a time, so they are the test's. Reading them changes nothing, and a failure to read them never
+`scripts/ci_postgres_observe.sql` in CI); elsewhere they stay 0. The counters are the whole server's: a measuring
+run runs its tests one at a time, so they are the test's. Reading them changes nothing, and a failure to read them never
 fails a test - it is printed instead.
 """
 
@@ -61,8 +61,8 @@ which an idle backend of PostgreSQL 16 adds what it has not flushed yet (`PGSTAT
 SETTLE_LIMIT_SECONDS = 30.0
 """The longest wait of one failed test: counters that still change then (a hub job that keeps writing) end it."""
 WAIT_BUDGET_SECONDS = 90.0
-"""The longest wait of all failed tests of one test process together, so a timing part with many failures keeps the
-9 minutes of its job (`.github/workflows/platform-runner.yml`); after it a failed call waits for nothing."""
+"""The longest wait of all failed tests of one test process together, so a measuring run with many failures still ends;
+after it a failed call waits for nothing."""
 POLL_SECONDS = 0.5
 CONNECT_TIMEOUT_SECONDS = 3
 """How long the connection of `snapshot` may take."""

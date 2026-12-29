@@ -1,10 +1,10 @@
 # ADR-3800: Re-run of workflow runs in every repository
 
-Status: Accepted (2026-12-28)
+Status: Accepted (2026-12-28), amended 2026-12-29 (section 3: the release branches are a setting of the organization)
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-76](../KONZEPT.md#e-76), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
-- Summary: An admin of an organization re-runs any workflow run of any repository its GitHub installation reaches with `agent-platform workflow-run rerun`, also outside the repositories the hub coordinates; there a session may re-run a run of any branch of the repository itself, except a release to production.
+- Summary: An admin of an organization re-runs any workflow run of any repository its GitHub installation reaches with `agent-platform workflow-run rerun`, also outside the repositories the hub coordinates; there a session may re-run a run of any branch of the repository itself, except a release to production; which branches release is a setting of the organization.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -71,7 +71,7 @@ The device decides nothing here ([E-76](../KONZEPT.md#e-76)).
 | Head in a fork, or in a repository GitHub does not name any more | refused `fork` |
 | Event `release`, `deployment` or `deployment_status` | refused `release_event` |
 | Event or branch not known; workflow file not known, but for a push run | refused `unknown` |
-| Branch `main`, `master`, `staging`, or one whose name holds a word of the hard deny | refused `release_branch` |
+| Branch whose name holds a word of the hard deny, or one of the release branches of the organization | refused `release_branch` |
 | Every event but `push`, and a workflow file whose name the hard deny holds | refused `release_workflow` |
 | Listed, coordinated repository of the task's organization | refused `coordinated` |
 | The hub's deliveries say that the run is a tag's | refused `tag` |
@@ -81,6 +81,7 @@ The device decides nothing here ([E-76](../KONZEPT.md#e-76)).
 A release to production stays with a person, and in a coordinated repository the hub gives the one heavy slot of each branch and the order of the runs.
 Each refusal names its reason and the way that works: `agent-platform workflow-run rerun` by an admin, or GitHub.
 The hard deny is the list of words of [ADR-1259](1259-sessions-start-allowed-workflows.md) (`deploy`, `release`, `prd`, `prod`, `production`, `publish`), also inside a longer word: a branch `production`, `prod` or `release/1.2` is a release branch.
+The release branches are a setting of the task's organization ([amendment of 2026-12-29](#amendment-2026-12-29-the-release-branches-are-a-setting)), `main`, `master` and `staging` until an admin changes them.
 A push run is judged by its branch alone, so one on `develop` of a workflow whose file is named after a release passes.
 The branch of a run of any other event does not tell what it releases: of a `workflow_run`, a `schedule` or a `repository_dispatch` run GitHub names the default branch.
 Such a run is therefore judged by its workflow file too, whichever branch GitHub names.
@@ -155,3 +156,34 @@ A repository another organization has listed is therefore judged as outside the 
 - **Show the attempt right after the one the re-run followed**: a re-run somebody else asked for just before gets that number, and its delivery may come after the own one.
 - **One table of keys that both tables fill**: a third table, its rows and its backup for what one lookup by the existing unique indexes tells.
 - **A column `outside` in `hub.workflow_run_request`**: the previous hub code does not know it and shows such a request to every member after a rollback.
+
+## Amendment (2026-12-29): the release branches are a setting
+
+Section 3 named `main`, `master` and `staging` as a constant of the hub's code.
+A rule of an organization about a repository, a branch or a person is a setting and never a constant ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), amendment of 2026-12-26), so the list is now one.
+
+- **The setting.**
+  `hub.org_release_branches` (migration `20261229000500_org_release_branches`) keeps one row per organization: at most 10 names in lower case, compared with a run's branch in any case.
+  The list holds for every repository a task of the organization names, because check H4d judges repositories nobody listed.
+- **The initial value.**
+  Exactly `main`, `master` and `staging`: the default of the column.
+  The migration writes it for every organization there is, and the genesis of a new one writes it with the organization.
+  No organization loses or gains a refused branch with the deploy.
+- **Fail closed.**
+  Without a row every branch is a release branch, and a read that fails fails the registration; no code falls back to a list of its own.
+- **Who changes it.**
+  An admin of the organization, on the page "When the hub merges" (`/o/:org/settings/merge-rules`), with `agent-platform repo release-branches set` or `PUT /v1/orgs/{org}/release-branches`.
+  A member and a session read it (`GET`), and a session never changes it (`403 mode_needs_instruction`).
+  Each change is the audit row `org.release_branches` with the person and the names before and after, and the replaced row stays in `hub.row_history` (E-66).
+- **It acts at once.**
+  Check H4d reads the row by its primary key with every registration, so a change counts with the next one.
+- **What it does not change.**
+  The words of the hard deny hold with every list, an empty one included: `production`, `prod` or `release/1.2` stays refused.
+  The task's own runs, an admin's own re-run (section 1) and every other rule on a branch, such as those of a merge or a start, do not read it.
+- **Older versions.**
+  The previous hub code neither reads nor writes the table and keeps its constant.
+  An organization it creates after the migration has no row, so every run outside its tasks' own pull requests is refused `release_branch` until an admin saves the list.
+
+Alternatives considered: a column of `hub.core_merge_rule` holds only for listed repositories, which H4d refuses as `coordinated` anyway; a default in the code when the row is missing is the constant again.
+
+- Contract: `contracts/changes/ADR-3800.md`.

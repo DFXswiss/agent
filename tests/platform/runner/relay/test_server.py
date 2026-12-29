@@ -333,11 +333,13 @@ def test_a_refused_model_is_reported_with_the_model(rig: Rig, provider: tuple[Pr
 
 def test_windows_of_a_success_are_reported(rig: Rig, provider: tuple[Provider, str]) -> None:
     double, upstream = provider
-    rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream)})
+    sealed = {"header": {"id": "01a269d0-0000-7000-8000-00000000000a", "version": 1}, "sig": "s", "ct": "c"}
+    opened = served(upstream, secret=families.Secret(SECRET, {}, sealed))
+    rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: opened})
     double.answer = json_answer(200, {"ok": True}, {"anthropic-ratelimit-unified-7d-utilization": "0.5"})
     assert rig.post(MESSAGES, BODY)[0] == 200
     [report] = reports_of(rig)
-    assert report.record == {"status": 200}
+    assert (report.record, report.copy) == ({"status": 200}, sealed)  # the record whose token was sent
     assert report.windows[0]["window"] == "seven_day"
 
 

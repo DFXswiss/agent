@@ -841,9 +841,10 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/members/member-org.tsx': { count: 1, reason: 'the access of a grant: read, write' },
   'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
-    count: 4,
+    count: 5,
     reason:
-      'the two times of the merge, the two choices of whose pull requests, the two for ignored test runs and the two for the test rows',
+      'the two times of the merge, the two choices of whose pull requests, the two for ignored test runs, the two ' +
+      'for the test rows and the two for the database change notice',
   },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },

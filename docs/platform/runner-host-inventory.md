@@ -443,7 +443,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
 - Package: ML-14
   - Title: Bug fix: the job `capacity.rebalance` waits for no lock; it takes its advisory lock without waiting and skips the round while another holder has it, with a timing test of ADR-1191 (defect d)
   - Covered by: pull request #2058 (merged, `develop` 27e23d7): every step of the job takes the audit lock only with `pg_try_advisory_xact_lock` (`audit.chain.try_audit_lock`, called by `rebalance._locked`, so `rebalance.py` names no advisory lock itself), retried by `agent_hub.capacity.steps`, the stale flag cleared with `SKIP LOCKED` (`stuck.clear_stale`)
-  - Left: the finding [F3](hub-call-inventory/F3.md) stays open until CI's job `timing` has run `tests/platform/hub/capacity/test_rebalance_lock_timing.py`; no code is left
+  - Left: the finding [F3](hub-call-inventory/F3.md) stays open until a measuring run has run `tests/platform/hub/capacity/test_rebalance_lock_timing.py`; no code is left
   - Depends on: none
   - Release first: no, the hub only; never behind a switch
   - Owner: no

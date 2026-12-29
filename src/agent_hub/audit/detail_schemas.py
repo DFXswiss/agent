@@ -2539,6 +2539,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "visual_facts",
                         "stale_head",
                         "not_reviewer",
+                        "no_change_yet",
                         "review_recorded",
                         "open_todos_limit",
                         "visual_recorded",
@@ -2781,10 +2782,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "before_pulls": [{"type": "string", "enum": ["all", "admins"]}],
             "before_repair_ignores": [{"type": "boolean"}],
             "before_verified_rows": [{"type": "boolean"}],
+            "before_database_notice": [{"type": "boolean"}],
             "merge_after": [{"type": "string", "enum": ["review1", "both", "release_gate"]}],
             "pulls": [{"type": "string", "enum": ["all", "admins"]}],
             "repair_ignores": [{"type": "boolean"}],
             "verified_rows": [{"type": "boolean"}],
+            "database_notice": [{"type": "boolean"}],
         },
         "required": ["repository", "base", "before_merge_after", "before_pulls", "merge_after", "pulls"],
     },
@@ -2804,6 +2807,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "count": [{"type": "integer", "minimum": 0, "maximum": 50}],
         },
         "required": ["before_count", "count"],
+    },
+    "org.release_branches": {
+        "properties": {
+            "before": [
+                {"type": "string", "pattern": "^([a-z0-9._/-]{1,100}(,[a-z0-9._/-]{1,100}){0,9})?$", "maxLength": 256},
+                {"type": "null"},
+            ],
+            "after": [
+                {"type": "string", "pattern": "^([a-z0-9._/-]{1,100}(,[a-z0-9._/-]{1,100}){0,9})?$", "maxLength": 256},
+            ],
+        },
+        "required": ["before", "after"],
     },
     "org.task_handling": {
         "properties": {
@@ -3801,6 +3816,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
+    "read.org.release_branches": {"properties": {}, "required": []},
     "read.org.release_reviews": {"properties": {}, "required": []},
     "read.org.repairs": {"properties": {}, "required": []},
     "read.org.repo_overview": {"properties": {}, "required": []},
