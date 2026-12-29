@@ -4244,7 +4244,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   Over a former version of a further record that was not refused, because only the owner's copy knows the newer login, a login a person asks for keeps words by the same rule (`credentials/subscriptions.py`, `_kept`).
   Whether a record serves anybody but its owner is judged on no login this device knows a newer one of (`subscriptions.present`, `model.operator._shared_entry`): the copy is read anew, and a former one releases nothing.
   No session of an organization opens such a login either (`credentials/program_records.py`, `_open`).
-  The owner's own sessions stay on the copy under the owner, so a valid login whose author's clock is behind never stops them.
+  The owner's own sessions run on the copy under the owner by the same rule (`cache.opened_copy`), also when it is read for the first time: a lower version than the one held by its ID gives them no login until the hub answers the newer one.
   When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
   A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
   The list of an owner names versions alone, so after a change notice of the hub the device reads every listed record of that owner once, also at the version it holds (`subscriptions.noticed`, `cache.owed`).

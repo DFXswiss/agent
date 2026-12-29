@@ -1029,6 +1029,29 @@ def test_no_former_version_is_opened_after_the_primary_record_was_read_by_its_id
 
 
 @EVERY_KIND
+def test_a_first_read_of_the_owner_opens_no_login_the_copy_by_its_id_is_newer_than(store_dsn: str, kind: str) -> None:
+    """The owner withdrew the own sessions with version 6, which made the record a further one: this device holds it by
+    its ID alone. The hub answers the owner with version 4 then: the very first opening gives no login."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        nobody = login("present", use={"pool": False, "orgs": []})
+        record = hub.add(nobody, owner=ALICE, kind=kind, version=6, ts=WALL + 10)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
+        withdrawal = hub.served[record].record
+        hub.add(login("former", **RELEASED), owner=ALICE, kind=kind, primary=True, record_id=record, version=4)
+        for _again in range(2):
+            with pytest.raises(CredentialUnavailable) as refused:
+                async with cache.opened_copy(env.context, ALICE, kind):
+                    pass
+            assert refused.value.reason == "invalid"
+        env.hub.records[(ALICE, kind)] = withdrawal
+        async with cache.opened_copy(env.context, ALICE, kind) as (found, _body):
+            assert found == withdrawal
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
 def test_a_release_is_judged_on_no_copy_this_device_knows_a_newer_login_of(store_dsn: str, kind: str) -> None:
     """The copy by ID has the release the owner's copy saw withdrawn. While the hub answers a former login the record
     serves nobody else, and then by what the newer one says."""

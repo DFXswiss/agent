@@ -167,14 +167,11 @@ async def _known_elsewhere(conn: AsyncConnection[Any], org: str, kind: str, reco
 
 async def _primary(context: Any, org: str, kind: str, record_id: str) -> Opened | None:
     """The organization's primary record when it is `record_id`, None when it is another one;
-    `CredentialUnavailable("invalid")` for a login this device knows a newer one of (`cache.superseded`), whose release
+    `CredentialUnavailable("invalid")` for a login this device knows a newer one of (`cache.opened_copy`), whose release
     may be withdrawn."""
     async with cache.opened_copy(context, org, kind) as (record, body):
         if _id(record) != record_id:
             return None
-        async with session(context.pool) as conn:
-            if await cache.superseded(conn, record):
-                raise CredentialUnavailable("invalid")
         return cast(dict[str, Any], record["header"]), dict(body)
 
 

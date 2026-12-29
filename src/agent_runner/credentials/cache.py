@@ -1243,12 +1243,14 @@ async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tu
 async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
     """`opened_header` with the whole sealed record, `(record, body)`. A subscription this device knows a newer login of
     (`superseded`), whose release may be withdrawn, is read anew; `CredentialUnavailable("invalid")` while the hub still
-    answers a former login, or no answer comes."""
+    answers a former login, or no answer comes. One read because no copy is held is judged alike: the cache of the
+    records by their ID may hold the newer login."""
     async with session(context.pool) as conn:
         found = await cached(conn, owner, kind)
         behind = found is not None and kind in SUBSCRIPTION_KINDS and await superseded(conn, found[1])
+    held = None if found is None or behind else found[1]
     try:
-        record = found[1] if found is not None and not behind else await fetch(context, owner, kind)
+        record = held if held is not None else await fetch(context, owner, kind)
     except RecordRefused:
         raise CredentialUnavailable("invalid") from None
     except (HubRefusal, HubTransportError):
@@ -1257,7 +1259,7 @@ async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tupl
         raise CredentialUnavailable("invalid") from None
     if record is None:
         raise CredentialUnavailable("missing")
-    if behind:
+    if held is None and kind in SUBSCRIPTION_KINDS:
         async with session(context.pool) as conn:
             if await superseded(conn, record):
                 raise CredentialUnavailable("invalid")
