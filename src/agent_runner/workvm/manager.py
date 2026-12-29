@@ -2550,9 +2550,9 @@ class WorkVms:
                 workvm_id=workvm_id,
                 triggered_by=triggered_by,
                 within=lambda: self.placed_within(placed_as, cpus),
+                placed=placed,
             )
             if pooled is not None:
-                placed(pooled.id)
                 self._allocate(pooled.id, scope)
             return pooled
 
@@ -2644,7 +2644,11 @@ class WorkVms:
                             row = build(slot)
                             waiter.workvm_id = row.id
                             placed(row.id)
-                            inserted = await self._insert(row)
+                            try:
+                                inserted = await self._insert(row)
+                            except BaseException:  # no row: no purpose stays behind (`_unplaced`)
+                                self._unplaced(row.id)
+                                raise
                             self._allocate(inserted.id, scope)  # its life starts here, after the queue (ADR-1849)
                             # it boots: the next one sees its cores taken and its memory settling
                             await self.deps.admission.started(
@@ -3670,18 +3674,23 @@ class WorkVms:
         workvm_id: str | None = None,
         triggered_by: str | None = None,
         within: Callable[[], None] = lambda: None,
+        placed: Callable[[str], None] = lambda _vm_id: None,
     ) -> WorkVm | None:
         """Assign a ready pool entry (a row update) when the cores are the pool's (`POOL_CPUS`); None: none fits or it
         is unhealthy (then the request continues on the cold path). None as well while the pool keeps no entry
         (`pool_target` 0: the hub names no warm reserve VMs, ADR-1824): the VM is cloned on demand, and an entry left
         from before goes with the next `pool_pass`. `within`: the last check before the entry, which runs already, is
-        assigned (`placed_within` of a VM the hub placed here), with no await between them."""
+        assigned (`placed_within` of a VM the hub placed here), with no await between them. `placed`: registers the
+        purpose of a VM the hub placed here (`placed_scopes`) inside the transaction that writes its running row, so no
+        sample - also one during the health check below - reads that row without it; an assignment that fails or takes
+        nothing takes it back (`_unplaced`), and an unhealthy VM keeps it for the sample of its end (`purpose_of`)."""
         if self.pool_target() == 0 or cpus != POOL_CPUS:
             return None
         disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
+        registered: list[str] = []
 
         def build(lima_name: str, slot: int) -> WorkVm:
-            return self._row(
+            row = self._row(
                 session,
                 scope=scope,
                 cpus=cpus,
@@ -3694,13 +3703,21 @@ class WorkVms:
                 workvm_id=workvm_id,
                 disk_gib=disk_gib,
             )
+            placed(row.id)  # in the transaction of the row, before any sample can read it
+            registered.append(row.id)
+            return row
 
         within()  # a VM the hub placed here: the last check of its order's scope, no await before it is assigned
         try:
             vm = await records.pool_assign(self.deps.db, image, self.deps.settings.sizes[cpus][1], disk_gib, build)
         except RunnerError:
+            self._unplaced(*registered)
             raise OperationFailed("timeout", retryable=True, message="The work VM slot was taken; try again.") from None
+        except BaseException:
+            self._unplaced(*registered)
+            raise
         if vm is None:
+            self._unplaced(*registered)
             return None
         # its work starts now and touches the guest's memory: it settles (ADR-364 addendum of 2026-12-15)
         self.deps.admission.settle(vm_footprint_mib(vm.memory_mib), vm.id)
@@ -3710,6 +3727,7 @@ class WorkVms:
         )
         if result.returncode != 0:
             self.deps.log(f"runner.workvm pool_unhealthy workvm_id={vm.id} slot={vm.slot}")
+            # its purpose stays for the sample of its end, which takes it out (`purpose_of`, `_forget_gone`)
             await self._remove(vm, reason="failed")
             self.allocated.pop(vm.id, None)
             return None
@@ -3717,6 +3735,13 @@ class WorkVms:
             f"runner.workvm created workvm_id={vm.id} slot={vm.slot} cpus={vm.cpus} scope={vm.scope} pooled=1"
         )
         return vm
+
+    def _unplaced(self, *vm_ids: str) -> None:
+        """The purpose of placed VMs whose row never became visible goes (`placed_scopes`, `placed_unnamed`): an insert
+        or a pool assignment that failed or took nothing."""
+        for vm_id in vm_ids:
+            self.placed_scopes.pop(vm_id, None)
+            self.placed_unnamed.discard(vm_id)
 
     def _probe(self, entry: Pooled, disk_gib: int) -> WorkVm:
         """A row-shaped handle of a pool entry of `disk_gib` (`_clone_gib`) for Lima and the shell (no row exists
