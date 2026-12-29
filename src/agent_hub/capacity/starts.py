@@ -13,15 +13,15 @@ an append there would raise and roll the judgement back, never lose a row. Every
 lock until its commit; a start that waited for it stood behind all of them (production 2026-12-26: the lock held in 95
 to 99 of 100 samples, a median of 0.6 to 3.1 s per request).
 
-No request waits for a lock here (V23 of the hub call inventory, ADR-1191): it only tries the placement lock
-(`occupancy.try_alone`) and the rows. A refusal that met its ticket's row held is kept with the grant it gives back
+No request judges a start, whether a lock is held or free (V23 of the hub call inventory, ADR-1191): a judgement reads
+every device of the workgroup and took most of the 100 ms of a request. A request that is to be judged answers that its
+ticket waits, with `poll_after_ms`, takes no placement lock and only tries the rows, and the hub's worker judges the
+ticket right after that answer (`agent_hub.capacity.later`): the same `dispatch` with `leave` false (`judge_start`), in
+a transaction of the hub's own. While another transaction holds the lock or a row (`Held`), its savepoint is rolled back
+and the worker tries again. A refusal that met its ticket's row held is kept with the grant it gives back
 (`Request.refuses`, `later.left`), so no later poll renews that grant and no newer grant is ever given back for it.
-While another transaction holds the lock or a row (`Held`), the savepoint of the judgement is rolled back, the request
-answers that its ticket waits, with `poll_after_ms`, and the ticket is judged right after that answer
-(`agent_hub.capacity.later`): the same `dispatch`, the same order of the locks, in a transaction of the hub's own. A
-held row was a `503` before; now it is a wait like every other. Only a judgement still gives a grant. Since a request
-without the lock opens tickets as well, every new ticket is opened by `opened`, which settles first polls that arrive at
-once without waiting. Only a request opens a ticket, never the worker (`there`): a first poll that could not write its
+Only a judgement gives a grant. A request opens its ticket by `opened`, which settles first polls that arrive at once
+without waiting. Only a request opens a ticket, never the worker (`there`): a first poll that could not write its
 row leaves no ticket, a `close` after it finds none and answers `closed`, and nothing may start then; without a `close`
 the runner's next poll opens the ticket.
 
@@ -46,9 +46,9 @@ waits to be settled. Every other of those requests answers that the ticket waits
 poll renews the grant, answers or settles the placement or ends the ticket under the rows.
 A grant is only written under the placement lock, so the grants of a device
 (below, "Several grants per device") and the order of its tickets hold. A new ticket and a ticket the
-unlocked read finds due (no live grant, no release asked, its retry time passed) go to the judged path at once,
+unlocked read finds due (no live grant, no release asked, its retry time passed) are left to the worker at once,
 which reads every row again under the lock; one that became due after that read is handed over as well, after the
-savepoint of `_unjudged` is rolled back, so the request takes the placement lock while it holds no row. A poll of a
+savepoint of `_unjudged` is rolled back. A poll of a
 ticket of kind `run` (ADR-1776) takes the same way through `_unjudged_run`: a closed ticket, a ticket with a live
 attempt (placed, accepted or running), one whose operation another ticket carries (`_carried`) and a ticket before its
 retry time answer without the placement lock; a new run ticket and every other due one without a live attempt are
@@ -1783,8 +1783,8 @@ def dispatch(
     switches: Switches | None = None,
     leave: bool = True,
 ) -> dict[str, Any]:
-    """The answer to a request (module docstring). `leave`: a start that cannot be judged now is left to the worker
-    (`later.left`); False for the worker itself, which gets `Held` and tries again."""
+    """The answer to a request (module docstring). `leave`: a request, whose judgement is always left to the worker
+    (`later.left`); False for the worker itself, which judges and gets `Held` when it has to try again."""
     from agent_hub.capacity import later  # noqa: PLC0415 - later calls this module for its judgement
 
     # the fields only a run may name
@@ -1823,9 +1823,32 @@ def dispatch(
             raise
         unjudged = later.waits(req)  # the worker ends, renews or settles the ticket, as after `close_or_leave`
     if unjudged is not None:
-        return unjudged
+        return later.told(device, req, unjudged, now) if leave else unjudged
+    if leave:
+        # a judgement reads every device of the workgroup: never in a request, also while its locks are free (ADR-1191,
+        # V23 of the hub call inventory)
+        return later.left(db, device, req, now, task_id=task_id, vm_class=vm_class, placed=placed)
+    return judge_start(
+        db, device, req, now, online, effects=effects, task_id=task_id, vm_class=vm_class, placed=placed, key=key
+    )
+
+
+def judge_start(
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    now: datetime,
+    online: int,
+    *,
+    effects: Effects,
+    task_id: UUID,
+    vm_class: str | None,
+    placed: bool,
+    key: tuple[Any, ...],
+) -> dict[str, Any]:
+    """The judgement of `dispatch`, made by the worker of `agent_hub.capacity.later` alone: in a savepoint, so one that
+    meets a held row gives the placement lock and its `lock_timeout` back; `Held` when it meets a held lock or row."""
     try:
-        # a savepoint, so a judgement that met a held row gives the placement lock and its `lock_timeout` back
         with db.transaction():
             if not occupancy.try_alone(db):
                 raise Held
@@ -1842,10 +1865,8 @@ def dispatch(
                     placed=placed,
                     key=key,
                 )
-    except (Held, psycopg.errors.LockNotAvailable) as met:
-        if not leave:
-            raise Held from met
-    return later.left(db, device, req, now, task_id=task_id, vm_class=vm_class, placed=placed)
+    except psycopg.errors.LockNotAvailable as met:
+        raise Held from met
 
 
 def _under_lock(

@@ -6639,15 +6639,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     That answer needs a request that names the ticket's own operation and size, else the refusal of the judged path (kind `run`: `409 id_conflict`, else `400 request_invalid`).
     When the session or its task is over it is no grant or placement but `waiting` (kind `run`: `unplaced`) with `poll_after_ms`, and the hub ends the ticket right after that transaction.
     The `poll` of a run ticket that places nothing - a closed ticket, one with a live attempt, one before its retry time - answers without that lock the same way (`starts._unjudged_run`); a new run ticket and a due one without a live attempt are judged under it.
-    **ML-19** (contracts/changes/ML-19-WORK-START-POLL-AFTER.md): no request waits for that lock, it only tries it (`occupancy.try_alone`); a judgement appends no audit row, so it needs no turn among the writers of the audit chain.
-    A new ticket, a due `poll` and a `refuse` that do not get it, or that meet the task, session or ticket row held by another writer, answer `waiting` (kind `run`: `unplaced`) with `poll_after_ms`: the ticket has its place in the order, and the hub judges it right after the answer (`agent_hub.capacity.later`).
+    **ML-19** (contracts/changes/ML-19-WORK-START-POLL-AFTER.md): no request takes that lock or judges a ticket, since a judgement reads every device of the workgroup; it appends no audit row, so it needs no turn among the writers of the audit chain.
+    A new ticket, a due `poll` and a `refuse` answer `waiting` (kind `run`: `unplaced`) with `poll_after_ms`: the ticket has its place in the order, and the hub judges it right after the answer (`agent_hub.capacity.later`).
     A `refuse` gives its grant back in that answer already, unless another transaction holds the ticket's row: then the hub, or the next `poll` that gets the row, gives it back.
     The hub remembers which grant was refused, so no later `poll` renews it and no newer grant is given back for it (`starts.Request.refuses`); after a restart of the hub the next `poll` renews the grant and the device refuses it again.
     The `refuse` of a start the hub placed (kind `run`, and `work` under ML-18) is taken as a `poll`: only its target refuses it, by its report.
     A first `poll` that cannot write its ticket, because another writer holds the session's row longer than the hub waits for a row, answers the same and leaves no ticket.
     The hub never opens one after the answer (`starts.there`): the next `poll` opens it, and a `close` before that answers `closed` and nothing starts.
     A final answer that judgement found (`impossible`) is delivered by the next poll, also while the lock is held again: within 3 s, and only while the ticket is as the judgement left it, else it is judged anew.
-    A run whose attempts are used up ends without a judgement; an answer `waiting` with `poll_after_ms` may carry the `held_back` of the ticket's last judgement.
+    A run whose attempts are used up ends without a judgement; an answer `waiting`, with `poll_after_ms` or before the ticket's retry time, may carry the `held_back` of the ticket's last judgement.
     While a rollout holds the caller's device closed, that answer names `rollout`, also to the first `poll` that opens the ticket, and counts the backstop anew as a judgement does (PR 3021).
     The time is 250 ms for a new ticket, grows with the age of one that was never judged and is 2,000 ms, the runner's usual interval, once it was judged (`later._poll_ms`): a start that waits for room is asked for as rarely as before.
     The runner asks again after that time instead of its usual interval; an older runner ignores the field and asks at its interval.

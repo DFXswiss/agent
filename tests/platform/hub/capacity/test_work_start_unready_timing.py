@@ -18,8 +18,8 @@ Measured, at least `TRIES` calls each, at the hub (`HubTime`), every figure asse
   one whose VM runs and of a closed one without a VM, and with a caller for which nothing is placed the `closed` of a
   new ticket, the `closed` that ends an unstarted placement, and the answer of a closed ticket whose VM runs.
 
-An admission needs the placement lock and is left to the hub's worker while it is held (`agent_hub.capacity.later`,
-measured in `test_work_start_lock_wait_timing.py`). The write log's window stays open for the whole run, as there.
+No request judges an admission: the hub's worker does after the answer and the next poll tells it
+(`agent_hub.capacity.later`); its figure is the slower one of the two requests (`told.Told`). The write log's window stays open for the whole run, as there.
 """
 
 from __future__ import annotations
@@ -43,6 +43,7 @@ from tests.platform.hub.capacity.test_work_start_placed_timing import (
     REPORT,
 )
 from tests.platform.hub.capacity.test_work_start_timing import BOUND, PATH, TRIES, _report, _seeded, body
+from tests.platform.hub.capacity.told import Told
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
@@ -82,6 +83,7 @@ def switches() -> Switches | None:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1200)
+@pytest.mark.usefixtures("work_starts_left")
 def test_the_polls_of_an_unready_device_answer_within_100_ms_at_production_volume(  # noqa: PLR0915 - one path per block
     world: World,
     fleet: Fleet,
@@ -111,7 +113,7 @@ def test_the_polls_of_an_unready_device_answer_within_100_ms_at_production_volum
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    source, target = fleet.client(scene.device), fleet.client(scene.other_device)
+    source, target = Told(fleet.client(scene.device), hub_time), fleet.client(scene.other_device)
     figures: dict[str, list[float]] = {}
     client: dict[str, list[float]] = {}
     answers: dict[str, list[str]] = {}
@@ -125,7 +127,7 @@ def test_the_polls_of_an_unready_device_answer_within_100_ms_at_production_volum
         assert response.status_code == 200, (name, response.text)
         answer: dict[str, Any] = response.json()
         assert answer["state"] == expected, (name, answer)
-        assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+        assert len(hub_time.seconds) == before + 1, "a measured call leaves exactly one figure"
         figures.setdefault(name, []).append(hub_time.seconds[-1])
         answers.setdefault(name, []).append(str(answer.get("placement_state") or answer["state"]))
         return answer

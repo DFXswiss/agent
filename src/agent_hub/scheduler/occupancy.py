@@ -57,9 +57,10 @@ kinds of transaction take it:
    rows of the task and the session (`agent_hub.sessions.taskstate`) where its own area names, and the access lock
    (`agent_hub.models.access.ACCESS_LOCK`) last. It may wait for the placement lock while it holds the audit lock and
    rows.
-2. The judgement of a work start (`agent_hub.capacity.starts`), inside `agent_hub.audit.chain.without_audit_lock`: it
-   changes no state the chain records, so it appends no audit row. Its order is: the placement lock alone (`try_alone`,
-   the worker `lock_alone`), then the rows of the task, the session and the ticket, each only tried (`SKIP LOCKED`).
+2. The judgement of a work start (`agent_hub.capacity.starts`), made by its worker after the answer to the request and
+   never in a request, inside `agent_hub.audit.chain.without_audit_lock`: it changes no state the chain records, so it
+   appends no audit row. Its order is: the placement lock alone (`lock_alone`), then the rows of the task, the session
+   and the ticket, each only tried (`SKIP LOCKED`).
 3. The placement of a waiting session (`agent_hub.scheduler.reschedule`), inside `without_audit_lock` as well. Its order
    is: the placement lock alone (`lock_alone`), the task row, the session row and the row of the child's
    `subagent.request`, each only tried (`NOWAIT`), then what the placement writes: the access lock, the session's rows,
@@ -254,9 +255,10 @@ _TRY_ALONE = "SELECT pg_catalog.pg_try_advisory_xact_lock(%s), pg_catalog.set_co
 
 
 def try_alone(connection: Connection) -> bool:
-    """The first statement of a work start's judgement in its request (module docstring, "Lock order", point 2): take
-    the placement lock without the audit lock and without waiting, False when another transaction holds it, and bound
-    every later lock wait of the transaction to `TRY_WAIT_MS`. Inside a savepoint whose rollback takes both back."""
+    """The first statement of a work start's judgement (`agent_hub.capacity.starts.judge_start`; module docstring,
+    "Lock order", point 2): take the placement lock without the audit lock and without waiting - its worker holds it
+    already (`lock_alone`) -, False when another transaction holds it, and bound every later lock wait of the
+    transaction to `TRY_WAIT_MS`. Inside a savepoint whose rollback takes both back."""
     return cast(tuple[bool, str], connection.execute(_TRY_ALONE, (LOCK, f"{TRY_WAIT_MS}ms")).fetchone())[0]
 
 

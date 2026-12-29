@@ -1,0 +1,162 @@
+"""A work start on the running hub's own path (V23 of docs/platform/hub-call-inventory/, ADR-1191): no request judges it,
+also while every lock is free. The request answers what is true of its ticket and `poll_after_ms`, the hub's worker
+judges the ticket right after that answer, and the next poll tells what it decided, without a judgement of its own."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+import pytest
+
+from agent_hub.capacity import later, starts
+from agent_hub.scheduler import occupancy
+from tests.platform.hub.capacity.test_moves import Moves
+from tests.platform.hub.capacity.test_work_start import waits
+from tests.platform.hub.capacity.test_work_start_disk import M6_WITH_POOL, MINI_FULL, rollout
+from tests.platform.hub.capacity.test_work_start_later import (
+    GRANTED,
+    KINDS,
+    LEFT,
+    NEVER,
+    ROOMY,
+    USUAL,
+    left,
+    scene,
+    start,
+)
+
+__all__ = ["scene"]
+
+pytestmark = pytest.mark.usefixtures("work_starts_left")
+
+
+@pytest.fixture
+def judging(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The thread of every try of the placement lock by a work start and of every judgement under it, in order."""
+    found: list[str] = []
+    tried, under = occupancy.try_alone, starts._under_lock
+
+    def try_alone(db: Any) -> bool:
+        found.append(threading.current_thread().name)
+        return tried(db)
+
+    def under_lock(*args: Any, **options: Any) -> dict[str, Any]:
+        found.append(threading.current_thread().name)
+        return under(*args, **options)
+
+    monkeypatch.setattr(occupancy, "try_alone", try_alone)
+    monkeypatch.setattr(starts, "_under_lock", under_lock)
+    return found
+
+
+def by_the_worker(judging: list[str], judgements: int) -> bool:
+    """Whether there were exactly so many judgements, each tried and made on the worker's thread."""
+    return len(judging) == 2 * judgements and all(name.startswith("work-start") for name in judging)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_no_request_judges_a_new_or_a_due_ticket_although_every_lock_is_free(
+    scene: Moves, kind: str, judging: list[str]
+) -> None:
+    found = start(scene, kind)
+    assert found.post().json() == left(kind)
+    later.wait()
+    assert by_the_worker(judging, 1), judging
+    assert found.post().json()["state"] == GRANTED[kind]  # told from its row
+    assert by_the_worker(judging, 1), judging
+    if kind != "work":
+        return
+    scene.desk.execute(
+        "UPDATE hub.work_start SET target = NULL, granted_at = NULL, reason = 'busy', retry_at = %s", scene.now()
+    )
+    scene.desk.hub.clock.advance(1)
+    scene.desk.online(scene.short, ROOMY)
+    answer = found.post().json()
+    assert (answer["state"], answer[later.POLL_AFTER]) == ("waiting", 1000)
+    later.wait()
+    assert by_the_worker(judging, 2), judging
+    assert found.post().json() == {"state": "grant"}
+
+
+def test_a_refusal_is_judged_after_its_answer_although_every_lock_is_free(scene: Moves, judging: list[str]) -> None:
+    found = start(scene, "work")
+    found.post()
+    later.wait()
+    assert found.post("refuse").json() == LEFT | USUAL
+    assert found.row("target, granted_at") == (None, None)  # given back in the request itself
+    later.wait()
+    assert by_the_worker(judging, 2), judging
+    assert waits(found.post().json()) == ("waiting", starts.REFUSED)
+
+
+@pytest.mark.parametrize(
+    ("kind", "short", "room", "cpus", "state"),
+    [
+        ("work", M6_WITH_POOL, MINI_FULL, 8, "grant_yield"),
+        ("work", MINI_FULL, ROOMY, 1, "moving"),
+        ("work", NEVER, NEVER, 1, starts.IMPOSSIBLE),
+        ("run", NEVER, NEVER, 1, starts.IMPOSSIBLE),
+        ("placed", NEVER, NEVER, 1, starts.IMPOSSIBLE),
+    ],
+)
+def test_the_next_poll_tells_every_other_end_of_a_judgement(  # noqa: PLR0917 - one case a row
+    scene: Moves,
+    judging: list[str],
+    kind: str,
+    short: dict[str, Any],
+    room: dict[str, Any],
+    cpus: int,
+    state: str,
+) -> None:
+    found = start(scene, kind)
+    scene.desk.online(scene.short, short, load=(5, 10))
+    scene.desk.online(scene.room, room, load=(55, 30) if state == "moving" else (5, 10))
+    assert later.POLL_AFTER in found.post(cpus=cpus).json()
+    later.wait()
+    assert found.post(cpus=cpus).json()["state"] == state
+    assert by_the_worker(judging, 1), judging
+    if state == starts.IMPOSSIBLE:
+        assert found.row("closed_at IS NOT NULL") == (True,)
+
+
+@pytest.mark.parametrize("kind", ["work", "placed"])
+def test_a_poll_before_the_retry_time_names_why_the_start_waits(scene: Moves, kind: str) -> None:
+    """The request that opened the ticket could not name it yet: its judgement came after the answer (ML-16)."""
+    found = start(scene, kind)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, MINI_FULL)
+    assert "held_back" not in found.post().json()
+    later.wait()
+    answer = found.post().json()
+    assert later.POLL_AFTER not in answer
+    assert waits(answer) == ("waiting", starts.DISK)
+    # once the ticket is due again the answer comes from its next judgement; until that one it names the last
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
+    due = found.post().json()
+    assert due[later.POLL_AFTER] == later.POLL_MS
+    assert waits(due) == ("waiting", starts.DISK)
+    later.wait()
+
+
+def test_a_run_that_waits_names_the_reason_of_its_judgement(scene: Moves) -> None:
+    found = start(scene, "run")
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, MINI_FULL)
+    assert found.post().json() == left("run")
+    later.wait()
+    reason = found.row("reason")[0]
+    assert reason not in {None, starts.TURN}
+    assert found.post().json() == {"state": "unplaced", "reason": reason}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_every_due_poll_during_a_rollout_names_it(scene: Moves, kind: str) -> None:
+    """The runner's deadline counts from the last answer that names it (PR 3021), so no due poll may leave it out."""
+    found = start(scene, kind)
+    rollout(scene, scene.short, scene.room)
+    assert found.post().json()["rollout"] is True
+    later.wait()
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
+    assert found.post().json()["rollout"] is True
+    later.wait()

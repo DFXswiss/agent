@@ -1,15 +1,15 @@
-"""The judgement of a work start whose request met a held lock (V23 of the hub call inventory, ADR-1191).
+"""The judgement of every work start, made after the answer to its request (V23 of the hub call inventory, ADR-1191).
 
 Only a judgement may grant a start, and a judgement needs the placement lock (`agent_hub.scheduler.occupancy`, "Lock
-order"; never the global audit lock) and the rows of its task, its session and its ticket. A request that is to be
-judged takes them when they are free (`starts.dispatch`) and never waits for them: a judgement at production volume took
-up to 91.7 ms (V23), which leaves no room for a wait before it. While another transaction holds one of them the request
+order"; never the global audit lock) and the rows of its task, its session and its ticket, and it reads every device of
+the workgroup: at production volume up to 86 statements and 102.9 ms (V23), so no request makes one, also while every
+lock is free (`starts.dispatch`). A request that is to be judged
 answers what is true of its ticket at that moment - the ticket waits (`left`) - and names in `poll_after_ms` how soon
 the asking runner asks again (`_poll_ms`, the hub decides it, rule E-76): soon while the first judgement of the ticket
 is about to come, growing with the ticket's age, and at the runner's usual interval once the ticket was judged and waits
 for room, so the hub gets no more calls from the starts that wait. Right after that answer's commit the route hands the
-same request to the one worker here (`queue`), which judges it by `starts.dispatch` as the request would have. So a
-start is never judged only by the luck of its polls, and the next poll finds the grant and renews it.
+same request to the one worker here (`queue`), which judges it by `starts.dispatch`. So a start is never judged only by
+the luck of its polls, and the next poll finds the grant and renews it.
 
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
@@ -53,31 +53,31 @@ time it waits.
 
 What guarantees progress: each try takes a place in the queue of the placement lock, and only placements stand there,
 never the other writers of the audit chain. A placement that takes the audit lock as well holds that one while it waits
-here, so at most one of them stands before the worker, beside the one that holds the lock; a request only tries and
-stands nowhere. So a ticket is judged at the first try before which those two together hold the lock for less than
+here, so at most one of them stands before the worker, beside the one that holds the lock; a request takes no part.
+So a ticket is judged at the first try before which those two together hold the lock for less than
 `TRY_WAIT_MS`. No statement waits longer than that. The limit of this: PostgreSQL keeps a place only while a statement
 waits in it, so while single placements hold the lock for longer than that, the ticket is tried again after `PAUSE_S`.
 The log above makes such a time visible, and the holder of the lock is what has to become shorter then.
 
 The final answer `impossible` belongs to the runner, and a ticket it closed would answer its next poll `closed` without
 the hub's words: the worker takes such a judgement back, writes only its reason, its times and its record of room
-elsewhere on the ticket (`ENDS_SQL`) and keeps the answer in memory (`Found`). The next poll is due at once: with a
-free lock it judges the ticket itself, else `left` delivers the kept answer and closes the ticket. It does so only while
+elsewhere on the ticket (`ENDS_SQL`) and keeps the answer in memory (`Found`). The next poll is due at once: `left`
+delivers the kept answer and closes the ticket. It does so only while
 the ticket is as the worker left it (`retry_at` is the time of that judgement, which every later judgement, refusal or
 placement replaces) and for `starts.RETRY`, as long as every judgement of a ticket stands; an older one is made anew,
 since the devices may have changed. A hub that restarted has none and judges again. A run that used up its attempts
 needs no judgement: they never come back, so
 `left` ends its ticket itself, after it settled an attempt whose lease ran out, as the poll without the lock does.
 
-Every result of a judgement reaches the runner although each of its polls meets the held lock. A result the hub wrote
+Every result of a judgement reaches the runner although none of its polls judges. A result the hub wrote
 is read from its rows by the next poll that needs no judgement (`starts._answered`): a grant (`grant_yield` too), a
 placement, a move, a closed ticket, and the attempt under which another ticket carries the operation of a run
 (`duplicate`, `starts._carried`). A wait and its end by time are told by `left` itself. Only what no row holds is kept
 here: `impossible` and `held_back` (`Found`). A refusal of the request writes nothing: the checks of `left` and of the
 poll without the lock are those of the judgement, so they refuse the next poll with the same error.
 
-The worker keeps the reason of a wait for the next answer as well (`held_back`, ML-16): a poll that meets the held lock
-again names the reason of the ticket's last judgement.
+The worker keeps the reason of a wait for the next answers as well (`held_back`, ML-16): a poll before the ticket's
+retry time (`told`) and the due one that leaves the next judgement (`left`) name the reason of the last one.
 
 A `close` that met its ticket's row held (a judgement, a report) or its ticket not committed yet comes here as well
 (`starts.close_or_leave`), so the runner waits for nothing and the placement the holder has just made does not outlive
@@ -89,7 +89,7 @@ its `close`, so it needs to ask for nothing; should this process stop before the
 unexpectedly, the ticket and what it holds end as when no `close` came at all: by their lease before the start, a
 running attempt of a run with its operation, its session or its task (`_closed`).
 
-Every wait keeps its end (`starts.BACKSTOP`): a ticket past it whose polls meet a held lock all the time is ended by
+Every wait keeps its end (`starts.BACKSTOP`): a ticket past it that the worker cannot judge all the time is ended by
 `left` itself once the worker had `GRACE` to judge it. While a rollout holds the caller's device closed `left` marks the
 ticket and names `rollout` as a judgement does (`starts._rollout`), so neither the hub nor the runner ends the start for
 the time of the rollout.
@@ -211,8 +211,8 @@ def left(
     vm_class: str | None,
     placed: bool,
 ) -> dict[str, Any]:
-    """The answer to a request that is to be judged while another transaction holds the placement lock or a row of the
-    start (module docstring), with the checks of the judged path that need no lock. `placed`: a start of the kind
+    """The answer to a request that is to be judged (module docstring), with the checks of the judged path that need no
+    lock. `placed`: a start of the kind
     `work` the hub places on any device (`agent_hub.workplace.store`). A lock it does not get in the bound of
     `SESSION_SQL` is a wait as well: its savepoint is rolled back, so nothing is written, and the worker judges the
     ticket if it is there; a new one is opened by the next poll (module docstring). A refusal that could not give its
@@ -405,6 +405,19 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     return {**waits(req, reason, held_back, poll_ms=_poll_ms(now, created, retry)), **rollout}
 
 
+def told(device: UUID, req: starts.Request, answer: dict[str, Any], now: datetime) -> dict[str, Any]:
+    """The answer `waiting` of a poll before its ticket's retry time with the `held_back` of the judgement that stands:
+    the worker made it after an answer, so none named it yet. Every later judgement comes at or after that retry time,
+    so a kept answer whose time lies ahead is the ticket's last one. Any other answer as it is; no statement."""
+    if answer != {"state": "waiting"}:
+        return answer
+    with _lock:
+        kept = _found.get(_key(device, req))
+    if kept is None or kept.final or kept.retry_at <= now:
+        return answer
+    return {**answer, HELD_BACK: kept.answer[HELD_BACK]}
+
+
 def _poll_ms(now: datetime, created: datetime, retry: datetime) -> int:
     """When the runner asks again for a ticket opened at `created` (module docstring): every judgement moves its `retry`
     past that, then it waits for room and is asked for at the usual interval. Before the first one the time doubles: as
@@ -454,7 +467,7 @@ class Found:
 def judge(
     db: room.Connection, device: UUID, req: starts.Request, now: datetime, *, context: HubContext, effects: Effects
 ) -> Found | None:
-    """Judge the ticket of `req` as its request would have, with the placement lock held by the caller's transaction,
+    """Judge the ticket of `req`, with the placement lock held by the caller's transaction,
     which holds no row yet. The final answer `impossible` is taken back to its reason (module docstring). Returns what
     a later request of the ticket is to be told, None when its row says it all. A ticket without a row is not judged,
     whatever its kind, so `starts.dispatch` opens none here; `starts.Held` while another request is opening it.
