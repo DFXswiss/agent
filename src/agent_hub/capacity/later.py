@@ -436,20 +436,25 @@ def told(device: UUID, req: starts.Request, answer: dict[str, Any], now: datetim
     """The answer `waiting` of a poll before its ticket's retry time with the `held_back` of the judgement that stands:
     the worker made it after an answer, so none named it yet. Every later judgement comes at or after that retry time,
     so a kept answer whose time lies ahead is the ticket's last one. Any other answer as it is; no statement."""
+    kept = _standing(device, req, answer, now)
+    return answer if kept is None else {**answer, HELD_BACK: kept.answer[HELD_BACK]}
+
+
+def _standing(device: UUID, req: starts.Request, answer: dict[str, Any], now: datetime) -> Found | None:
+    """The kept wait of the judgement that stands, for an `answer` before its ticket's retry time (`told`)."""
     if answer != {"state": "waiting"}:
-        return answer
+        return None
     with _lock:
         kept = _found.get(_key(device, req))
-    if kept is None or kept.final or kept.retry_at <= now:
-        return answer
-    return {**answer, HELD_BACK: kept.answer[HELD_BACK]}
+    return None if kept is None or kept.final or kept.retry_at <= now else kept
 
 
 def _poll_ms(key: Key, now: datetime, created: datetime, retry: datetime) -> int:
     """When the runner asks again for a ticket that is to be judged (module docstring): as long again as it waits for
     that judgement, from `FIRST_POLL_MS` up to `POLL_MS`, so a judgement costs three polls more at most and its grant is
     told soon. The first one is waited for since the ticket was opened at `created`; each one after it, which `retry`
-    past that tells, since the worker was first asked for it (`_waiting`)."""
+    past that tells, since the worker was first asked for it (`_waiting`). A judgement that failed unexpectedly ends
+    that wait too, so the next poll begins at `FIRST_POLL_MS` again."""
     waited = now - created
     if retry > created:
         with _lock:
@@ -508,7 +513,8 @@ def judge(
     """Judge the ticket of `req`, with the placement lock held by the caller's transaction,
     which holds no row yet. The final answer `impossible` leaves the ticket open (module docstring). Returns what a
     later request of the ticket is to be told, None when its row says it all. A ticket without a row is not judged,
-    whatever its kind, so `starts.dispatch` opens none here; `starts.Held` while another request is opening it.
+    whatever its kind, so `starts.dispatch` opens none here; `starts.Held` while another request is opening it. A poll
+    that came during the ticket's last judgement finds it judged and not due: what that one answered stays.
 
     A refusal whose grant `left` gave back is judged as one while the ticket is as `left` wrote it; a kept one gives
     back its own grant (`starts.Request.refuses`, decided under the ticket's row). Every other one is judged as a poll:
@@ -533,7 +539,9 @@ def judge(
         )
     if answer["state"] == starts.IMPOSSIBLE:
         return Found(now, now, answer)
-    return Found(now, now + starts.RETRY, answer) if HELD_BACK in answer else None
+    if HELD_BACK in answer:
+        return Found(now, now + starts.RETRY, answer)
+    return _standing(device, req, answer, now)
 
 
 @dataclass(frozen=True)

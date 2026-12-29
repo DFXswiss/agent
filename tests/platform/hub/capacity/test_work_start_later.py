@@ -64,7 +64,8 @@ NEVER = {**ROOM, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: GIB}
 """A device whose disk never holds a work VM."""
 LEFT = {"state": "waiting", later.POLL_AFTER: later.FIRST_POLL_MS}
 USUAL = {later.POLL_AFTER: later.POLL_MS}
-"""A ticket that was judged, or is as old as the runner's usual interval, is asked for at that interval."""
+"""A ticket whose grant was given back, or that waits for its judgement as long as the runner's usual interval, is asked
+for at that interval."""
 KINDS = ["work", "run", "placed"]
 """A start on the caller's device, a placed `test.run` and a work VM placed anywhere (ML-18)."""
 TOLD = re.compile(r"work_start\.judgement_left kind=work waited_s=\d+")

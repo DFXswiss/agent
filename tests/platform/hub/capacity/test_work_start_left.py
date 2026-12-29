@@ -358,6 +358,31 @@ def test_a_poll_before_the_retry_time_names_why_the_start_waits(scene: Moves, ki
     later.wait()
 
 
+@pytest.mark.parametrize("kind", ["work", "placed"])
+def test_a_poll_during_its_own_judgement_keeps_why_the_start_waits(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """That poll meets the held ticket and is queued again, and the worker finds the ticket judged and not due. Red
+    before: that pass deleted the reason the judgement had just kept, so the runner's queue ended without one."""
+    found = start(scene, kind)
+    have(scene, kind, MINI_FULL)
+    judge = later.judge
+    during: list[dict[str, Any] | None] = []
+
+    def overlapped(*args: Any, **options: Any) -> later.Found | None:
+        judged = judge(*args, **options)
+        during.append(found.post().json() if not during else None)  # before the commit of the first judgement
+        return judged
+
+    monkeypatch.setattr(later, "judge", overlapped)
+    found.post()
+    later.wait()
+    assert during == [LEFT, None]
+    answer = found.post().json()
+    assert later.POLL_AFTER not in answer
+    assert waits(answer) == ("waiting", starts.DISK)
+
+
 def test_a_run_that_waits_names_the_reason_of_its_judgement(scene: Moves) -> None:
     found = start(scene, "run")
     scene.desk.online(scene.short, MINI_FULL)

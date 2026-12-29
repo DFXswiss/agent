@@ -6650,7 +6650,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     When that new judgement is final as well, its answer is delivered within 30 s, so a runner that polls less often hears it too.
     A run whose attempts are used up ends without a judgement; an answer `waiting`, with `poll_after_ms` or before the ticket's retry time, may carry the `held_back` of the ticket's last judgement.
     While a rollout holds the caller's device closed, that answer names `rollout`, also to the first `poll` that opens the ticket, and counts the backstop anew as a judgement does (PR 3021).
-    The time is 250 ms at first and grows up to 2,000 ms, the runner's usual interval, the longer the ticket waits for that judgement (`later._poll_ms`); after a `refuse` it is 2,000 ms.
+    The time is 250 ms at first and grows up to 2,000 ms, the runner's usual interval, the longer the ticket waits for that judgement (`later._poll_ms`); after a `refuse` that gave its grant back it is 2,000 ms.
     A `poll` before the ticket's retry time names none, so a start that waits for room costs one call more per judgement.
     The runner asks again after that time instead of its usual interval; an older runner ignores the field and asks at its interval.
     A held lock or row is never a `503` here; a `close` needs neither the lock nor the task's and session's rows.
