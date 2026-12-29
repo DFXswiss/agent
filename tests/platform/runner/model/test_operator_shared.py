@@ -1420,6 +1420,40 @@ def test_a_copy_this_device_knows_a_newer_login_of_never_enters_the_pool(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("deleted", [False, True], ids=["withdrawn", "deleted"])
+def test_an_entry_withdrawn_while_its_author_is_checked_leaves_the_pool(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, deleted: bool
+) -> None:
+    """The pool holds the entry already, so a refresh checks its author alone. Meanwhile another read brings a login
+    without the release, or the deletion of the record: the entry leaves the pool with this refresh."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        listing(monkeypatch, [(record, ALICE)])
+        pool = await operator.refreshed(env.context)
+        assert pool is not None
+        name, verify = "sub-" + record, subscriptions.verify
+        assert pool.current(name) == (VALID, (0, 0, 1, 0))
+
+        async def checked(*args: Any) -> Any:
+            monkeypatch.setattr(subscriptions, "verify", verify)
+            found = await verify(*args)
+            if deleted:
+                del hub.served[record]
+                assert await subscriptions.fetch(env.context, record) is None
+            else:
+                present = subscription_body(token=token(8), use={"pool": False, "orgs": []})
+                hub.add(present, owner=ALICE, primary=True, version=2, record_id=record, ts=WALL - 5)
+                assert await cache.fetch(env.context, ALICE, KIND) is not None
+            return found
+
+        monkeypatch.setattr(subscriptions, "verify", checked)
+        await operator.refresh_shared(env.context, pool)
+        assert pool.current(name) is None
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("opened", [True, False], ids=["in-the-pool", "cached-only"])
 @pytest.mark.parametrize("version", [1, 5, 6], ids=["lower-version", "same-version", "next-version"])
 def test_a_renewal_of_a_former_login_is_handed_to_nobody(
