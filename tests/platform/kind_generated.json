@@ -1,5 +1,5 @@
 {
- "$comment": "Cases of kind_generated.py with every line and shape the scripts of the commits 63605d57 and b99da6d1 found in them (test_subscription_kinds.py).",
+ "$comment": "A fixed record that is not generated again; a later change of kind_generated.py leaves it as it is. Its 240 cases came from kind_generated.py as of commit 4a07bc0d with Random(2026), all taken without a selection: in turn a script_case and a python_case, the latter alternately with the place before and behind the rebindings. The program that wrote them is not kept. found holds per line and shape the larger count of what the scripts of the commits 63605d57 and b99da6d1 found with the registered kinds (test_subscription_kinds.py).",
  "cases": [
   {
    "source": "web/src/rule.ts",

@@ -132,7 +132,13 @@ def test_push_devices(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_quotas(tool: Tool, hub: HubFake, account: User) -> None:
-    assert tool.run("quotas")[1] == {"ok": True, "available": False, "quotas": [], "unreadable_since": None}
+    assert tool.run("quotas")[1] == {
+        "ok": True,
+        "available": False,
+        "quotas": [],
+        "unreadable_since": None,
+        "providers": [],  # a hub of an older release names none
+    }
     # the subscription refuses the read (a long-lived setup token, KOR-40); a malformed time is no such state
     views(hub).unreadable[account.id] = "2026-11-24T07:00:00.000Z"
     assert tool.run("quotas")[1]["unreadable_since"] == "2026-11-24T07:00:00.000Z"

@@ -500,7 +500,7 @@ FOLD = (
 (`owned`); `net_tx_last` keeps the newest egress counter, where the next fold's egress continues (`EGRESS_FOLD`)."""
 
 
-def egress_deltas(where: str) -> str:
+def egress_deltas(where: str, rollups: str = "hub.metric_rollup") -> str:
     """The egress of each rollup row `r` that matches `where` and has an egress counter (ADR-477 section 7):
     `entity_kind, entity_id, ts, bytes` - the counter's increase over the entity's previous rollup (the previous fold's
     `metric_total.net_tx_last` for the first row); a counter below its predecessor started again (a restart) and counts
@@ -510,7 +510,7 @@ def egress_deltas(where: str) -> str:
         " CASE WHEN d.prev IS NULL OR d.tx < d.prev THEN d.tx ELSE d.tx - d.prev END AS bytes"
         " FROM (SELECT r.entity_kind, r.entity_id, r.ts, r.net_tx_bytes AS tx, coalesce(lag(r.net_tx_bytes)"
         " OVER (PARTITION BY r.entity_kind, r.entity_id ORDER BY r.ts), k.net_tx_last) AS prev"
-        " FROM hub.metric_rollup r LEFT JOIN hub.metric_total k ON k.entity_kind = r.entity_kind"
+        f" FROM {rollups} r LEFT JOIN hub.metric_total k ON k.entity_kind = r.entity_kind"
         f" AND k.entity_id = r.entity_id WHERE r.net_tx_bytes IS NOT NULL AND {where}) d"
     )
 
@@ -777,7 +777,7 @@ def backfill_usage(connection: Connection, now: datetime) -> int:
 HOUR_SECONDS = 3600
 """The hour of `runner_usage_hour` (UTC, a multiple of 3600 s since the epoch): the bar of the hourly charts."""
 HOUR_KINDS = ("session", "workvm", "ci", "test_run")
-"""The kinds of `runner_usage_hour`: a session (a "Claude session"), an ordinary work VM (an "Ubuntu VM"), a CI VM - a
+"""The kinds of `runner_usage_hour`: a session (an "agent session"), an ordinary work VM (an "Ubuntu VM"), a CI VM - a
 work VM that `hub.ci_vm` names, or `hub.test_vm` with the purpose `ci`, with the session it counts for (migration
 `20261215132200_runner_usage_hour`) - and the test VM of one `test.run` - a work VM `hub.test_vm` names with the
 purpose `test_run` (ADR-1836, migration `20261219183000_test_vm`). Each VM counts in exactly one kind."""

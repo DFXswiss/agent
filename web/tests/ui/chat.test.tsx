@@ -789,6 +789,9 @@ describe('sessions tab', () => {
     expect(nodes[1]).toHaveTextContent('Subagent 1');
     let sheet = sessionSheet(nodes[0]!);
     expect(within(sheet).getByTestId('session.model')).toHaveTextContent('Modell claude-x');
+    // the column shows the hub's name of the model, where it sends one
+    act(() => putSession(t.store, sessionRow(t, { model_id: 'claude-x', model_label: 'Model X' }) as never, [], 0));
+    expect(within(nodes[0]!).getByTestId('sessions.model').textContent).toBe('Model X');
     // the device by its label (until one is read: the neutral name), the usage of each session (KOR-05, B-23)
     const device = within(sheet).getByTestId('session.device');
     expect(device).toHaveTextContent('Auf Gerät ohne Namen');

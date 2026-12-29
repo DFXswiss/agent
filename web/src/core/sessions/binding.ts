@@ -13,6 +13,8 @@ export interface Binding {
   readonly family: ModelFamily;
   /** The model the session runs on for its lifetime; null: the family's default model. */
   readonly modelId: string | null;
+  /** The name of that model in the hub's catalog as the row carries it (`labelledModel` checks it). */
+  readonly label: unknown;
 }
 
 const FAMILIES: readonly ModelFamily[] = ['claude', 'openrouter', 'openai', 'google'];
@@ -26,7 +28,7 @@ export function binding(entry: SessionEntry | null | undefined): Binding | null 
   const found: unknown = isRecord(raw) ? raw.binding : null;
   if (!isRecord(found) || !isFamily(found.family)) return null;
   const model = found.model_id;
-  if (model === null) return { family: found.family, modelId: null };
+  if (model === null) return { family: found.family, modelId: null, label: null };
   if (typeof model !== 'string' || !MODEL.test(model)) return null;
-  return { family: found.family, modelId: model };
+  return { family: found.family, modelId: model, label: found.model_label };
 }

@@ -108,6 +108,9 @@ export interface IngestOptions {
   readonly defer?: boolean;
   /** Skip bulk events no mounted view shows (the live channel, module comment). */
   readonly skipUnshown?: boolean;
+  /** Gets every event of a direct read (without `defer`) as it is settled: the bounded store may evict an old event
+   *  before the caller could take it from there. */
+  readonly each?: (entry: EventEntry) => void;
 }
 
 export class EventReader {
@@ -158,6 +161,8 @@ export class EventReader {
       );
     };
     const unsettled = held === undefined ? items : items.filter((item) => !settled(item));
+    if (options.each !== undefined && held !== undefined)
+      for (const item of items) if (settled(item)) options.each(held.get(item.scope_seq)!);
     const shown =
       options.skipUnshown === true
         ? unsettled.filter((item) => {
@@ -189,7 +194,7 @@ export class EventReader {
     }
     this.flush();
     putEvents(this.#store, scopeId, entries);
-    await this.#held(entries);
+    await this.#held(entries, options.each);
   }
 
   /**
@@ -199,10 +204,13 @@ export class EventReader {
    * meanwhile (HOT-05). A result is written only while it is the latest (`#latest`), an entry evicted meanwhile stays
    * evicted (`flush`), and a sign-out during the read drops what it read.
    */
-  async #held(entries: readonly EventEntry[]): Promise<void> {
+  async #held(entries: readonly EventEntry[], each?: (entry: EventEntry) => void): Promise<void> {
     const generation = this.#store.generation;
     const read: EventEntry[] = [];
-    await this.#settleAll(entries, (next) => read.push(next));
+    await this.#settleAll(entries, (next) => {
+      read.push(next);
+      each?.(next);
+    });
     if (this.#store.generation === generation) {
       const current = read.filter((next) => this.#latest(next));
       if (current.length > 0) this.#queue(current, false);

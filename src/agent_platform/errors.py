@@ -829,10 +829,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "platform updated the device."
     ),
     ("no_device", "login_cli_missing"): (
-        "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "
-        "the device that would take it, and such a device takes neither a subscription login nor the mailbox check of "
-        "a subscription; an operator installs it there (runner-installation.md §1, or the next release of the device "
-        "does it), then run the command again."
+        "No device can take this now: the login program of this subscription (Claude Code or Codex, at the version the "
+        "golden pins) is missing on the device that would take it, so that device takes no login and no mailbox check "
+        "of this subscription. The next release of the device installs it, or on an own Mac the installation or its "
+        "next maintenance run. By hand an operator can install only Claude Code (runner-installation.md §1), never "
+        "Codex (§4, `program_login_cli`). Run the command again once the program is there."
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
@@ -853,6 +854,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub must be updated first: before that it removes your login of this provider without checking which "
         "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
         "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
+    ),
+    ("hub_refused", "signature_hub_outdated"): (
+        "The hub must be updated first: before that it cannot tell a subscription that was removed and created again "
+        "under the same ID from the one this command read, so the write could replace the login of another account; "
+        "this write changed nothing. Run the command again once the platform is updated."
+    ),
+    ("hub_refused", "addresses_incomplete"): (
+        "The change is stored, but the address of the subscription did not reach all of your organizations: run "
+        "`agent-platform subscriptions addresses`, which stores the ones still due."
     ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "

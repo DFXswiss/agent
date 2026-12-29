@@ -1284,6 +1284,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per session with the sums of its usage_counter, charge, session and operation rows, kept by their"
             " triggers and the job analysis.session_figures (20261226123000_session_figures)",
         ),
+        "task_figure": (
+            "3c",
+            "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
+            " reservation_counter rows, computed by the job consumption.task_figures (20261229023000_task_figures)",
+        ),
         "session_figure_delta": (
             "3c",
             "the changes of the sessions' figures the triggers insert, deleted when the job analysis.session_figures"

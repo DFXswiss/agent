@@ -1628,7 +1628,7 @@ SESSION = (
 SESSION_FEATURES = (MODEL_ACCESS_ORDER, PROGRAM_RECORDS, PROGRAM_PERSONAL)
 """The device features `SESSION` asks for, in its order: `Facts.obeys`, `takes_further`, `takes_lent`."""
 MODEL_OF = (
-    "SELECT " + DECIDED_MODEL + ", " + SETTING_MODEL + " IS NOT NULL"
+    "SELECT " + DECIDED_MODEL + ", " + SETTING_MODEL + ", " + BOUND_FAMILY + ", " + PROGRAM_MODELS + ""
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + ""
     " LEFT JOIN hub.session_combination sc ON sc.session_id = s.id WHERE s.id = %s"
@@ -1655,6 +1655,26 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     connection.execute(MODEL_OF, (unknown,)).fetchone()
 
 
+def running(
+    catalog: ModelCatalog | None,
+    decided: tuple[str | None, bool],
+    named: Sequence[str | None],
+    family: str | None,
+) -> tuple[str | None, bool]:
+    """The model a session of the first program runs in place of `decided` (`DECIDED_MODEL`: model and whether it is
+    required): `decided` itself unless its provider retired it (`ModelCatalog.retired`); then the first of the models
+    `named` for the session (`PROGRAM_MODELS`) the catalog allows for an access kind of the family it is bound to
+    (`family`, None: of any), else none - the default of its access. Never a required one, so no access is barred for
+    it. The rule of a further program (`programs.session_model`) for the first one: every reader of the model asks
+    here - the access decision, a child's registration answer and the device state -, so they name the same."""
+    model, required = decided
+    if model is None or catalog is None or not catalog.retired(model):
+        return model, required
+    kinds = [kind for kind, owner in FAMILIES.items() if family is None or owner == family]
+    left = (item for item in named if item is not None and any(item in catalog.allowed.get(k, ()) for k in kinds))
+    return next(left, None), False
+
+
 def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
     """`child_model` of a registration answer (ADR-818 section 5): `{model_id, required}`, the model the hub decided
     the access of the session `session` for (`DECIDED_MODEL`, the columns `decide` reads) and whether it is required.
@@ -1672,8 +1692,10 @@ def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
     from when no access serves it; absent for every other model."""
     row = connection.execute(MODEL_OF, (session,)).fetchone()
     assert row is not None  # the caller created the session in this transaction
-    found: dict[str, Any] = {"model_id": row[0], "required": bool(row[1])}
-    if row[2]:
+    known = bound.access()
+    model, required = running(None if known is None else known.catalog, (row[0], bool(row[1])), row[4], row[3])
+    found: dict[str, Any] = {"model_id": model, "required": required}
+    if row[2] is not None and model == row[2]:  # not while another one runs in place of a retired one
         found["source"] = SUBAGENT_SETTING
     return found
 
@@ -1741,6 +1763,8 @@ def facts_of(
     limited = (
         None if pinned is None else combinations.limit(pinned.program, depth=row[3], profile=row[21], continues=row[22])
     )
+    # a model the provider retired is passed over (`running`); a further program's below, by its family's table
+    decided = running(None if known is None else known.catalog, (row[5], bool(row[6])), row[26], row[14])
     logs = bool(row[17])
     # a family production logs bar gets no access whatever its record and relay say (`_fixed`): neither is asked then
     relayed = pinned if pinned is not None and pinned.relayed and not _barred(logs, pinned) else None
@@ -1755,11 +1779,11 @@ def facts_of(
         # a further program's session runs what the device state names, never the owner's default model: a limit of a
         # refused model is kept under that name
         model=(
-            row[5]
+            decided[0]
             if pinned is None or not pinned.further
             else programs.session_model(pinned.family, *row[26], kind=pinned.kind)
         ),
-        required=bool(row[6]),
+        required=decided[1],
         settings=Settings(own_to_dfx=row[7], operator_to_platform=row[8], consent=row[9]),
         platform_device=bool(row[10]),
         platform=platform,

@@ -38,7 +38,7 @@ export function AskedActView({ asked, pages }: { readonly asked: AskedAct; reado
         ))}
       </dl>
       <ActingAccount id={asked.account} />
-      {over.length > 0 && <Conditions shown={pages} confirms testId="confirmations.act.conditions" />}
+      {over.length > 0 && <Conditions shown={pages} testId="confirmations.act.conditions" />}
       <p className="m-0 text-sm text-gray-700">{t(over.length > 0 ? 'acts.logged' : 'acts.named')}</p>
     </div>
   );

@@ -651,6 +651,7 @@ Decided by the task's implementation, each with its reason:
    `google` keeps its program's own default (point e of
    section 12), which is on its list.
    *Amended 2026-12-28 (section "Amendment (2026-12-28, pull request #3768)", point 1): the family's default is the newest Sol model `gpt-6.2-sol`, which every access kind of the family runs; `gpt-5.2-codex` stays a model of the API key only.*
+   *Amended 2026-12-29 (section "Amendment (2026-12-29, pull request #4133)", point 4): it runs on no access any more.*
 3. **Built-in tools beyond the contract.**
    With the configuration of section 9 the pinned version still offered an
    image viewer, thread goals, a question to the user and its bundled skills.
@@ -859,3 +860,37 @@ Decided by the pull request, each with its reason:
    The tool's `next` text of `combination_fixed` names the way out: a new task with that model.
 5. **No data correction.**
    A session of the second program runs the model the hub sends it (`desired.program.model_id`), a task the hub chose stores no model, and a stored `gpt-5.2-codex` on a subscription is passed over by `session_model`, so no stored row needs a change.
+
+## Amendment (2026-12-29, pull request #4133): a retired model is passed over for every program
+
+Owner order of 2026-12-27: there is no difference between the subscriptions of the providers.
+A session of the second program already ran its family's default in place of a model its access refuses (amendment of 2026-12-28, point 1).
+A session of the first program that required a retired model got no access and failed, and a workgroup default that named one refused every new task.
+Decided by the pull request, each with its reason:
+
+1. **One rule and one place for the end day.**
+   A model ends on the day its provider names (`retires`, UTC), read by `agent_hub.agents.retirement`.
+   From that day on `ModelCatalog.allowed` leaves a model of the first program out and `programs.FamilyModel.runs` one of the others, so no picker offers it and no request may name it.
+   `GET /v1/orgs/{org}/models` names it under `withheld` with the reason `retired`.
+   A model the catalog withholds for that reason already is treated the same.
+2. **A stored model that ended is passed over.**
+   The session runs the next model named for it that has not ended, else the default of its program (`access.running`, `programs.session_model`).
+   That holds for the model of a `subagent.request`, the setting for subagents, the task's model, a role model, the owner's default and a session's binding.
+   The access decision, the answer to a child's registration and the device state name the same model, and it is a preference, so it bars no access.
+   A device decides none of it (rule E-76): a subagent the hub lists runs the model of its entry, and only one without an entry keeps the model its request named (`prompts.resume.child_model`).
+   A workgroup default gives a new task its combination without the model (`pinning.for_new_task`).
+   A person's settings can still be saved with the ended model in them, since a client repeats the stored one with every save; no request can choose it anew (`me.routes.check_model`).
+   No stored row changes.
+   Reason: a session that fails on the end day helps nobody, and the provider answers no request for the model.
+3. **A running session keeps its access.**
+   The order stays on its subscription over the end day; the session takes the other model with its next start or resume.
+   A turn that still asks for the ended model gets the provider's refusal, as before.
+   A running subagent whose gateway checks its order after the end day is refused (`model_not_served`), as for every other model the hub names in place of the running one.
+4. **`gpt-5.2-codex` runs on no access.**
+   The provider removed it for a subscription login on 2026-04-14 (<https://learn.chatgpt.com/docs/changelog>) and names 2026-07-23 for the API (<https://developers.openai.com/api/docs/deprecations>).
+   The first day is `FamilyModel.kinds`, the second `FamilyModel.retires`; the end day of the API never hides a model for a subscription that still runs it, since each access kind has its own evidence.
+   It stays in the table so that a stored value is known as a model of the family.
+5. **No default may have an end day.**
+   A test holds that for the defaults of both programs, so a provider's notice moves the default first.
+
+A model the catalog loses for another reason (`docs/platform/runbooks/model-removal.md`) is not retired: a session that requires it still gets no access.

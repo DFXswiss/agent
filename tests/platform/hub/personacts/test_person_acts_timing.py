@@ -6,8 +6,9 @@ approval that rolls out a release merged on GitHub.
 
 Volume: `ROWS` pull requests of the measured repository with their mirrored rows, `ROWS` acts of the organization, a
 tenth of them on the measured pull request, each with its answered device request, `MEMBERS` members of the organization
-with a named account and its right in every kept repository, `ROWS` accounts of other people, `ROWS` pull requests the
-person named outside the kept repositories and `ROWS` used confirmations of an act. Each kind of call is
+with a named account and its right in every kept repository, `ROWS` accounts of other people, the connected record of
+each of them, for which GitHub named the account, `ROWS` pull requests the person named outside the kept repositories
+and `ROWS` used confirmations of an act. The page of the open confirmations is full of acts. Each kind of call is
 measured `CALLS` times after `WARM`; what a call needs is set up outside the timer. The statements of the jobs are timed
 one by one."""
 
@@ -25,6 +26,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.http import limits
 from agent_hub.personacts import outside, rights, settle
 from agent_hub.personacts.store import KIND, RUN_UNREAD
+from agent_hub.stepconfirm.person import LIST_LIMIT
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -67,6 +69,12 @@ SELECT m.principal_id, %(first)s + row_number() OVER (), %(now)s FROM hub.org_me
   WHERE m.org_id = %(org)s AND m.kind = 'user' ON CONFLICT DO NOTHING;
 INSERT INTO hub.github_account (user_id, account_id, named_at)
 SELECT {V7}, 900000 + n, %(now)s FROM generate_series(1, %(rows)s) n;
+INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, owner_kind,
+  created_at, is_primary)
+SELECT {V7}, a.user_id, 'github', 1, 1, '{{}}', '\\x00', sha512(a.user_id::text::bytea), %(now)s, 'user', %(now)s, true
+  FROM hub.github_account a ON CONFLICT DO NOTHING;
+UPDATE hub.github_account a SET confirmed_at = %(now)s, proof_account = a.account_id, proof_record = c.id,
+  proof_sig = c.sig FROM hub.credential c WHERE c.owner_id = a.user_id AND c.kind = 'github' AND c.is_primary;
 INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id, role, state,
   draft, base, head, head_sha, node_id, conflict, word, waiting, frozen, methods, method, acts)
 SELECT %(user)s, %(org)s, 'dfxswiss/example', n, t.at, t.at, 'read', %(account)s, 'admin', 'open', false, 'develop',
@@ -88,6 +96,7 @@ SEEDED = (
     "hub.person_act",
     "hub.device_request",
     "hub.org_member",
+    "hub.credential",
     "hub.github_account",
     "hub.github_right",
     "hub.person_pull",
@@ -115,9 +124,15 @@ def _seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], database: Hu
     quiet(database, *SEEDED)
 
 
-def _timer(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Timer:
+@pytest.fixture(autouse=True)
+def unlimited(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No limit of requests, from before the first request on: the bucket of a caller keeps the size it was made with,
+    and the scene's browser already stores the person's record."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
+
+
+def _timer(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Timer:
     app = checkpoints.outbox.hub.app
     timer = Timer(app.middleware_stack)
     monkeypatch.setattr(app, "middleware_stack", timer)
@@ -156,7 +171,8 @@ def test_every_request_of_an_act_stays_below_100_ms(
     def prove() -> None:
         current["account"] = ACCOUNT + 1 if current["account"] == ACCOUNT else ACCOUNT
         path = f"/v1/device/requests/{current['check']}/github-account"
-        sent = checkpoints.client(acts.device).post(path, json={"account_id": current["account"]})
+        body = {"account_id": current["account"], "record_sig": acts.record["sig"]}
+        sent = checkpoints.client(acts.device).post(path, json=body)
         assert (sent.status_code, sent.json()) == (200, {})
 
     def seal() -> None:
@@ -211,7 +227,6 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
     sealed request, and the same request admitted -, the executor's question before and after the new read, and a re-run
     of a run the hub does not know."""
     acts = Acts(checkpoints)
-    named(checkpoints, acts.writer.id, confirmed=True)
     person = Person(acts.hub, acts.writer.id, acts.writer.browser)
     agent = local_client(checkpoints, acts.writer.id)
     _seed(checkpoints, owner, migrated_db, acts.device)
@@ -298,6 +313,59 @@ def test_every_request_of_an_act_outside_the_kept_repositories_stays_below_100_m
 
 
 @pytest.mark.timing
+def test_the_open_confirmations_of_acts_stay_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person's list full of acts, each as long as the contract lets it be: as the browser reads it and as one
+    page with its total, and the refusal of one of them."""
+    acts = Acts(checkpoints)
+    Person(acts.hub, acts.writer.id, acts.writer.browser)
+    agent = local_client(checkpoints, acts.writer.id)
+    _seed(checkpoints, owner, migrated_db, acts.device)
+    timer = _timer(checkpoints, monkeypatch)
+    numbers = itertools.count(1)
+    held = [f"failed: {number:03d} {'x' * 100}" for number in range(73)]  # just below `ASKED_CHARS`
+    current: dict[str, Any] = {}
+
+    def opened() -> None:
+        body = {
+            "act": "merge",
+            "repo": "DFXswiss/example",
+            "number": next(numbers),
+            "base": "b" * 200,
+            "head_sha": "b" * 40,
+            "method": "squash",
+            "account_id": ACCOUNT,
+            "passed_over": held,
+            "request": None,
+        }
+        current["id"] = required(agent.post(f"/v1/orgs/{acts.org}/person-acts", json=body))
+
+    def listed() -> None:
+        found = acts.writer.browser.get("/v1/me/step-confirmations").json()
+        assert (len(found["confirmations"]), found["cut"]) == (LIST_LIMIT, True)
+        assert all(item["act"]["passed_over"] == held for item in found["confirmations"])
+
+    def paged() -> None:
+        found = acts.writer.browser.get("/v1/me/step-confirmations", params={"limit": LIST_LIMIT}).json()
+        assert (len(found["confirmations"]), found["total"]) == (LIST_LIMIT, LIST_LIMIT + 1)
+
+    def decline() -> None:
+        sent = acts.writer.browser.post(f"/v1/me/step-confirmations/{current['id']}/decline", json={})
+        assert (sent.status_code, sent.json()["outcome"]) == (200, "declined")
+
+    for _ in range(LIST_LIMIT + 1):
+        opened()
+    _within(
+        {
+            "GET step-confirmations (acts alone)": _measure(timer, listed),
+            "GET step-confirmations (a page of acts)": _measure(timer, paged),
+            "POST step-confirmation decline (an act)": _measure(timer, decline, opened),
+        }
+    )
+
+
+@pytest.mark.timing
 def test_every_statement_of_the_jobs_stays_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
@@ -305,8 +373,8 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
     release.ordered(*release.own()["conditions"])
     _seed(checkpoints, owner, migrated_db, release.device)
     org, now = checkpoints.outbox.desk.org, release.hub.clock()
-    # GitHub named every account just now, and the writer's is another one than their pull requests were read for
-    owner.execute("UPDATE hub.github_account SET confirmed_at = %s, proven_account = account_id", (now,))
+    # GitHub named every account just now (`VOLUME`), and the writer's is another one than their pull requests were
+    # read for
     named(checkpoints, checkpoints.scene.writer.id, ACCOUNT + 1, confirmed=True)
     quiet(migrated_db, "hub.github_account")
     [(merge,)] = release.desk.rows("SELECT id FROM hub.merge_request WHERE state = 'queued'")
@@ -321,8 +389,9 @@ def test_every_statement_of_the_jobs_stays_below_100_ms(
         "conflict": False,
         "word": "blocked",
         "author_id": 7,
-        "methods": ["squash"],
+        "methods": ["merge", "squash"],
         "method": "squash",
+        "ruled": ["merge"],
         "outcome": "read",
         "account": ACCOUNT,
         "role": "write",

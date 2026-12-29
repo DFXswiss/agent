@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_hub/subscriptions/accounts.py",
-  "why": "Duplicate accounts and names are found for one kind only.",
-  "found": {
-    "kind": 5
-  }
-}

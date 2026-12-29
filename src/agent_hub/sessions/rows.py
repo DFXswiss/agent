@@ -11,7 +11,8 @@ for the session (ADR-078 section 3, null without a choice); a task row's `model_
 (KONZEPT E-65, ADR-641 section 1; null: the owner's default), a session row's `model_id` the model it runs on and
 `binding` the provider family and model it is bound to for its lifetime (`{family, model_id}`, ADR-791; null until
 its first transition that reported a model access; `openrouter` for a session bound to DFX access, else the family of
-the session's own combination, else of its task's, ADR-1027: `bound_family` tells only DFX access from the others);
+the session's own combination, else of its task's, ADR-1027: `bound_family` tells only DFX access from the others),
+each model with its name in the model catalog beside it (`model_label`, below);
 `combination_detail`, only while its reason is
 `combination_unavailable`, names the missing part of its task's combination (ADR-1027 section 6, `SESSION_COLUMNS`);
 `triggered_by` who triggered it (the author of the prompt
@@ -88,7 +89,7 @@ TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of 
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any, cast
 from uuid import UUID
@@ -419,6 +420,22 @@ def bind(switches: Switches) -> None:
     _state["work_management"] = switches.enabled(WORK_MANAGEMENT)
 
 
+_labels: dict[str, str] = {}
+
+
+def name_models(labels: Mapping[str, str]) -> None:
+    """Keep the names of the models (`ModelCatalog.labels`), which the app gives when it is built as it binds its
+    switches (`bind`); code that runs without an app names no model."""
+    _labels.clear()
+    _labels.update(labels)
+
+
+def model_label(model_id: str | None) -> str | None:
+    """The name of a session's model in the model catalog, of every provider alike; null for a session without a model
+    and for a model the catalog does not name."""
+    return None if model_id is None else _labels.get(model_id)
+
+
 def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found = _zip(TASK_FIELDS, row[: len(TASK_FIELDS)])
     state, state_at, activity, created, closed = (row[TASK_FIELDS.index(name)] for name in _TASK_TIMES)
@@ -515,6 +532,9 @@ def _sessions(connection: Connection, found_rows: list[tuple[Any, ...]]) -> list
     for session_id, full in zip(ids, found_rows, strict=True):
         row, detail = full[: len(SESSION_FIELDS)], full[len(SESSION_FIELDS)]
         found = _zip(SESSION_FIELDS, row)
+        found["model_label"] = model_label(found["model_id"])
+        if found["binding"] is not None:
+            found["binding"] = {**found["binding"], "model_label": model_label(found["binding"]["model_id"])}
         if detail is not None:
             found["combination_detail"] = detail
         state, created, first_working, ended = (row[SESSION_FIELDS.index(name)] for name in _SESSION_TIMES)

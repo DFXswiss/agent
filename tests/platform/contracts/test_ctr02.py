@@ -319,7 +319,7 @@ SPEC_TOOLS = {
         "state limit before workgroup_id",
         "tasks=id,title,state,owner_id,created_at,last_activity_at next_before",
     ),
-    "get_task": ("task_id ci ci_check ci_before", "id title state owner_id created_at sessions operations ci"),
+    "get_task": ("task_id ci ci_check ci_run ci_before", "id title state owner_id created_at sessions operations ci"),
     "get_task_messages": ("task_id after limit", "messages=seq,kind,author_id,ts,text next_after"),
     "get_whiteboard": ("level task_id workgroup_id", "entries=entry_id,author_id,created_at,updated_at,text"),
     "get_notifications": ("", "notifications=ping_id,kind,level,ref,at"),
@@ -1077,6 +1077,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     # ADR-2925: the notes of tasks about a pull request, kept by the hub, their texts sealed
     "pull.note": ("repo number class text head_sha", "id class head_sha told", "", None),
     "pull.note_list": ("repo number before", "head_sha notes next", "", None),
+    # ADR-889, addendum of 2026-12-29: ended CI checks of the platform run again on the same head
+    "ci.rerun": ("repo number head_sha checks", "id repo number head_sha checks state created_at", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

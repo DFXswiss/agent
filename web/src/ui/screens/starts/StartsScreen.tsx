@@ -46,8 +46,6 @@ import {
   type Attempt,
   type CardCounts,
   loadStarts,
-  type ModelFamily,
-  modelFamily,
   modelLabel,
   MORE_COUNTED,
   type Origin,
@@ -92,16 +90,6 @@ import { WorkStateWord } from '../tasks/WorkStateLabel';
 export const WINDOW = 100;
 export const PAGE = 50;
 export const MAX_ROWS = 200;
-
-/** The look of a model family's name (the DFX Work design: the model is a plain word, no coloured badge or edge; the
- *  family stays `data-family` of the word). */
-export const FAMILY: Readonly<Record<ModelFamily, { readonly edge: string; readonly badge: string }>> = {
-  fable: { edge: '', badge: 'text-gray-900' },
-  opus: { edge: '', badge: 'text-gray-900' },
-  sonnet: { edge: '', badge: 'text-gray-900' },
-  haiku: { edge: '', badge: 'text-gray-900' },
-  other: { edge: '', badge: 'text-gray-900' },
-};
 
 /** Indentation by `indentLevel` (static classes, `INDENT_LEVELS` + 1 entries): the creator and the tasks it started
  *  stand at the card's edge, each level of subagents 24 px further in, with the hairline that shows who started it. */
@@ -213,18 +201,13 @@ const sameNode = (a: NodeItem, b: NodeItem): boolean =>
 export const sameItem = (a: Item, b: Item): boolean =>
   a.kind === 'group' ? b.kind === 'group' && sameGroup(a, b) : b.kind === 'node' && sameNode(a, b);
 
-/** The model in words (the design's plain word, never a coloured badge); a long name wraps, so nothing of it is left
- *  to a tooltip. */
-export function ModelBadge({ model }: { readonly model: string | null }) {
+/** The model in words (the design's plain word, never a coloured badge, the same look for every provider); a long name
+ *  wraps, so nothing of it is left to a tooltip. */
+export function ModelBadge({ model, label }: { readonly model: string | null; readonly label?: unknown }) {
   const { t } = useI18n();
-  const family = modelFamily(model);
   return (
-    <span
-      className={`block max-w-full text-sm [overflow-wrap:anywhere] ${FAMILY[family].badge}`}
-      data-testid="starts.model"
-      data-family={family}
-    >
-      {modelLabel(model) ?? t('starts.model.unknown')}
+    <span className="block max-w-full text-sm text-gray-900 [overflow-wrap:anywhere]" data-testid="starts.model">
+      {modelLabel(model, label) ?? t('starts.model.unknown')}
     </span>
   );
 }
@@ -331,7 +314,7 @@ function Meta(props: {
       data-testid="starts.facts"
     >
       <span className="min-w-0 max-w-40 md:w-28 md:text-right">
-        <ModelBadge model={session.model_id} />
+        <ModelBadge model={session.model_id} label={session.model_label} />
       </span>
       <span className="md:w-[17ch] md:text-right">
         <StartTime at={session.created_at} />
@@ -828,8 +811,8 @@ function OrgStarts({ org }: { readonly org: string }) {
                   data-model={entry.model ?? ''}
                   data-count={entry.count}
                 >
-                  <span data-testid="starts.model" data-family={modelFamily(entry.model)}>
-                    {modelLabel(entry.model) ?? t('starts.model.unknown')}
+                  <span data-testid="starts.model">
+                    {modelLabel(entry.model, entry.model_label) ?? t('starts.model.unknown')}
                   </span>
                   <span>{formatNumber(entry.count, locale)}</span>
                 </li>

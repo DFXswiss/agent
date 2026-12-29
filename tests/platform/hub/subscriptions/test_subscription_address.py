@@ -964,11 +964,12 @@ HISTORY = 10
 
 @pytest.mark.timing
 @pytest.mark.timeout(900)
-def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any) -> None:
+@each_kind()
+def test_the_address_calls_answer_within_100_ms(desk: Any, owner: Any, subscription_kind: str) -> None:
     studio = Studio(desk)
     scene, admin = studio.scene, studio.scene.admin
     _first_key(studio)
-    _job, ids = _seed(studio)
+    _job, ids = _seed(studio, subscription_kind)
     epoch = _epoch(studio)
     text = "A" * 495 + "w"
     # every record released to the organization, with `HISTORY` earlier addresses and a current one (seeded through

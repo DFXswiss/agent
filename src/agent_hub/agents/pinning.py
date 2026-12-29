@@ -203,12 +203,22 @@ def for_new_task(
             handling=creator.handling,
             starts=creator.starts,
         )
+        model = _running(catalog, combination, model)
         chosen = model if model_id is None else model_id
         defaulted = model_id is None and model is not None
         if not combinations.model_allowed(catalog, combination, chosen):
             combination = of_model(catalog, combination, chosen, programs)
     combinations.refuse_open(combination)
     return replace(combination, defaulted=defaulted), chosen
+
+
+def _running(catalog: ModelCatalog, combination: Combination, model: str | None) -> str | None:
+    """The model of a stored workgroup default, none once its provider retired it for the combination
+    (`agent_hub.agents.retirement`, `programs.FamilyModel.runs`): a new task then takes the default of its program
+    instead of being refused. A model the catalog lost for another reason stays and is refused as before."""
+    if model is None or combinations.model_allowed(catalog, combination, model):
+        return model
+    return None if (programs.known(model) if combination.further else catalog.retired(model)) else model
 
 
 FIRST = Combination(combinations.CLAUDE_CODE, combinations.CLAUDE, combinations.SUBSCRIPTION)
@@ -244,6 +254,7 @@ def _hosted(
         combination, model = (SECOND, None) if second else (None, None)
     if combination is None:
         return None, model_id
+    model = _running(catalog, combination, model)
     chosen = model if model_id is None else model_id
     if not combinations.model_allowed(catalog, combination, chosen):
         raise HubError("request_invalid", detail={"pointers": ["/model_id"]})

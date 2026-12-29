@@ -514,7 +514,7 @@ The review does not change files.
   That holds also for one that changes `.github/`, the guard or the auto-merge code ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-28).
   In a core repository that holds also with no link to a task; outside the core repositories only a pull request a platform task created counts, since the hub has no row of any other there.
   A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub writes no row and is not seen.
-  The reviews the setting asks for, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
+  The reviews the setting asks for, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.
   The class of the next rule then holds no merge back and stays information; while the switch is off, the next rules hold as written.
   Where the organization's setting names Review 1, as for `develop` of this repository, the hub then asks for Review 1 and the green checks only, and Review 2 may follow the merge (the exception of **Merge** above).

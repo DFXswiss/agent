@@ -45,6 +45,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import datetime
 from functools import cached_property
+from hashlib import sha256
 from itertools import accumulate, chain
 from typing import Any
 from uuid import UUID
@@ -461,12 +462,20 @@ def _name_place(name: str) -> tuple[str, int]:
     return name, 0
 
 
+def _name_mark(name: str) -> int:
+    """What a cursor holds beside the beginning of a long name (`_name_place`): a fingerprint of the whole name, so a
+    device whose name changed behind the beginning is told from one that kept it. Always above 1, what a cursor named in
+    this place before it held a fingerprint."""
+    return 2 + int.from_bytes(sha256(name.encode()).digest()[:8])
+
+
 def _by_name(view: View, numbers: list[int], page: ordered.Wanted, *, descending: bool) -> ordered.Page[int]:
     """The page of `numbers`, which stand in the order of their names, the newest of one name first. Its cursor names
     the last row by its name (`_name_place`) and its ID, never by a place among the names, which every build counts
-    anew. A cursor holds a long name in part only: the page goes on behind the device of that ID as it stands now. One
-    that left or has another name gives the place in front of the long names of that beginning: their devices may come
-    a second time, none is left out."""
+    anew. A cursor holds a long name in part only, with a fingerprint of the whole (`_name_mark`): the page goes on
+    behind the device of that ID while it still has this name. One that left or has another name, also one with the
+    same beginning, gives the place in front of the long names of that beginning: their devices may come a second time,
+    none is left out."""
     index, sign = view.index, 1 if descending else -1
 
     def newest(number: int) -> int:
@@ -475,22 +484,28 @@ def _by_name(view: View, numbers: list[int], page: ordered.Wanted, *, descending
     def place(number: int) -> tuple[str, int, int]:
         return (*_name_place(_name(view.device(number))[0]), newest(number))
 
+    def named_by(number: int) -> str:
+        name = _name(view.device(number))[0]
+        beginning, long = _name_place(name)
+        return ordered.cursor((beginning, _name_mark(name) if long else 0, newest(number)))
+
     start = 0
     if page.before is not None:
-        beginning, long, named = ordered.parsed(page.before, (str, int, int))
+        beginning, mark, named = ordered.parsed(page.before, (str, int, int))
         last = int(named)
         key: Callable[[int], ordered.Key] = place
         after: ordered.Key = (beginning, 0, last)
-        if long:
+        if mark:
             ranks = index["by_name"]
             row = index.numbers.get(str(UUID(int=sign * last))) if 0 <= sign * last < 1 << 128 else None
-            if row is not None and _name_place(_name(view.device(row))[0]) == (beginning, 1):
+            name = "" if row is None else _name(view.device(row))[0]
+            if row is not None and _name_mark(name) == mark and _name_place(name) == (beginning, 1):
                 key, after = (lambda number: (ranks[number], newest(number))), (ranks[row], last)
             else:
                 after = (beginning, 1, sign << 128)
         start = bisect_left(numbers, True, key=lambda n: key(n) < after if descending else key(n) > after)
     kept, more = paging.cut(numbers[start : start + page.limit + 1], page.limit)
-    return ordered.Page(kept, ordered.cursor(place(kept[-1])) if more else None, len(numbers))
+    return ordered.Page(kept, named_by(kept[-1]) if more else None, len(numbers))
 
 
 def _state(device: dict[str, Any]) -> tuple[int]:

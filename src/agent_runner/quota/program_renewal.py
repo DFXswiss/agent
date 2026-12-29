@@ -590,17 +590,23 @@ class ProgramRenewer(OwnLogins):
         if known is not None and known[0] != version:
             del self.facts[record_id]
 
+    @staticmethod
+    def _login_judged(record: subscriptions.Subscription, version: int) -> Login:
+        """The login the facts of `version` are of. They may be of a newer version than the `record` last read: then
+        the version alone tells the login."""
+        return record.id, version, record.login[2] if record.version == version else None
+
     def _judged(
-        self, owner: str, record_id: str, known: tuple[int, need.Facts], token: need.Need | None, now: float
+        self, owner: str, login: Login, found: need.Facts, token: need.Need | None, now: float
     ) -> need.Need | None:
-        """What the record needs (`known`: its version and facts), marked for the monitoring (`need.Watch`): what its
+        """What the record needs (`login` with its facts `found`), marked for the monitoring (`need.Watch`): what its
         `token` needs (`_need`), else its address (`need.with_address`)."""
-        version, found = known
+        record_id, version, _sig = login
         refused = self.readings.get(record_id) == (version, True)
         unread = self.unread.get(record_id) if found.token else None
         measured = found.token and not refused and unread is None
         need.watch_for(self.context, WATCH).mark(record_id, token or unread, now, measured=measured)
-        return need.with_address(self.context, self.desired, (owner, record_id, version), token, found=found)
+        return need.with_address(self.context, self.desired, owner, login, token, found=found)
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
         """Report what each record of an owner needs, and log in again what the platform can (module docstring)."""
@@ -609,7 +615,8 @@ class ProgramRenewer(OwnLogins):
             if known is None or record is None:
                 continue
             at = reading.current(self.context, now)
-            if need.waits(self.context, self.desired, (owner, record_id, known[0])):
+            login = self._login_judged(record, known[0])
+            if need.waits(self.context, self.desired, owner, login):
                 continue
             await self.restore(record)
             # after a login that worked, `known` may still be the version before it: no second login in this round
@@ -618,7 +625,7 @@ class ProgramRenewer(OwnLogins):
             token = await self._need(record, found, now, refused=self.readings.get(record_id) == (version, True))
             if token is not None and token.blocker != unattended.MAILBOX_MISSING and not renewed:
                 self.start(record, now)
-            wanted = self._judged(owner, record_id, known, token, now)
+            wanted = self._judged(owner, login, found, token, now)
             if need.told(self.sent.get(record_id), version, wanted, now):
                 continue
             read = self.readings.get(record_id)
@@ -639,9 +646,7 @@ class ProgramRenewer(OwnLogins):
             item |= reading.copy_of(self.desired, record.record)
             if wanted is not None:
                 item["need"] = wanted.body()
-            # the facts may be of a newer version than the record last read: then the version alone tells the login
-            sig = record.login[2] if record.version == version else None
-            if not await self._enqueue(item, (record_id, version, sig)):
+            if not await self._enqueue(item, self._login_judged(record, version)):
                 continue  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
             self.sent[record_id] = (version, wanted, now)
             if wanted is not None:
@@ -658,21 +663,27 @@ class ProgramRenewer(OwnLogins):
 
     async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> renewal.Outcome:
         """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
-        usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported; a
-        `403` names no need, keeps the one of a `401` for the same version and withdraws one of another version, also
-        after a restart (`refusals`); nothing towards a hub that keeps no need of these records by ID."""
+        usage endpoint refused the login with, None when it did not. Only what is `SETTLED` counts and is reported, so
+        nothing of a refused login that was `REPLACED` meanwhile; a `403` names no need, keeps the one of a `401` for
+        the same version and withdraws one of another version, also after a restart (`refusals`); nothing towards a hub
+        that keeps no need of these records by ID."""
         if not self.by_id:
             return renewal.Outcome.SETTLED
         await self._seen(item.login)
         watch = need.watch_for(self.context, WATCH)
         known = await refusals.known(self.context, item.id)
-        if refusal == 401 and self._renewable(item) and not await self._settles(item, known, now):
-            if await self._renew_now(item, now):
-                return renewal.Outcome.RENEWED
-            if self._postponed(item, now):
-                self.unread[item.id] = need.WAITING
-                watch.waits(item.id, now)
-                return renewal.Outcome.WAITS
+        renews = refusal == 401 and self._renewable(item) and not await self._settles(item, known, now)
+        if renews and await self._renew_now(item, now):
+            return renewal.Outcome.RENEWED
+        if refusal is not None and not await self._stands(item):
+            # replaced while it was read or renewed: what is known by now is of the login in its place, also under the
+            # same ID and version, and the refusal says nothing about that one
+            _line(self.context, f"program_answer_dropped id={item.id} status={refusal}")
+            return renewal.Outcome.REPLACED
+        if renews and self._postponed(item, now):
+            self.unread[item.id] = need.WAITING
+            watch.waits(item.id, now)
+            return renewal.Outcome.WAITS
         refused = refusal == 401 or (refusal == 403 and known.refused == item.version)
         await refusals.settled(self.context, item.id, item.version, now, refused=refused)
         if refusal == 403 and not refused:
@@ -687,6 +698,11 @@ class ProgramRenewer(OwnLogins):
             await self.login_refused(item, now)
         await self._guarded(Step(item.owner, "need"), now, self._report(item.owner, [item.id], now))
         return renewal.Outcome.SETTLED
+
+    async def _stands(self, item: subscriptions.Subscription) -> bool:
+        """The record still holds the very login `item` (`subscriptions.stands`)."""
+        async with store_session(self.context.pool) as conn:
+            return await subscriptions.stands(conn, item.owner, item.login)
 
     async def _pending(self, item: subscriptions.Subscription) -> Pending | None:
         """The pending renewal of the record."""

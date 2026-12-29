@@ -194,14 +194,18 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert address == "gpt@example.com"
     row = hub.credentials[(account.id, "openai_subscription")]
     assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
-    # `credentials list` shows of the subscription login only its expiry (`creds.summary`), never the token
+    # `credentials list` shows of the login its address, its kind and its expiry, never the token
     code, listing = tool.run("credentials", "list")
     assert code == 0, listing
     listed = {row["kind"]: row for row in listing["credentials"]}
     assert set(listed) == {"openai_api_key", "openai_subscription"}
     login = listed["openai_subscription"]
     assert login["status"] == "verified"
-    assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {"expires_at"}
+    assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {
+        "email",
+        "origin",
+        "expires_at",
+    }
     assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
     assert STORED_TOKEN not in json.dumps(listing)
 

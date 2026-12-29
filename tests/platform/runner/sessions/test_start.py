@@ -102,7 +102,9 @@ def test_start_runs_steps_one_to_five_with_transitions_and_contract_requests(rig
         assert "vm_id" not in bodies[0]
         assert {b["vm_id"] for b in bodies[1:]} == {"vm-00000001"}
         assert "model_access" not in bodies[1]
-        assert bodies[1]["agent_version"] == CLAUDE
+        # the version of the program that runs, from the step on that records the program
+        assert "agent_version" not in bodies[1]
+        assert {b["agent_version"] for b in bodies[2:]} == {CLAUDE}
         assert bodies[2]["model_access"] == "platform"
         assert bodies[2]["model_id"] == "deepseek/deepseek-v4.1-flash-1017"
         assert found.guest.names() == ["health", "create_session", "put_credential"]

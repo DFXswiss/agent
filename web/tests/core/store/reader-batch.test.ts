@@ -64,6 +64,23 @@ describe('batched writes', () => {
     expect(clock.timers).toEqual([]);
   });
 
+  it('hands every event of a read to the caller as it is settled, also one the store holds or has evicted', async () => {
+    await reader.ingest(ORG, SCOPE, [stored(1)]);
+    vi.mocked(reader.read).mockImplementationOnce(async (entry) => {
+      store.update('events', () => ({})); // evicted before its settled state was written
+      return { ...entry, status: 'verified', header: { id: `id-${entry.scopeSeq}` }, body: {} };
+    });
+    const seen: [number, string][] = [];
+    await reader.ingest(ORG, SCOPE, [stored(1), stored(2)], {
+      each: (entry) => seen.push([entry.scopeSeq, entry.status]),
+    });
+    expect(seen).toEqual([
+      [1, 'verified'],
+      [2, 'verified'],
+    ]);
+    expect(store.getState().events).toEqual({});
+  });
+
   it('collects deferred deliveries until the frame timer writes them', async () => {
     for (const seq of [1, 2, 3]) await reader.ingest(ORG, SCOPE, [stored(seq)], { defer: true });
     expect(statuses()).toEqual([]);

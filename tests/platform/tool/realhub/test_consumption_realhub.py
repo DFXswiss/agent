@@ -7,6 +7,7 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
+from agent_hub.consumption import figures
 from tests.platform.hub.orgs.support import new_id
 
 from .support import RealHub, pair, person, run_ok
@@ -57,6 +58,11 @@ def test_task_usage_and_the_orders_by_consumption(real: RealHub) -> None:
     assert total["tokens"] == sum(row["tokens"] for row in usage["sessions"])
     assert usage["models"][0]["model_id"] is None  # the counters were written without the per-model rows
     assert usage["runtime"]["sessions_ms"] == total["runtime_ms"] == 40 * 60_000
+
+    # the lists read the figures the job `consumption.task_figures` keeps, which the tests' hub does not run
+    with real.harness.pool.connection() as connection:
+        now = real.harness.clock()
+        figures.refresh(connection, figures.at_work(connection, now), now)
 
     def ids(*argv: str) -> list[str]:
         return [str(row["task_id"]) for row in run_ok(ada.tool, "task", *argv)["tasks"]]

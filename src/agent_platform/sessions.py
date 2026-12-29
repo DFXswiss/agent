@@ -190,7 +190,8 @@ FAMILY_TEXT = {
 
 def binding_of(row: dict[str, Any]) -> dict[str, Any] | None:
     """The binding of a session row (ADR-791) with its sentence (`text`): the provider family that may serve it and
-    the model it runs for its lifetime; None while it is not bound, from an older hub and for a malformed one."""
+    the model it runs for its lifetime, by the name the hub sends with it (`model_label`); None while it is not bound,
+    from an older hub and for a malformed one."""
     found = row.get("binding")
     if not isinstance(found, dict) or found.get("family") not in FAMILY_TEXT:
         return None
@@ -198,7 +199,9 @@ def binding_of(row: dict[str, Any]) -> dict[str, Any] | None:
     if model is not None and not isinstance(model, str):
         return None
     family = str(found["family"])
-    shown = "the family's default model" if model is None else model
+    label = found.get("model_label")
+    named = label if isinstance(label, str) and label else model
+    shown = "the family's default model" if model is None else named
     return {"family": family, "model_id": model, "text": f"{shown} on {FAMILY_TEXT[family]}, for the whole session"}
 
 

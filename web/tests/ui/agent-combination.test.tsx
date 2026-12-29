@@ -13,6 +13,7 @@ import { join } from 'node:path';
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
+import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
 import { errorOf, HubError } from '../../src/core/net/signedFetch';
@@ -581,16 +582,22 @@ describe('the agent on the task page', () => {
     expect(screen.getByTestId('task.terminal')).toHaveAccessibleName(name);
   });
 
-  it('shows nothing of the agent of a Claude Code task while the switch is off', async () => {
-    await page({ combination: { ...CLAUDE, model_id: null }, on: false });
-    expect(screen.queryByTestId('task.combination')).toBeNull();
-    expect(screen.getByTestId('task.tabs')).toHaveTextContent('Claude Code');
-    cleanup();
-    // a task of another program shows its agent also while the switch is off
-    await page({ combination: { ...CODEX, model_id: null }, on: false });
-    expect(screen.getByTestId('task.combination')).toBeInTheDocument();
-    cleanup();
-    // an older hub names no combination: nothing
+  it.each(SUBSCRIPTIONS)(
+    'shows the agent of a task on a $kind also while the switch is off',
+    async ({ program, family }) => {
+      const combination = {
+        agent_program: program,
+        provider_family: family,
+        access_kind: 'subscription',
+        model_id: null,
+      };
+      await page({ combination, on: false });
+      expect(screen.getByTestId('task.combination')).toHaveAttribute('data-program', program);
+      expect(screen.getByTestId('task.combination')).toHaveAttribute('data-family', family);
+    },
+  );
+
+  it('shows nothing of the agent where an older hub names none', async () => {
     await page({});
     expect(screen.queryByTestId('task.combination')).toBeNull();
   });
@@ -630,7 +637,7 @@ describe('the agent on the task page', () => {
     );
   });
 
-  it('shows the card also for a Claude Code task while the switch is off, and none for another failure', async () => {
+  it('shows the card also while the switch is off, and none for another failure', async () => {
     await page({
       combination: { ...DFX, model_id: null },
       on: false,

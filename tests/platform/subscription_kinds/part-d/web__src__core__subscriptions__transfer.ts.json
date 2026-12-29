@@ -2,6 +2,6 @@
   "source": "web/src/core/subscriptions/transfer.ts",
   "why": "A move into an organization has a path of its own for each kind.",
   "found": {
-    "provider": 5
+    "provider": 4
   }
 }

@@ -6,7 +6,8 @@
   pin first), then the newest activity; with `task` only that task (`404` when it is not listed). Each task with its
   row, the caller's `pinned_at` and its `creator` (`starts(hub).creators[task]`, else the person who created it: its
   `owner_id`, as the task's first `task.meta` is the owner's in the double); its sessions oldest first with ID, task,
-  parent, model and start time. `starts(hub).limit` cuts the tasks like the hub's 200 (`more` counts the rest). Each
+  parent, model (with `model_label` where the row has one, as an older hub sends none) and start time.
+  `starts(hub).limit` cuts the tasks like the hub's 200 (`more` counts the rest). Each
   task names its `group` (`starts(hub).groups[task]`, else none) and `creators` the figures of each creator's card as
   the hub counts them (distinct tasks, per group), none in a cut read; `starts(hub).older` answers as an older hub.
 - `PUT` / `DELETE /v1/tasks/{task}/pin` (a task the caller reads, else `404`): `starts(hub).pins[(user, task)]`; a
@@ -131,7 +132,11 @@ def install(hub: HubFake) -> None:
             "generated_at": now_ms_text(),
             "tasks": tasks,
             "more": more,
-            "sessions": [{name: session.get(name) for name in SESSION_FIELDS} for session in sessions],
+            "sessions": [
+                {name: session.get(name) for name in SESSION_FIELDS}
+                | {name: value for name, value in session.items() if name == "model_label"}
+                for session in sessions
+            ],
             "sessions_cut": False,
             # the head's figures as the hub counts them (most used model first, then by model)
             "totals": {

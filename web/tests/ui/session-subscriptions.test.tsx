@@ -1,9 +1,10 @@
-// U-WEB-session (ADR-103 section 5, the owner's bug of 2026-12-04): the session detail names below its facts the Claude
-// subscriptions that served the session (`GET /v1/sessions/{id}` `subscriptions`) with their figures and the one in use
+// U-WEB-session (ADR-103 section 5, the owner's bug of 2026-12-04): the session detail names below its facts the
+// subscriptions of either provider that served the session (`GET /v1/sessions/{id}` `subscriptions`) with their figures and the one in use
 // now; a session on no subscription says so with its access; an older hub and a malformed block say "not reported"
 // while the rest of the detail stays.
 import { cleanup, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
 import { loadSession } from '../../src/core/store/slices/sessions';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
@@ -14,10 +15,11 @@ import { MAIN, mount, TASK } from './chat-world';
 const SUB = '0190f000-0000-7000-8000-000000000801';
 const OWNER = '0190f000-0000-7000-8000-0000000000c9';
 
-const served = {
+const servedBy = (provider: string) => ({
   subscription_id: SUB,
   owner_id: OWNER,
   primary: false,
+  provider,
   first_at: '2026-12-04T10:00:00.000Z',
   last_at: '2026-12-04T10:05:00.000Z',
   requests: 2,
@@ -27,7 +29,7 @@ const served = {
   cache_write_tokens: 5,
   tokens: 100,
   token_share: 1,
-};
+});
 
 /** The session's `subscriptions` block, its served entries with the address the hub returns with each (`address`):
  *  `SUB` sealed for the organization's members, any other one with an address that does not open here. */
@@ -74,11 +76,13 @@ describe('the cards of the session page (the DFX Work design)', () => {
   });
 });
 
-describe('the subscriptions of a session', () => {
+describe.each(SUBSCRIPTIONS)('the subscriptions of a session on a $kind', ({ family: provider }) => {
+  const served = servedBy(provider);
+
   it('names the subscription in use now with its figures', async () => {
     await page({
       access: 'subscription',
-      current: { subscription_id: SUB, owner_id: OWNER, primary: false },
+      current: { subscription_id: SUB, owner_id: OWNER, primary: false, provider },
       served: [served],
       unattributed_tokens: 0,
     });
@@ -97,7 +101,7 @@ describe('the subscriptions of a session', () => {
     const FORMER = '0190f000-0000-7000-8000-0000000000c8';
     await page({
       access: 'subscription',
-      current: { subscription_id: SUB, owner_id: OWNER, primary: false },
+      current: { subscription_id: SUB, owner_id: OWNER, primary: false, provider },
       served: [
         { ...served, tokens: 60, token_share: 0.6 },
         { ...served, owner_id: FORMER, tokens: 40, token_share: 0.4 },

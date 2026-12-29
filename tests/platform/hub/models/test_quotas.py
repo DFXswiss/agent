@@ -7,9 +7,12 @@ from __future__ import annotations
 import json
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
-from agent_hub.models import quotas
+from agent_hub.models import limits, quotas
+from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTIONS
+from agent_hub.subscriptions.reported import by_owner
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history
 from tests.platform.hub.models.support import Keys
@@ -17,6 +20,9 @@ from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries
 from tests.platform.hub.tasks.support import audit_rows
 from tests.platform.hub.usage.support import window
 from tests.platform.hub.walking import refused, walk
+from tests.platform.kind_cases import each_kind
+
+NOTHING: Json = {"windows": [], "unreadable": None, "limited": None}
 
 
 def test_the_binding_window_and_the_state_of_one_subscription() -> None:
@@ -243,7 +249,7 @@ def test_the_latest_limit_is_kept_and_released(keys: Keys) -> None:
 
 def test_the_quotas_of_an_org_without_anything(keys: Keys) -> None:
     assert _quotas(keys) == {
-        "own": {"windows": [], "unreadable": None, "limited": None},
+        "own": {**NOTHING, "providers": [{"provider": entry.family, **NOTHING} for entry in SUBSCRIPTIONS]},
         "operator": {"granted": False, "subscriptions": []},
         "platform": {"available": False},
     }
@@ -375,3 +381,47 @@ def test_the_quotas_of_an_org_are_read_by_pages(keys: Keys) -> None:
     assert refused(writer.browser, path, part="own") == ["/part"]
     assert refused(writer.browser, path, before="x") == ["/before"]
     assert refused(writer.browser, path, part="subscriptions", before="x") == ["/before"]
+
+
+@each_kind()
+def test_a_limit_of_an_own_subscription_is_named_at_its_provider(keys: Keys, subscription_kind: str) -> None:
+    """`own.providers`: the central limit of the caller's own subscription is at the provider it is of, until its
+    release, and at no other one."""
+    now, entry = keys.hub.clock(), BY_KIND[subscription_kind]
+    key = limits.own_key(UUID(keys.bill.scene.writer.id), None if by_owner(subscription_kind, True) else entry.family)
+    until = now + timedelta(hours=1)
+    keys.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'exhausted', %s, %s, %s, %s, %s, %s)",
+        new_id(),
+        key,
+        now,
+        until,
+        keys.org,
+        new_id(),
+        new_id(),
+        now,
+    )
+    found = {row["provider"]: row for row in _quotas(keys)["own"]["providers"]}
+    assert found.pop(entry.family) == {
+        **NOTHING,
+        "provider": entry.family,
+        "limited": {"at": format_time(now), "until": format_time(until), "readable": True},
+    }
+    assert all(row["limited"] is None for row in found.values())
+    # once it passed no provider names it, wherever it is kept; the field for older clients keeps the latest one
+    passed = now - timedelta(seconds=1)
+    keys.execute("UPDATE hub.access_limit SET at = %s, until = %s", now - timedelta(hours=1), passed)
+    if by_owner(subscription_kind, True):
+        keys.execute(
+            "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
+            " VALUES (%s, %s, %s, true, %s, %s)",
+            keys.bill.scene.writer.id,
+            now - timedelta(hours=1),
+            passed,
+            keys.device.id,
+            now,
+        )
+    own = _quotas(keys)["own"]
+    assert [row["limited"] for row in own["providers"]] == [None] * len(SUBSCRIPTIONS)
+    assert (own["limited"] is None) is not by_owner(subscription_kind, True)

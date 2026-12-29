@@ -2072,6 +2072,39 @@ describe("the person's own act (ADR-3726)", () => {
     expect(screen.queryByTestId('release.approve.github')).toBeNull();
   });
 
+  it('shows the first ten open conditions on the pull request, and all of them on a step of the approval', async () => {
+    const conditions = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
+    const made = await ready({ lock: 'checks_red', own: own({ conditions }) });
+    inApp(made.t, made.auth.credentials, null);
+    await screen.findByTestId('release.approve.open');
+    expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(10);
+    // nothing waits here: neither the buttons of the pages nor the word that every one has to be seen
+    expect(screen.queryByTestId('release.own.conditions.next')).toBeNull();
+    expect(screen.queryByTestId('release.own.conditions.unseen')).toBeNull();
+    const all = screen.getByTestId('release.own.conditions.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    fireEvent.click(all);
+    await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(12));
+    expect(screen.getByTestId('release.sign.conditions.title')).toHaveTextContent('Open conditions of');
+    fireEvent.click(screen.getByTestId('release.sign.conditions.back'));
+    // to have read the list there opens no button: the page of the approval still pages through them
+    expect(await give()).toBeDisabled();
+  });
+
+  it('says on that step that nothing holds the release, and that the overview could not be read', async () => {
+    const made = await ready({});
+    onPage(made, 'conditions');
+    await waitFor(() =>
+      expect(screen.getByTestId('release.sign.conditions.empty')).toHaveTextContent('No condition holds this release'),
+    );
+    cleanup();
+    made.hub.overview = () => {
+      throw new HubError('unavailable', 503);
+    };
+    onPage(made, 'conditions');
+    expect(await screen.findByTestId('release.sign.conditions.failed')).toBeVisible();
+  });
+
   it('keeps the button off until every page of the open conditions was opened', async () => {
     const conditions = Array.from({ length: 11 }, (_, at) => `failed: platform / job-${at}`);
     const made = await ready({ lock: 'checks_red', own: own({ conditions }) });

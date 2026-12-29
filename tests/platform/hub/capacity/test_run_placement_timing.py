@@ -8,7 +8,9 @@ workgroup, online and with a fresh load score, `TASKS` tasks, `SESSIONS` ended a
 sold that announced `run.placed`, and `MAINS` idle main sessions on the scene's device, each with a `test.run` of its
 own.
 
-Measured, `TRIES` calls each, at the hub (`HubTime`):
+Measured, `TRIES` calls each, at the hub (`HubTime`). No request judges a ticket (V23): the hub's worker does after the
+answer and the next poll tells it, so an admission below is these two requests and its figure the slower one
+(`told.Told`):
 
 - `run admission, placed`: a new run ticket judged in full - the operation verified, every device of the workgroup
   ranked, the bookings of all of them read at once - and placed on the least occupied device;
@@ -71,6 +73,7 @@ from tests.platform.hub.capacity.test_work_start_timing import (
     _estate,
     _mains,
 )
+from tests.platform.hub.capacity.told import Told
 from tests.platform.hub.conftest import HubDatabase, root_private_key
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.images.occupancy_switch import Switched
@@ -208,6 +211,7 @@ def _relay_history(desk: Desk, fleet: Fleet, mains: list[str]) -> list[Any]:
 
 @pytest.mark.timing
 @pytest.mark.timeout(1800)
+@pytest.mark.usefixtures("work_starts_left")
 def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
     world: World,
     *,
@@ -226,7 +230,7 @@ def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
     assert stack is not None
     hub_time = HubTime(stack)
     monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
-    caller = fleet.client(scene.device)
+    caller = Told(fleet.client(scene.device), hub_time)
     figures: dict[str, list[float]] = {}
     answers: dict[str, list[str]] = {}
 
@@ -237,7 +241,7 @@ def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
                 prepare(index)
             before = len(hub_time.seconds)
             state = call(index)
-            assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+            assert len(hub_time.seconds) == before + 1, "a measured call leaves exactly one figure"
             figures[name].append(hub_time.seconds[-1])
             answers[name].append(state)
 
@@ -255,7 +259,8 @@ def test_the_calls_of_placed_runs_answer_within_100_ms_at_production_volume(
             },
         )
         assert response.status_code == 200, response.text
-        return dict(response.json())
+        # a due poll names the rollout, the one that tells the judgement after it is no due one (`_no_target`)
+        return {**{name: caller.first[name] for name in ("rollout",) if name in caller.first}, **response.json()}
 
     placed: list[dict[str, Any]] = []
 

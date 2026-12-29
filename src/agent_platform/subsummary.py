@@ -68,6 +68,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.encoding import format_time
+from agent_runner.subscription_kinds import SUBSCRIPTIONS
 
 
 def now_ms() -> int:
@@ -87,9 +88,9 @@ SORTS = ("name", "least-free", "usable-again")
 """The choices of "Sorted by" (2026-12-04), the page's default first."""
 HUB_ORDER = {"least-free": "least_free", "usable-again": "usable_again"}
 CATEGORY_NAMES = {"workspace": "DFX Workspace", "view": "View only"}
-PROVIDER_NAMES = {"claude": "Claude", "openai": "ChatGPT"}
-"""A provider by ID: its name (`PROVIDERS` of `web/src/core/subscriptions/subscriptions.ts`); unknown IDs name
-themselves."""
+PROVIDER_NAMES = {entry.family: entry.name for entry in SUBSCRIPTIONS}
+"""A provider by ID: the name of its subscriptions, from the registry of the kinds as `providerName` of
+`web/src/core/subscriptions/subscriptions.ts`; unknown IDs name themselves."""
 RANGES = {
     "1h": (3_600, 300),
     "5h": (18_000, 300),

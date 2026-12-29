@@ -16,6 +16,7 @@ import {
   allowedMethods,
   askedOf,
   askPull,
+  loadAct,
   loadActs,
   loadRuns,
   nameAccountId,
@@ -32,9 +33,13 @@ import {
 import type { Signed } from '../../../src/core/release/releaseApproval';
 import { sealRelease } from '../../../src/core/release/releaseOwn';
 import { checkResponseBody, validRequestBody } from '../../../src/core/requests/bodies';
+import { deviceKeys, devicesFor } from '../../../src/core/requests/client';
+import { setLog } from '../../../src/core/store/slices/orgs';
 import { WEB_DIR } from '../../helpers';
+import { actor } from '../log/world';
 import { taskWorld } from '../tasks/world';
 import {
+  ACT_ID,
   actRow,
   connectAccount,
   actsPage,
@@ -277,6 +282,10 @@ describe('a pull request outside the kept repositories', () => {
     const { outside: _none, ...older } = actsPage();
     t.client.on(`GET ${actsRoute(t)}`, () => older);
     expect(await loadActs(t.context, t.org, PULL)).toMatchObject({ state: 'open', outside: null });
+    // one that refuses every method a rule excludes names none
+    const { ruled: _ruled, ...read } = outside();
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ outside: read }));
+    expect(await loadActs(t.context, t.org, PULL)).toMatchObject({ outside: { methods: read.methods, ruled: [] } });
   });
 
   it('is null for an organization that is not theirs, and every other refusal is said', async () => {
@@ -335,12 +344,28 @@ describe('the page of a pull request', () => {
     ['an unknown merge method', { outside: outside({ methods: ['octopus'] }) }],
     ['a list of no merge method', { outside: outside({ methods: [] }) }],
     ['a proposed method out of form', { outside: outside({ method: 'octopus' }) }],
+    ['an unknown method a rule excludes', { outside: outside({ ruled: ['octopus'] }) }],
+    ['no list of the methods a rule excludes', { outside: outside({ ruled: null }) }],
     ['a kept pull request without facts', { ...unreadPage(), outside: null }],
     ['a read one without facts', { ...unreadPage(), outside: outside() }],
   ])('refuses %s', async (_name, change) => {
     const t = await taskWorld();
     t.client.on(`GET ${actsRoute(t)}`, () => (change === null ? null : actsPage(change)));
     await expect(loadActs(t.context, t.org, PULL)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+});
+
+describe('one act', () => {
+  it('is read by its ID, and an answer of another one is refused', async () => {
+    const t = await taskWorld();
+    const made = actRow(t.me.id, { act: 'rerun', head_sha: null, state: 'done', outcome: 'done' });
+    const route = `GET ${actsRoute(t)}/${ACT_ID}`;
+    t.client.on(route, () => ({ act: made }));
+    expect(await loadAct(t.context, t.org, ACT_ID)).toEqual(made);
+    for (const answer of [null, { act: null }, { act: { ...made, id: ACT_ID.replace(/e1$/, 'e2') } }]) {
+      t.client.on(route, () => answer);
+      await expect(loadAct(t.context, t.org, ACT_ID)).rejects.toMatchObject({ code: 'unavailable' });
+    }
   });
 });
 
@@ -441,6 +466,61 @@ describe('the proof of the account', () => {
     await withExecutor(t, { online: false });
     expect(await proveAccount(t.context, { org: t.org })).toBe(false);
     expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+  });
+
+  /** An executor the verified logs do not know, which the hub orders first; it lists it in two organizations. */
+  const UNCONFIRMED = '00000000-0000-7000-8000-000000000001';
+  const besides = (t: Awaited<ReturnType<typeof taskWorld>>, row: Record<string, unknown>) => {
+    const first = { ...row, device_id: UNCONFIRMED, online: true };
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [first, first, row],
+      central: [UNCONFIRMED, row.device_id],
+    }));
+  };
+
+  it('asks the next online executor when the keys of the preferred one are not confirmed', async () => {
+    const t = await taskWorld();
+    const { device, row } = await withExecutor(t);
+    besides(t, row);
+    expect((await devicesFor(t.context, 'person_act', { org: t.org })).preferred).toBe(UNCONFIRMED);
+    withProof(t, device, true);
+    expect(await proven(t)).toBe(true);
+    const sent = t.client.of('POST /v1/device-requests').map((call) => (call.body as { envelope: Envelope }).envelope);
+    expect(sent).toHaveLength(1);
+    const plain = await openRequest(device.identity.kem, sent[0]!, t.me.identity.sigPublic());
+    expect(JSON.parse(fromUtf8(plain))).toEqual({ kind: 'github' });
+  });
+
+  it('is none when the next executor is offline, and nothing is sent', async () => {
+    const t = await taskWorld();
+    const { row } = await withExecutor(t, { online: false });
+    besides(t, row);
+    expect(await proveAccount(t.context, { org: t.org })).toBe(false);
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+  });
+
+  it('asks no second executor after an answer of the preferred one', async () => {
+    const t = await taskWorld();
+    const { device, row } = await withExecutor(t);
+    const second = await actor('dev-central-2');
+    await t.world.admitDevice(t.me, second, [t.wg]);
+    setLog(t.store, t.org, t.world.log!);
+    const both = [device, second];
+    // the second one could be asked as well: it is online, and the verified logs confirm its keys
+    for (const { id } of both) expect(deviceKeys(t.store, id)).not.toBeNull();
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: both.map(({ id }) => ({ ...row, device_id: id })),
+      central: both.map(({ id }) => id),
+    }));
+    const { devices, preferred } = await devicesFor(t.context, 'person_act', { org: t.org });
+    expect(devices.map((item) => item.online)).toEqual([true, true]);
+    withProof(
+      t,
+      both.find(({ id }) => id === preferred)!,
+      false,
+    );
+    expect(await proven(t)).toBe(false);
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(1);
   });
 });
 

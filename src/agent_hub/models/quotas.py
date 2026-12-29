@@ -3,8 +3,10 @@
 `org_quotas(connection, org, user, now=..., window=..., platform=...)` answers, for a member of the org (the caller
 checks `org:member`):
 
-- `own`: the caller's own subscription - its quota windows (as `GET /v1/me/quotas`), since when it refuses the read
-  (`unreadable`) and the latest observed limit (`limited`, `hub.quota_limit`).
+- `own`: `providers` names the caller's own subscription of every registered kind with its provider, its quota windows,
+  since when it refuses the read (`unreadable`) and its latest limit (`limited`; `agent_hub.models.own_quotas`).
+  `windows`, `unreadable` and `limited` beside it are the same of the one kind whose reading is kept with its owner,
+  for older clients.
 - `operator`: `granted` when the verified platform log grants the organization the operator's subscriptions (the
   latest `org_operator_subscriptions`, ADR-079): the further subscriptions its owner released for the pool then serve
   its sessions (`agent_hub.subscriptions.shared`). `subscriptions` is always empty: it listed the token files of the
@@ -52,8 +54,8 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
+from agent_hub.models.own_quotas import kept_with_owner, own_quotas, reported_limit
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
-from agent_hub.usage.routes import quota_rows
 
 Connection = psycopg.Connection[Any]
 WHOLE = ("five_hour", "seven_day")
@@ -62,10 +64,6 @@ MODEL_WEEK = "weekly:"
 FABLE = "fable"
 FAMILIES = (FABLE, "opus", "sonnet", "haiku")
 """The model families a week per model can count for (ADR-641 section 6)."""
-
-
-def _when(value: datetime | None) -> str | None:
-    return None if value is None else format_time(value)
 
 
 def is_fable(window: str) -> bool:
@@ -273,18 +271,15 @@ def unread(value: dict[str, Any] | None, reading: Mapping[str, Any] | None) -> d
     return {"usable": False, "binding": None, "release": None}
 
 
-def _own(connection: Connection, user: UUID) -> dict[str, Any]:
-    """The `own` part: the windows, since when it is not readable and the latest observed limit."""
-    unreadable = connection.execute("SELECT since FROM hub.quota_unreadable WHERE owner_id = %s", (user,)).fetchone()
-    limit = connection.execute(
-        "SELECT at, until, readable FROM hub.quota_limit WHERE owner_id = %s", (user,)
-    ).fetchone()
+def _own(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
+    """The `own` part (module docstring)."""
+    providers = own_quotas(connection, user, now)
+    older = kept_with_owner(providers)
     return {
-        "windows": quota_rows(connection, user),
-        "unreadable": None if unreadable is None else {"since": format_time(unreadable[0])},
-        "limited": None
-        if limit is None
-        else {"at": format_time(limit[0]), "until": _when(limit[1]), "readable": limit[2]},
+        "windows": older["windows"],
+        "unreadable": older["unreadable"],
+        "limited": reported_limit(connection, user),
+        "providers": providers,
     }
 
 
@@ -339,7 +334,7 @@ def org_quotas(
         if wanted.before is not None:
             ordered.parsed(wanted.before, (str, str))  # one no hub wrote stays `400 request_invalid`
         return {"part": wanted.part, "subscriptions": [], **ordered.Page([], None, 0).extra()}
-    own = _own(connection, user)
+    own = _own(connection, user, now)
     operator: dict[str, Any] = {"granted": granted, "subscriptions": []}
     if wanted is not None:
         own = {**own, "windows": own["windows"][: wanted.limit], "windows_total": len(own["windows"])}

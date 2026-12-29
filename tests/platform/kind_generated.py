@@ -94,6 +94,55 @@ def python_case(random: Random) -> tuple[str, list[str]]:
     return place, again
 
 
+IMPORTS = {
+    "a name": ("from agent_hub.SOURCE import VALUE as NAME", "NAME"),
+    "a module": ("import agent_hub.SOURCE as NAME", "NAME.VALUE"),
+    "a module of the package": ("from agent_hub import SOURCE as NAME", "NAME.VALUE"),
+}
+"""Every form of an import that binds one name, and how that name is read."""
+LATER = (
+    "from agent_hub.other import VALUE as NAME",
+    "import agent_hub.other as NAME",
+    "from agent_hub.source import VALUE as NAME",
+    "NAME = z",
+    "NAME = 'y'",
+    "for NAME in z: pass",
+)
+"""What binds the name of an import once more."""
+SITES = {
+    "between them": "FIRST\ny = @\nLAST",
+    "behind them": "FIRST\nLAST\ny = @",
+    "behind them, turned": "LAST\nFIRST\ny = @",
+    "in two branches": "if z:\n    FIRST\nelse:\n    LAST\ny = @",
+    "behind a failed import": "try:\n    FIRST\nexcept ImportError:\n    LAST\ny = @",
+    "beside a function that binds it": "FIRST\ndef put():\n    global NAME\n    LAST\ny = @",
+    "in a function": "def use(x):\n    FIRST\n    y = @\n    LAST",
+    "in a function beside a constant": "NAME = 'w'\ndef use(x):\n    FIRST\n    y = @\n    LAST",
+    "in a function beside a constant, turned": "NAME = 'w'\ndef use(x):\n    LAST\n    FIRST\n    y = @",
+    "in a function in it": "NAME = 'w'\ndef use(x):\n    FIRST\n    def deeper():\n        return @\n    LAST",
+    "in the default of a function in it": (
+        "NAME = 'w'\ndef use(x):\n    FIRST\n    def deeper(x, NAME=NAME):\n        return @"
+    ),
+    "in a class": "NAME = 'w'\nclass Rule:\n    FIRST\n    y = @\n    LAST",
+}
+"""Where a name is read that an import (`FIRST`) and another statement (`LAST`) bind."""
+SOURCES = {
+    "once": "VALUE = TEXT",
+    "first": "VALUE = TEXT\nVALUE = OTHER",
+    "last": "VALUE = OTHER\nVALUE = TEXT",
+    "by a function": "VALUE = OTHER\ndef put():\n    global VALUE\n    VALUE = TEXT",
+    "through another name": "PART = TEXT\nPART = OTHER\nVALUE = PART",
+}
+"""How the imported module binds the name to `TEXT`."""
+
+
+def import_case(form: str, site: str, last: str, source: str, use: str) -> tuple[str, str]:
+    """A source that reads an imported name in the expression `use` (its `NAME`), and the module it comes from."""
+    first, read = IMPORTS[form]
+    text = SITES[site].replace("@", use.replace("NAME", read)).replace("FIRST", first).replace("LAST", last)
+    return f"{text}\n".replace("SOURCE", "source"), f"{SOURCES[source]}\n"
+
+
 BOUND = (
     "const x",
     "let of",

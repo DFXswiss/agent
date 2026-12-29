@@ -9,6 +9,7 @@ import { createStore } from '../../../src/core/store';
 import { setIdentity, setProfile } from '../../../src/core/store/slices/me';
 import { blockOrg } from '../../../src/core/store/slices/orgs';
 import { KIND } from '../../../src/core/credentials/subscriptions';
+import { SUBSCRIPTIONS } from '../../../src/core/subscriptions/kinds';
 import {
   ageParts,
   freeLevel,
@@ -23,6 +24,7 @@ import {
   providerName,
   reading,
   RECORD_READS,
+  renewProgram,
   sharedOrg,
   sharedRows,
   shownEmail,
@@ -700,6 +702,9 @@ describe('names, colours and times', () => {
     expect(providerName('claude')).toBe('Claude');
     expect(providerName('openai')).toBe('ChatGPT');
     expect(providerName('mistral')).toBe('mistral');
+    // a link to renew a login names its family; any other value means the first of the registry
+    for (const { family } of SUBSCRIPTIONS) expect(renewProgram(family)).toBe(family);
+    expect(renewProgram('1')).toBe(SUBSCRIPTIONS[0].family);
   });
 
   it('shows the address of an own record, also once its login expired, and no placeholder without one', () => {

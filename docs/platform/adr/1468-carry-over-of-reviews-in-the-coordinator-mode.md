@@ -10,6 +10,8 @@ A comment from before the activation is never carried, and after the way back a 
 The coordinator counts a carried judgement as before, and section 6 is unchanged: auto-merge and `github.merge` count only a review of exactly the head, so the job of a closing the hub keeps as a record says that a person merges a carried head; the closing comment on GitHub does not (#3317).
 Since [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md) (2026-12-26) the hub carries the review records themselves over to a head that only takes the base branch in, for every task and also for the merge; this carry stays for the working mode beside it.
 Since 2026-12-27 that holds too when the merge conflicted in nothing but Markdown and CSV files, and at a head whose own commits change nothing but CSV files ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
+Amended on 2026-12-29: a head that changes no file against its base is judged `changed`, whatever its tree, because nothing of what was reviewed is left.
+No carry kept earlier counts for such a head either.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
