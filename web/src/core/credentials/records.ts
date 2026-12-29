@@ -29,7 +29,7 @@
 //   (`signature_invalid`). A subscription's record is stored only with its account's address in the same request
 //   (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent. A new token of a
 //   subscription of either kind keeps the owner's words and the mailbox of the record it replaces (`withKept`,
-//   PR-3381), as every login on a device does, and names whom it serves when it has a name or a note (`withSaidUse`).
+//   PR-3381), as every login on a device does, and names its owner when it has a name or a note and serves them (`withSaidUse`).
 //   `storeCredential` says as well whether the stored login serves the own sessions, by the body it sealed.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
@@ -602,16 +602,18 @@ function leavesOwnOut(kind: SubscriptionKind, body: Readonly<Record<string, unkn
 }
 
 /** `body` as a token entered by hand seals it (ADR-1882, "Built: a token entered by hand seals whom it serves"): one
- *  with a name or a note and no use gets the use it has without one, the owner or nobody, because only there a missing
- *  use means something else for each provider (`leavesOwnOut`). One without a name, a note and a use serves its owner
- *  for every provider and stays without: a runner from before `own_words` takes a record with a use for a further one. */
+ *  with a name or a note and no use that serves its owner says so with the owner's use, because only there a missing
+ *  use means something else for each provider (`leavesOwnOut`). One that serves nobody without a use stays without: a
+ *  sealed nobody is a choice of its owner, which a move to an organization keeps, where one without a use serves that
+ *  organization (`servedBy` of `subscriptions/transfer.ts`). One without a name, a note and a use serves its owner for
+ *  every provider and stays without: a runner from before `own_words` takes a record with a use for a further one. */
 function withSaidUse(
   kind: SubscriptionKind,
   body: Readonly<Record<string, unknown>>,
   owner: string,
 ): Readonly<Record<string, unknown>> {
-  if (body.use !== undefined || !hasWords(body)) return body;
-  return { ...body, use: leavesOwnOut(kind, body, owner) ? { pool: false, orgs: [] } : soleUse(owner) };
+  if (body.use !== undefined || !hasWords(body) || leavesOwnOut(kind, body, owner)) return body;
+  return { ...body, use: soleUse(owner) };
 }
 
 /** The non-secret part of a checked body (`validBody`) of a record of `owner`. */

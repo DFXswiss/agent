@@ -1344,7 +1344,7 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    Without this check the hub could give the own sessions a subscription its owner only measures or released to an organization.
    The first name or note of a primary record of either program therefore seals the use that names the owner alone, in the body and not in the request, where it would end the mark.
    The agent tool, the web and the login on the device do it only when the record had no name, note or use before; one that had is not given the permission, since it may be measured only.
-   A token of either program entered by hand keeps the use of the record it replaces and never widens it; where a name or a note stands without a use, it seals the one the record has without it ("Built: a token entered by hand seals whom it serves" below).
+   A token of either program entered by hand keeps the use of the record it replaces and never widens it; where a name or a note stands without a use and the own sessions run on the record, it seals the use that names the owner ("Built: a token entered by hand seals whom it serves" below).
    A choice of the use ends that permission together with the mark.
    Without a use a record of the first program with a name or a note is refused: a further one whose owner has not chosen its use looks the same, and no primary one with a name is older than this decision.
    A refused record is still measured and renewed; its owner chooses its use again, which makes it a further one, and logs in anew for the own sessions.
@@ -1446,17 +1446,31 @@ The answer also named the subscription, its use and the command that changes it 
 2. **One answer for both programs.**
    It names the record, its address and `use` with the command that changes it, or `own_sessions` false with what the person does then.
    The first program's `claude connect`, `claude sync` and `claude setup-token` give the same one.
-3. **A name or a note never stands without a use after such a write.**
+3. **A record with a name or a note that serves the own sessions says so with a use after such a write.**
    Only there a missing use means something else for each program (`operator.serves_owner`).
-   The agent tool and the web seal the use the record has without it: the person alone where the own sessions run on it, else nobody.
+   Where the own sessions run on the record, the agent tool and the web seal the use that names the person alone.
+   Where they do not, the record stays without a use.
+   A sealed nobody is a choice of its owner, which a move to an organization keeps; a record without a use serves the organization it moves to.
+   So a record of either program serves the organization after a token by hand and a move, and only one its owner set to nobody stays measured only.
+   `claude connect`, `claude sync` and `claude watch` write by the same rule.
    So nobody's use changes, and the runner and the hub read stored records as before.
    Every runner takes such a body: an older one takes the first program's record with a name for a further one already, with or without a use, and none misreads the second program's.
 4. **A record without a name, a note and a use stays without a use.**
    It serves the own sessions for both programs and at every runner.
    With a use a runner without `subscriptions.own_words` would take the first program's record for a further one, and the own sessions would lose the login there.
+5. **Without a primary record a token goes into the person's own further record of the same account, for both programs.**
+   The agent tool writes that record by its ID (`agent_platform.ownlogins`), and the answer names it with whom it serves.
+   It is the one of the same token, else one of the same address and no two different account IDs.
+   Of several, one with the same kind of login comes first, and a full login, which renews itself, comes last.
+   Its name, note, use and mailbox stay as they are, and one without a use stays without, because only its owner releases a further record.
+   Only the state that was compared is written; when it changed, the records are compared again, three times at most.
+   Without such a record the token becomes a new primary one, also when the account of an own record is not known, because a person asked for it.
+   An organization's record is never written this way.
+   The hub refuses an account that already is an organization's (`subscription_duplicate_account`) at the write of a primary record alone, for both programs.
+   A further record is no such duplicate, since it never comes first in the selection.
 
-What stays different: a record of the first program that sealed nobody this way is still measured only when it moves to an organization, where one without a use took the organization's.
-A token of the first program that finds no primary record goes into the person's further record of the same account; one of the second program becomes a new primary record.
+What stays different: the first program's token names no account ID, so its address alone decides; the second program's names both.
+The web writes the primary record of either program and looks for no further one.
 
 ## What remains before the preferred model applies
 

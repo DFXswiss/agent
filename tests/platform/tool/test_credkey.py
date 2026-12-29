@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import credentials, credkey, subaddresses, subscriptions
+from agent_platform import credentials, credkey, ownlogins, subaddresses, subscriptions
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -25,6 +25,7 @@ from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from tests.platform.kind_cases import ROOT, body_of, each_kind, own_mailboxes
 
 from .conftest import Tool, pair_user
+from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, User, now_ms_text
 from .teams import assign, decertify, grant_platform_access, join, private_org, team, wg_create
 
@@ -344,9 +345,11 @@ def test_a_token_entered_by_hand_keeps_and_names_whom_the_login_serves(  # noqa:
     subscription_kind: str,
 ) -> None:
     """The token takes over the name, the note, the use and the mailbox of the login it replaces and serves whom that
-    one served (`operator.serves_owner`). One with a name or a note says it with a use from now on; one with neither
-    stays without, so an older runner does not take it for a further one. The answer has one shape for every provider,
-    also when only the address is still due for an organization, whose `next` stays the command that stores it."""
+    one served (`operator.serves_owner`). One with a name or a note that serves the owner says it with a use from now
+    on. One that serves nobody without a use stays without, so it serves the organization it moves to; one with neither
+    words nor a use stays without as well, so an older runner does not take it for a further one.
+    The answer has one shape for every provider, also when only the address is still due for an organization, whose
+    `next` stays the command that stores it."""
     words = json.loads(json.dumps(KEPT_WORDS[case]).replace('"own"', json.dumps(account.id)))
     acme = team(tool, "Acme")
     held = login_with(subscription_kind, **words)
@@ -359,8 +362,8 @@ def test_a_token_entered_by_hand_keeps_and_names_whom_the_login_serves(  # noqa:
         )
     code, answer = enter(tool, subscription_kind)
     body = primary_of(hub, account, subscription_kind)
-    if "use" not in words and {"name", "note"} & set(words):
-        words["use"] = {"pool": False, "orgs": [account.id] if serves else []}
+    if "use" not in words and {"name", "note"} & set(words) and serves:
+        words["use"] = {"pool": False, "orgs": [account.id]}
     assert {name: body[name] for name in credentials.KEPT if name in body} == words
     assert body["token"] == STORED_TOKEN
     assert credentials.valid_body(subscription_kind, body)
@@ -443,6 +446,173 @@ def test_the_answer_is_about_the_last_attempt_after_a_conflict(
     assert enter(tool, subscription_kind) == (0, told(hub, account, subscription_kind, own=own, version=3))
     assert len(attempts) == 2
     assert primary_of(hub, account, subscription_kind)["use"] == uses[own]
+
+
+# --- without a primary record: the own further record of the same account (`agent_platform.ownlogins`) ---
+
+
+def pasted(
+    kind: str, mark: str = "new", *, email: str = "seat@example.com", seat: str = "test-account-1"
+) -> dict[str, Any]:
+    """A login as a token entered by hand is sealed; the second program's token names the address and the account ID."""
+    if kind == "claude_subscription":
+        return {"token": f"pasted-{mark}", "email": email, "kind": "setup_token"}
+    profile, auth = {"email": email}, {"chatgpt_account_id": seat}
+    return {"token": _token({program_account.PROFILE_CLAIM: profile, program_account.AUTH_CLAIM: auth, "jti": mark})}
+
+
+def full_login(kind: str) -> dict[str, Any]:
+    """A login that renews itself, of the account of `pasted`."""
+    login = login_with(kind)
+    named = {"account_id": "test-account-1"} if "account_id" in login else {}
+    return {**login, "token": "full-login", "email": "seat@example.com", **named}
+
+
+def further(hub: HubFake, user: User, kind: str, body: dict[str, Any], *, owner: str | None = None) -> str:
+    """A record beside the primary one, of the user or of `owner`: its ID."""
+    seal(hub, user, kind, body)
+    return add(hub, owner or user.id, hub.credentials.pop((user.id, kind))["record"])
+
+
+def further_body(hub: HubFake, user: User, record_id: str) -> dict[str, Any]:
+    record = state_of(hub).records[record_id]["record"]
+    body = parse_json(open_credential(user.cred_keys[1], record, user.identity.sig_public()))
+    assert isinstance(body, dict)
+    return body
+
+
+def version_of(hub: HubFake, record_id: str) -> int:
+    return int(state_of(hub).records[record_id]["record"]["header"]["version"])
+
+
+def paste(tool: Tool, kind: str, token: str) -> tuple[int, dict[str, Any]]:
+    argv = ("credentials", "set-subscription", "--family", BY_KIND[kind].family, "--email", "seat@example.com")
+    code, answer = tool.run(*argv, stdin=token)
+    assert token not in json.dumps(answer)
+    return code, answer
+
+
+@each_kind()
+@pytest.mark.parametrize("case", ["nothing", "others", "name", "named-nobody", "mailbox"])
+def test_a_token_entered_by_hand_goes_into_the_own_record_of_its_account(
+    tool: Tool, hub: HubFake, account: User, case: str, subscription_kind: str
+) -> None:
+    """Without a primary record: the further record of the account takes the token by its ID, keeps what its owner set
+    and gets no use nobody chose; the answer names it. An account that is an organization's subscription as well is no
+    duplicate there."""
+    words, new = KEPT_WORDS[case], pasted(subscription_kind)
+    other = further(hub, account, subscription_kind, pasted(subscription_kind, "other", email="other@example.com"))
+    held = further(hub, account, subscription_kind, {**pasted(subscription_kind, "old"), **words})
+    ref = program_account.ref_of(new)
+    if ref is not None:
+        hub.org_accounts.add(ref)
+    code, answer = paste(tool, subscription_kind, new["token"])
+    said = {"stored": True, "version": 2, "kind": subscription_kind, "email": "seat@example.com"}
+    expected = {**said, **credentials.whom(held, words.get("use", NOBODY))}
+    assert (code, answer | expected) == (0, answer), answer
+    assert further_body(hub, account, held) == {**new, **words}
+    assert version_of(hub, other) == 1
+    assert (account.id, subscription_kind) not in hub.credentials
+    [put] = state_of(hub).puts
+    assert not {"account_ref", "address"} & set(put)
+
+
+@each_kind()
+@pytest.mark.parametrize("case", ["none", "other-address", "other-account", "organization"])
+def test_a_token_no_own_record_holds_becomes_the_primary_login(
+    tool: Tool, hub: HubFake, account: User, case: str, subscription_kind: str
+) -> None:
+    """Another address, or the same one with another account ID where the token names one, is another account, and an
+    organization's record is never written."""
+    new, old, owner = pasted(subscription_kind), pasted(subscription_kind, "old"), None
+    if case == "other-address":
+        old = pasted(subscription_kind, "old", email="other@example.com")
+    elif case == "other-account":
+        old = pasted(subscription_kind, "old", seat="test-account-2")
+    elif case == "organization":
+        owner = team(tool, "Acme")
+    held = None if case == "none" else further(hub, account, subscription_kind, old, owner=owner)
+    code, answer = paste(tool, subscription_kind, new["token"])
+    assert (code, answer["stored"]) == (0, True), answer
+    if case == "other-account" and program_account.account_of(new) is None:
+        assert (answer["subscription_id"], version_of(hub, str(held))) == (held, 2)  # the address alone names it
+        return
+    assert answer == told(hub, account, subscription_kind, own=True, version=1)
+    assert primary_of(hub, account, subscription_kind) == new
+    assert held is None or (answer["subscription_id"] != held and version_of(hub, held) == 1)
+    assert state_of(hub).puts == []
+
+
+@each_kind()
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("case", ["same-token", "same-kind"])
+def test_of_two_own_records_of_the_account_one_takes_the_token(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, case: str, turned: bool, subscription_kind: str
+) -> None:
+    """Whatever the order of the list: the record of the same token, else the pasted one before a full login."""
+    new = pasted(subscription_kind)
+    chosen = new if case == "same-token" else pasted(subscription_kind, "old")
+    beside = pasted(subscription_kind, "beside") if case == "same-token" else full_login(subscription_kind)
+    if turned:
+        left, held = (further(hub, account, subscription_kind, body) for body in (beside, chosen))
+    else:
+        held, left = (further(hub, account, subscription_kind, body) for body in (chosen, beside))
+    code, answer = paste(tool, subscription_kind, new["token"])
+    assert (code, answer["subscription_id"]) == (0, held), answer
+    assert (version_of(hub, held), version_of(hub, left)) == (2, 1)
+    assert further_body(hub, account, held)["token"] == new["token"]
+    assert further_body(hub, account, left) == beside
+    assert (account.id, subscription_kind) not in hub.credentials
+
+
+@each_kind()
+def test_a_full_login_alone_of_its_account_takes_the_token(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    held, new = further(hub, account, subscription_kind, full_login(subscription_kind)), pasted(subscription_kind)
+    assert paste(tool, subscription_kind, new["token"])[1]["subscription_id"] == held
+    assert further_body(hub, account, held) == new
+
+
+@each_kind()
+@pytest.mark.parametrize("rounds", [1, ownlogins.COMPARISONS])
+def test_an_own_record_that_changes_is_compared_again(
+    tool: Tool, hub: HubFake, account: User, rounds: int, subscription_kind: str
+) -> None:
+    """A write the hub refuses for another version is compared from the start; one that keeps changing ends with the
+    conflict, and nothing is stored beside it."""
+    held, new = further(hub, account, subscription_kind, pasted(subscription_kind, "old")), pasted(subscription_kind)
+    state_of(hub).conflicts = 2 * rounds  # a change asks twice
+    code, answer = paste(tool, subscription_kind, new["token"])
+    if rounds < ownlogins.COMPARISONS:
+        assert (code, answer["subscription_id"], version_of(hub, held)) == (0, held, 2), answer
+    else:
+        assert (code, answer["error"], answer["hub_error"]) == (1, "hub_refused", "version_conflict")
+        assert version_of(hub, held) == 1
+    assert (account.id, subscription_kind) not in hub.credentials
+
+
+@each_kind()
+@pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
+def test_an_own_record_without_an_address_gets_the_one_given(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, due: bool, subscription_kind: str
+) -> None:
+    """The same token once more, now with its address: the answer names the record and its provider, also when an
+    organization did not get the address yet."""
+    acme, key = team(tool, "Acme"), subaddresses.Opener.key
+    if due:
+        monkeypatch.setattr(
+            subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+        )
+    login = {**pasted(subscription_kind), "token": STORED_TOKEN}
+    nameless = {**login, "email": None} if "email" in login else login
+    held = further(hub, account, subscription_kind, nameless)
+    code, answer = paste(tool, subscription_kind, STORED_TOKEN)
+    assert further_body(hub, account, held) == {**login, "email": "seat@example.com"}
+    named = {"stored": True, "version": 2, "kind": subscription_kind, "email": "seat@example.com", "use": NOBODY}
+    assert answer | {**named, "subscription_id": held} == answer
+    assert (code, answer.get("reason")) == ((1, "addresses_incomplete") if due else (0, None))
+    assert (account.id, subscription_kind) not in hub.credentials
 
 
 def test_a_token_that_names_no_expiry_takes_none(tool: Tool, hub: HubFake, account: User) -> None:

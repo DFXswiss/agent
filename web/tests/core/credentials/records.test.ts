@@ -540,8 +540,8 @@ describe('putCredential', () => {
       const before = await serves();
       expect(await storeCredential(t.context, kind, login)).toEqual({ version: 2, ownSessions: before });
       expect(await serves()).toBe(before);
-      // one with a name or a note and no use says from now on what it meant; one with neither stays without
-      const said = 'use' in former || Object.keys(former).length === 0 ? {} : { use: before ? own : nobody };
+      // one with a name or a note that serves its owner without a use says so from now on; any other stays without
+      const said = 'use' in former || Object.keys(former).length === 0 || !before ? {} : { use: own };
       expect((await stored()).body).toEqual({ ...login, ...former, ...said });
     }
     // the request itself names none: it would end the mark of the primary record

@@ -7,6 +7,7 @@
 // address with it, and a record whose address nobody can name does not move (ADR-1892 section 6e). Every address and
 // token is invented.
 import { describe, expect, it } from 'vitest';
+import { storeCredential } from '../../../src/core/credentials/records';
 import { setSubscriptionUse } from '../../../src/core/credentials/subscriptions';
 import { Secret } from '../../../src/core/crypto/secret';
 import type { Sealed } from '../../../src/core/crypto/signed';
@@ -392,6 +393,23 @@ describe('a move to an organization', () => {
     await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'signature_hub_outdated' });
     expect([w.owner(MINE), w.hub.rows.get(MINE)!.version]).toEqual(['me', 1]);
   });
+
+  it.each([
+    ['claude', 'claude_subscription', SEAT, body, { kind: 'setup_token' }],
+    ['openai', 'openai_subscription', MINE, programBody, {}],
+  ] as const)(
+    'serves the organization with one of %s whose name had no use when a token was entered by hand',
+    async (provider, kind, id, login, form) => {
+      const w = await filled();
+      const email = 'named@example.com';
+      await w.put(id, login({ email, name: 'Seat' }), { program: provider === 'openai', own: true, primary: true });
+      const token = { token: 'test-entered-by-hand', email, ...form };
+      expect(await storeCredential(w.t.context, kind, token)).toMatchObject({ version: 2 });
+      await moveToOrg(w.t.context, w.t.org, { provider, id });
+      expect(w.owner(id)).toBe('org');
+      expect(await w.opened(id)).toEqual({ ...token, name: 'Seat', use: { pool: false, orgs: [w.t.org] } });
+    },
+  );
 
   it('moves the own login of the second provider', async () => {
     const w = await filled();

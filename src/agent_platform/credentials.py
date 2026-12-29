@@ -20,8 +20,8 @@ written over: the write is refused (`author_not_writer`) - the rotation re-signs
 A subscription (`subaddresses.KINDS`) is written only with the address of its account, sealed for the user and for the
 organizations the user is a member of (`subaddresses.address_fields`, ADR-1892 section 6e); a body that names none is
 refused before anything is sent (`email_required`). A new login keeps the name, the note, the use and the mailbox of
-the record it replaces (`KEPT`), names whom it serves when it has a name or a note (`said_use`), and is signed no
-earlier than that one (`sublist.signed_at`).
+the record it replaces (`KEPT`), names its owner when it has a name or a note and serves them (`said_use`), and
+is signed no earlier than that one (`sublist.signed_at`).
 """
 
 from __future__ import annotations
@@ -666,21 +666,23 @@ def serves_own(kind: str, owner: str, body: Mapping[str, Any]) -> bool:
 
 
 def said_use(kind: str, owner: str, body: Mapping[str, Any]) -> dict[str, Any]:
-    """`body` as a login stored by hand seals it (ADR-1882, "Built: a token entered by hand seals whom it serves"): one
-    with a name or a note and no use gets the use it has without one, the owner or nobody, because only there a missing
-    use means something else for each provider (`serves_own`). One without a name, a note and a use serves its owner for
-    every provider and stays without: a runner from before `own_words` takes a record with a use for a further one, and
-    the own sessions would lose the login there."""
-    if "use" in body or not {"name", "note"} & set(body):
+    """`body` as a login stored by hand seals it (ADR-1882, "Built: a token entered by hand seals whom it serves"). One
+    with a name or a note and no use that serves its owner says so with the owner's use, because only there a missing
+    use means something else for each provider (`serves_own`). One that serves nobody without a use stays without: a
+    sealed nobody is a choice of its owner, which a move to an organization keeps, where one without a use serves that
+    organization. One without a name, a note and a use serves its owner for every provider and stays without: a runner
+    from before `own_words` takes a record with a use for a further one, and the own sessions would lose the login
+    there."""
+    if "use" in body or not {"name", "note"} & set(body) or not serves_own(kind, owner, body):
         return dict(body)
-    return {**body, "use": {"pool": False, "orgs": [owner] if serves_own(kind, owner, body) else []}}
+    return {**body, "use": {"pool": False, "orgs": [owner]}}
 
 
 OWN_SESSIONS = "own_sessions"
 """The use an answer names for a record that serves the own sessions (`subscriptions.OWN_SESSIONS`)."""
 CHOOSE_USE = (
-    "the login is stored, but the use kept in this subscription does not name your user, so your user's own sessions "
-    'do not run on it: your user opens "My subscriptions" in the web and chooses its use again, with their own sessions'
+    "the login is stored, but this subscription is not released for your user's own sessions, so they do not run on "
+    'it: your user opens "My subscriptions" in the web and chooses its use again, with their own sessions'
 )
 """What `own_sessions: false` of a login without an ID asks for; no command of this tool names the own sessions."""
 

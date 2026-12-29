@@ -39,6 +39,7 @@ from agent_platform import (
     ordertodos,
     orgname,
     orgs,
+    ownlogins,
     registry,
     relay,
     remote,
@@ -66,7 +67,7 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import ReadFirst, Told, is_email, put_record, valid_body
+from agent_platform.credentials import is_email, put_record, valid_body
 from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
@@ -387,7 +388,8 @@ def cmd_set_api_key(account: Account, args: argparse.Namespace, context: Context
 
 def cmd_set_subscription(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`credentials set-subscription`: the token of a subscription login (stdin) as the owner's primary record of its
-    provider, `--family` (`TOKEN_WRITERS`)."""
+    provider, `--family` (`TOKEN_WRITERS`), or without one in the own record of the same account
+    (`agent_platform.ownlogins`)."""
     kind = BY_FAMILY[args.family].kind
     try:
         return {**TOKEN_WRITERS[args.family](account, args, context), "kind": kind}
@@ -408,7 +410,8 @@ def _set_program_token(account: Account, args: argparse.Namespace, context: Cont
     """The token of the second agent program's login, with
     `--expires-at` when the login names an expiry, as the owner's `openai_subscription` record under `CK`. The token
     names its account's address; `--email` names it for a token that does not, and without both nothing is sent
-    (`email_required`, ADR-1892 section 6e). The account the token names goes with it (`account_ref`,
+    (`email_required`, ADR-1892 section 6e). Without a primary record it goes into the own record of the same account,
+    as one of the first program (`ownlogins.store_token`). The account the token names goes with it (`account_ref`,
     `agent_runner.quota.program_account.ref_of`), so the hub refuses one that already is a subscription of the user's
     organization, as for the first program; a hub from before 2026-12-27 takes the field for the first program alone,
     and the token is then stored without it. The answer names the record and whom it serves by the body this write
@@ -426,29 +429,12 @@ def _set_program_token(account: Account, args: argparse.Namespace, context: Cont
             raise PlatformError("invalid_argument", reason="email_required")
         body["email"] = args.email
     ref = program_account.ref_of(body)
-    named, told = {} if ref is None else {"account_ref": ref}, Told()
     try:
-        stored = _store_program(account, kind, body, named, told)
-    except PlatformError as error:
-        told.add_incomplete(error)
-        raise
-    return {**told.answer(), **stored}
-
-
-def _store_program(
-    account: Account, kind: str, body: dict[str, Any], named: dict[str, str], told: Told
-) -> dict[str, Any]:
-    """The write of `_set_program_token` with the account reference `named`, repeated without it at a hub that does not
-    know the field."""
-    first = ReadFirst()  # both writes are over the one record the first of them read
-    try:
-        return put_record(account, kind, body, plain=lambda: named, first=first, told=told)
+        return ownlogins.store_token(account, kind, body, account_ref=ref, verified="email" not in body)
     except PlatformError as error:
         if error.fields.get("hub_error") == claude.DUPLICATE:
             raise PlatformError(claude.DUPLICATE) from None
-        if not named or error.fields.get("hub_error") != "params_invalid":
-            raise
-    return put_record(account, kind, body, first=first, told=told)
+        raise
 
 
 TOKEN_WRITERS: dict[str, Work] = {"claude": _set_long_token, "openai": _set_program_token}

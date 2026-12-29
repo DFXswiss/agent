@@ -400,9 +400,10 @@ describe.each([
     // nothing is said before a token is saved
     expect(screen.queryByTestId(at('choose-use'))).toBeNull();
     await save();
-    const said = 'name' in words ? { use: keptUse(t, before) } : {};
+    // a name without a use that serves nobody stays so: a move to an organization then names that one
+    const said = 'name' in words && before ? { use: keptUse(t, true) } : {};
     expect(await opened(t, kind)).toMatchObject({ ...words, ...said, token });
-    expect('use' in ((await opened(t, kind)) as object)).toBe('use' in words || 'name' in words);
+    expect('use' in ((await opened(t, kind)) as object)).toBe('use' in { ...words, ...said });
     expect(await serves(t)).toBe(before);
     says(before);
     expect(document.body.innerHTML).not.toContain(token);

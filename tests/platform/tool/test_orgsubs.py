@@ -18,6 +18,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from agent_hub.http.handlers import pointers
 from agent_platform import orgsubs, subaddresses, sublist, subscriptions
+from agent_platform.credentials import put_record
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -719,6 +720,40 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.uses == {rid: use if pool else {"pool": False, "orgs": []}}
     assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@pytest.mark.parametrize("words", [{"name": "Seat"}, {"note": "reviews"}])
+@pytest.mark.parametrize("measured", [False, True])
+def test_a_token_entered_by_hand_keeps_no_named_record_from_serving_the_organization(  # noqa: PLR0917 - the cases
+    account: Account, monkeypatch: pytest.MonkeyPatch, kind: str, words: Json, measured: bool
+) -> None:
+    """A login stored by its kind over a record with a name or a note and no use, then the move: the record of either
+    program names the organization. Only one its owner set to nobody (`measured`) stays so."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    nobody: Json = {"pool": False, "orgs": []}
+    content: Json = {"name": None, **words, **({"use": nobody} if measured else {})}
+    rid = account.own("seat@example.com", kind, **content)
+    held, call = account.hub.further if kind == PROGRAM else account.hub.records, account.hub.call
+
+    def by_kind(method: str, path: str, body: Any = None) -> Json:
+        if path != f"/v1/me/credentials/{kind}":
+            return call(method, path, body)
+        if method == "PUT":
+            held[rid] = body["record"]
+        return {"record": held[rid], "version": held[rid]["header"]["version"]}
+
+    monkeypatch.setattr(account.hub, "call", by_kind)
+    token = {"token": "entered-by-hand", "email": "seat@example.com"}
+    if kind == KIND:
+        token["kind"] = "setup_token"
+    assert put_record(account, kind, token)["version"] == 2  # type: ignore[arg-type]
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    moved = _open_org(account, account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid])
+    served = nobody if measured else {"pool": False, "orgs": [account.org]}
+    assert (moved["token"], moved["use"], account.hub.uses) == ("entered-by-hand", served, {rid: served})
 
 
 def _back_at_the_person(account: Account, rid: str) -> Json:
