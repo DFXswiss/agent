@@ -61,6 +61,13 @@ def by_the_worker(judging: list[str], judgements: int) -> bool:
     return len(judging) == 2 * judgements and all(name.startswith("work-start") for name in judging)
 
 
+def have(scene: Moves, kind: str, figures: dict[str, Any]) -> None:
+    """The devices of the scene report `figures`. For a start of kind `work` the other one stays offline, as `start`
+    left it: beside an equally free one the scheduler's turn decides whether the task moves there."""
+    for device in (scene.short,) if kind == "work" else (scene.short, scene.room):
+        scene.desk.online(device, figures)
+
+
 @pytest.mark.parametrize("kind", KINDS)
 def test_no_request_judges_a_new_or_a_due_ticket_although_every_lock_is_free(
     scene: Moves, kind: str, judging: list[str]
@@ -251,14 +258,12 @@ def test_a_wait_past_the_backstop_is_judged_first_after_a_gap_of_its_polls(
     """The runner or the hub was away longer than the backstop: a device that has room since takes the start, else its
     judgement ends it. Red before: the first poll ended it for the disk that was short before the gap."""
     found = start(scene, kind)
-    scene.desk.online(scene.short, MINI_FULL)
-    scene.desk.online(scene.room, MINI_FULL)
+    have(scene, kind, MINI_FULL)
     found.post()
     later.wait()
     assert found.row("reason") == (starts.DISK,)
     scene.desk.hub.clock.advance(int((starts.BACKSTOP + later.GRACE).total_seconds()) + 1)
-    scene.desk.online(scene.short, ROOMY if roomy else MINI_FULL)
-    scene.desk.online(scene.room, ROOMY if roomy else MINI_FULL)
+    have(scene, kind, ROOMY if roomy else MINI_FULL)
     assert later.POLL_AFTER in found.post().json()
     later.wait()
     answer = found.post().json()
@@ -271,14 +276,12 @@ def test_a_grant_after_a_wait_is_told_250_ms_after_the_poll_that_asked_for_it(sc
     """The runner's queue may end soon. Red before: that poll sent the runner away for 2 s, and a start granted before
     its deadline timed out."""
     found = start(scene, kind)
-    scene.desk.online(scene.short, MINI_FULL)
-    scene.desk.online(scene.room, MINI_FULL)
+    have(scene, kind, MINI_FULL)
     found.post()
     later.wait()
     assert later.POLL_AFTER not in found.post().json()  # judged and not due: the runner's usual interval
     scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()))
-    scene.desk.online(scene.short, ROOMY)
-    scene.desk.online(scene.room, ROOMY)
+    have(scene, kind, ROOMY)
     assert found.post().json()[later.POLL_AFTER] == 250
     later.wait()
     assert found.post().json()["state"] == GRANTED[kind]

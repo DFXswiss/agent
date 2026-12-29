@@ -4,8 +4,8 @@ target takes. The executors' side - their list, the grants they store and the us
 
 - **The ask** (`refusal`, `bind`): the hub cannot read a `test.run`'s sealed parameters, so the models and the token
   limit travel in clear with its run ticket. The first ticket that names them is judged against the access of the
-  session as it stands and binds them to the operation (`hub.run_relay_ask`), whether its request is judged at once or
-  left to the hub's worker (`agent_hub.capacity.starts.first_access`); every later poll must name the same
+  session as it stands and binds them to the operation (`hub.run_relay_ask`), already in its request, before the hub's
+  worker judges the start (`agent_hub.capacity.starts.first_access`); every later poll must name the same
   (`agent_hub.capacity.starts.same`). A run with an ask goes to platform devices only
   (`agent_hub.runplace.store.eligible_targets`), as the relay serves no device of an organization (D-538-1).
 - **The key** (`keyed`): the target of the live attempt names the public key its VM made, with a report `alive`. One key
