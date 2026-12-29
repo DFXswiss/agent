@@ -68,6 +68,10 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
    Every reader of the checks of a head leaves it out: the facts and rules of auto-merge, the merge executor, the approval gate, the release gate's inputs, the mirror's rollup, the pull reader, the runner's reads, the coordinator, and the Ready checks and the push step of the command line tool.
    They judge the run itself, by what they read before.
+   The push step (`agent run`) takes the displays from the hub, which leaves out every name another check it knows carries.
+   What is left is a check the hub does not know yet, so its own answer cannot show it: only GitHub's list can.
+   `gh pr checks` lists of one name, workflow and event only the newest entry, so the step counts the entries in `statusCheckRollup`, which drops none.
+   That is one more field of its one `gh pr view`, no further request, and so opens no new way to GitHub beside the gap of E-93 that this step already is.
 5. **No display can carry the name of a verdict.**
    The operation `run.display` (role `coordinator`, metadata at read, checks at write) sends one form of body only and refuses each of these names before anything reaches GitHub:
    - `agent/approval` and every other name with `agent/` but `agent/light-checks`,
@@ -86,9 +90,11 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    GitHub deletes no status and has no state for "running", so `pending` is the only one that is neither red nor a false green.
    The yellow dot then stands beside the check run that shows the run as running, and its text says that the earlier result no longer counts.
    Every job that begins a run does this, and a job that waits for others does it when the run is repeated, so "Re-run failed jobs" is covered as well.
+   In `platform-pr-check` the job `begin` does it beside the parts and the job `check` in a repeat: the parts run code of the branch, so they hold no token that writes ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early) point 3).
+   "Re-run failed jobs" leaves `begin` out when it passed, so there the red result of that run stays until `check` begins after the parts; it is never a false green, and the check run `check` waits meanwhile.
    Only the last job `cancelled` of `test.yml`, `platform-runner.yml` and `platform-web-e2e.yml` does not: it posts nothing but the end of a run that was cut off.
    A read or a post GitHub refuses three times only leaves a warning, because the step must not stop the tests.
-   The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when an earlier check fails.
+   The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when the static checks fail.
    A final verdict of `heavy test rows` stays for the same reason.
    `release source branch` stays as well: its run ends within seconds, and only a run for a head a newer one replaced posts `pending`, since nothing judges that head ([ADR-943](943-release-pull-request-within-seconds.md)).
    A start of `platform-heavy-results-check` replaces its own earlier verdict in the same way.

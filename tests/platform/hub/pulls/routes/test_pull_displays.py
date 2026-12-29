@@ -89,6 +89,21 @@ def test_a_name_another_check_carries_is_no_display(desk: Desk, seed: Seed) -> N
     assert shown(desk) == [("check_run", "kept", 5)]
 
 
+@pytest.mark.parametrize("kind", ["check_run", "status"])
+def test_a_name_only_a_stored_check_carries_is_no_display(desk: Desk, seed: Seed, kind: str) -> None:
+    """The mirror holds only the App's own entries here: the stored checks of the head alone name the other check."""
+    run(seed, 1, "due tests")
+    run(seed, 2, "kept")
+    assert shown(desk) == [("check_run", "due tests", 1), ("check_run", "kept", 2)]
+    seed.run(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) SELECT %(id)s, org_id, id, %(sha)s, %(kind)s, '', 'due tests', 'completed', 'failure', 3,"
+        " %(now)s FROM hub.core_repo WHERE full_name = %(name)s",
+        {"id": seed.id(), "sha": SHA_A, "kind": kind, "now": seed.now, "name": REPO},
+    )
+    assert shown(desk) == [("check_run", "kept", 2)]
+
+
 def test_the_light_status_is_a_display_only_from_the_apps_own_account(desk: Desk, seed: Seed) -> None:
     status(seed, 1, "agent/light-checks", "dfx-agent[bot]")
     status(seed, 2, "heavy results check", "dfx-agent[bot]")

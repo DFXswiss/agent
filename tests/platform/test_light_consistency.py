@@ -398,7 +398,7 @@ def test_the_light_jobs_run_every_listed_test() -> None:
     # their own)
     found = [
         (name, step.get("name"))
-        for name in (*PARTS, "check")
+        for name in ("begin", *PARTS, "check")
         for step in pr_job(name)["steps"]
         if "launcher-check" in str(step.get("run")) or "light_consistency.py launcher" in str(step.get("run"))
     ]
@@ -593,16 +593,16 @@ def test_only_a_feature_dispatch_that_changes_nothing_it_reads_skips_the_web_and
 
 
 def run_verdict(
-    tmp_path: Path, results: tuple[str, str], run: str | None = None
+    tmp_path: Path, results: tuple[str, ...], run: str | None = None
 ) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Runs the step `VERDICT` of the job `check` with the results of the parts `platform` and `web` as its env gives
-    them; the result and what it wrote to `GITHUB_ENV`."""
+    """Runs the step `VERDICT` of the job `check` with the results of the parts `platform` and `web`, and of the job
+    `begin` where it did not pass, as its env gives them; the result and what it wrote to `GITHUB_ENV`."""
     script = tmp_path / "verdict.sh"
     script.write_text(verdict_run() if run is None else run, encoding="utf-8")
     github_env = tmp_path / "github_env"
     github_env.write_text("", encoding="utf-8")
-    platform, web = results
-    env = {**os.environ, "PLATFORM": platform, "WEB": web, "GITHUB_ENV": str(github_env)}
+    platform, web, begin, *_none = (*results, "success")
+    env = {**os.environ, "PLATFORM": platform, "WEB": web, "BEGIN": begin, "GITHUB_ENV": str(github_env)}
     done = subprocess.run(
         ["bash", "-e", str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=WAIT, check=False
     )
@@ -634,10 +634,14 @@ WEB = "web checks and release build"
         (("cancelled", "skipped"), "platform tests"),
         # a result that is no word of GitHub's is missing; it is never run as a command
         (("success", "$(touch x)"), WEB),
+        # the first job as well, named after the parts
+        (("success", "success", "failure"), "earlier results"),
+        (("success", "success", ""), "earlier results"),
+        (("failure", "success", "failure"), "platform tests"),
     ],
 )
 def test_the_job_check_is_green_only_when_every_part_is_green(
-    tmp_path: Path, results: tuple[str, str], failed: str
+    tmp_path: Path, results: tuple[str, ...], failed: str
 ) -> None:
     """The required check: a part that is missing, skipped, failed or cancelled makes it red, and the first such part
     goes to `GITHUB_ENV` for the description of the commit status (`failed: <part>`)."""
@@ -697,11 +701,12 @@ def test_a_cancelled_part_is_named_cancelled_and_keeps_the_check_red(
         # a part is not judged
         (f'verdict "{WEB}" "$WEB"\n', "", ("success", "failure")),
         ('verdict "platform tests" "$PLATFORM"\n', "", ("cancelled", "success")),
+        ('verdict "earlier results" "$BEGIN"\n', "", ("success", "success", "failure")),
         # a failed part does not fail the step
         ("  exit 1\n", "  exit 0\n", SKIPPED),
     ],
 )
-def test_the_verdict_tests_catch_a_wider_rule(tmp_path: Path, old: str, new: str, results: tuple[str, str]) -> None:
+def test_the_verdict_tests_catch_a_wider_rule(tmp_path: Path, old: str, new: str, results: tuple[str, ...]) -> None:
     """Mutation: each change makes a run pass that the test above refuses."""
     script = verdict_run()
     assert script.count(old) == 1

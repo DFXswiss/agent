@@ -25,12 +25,12 @@ The time a job waits for a runner counts toward none of them.
 
 | Event | Seconds |
 | --- | ---: |
-| Feature pull request update after Review 1 | 526 |
-| Push to `develop` | 463 |
-| Push to `staging` | 451 |
-| Push to `main` | 273 |
+| Feature pull request update after Review 1 | 530 |
+| Push to `develop` | 467 |
+| Push to `staging` | 455 |
+| Push to `main` | 277 |
 
-The sum of a pull request update adds the longest measured run of each job, on cold caches where the job uses them.
+The sum of a pull request update adds the longest measured run of each job, on cold caches where the job uses them, and the estimate of the new job `earlier results`.
 Those runs did not have the step for the two lists of the release gate yet ([ADR-2559](platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early)); with the estimate of that step in [Basis of the estimates](#basis-of-the-estimates) the sum stays below the warning of `check` as well.
 They also did not have the check of the subscription kinds ([ADR-3383](platform/adr/3383-one-registry-names-the-subscription-kinds.md)), which runs beside the type check.
 Counted in full with its estimate it takes the sum over the warning of `check`, but not over the budget.
@@ -49,16 +49,19 @@ A push to `develop` or `staging` also updates the open release pull request, so 
 | --- | --- | --- | ---: | --- |
 | Feature pull request update after Review 1 | `ci-cancel.yml` | `cancel` | 0 | skipped, takes no runner |
 | Feature pull request update after Review 1 | `ci-after-review-1.yml` | `dispatch` | 13 | [51537943037](https://github.com/DFXswiss/agent/actions/runs/51537943037) |
+| Feature pull request update after Review 1 | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
 | Feature pull request update after Review 1 | `platform-pr-check.yml` | `platform tests` | 308 | [51930691708](https://github.com/DFXswiss/agent/actions/runs/51930691708) |
 | Feature pull request update after Review 1 | `platform-pr-check.yml` | `web checks and release build` | 194 | [51677963302](https://github.com/DFXswiss/agent/actions/runs/51677963302) |
 | Feature pull request update after Review 1 | `platform-pr-check.yml` | `check` | 9 | [51677963302](https://github.com/DFXswiss/agent/actions/runs/51677963302) |
 | Feature pull request update after Review 1 | `platform-static.yml` | `static` | 2 | [51930693701](https://github.com/DFXswiss/agent/actions/runs/51930693701) |
+| Push to `develop` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `develop` | `platform-pr-check.yml` | `platform tests` | 400 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `develop` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `develop` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
 | Push to `develop` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `develop` | `auto-release-pr.yaml` | `create-release-pr` | 10 | [51635180184](https://github.com/DFXswiss/agent/actions/runs/51635180184) |
 | Push to `develop` | `platform-release-source.yml` | `source` | 29 | [51637569614](https://github.com/DFXswiss/agent/actions/runs/51637569614) |
+| Push to `staging` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `platform-pr-check.yml` | `platform tests` | 348 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
@@ -66,6 +69,7 @@ A push to `develop` or `staging` also updates the open release pull request, so 
 | Push to `staging` | `auto-release-pr.yaml` | `create-release-pr` | 10 | [51635180184](https://github.com/DFXswiss/agent/actions/runs/51635180184) |
 | Push to `staging` | `platform-release-source.yml` | `source` | 29 | [51637569614](https://github.com/DFXswiss/agent/actions/runs/51637569614) |
 | Push to `staging` | `platform-release-gate.yml` | `gate` | 40 | [52480487882](https://github.com/DFXswiss/agent/actions/runs/52480487882) |
+| Push to `main` | `platform-pr-check.yml` | `earlier results` | 4 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `main` | `platform-pr-check.yml` | `platform tests` | 249 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `main` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `main` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |
@@ -79,11 +83,13 @@ A push run that measures one of these jobs replaces its estimate.
 | --- | ---: | --- |
 | `web checks and release build` on a push | 15 | The job starts, decides that a push does not need its work and ends. |
 | `static` on a push | 5 | One head check and one shell step, without checkout or setup. |
+| `earlier results` on every event | 4 | The head check, one read of the statuses and at most two posts, without checkout or setup. |
 | Setup the static checks no longer make | 31 | measured by run [51644832146](https://github.com/DFXswiss/agent/actions/runs/51644832146) |
 | Saves of the two caches | 20 | an allowance for the Python environment and mypy's results |
 | The two lists of the release gate on a push to `develop` | 10 | `scripts/list_checks.py` over the whole repository on one core, not measured by a run yet |
 | The check of the subscription kinds on a push to `develop` | 27 | `scripts/subscription_kinds.py` on one core, measured by test run tr-20a195ed259c; no run of the job yet |
 
+`earlier results` took its read and its posts over from `platform tests`, whose figures still hold them, so the sums err on the long side.
 `platform tests` runs the static checks since ADR-2775, which ran on a runner of their own before.
 Its estimate adds both jobs as measured before, takes off the setup the static checks no longer make and adds the saves of the two caches.
 On `develop` it also adds the step that judges the two lists of the release gate, which ends at once on `staging` and `main`, and the check of the subscription kinds, which these two branches get with the next release.

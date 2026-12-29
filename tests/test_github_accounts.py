@@ -726,6 +726,7 @@ def test_container_mergeable_uses_explicit_fork_target_without_git_identity(tmp_
                 'mergeable': 'MERGEABLE', 'state': 'OPEN',
                 'url': 'https://example.invalid/p/7', 'number': 7,
                 'headRefOid': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                'statusCheckRollup': [],
             }), '')
         if command[:3] == ['gh', 'pr', 'checks']:
             assert command[command.index('--repo') + 1] == 'upstream/product'
@@ -779,6 +780,7 @@ def test_container_mergeable_derives_branch_with_mapped_git_c(tmp_path):
                 'mergeable': 'MERGEABLE', 'state': 'OPEN',
                 'url': 'https://example.invalid/p/1', 'number': 1,
                 'headRefOid': 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                'statusCheckRollup': [],
             }), '')
         if command[:3] == ['gh', 'pr', 'checks']:
             assert command[command.index('--repo') + 1] == 'owner/repo'

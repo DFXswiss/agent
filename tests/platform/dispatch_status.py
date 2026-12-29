@@ -157,20 +157,30 @@ the 140 characters GitHub keeps; the post, its three tries and the end are those
 stay."""
 
 LIGHT_PERMISSIONS = {"actions": "read", "checks": "read", "contents": "read", "statuses": "write"}
-"""The job permissions of a light job that posts a status: `actions: read` for the reads of its own run's jobs,
-`checks: read` for the annotations of the run's jobs, which `LIGHT_RUN` makes. A part of
-platform-pr-check that posts no status has `PART_PERMISSIONS`."""
+"""The job permissions of the job `check` of platform-pr-check, which posts every result: `actions: read` for the reads
+of its own run's jobs, `checks: read` for the annotations of the run's jobs, which `LIGHT_RUN` makes."""
 
 PART_PERMISSIONS = {"contents": "read"}
-"""The job permissions of the job `static` of platform-static: it posts nothing."""
+"""The job permissions of the job `static` of platform-static and of the parts of platform-pr-check: they post nothing.
+The parts run code of the branch, which could take a token of a later step of the same job
+(tests/platform/test_ci_token_apart.py)."""
 
-WEB_PERMISSIONS = {"contents": "read", "statuses": "write"}
-"""The job permissions of the part `web` of platform-pr-check: it posts no result and only takes an earlier one off the
-commit when it runs again (`replace_steps`)."""
+BEGIN = "begin"
+BEGIN_PERMISSIONS = {"contents": "read", "statuses": "write"}
+"""The first job of platform-pr-check and its permissions: it posts no result and only takes earlier ones off the commit
+(`light_replace`)."""
+
+PLATFORM_OUTPUTS = {
+    "static": "${{ steps.static.outcome }}",
+    "judged": "${{ steps.lists.outputs.judged }}",
+    "job": "${{ job.check_run_id }}",
+    "attempt": "${{ github.run_attempt }}",
+}
+"""What the part `platform` hands to the job `check`, which posts it."""
 
 QUIET_LIGHT = ("platform-static.yml", "static")
-"""The light workflow that posts no status (ADR-2775): its checks run in the part `platform` of platform-pr-check, which
-posts their context; its one job keeps its triggers and name for the readers of its run and ends within seconds."""
+"""The light workflow that posts no status (ADR-2775): its checks run in the part `platform` of platform-pr-check, whose
+job `check` posts their context; its one job keeps its triggers and name for the readers of its run and ends within seconds."""
 
 DISPATCH = "github.event_name == 'workflow_dispatch'"
 STEPS = {
@@ -312,10 +322,9 @@ STATIC_CONTEXT = "platform-static / static (workflow_dispatch)"
 
 LIGHT_CONTEXTS = {
     ("platform-pr-check.yml", "check"): "platform-pr-check / check (workflow_dispatch)",
-    ("platform-pr-check.yml", "platform"): STATIC_CONTEXT,
 }
-"""The context of each light job that posts a result: the job `check` the run's, the part `platform` the one of its
-static checks, which platform-static posted before ADR-2775 and keeps its name."""
+"""The context of the light job that posts a result last: the job `check` the run's. It also posts the one of the static
+checks of the part `platform` (`static_result`), which platform-static posted before ADR-2775 and keeps its name."""
 
 GATE_CONTEXTS = {
     "platform-pr-check.yml": LIGHT_CONTEXTS[("platform-pr-check.yml", "check")],
@@ -323,13 +332,16 @@ GATE_CONTEXTS = {
 }
 """The context the gate names per light workflow file it dispatches. It posts one only when the workflow file at the
 head names it in a line `CONTEXT: <context>` (its `reports`): platform-pr-check does; platform-static does not since
-ADR-2775, so the gate posts nothing for it, and the part `platform` of platform-pr-check posts that context."""
+ADR-2775, so the gate posts nothing for it, and the job `check` of platform-pr-check posts that context."""
 
+STATIC_STEP = "Report the result of the static checks as a commit status"
 STATIC_RESULT = (
-    "${{ steps.static.outcome == 'success' && 'success' || job.status == 'cancelled' && 'cancelled' || 'failure' }}"
+    "${{ needs.platform.outputs.static == 'success' && 'success' || needs.platform.result == 'cancelled' && "
+    "'cancelled' || 'failure' }}"
 )
-"""The `RESULT` of the last step of the part `platform`: the result of its step `static`, also when a later step fails
-or the part is cancelled after it; `cancelled` when the part was cancelled before it passed; else `failure`."""
+"""The `RESULT` of the step `STATIC_STEP` of the job `check`: the result of the step `static` of the part `platform`,
+also when a later step of it fails or it is cancelled after that; `cancelled` when it was cancelled before; else
+`failure`."""
 
 HEAVY_STEPS: dict[str, dict[str, tuple[str, tuple[str, ...]]]] = {
     "test.yml": {
@@ -498,15 +510,21 @@ RELEASE_SOURCE_OUTDATED_STEP = "Show the replaced head as not judged"
 
 LISTS_STEP = "The two lists of the release gate"
 """The step of the part `platform` that judges the two lists (ADR-2559, amendment of 2026-12-27). It runs a script of
-the branch, so it has no token; tests/platform/test_list_checks.py runs its script and the one of `LISTS_POST_STEP`."""
+the branch, so its job has no token that writes; tests/platform/test_list_checks.py runs its script and the one of
+`LISTS_POST_STEP`."""
 
 LISTS_POST_STEP = "Post the verdicts on the two lists of the release gate"
-"""The step right after it, with the token and without any file of the branch: it posts the verdicts as commit statuses
-of their own, on a push to develop as well. A verdict is not the result of a run, so it is none of `STEPS`."""
+"""The step of the job `check`, which holds the token and no file of the branch, that posts the verdicts as commit
+statuses of their own, on a push to develop as well. A verdict is not the result of a run, so it is none of `STEPS`."""
 
 LISTS_CONDITION = "${{ !cancelled() && steps.static.outcome == 'success' }}"
-"""The condition of both: also after a failed consistency test, and never unless the static checks passed, which run
-only after the fail-closed head check (ADR-902)."""
+"""The condition of the first one: also after a failed consistency test, and never unless the static checks passed, which
+run only after the fail-closed head check (ADR-902)."""
+
+LISTS_POST_CONDITION = (
+    "${{ !cancelled() && needs.platform.result != 'cancelled' && needs.platform.outputs.static == 'success' }}"
+)
+"""The condition of the second one: the same, asked from the job `check`."""
 
 LISTS_CONTEXTS = ("heavy results check", "response times check")
 """The contexts the second one posts (`HEAVY` and `TIMES` of scripts/list_checks.py)."""
@@ -546,13 +564,13 @@ DEVELOP_RUN = "github.ref == 'refs/heads/develop' && (github.event_name == 'push
 
 def light_replace(job_name: str) -> list[dict[str, Any]]:
     """The two steps of a job of platform-pr-check: the contexts of a dispatched run and the one of a head of develop.
-    The part `platform` begins every run and has them right after its head check. The part `web` has them after its step
-    `need` and the job `check` after its head check, both for a repeat that leaves the part `platform` out."""
-    again = {"platform": "", "check": f"{AGAIN} && "}.get(
-        job_name, f"steps.need.outputs.needed == 'yes' && {AGAIN} && "
-    )
+    The job `BEGIN` starts with every run and has them right after its head check, and so has the job `check`, for a
+    repeat that leaves the job `BEGIN` out. The parts have none: they run code of the branch, so they hold no token."""
+    if job_name not in (BEGIN, "check"):
+        return []
+    again = "" if job_name == BEGIN else f"{AGAIN} && "
     check = LIGHT_CONTEXTS[("platform-pr-check.yml", "check")]
-    dispatched = f"{check}\n{STATIC_CONTEXT}\n" if job_name == "platform" else check
+    dispatched = f"{check}\n{STATIC_CONTEXT}\n" if job_name == BEGIN else check
     develop = replace_step(DEVELOP_CONTEXT, f"{again}{DEVELOP_RUN}", head_input=True)
     return [
         replace_step(dispatched, again + DISPATCH, head_input=True),
@@ -642,18 +660,24 @@ def _light(kind: str, name: str, job_name: str) -> dict[str, Any]:
 
 
 def light_final(name: str, job_name: str) -> dict[str, Any]:
-    """The last step of a light job: its result as the commit status of a dispatched run; in the job `check` of
-    platform-pr-check `cancelled` when a part was cancelled (`PARTS_RESULT`), in its part `platform` the result of the
-    static checks (`STATIC_RESULT`)."""
+    """The last step of the job `check` of platform-pr-check: its result as the commit status of a dispatched run,
+    `cancelled` when a part was cancelled (`PARTS_RESULT`)."""
     step = _light("final", name, job_name)
-    if (name, job_name) == ("platform-pr-check.yml", "platform"):
-        step["env"]["RESULT"] = STATIC_RESULT
-    elif name == "platform-pr-check.yml":
-        step["env"]["RESULT"] = PARTS_RESULT
+    step["env"]["RESULT"] = PARTS_RESULT
+    return step
+
+
+def static_result() -> dict[str, Any]:
+    """The step of the job `check` that posts the result of the static checks of a dispatched run, also after a failed or
+    cancelled part. `OWN_JOB` is the check run of the part, whose failed step the description names."""
+    step = _light("final", *DEVELOP_RESULT)
+    step["name"] = STATIC_STEP
+    step["env"] |= {"CONTEXT": STATIC_CONTEXT, "RESULT": STATIC_RESULT, "FAILED_PART": ""}
+    step["env"]["OWN_JOB"] = "${{ needs.platform.outputs.job }}"
     return step
 
 
 def all_contexts() -> frozenset[str]:
     """Every context a status step or the gate posts."""
     heavy = {context for jobs in HEAVY_STEPS.values() for context, _kinds in jobs.values()}
-    return frozenset(LIGHT_CONTEXTS.values()) | frozenset(heavy)
+    return frozenset(LIGHT_CONTEXTS.values()) | {STATIC_CONTEXT} | frozenset(heavy)

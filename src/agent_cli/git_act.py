@@ -120,6 +120,11 @@ def push_branch(*, cwd: str, runner: Runner) -> str:
     return sha.lower()
 
 
+def _rollup_state(entry: Mapping[str, object]) -> object:
+    """The state `gh pr checks` would give an entry of the rollup: a check run that has not ended has no conclusion."""
+    return entry.get("state") or entry.get("conclusion") or entry.get("status")
+
+
 def measure_mergeable(
     *,
     cwd: str,
@@ -165,7 +170,7 @@ def measure_mergeable(
     completed = runner(
         [
             "gh", "pr", "view", selector, "--repo", target_repo,
-            "--json", "mergeable,state,url,number,headRefOid",
+            "--json", "mergeable,state,url,number,headRefOid,statusCheckRollup",
         ]
     )
     if completed.returncode != 0:
@@ -195,6 +200,13 @@ def measure_mergeable(
         want = expected_head.lower()
         if want != oid and not (7 <= len(want) < len(oid) and oid.startswith(want)):
             raise GitActError(f"pr head {oid} does not match {want}")
+    if "statusCheckRollup" not in view:
+        raise GitActError("pr view missing statusCheckRollup")
+    rollup = view["statusCheckRollup"]
+    if rollup is None:  # a head without any check
+        rollup = []
+    if not isinstance(rollup, list):
+        raise GitActError("statusCheckRollup is not a JSON array")
 
     completed = runner(
         ["gh", "pr", "checks", str(view_number), "--repo", target_repo, "--json", "name,state,workflow,link"]
@@ -210,20 +222,27 @@ def measure_mergeable(
         raise GitActError("gh returned invalid JSON") from exc
     if not isinstance(checks, list):
         raise GitActError("gh pr checks is not a JSON array")
+    # Two entries without a workflow and with one name can come from two Apps, and `gh pr checks` lists only the
+    # newer one: the rollup of the head has both. An older run of a workflow stays replaced by its newer one.
     named: Counter[str] = Counter()
     unproven: list[tuple[str, object]] = []
-    for item in checks:
-        if not isinstance(item, dict):
-            raise GitActError("check entry is not an object")
-        name = item.get("name")
-        if not isinstance(name, str) or name == "":
-            raise GitActError("check missing name")
-        named[name] += 1
-        check_state = item.get("state")
-        if str(check_state or "").upper() != "SUCCESS":
-            if item.get("workflow"):  # a job of a workflow is no display
+    for entries in (rollup, checks):
+        found: Counter[str] = Counter()
+        for item in entries:
+            if not isinstance(item, dict):
+                raise GitActError("check entry is not an object")
+            name = item.get("name") or item.get("context")
+            if not isinstance(name, str) or name == "":
+                raise GitActError("check missing name")
+            found[name] += 1
+            workflow = item.get("workflowName") if entries is rollup else item.get("workflow")
+            check_state = _rollup_state(item) if entries is rollup else item.get("state")
+            if str(check_state or "").upper() == "SUCCESS" or (workflow and entries is rollup):
+                continue
+            if workflow:  # a job of a workflow is no display
                 raise GitActError(f"check {name} is {check_state}")
             unproven.append((name, check_state))
+        named |= found
     if unproven:
         displays, unknown = known_displays(target_repo, view_number, oid)
         for name, check_state in unproven:

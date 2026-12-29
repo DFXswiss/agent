@@ -1,13 +1,13 @@
 """`scripts/list_checks.py`: the two list checks of the release gate on a pull request and on develop (ADR-2559,
 amendment of 2026-12-27), the check `heavy test rows` of a pull request (ADR-3478), and the two steps of
-platform-pr-check: the one that runs it, without a token, and the one that posts the commit statuses."""
+platform-pr-check: the one of its part `platform` that runs it, without a token that writes, and the one of its job
+`check` that posts the commit statuses."""
 
 from __future__ import annotations
 
 import importlib.util
 import json
 import os
-import re
 import shutil
 import subprocess
 from collections.abc import Mapping
@@ -484,13 +484,10 @@ def test_the_rows_are_judged_on_a_pull_request_alone(capsys: pytest.CaptureFixtu
 # --- the steps of platform-pr-check ---------------------------------------------------------------------------------
 
 
-def platform_steps() -> list[dict[str, Any]]:
-    steps: list[dict[str, Any]] = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["platform"]["steps"]
-    return steps
-
-
 def step(name: str = dispatch_status.LISTS_STEP) -> dict[str, Any]:
-    [found] = [step for step in platform_steps() if step.get("name") == name]
+    job = "platform" if name == dispatch_status.LISTS_STEP else "check"
+    steps = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"][job]["steps"]
+    [found] = [step for step in steps if step.get("name") == name]
     return dict(found)
 
 
@@ -504,6 +501,7 @@ exit "$CODE"
 """
 FAKE_GH = """#!/bin/sh
 printf '%s\\n' "$*" >> "$CALLS"
+case "$*" in *" POST "*) ;; *) printf '%s' "$STANDING" ;; esac
 exit "$GH_CODE"
 """
 ENTRIES = [
@@ -514,9 +512,6 @@ ROWS = {
     "context": dispatch_status.ROWS_CONTEXT, "state": "failure", "description": "1", "level": "error", "soon": "",
 }  # fmt: skip
 OPEN_ROWS = {**ROWS, "state": "open", "description": "2 heavy runs still open: a, b", "level": "warning"}
-
-
-SYSTEM_PATH = "PATH=/usr/bin:/bin\n"
 
 
 def judged_of(output: str) -> str:
@@ -532,10 +527,19 @@ def judged_of(output: str) -> str:
 
 
 def run_step(
-    tmp_path: Path, ref: str, code: int, *, entries: Any = ENTRIES, gh: int = 0, more: Mapping[str, str] | None = None
+    tmp_path: Path,
+    ref: str,
+    code: int,
+    *,
+    entries: Any = ENTRIES,
+    gh: int = 0,
+    more: Mapping[str, str] | None = None,
+    attempt: str = "1",
+    standing: str = "",
 ) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """Both steps, the second one also after a red first one, as its condition says: what both said, and the code the
-    part ends with, that of the first step that failed."""
+    """Both steps, the second one also after a red first one, as its condition says: what both said, and the code of the
+    first one that failed, with which `check` ends red. The part judged in attempt 1; the second step runs in
+    `attempt`, over the final statuses `standing` of the commit."""
     folder = tmp_path / "bin"
     folder.mkdir()
     for name, text in (("python3", FAKE_PYTHON), ("gh", FAKE_GH), ("sleep", "#!/bin/sh\n"), *(more or {}).items()):
@@ -555,6 +559,8 @@ def run_step(
         "GITHUB_SERVER_URL": "https://github.com",
         "GITHUB_REPOSITORY": "o/r",
         "GITHUB_RUN_ID": "7",
+        "GITHUB_RUN_ATTEMPT": attempt,
+        "STANDING": standing,
     }
     (tmp_path / "output").touch()
     values = {
@@ -570,10 +576,10 @@ def run_step(
         )
 
     first = run(dispatch_status.LISTS_STEP, step()["run"])
-    values["${{ steps.lists.outputs.judged }}"] = judged_of((tmp_path / "output").read_text(encoding="utf-8"))
-    script = step(dispatch_status.LISTS_POST_STEP)["run"]
-    assert script.startswith(SYSTEM_PATH)
-    second = run(dispatch_status.LISTS_POST_STEP, script.replace(SYSTEM_PATH, f"PATH={folder}:/usr/bin:/bin\n", 1))
+    # as the outputs of the part give them to the job `check` (`dispatch_status.PLATFORM_OUTPUTS`)
+    values["${{ needs.platform.outputs.judged }}"] = judged_of((tmp_path / "output").read_text(encoding="utf-8"))
+    values["${{ needs.platform.outputs.attempt }}"] = "1"
+    second = run(dispatch_status.LISTS_POST_STEP, step(dispatch_status.LISTS_POST_STEP)["run"])
     done = subprocess.CompletedProcess(
         [], first.returncode or second.returncode, first.stdout + second.stdout, first.stderr + second.stderr
     )
@@ -584,29 +590,48 @@ needs_jq = pytest.mark.skipif(shutil.which("jq") is None, reason="the step reads
 
 
 def test_the_steps_take_their_values_through_env_and_run_after_a_failed_consistency_test() -> None:
-    """Their condition needs the static checks, not the consistency tests, so both statuses show when a test is red; no
+    """Their conditions need the static checks, not the consistency tests, so both statuses show when a test is red; no
     `continue-on-error` hides a failure."""
     judges, posts = step(), step(dispatch_status.LISTS_POST_STEP)
     assert set(judges) == {"name", "id", "if", "env", "run"}
     assert set(posts) == {"name", "if", "env", "run"}
+    assert judges["if"] == dispatch_status.LISTS_CONDITION
+    assert posts["if"] == dispatch_status.LISTS_POST_CONDITION
     for one in (judges, posts):
-        assert one["if"] == dispatch_status.LISTS_CONDITION
         assert "${{" not in one["run"]
     assert judges["env"] == {"REF": "${{ github.ref }}"}
-    assert posts["env"]["JUDGED"] == f"${{{{ steps.{judges['id']}.outputs.judged }}}}"
+    assert dispatch_status.PLATFORM_OUTPUTS["judged"] == f"${{{{ steps.{judges['id']}.outputs.judged }}}}"
+    # that no job which runs code of the branch has a token that writes holds tests/platform/test_ci_token_apart.py
+    assert posts["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "REF": "${{ github.ref }}",
+        "COMMIT": "${{ github.sha }}",
+        "JUDGED": "${{ needs.platform.outputs.judged }}",
+        "JUDGED_IN": "${{ needs.platform.outputs.attempt }}",
+    }
 
 
-def test_no_step_of_the_part_that_has_the_token_runs_code_of_the_branch() -> None:
-    """Security: the token of the part writes commit statuses. Red before: the script of the branch ran with it."""
-    with_token = [one for one in platform_steps() if "github.token" in json.dumps(one) or "secrets." in json.dumps(one)]
-    assert dispatch_status.LISTS_POST_STEP in [one["name"] for one in with_token]
-    for one in with_token:
-        assert "uses" not in one, one
-        assert not re.search(r"scripts/|python|make |npm |\bsource |\./|GITHUB_WORKSPACE", one["run"]), one["name"]
-    posts = step(dispatch_status.LISTS_POST_STEP)
-    # not the `gh` or start file an earlier step may have put into the environment of the job
-    assert posts["run"].startswith(SYSTEM_PATH)
-    assert {key: posts["env"][key] for key in ("BASH_ENV", "LD_PRELOAD")} == {"BASH_ENV": "", "LD_PRELOAD": ""}
+@needs_jq
+def test_a_repeat_that_did_not_judge_again_leaves_a_verdict_that_stands(tmp_path: Path) -> None:
+    """A repeat of other jobs alone gives `check` what the part judged before, and another run of the commit may have
+    judged since. A verdict that never got its status is posted."""
+    stands = "heavy results check\ncheck\nheavy test rows\n"
+    done, calls = run_step(
+        tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES, ROWS], attempt="2", standing=stands
+    )
+    assert done.returncode == 0, done.stderr
+    [_judge, read, post] = calls
+    assert read.startswith(f"api --paginate repos/o/r/commits/{'a' * 40}/status?per_page=100 --jq ")
+    assert "-f context=response times check -f" in post
+    assert done.stdout.count(" of this commit stands\n") == 2
+
+
+@needs_jq
+def test_a_repeat_that_cannot_read_the_statuses_posts_no_earlier_verdict(tmp_path: Path) -> None:
+    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES, ROWS], attempt="2", gh=1)
+    assert (done.returncode, len(calls)) == (1, 1 + 3)
+    assert not [call for call in calls if " POST " in call]
+    assert "::error::the statuses of " in done.stdout
 
 
 @needs_jq
