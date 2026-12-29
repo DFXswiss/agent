@@ -96,10 +96,11 @@ measure only). The token is created on the device and never printed here.
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
-  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. Only the use of the first provider's
-  primary record is changed here (else `invalid_argument`, `reason: primary`); the user's own of the second provider is
-  written where the hub takes it (`sublist.store`), a new use of either by its ID. The provider offers no revocation of
-  a setup token: `logout` answers `revoke_at` (where the user revokes it).
+  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`, and only over a later version of the
+  record opened first (`continues`): another record under the same ID is `subscription_replaced`, nothing written.
+  Only the use of the first provider's primary record is changed here (else `invalid_argument`, `reason: primary`);
+  the user's own of the second provider is written where the hub takes it (`sublist.store`), a new use of either by its
+  ID. The provider offers no revocation of a setup token: `logout` answers `revoke_at` (where the user revokes it).
 - `subscriptions use --id (--measure | [--pool] [--org <org_id>]...)`: which sessions besides the user's own may use
   the subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
   for the hub (which tells the devices of those organizations); `--measure` switches every use off. `--pool` counts
@@ -189,6 +190,7 @@ from __future__ import annotations
 
 import base64
 import contextlib
+import hashlib
 import json
 import re
 import time
@@ -197,7 +199,7 @@ from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlencode
 
 from agent_platform import devicereq, subaddresses, sublist, subsummary, vnc, weblinks
@@ -239,7 +241,7 @@ from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, pa
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import cred_readers
-from agent_runner.quota.program_account import plan_of
+from agent_runner.quota.program_account import account_of, plan_of
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 
 KIND = subaddresses.CLAUDE_KIND
@@ -656,7 +658,8 @@ OWN_SESSIONS = "own_sessions"
 class OwnRecord:
     """One of the user's own records as the hub serves it by its ID (`own_records`): its row of the list (None: the
     list leaves it out) and what it holds; `header` and `body` are None when it does not open. The address the hub keeps
-    beside it is not among them: the list was read before the record and may speak of another one of the same ID."""
+    beside it is not among them: the list was read before the record and may speak of another one of the same ID. So
+    `mirror`, the use the hub names of it, is only one confirmed for this record (`_mirrored_use`), None without."""
 
     id: str
     kind: str
@@ -665,12 +668,12 @@ class OwnRecord:
     seen: sublist.Seen | None
     header: dict[str, Any] | None
     body: dict[str, Any] | None
+    mirror: dict[str, Any] | None = None
 
     def use(self) -> dict[str, Any]:
         """Whom the record serves by its use: the sealed one, else the hub's mirror of it, else nobody."""
-        for found in (self.body, self.row):
-            use: Any = None if found is None else found.get("use")
-            if valid_use(use):
+        for use in (None if self.body is None else self.body.get("use"), self.mirror):
+            if use is not None and valid_use(use):
                 return dict(use)
         return {"pool": False, "orgs": []}
 
@@ -684,11 +687,31 @@ class OwnRecord:
         return OWN_SESSIONS if self.primary else shown_use(account, self.use())
 
 
+def _serves(use: object) -> bool:
+    """A valid use that names somebody."""
+    return isinstance(use, dict) and valid_use(use) and bool(use["pool"] or use["orgs"])
+
+
+def _mirrored_use(account: Account, row: dict[str, Any], seen: sublist.Seen | None) -> dict[str, Any] | None:
+    """The hub's mirror of the use of a record that was opened as `seen` and seals none, for this record alone: `row`
+    was read before the record, and the record before it under the same ID may have served somebody. So a mirror that
+    names somebody counts only when the list, read again after the record was opened, still names one and the record has
+    the same signature after that list; else None, which is nobody. Nothing more is read for a row that names nobody."""
+    if seen is None or not _serves(row.get("use")):
+        return None
+    later = next((item for item in listed(account) if item["id"] == row["id"]), None)
+    again = None if later is None else fetch(account, row["id"])
+    if later is None or again is None or sublist.seen(again.get("record")) != seen:
+        return None
+    use = later.get("use")
+    return dict(use) if isinstance(use, dict) else None
+
+
 def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]:
     """Every own record of `kinds`, opened one after the other: those of the list and those only `own_addresses` names,
     because the list leaves out a record before its first measurement and one of an unknown account. Whether a record
-    is the primary one says the hub's answer for it. One removed since the list is passed over; the caller clears the
-    body."""
+    is the primary one says the hub's answer for it, and whom one without a sealed use serves its confirmed mirror
+    (`_mirrored_use`). One removed since the list is passed over; the caller clears the body."""
     entries: dict[str, dict[str, Any]] = {}
     listed_rows, _shared = listing(account, entries)
     rows = {str(row["id"]): row for row in listed_rows if row["kind"] in kinds}
@@ -703,14 +726,19 @@ def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]
         body: dict[str, Any] | None = None
         with contextlib.suppress(Unverifiable):
             header, body = open_own(account, record_id, answer, keys, kind=kind)
+        primary, seen, row = answer.get("primary") is True, sublist.seen(answer.get("record")), rows.get(record_id)
+        mirror = None
+        if not primary and row is not None and body is not None and "use" not in body:
+            mirror = _mirrored_use(account, row, seen)
         yield OwnRecord(
             id=record_id,
             kind=kind,
-            primary=answer.get("primary") is True,
-            row=rows.get(record_id),
-            seen=sublist.seen(answer.get("record")),
+            primary=primary,
+            row=row,
+            seen=seen,
             header=header,
             body=body,
+            mirror=mirror,
         )
 
 
@@ -824,14 +852,15 @@ def _entry(
     status = _status(meta, body, unreadable)
     if status == UNCHECKED:
         entry["code"] = meta[sublist.UNREAD]
+    use = body.get("use")
+    if use is None and not meta["primary"]:  # the mirror counts only for the record that was opened
+        use = _mirrored_use(account, meta, sublist.seen(answer.get("record")))
     entry.update(
         name=PRIMARY_NAME if meta["primary"] else body.get("name"),
         note=body.get("note"),
         email=subaddresses.program_address(body) if second else body["email"],
         status=status,
-        use="own_sessions"
-        if meta["primary"]
-        else shown_use(account, body.get("use") or meta["use"] or {"pool": False, "orgs": []}),
+        use="own_sessions" if meta["primary"] else shown_use(account, use or {"pool": False, "orgs": []}),
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
         plan=_plan(meta["kind"], body),
@@ -962,6 +991,8 @@ def overview(
     entries only: `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's
     `address` of each shared row (`_shared_groups`); `versions` the version of the verified header and the signature
     of every own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    With `versions` the `email` of an own entry is the one its record names alone: the stored one comes from the list,
+    which was read before the record and may speak of a former record of the same ID and version.
     `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
     (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
     the caller must not show it. `summary_code`: why those figures could not be read; only then is it there."""
@@ -974,7 +1005,7 @@ def overview(
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, seen)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else the stored one of its account
-        if entry.get("email") is None and entry["id"] in seen:
+        if versions is None and entry.get("email") is None and entry["id"] in seen:
             version = seen[entry["id"]][0]
             entry["email"] = subaddresses.stored_address(opener, owner, stored.get(entry["id"]), version)
         own = OWN_LOGINS.get(entry["provider"]) if entry["primary"] else None
@@ -1777,14 +1808,92 @@ def _new_login(
     return email, subaddresses.address_fields(account, sealed_for, email, further=subaddresses.own_orgs(account))
 
 
-def _address_first(account: Account, record_id: str, opened: sublist.Seen, email: str, keys: dict[int, bytes]) -> None:
-    """Stores the address a change gives to a user's own record that named none, before the record is replaced: for the
-    user and every organization of the user, however many. The change itself then names no address, so the hub keeps
-    every stored one; a write that brought it would end them all and name only the first `subaddresses.MAX_WRITE`. A
-    refusal is raised and nothing is replaced, so no subscription loses an address (ADR-1892 section 6e)."""
-    latest = max(keys)
-    own = subaddresses.owner_field(subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest]), email)
-    subaddresses.store_sealed(account, record_id, opened, email, own)
+def _own_addresses(
+    account: Account,
+    header: dict[str, Any],
+    body: dict[str, Any],
+    keys: dict[int, bytes],
+    *,
+    sig: str,
+    email: str | None,
+    named: dict[str, Any],
+    new_login: bool,
+) -> tuple[str | None, dict[str, Any]]:
+    """The account a write of the user's own record names and the address fields it brings, from `named`, those of its
+    release (`_released`). `email` is the address the record named before the edit; `new_login`: the hub takes the write
+    for a new login (`_new_login`).
+
+    An edit that gives an address to a record that named none ends no stored one before the write is committed (ADR-1892
+    section 6e). When the hub already keeps this address beside the opened record (`sig`), only the missing ones are
+    stored before the write, which then names none, so the hub keeps every stored one; a refusal is raised and nothing
+    is replaced. When it keeps another address or none, nothing is written before: the write brings the address itself,
+    and the hub ends the earlier ones together with the login they belong to."""
+    record_id, version = str(header["id"]), int(str(header["version"]))
+    given = None if email is not None else subaddresses.body_address(str(header["kind"]), body)
+    if new_login:
+        return _new_login(account, header, email or given, keys)
+    if given is None:
+        return email, named
+    latest, owner = max(keys), subaddresses.Owner(account.user_id, keys)
+    sealed_for = subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest])
+    entry = subaddresses.stored_entries(sublist.mine(account), "own_addresses").get(record_id)
+    stored = subaddresses.stored_address(subaddresses.Opener(account), owner, entry, version)
+    if entry is None or stored is None or stored.lower() != given.lower():
+        released = [str(item["org_id"]) for item in named.get("addresses", [])]
+        further = subaddresses.own_orgs(account)
+        return given, subaddresses.address_fields(account, sealed_for, given, released, further)
+    subaddresses.store_missing(account, sealed_for, (version, sig), stored, entry)
+    return None, named
+
+
+REPLACED = "subscription_replaced"
+"""The reason of a change or move that stopped because another record has the ID by now (`continues`)."""
+
+
+class ReadRecord(NamedTuple):
+    """What tells one opened state of a record from another one of the same ID (`continues`), nothing secret: its kind,
+    its version and signature, a digest of its login (None for one that names neither a token nor an address), the
+    address of its account in lower case and the account its login names."""
+
+    kind: str
+    seen: sublist.Seen
+    login: str | None
+    address: str | None
+    account: str | None
+
+
+def read_record(kind: str, seen: sublist.Seen, body: dict[str, Any]) -> ReadRecord:
+    """The `ReadRecord` of an opened body."""
+    address, login = subaddresses.body_address(kind, body), _login_of(body)
+    known = bool(login.get("token")) or address is not None
+    digest = hashlib.sha256(body_json(login)).hexdigest() if known else None
+    login.clear()
+    return ReadRecord(kind, seen, digest, None if address is None else address.lower(), account_of(body))
+
+
+def continues(before: ReadRecord, now: ReadRecord) -> bool:
+    """Whether the record opened `now` is the one opened `before`, or a later version of it: a higher version with the
+    same login (its owner's words changed), or of the same address and no two different accounts (a renewal, a login
+    again). Anything else may be a record deleted and created again under the same ID, or the login of another
+    account."""
+    if now.seen == before.seen:
+        return True
+    if now.kind != before.kind or now.seen[0] <= before.seen[0]:
+        return False
+    if before.login is not None and now.login == before.login:
+        return True
+    one_account = None in (before.account, now.account) or now.account == before.account
+    return before.address is not None and now.address == before.address and one_account
+
+
+def _continued(before: ReadRecord | None, now: ReadRecord, body: dict[str, Any]) -> ReadRecord:
+    """`now`, when it continues the state a refused attempt had opened (`continues`); else nothing is written into it:
+    `hub_refused` with `REPLACED`, which is a `version_conflict` for a caller that compares again."""
+    if before is None or continues(before, now):
+        return now
+    body.pop("mailbox", {}).clear()
+    body.clear()
+    raise PlatformError("hub_refused", hub_error="version_conflict", reason=REPLACED)
 
 
 def _compared_field(compared: sublist.Compared) -> dict[str, Any]:
@@ -1814,9 +1923,12 @@ def change(
     (`managed`). `released`: the edit names whom the record serves, which the owner chooses for every record: the
     primary one of either provider is written by its ID with that use, and the hub ends its mark. Every write names the
     signature of the record it opened, so one deleted and created again meanwhile is `version_conflict` like a newer
-    version. `only`: the change is made to the record in this state alone, in every attempt; `compared`: and only while
-    that other record is in its state (`sublist.Compared`). The address an edit gives to a record of the user that
-    named none is stored sealed before the record is replaced (`_address_first`)."""
+    version. The change is repeated once after that, and only over a later version of the record it opened first
+    (`continues`); another record under the ID is never changed (`REPLACED`). `only`: the change is made to the record
+    in this state alone, in every attempt; `compared`: and only while that other record is in its state
+    (`sublist.Compared`). `_own_addresses` decides how the address an edit gives to a record that named none is
+    stored."""
+    opened: ReadRecord | None = None
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1834,20 +1946,20 @@ def change(
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
+        version, sig = int(str(header["version"])), str(answer["record"]["sig"])
+        opened = _continued(opened, read_record(kind, (version, sig), body), body)
         before, login_before = _used_orgs(body), _login_of(body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
-        version = int(str(header["version"]))
         try:
             named = _released(account, header, body, before, org)
-            given = subaddresses.body_address(kind, body) if email is None else None
-            sig = str(answer["record"]["sig"])
-            if org is None and primary and not same:
-                email, named = _new_login(account, header, email or given, keys)
-            elif org is None and given is not None:
-                _address_first(account, record_id, (version, sig), given, keys)
+            if org is None:
+                new_login = primary and not same
+                email, named = _own_addresses(
+                    account, header, body, keys, sig=sig, email=email, named=named, new_login=new_login
+                )
             other = {} if compared is None else _compared_field(compared)
             named = {**named, "expected_sig": sig, **other}
             stored = _seal_put(

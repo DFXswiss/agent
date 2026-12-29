@@ -697,16 +697,56 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
 
 
-def test_a_move_back_stores_the_address_for_every_organization_of_the_person(
-    account: Account, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The item names the most organizations one request takes; the person's others follow, bound to the moved record.
-    A move to the organization names that one alone."""
+def _beyond(account: Account, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The person is a member of one organization more than a single request names: its ID."""
     other = "0193002d-0000-7000-8000-0000000000d2"
     monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
     monkeypatch.setattr(subaddresses, "own_orgs", lambda _account: [account.org, other])
     monkeypatch.setattr(subaddresses, "_epoch", lambda _account, _org: 1)
     monkeypatch.setattr(subaddresses.Opener, "key", lambda _opener, _org, _epoch: account.member_key)
+    return other
+
+
+@pytest.mark.parametrize("stopped", [False, True])
+def test_a_refused_address_does_not_stop_a_move_back(
+    account: Account, monkeypatch: pytest.MonkeyPatch, *, stopped: bool
+) -> None:
+    """Review 1 of #4243: the other subscriptions move first, then the refusal names the one whose address is still due
+    and the command that stores it. A failure that stops the job names it as well."""
+    _beyond(account, monkeypatch)
+    first, second = sorted([account.own("a@example.com"), account.own("b@example.com")])
+    moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    call = account.hub.call
+
+    def refusing(method: str, path: str, body: Any = None) -> Json:
+        if path == f"/v1/subscriptions/{first}/addresses":
+            raise PlatformError("hub_refused", hub_error="forbidden")
+        return call(method, path, body)
+
+    monkeypatch.setattr(account.hub, "call", refusing)
+    account.hub.fail_item = second if stopped else None
+    back = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=moved["transfer"]["id"], back=True)
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
+    fields = refused.value.fields
+    assert fields["addresses_incomplete"] == [first]
+    assert _own_ids(account) == ({first} if stopped else {first, second})
+    assert [rid for rid, _body in account.hub.address_puts] == ([] if stopped else [second])
+    if stopped:
+        assert (fields["hub_error"], "reason" in fields) == ("unavailable", False)
+    else:
+        assert (fields["reason"], fields["cause"]) == ("addresses_incomplete", "forbidden")
+        assert "subscriptions addresses" in str(refused.value.to_json()["next"])
+    states = [item["state"] for item in account.hub.jobs[str(fields["transfer_id"])]["items"]]
+    assert states == ["done", "pending" if stopped else "done"]
+
+
+def test_a_move_back_stores_the_address_for_every_organization_of_the_person(
+    account: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The item names the most organizations one request takes; the person's others follow, bound to the moved record.
+    A move to the organization names that one alone."""
+    other = _beyond(account, monkeypatch)
     rid = account.own("seat@example.com")
     orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
     assert account.hub.address_puts == []
@@ -2050,6 +2090,45 @@ def test_a_second_version_conflict_of_a_further_subscription_is_passed_on(accoun
     assert refused.value.fields["hub_error"] == "version_conflict"
     assert account.hub.jobs[job]["items"][0]["state"] == "pending"
     assert orgsubs._move(account, account.org, job, rid, None)["state"] == "done"  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+def test_a_record_created_again_under_the_id_is_never_moved(
+    account: Account, monkeypatch: pytest.MonkeyPatch, kind: str, version: int
+) -> None:
+    """Review 2 of #4243, finding 2: between the read of a record and its write it is deleted and created again under
+    its ID for another account, at the same or a higher version. The new one stays the person's, its item ends `failed`
+    so that no later `--job` moves it, and the other record moves."""
+    if account.hub.older and kind == PROGRAM:
+        return  # a hub before the one list names no further record of the second provider
+    _with_key(account)
+    hub = account.hub
+    first, second = account.own("first@example.com", kind), account.own("second@example.com", kind)
+    fields = new_header(
+        id=first, owner=account.user_id, kind=kind, version=version, epoch=1, author=account.actor, ts=TS
+    )
+    login = {"email": "other@example.com", "kind": "oauth_login", "name": "Other", "token": "other"}
+    again = seal_credential(account.ck[1], fields, body_json(login), account.signer.sig)
+    held = hub.further if kind == PROGRAM else hub.records
+    write = hub._item
+
+    def replaced(path: str, body: Json) -> Json:
+        if path.endswith(first) and "record" in body:
+            held[first] = again
+            raise PlatformError("hub_refused", hub_error="version_conflict")
+        return write(path, body)
+
+    monkeypatch.setattr(hub, "_item", replaced)
+    moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    assert {item["id"]: (item["state"], item.get("reason")) for item in moved["moved"]} == {
+        first: ("failed", "subscription_replaced"),
+        second: ("done", None),
+    }
+    assert (held[first], _own_ids(account)) == (again, {first})
+    [job] = hub.jobs
+    resumed = orgsubs.transfer(account, _resume_args(account, job), None)  # type: ignore[arg-type]
+    assert (resumed["moved"], held[first]) == ([], again)
 
 
 def test_an_organization_record_that_does_not_open_ends_the_way_back_failed(account: Account) -> None:

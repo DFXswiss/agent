@@ -25,7 +25,7 @@ from agent_runner.crypto.credential import new_header, open_credential, seal_cre
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
-from agent_runner.crypto.subaddress import seal_address
+from agent_runner.crypto.subaddress import open_owner_address, seal_address, seal_owner_address
 from agent_runner.quota import program_account
 from tests.platform.kind_cases import body_of, each_kind
 
@@ -372,6 +372,42 @@ def test_the_address_write_names_the_version_of_the_opened_header_never_the_newe
         (newer, {"version": 3, "sig": newer_record["sig"], "addresses": [_written(ORG, "team@example.com")]}),
         (first, {"version": 1, "sig": first_record["sig"], "addresses": [_written(ORG, "first@example.com")]}),
     ]
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["address-kept", "no-address"])
+def test_the_address_of_a_former_record_is_never_stored_for_the_one_created_again(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, known: bool
+) -> None:
+    """Review 1 of #4243, with the real `overview` and really sealed records: a record that names no address is deleted
+    and created again under its ID and version for another account, after the lists were read and before it is fetched.
+    Only the address the hub keeps for the new record is written, and none when it keeps none."""
+    former = sealed(hub, account, body(email=None))
+    rid = add(hub, account.id, former)
+    again = sealed(hub, account, body(TOKEN + "b", email=None), record_id=rid)
+    key, found = account.cred_keys[1], state_of(hub)
+    entry = {"id": rid, "kind": former["header"]["kind"], "version": 1, "sealed": [], "due": [], "owner_due": True}
+
+    def keeps(email: str) -> Json:
+        text = seal_owner_address(key, owner_id=account.id, epoch=1, record_id=rid, email=email)
+        return {**entry, "address": {"epoch": 1, "sealed": text}}
+
+    found.own_addresses = [keeps("former@example.com")]
+    fetch = subscriptions.fetch
+
+    def fetched(*args: Any) -> Any:
+        found.records[rid]["record"] = again
+        found.own_addresses = [keeps("other@example.com") if known else {**entry, "address": None}]
+        return fetch(*args)
+
+    monkeypatch.setattr(subscriptions, "fetch", fetched)
+    code, answer = tool.run("subscriptions", "addresses")
+    assert code == 0, answer
+    assert [item["reason"] for item in answer["skipped"]] == ([] if known else ["needs_login"])
+    sent = [(put["version"], put["sig"], put["address"]["sealed"]) for put in found.address_puts]
+    assert [(version, sig) for version, sig, _text in sent] == ([(1, again["sig"])] if known else [])
+    for _version, _sig, text in sent:
+        named = open_owner_address(key, owner_id=account.id, epoch=1, record_id=rid, sealed=text)
+        assert named == "other@example.com"
 
 
 def _written(org: str, email: str) -> Json:
@@ -910,13 +946,9 @@ def test_only_a_command_that_shows_the_need_waits_for_the_figures(
     assert len(pauses) == 2
 
 
-@pytest.mark.parametrize("form", onelist.FORMS)
-def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
-    tool: Tool, hub: HubFake, account: User, form: str
-) -> None:
-    """PR-3381: `rename`, `note`, `logout` and `remove` take the own login of either provider by its ID, also where the
-    hub serves it by its kind alone; a login keeps its owner's words."""
-    state_of(hub).older = form == "older-hub"
+def test_the_own_login_of_the_second_provider_is_managed_by_its_id(tool: Tool, hub: HubFake, account: User) -> None:
+    """PR-3381: `rename`, `note`, `logout` and `remove` take the own login of either provider by its ID; a login keeps
+    its owner's words."""
     rid = second(hub, account, GPT)
     named = tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")[1]
     assert (named["subscription_id"], named["version"]) == (rid, 2)
@@ -927,26 +959,39 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     assert (out["status"], out["revoke_at"]) == ("not_logged_in", subscriptions.PROGRAM_REVOKE_AT)
     assert _held(hub, account) == {"name": "Seat", "relogin": "logged_out", "email": "gpt@example.com"}
     assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
-    # the owner's words are no new login, the logout is none of them; an older hub knows neither the field nor the
-    # signature, and the newer one is left out first
-    older = form == "older-hub"
-    changed, ended = ([True, True, False], [False, False]) if older else ([True], [False])
+    # the owner's words are no new login, the logout is none of them
     said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
-    assert said == [*changed * 3, *ended]
+    assert said == [True, True, True, False]
     # the hub takes the logout for a new login, so it brings the account's address (ADR-1892 section 6e)
-    assert ["address" in put for put in state_of(hub).kind_puts] == [*[False] * len(changed) * 3, *[True] * len(ended)]
+    assert ["address" in put for put in state_of(hub).kind_puts] == [False, False, False, True]
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
-    if form == "older-hub":
-        # it would remove whatever login is there: refused with the way until its update, and nothing is removed
-        assert (removed["error"], removed["reason"]) == ("hub_refused", "removal_hub_outdated")
-        assert "updated first" in removed["next"]
-        assert _held(hub, account)["name"] == "Seat"
-        del hub.credentials[(account.id, PROGRAM_KIND)]
-    else:
-        assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
+    assert (removed["status"], removed["revoke_at"]) == ("removed", subscriptions.PROGRAM_REVOKE_AT)
     assert (account.id, PROGRAM_KIND) not in hub.credentials
     again = tool.run("subscriptions", "remove", "--id", rid)[1]
     assert (again["status"], "revoke_at" in again) == ("removed", False)
+
+
+@pytest.mark.parametrize("command", [("rename", "--name", "Seat"), ("note", "--note", "reviews"), ("logout",)])
+def test_an_older_hub_changes_no_own_login_of_the_second_provider(
+    tool: Tool, hub: HubFake, account: User, command: tuple[str, ...]
+) -> None:
+    """Review 1 of #4243: such a hub takes that login by its kind and does not compare its signature. The login is
+    created again under its ID and version for another account before the tool answers the refusal: the write is never
+    repeated without the signature, which would replace it. The hub would also remove whatever login is there."""
+    found = state_of(hub)
+    found.older = True
+    rid = second(hub, account, GPT)
+    other = {**GPT, "email": "other@example.com"}
+    found.refused_field = lambda: second(hub, account, other, record_id=rid)
+    refused = tool.run("subscriptions", *command, "--id", rid)[1]
+    assert (refused["error"], refused["reason"]) == ("hub_refused", "signature_hub_outdated")
+    assert "updated first" in refused["next"]
+    assert ["expected_sig" in put for put in found.kind_puts] == [True] * len(found.kind_puts)
+    removed = tool.run("subscriptions", "remove", "--id", rid)[1]
+    assert (removed["error"], removed["reason"]) == ("hub_refused", "removal_hub_outdated")
+    # the logout is refused there as well, so it is no way out
+    assert ("updated first" in removed["next"], "logout" in removed["next"]) == (True, False)
+    assert _held(hub, account) == other
 
 
 def test_the_logout_of_the_own_login_keeps_its_address_for_every_organization(
@@ -1271,6 +1316,143 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     assert tool.run("subscriptions", "remove", "--id", record_id)[1]["status"] == "removed"
     state_of(hub).refuse_delete = True
     assert tool.run("subscriptions", "remove", "--id", broken)[1]["hub_error"] == "forbidden"
+
+
+CHANGES: dict[str, tuple[str, ...]] = {
+    "logout": (),
+    "rename": ("--name", "New"),
+    "note": ("--note", "new"),
+    "use": ("--org", ORG),
+    "mailbox": ("--clear",),
+}
+"""Every change of a stored record that opens it, with its options."""
+
+
+def _swapped_at_the_write(hub: HubFake, record_id: str, record: Json) -> None:
+    """`record` takes the place of the stored one right before the hub answers the next write of it."""
+    waiting = [record]
+
+    def swap(_body: Any, _request: Any) -> None:
+        if waiting:
+            state_of(hub).records[record_id]["record"] = waiting.pop()
+
+    hub.hooks[("PUT", f"/v1/subscriptions/{record_id}")] = swap
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_record_created_again_under_the_id_is_never_changed(  # noqa: PLR0917
+    tool: Tool, hub: HubFake, account: User, kind: str, change: str, version: int
+) -> None:
+    """Review 2 of #4243, finding 2: the record is deleted and created again under its ID for another account between
+    the read and the write, at the same or a higher version. The change was asked for the former one, so it ends."""
+    record_id = add(hub, account.id, sealed(hub, account, login_of(kind, name="Team"), kind=kind))
+    other = login_of(kind, name="Other", email="other@example.com", token=TOKEN + "b")
+    again = sealed(hub, account, other, kind=kind, record_id=record_id, version=version)
+    _swapped_at_the_write(hub, record_id, again)
+    code, refused = tool.run("subscriptions", change, "--id", record_id, *CHANGES[change])
+    assert (code, refused["error"], refused["reason"]) == (1, "hub_refused", "subscription_replaced"), refused
+    assert "nothing was written to it" in refused["next"]
+    assert (state_of(hub).records[record_id]["record"], len(state_of(hub).puts)) == (again, 1)
+
+
+@pytest.mark.parametrize("change", CHANGES)
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("later", ["renewed", "reworded"])
+def test_a_later_version_of_the_same_record_takes_the_change(  # noqa: PLR0917
+    tool: Tool, hub: HubFake, account: User, kind: str, change: str, later: str
+) -> None:
+    """A renewal of the login or a change of its owner's words meanwhile: the change is made to the newer version, and
+    nothing of that one is lost."""
+    login = login_of(kind, name="Team")
+    record_id = add(hub, account.id, sealed(hub, account, login, kind=kind))
+    newer = {**login, "token": TOKEN + "b"} if later == "renewed" else {**login, "note": "kept"}
+    _swapped_at_the_write(hub, record_id, sealed(hub, account, newer, kind=kind, record_id=record_id, version=2))
+    code, done = tool.run("subscriptions", change, "--id", record_id, *CHANGES[change])
+    assert (code, done.get("version")) == (0, 3), done
+    found = stored(hub, account, record_id)
+    assert found.get("token") == (None if change == "logout" else newer["token"])
+    assert change == "note" or found.get("note") == newer.get("note")
+
+
+def test_only_a_later_version_of_the_same_login_or_account_continues_a_record() -> None:
+    def token(account: str) -> str:
+        claims = {program_account.AUTH_CLAIM: {"chatgpt_account_id": account}}
+        return f"header.{b64u_encode(json.dumps(claims).encode())}.signature"
+
+    def read(content: Json, version: int, sig: str = "b", kind: str = PROGRAM_KIND) -> subscriptions.ReadRecord:
+        return subscriptions.read_record(kind, (version, sig), content)
+
+    login = {"token": token("one"), "email": "seat@example.com"}
+    before = read(login, 3, "a")
+    assert subscriptions.continues(before, read(login, 3, "a"))
+    for later in (login, {**login, "name": "x"}, {**login, "token": "renewed"}, {**login, "email": "Seat@Example.com"}):
+        assert subscriptions.continues(before, read(later, 4)), later
+        # the same version of another signature, or an earlier one, is another record
+        assert not subscriptions.continues(before, read(later, 3)), later
+        assert not subscriptions.continues(before, read(later, 1)), later
+    for other in ({**login, "token": token("two")}, {"token": "x", "email": "other@example.com"}, {"token": "x"}):
+        assert not subscriptions.continues(before, read(other, 4)), other
+    assert not subscriptions.continues(before, read(login, 4, kind=KIND))
+    # nobody can say that a record that names neither a login nor an address is the same one
+    nobody = {"relogin": "logged_out"}
+    assert not subscriptions.continues(read(nobody, 1, "a"), read(nobody, 2))
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("replaced", [0, 1, 2])
+def test_the_mirrored_use_counts_only_for_the_record_that_was_opened(  # noqa: PLR0917
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, kind: str, replaced: int
+) -> None:
+    """Review 2 of #4243, finding 4: a record that seals no use is shown with the hub's mirror of it, unless the record
+    was deleted and created again after the list was read - before it is opened (1) or right after it (2)."""
+    record_id = add(hub, account.id, sealed(hub, account, login_of(kind, name="Team"), kind=kind))
+    again = sealed(hub, account, login_of(kind, name="Again"), kind=kind, record_id=record_id)
+    serving, found = {"pool": True, "orgs": []}, state_of(hub)
+    found.uses[record_id] = serving
+    fetches: list[int] = []
+    fetch = subscriptions.fetch
+
+    def fetched(*args: Any) -> Any:
+        fetches.append(len(fetches) + 1)
+        if len(fetches) == replaced:
+            found.records[record_id]["record"] = again
+            found.uses.clear()
+        return fetch(*args)
+
+    monkeypatch.setattr(subscriptions, "fetch", fetched)
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    [row] = listed["subscriptions"]
+    assert row["use"] == ({"pool": False, "orgs": []} if replaced else serving)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_address_command_opens_a_record_the_list_leaves_out(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """Review 2 of #4243, finding 6: `own_addresses` names every own record, the list not the one before its first
+    measurement; it is opened by its ID and stored for its owner and the organization, and one that is gone is passed
+    over."""
+    acme = team(tool, "Acme")
+    record = sealed(hub, account, login_of(kind), kind=kind)
+    record_id = add(hub, account.id, record)
+    found = state_of(hub)
+    found.unlisted.add(record_id)
+    entry = {"kind": kind, "version": 1, "address": None, "owner_due": True, "sealed": [], "due": [acme]}
+    found.own_addresses = [{**entry, "id": record_id}, {**entry, "id": uuid7()}]
+    code, answer = tool.run("subscriptions", "addresses")
+    assert (code, answer["skipped"]) == (0, []), answer
+    assert [(item["id"], item["orgs"], item["own"]) for item in answer["written"]] == [(record_id, [acme], True)]
+    [put] = found.address_puts
+    assert (put["version"], put["sig"]) == (1, record["sig"])
+    key, blob = account.cred_keys[1], put["address"]["sealed"]
+    named = open_owner_address(key, owner_id=account.id, epoch=1, record_id=record_id, sealed=blob)
+    assert (named, [_opened_for(tool, record_id, item) for item in put["addresses"]]) == (
+        "team@example.com",
+        [(acme, "team@example.com")],
+    )
 
 
 def test_the_primary_subscription_of_the_first_provider_is_not_logged_in_by_its_id(
