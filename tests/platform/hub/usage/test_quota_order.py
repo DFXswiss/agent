@@ -57,6 +57,7 @@ FIVE, WEEK, FABLE = "five_hour", "seven_day", "weekly:Fable"
 WHOLE, PART = True, False
 """A reading of the usage document, and one of the windows an answer of the provider named."""
 Windows = dict[str, int]
+Usable = tuple[bool, bool | None]
 
 SETS: dict[str, tuple[tuple[tuple[int, bool, Windows], ...], Windows, tuple[bool, bool]]] = {
     # the case of the review: the provider no longer names the used-up week
@@ -151,11 +152,17 @@ class Reports:
         self.meter.desk.online(self.device)
         assert self.meter.status("quota", {**body, "unavailable": True}, self.device) == ("ok", None)
 
-    def shown(self) -> tuple[Windows, tuple[bool, bool]]:
+    def shown(self) -> tuple[Windows, Usable]:
         """The windows of the listed reading, and whether the subscription is usable at all and for the one model."""
         row = self.listed()
         used = {item["window"]: item["used_percent"] for item in row["reading"]["windows"]}
-        return used, (row["state"]["usable"], row["fable_state"]["usable"])
+        fable = row["fable_state"]
+        return used, (row["state"]["usable"], None if fable is None else fable["usable"])
+
+    def usable(self, whole: bool, fable: bool) -> Usable:
+        """What `shown` says of it: only a program whose reading its owner keeps has a week of its own per model, any
+        other one has null there (`agent_hub.subscriptions.onelist`)."""
+        return whole, fable if by_owner(self.kind, True) else None
 
     def quotas(self) -> Windows:
         """The windows of the own subscription in `GET /v1/me/quotas`."""
@@ -300,7 +307,7 @@ def test_changing_windows_stand_the_same_in_every_order(
         if not named:
             assert subscription.quotas() == windows, arrived
         subscription.forget()
-    assert found == dict.fromkeys(found, (windows, usable))
+    assert found == dict.fromkeys(found, (windows, subscription.usable(*usable)))
 
 
 @each_kind()
@@ -322,7 +329,7 @@ def test_a_refusal_ends_the_windows_before_it_in_every_order(meter: Meter, subsc
         subscription.read(3, PART, {FIVE: 20})
         assert subscription.shown()[0] == {}
         subscription.forget()
-    assert found == dict.fromkeys(found, ({FIVE: 20}, (True, True)))
+    assert found == dict.fromkeys(found, ({FIVE: 20}, subscription.usable(whole=True, fable=True)))
 
 
 @each_kind()
@@ -338,7 +345,7 @@ def test_every_reading_of_an_organizations_device_is_complete(
         body = {"owner_id": subscription.writer.id, "windows": windows, **subscription.names}
         body["fetched_at"] = format_time(subscription.at(minute))
         assert meter.status("quota", body, meter.low) == ("ok", None)
-    assert subscription.shown() == ({FIVE: 20}, (True, True))
+    assert subscription.shown() == ({FIVE: 20}, subscription.usable(whole=True, fable=True))
 
 
 @EITHER

@@ -3049,6 +3049,7 @@ The backup exports none of them: a restored hub projects its audit again.
     A refused row from before the column has null there, and its `fetched_at` counts as the start.
     The hub before the column does not write it: when that hub, after a rollback, stores a good reading and then a refusal, the older start stays and the refusal counts from it until the next good reading.
   - Notes: `whole_at` is the time of the newest complete reading or refusal (null: none is known) and `windows_at` the time of each window (null: every one is of `fetched_at`), by the rule named at `quota_unreadable` (hub migration `20261229114500_quota_whole_at`); a move carries both in both directions.
+    When a record of the first program is no primary one any more, the reading its owner kept replaces the row the record still holds from before.
   - Notes: also the newest reading of each ChatGPT subscription, the primary one included (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the device elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`

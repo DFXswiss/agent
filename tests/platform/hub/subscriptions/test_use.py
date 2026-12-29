@@ -531,6 +531,59 @@ def test_the_windows_count_the_same_after_their_record_moved(desk: Any, subscrip
     assert shown() == ({"five_hour": 5}, True)
 
 
+@each_kind()
+@pytest.mark.parametrize("way", ["released", "moved"])
+def test_a_record_that_leaves_its_owner_brings_back_no_ended_window(
+    desk: Any, subscription_kind: str, way: str
+) -> None:
+    """A record holds a used-up week of one model and becomes the primary one of a person. The hub before the time of a
+    complete reading keeps a refusal and then a reading without that week, and names no time for either. When the
+    record is no primary one any more, whether its owner releases it or it moves, it shows that reading alone: what the
+    record still held from before is over."""
+    studio = second_program._studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        second_program._announce(studio, device, OWN_WORDS)
+    admin, record_id, now, kind = studio.scene.admin, str(uuid7()), studio.hub.clock(), subscription_kind
+    use: Json = {"pool": False, "orgs": [studio.org]}
+    before, refused, after = (now - timedelta(minutes=minutes) for minutes in (50, 40, 30))
+    ended: Json = {"five_hour": 10, "weekly:Fable": 100}
+    present: Json = {"five_hour": 5, "seven_day": 21}
+
+    def older_hub() -> None:
+        studio.execute("UPDATE hub.quota_snapshot SET whole_at = NULL WHERE owner_id = %s", admin.id)
+        studio.execute(
+            "UPDATE hub.subscription_quota SET whole_at = NULL, windows_at = NULL WHERE credential_id = %s", record_id
+        )
+
+    def shown() -> Json:
+        with storing(studio.hub.pool) as connection:
+            found = records.load_identity(connection, UUID(record_id), kind)
+            assert found is not None
+            reading = store.reading_of(connection, found.id, found.owner.id, by_owner(kind, found.primary))
+        assert reading is not None
+        return {item["window"]: item["used_percent"] for item in reading["windows"]}
+
+    assert desk.put(admin, _own(studio, kind, record_id), 0).status_code == 200
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, use)
+    _read(studio, kind, record_id, studio.org, before, worked=True, windows=ended)
+    older_hub()
+    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3, {"pool": False, "orgs": []})
+    assert shown() == ended
+    _read(studio, kind, record_id, admin.id, refused)
+    _read(studio, kind, record_id, admin.id, after, worked=True, windows=present)
+    older_hub()
+    assert shown() == present
+    if way == "released":
+        named = [org_address(studio.org)]
+        released = second_program._put(
+            admin, _own(studio, kind, record_id, 4), 3, use=use, addresses=named, same_login=True
+        )
+        assert (released.status_code, released.json()) == (200, {"version": 4}), released.text
+    else:
+        _move(studio, "to_org", _orgs(studio, kind, record_id, 4), 4, use)
+    assert shown() == present
+
+
 _REPORTED = (
     "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at)"
     " VALUES (%s, %s, %s, true, %s, %s) ON CONFLICT (owner_id) DO UPDATE SET until = EXCLUDED.until"

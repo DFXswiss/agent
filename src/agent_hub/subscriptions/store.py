@@ -410,10 +410,10 @@ def _of_newer(name: str) -> str:
     return f"WHEN {_NEWER} THEN EXCLUDED.{name} ELSE hub.subscription_quota.{name} END"
 
 
-def _by_order(further: str) -> str:
+def _by_order() -> str:
     """The end of a statement that keeps a reading by the rule of `agent_hub.subscriptions.order`: a newer one replaces
     the stored one, but the windows of a stored one that worked stay as far as `order.merged` says; one that worked
-    during the stored refusal moves only its start. `further`: the start after a newer refusal of a refused reading."""
+    during the stored refusal moves only its start, and a newer refusal keeps it."""
     kept = ", ".join(f"{name} = CASE {_of_newer(name)}" for name in ("unreadable", "fetched_at", "device_id"))
     windows = "COALESCE(jsonb_agg(k.item ORDER BY (k.item ->> 'window') COLLATE \"C\"), '[]'::jsonb)"
     return (
@@ -422,12 +422,12 @@ def _by_order(further: str) -> str:
         f" CASE WHEN {_BESIDE} THEN jsonb_object_agg(k.item ->> 'window', k.at) {_of_newer('windows_at')}"
         f" FROM ({order.merged('hub.subscription_quota')}) k),"
         f" whole_at = {_WHOLE}, unreadable_since = CASE WHEN {_INTERRUPTS} THEN hub.subscription_quota.fetched_at"
-        f" WHEN {_NEWER} AND EXCLUDED.unreadable AND hub.subscription_quota.unreadable THEN {further}"
+        f" WHEN {_NEWER} AND EXCLUDED.unreadable AND hub.subscription_quota.unreadable THEN {_START}"
         f" {_of_newer('unreadable_since')} WHERE {_NEWER} OR {_INTERRUPTS} OR ({_BESIDE} AND {_COUNTS})"
     )
 
 
-_NEWER_READING = _by_order(_START)
+_NEWER_READING = _by_order()
 """A reported reading beside the stored one. A refused row from before the column (migration
 `20261229030002_subscription_quota_unreadable_since`) starts with the reading it holds. The hub before the column writes
 no start: after a rollback the column stays as this hub left it, so where a good reading and a new refusal came under
@@ -435,10 +435,17 @@ that hub, the refusal counts from the older start until the next good reading.""
 _FURTHER = " WHERE c.id = %(id)s AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND NOT c.is_primary"
 UPSERT_READING = _REPORTED + _FURTHER + _NEWER_READING
 CARRIED_READING = (
-    _INSERT_READING.format(start="%(since)s::timestamptz") + _FURTHER + _by_order("EXCLUDED.unreadable_since")
+    _INSERT_READING.format(start="%(since)s::timestamptz")
+    + _FURTHER
+    + " ON CONFLICT (credential_id) DO UPDATE SET "
+    + ", ".join(
+        f"{name} = EXCLUDED.{name}"
+        for name in ("windows", "unreadable", "fetched_at", "device_id", "unreadable_since", "whole_at", "windows_at")
+    )
 )
-"""The refusal its owner kept (`carry`), with its own start. A refusal the record holds from before it was the primary
-one is no part of it, since a reading that worked may lie between them."""
+"""The reading its owner kept (`carry`), a refusal with its own start. It replaces what the record still holds from
+before it was the primary one: its owner had that reading from `carry_back` on, so whatever of it stands is among the
+owner's, and a window or a refusal that ended meanwhile is not. The replaced reading stays in the history."""
 
 
 def store_reading(
@@ -450,19 +457,14 @@ def store_reading(
     fetched_at: datetime,
     device: UUID,
     whole_at: datetime | None,
-    windows_at: dict[str, str] | None = None,
-    since: datetime | None = None,
 ) -> None:
-    """Keep the reading of a further subscription (module docstring); `windows` None = unreadable; `whole_at` the time
-    of the newest complete reading among them, `fetched_at` for a complete one, None for a partial one
-    (`order.complete`); a refusal always counts with its own. `windows_at` the time of each window and `since` the start
-    of a refusal its owner kept until now (`CARRIED_READING`)."""
+    """Keep the reading of a further subscription (module docstring); `windows` None = unreadable; `whole_at` is
+    `fetched_at` for a complete one, None for a partial one (`order.complete`); a refusal always counts with its own."""
     connection.execute(
-        UPSERT_READING if since is None else CARRIED_READING,
+        UPSERT_READING,
         {
-            "since": since,
             "whole_at": fetched_at if windows is None else whole_at,
-            "windows_at": None if windows_at is None else Jsonb(windows_at),
+            "windows_at": None,
             "id": subscription,
             "owner": owner,
             "kind": kind_of(None),
@@ -488,18 +490,25 @@ def carry(
         limits.end_reported(connection, owner, now)
     reading = _primary_reading(connection, owner) if by_owner(kind, True) else None
     if reading is not None:
-        refusal = _refusal(connection, owner) if reading["unreadable"] else None
-        kept, whole = ([], None) if reading["unreadable"] else _owner_windows(connection, owner)
-        store_reading(
-            connection,
-            subscription=record_id,
-            owner=holder or owner,
-            windows=None if reading["unreadable"] else reading["windows"],
-            fetched_at=datetime.fromisoformat(reading["fetched_at"]),
-            device=UUID(reading["device_id"]),
-            whole_at=whole,
-            windows_at={str(item["window"]): str(item["fetched_at"]) for item in kept} or None,
-            since=None if refusal is None else refusal[0],
+        unreadable = bool(reading["unreadable"])
+        refusal = _refusal(connection, owner) if unreadable else None
+        kept, whole = ([], None) if unreadable else _owner_windows(connection, owner)
+        times = {str(item["window"]): str(item["fetched_at"]) for item in kept}
+        fetched = datetime.fromisoformat(reading["fetched_at"])
+        connection.execute(
+            CARRIED_READING,
+            {
+                "id": record_id,
+                "owner": holder or owner,
+                "kind": kind,
+                "windows": None if unreadable else Jsonb(reading["windows"]),
+                "unreadable": unreadable,
+                "fetched": fetched,
+                "device": UUID(reading["device_id"]),
+                "since": None if refusal is None else refusal[0],
+                "whole_at": fetched if unreadable else whole,
+                "windows_at": Jsonb(times) if times else None,
+            },
         )
 
 
