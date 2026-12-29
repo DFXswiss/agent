@@ -98,6 +98,7 @@ import logging
 import threading
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -710,12 +711,46 @@ OWN_RECORD = (
 )
 """SQL over a record `c` of either program: it serves the sessions of its owner `{owner}` as that person's own
 subscription, the marked one or one whose use names the own sessions (`own_used`)."""
-_IS_OWN = f"SELECT 1 FROM hub.credential c WHERE c.id = %(record)s AND {OWN_RECORD.format(owner='%(owner)s')}"
+_FORMER = (
+    "hub.row_history h WHERE h.table_name = 'credential' AND h.sel_id = %(owner)s"
+    " AND (h.op = 'delete' OR h.old_values ->> 'owner_id' IS NOT NULL OR h.old_values ->> 'is_primary' = 'true')"
+    " AND h.row_key ->> 'id' = %(record)s::text AND h.changed_at > %(at)s"
+)
+"""What a record of the owner was before it was removed, moved to another owner or lost its mark after `at`: the
+condition of the index `row_history_credential_former`, word for word."""
+_REPLACED = (
+    "(SELECT h.old_values FROM hub.row_history h WHERE h.table_name = 'subscription_use' AND h.changed_at > %(at)s"
+    " AND h.row_key ->> 'credential_id' = %(record)s::text"
+)
+_WAS_OWN = (
+    f"WITH later AS MATERIALIZED {_REPLACED} ORDER BY h.changed_at LIMIT 1),"
+    f" named AS MATERIALIZED {_REPLACED} AND h.old_values ? 'orgs' ORDER BY h.changed_at LIMIT 1),"
+    f" former AS MATERIALIZED (SELECT h.op, h.old_values FROM {_FORMER})"
+    " SELECT 1 WHERE"
+    f" (EXISTS (SELECT 1 FROM hub.credential c WHERE c.id = %(record)s AND {SERVING_KIND}"
+    "   AND (c.owner_id = %(owner)s OR EXISTS (SELECT 1 FROM former f WHERE f.old_values ? 'owner_id')))"
+    f"  OR EXISTS (SELECT 1 FROM former f WHERE f.op = 'delete' AND f.old_values ->> 'kind' IN ({_KINDS_SQL})))"
+    " AND (EXISTS (SELECT 1 FROM former f WHERE f.old_values ->> 'is_primary' = 'true')"
+    "  OR EXISTS (SELECT 1 FROM hub.credential c WHERE c.id = %(record)s AND c.is_primary)"
+    "  OR (COALESCE((SELECT (l.old_values ->> 'set_at')::timestamptz <= %(at)s FROM later l),"
+    "    (SELECT u.set_at <= %(at)s FROM hub.subscription_use u WHERE u.credential_id = %(record)s), false)"
+    "   AND COALESCE((SELECT n.old_values -> 'orgs' FROM named n),"
+    "    (SELECT u.orgs FROM hub.subscription_use u WHERE u.credential_id = %(record)s)) ? %(owner)s::text))"
+)
+"""Whether the record served the sessions of `owner` as that person's own subscription (`OWN_RECORD`) at the time `at`,
+not now: a report may arrive after its owner chose another use, removed the record or moved it to an organization. The
+hub keeps every use it replaces or removes (E-66, `agent_hub.storage.history`): the first one replaced after `at` was
+in force then if it was set by then (`set_at`), else none was; without a replaced one the present use was, by the same
+question. An update keeps only what it changed, so the organizations are those of the first kept row that names them.
+The kept rows are read by time (`row_history_table`), from `at` on, and those of the record by
+`row_history_credential_former`. A record that has the mark now counts as marked all along."""
 
 
-def is_own(connection: Connection, record: UUID | str, owner: UUID) -> bool:
-    """The record serves the sessions of `owner` as that person's own subscription (`OWN_RECORD`); one statement."""
-    return connection.execute(_IS_OWN, {"record": record, "owner": owner}).fetchone() is not None
+def is_own(connection: Connection, record: UUID | str, owner: UUID, at: datetime) -> bool:
+    """The record served the sessions of `owner` as that person's own subscription at the time `at` (`_WAS_OWN`); one
+    statement."""
+    values = {"record": UUID(str(record)), "owner": owner, "at": at}
+    return connection.execute(_WAS_OWN, values).fetchone() is not None
 
 
 FURTHER = (

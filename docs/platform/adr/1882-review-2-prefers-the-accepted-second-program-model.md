@@ -1042,6 +1042,7 @@ A person with several subscriptions could not say that a second one serves the o
    The use a client seals with the first name or note of the marked record is no choice of the owner: the mirror does not name it, and the record keeps its mark.
 10. The use of such a record in its owner's sessions is free like that of the marked one (12-billing.md section 4), also when its use names organizations or the pool besides.
     The hub books no charge for a session's request that names it (`agent_hub.subscriptions.shared.is_own`), whatever origin the runner reports.
+    The use at the time of the request decides, also when its owner changed it before the report arrived.
     For a placed test run the relay reports the origin `own`, which the opened record says (`agent_runner.relay.runs.origin_of`).
 
 Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.

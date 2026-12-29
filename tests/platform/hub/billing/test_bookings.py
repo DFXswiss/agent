@@ -147,6 +147,64 @@ def test_the_own_sessions_on_any_record_of_their_owner_are_free(bill: Bill, subs
     assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000, 3_000_000]
 
 
+@each_kind()
+@pytest.mark.parametrize("change", ["use", "removed-use", "deleted", "mark"])
+def test_a_request_is_charged_by_the_use_of_its_time(bill: Bill, subscription_kind: str, change: str) -> None:
+    """The owner changes the use, or removes it, the mark or the record, before the report arrives: the request is as
+    free, or as charged, as it was when it ran."""
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "tokens": TOKENS}
+    ran = bill.hub.clock()
+    own = _record(bill, session, subscription_kind, [owner], primary=change == "mark")
+    lent = _record(bill, session, subscription_kind, [bill.org])
+    bill.meter.until(ran + timedelta(minutes=10))
+    now = bill.hub.clock()
+    if change == "use":
+        swap = "UPDATE hub.subscription_use SET orgs = %s, set_at = %s WHERE credential_id = %s"
+        bill.execute(swap, Jsonb([bill.org]), now, own)
+        bill.execute(swap, Jsonb([bill.org, owner]), now, lent)
+    elif change == "mark":
+        bill.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", own)
+    else:
+        table, column = ("subscription_use", "credential_id") if change == "removed-use" else ("credential", "id")
+        for record in (own, lent):
+            bill.execute(f"DELETE FROM hub.{table} WHERE {column} = %s", record)
+    at = format_time(ran + timedelta(minutes=5))
+    assert bill.usage(session, subscription_id=own, at=at, **fields) == ("ok", None)
+    assert (bill.charges(), bill.pending()) == ([], 0)
+    assert bill.usage(session, subscription_id=lent, at=at, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000]
+
+
+@each_kind()
+def test_a_use_chosen_after_the_request_frees_only_what_follows(bill: Bill, subscription_kind: str) -> None:
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "tokens": TOKENS}
+    ran = bill.hub.clock()
+    bill.meter.until(ran + timedelta(minutes=10))
+    record = _record(bill, session, subscription_kind, [owner])
+    before = format_time(ran + timedelta(minutes=5))
+    for at in (format_time(bill.hub.clock()), before):
+        assert bill.usage(session, subscription_id=record, at=at, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000]
+
+
+@each_kind()
+def test_an_own_record_is_free_whatever_origin_is_reported(bill: Bill, subscription_kind: str) -> None:
+    """The served record decides, not the word of the runner; another record keeps the reported origin."""
+    session = _scene(bill)
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    fields: dict[str, Any] = {"model": FLASH, "access_origin": "platform", "tokens": TOKENS}
+    own = _record(bill, session, subscription_kind, [owner])
+    assert bill.usage(session, subscription_id=own, **fields) == ("ok", None)
+    assert bill.charges() == []
+    lent = _record(bill, session, subscription_kind, [bill.org])
+    assert bill.usage(session, subscription_id=lent, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [FLASH_PLATFORM]
+
+
 def test_an_older_runner_is_charged_by_the_session(bill: Bill) -> None:
     # no dfx_access, model or at: platform access (or unknown access with the provider basis) counts, the session's
     # model prices it
