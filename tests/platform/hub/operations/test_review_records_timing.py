@@ -364,9 +364,7 @@ def another_head(ops: Ops, body: dict[str, Any], owner: psycopg.Connection[Any],
     owner.execute("UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s AND number = 7", (read, repo))
     answer, took["stale_head"] = _timed(ops, body)
     assert answer == refused("stale_head")
-    owner.execute(
-        "UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s AND number = 7", (ops.hub.clock(), repo)
-    )
+    owner.execute("UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s AND number = 7", (ops.hub.clock(), repo))
     return took
 
 

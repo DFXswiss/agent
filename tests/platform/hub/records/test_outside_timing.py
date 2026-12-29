@@ -11,8 +11,8 @@ accepted), the first page of its records with the row and the records of its hea
 records of its earlier heads with their total, the findings of the round's record, the first page of its to-dos, a
 person's to-do of the task done by it at the round's head (`POST /v1/tasks/{task}/todos/{todo}/done`), and the device's
 review facts of the round's head with and without the number and of the round's earlier head without it (`GET
-/v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews` outside the core list, #2433). After the rounds the verdicts
-of a head the hub does not keep yet and of another task (`_true_heads`, ADR-4405). Every request and every
+/v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews` outside the core list, #2433). After the rounds the
+verdicts of a head the hub does not keep yet and of another task (`_true_heads`, ADR-4405). Every request and every
 statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the
 hub call inventory. The test marked `timing` holds the bound; the test of every run (ADR-3753) makes one round of the
 same calls beside a few pull requests, with the same answers and statements, and judges no time."""
