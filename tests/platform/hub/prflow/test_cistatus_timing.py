@@ -105,7 +105,8 @@ def _seed(owner: psycopg.Connection[Any], clock: FixedClock) -> UUID:
     )
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) SELECT %s, n, %s, " + SHA + ", 'develop', '{\"fork\": false}', true, %s, %s"
+        " source_read_at) SELECT %s, n, %s, " + SHA + ", 'develop',"
+        ' \'{"fork": false, "heavy_rows": "success"}\', true, %s, %s'
         " FROM generate_series(1, %s::integer) AS n",
         (repo, ORG, now, now, PULLS),
     )

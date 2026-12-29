@@ -73,15 +73,18 @@ it('takes a step at an end whose effects have not run yet', async () => {
   expect(onLoadMore).toHaveBeenCalledTimes(2);
 });
 
-// the last test of the file, because it clicks
 it('names a list that does not reach its end', () => {
-  const onStep = vi.fn();
   render(
     <>
       <ul data-testid="list" data-total="2" />
-      <button data-testid="list.older" onClick={onStep} />
+      <div data-testid="list.older" />
     </>,
   );
+  // an end that is watched and brings no row
+  const onStep = vi.fn();
+  const observer = new IntersectionObserver(onStep);
+  onTestFinished(() => observer.disconnect());
+  observer.observe(screen.getByTestId('list.older'));
   expect(() => toEnd('list')).toThrow('list does not reach its end');
   expect(onStep).toHaveBeenCalledTimes(60);
 });

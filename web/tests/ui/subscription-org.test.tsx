@@ -68,6 +68,9 @@ const PAGES = [
   { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
 ];
 
+/** A device that keeps what a stored record holds; without the parallel purposes it takes new subscriptions only. */
+const KEEPING = ['subscription_login', 'subscription_parallel', 'program_login', 'program_parallel'];
+
 afterEach(cleanup);
 
 async function page(
@@ -78,7 +81,7 @@ async function page(
 ) {
   const w = await manageWorld(options);
   await seed(w);
-  manageDevices(w);
+  manageDevices(w, KEEPING);
   const d = device(w.t);
   const mounted = mount(w.t, PAGES, typeof path === 'string' ? path : path(w.t.org), locale);
   return { ...w, d, router: mounted.router };
@@ -855,7 +858,13 @@ describe("the actions of the organization's subscriptions", () => {
     }
     expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', owner: t.org });
     expect(d.sent[0]!.posted).not.toHaveProperty('slot');
-    expect(await d.opened(1)).toEqual({ kind: 'openai_subscription', owner: t.org, subscription_id: P2 });
+    expect(await d.opened(1)).toEqual({
+      kind: 'openai_subscription',
+      owner: t.org,
+      subscription_id: P2,
+      mode: 'manual',
+      extended: true,
+    });
     cleanup();
     await put(P1, programBody({ name: 'Main', email: 'first@example.com' }), { program: true, primary: true });
     mount(t, PAGES, '/subscriptions/manage');
@@ -867,6 +876,39 @@ describe("the actions of the organization's subscriptions", () => {
     await act(A, 'login');
     await waitFor(() => expect(d.sent).toHaveLength(4));
     expect(await d.opened(3)).toMatchObject({ subscription_id: A, owner: t.org });
+  });
+
+  it.each([
+    ['openai', P1],
+    ['openai', P2],
+    ['openai', MINE],
+    ['claude', A],
+    ['claude', SEAT],
+  ])('sends the login of a stored one of %s (%s) to no device that would drop its mailbox', async (_name, id) => {
+    const w = await page();
+    manageDevices(w);
+    const found = await act(id, 'login');
+    expect(await found.findByTestId('sublogin.no-device')).toHaveAttribute('data-code', 'device_outdated');
+    expect(w.d.sent).toEqual([]);
+    manageDevices(w, KEEPING);
+    fireEvent.click(found.getByTestId('sublogin.retry'));
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+  });
+
+  it.each([
+    ['en', 'openai-login', P1, 'another account was confirmed'],
+    ['de', 'openai-login', P1, 'ein anderes Konto bestätigt'],
+    ['en', 'claude', A, 'another account was confirmed'],
+    ['de', 'claude', A, 'ein anderes Konto bestätigt'],
+  ] as const)('says in %s what to do when the device stored nothing (%s)', async (locale, testId, id, words) => {
+    const { d } = await page({}, undefined, fill, locale);
+    await act(id, 'login');
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    await screen.findByTestId(`${testId}.waiting`);
+    await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
+    const failed = await screen.findByTestId(`${testId}.failed`);
+    expect(failed).toHaveAttribute('data-code', 'token_invalid');
+    expect(failed).toHaveTextContent(words);
   });
 
   it('logs the primary one in by its ID once it was named, also before the list is read again', async () => {
@@ -1499,7 +1541,7 @@ describe("the actions of the organization's subscriptions", () => {
 
   it.each([A, P1])('sets the own mailbox of either provider, and its login runs by itself from it (%s)', async (id) => {
     const w = await page();
-    manageDevices(w, ['subscription_login', 'subscription_parallel', 'program_login', 'program_parallel']);
+    manageDevices(w, KEEPING);
     const box = await act(id, 'mailbox.open');
     for (const [field, value] of [
       ['host', 'imap.example.com'],
@@ -2017,7 +2059,12 @@ describe('moving a subscription', () => {
     const found = await act(further, 'login');
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
     // never the plain login, which fills the primary record
-    expect(await w.d.opened(0)).toEqual({ kind: 'openai_subscription', subscription_id: further });
+    expect(await w.d.opened(0)).toEqual({
+      kind: 'openai_subscription',
+      subscription_id: further,
+      mode: 'manual',
+      extended: true,
+    });
     await w.d.respond(0, { step: 'done' }, true);
     await waitFor(() => expect(found.queryByTestId('sublogin.flow')).toBeNull());
     const shared = await act(further, 'use');

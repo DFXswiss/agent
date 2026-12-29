@@ -368,14 +368,16 @@ async def _login(flow: Flow, login: ProgramLogin, target: Mapping[str, object], 
             if target.get("extended") is True and reason is not None:
                 answer["reason"] = reason
         await flow.respond(answer)
-    # after the answer above nobody can tell the person's confirmation from one of the automation that ended late, so an
-    # automatic login is checked either way: against the address the request names, else the record's account
-    named = target.get("email")
+    # once the automation ran, nobody can tell the person's confirmation from one of its own that ended late, so that
+    # login is checked either way: against the address the request names, else the record's account; without it the
+    # person alone confirmed, whose account counts as in a manual login
+    ran = plan is not None
+    named = target.get("email") if ran else None
     address = email if email is not None or named is None else str(named)
     body = await login.finish(flow.remaining() - opts.code_margin, time.time(), address)
     body.update({name: target[name] for name in KEPT if name in target})
     record_id = None if target.get("subscription_id") is None else str(target["subscription_id"])
-    await _store(flow, body, record_id, same_account=automatic and named is None)
+    await _store(flow, body, record_id, same_account=ran and named is None)
     return email
 
 

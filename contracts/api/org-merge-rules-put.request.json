@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-merge-rules-put.request.json",
   "title": "PUT /v1/orgs/{org}/merge-rules request",
-  "description": "Set one rule (org:admin, never a session: 403 mode_needs_instruction). 400 params_invalid at /repo for a repository that is no listed, coordinated core repository of the organization, at /base for any rule of the release branch staging, for review1 on main and for release_gate on any base but main, at /pulls for admins together with both or release_gate, at /repair_ignores for true on main; an unchanged rule writes nothing.",
+  "description": "Set one rule (org:admin, never a session: 403 mode_needs_instruction). 400 params_invalid at /repo for a repository that is no listed, coordinated core repository of the organization, at /base for any rule of the release branch staging, for review1 on main and for release_gate on any base but main, at /pulls for admins together with both or release_gate, at /repair_ignores and /verified_rows for true on main; an unchanged rule writes nothing.",
   "type": "object",
   "properties": {
     "repo": {
@@ -31,6 +31,10 @@
     },
     "repair_ignores": {
       "description": "whether a test run a pull request ignores must name its repair task or its overrun of 100 ms (ADR-3374); absent: as it is stored, false without a rule",
+      "type": "boolean"
+    },
+    "verified_rows": {
+      "description": "whether every head of the repository owes the verified verdict on the rows of its heavy test runs, whatever its base (ADR-3478); absent: as it is stored, false without a rule",
       "type": "boolean"
     }
   },

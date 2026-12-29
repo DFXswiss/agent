@@ -3921,7 +3921,8 @@ Otherwise the runner provisions the direct form:
   The body takes the options of `claude.login` (§11.2, §11.3; ADR-1882 as amended on 2026-12-27): `mode` (`manual` without it), `email`, `account`, `extended`, `vnc`, `mailbox` (only `automatic` with `subscription_id`; kept in the record) and the follow-ups `{click}` and `{relay: true}`.
   With `mode: "automatic"` the automation of §11.3 confirms at the address in the person's place, enters the one-time code and consents until the program ends; where it cannot, the answer is `authorize {url, user_code, automation: "failed", reason?}` and the person confirms.
   A login the automation finished is stored only for the address it signed in with (`token_invalid` otherwise) and ends with `done {email}`.
-  Every automatic login, also one that ends only after that answer, is stored only for the address the request names, and without one only over a login of the same account (`token_invalid` otherwise).
+  Every login whose automation ran, also one that ends only after that answer, is stored only for the address the request names, and without one only over a login of the same account (`token_invalid` otherwise).
+  Where the automation could not run at all (`automation: "failed"`, `disabled`), the person alone confirms, and the login is stored for the account that person chose, as a manual one.
   Every runner of the release announces `login.program_options`; the hub offers `program_parallel` and `program_screen` only for a device that announced it and `login.program`.
 - **Check.**
   `credential.check {kind: "openai_subscription"}` checks the owner's primary record with one `GET` of the usage endpoint (§10.6) and answers as for the first program's subscription (ADR-1882 as amended on 2026-12-27): 2xx `done {valid: true}`, a refusal of the login `done {valid: false}`, anything else `failed`.
@@ -4150,6 +4151,8 @@ An entry under `models` opens no access: the second program's models are listed 
   A central executor whose last desired state does not name it for the owner yet - the first subscription of an owner - fetches the state first; a device the hub does not name reads nothing.
 - A measurement without a reading says why (`quota/outcome.py`, ADR-1892 §6d): towards a hub whose state carries `subscriptions.outcomes` true each poller sends `quota {owner_id, [subscription_id, family], failure, fetched_at}` with the cause;
   a refused login keeps `unavailable`, and a record without a token is reported as `no_login`.
+- `fetched_at` is the time the read of that record began, not the start of the round, which reads many records one after the other (`quota/reading.py`, ADR-1892 §6d); the schedules count from the round.
+  Towards a hub whose state carries `subscriptions.read_copies` every item but one with `unopened` names the record that was read: `read_copy {id, sig}`, for both programs, a person's record and an organization's.
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
@@ -4276,7 +4279,7 @@ from the usage endpoint's answer (`quota/need.py`):
   Before every such report the device reads the record from the hub again (`reread`) and reports nothing when that one holds a login, has another version or is not read: a record deleted and stored again has the same ID and version, and the device's copy may be the one before.
   The report carries the time before that read.
   A login found that way is read in the same round like a new version, and no `no_login` is reported for it.
-  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s.
+  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s; the round of the owner's own record comes earlier for it.
   It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
   Without a known version there is no such report.

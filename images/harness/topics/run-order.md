@@ -20,9 +20,10 @@ for that act alone and is no order to you to leave this order.
 
 - The whole way is: Review 1, light checks fully green, heavy runs, their rows, the check of the rows.
   No light check asks for the row of a heavy run, so there is no exception to "fully green".
-  Where a repository has a check of the rows, such as `heavy test rows` in `DFXswiss/agent`, it is no light check: it is
-  red until each touched heavy run has a renewed row that passed or is ignored, and holds Ready and the merge through
-  the hub, also while nobody has judged the rows yet.
+  Where a repository has a check of the rows, such as `heavy test rows` in `DFXswiss/agent`, it is no light check.
+  It appears at a head only once every due heavy run has its row there: green when each passed or is ignored, else red.
+  While a run has no row, there is no such status: that is no green, so do not wait for it, and the hub holds Ready and
+  the merge as while nobody has judged the rows.
   A branch whose workflow file is older than that check takes the base branch in first: its light checks still ask for
   the rows and cannot turn green before the heavy runs.
 - Review 1 carries over to a new head in four cases only, and in each the light checks must be green again there before

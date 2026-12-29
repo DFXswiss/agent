@@ -166,7 +166,8 @@ def _checks(
     later build's `failure` beside them when one is given, `more` facts (the list of ADR-1469) and the fact `triage` of
     ADR-1467 when given; `source_read_at` is the row's newest read or change, as the build records it
     (`hubfacts._DUE`)."""
-    kept: dict[str, Any] = {"checks": checks, "light_missing": light_missing, "red_checks": red, **(more or {})}
+    named = {"checks": checks, "light_missing": light_missing, "red_checks": red, "heavy_rows": "success"}
+    kept: dict[str, Any] = {**named, **(more or {})}
     facts = Jsonb(kept if triage is None else {**kept, "triage": triage})
     ops.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
@@ -2000,6 +2001,10 @@ def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_
     assert (unread[0].overlap, unread[0].overlap_pending) == (None, False)
 
 
+RUNNING = {"checks": "pending", "heavy_rows": "pending"}
+"""What a build says of a head whose light checks run."""
+
+
 def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting_head(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2044,7 +2049,7 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         switched.append(named.get("classes") is True)  # Review 1 of #2294 (D3): the switch from the features
         if raised:
             raise raised.pop()
-        return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
+        return hubfacts.Built(HEAD, "develop", dict(RUNNING), hubfacts.Checked(True))
 
     monkeypatch.setattr(hubfacts, "build", build)
 
@@ -2057,13 +2062,13 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         [(facts, failure)] = ops.desk.rows("SELECT facts, failure FROM hub.core_pull_facts WHERE repo_id = %s", repo)
         return {"facts": facts, "failure": failure}
 
-    assert run(None) == {"facts": {"checks": "pending"}, "failure": None}
+    assert run(None) == {"facts": RUNNING, "failure": None}
     assert asked == []
     every = ops.hub.app.state.hub.config.features
     # the inputs of the merge assessment of ADR-1688 have their own suite (`test_merge_inputs_lifecycle.py`)
     switches = features.Switches(every.environment, every.on - {features.MERGE_EXECUTOR})
     kept = run(switches)
-    assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    assert kept["facts"] == {**RUNNING, "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
     assert asked == list(answers)
     # ADR-2294: `build_due` takes the switch `finding_classes` from the features, none without them
     assert features.FINDING_CLASSES in switches.on  # the tests' hub has every feature on
@@ -2358,8 +2363,11 @@ def test_the_checks_are_read_as_auto_merge_judges_them() -> None:
     assert store.checks_of(None) == "pending"
     assert store.checks_of({"checks": "failure", "red_checks": True, "light_missing": False}) == "failure"
     assert store.checks_of({"checks": "failure", "red_checks": False, "light_missing": False}) == "pending"
-    assert store.checks_of({"checks": "success", "red_checks": False, "light_missing": False}) == "success"
-    assert store.checks_of({"checks": "success", "red_checks": False, "light_missing": True}) == "pending"
+    green = {"checks": "success", "red_checks": False, "light_missing": False, "heavy_rows": "success"}
+    assert store.checks_of(green) == "success"
+    assert store.checks_of({**green, "light_missing": True}) == "pending"
+    del green["heavy_rows"]  # an earlier build: it says nothing of the rows
+    assert store.checks_of(green) == "pending"
     assert store.checks_of({"checks": "pending", "red_checks": False, "light_missing": False}) == "pending"
 
 
@@ -2367,7 +2375,7 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     """ADR-1467 section 4: with the switch, `red` and `checks` of the fact `triage` decide where the build wrote it;
     the runs to re-run and the left-out failures reach the machine only then."""
     stale = {"stale": 2, "red": False, "checks": "success", "rerun": []}
-    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale}
+    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale, "heavy_rows": "success"}
     assert store.checks_of(found) == "failure"  # off: as ADR-1417
     assert store.checks_of(found, True) == "success"
     assert store.checks_of({**found, "triage": {**stale, "checks": "pending"}}, True) == "pending"
@@ -2394,6 +2402,7 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
             "red_checks": True,
             "light_missing": False,
             "light_alone": alone,
+            "heavy_rows": "failure",
             "triage": {**alone, "stale": 0, "rerun": [], "going": False},
         }
 
@@ -2401,8 +2410,14 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
     assert store.checks_of(found(False, "pending"), triage) == "pending"
     assert store.checks_of(found(True, "failure"), triage) == "failure"
     assert store.checks_of({**found(False, "success"), "light_missing": True}, triage) == "pending"
-    unjudged = found(False, "success")
-    unjudged["light_alone"]["rows"] = "pending"
+    for red, state, ci in (
+        (False, "success", machine.ROWS_OPEN),  # no red check is waited for: open runs show none
+        (False, "pending", "pending"),
+        (True, "failure", "failure"),
+    ):
+        unrun = {**found(red, state), "checks": "pending", "red_checks": False, "heavy_rows": "open"}
+        assert store.checks_of(unrun, triage) == ci
+    unjudged = {**found(False, "success"), "heavy_rows": "pending"}
     assert store.checks_of(unjudged, triage) == "pending"  # nobody judged the rows: no job for them
     nothing, pending = cast(Any, None), (machine.CHECKS_PENDING, None, ())
     assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == pending

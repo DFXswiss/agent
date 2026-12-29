@@ -28,7 +28,7 @@ from collections.abc import Callable, Mapping
 from datetime import UTC, date, datetime
 from typing import Any
 
-from agent_platform import subaddresses
+from agent_platform import subaddresses, sublist
 from agent_platform.account import Account, unverified
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
@@ -657,11 +657,12 @@ def _put(
         named = subaddresses.SealedFor(record_id, account.user_id, epoch, key)
         email = subaddresses.body_address(kind, body)
         extra.update(subaddresses.address_fields(account, named, email, further=subaddresses.own_orgs(account)))
+        if isinstance(record, dict) and isinstance(record.get("sig"), str):
+            extra["expected_sig"] = record["sig"]  # only over the record the kept fields come from
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
+    put = {"record": sealed, "expected_version": version, **extra}
     try:
-        answer = account.call(
-            "PUT", f"/v1/me/credentials/{kind}", {"record": sealed, "expected_version": version, **extra}
-        )
+        answer = sublist.put_known(account, f"/v1/me/credentials/{kind}", put)
     except PlatformError as error:
         subaddresses.explain_required(error)
         raise

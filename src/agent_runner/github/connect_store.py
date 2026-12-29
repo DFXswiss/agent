@@ -188,17 +188,16 @@ async def _cache(flow: Flow, identity_id: str) -> None:
         flow.service.line(f"github_connect cache_failed identity_id={identity_id} error={type(exc).__name__}")
 
 
-async def _primary_slot(flow: Flow) -> tuple[int, str, dict[str, Any] | None]:
-    """`(version, record ID, carried fields)` of the user's primary record as the hub holds it now: the fields of
-    `_primary_body`, None when it does not verify or open on this device (its version and ID still count, as in
-    `cache.current_slot`); `(0, new ID, None)` without one."""
+async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any] | None]:
+    """`(version, record ID, signature, carried fields)` of the user's primary record as the hub holds it now: the
+    fields of `_primary_body`, None when it does not verify or open on this device (its version and ID still count, as
+    in `cache.current_slot`); `(0, new ID, None, None)` without one."""
     try:
         record = await cache.fetch(flow.context, flow.user, KIND)
     except RecordRefused:
-        version, record_id = await cache.current_slot(flow.context, flow.user, KIND)
-        return version, record_id, None
+        return *await cache.current_slot(flow.context, flow.user, KIND), None
     if record is None:
-        return 0, uuid7(), None
+        return 0, uuid7(), None, None
     header = record["header"]
     previous: dict[str, Any] | None
     try:
@@ -206,7 +205,7 @@ async def _primary_slot(flow: Flow) -> tuple[int, str, dict[str, Any] | None]:
             previous = {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
     except CredentialUnavailable:
         previous = None
-    return cast(int, header["version"]), str(header["id"]), previous
+    return cast(int, header["version"]), str(header["id"]), cache.signature(record), previous
 
 
 async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str | None) -> str:
@@ -215,12 +214,12 @@ async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str |
     version it was read from (`cache.put` with `slot`): a release a device changed meanwhile - also one withdrawn - is
     read again and kept, never overwritten (ADR-636)."""
 
-    async def slot() -> tuple[int, str, Mapping[str, object]]:
-        version, record_id, previous = await _primary_slot(flow)
+    async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
+        version, record_id, sig, previous = await _primary_slot(flow)
         built = dict(body)
         _carry(built, previous, primary=True)
         _release(built, release_wg)
-        return version, record_id, built
+        return version, record_id, sig, built
 
     await cache.put(flow.context, flow.user, KIND, body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep, slot=slot)
     async with session(flow.context.pool) as conn:
@@ -268,7 +267,9 @@ async def store(
     (the operator's copy for a user of `OPERATOR_GITHUB_USERS`) always writes the primary record, as before KOR-47.
     The signing key of the version replaced is carried over into `body` (`_carry`); a write of the primary record also
     keeps its release and adds `release_wg` to it (`_release`), a further record stores none (module docstring)."""
-    primary_version, primary_id = await _again(flow, lambda: cache.current_slot(flow.context, flow.user, KIND), "read")
+    primary_version, primary_id, _sig = await _again(
+        flow, lambda: cache.current_slot(flow.context, flow.user, KIND), "read"
+    )
     if identity_id is not None:
         if primary_version > 0 and identity_id == primary_id:
             return await _put_primary(flow, body, release_wg)

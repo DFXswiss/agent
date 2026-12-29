@@ -42,6 +42,7 @@ Meanwhile starts that waited for disk ended after 300 seconds, although the clos
    Runs that go on may hold all the room of a device, so the proof after an update ([runbook](../runbooks/platform-release.md) section 2) then answers `occupied` instead of a fault, and the rollout goes on.
 4. **A run that is lost says so and is started again.**
    When the VM or the job is gone, the run's record ends `error` with the reason `restart` and the output up to there.
+   A run whose end was kept before its VM went is not lost: the operation is answered with that end.
    The next attempt runs on the workspace that was exported for the first one, never on a later state of the session, and its output begins with a note about the lost run and the end of its output.
    The attempts are those the pipeline already has (four), so a run that every restart kills still ends; its last answer names the reason and the output.
    Until then the operation keeps its turn: a heavy run requested meanwhile for the same pull request is refused as if the lost one still went.
