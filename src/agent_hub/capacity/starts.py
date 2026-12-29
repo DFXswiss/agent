@@ -122,7 +122,8 @@ the asking device registered (`_test_running`); every other start of the session
 (`_exempt`). A runner below `agent_hub.device.runner_version.KEPT_DISK_VERSION` names no scope and gets no placed work
 VM, so its larger ticket is judged by `_test_running` alone, as before, and its own device holds its ordinary starts to
 the cap at each try. The runner itself holds the session's other VMs to the cap as well (`work_cap_scopes` of the device
-state), also while a ticket waits and before it takes a placement (`agent_runner.workvm.manager.WorkVms._central_start`).
+state), also while a ticket waits and before it takes a placement
+(`agent_runner.workvm.manager.WorkVms._central_start`).
 
 Room elsewhere (ADR-2020 D-2020-14, ML-18 of docs/platform/runner-host-inventory.md): every judgement that gives no
 grant records on the ticket whether another eligible device of the task passed the tests a grant there would need
@@ -1492,10 +1493,10 @@ TEST_VM_SCOPE = "run"
 def _exempt(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> bool:
     """Whether a start of the kind `work` above the cap is the test VM of a `test.run` (module docstring, "The one-core
     rule"): its source says so (`Request.scope` `run`) and the session's `test.run` runs (`_test_running`), so neither
-    the word of a runner nor a running `test.run` alone lifts the cap. A runner below `KEPT_DISK_VERSION` names no scope:
-    its start is judged by `_test_running` alone, as before, since it gets no placed work VM and its own device holds
-    every ordinary start to the cap at each try (`agent_runner.workvm.manager.WorkVms._obtain`). An absent scope of
-    every newer runner is an ordinary work VM. At most two statements, read only for a start above the cap."""
+    the word of a runner nor a running `test.run` alone lifts the cap. A runner below `KEPT_DISK_VERSION` names no
+    scope: its start is judged by `_test_running` alone, as before, since it gets no placed work VM and its own device
+    holds every ordinary start to the cap at each try (`agent_runner.workvm.manager.WorkVms._obtain`). An absent scope
+    of every newer runner is an ordinary work VM. At most two statements, read only for a start above the cap."""
     if req.scope != TEST_VM_SCOPE:
         _features, version = features_and_version(db, device)
         if runner_version.keeps_disks(version):

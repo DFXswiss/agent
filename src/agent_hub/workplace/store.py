@@ -474,7 +474,7 @@ def place(
 
     `scope` is what the VM is for as the request that placed it names it (`starts.Request.scope`, None: not named), kept
     with the placement for the target's orders (`orders`, module docstring "What the VM is for"); every placement of
-    the ticket keeps the word of the request that made it."""
+    the ticket keeps the word of the request that made it.
 
     The grant names the target, which books its RAM there (`room.booked_many`, `occupancy.COUNTS`), but sets no
     `granted_at`, as `agent_hub.runplace.store.place` does: `diskroom.RESERVED_SQL` counts a ticket's `granted_at` on

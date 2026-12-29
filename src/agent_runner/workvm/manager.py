@@ -2692,8 +2692,8 @@ class WorkVms:
         queue deadline counts from the last answer that says a rollout holds the device closed (`rollout`, PR 3021):
         the hub decides how long such a wait may last. A start this device cannot take now (`Waiter.elsewhere`) names in
         each poll what the device lacks then (`unready`), nothing once it lacks nothing any more, and does not wait for
-        a silent hub (`_heard`). Each poll names the scope of the VM while the hub takes it (`work_cap.start_scope`), and
-        each poll and each placement whose VM does not run yet is held to the hub's cap of that scope again
+        a silent hub (`_heard`). Each poll names the scope of the VM while the hub takes it (`_named`), and each poll
+        and each placement whose VM does not run yet is held to the hub's cap of that scope again
         (`_still_within_cap`)."""
         send = self.deps.start_request
         assert send is not None
@@ -2714,8 +2714,9 @@ class WorkVms:
                 lacks = await self._lacks(waiter)
                 self._withdrawn_meanwhile(waiter)
                 asked = self.deps.now()
-                named = work_cap.start_scope(waiter.scope or "", self.deps.names_scope())
-                answer = await self._ask_hub(waiter, {**request, "action": action, **lacks, **named}, send)
+                answer = await self._ask_hub(
+                    waiter, {**request, "action": action, **lacks, **self._named(waiter)}, send
+                )
                 state = _hub_held(waiter, answer)
                 if isinstance(answer, Mapping) and answer.get("rollout") is True:
                     deadline = self.deps.now() + limit
@@ -2723,9 +2724,7 @@ class WorkVms:
                 self._withdrawn_meanwhile(waiter)
                 self._heard(waiter, state, asked)
                 if state == PLACED and self.deps.placed and waiter.build and not isinstance(answer, str):
-                    if answer.get("placement_state") != PLACED_RUNNING:
-                        self._still_within_cap(waiter)  # a VM that runs already is held as on this device
-                    found = await self.deps.placed.take(self, waiter, answer)
+                    found = await self._take_placed(waiter, answer, self.deps.placed)
                     if found is not None:
                         return await self._granted(waiter, found)
                     action = "poll"
@@ -2757,6 +2756,18 @@ class WorkVms:
             raise await self._without_vm(waiter, _timed_out(waiter))
         finally:
             await self._end_poll(waiter, request, send)
+
+    def _named(self, waiter: Waiter) -> dict[str, str]:
+        """The field `scope` of a poll of the waiter's ticket while the hub takes it (`work_cap.start_scope`)."""
+        return work_cap.start_scope(waiter.scope or "", self.deps.names_scope())
+
+    async def _take_placed(self, waiter: Waiter, answer: Mapping[str, Any], placed: PlacedSource) -> WorkVm | None:
+        """Take the placement of the answer `PLACED` (`placed_source.PlacedSource.take`), held to the cap of the
+        waiter's scope first unless its VM runs already: a VM that runs is held as one of this device
+        (`_still_within_cap`)."""
+        if answer.get("placement_state") != PLACED_RUNNING:
+            self._still_within_cap(waiter)
+        return await placed.take(self, waiter, answer)
 
     def _still_within_cap(self, waiter: Waiter) -> None:
         """A start of a hub ticket is held to the hub's cap of its scope again before each poll and before it takes a

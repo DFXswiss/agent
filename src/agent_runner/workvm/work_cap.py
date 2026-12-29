@@ -116,7 +116,8 @@ SCOPES = frozenset({"task", "session", "browser", "run"})
 """The scopes a work start names (`contracts/api/device-work-start.request.json`): those of the work VMs a session's
 device asks the hub for. A login VM and the VM of a CI check never ask as kind `work`."""
 ORDINARY = "task"
-"""The scope a placed VM is held as when the hub that takes scopes names none: an ordinary work VM (closed by default)."""
+"""The scope a placed VM is held as when the hub that takes scopes names none: an ordinary work VM (closed by
+default)."""
 
 
 def start_scope(scope: str, named: bool) -> dict[str, str]:
