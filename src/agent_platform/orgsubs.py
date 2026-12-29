@@ -813,26 +813,36 @@ def ensure_key(account: Account, org: str, *, reread: bool = False) -> tuple[int
     raise unverified("org_key_missing") from None
 
 
+def _failed_item(account: Account, url: str, record_id: str, code: str) -> dict[str, Any]:
+    """Ends the job's item at `url` as failed with `code`. The hub answers the item's state: `done` when an earlier
+    write moved it (no failure is recorded then)."""
+    if account.call("PUT", url, {"failed": code}).get("state") == "done":
+        return {"id": record_id, "state": "done"}
+    return {"id": record_id, "state": "failed", "reason": code}
+
+
 def _move(account: Account, org: str, job: str, record_id: str, target: str | None) -> dict[str, Any]:
     """Seal one record for its new owner (`target` None: the organization) and store it as the job's item, opened where
     it lies now (`_open`). When the hub refuses the write with `version_conflict` - a renewal stored a newer version
     meanwhile, or another record took the ID - the newer version is opened and sealed again once, so the moved record
-    holds the newest tokens (`MOVE_MARGIN_S`). The body names whom the record serves at its new owner (`_seal_use`) and
-    the item the use it holds sealed (`_item_use`). A hub that does not compare the signature moves nothing
-    (`sublist.put_over`): it could take the record of another account that has the ID by now. The write brings the
-    account's address for the new owner and the organizations whose members see the record
-    (`subaddresses.address_fields`); a record whose account nobody names fails with `address_unknown`."""
+    holds the newest tokens (`MOVE_MARGIN_S`); another record under the ID (`subscriptions.continues`) is never moved,
+    and the item ends `failed` with `subscriptions.REPLACED`, so no later `--job` moves it either. The body names whom
+    the record serves at its new owner (`_seal_use`) and the item the use it holds sealed (`_item_use`). A hub that does
+    not compare the signature moves nothing (`sublist.put_over`): it could take the record of another account that has
+    the ID by now. The write brings the account's address for the new owner and the organizations whose members see the
+    record (`subaddresses.address_fields`); a record whose account nobody names fails with `address_unknown`."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
-    retried = False
+    before: subscriptions.ReadRecord | None = None
     while True:
         try:
             kind, version, body, sig = _open(account, record_id, org if target is not None else None)
         except subscriptions.Unverifiable as error:
-            # the hub answers the item's state: `done` when an earlier write moved it (no failure is recorded then)
-            answer = account.call("PUT", url, {"failed": error.code})
-            if answer.get("state") == "done":
-                return {"id": record_id, "state": "done"}
-            return {"id": record_id, "state": "failed", "reason": error.code}
+            return _failed_item(account, url, record_id, error.code)
+        now = subscriptions.read_record(kind, (version, sig), body)
+        if before is not None and not subscriptions.continues(before, now):
+            body.pop("mailbox", {}).clear()
+            body.clear()
+            return _failed_item(account, url, record_id, subscriptions.REPLACED)
         due = _renewal_due(body, datetime.now(UTC).timestamp())
         if due is not None:
             # a renewal may start while it moves: the item stays pending, and `--job <transfer_id>` moves it later
@@ -866,12 +876,12 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             item = {"record": record, "expected_version": version, "expected_sig": sig, **used, **named}
             answer = sublist.put_over(account, url, item)
         except PlatformError as error:
-            if not retried and error.fields.get("hub_error") == "version_conflict":
-                retried = True  # a renewal stored a newer version: open it and seal it again, once
+            if before is None and error.fields.get("hub_error") == "version_conflict":
+                before = now  # a renewal stored a newer version: open it and seal it again, once
                 continue
             subscriptions.explain(error)
             raise
-        if target is not None:  # the person's organizations beyond the ones a single write names
+        if target is not None:  # the person's organizations this write did not name
             subaddresses.store_beyond(account, record_id, (version + 1, str(record["sig"])), email, named)
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
@@ -1049,7 +1059,10 @@ def _back_one(account: Account, org: str, record_id: str) -> dict[str, Any]:
 
 def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     """Move every pending item of the job, one request each; the job's status afterwards. Every entry of `items` names
-    its `provider` as `moved` does (`_stored`), null when an older hub sends none."""
+    its `provider` as `moved` does (`_stored`), null when an older hub sends none. A record that moved but whose address
+    did not reach every organization of the person (`subaddresses.INCOMPLETE`) does not stop the others: the refusal is
+    raised once every item had its turn. It, and any other one that ends the loop before, names these records and the
+    items that failed (`_unfinished`)."""
     view = _job(account, org, job)
     direction = view["transfer"].get("direction")
     target = None if direction == "to_org" else account.user_id
@@ -1058,10 +1071,41 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
         for item in view["items"]
         if isinstance(item, dict) and item.get("state") == "pending"
     ]
-    moved = [_move(account, org, job, record_id, target) for record_id in pending]
+    moved: list[dict[str, Any]] = []
+    due: list[dict[str, Any]] = []
+    for record_id in pending:
+        try:
+            moved.append(_move(account, org, job, record_id, target))
+        except PlatformError as error:
+            if error.fields.get("reason") == subaddresses.INCOMPLETE:
+                due.append({"id": record_id, "orgs": error.fields["orgs"], "cause": error.fields["cause"]})
+                continue
+            error.fields.update(_unfinished(account, org, job, moved, due))
+            raise
+    if due:
+        named = _unfinished(account, org, job, moved, due)
+        raise PlatformError("hub_refused", reason=subaddresses.INCOMPLETE, **named)
     final = _job(account, org, job)
     items = [{"provider": None, **item} if isinstance(item, dict) else item for item in final["items"]]
     return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
+
+
+def _unfinished(
+    account: Account, org: str, job: str, moved: list[dict[str, Any]], due: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """What a refusal of `_resume` says beside its reason, each field only with an entry: in `addresses_incomplete`
+    every record that moved while its address is still due, with its own `orgs` and `cause`, and in `failed` the items
+    that ended failed, as `moved` names them. The hub's stored reason counts (`_stored`); when the job cannot be read
+    now, the one this command met, since the refusal itself must not be lost."""
+    named: dict[str, Any] = {subaddresses.INCOMPLETE: due} if due else {}
+    failed = [entry for entry in moved if entry.get("state") == "failed"]
+    if failed:
+        try:
+            items = _job(account, org, job)["items"]
+        except PlatformError:
+            items = []
+        named["failed"] = _stored(failed, items)
+    return named
 
 
 def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:

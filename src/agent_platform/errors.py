@@ -772,6 +772,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "it; see its owner with `agent-platform subscriptions list` or `agent-platform subscriptions org --org "
         "<org_id>` and run the command again."
     ),
+    ("hub_refused", "subscription_replaced"): (
+        "Another login has the ID of this subscription by now: it was removed and created again, or logged in to "
+        "another account, while the command ran, so nothing was written to it. See it with `agent-platform "
+        "subscriptions list` or `agent-platform subscriptions org --org <org_id>`, and run the command again only when "
+        "it is meant for the subscription that is there now."
+    ),
     ("hub_refused", "mailbox_present"): (
         "The subscription got its own mailbox meanwhile, so nothing was written; see it with `agent-platform "
         "subscriptions list` and run the command again if needed."
@@ -862,8 +868,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "removal_hub_outdated"): (
         "The hub must be updated first: before that it removes your login of this provider without checking which "
-        "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
-        "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
+        "one it is, so it could remove another one; nothing was removed. Run the command again once the platform is "
+        "updated."
     ),
     ("hub_refused", "signature_hub_outdated"): (
         "The hub must be updated first: before that it cannot tell a subscription that was removed and created again "
@@ -871,8 +877,9 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "this write changed nothing. Run the command again once the platform is updated."
     ),
     ("hub_refused", "addresses_incomplete"): (
-        "The change is stored, but the address of the subscription did not reach all of your organizations: run "
-        "`agent-platform subscriptions addresses`, which stores the ones still due."
+        "The change is stored, but the address of the subscription did not reach all of your organizations (`orgs`; "
+        "`cause` says why; a move names both for each subscription in `addresses_incomplete`): run `agent-platform "
+        "subscriptions addresses`, which stores the ones still due; for `no_key` once the member key is here."
     ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "
