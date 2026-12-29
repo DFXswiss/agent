@@ -24,6 +24,7 @@ import {
   setAutoMerge,
 } from '../../core/pulls/autoMerge';
 import type { PullLink } from '../../core/pulls/state';
+import { endedOf } from '../../core/pulls/view';
 import { sendErrorCode } from '../../core/tasks/send';
 import { Disclosure } from '../calm/Disclosure';
 import { Info, InfoRow } from '../calm/Info';
@@ -48,8 +49,11 @@ export const shownLine = (autoMerge: AutoMerge): boolean =>
   autoMerge.setting !== 'inherit' || autoMerge.effective || autoMerge.state !== null;
 
 /** The words of the line: the state alone ("Auto-merge: waiting") and the whole line with its reason, when the hub
- *  names one (null: none). */
-function useLineWords(autoMerge: AutoMerge): { readonly short: string; readonly full: string | null } {
+ *  names one the row does not say already (`said`; null: none). */
+function useLineWords(
+  autoMerge: AutoMerge,
+  said: string | null,
+): { readonly short: string; readonly full: string | null } {
   const { t } = useI18n();
   const state =
     autoMerge.state === null
@@ -63,13 +67,16 @@ function useLineWords(autoMerge: AutoMerge): { readonly short: string; readonly 
         });
   return {
     short: t('pulls.auto-merge.line', { state }),
-    full: autoMerge.reason === null ? null : t('pulls.auto-merge.line.reason', { state, reason }),
+    full:
+      autoMerge.reason === null || autoMerge.reason === said
+        ? null
+        : t('pulls.auto-merge.line.reason', { state, reason }),
   };
 }
 
-export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) {
+function AutoMergeLine({ autoMerge, said }: { readonly autoMerge: AutoMerge; readonly said: string | null }) {
   const { t } = useI18n();
-  const { short, full } = useLineWords(autoMerge);
+  const { short, full } = useLineWords(autoMerge, said);
   const tone = autoMerge.state === null ? 'neutral' : TONE[autoMerge.state];
   const code = autoMerge.state ?? autoMerge.setting;
   return (
@@ -108,8 +115,8 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
 
 /** In the row's "Details" of a phone: the whole line with its reason, which the phone's row says by its state alone
  *  (`AutoMergeLine`); nothing where the hub names no reason or from `sm` on, where the row says it whole. */
-function AutoMergeReason({ autoMerge }: { readonly autoMerge: AutoMerge }) {
-  const { full } = useLineWords(autoMerge);
+function AutoMergeReason({ autoMerge, said }: { readonly autoMerge: AutoMerge; readonly said: string | null }) {
+  const { full } = useLineWords(autoMerge, said);
   if (full === null) return null;
   return (
     <p className="[overflow-wrap:anywhere] sm:hidden" data-testid="pulls.auto-merge.reason">
@@ -246,27 +253,30 @@ function Settings({ link }: { readonly link: PullLink }) {
 }
 
 /** The line and, for writers, the settings of a link whose pull request is known (module comment); `part` names one
- *  of them (the calm row shows the line on its second line and the settings in its details, ADR-796). */
+ *  of them (the calm row shows the line on its second line and the settings in its details, ADR-796). `said`: the
+ *  reason the row says already of the pull request itself (its unknown state); the line does not repeat it. */
 export function AutoMergeBlock({
   link,
   writer,
   part,
+  said,
 }: {
   readonly link: PullLink;
   readonly writer: boolean;
-  readonly part?: 'line' | 'settings';
+  readonly part: 'line' | 'settings';
+  readonly said: string | null;
 }) {
   const { t } = useI18n();
   const autoMerge = link.autoMerge;
   return (
     <>
-      {part !== 'settings' && autoMerge !== undefined && shownLine(autoMerge) && (
-        <AutoMergeLine autoMerge={autoMerge} />
+      {part === 'line' && autoMerge !== undefined && shownLine(autoMerge) && (
+        <AutoMergeLine autoMerge={autoMerge} said={said} />
       )}
       {part === 'settings' && autoMerge !== undefined && shownLine(autoMerge) && (
-        <AutoMergeReason autoMerge={autoMerge} />
+        <AutoMergeReason autoMerge={autoMerge} said={said} />
       )}
-      {part !== 'line' && writer && link.pull !== null && link.outcome === null && (
+      {part === 'settings' && writer && link.pull !== null && endedOf(link) === null && (
         <Disclosure summary={t('pulls.auto-merge.open')} testId="pulls.auto-merge.settings">
           <Settings link={link} />
         </Disclosure>

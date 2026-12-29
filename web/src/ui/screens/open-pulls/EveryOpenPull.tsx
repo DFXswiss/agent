@@ -126,7 +126,8 @@ type OrderedQuery = OpenAllQuery & { readonly sort: string };
  *  age filter at the top while the feature `pulls_age_filter` is on (`{ age }`, null for "All"; ADR-1516 section 11):
  *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own.
  *  `wg` is the workgroup the address names: the hub counts a person within one workgroup, and without a person every
- *  repository of the setting, so it goes along with a person only. */
+ *  repository of the setting, so it goes along with a person only. A state or next step the filters do not know (an
+ *  older link) counts as not chosen: the hub refuses it, and the filter shows it as "All". */
 export function queryOf(
   values: Readonly<Record<string, string>>,
   sort: string,
@@ -138,8 +139,8 @@ export function queryOf(
   return {
     kind,
     repo: values[EVERY_KEYS.repo] ?? '',
-    state: values[EVERY_KEYS.state] ?? '',
-    next: values[EVERY_KEYS.next] ?? '',
+    state: STATES.find((state) => state === values[EVERY_KEYS.state]) ?? '',
+    next: NEXT.find((next) => next === values[EVERY_KEYS.next]) ?? '',
     wg: person === null ? '' : wg,
     age: top === undefined ? (values[EVERY_KEYS.age] ?? '') : (top.age ?? ''),
     sort,

@@ -101,11 +101,11 @@ describe('the open pull requests of one repository', () => {
     );
     const reads = serve(t, () => ({ open: 1, pulls: [openPull(1)], next: null }));
     const listed = [...PAGES, { path: '/o/:org/pulls/open', element: <p data-testid="open-list" /> }];
-    const { router } = mount(t, listed, `/o/${t.org}/pulls/repos/example-org/app?person=mine&age=3d`);
+    const { router } = mount(t, listed, `/o/${t.org}/pulls/repos/example-org/app?person=mine&age=3d&wg=${t.wg}`);
     await screen.findByTestId('open-list');
     expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`);
     const query = new URLSearchParams(router.state.location.search);
-    expect([query.get('orepo'), query.get('person')]).toEqual(['example-org/app', 'mine']);
+    expect([query.get('orepo'), query.get('person'), query.get('wg')]).toEqual(['example-org/app', 'mine', t.wg]);
     expect(reads).toEqual([]);
   });
 

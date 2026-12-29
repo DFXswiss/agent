@@ -173,7 +173,6 @@
   "labels.add.one": "Add",
   "labels.add.label": "Add {name}",
   "head.pulls.none": "no pull request",
-  "head.pulls.more": "{count} more pull requests",
   "work-state.merge": "Waiting for merge",
   "work-state.waiting": "Waiting",
   "work-state.working": "Running",

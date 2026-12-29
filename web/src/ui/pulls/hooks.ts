@@ -40,9 +40,9 @@ const MISSING: Title = { status: 'missing' };
 export function usePull(
   target: StatusTarget & { readonly task: string },
   pull: PullRef | null,
-  ended: Ended | null = null,
-  kept: PullWatch | null = null,
-  stored: Stored | null = null,
+  ended: Ended | null,
+  kept: PullWatch | null,
+  stored: Stored | null,
 ): PullView {
   const { app } = useAppEnv();
   const { org, wg, task } = target;

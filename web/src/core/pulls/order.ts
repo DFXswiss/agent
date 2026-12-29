@@ -15,6 +15,7 @@
 //   "Auto-merge" (a state of the hub) and "Age" (`stale`: older than 24 hours, the hub's `stale`, PR-AGE-RESPONSIBLE).
 // - `byAge`: the order "Oldest first" (the link's `created_at`).
 import type { PullLink } from './state';
+import { endedOf } from './view';
 
 /** The ranks of `needRank`, first one first. */
 const RANKS = ['conflict', 'untold', 'stopped', 'checking', 'clean', 'ended'] as const;
@@ -23,7 +24,7 @@ const RANKS = ['conflict', 'untold', 'stopped', 'checking', 'clean', 'ended'] as
 export function needRank(link: PullLink): number {
   const kept = link.watch?.state;
   const rank = (name: (typeof RANKS)[number]) => RANKS.indexOf(name);
-  if (link.outcome !== null || kept === 'merged' || kept === 'closed') return rank('ended');
+  if (endedOf(link) !== null || kept === 'merged' || kept === 'closed') return rank('ended');
   if (kept === 'conflict') return rank('conflict');
   if (link.untold !== undefined) return rank('untold');
   if (link.autoMerge?.state === 'stopped') return rank('stopped');

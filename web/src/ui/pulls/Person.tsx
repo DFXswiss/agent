@@ -26,14 +26,15 @@ import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { usePeople } from '../screens/tasks/tickets';
 import { useAppEnv } from '../shell/context';
 
-/** When GitHub opened the pull request, else since when the link exists. */
+/** When GitHub opened the pull request, else since when the link exists. Where the hub holds no opening it answers the
+ *  link's own time as `opened_at`: of a link a person made that is when it was linked, never when it was opened. */
 export function AgeLine({ link }: { readonly link: PullLink }) {
   const { t } = useI18n();
-  const opened = link.openedAt ?? null;
-  const at = opened ?? link.createdAt;
+  const at = link.openedAt ?? link.createdAt;
+  const opened = link.sessionId !== null || at !== link.createdAt;
   return (
     <span className="inline-flex shrink-0 flex-wrap items-center gap-x-2" data-testid="pulls.age" data-at={at}>
-      <span>{t(opened !== null || link.sessionId !== null ? 'pulls.age.opened' : 'pulls.age.linked')}</span>
+      <span>{t(opened ? 'pulls.age.opened' : 'pulls.age.linked')}</span>
       <TimeLabel at={Date.parse(at)} testId="pulls.age.time" />
     </span>
   );

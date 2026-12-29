@@ -931,6 +931,50 @@ describe('the list pages of a workgroup (switch on)', () => {
     await act(() => router.navigate(page(t, 'all', '?person=all&held=unknown&reason=not_core')));
     await waitFor(() => expect(asked()).toMatchObject({ state: 'unknown', reason: 'not_core' }));
     await waitFor(() => expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^60 in total$/));
+    // a reason the filter does not know is never asked for
+    await act(() => router.navigate(page(t, 'all', '?person=all&held=unknown&reason=gone')));
+    await waitFor(() => expect(screen.getByTestId('pulls.all.total')).toHaveTextContent(/^69 in total$/));
+    expect(linkReads(t).some((call) => call.target.includes('gone'))).toBe(false);
+  });
+
+  it('says the reason of an unknown state once, and "Opened" only where the hub knows the opening', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const lost = { person_id: t.me.id, state: 'unknown', opened_at: null };
+    const merge = {
+      setting: 'on',
+      conditions: null,
+      effective: true,
+      state: 'waiting',
+      refusals: 0,
+      updated_at: '2026-12-20T10:00:00.000Z',
+    };
+    const same = {
+      ...(await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id })),
+      ...lost,
+      state_reason: 'not_tied',
+      auto_merge: { ...merge, reason: 'not_tied' },
+    };
+    const other = {
+      ...(await sealedRow(t, { task: TASK, ref: B, linkedBy: t.me.id })),
+      ...lost,
+      state_reason: 'not_tied',
+      auto_merge: { ...merge, reason: 'checks' },
+    };
+    // the hub answers the link's own time where it holds no opening
+    const items = [
+      { ...same, opened_at: same.created_at },
+      { ...other, opened_at: '2026-12-01T08:00:00.000Z' },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 2 }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'all', '?person=all&held=unknown'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    const [first, second] = screen.getAllByTestId('pulls.item');
+    expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent(/^Auto-merge: waiting$/);
+    expect(within(second!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: waiting –');
+    expect(within(first!).getByTestId('pulls.age')).toHaveTextContent(/^Linked/);
+    expect(within(second!).getByTestId('pulls.age')).toHaveTextContent(/^Opened/);
   });
 
   it('never finds a link without details by the search', async () => {

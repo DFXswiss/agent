@@ -20,7 +20,15 @@ import { useLocation, useParams } from 'react-router-dom';
 import { SORT_KEY, withAddress } from '../../../core/calm/query';
 import { formatNumber } from '../../../core/i18n';
 import { pullsAgeFilterActive } from '../../../core/work/features';
-import { KINDS, type OpenAllPull, openAllQuery, type OpenPages, readOpenAll, SORTS } from '../../../core/repos/openAll';
+import {
+  KINDS,
+  OPEN_ALL_PAGE,
+  type OpenAllPull,
+  openAllQuery,
+  type OpenPages,
+  readOpenAll,
+  SORTS,
+} from '../../../core/repos/openAll';
 import type { TasksContext } from '../../../core/tasks/pull';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Info } from '../../calm/Info';
@@ -152,9 +160,10 @@ export function EveryOpenScreen() {
               {t('pulls.every.uncounted', { count: formatNumber(answer.uncounted, locale) })}
             </p>
           )}
-          {answer !== null && capped && (
+          {capped && (
             <p className="text-sm text-gray-600" data-testid="pulls.open.capped">
-              {t('pulls.every.capped', { count: formatNumber(answer.pulls.length, locale) })}
+              {/* the page's own limit, not a number of its rows */}
+              {t('pulls.every.capped', { count: formatNumber(MAX_PAGES * OPEN_ALL_PAGE, locale) })}
             </p>
           )}
         </>

@@ -66,6 +66,9 @@ describe('needRank and byNeed', () => {
       'closed',
     ]);
     expect(needRank(links[0]!)).toBeGreaterThan(needRank(links[9]!));
+    // a link the hub stores as ended needs nobody, whatever merge state it kept from before
+    const over = link('over', { watch: watch('conflict'), state: 'ended', stateReason: 'merged' });
+    expect(needRank(over)).toBe(needRank(links[1]!));
   });
 });
 

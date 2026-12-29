@@ -20,6 +20,7 @@ import { type AutoFix, autoFixOn, autoFixShown, setAutoFix, stepUrl } from '../.
 import { parseTime } from '../../core/encoding/time';
 import type { PullRef } from '../../core/pulls/address';
 import { autoFixOf, type PullLink } from '../../core/pulls/state';
+import { endedOf } from '../../core/pulls/view';
 import { sendErrorCode } from '../../core/tasks/send';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
@@ -153,7 +154,7 @@ export function AutoFixBlock({
   if (autoFix === null || pull === null) return null;
   if (part === 'line') return <AutoFixLine autoFix={autoFix} />;
   const blocked = autoFix.state === 'blocked' && autoFix.reason !== null;
-  const switchable = writer && link.outcome === null;
+  const switchable = writer && endedOf(link) === null;
   if (!blocked && !switchable) return null;
   return (
     <div className="flex flex-col gap-1" data-testid="pulls.auto-fix.details">
