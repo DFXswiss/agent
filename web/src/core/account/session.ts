@@ -23,6 +23,7 @@ import type { Identity } from '../crypto/keys';
 import { isLocale, type Locale } from '../i18n/locale';
 import { backgroundJobs, JobRunner, type JobRegistration } from '../jobs';
 import { INTERVAL_MS } from '../jobs/catch-up';
+import { keepPin } from '../jobs/log-verify';
 import { applyFrame } from '../net/frames';
 import { connectLive, type LiveConnection, type LiveWiring } from '../net/live';
 import type { LiveShare } from '../net/shared';
@@ -492,10 +493,10 @@ export class AppSession {
    */
   async installOrg(prepared: Pick<PreparedOrg, 'org' | 'log' | 'keys'>): Promise<void> {
     if (this.store.getState().me.identity === null) fail('decrypt_failed');
+    await keepPin(this.#deps.persist, prepared.org, prepared.log);
     ensureOrg(this.store, prepared.org);
     setLog(this.store, prepared.org, prepared.log);
     addKeys(this.store, prepared.org, prepared.keys);
-    await this.#deps.persist.savePinned(prepared.org, { founder: prepared.log.state.founder, head: prepared.log.head });
     this.rememberOrg(prepared.org);
     await this.loadMe();
   }

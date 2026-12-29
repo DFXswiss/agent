@@ -6475,7 +6475,8 @@ The long-task monitor
    (`log_rollback`) or fork (`log_fork`) → **blocking error screen** for that org ("The server presented an
    inconsistent membership history"), no further reads or writes in that org, with the evidence (heads) for support.
    The first run of a page load compares the answer with the head stored before its request, a later run extends the log this tab verified.
-   A stored head at or below the verified one must lie on the verified log; a newer one, which another tab of the browser stored meanwhile, is no rollback and is kept: comparing and saving are one transaction.
+   A stored head at or below the verified one must lie on the verified log; a newer one, which another tab of the browser stored meanwhile, is no rollback and is kept.
+   A save replaces only the stored head that was compared, in one transaction; one that another tab stored meanwhile is compared first, and the log is used only after that.
    A run that fails with a transient hub error (`unavailable`, including an unreachable hub, or `rate_limited`) fires
    its trigger again after a backoff of 1 s → 30 s with jitter until a run succeeds; a refusal still blocks the org
    (KOR-05).
