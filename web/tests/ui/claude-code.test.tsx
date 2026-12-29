@@ -3,7 +3,7 @@
 // file changes, status lines – in Claude Code's look with the one docked input; there is no terminal recording, no
 // terminal view and no watched terminal. The session detail opens on its chat (the text protocol of the session); an old
 // link to the former tab `terminal` opens the chat as well.
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setLoad } from '../../src/core/store/slices/chat';
@@ -12,7 +12,7 @@ import { putSession } from '../../src/core/store/slices/tasks';
 import { settling } from '../../src/ui/lists/ends';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
-import { atEnd, END_SLACK_PX, fillHeight, MIN_HEIGHT_PX } from '../../src/ui/task-tabs/terminal/follow';
+import { atEnd, END_SLACK_PX, fillHeight, MIN_HEIGHT_PX, useFollowEnd } from '../../src/ui/task-tabs/terminal/follow';
 import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
 import { THEME } from '../../src/ui/task-tabs/terminal/theme';
 import { ownLookShown } from '../../src/ui/theme/ownLook';
@@ -430,6 +430,24 @@ function scrollTo(protocol: HTMLElement, top: number): void {
 }
 
 const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+/** A protocol of the lines `keys` alone, so a test names which of them come and go. */
+function Lines({ keys }: { readonly keys: readonly string[] }) {
+  const { box, content } = useFollowEnd();
+  return (
+    <div ref={box} data-testid="task.terminal.protocol">
+      <div ref={content}>
+        <ul>
+          {keys.map((key) => (
+            <li key={key} data-key={key}>
+              {key}
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+  );
+}
 
 describe('the protocol opens at its newest line and follows it (pull request #1014)', () => {
   beforeEach(() => {
@@ -925,6 +943,37 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     fireEvent.click(screen.getByTestId('task.terminal.newest'));
     expect(box).toHaveAttribute('data-follow', 'end');
     expect(screen.queryByTestId('task.terminal.newest')).toBeNull();
+  });
+
+  it('holds its line over a moment without any of the lines in view, and the next one that stays when it goes', async () => {
+    const a = Array.from({ length: 10 }, (_, index) => `a${index}`);
+    const view = render(<Lines keys={a} />);
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    const show = async (keys: readonly string[]) => {
+      view.rerender(<Lines keys={keys} />);
+      await settle();
+    };
+    // "a0" lies over the top edge, "a1" is the first line that begins in view
+    scrollTo(protocol, LINE * 1.5);
+    expect(topOf(protocol, 'a1')).toBe(LINE / 2);
+    // none of the lines in view is there: nothing moves, and the line is still the held one when it comes back
+    await show(a.map((key) => `b${key}`));
+    expect(protocol.scrollTop).toBe(LINE * 1.5);
+    await show(['n0', 'n1', ...a]);
+    expect(topOf(protocol, 'a1')).toBe(LINE / 2);
+    // the line over the top edge goes: the held one stays in its place
+    await show(['n0', 'n1', ...a.slice(1)]);
+    expect(topOf(protocol, 'a1')).toBe(LINE / 2);
+    // a line that begins right at the top edge, with none over it: held as the lines come in above it
+    scrollTo(protocol, LINE);
+    expect(topOf(protocol, 'n0')).toBe(0);
+    act(() => resized());
+    expect(topOf(protocol, 'n0')).toBe(0);
+    await show(['m', 'n0', 'n1', ...a.slice(1)]);
+    expect(topOf(protocol, 'n0')).toBe(0);
+    // it goes: the next one that stays keeps its place
+    await show(['m', 'n1', ...a.slice(1)]);
+    expect(topOf(protocol, 'n1')).toBe(LINE);
   });
 });
 

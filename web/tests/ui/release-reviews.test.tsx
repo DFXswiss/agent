@@ -282,6 +282,23 @@ describe('the reviews of a release', () => {
     expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
   });
 
+  it('reads again at once with "Try again" after a failed read', async () => {
+    const { t, given } = await section(
+      () => {
+        throw new HubError('unavailable', 503);
+      },
+      { release: true },
+    );
+    fireEvent.click(await screen.findByTestId('release.reviews.unread.retry'));
+    await settled(t, 2);
+    expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
+    expect(await rows()).toHaveLength(2);
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
+    expect(t.client.of(route(t.org))).toHaveLength(3);
+  });
+
   it('keeps the newest answer when an older one arrives late', async () => {
     const { t, given } = await section((w) => answer(w.wg));
     const [row] = await rows();

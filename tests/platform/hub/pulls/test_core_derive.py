@@ -130,12 +130,15 @@ def test_the_counting_base_is_develop_where_listed_else_the_default_branch() -> 
         ("pending", ("error",), "failure"),
         ("failure", ("success",), "failure"),
         ("pending", ("success",), "pending"),
+        ("success", ("neutral", "pending"), "pending"),
+        ("success", ("pending", "cancelled"), "failure"),
     ],
 )
-def test_github_s_state_of_a_head_is_the_stored_one_and_the_hub_s_own_statuses(
+def test_github_s_state_of_a_head_is_the_stored_one_and_the_hub_s_own_entries(
     ci: str, own: tuple[str, ...], state: str
 ) -> None:
-    """ADR-2915, ADR-1661: the stored CI leaves the hub's own statuses out, GitHub's `statusCheckRollup` counts them."""
+    """ADR-2915, ADR-1661, ADR-3794: the stored CI leaves the hub's own statuses and the shown runs out, GitHub's
+    `statusCheckRollup` counts them."""
     assert derive.with_own(ci, own) == state
 
 

@@ -100,6 +100,9 @@ const GRID = 'md:grid md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.6fr)_minmax(0,1.2
 /** The address of the list page of `org`. */
 export const everyOpenPath = (org: string): string => `/o/${encodeURIComponent(org)}/pulls/open`;
 
+/** A query of the hub that names its order, as every query of the address does. */
+type OrderedQuery = OpenAllQuery & { readonly sort: string };
+
 /** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. `top` is the
  *  age filter at the top while the feature `pulls_age_filter` is on (`{ age }`, null for "All"; ADR-1516 section 11):
  *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own. */
@@ -109,8 +112,8 @@ export function queryOf(
   person: string | null,
   kind: OpenKind,
   top?: { readonly age: string | null },
-) {
-  const query: OpenAllQuery = {
+): OrderedQuery {
+  return {
     kind,
     repo: values[EVERY_KEYS.repo] ?? '',
     state: values[EVERY_KEYS.state] ?? '',
@@ -119,7 +122,6 @@ export function queryOf(
     // the person at the top of the page wins over "No task", which the bar offers only without a person
     person: person ?? (values[EVERY_KEYS.task] === NO_TASK ? NO_TASK : null),
   };
-  return query;
 }
 
 /** The filters of the lists (module comment), the same on the one page and on the list page: the repositories are the
@@ -247,7 +249,7 @@ function Preview({
   ready,
 }: {
   readonly org: string;
-  readonly query: OpenAllQuery;
+  readonly query: OrderedQuery;
   /** The list's own filters in the address (`EVERY_FILTER_KEYS`), which the link takes along. */
   readonly values: Readonly<Record<string, string>>;
   readonly ready: boolean;
@@ -298,7 +300,7 @@ function Preview({
           filters={{
             ...values,
             [KIND_KEY]: release ? 'release' : null,
-            [SORT_KEY]: query.sort === SORTS[0] ? null : (query.sort ?? null),
+            [SORT_KEY]: query.sort === SORTS[0] ? null : query.sort,
             [PERSON_KEY]: named.person,
             [AGE_KEY]: named.age,
           }}

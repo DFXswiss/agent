@@ -258,6 +258,31 @@ describe('the rollout steps', () => {
     expect(screen.queryByTestId('release.rollout.failed')).toBeNull();
   });
 
+  it('names no number of the steps while newer entries may be missing', async () => {
+    const made = await setup();
+    made.order();
+    const many = Array.from({ length: 12 }, (_, index) =>
+      record(index + 1, 'device', { device: `runner-${index + 1}` }),
+    );
+    await made.report(...many);
+    const view = render(made.page());
+    await waitFor(() =>
+      expect(screen.getByTestId('release.rollout.newest.show-all')).toHaveAttribute('data-total', '12'),
+    );
+    let seq = 1;
+    made.t.client.on(`GET /v1/deploy-targets/${made.hub.rows[0]!.id}/entries`, () => {
+      seq += 1;
+      return { entries: [{ entry: {}, received: '2026-12-19T09:00:05.000Z', seq }], more: true, next: seq };
+    });
+    view.rerender(made.page('1'));
+    await waitFor(() => expect(screen.getByTestId('release.rollout.cut')).toBeVisible());
+    // the steps read before stay
+    expect(screen.getAllByTestId('release.rollout.step')).toHaveLength(10);
+    const all = screen.getByTestId('release.rollout.newest.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).not.toHaveAttribute('data-total');
+  });
+
   it.each([
     ['finished', record(2, 'done')],
     ['stopped', record(2, 'done', { state: 'failed', cause: 'x' })],

@@ -104,6 +104,34 @@ describe('sessions tab under volume', () => {
     expect(new Set(nodes)).toEqual(new Set(listed.map(id)));
   });
 
+  it('shows a subagent whose place nobody names yet: neither its row nor its parent, which is not read', async () => {
+    const t = await world();
+    // an older hub, whose rows name no place: the ten newest are subagents, the main session that started them is the
+    // eleventh and stands on the next page
+    const child = (n: number) =>
+      sessionRow(t, {
+        session_id: id(n),
+        parent_session_id: id(1),
+        depth: 1,
+        created_at: at(n),
+        state: 'stopped',
+      });
+    const newest = Array.from({ length: 10 }, (_, n) => 20 - n);
+    t.client.on(`GET /v1/tasks/${TASK}/sessions`, () => ({
+      sessions: newest.map((n) => ({ session: child(n), usage: null, children: 0 })),
+      next_before: 'c1',
+      total: 11,
+    }));
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
+    const nodes = await screen.findAllByTestId('sessions.node');
+    expect(nodes.map((node) => node.dataset.session)).toEqual(newest.map(id));
+    for (const node of nodes) {
+      expect(node).toHaveAttribute('data-depth', '1');
+      // no number of its own invention
+      expect(within(node).getByTestId('sessions.link').textContent!.trim()).toBe('Subagent');
+    }
+  });
+
   it('updates only the changed row and ignores other tasks', async () => {
     const t = await world();
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);

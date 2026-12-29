@@ -20,6 +20,7 @@ from agent_platform.state import PARALLEL_REASON, REVOKED_REASON, SELF_REVOKED_R
 from agent_runner.crypto.encoding import format_time, parse_time
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
+from tests.platform.kind_cases import each_kind
 
 ALICE = v.pid("alice")
 
@@ -190,6 +191,21 @@ def test_the_hint_names_the_repair_only_for_what_the_rule_re_signs() -> None:
     assert found.hint({"header": {"author": v.pid("bob"), "ts": v.ts(0), "epoch": VOUCHED}}) == {}
     assert found.hint({"header": "not a header"}) == {}
     assert found.hint(None) == {}
+
+
+@each_kind()
+def test_the_time_of_a_subscription_never_ends_its_repair(subscription_kind: str) -> None:
+    """Review 1 of #4274: a subscription may carry the time of the version it replaced (`sublist.signed_at`), which a
+    clock that ran ahead signed. Only its time is not compared: a record of another kind, another author, a revoked
+    agent and an epoch nobody vouches for count for nothing, as before."""
+    header = {"kind": subscription_kind, "author": v.pid("bot"), "ts": v.ts(7), "epoch": VOUCHED}
+    log = verified(chain())
+    found = resigner(log)
+    assert found.hint({"header": header}) == {"next": REPAIR}
+    others: list[dict[str, Any]] = [{"kind": "github"}, {"author": v.pid("bob")}, {"epoch": VOUCHED + 1}]
+    for changed in others:
+        assert found.hint({"header": {**header, **changed}}) == {}
+    assert resigner(log, reasons={**REPLACED, "bot": "revoked"}).hint({"header": header}) == {}
 
 
 def test_only_a_record_that_does_not_open_or_is_gone_is_left() -> None:

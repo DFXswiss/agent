@@ -7,12 +7,14 @@ import { describe, expect, it } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import { putEvents } from '../../src/core/store/slices/events';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/wg-settings/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
-import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
-import { emptyBrowser, mount } from './chat-world';
+import { emptyBrowser, mount, verified } from './chat-world';
 import { readOn } from './reach';
 
 const QUERY = {
@@ -109,6 +111,26 @@ describe('production logs of a workgroup', () => {
     await waitFor(() => expect(screen.getAllByTestId('wg-settings.logs.query')).toHaveLength(2));
     expect(screen.queryByTestId('wg-settings.logs.all.rows.older')).toBeNull();
     expect(screen.getByTestId('wg-settings.logs.all.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}/settings`);
+  });
+
+  it('names the task that asked by its title', async () => {
+    const t = await taskWorld();
+    serveSettings(t);
+    putTasks(t.store, [taskRow(t, { task_id: QUERY.task_id }) as TaskRow]);
+    const title = verified(t, 'task.meta', { title: 'Look at the errors' });
+    putEvents(t.store, t.wg, [{ ...title, header: { ...title.header!, task: QUERY.task_id } }]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/logs`, () => ({
+      released: true,
+      set_by: null,
+      set_at: null,
+      configured: true,
+      queries: [QUERY],
+      next_before: null,
+    }));
+    open(t);
+    const asked = await screen.findByTestId('wg-settings.logs.query.task');
+    expect(asked).toHaveTextContent('Look at the errors');
+    expect(asked).toHaveAttribute('href', `/o/${t.org}/t/${QUERY.task_id}`);
   });
 
   it('shows a running query, a hub without a login and no switch for members', async () => {

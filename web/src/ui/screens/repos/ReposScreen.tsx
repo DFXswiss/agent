@@ -116,7 +116,8 @@ function Repositories({
   const columns = useColumns(org);
   const footer = useTotalFooter(summary);
   const all = addressWith(`${repoPath(org)}/all`, { [SHOW_KEY]: tile });
-  const total = summary.total ?? 0;
+  // the landing page reads with a `limit`: such an answer always names the number
+  const total = summary.total!;
   // the number belongs to the filter it was read for: until the chosen one is answered the link names none
   const counted = show === (tile ?? undefined);
   const search = (event: FormEvent) => {

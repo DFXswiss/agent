@@ -85,14 +85,13 @@ function Nothing<T>(props: {
   );
 }
 
-/** The failed read of a further page, or of the rows shown, above the list. */
+/** The failed read of a further page, or of the rows shown, above the list (only given with rows and a code). */
 function MoreFailed<T>(props: { readonly list: PagedList<T>; readonly again: () => void; readonly testId: string }) {
   const { list } = props;
-  if (list.rows === null || list.code === null) return null;
   return (
     <FailedRead
       textKey="consumption.load-failed"
-      code={list.code}
+      code={list.code!}
       retry={list.paging.failed ? list.paging.loadMore : props.again}
       testId={`${props.testId}.more-failed`}
     />

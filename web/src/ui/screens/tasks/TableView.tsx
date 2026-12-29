@@ -1543,7 +1543,6 @@ export function TableView(props: TableViewProps) {
         items={entries}
         loaded={view.merged.length}
         getKey={entryKey}
-        Row={NoRow}
         newest="start"
         page={PAGE_SIZE}
         maxRows={TABLE_ROWS}
@@ -1560,6 +1559,3 @@ export function TableView(props: TableViewProps) {
     </div>
   );
 }
-
-/** The shared window draws no row itself: the table does (`renderWindow`). */
-const NoRow = () => null;

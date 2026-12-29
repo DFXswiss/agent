@@ -20,6 +20,7 @@ import pytest
 from agent_hub.automerge import hubfacts, mirrored, standing, unchanged
 from agent_hub.automerge.store import PROTECTED_PATHS
 from agent_hub.deliveryledger import ledger
+from agent_hub.dfx_app import display
 from agent_hub.ghmirror import ci, sessionread
 from agent_hub.pulls import derive
 from agent_hub.pulls.github_app import KeptAnswers
@@ -146,6 +147,7 @@ class State:
         results = [
             item["check_run"]["conclusion"] if item["check_run"]["status"] == "completed" else None
             for item in self.runs
+            if not display.is_display(item["check_run"])
         ]
         newest = {
             item["context"]: item["state"]
@@ -227,10 +229,13 @@ def failed(name: str = "lint", ident: int = 1, **more: Any) -> dict[str, Any]:
 
 
 GREEN = [checks.run(1, "completed", 4, conclusion="success")]
+SHOWN = checks.run(9, "in_progress", 4, name="test", app=(6080269, "dfx-agent"))
+"""A check run of the hub that only shows a run (ADR-3794)."""
 DONE = flow(1, "completed", 4, conclusion="success", suite=500)
 HUMAN = {"id": 77, "created_at": at(3), "updated_at": at(3), "user": PERSON, "body": "A remark."}
 STATES = {
     "plain": State(),
+    "shown": State(runs=[*GREEN, SHOWN]),
     "draft": State(pull={"draft": True}),
     "labels": State(pull={"labels": [{"id": 4, "name": "ci", "color": "ededed"}]}),
     "held": State(pull={"draft": True}, drafts=[("converted_to_draft", PERSON, 3)]),
@@ -733,6 +738,10 @@ ABSENT = {
     "no entry of the light checks": (STATES["statuses"], [True, False, False, False]),
     "the entry of the light checks": (STATES["light-status"], [True, True, True, False]),
     "no check run": (State(runs=[], flows=[], statuses=[checks.status(1, "success", 1)]), [False] * 4),
+    "only a shown run": (
+        State(runs=[SHOWN], flows=[], statuses=[checks.status(1, "success", 1)]),
+        [False] * 4,
+    ),
 }
 
 

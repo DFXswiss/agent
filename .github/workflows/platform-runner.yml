@@ -9,8 +9,9 @@
 # ADR-863, ADR-889: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
-# them starts a gate job either. An ordered run of all heavy suites on develop calls this one (heavy-results.yml,
-# ADR-2559); what a pull request runs says
+# them starts a gate job either. It starts on develop, staging or main or on the branch of an open pull request; every
+# other ref is refused, but for a storage comparison (ADR-3794). An ordered run of all heavy suites on develop calls
+# this one (heavy-results.yml, ADR-2559); what a pull request runs says
 # "What a pull request tests and measures":
 # https://github.com/DFXswiss/agent/blob/develop/images/harness/RULES.md#what-a-pull-request-tests-and-measures
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
@@ -65,9 +66,11 @@ jobs:
       queue: max
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     timeout-minutes: 4
     outputs:
+      branch: ${{ steps.branch.outcome }}
       targets: ${{ steps.plan.outputs.targets }}
       shards: ${{ steps.plan.outputs.shards }}
       shard_list: ${{ steps.plan.outputs.shard_list }}
@@ -76,39 +79,70 @@ jobs:
       realhub_count: ${{ steps.plan.outputs.realhub_count }}
       realhub_parts: ${{ steps.plan.outputs.realhub_parts }}
     steps:
-      # the suite's commit status (ADR-2111): GitHub lists no check run of a dispatched run in a pull request
-      - name: Report the dispatched run as a commit status
+      - name: Refuse a branch that is not the head of an open pull request
+        id: branch
+        if: inputs.commit == '' && inputs.storage_comparison == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LEADS: develop staging main
+        run: |
+          refuse() {
+            echo "::error::$1 Start $GITHUB_WORKFLOW on the branch of the pull request itself (ADR-3794)."
+            exit 1
+          }
+          if [ -z "$GITHUB_REF_NAME" ] || [ "$GITHUB_REF" != "refs/heads/$GITHUB_REF_NAME" ]; then
+            refuse "$GITHUB_REF is no branch."
+          fi
+          for lead in $LEADS; do
+            if [ "$GITHUB_REF_NAME" = "$lead" ]; then
+              echo "$lead gets results of its own, also without a pull request (ADR-3794)."
+              exit 0
+            fi
+          done
+          # the filter of the address alone is not trusted: each answer must name this repository and exactly this branch
+          ask() {
+            gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+              -f "head=$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq '.[] | select(.state == "open"
+                and .head.ref == env.GITHUB_REF_NAME and .head.repo.full_name == env.GITHUB_REPOSITORY) | .number'
+          }
+          found=$(ask) || { sleep 2 && found=$(ask); } || { sleep 10 && found=$(ask); } ||
+            refuse "GitHub did not say whether $GITHUB_REF_NAME is the head of an open pull request."
+          [[ "$found" =~ ^[0-9]+ ]] || refuse "$GITHUB_REF_NAME is the head of no open pull request of $GITHUB_REPOSITORY."
+          echo "Open pull request: ${found//$'\n'/, }"
+      - name: An earlier result counts no longer while this run goes
         if: inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
-          CONTEXT: platform-runner (workflow_dispatch)
-          RESULT: pending
+          CONTEXTS: platform-runner (workflow_dispatch)
           COMMIT: ${{ inputs.commit || github.sha }}
         run: |
-          # ADR-2111: every value reaches this script through env; the description is fixed words only
-          case "$RESULT" in
-            pending) state=pending description=running ;;
-            success) state=success description=passed ;;
-            failure) state=failure description=failed ;;
-            cancelled) state=error description=cancelled ;;
-            *) state=error description="unknown result" ;;
-          esac
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
           sha="$COMMIT"
           if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
           for try in 1 2 3; do
-            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$sha" -f state="$state" -f context="$CONTEXT" \
-              -f description="$description" -f target_url="$url" > /dev/null; then
-              exit 0
-            fi
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
-          exit 1
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -123,7 +157,7 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
           STORAGE_COMPARISON: ${{ inputs.storage_comparison }}
         run: python scripts/ci_plan.py platform >> "$GITHUB_OUTPUT"
-      # a cancelled run leaves no pending status where this job ran (ADR-2111)
+      # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
         if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
@@ -134,7 +168,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -150,11 +183,7 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
 
   runner:
@@ -226,6 +255,40 @@ jobs:
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.shard${{ matrix.shard }}
     steps:
+      - name: An earlier result counts no longer while this run goes
+        if: github.run_attempt > 1 && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-runner (workflow_dispatch)
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -316,7 +379,7 @@ jobs:
           path: .coverage.*
           include-hidden-files: true
           if-no-files-found: error
-      # a cancelled run leaves no pending status where this job ran (ADR-2111)
+      # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
         if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
@@ -327,7 +390,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -343,11 +405,7 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
 
   realhub:
@@ -405,6 +463,40 @@ jobs:
       PYTHONPATH: scripts
       COVERAGE_FILE: .coverage.realhub${{ matrix.part }}
     steps:
+      - name: An earlier result counts no longer while this run goes
+        if: github.run_attempt > 1 && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-runner (workflow_dispatch)
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -496,7 +588,7 @@ jobs:
           path: .coverage.*
           include-hidden-files: true
           if-no-files-found: error
-      # a cancelled run leaves no pending status where this job ran (ADR-2111)
+      # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
         if: cancelled() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
@@ -507,7 +599,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -523,11 +614,7 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
 
   guest-linux:
@@ -537,10 +624,12 @@ jobs:
     # the called suite posts its own commit status (ADR-2111); a called workflow gets no more than its caller
     permissions:
       contents: read
+      pull-requests: read
       statuses: write
     uses: ./.github/workflows/platform-guest-linux.yml
     with:
       commit: ${{ inputs.commit }}
+      suite: platform-runner (workflow_dispatch)
 
   combine:
     # The required result of a manual run: every shard, realhub and the guest tests with the whole gate. It runs
@@ -558,6 +647,40 @@ jobs:
     env:
       COVER: ${{ needs.plan.outputs.cover }}
     steps:
+      - name: An earlier result counts no longer while this run goes
+        if: github.run_attempt > 1 && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXTS: platform-runner (workflow_dispatch)
+          COMMIT: ${{ inputs.commit || github.sha }}
+        run: |
+          # ADR-3794 point 6: GitHub deletes no status, so only `pending` takes an earlier result off
+          # the commit while this run goes; where none stands nothing is posted, and a read or a post that
+          # fails never stops the run
+          sha="$COMMIT"
+          if [[ "$HEAD_INPUT" =~ ^[0-9a-f]{40}$ ]]; then sha="$HEAD_INPUT"; fi
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          api="repos/$GITHUB_REPOSITORY"
+          standing=""
+          for try in 1 2 3; do
+            if standing=$(gh api --paginate "$api/commits/$sha/status?per_page=100" \
+              --jq '.statuses[] | select(.state != "pending") | .context'); then break; fi
+            standing=""
+            if [ "$try" = 3 ]; then echo "::warning::the statuses of ${sha} were not read; an earlier result may stand"; fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          while IFS= read -r context; do
+            if [ -z "$context" ] || ! grep -qxF -- "$context" <<< "$standing"; then continue; fi
+            for try in 1 2 3; do
+              if gh api -X POST "$api/statuses/$sha" -f state=pending -f context="$context" \
+                -f description="running again; the earlier result no longer counts" -f target_url="$url" > /dev/null; then
+                echo "the earlier result of ${context} no longer counts"
+                break
+              fi
+              if [ "$try" = 3 ]; then echo "::warning::the earlier result of ${context} still stands"; fi
+              if [ "$try" -lt 3 ]; then sleep 2; fi
+            done
+          done <<< "$CONTEXTS"
       - name: The plan, every shard, realhub and the guest tests passed (a skip only where plan left them out)
         if: >-
           needs.plan.result != 'success' || needs.runner.result != 'success'
@@ -596,7 +719,7 @@ jobs:
           coverage report --rcfile=.coveragerc-platform ${COVER:+--include="$COVER"}
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
+        if: always() && needs.plan.outputs.branch != 'failure' && inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-runner (workflow_dispatch)
@@ -605,7 +728,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -621,14 +743,10 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1
 
-  # a run cancelled after the jobs before `combine` ended but before it started leaves no pending status (ADR-2111,
+  # a run cancelled after the jobs before `combine` ended but before it started reports its end too (ADR-2111,
   # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator did not run to its result
   cancelled:
     name: cancelled run
@@ -650,7 +768,6 @@ jobs:
         run: |
           # ADR-2111: every value reaches this script through env; the description is fixed words only
           case "$RESULT" in
-            pending) state=pending description=running ;;
             success) state=success description=passed ;;
             failure) state=failure description=failed ;;
             cancelled) state=error description=cancelled ;;
@@ -666,9 +783,5 @@ jobs:
             fi
             if [ "$try" -lt 3 ]; then sleep 2; fi
           done
-          if [ "$state" = pending ]; then
-            echo "::warning::the commit status ${CONTEXT} (${state}) was not posted"
-            exit 0
-          fi
-          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head may keep a pending status"
+          echo "::error::the commit status ${CONTEXT} (${state}) was not posted; the head shows no result of this run"
           exit 1

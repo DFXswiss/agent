@@ -208,6 +208,21 @@ describe('passkeys section', () => {
     expect(screen.getAllByTestId('passkeys.item')).toHaveLength(10);
   });
 
+  it('says on the list page that the passkeys do not load, and reads them again', async () => {
+    const { hub, router } = await settingsPage();
+    hub.override.set('GET /v1/me/passkeys', UNAVAILABLE);
+    await act(async () => router.navigate('/settings/passkeys'));
+    expect(await screen.findByTestId('passkeys.failed')).toHaveTextContent('Service unavailable');
+    expect(screen.getByTestId('passkeys.all.intro')).toContainElement(screen.getByTestId('passkeys.failed'));
+    // nothing is read: neither a row nor a word that it is still loading
+    expect(screen.queryByTestId('passkeys.item')).toBeNull();
+    expect(screen.queryByTestId('passkeys.loading')).toBeNull();
+    hub.override.delete('GET /v1/me/passkeys');
+    fireEvent.click(screen.getByTestId('passkeys.failed.retry'));
+    expect(await screen.findAllByTestId('passkeys.item')).toHaveLength(1);
+    expect(screen.queryByTestId('passkeys.failed')).toBeNull();
+  });
+
   it('says so when a refused passkey cannot be removed from the account', async () => {
     const { hub, auth, userId } = await settingsPage();
     auth.prf = false;

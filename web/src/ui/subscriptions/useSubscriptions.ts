@@ -95,7 +95,8 @@ export function useSubscriptions(holds = false): SubscriptionsState {
     openSubscriptions(app.tasks, list).then(
       (found) => {
         if (!live) return;
-        run.answer((shown) => ({ list, rows: keptNeeds(found, shown?.rows ?? []) }));
+        // a value is held since `list` itself came with one
+        run.answer((shown) => ({ list, rows: keptNeeds(found, shown!.rows) }));
         void needs.then((known) => {
           if (!live || known.size === 0) return;
           run.amend((shown) => (shown.list === list ? { list, rows: withNeeds(shown.rows, known) } : shown));

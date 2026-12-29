@@ -45,7 +45,7 @@ QUERY = (
     " commits(last: 1) { nodes { commit { oid"
     f" checkSuites(first: {PAGE}) {{ pageInfo {{ hasNextPage }} nodes {{"
     f" checkRuns(first: {PAGE}, filterBy: {{checkType: LATEST}}) {{ pageInfo {{ hasNextPage }}"
-    " nodes { status conclusion } } } }"
+    " nodes { name status conclusion } } app { databaseId } } }"
     " status { contexts { context state } } } } } } } }"
 )
 STATES = {"OPEN": "open", "CLOSED": "closed", "MERGED": "closed"}
@@ -133,7 +133,12 @@ def _runs(commit: dict[str, Any]) -> list[dict[str, Any]] | None:
         found = _page(suite.get("checkRuns") if isinstance(suite, dict) else None)
         if found is None:
             return None
-        runs.extend(_run(item) for item in found)
+        app = suite.get("app") if isinstance(suite, dict) else None
+        ident = app.get("databaseId") if isinstance(app, dict) else None
+        # a check run of the hub's App that only shows a run is no check of the head (ADR-3794)
+        runs.extend(
+            _run(item) for item in found if not (isinstance(item, dict) and merge.shown(ident, item.get("name")))
+        )
     if suites is None or any(run is None for run in runs):
         return None
     return [run for run in runs if run is not None]

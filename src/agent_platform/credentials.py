@@ -639,20 +639,28 @@ KEPT = ("name", "note", "use", "mailbox")
 mailbox, as on a device (`agent_runner.credentials.subscriptions.KEPT`) and in the web client."""
 
 
-def _replaced(account: Account, kind: str, record: dict[str, Any], current: dict[str, Any] | None) -> dict[str, Any]:
-    """The body of the stored subscription a new login replaces, which keeps its `KEPT`; `current` when `read_record`
-    opened it. A login made on a device is the device's record, so it is opened by the rule of `credentials list`
-    (`author_key`). A record that does not open is replaced, as a device does it (an empty body), unless only a log that
-    cannot be read keeps its author unknown: that failure is raised and nothing is stored, so neither the words nor the
-    mailbox are lost."""
+def _replaced(
+    account: Account, kind: str, record: dict[str, Any], current: dict[str, Any] | None
+) -> tuple[dict[str, Any], object]:
+    """The body of the stored subscription a new login replaces, which keeps its `KEPT`, and the `ts` it was signed with
+    (`sublist.signed_at`); `current` when `read_record` verified and opened it. A login made on a device is the device's
+    record, so it is opened by the rule of `credentials list` (`author_key`), whose key is looked up once for both. A
+    record that does not open is replaced, as a device does it (an empty body), unless only a log that cannot be read
+    keeps its author unknown: that failure is raised and nothing is stored, so neither the words nor the mailbox are
+    lost. Its `ts` counts while its signature verifies, else it is None: the hub alone could have named that time."""
     if current is not None:
-        return current
+        return current, record["header"]["ts"]
     header = record.get("header")
     author = author_key(account, header.get("author") if isinstance(header, dict) else None)
     if author is None:
         for org in account.me().get("orgs", []):
             account.org_log(str(org["org_id"]))
-    return _opened(account, kind, record, lambda _writer: author) or {}
+        return {}, None
+    body = _opened(account, kind, record, lambda _writer: author) or {}
+    try:
+        return body, verify_credential(record, author)["ts"]
+    except CryptoError:
+        return body, None
 
 
 def serves_own(kind: str, owner: str, body: Mapping[str, Any]) -> bool:
@@ -758,23 +766,10 @@ def _hold_stored(
     """The stored record in `told`, for an attempt that writes nothing; one that does not open here counts as one
     without a use, because the answer is about the login whatever this says."""
     try:
-        body = _replaced(account, kind, record, current)
+        body, _signed = _replaced(account, kind, record, current)
     except PlatformError:
         body = {}
     told.hold(account, kind, str(record["header"]["id"]), body)
-
-
-def _replaced_ts(account: Account, kind: str, record: dict[str, Any] | None) -> object:
-    """The `ts` the stored subscription a new login replaces was signed with (`sublist.signed_at`), also of one that
-    does not open here; None without one, for another kind and when its signature does not verify: the hub alone could
-    have named that time."""
-    if record is None or kind not in subaddresses.KINDS:
-        return None
-    author = author_key(account, record["header"].get("author"))
-    try:
-        return None if author is None else verify_credential(record, author)["ts"]
-    except CryptoError:
-        return None
 
 
 @dataclass
@@ -843,7 +838,8 @@ def _put(
         if told is not None and record is not None:
             _hold_stored(told, account, kind, record, current)
         return skipped  # nothing is written, so it is no conflict whichever record is there
-    replaced = _replaced(account, kind, record, current) if record is not None and kind in subaddresses.KINDS else None
+    login = record if kind in subaddresses.KINDS else None
+    replaced, before = (None, None) if login is None else _replaced(account, kind, login, current)
     if first is not None:
         first.hold(record, None if record is None or replaced is None else _read_state(kind, record, replaced))
     if told is not None and record is not None and replaced is not None:
@@ -860,7 +856,7 @@ def _put(
         version=version + 1,
         epoch=epoch,
         author=account.actor,
-        ts=sublist.signed_at(kind, _replaced_ts(account, kind, record)),
+        ts=sublist.signed_at(kind, before),
     )
     further: list[str] = []
     email: str | None = None

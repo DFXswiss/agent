@@ -119,6 +119,11 @@ describe('the list page of what a release brings', () => {
     expect(screen.queryByTestId('release.brings.note')).toBeNull();
     await scrollTo(3);
     expect(screen.getByTestId('release.brings.note')).toHaveTextContent('newest 2 of 300 pull requests');
+    cleanup();
+    // the pull requests alone: their last page is the last one of the list
+    open(t, page(t, '?part=pulls'));
+    expect(await screen.findByTestId('release.brings.note')).toHaveTextContent('newest 2 of 300 pull requests');
+    expect(parts()).toEqual(['Pull requests', 'Pull requests']);
     const none = { read_at: null, pulls: null, pulls_total: null, migrations: null, switches: null };
     hub.overview = () => releaseOverview(none);
     cleanup();
@@ -170,8 +175,22 @@ describe('the list page of what a release brings', () => {
 describe('the list page of the steps of a rollout', () => {
   const page = (t: TaskWorld) => `${PULL}/release-steps/${t.org}/${t.wg}`;
   const route = (t: TaskWorld) => `GET /v1/workgroups/${t.wg}/release-approvals`;
+  const shown = () => screen.getAllByTestId('release.rollout.step').map((row) => row.dataset.n);
+  const step = (n: number, name: string, change: Record<string, unknown> = {}) => ({
+    v: 1,
+    request: REQUEST,
+    n,
+    step: name,
+    device: null,
+    state: 'done',
+    started: '2026-12-19T09:10:00.000Z',
+    ended: '2026-12-19T09:10:05.000Z',
+    cause: null,
+    ...change,
+  });
 
-  it('lists every reported step in its order, and keeps them when a later read fails', async () => {
+  /** A world whose release is ordered and whose target reported `steps` in one signed status. */
+  async function reported(steps: readonly Record<string, unknown>[]) {
     const { t, hub } = await world();
     t.clock.now = NOW;
     const { by, target } = await stored(t);
@@ -183,27 +202,45 @@ describe('the list page of the steps of a rollout', () => {
       state: 'ordered',
       merge_request: null,
     });
-    const steps = Array.from({ length: 12 }, (_, index) =>
-      JSON.stringify({
-        v: 1,
-        request: REQUEST,
-        n: index + 1,
-        step: 'device',
-        device: `runner-${index + 1}`,
-        state: 'done',
-        started: '2026-12-19T09:10:00.000Z',
-        ended: '2026-12-19T09:10:05.000Z',
-        cause: null,
-      }),
-    );
     const head = ['dfx-deploy-status-v1', 'target agent-core/agent-hub', 'time 2026-12-19T09:30:00Z'];
-    const text = [...head, 'deployed none', 'request none', ...steps, ''].join('\n');
+    const lines = steps.map((item) => JSON.stringify(item));
+    const text = [...head, 'deployed none', 'request none', ...lines, ''].join('\n');
     const body = { sig: await by.sign(text, NS_STATUS), text, v: 1 };
     const keys = { reader: target.readerKem };
     hub.append(target.id, await sealEntry(header('status', { deployed: '' }, target.id), body, keys as never));
+    return t;
+  }
+
+  it('finds a step by its name, its state and its device, also one that is not readable', async () => {
+    const t = await reported([
+      step(1, 'hub'),
+      step(2, 'canary', { device: 'runner-1', state: 'of a later version' }),
+      step(3, 'done', { state: 'not_permitted', cause: 'Incomplete: the devices are not updated yet' }),
+    ]);
+    open(t, page(t));
+    await screen.findAllByTestId('release.rollout.step');
+    expect(shown()).toEqual(['1', '2', '3']);
+    for (const [text, found] of [
+      ['Update the hub', '1'],
+      ['not readable', '2'],
+      ['Finish Incomplete', '3'],
+      ['devices are not updated', '3'],
+    ] as const) {
+      fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: text } });
+      await waitFor(() => expect(shown(), text).toEqual([found]));
+    }
+    // an incomplete end is never found as one that was not permitted
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'Not permitted' } });
+    expect(await screen.findByTestId('release.steps.none')).toBeVisible();
+  });
+
+  it('lists every reported step in its order, and keeps them when a later read fails', async () => {
+    const steps = Array.from({ length: 12 }, (_, index) =>
+      step(index + 1, 'device', { device: `runner-${index + 1}` }),
+    );
+    const t = await reported(steps);
     open(t, page(t));
     const rows = await screen.findAllByTestId('release.rollout.step');
-    const shown = () => screen.getAllByTestId('release.rollout.step').map((row) => row.dataset.n);
     expect(rows.map((row) => row.dataset.n)).toEqual(steps.map((_, index) => String(index + 1)));
     // the order of the rollout, or its newest step first; the search finds a step by its device
     fireEvent.change(screen.getByTestId('release.steps.sort'), { target: { value: 'newest' } });
@@ -297,6 +334,53 @@ describe('the list page of the deploy targets', () => {
     fireEvent.click(screen.getByTestId('release.targets.retire'));
     fireEvent.click(screen.getByTestId('release.targets.retire.confirm.confirm'));
     await waitFor(() => expect(screen.getByTestId('release.targets.item')).toHaveAttribute('data-retired', 'true'));
+  });
+
+  it('orders the targets by name, the ones without a readable name last, and finds them by it', async () => {
+    const { t, hub } = await world();
+    const { target } = await stored(t);
+    // the newest one does not open in this browser
+    const unread = uuid7(Date.UTC(2026, 11, 20));
+    hub.rows.unshift({ ...hub.row(target.id), id: unread, record: null });
+    open(t, page(t));
+    await waitFor(() => expect(screen.getAllByTestId('release.targets.item')).toHaveLength(2));
+    const shown = () => screen.getAllByTestId('release.targets.item').map((item) => item.dataset.target);
+    expect(shown()).toEqual([unread, target.id]);
+    fireEvent.change(screen.getByTestId('release.targets.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(shown()).toEqual([target.id, unread]));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'agent-core' } });
+    await waitFor(() => expect(shown()).toEqual([target.id]));
+    // the other one is found by its ID alone
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: unread } });
+    await waitFor(() => expect(shown()).toEqual([unread]));
+  });
+
+  it('reads nothing before the verified log of the organization is there', async () => {
+    const { t } = await world();
+    const { target } = await stored(t);
+    const log = t.world.log!;
+    const withLog = (value: typeof log | null) =>
+      act(() =>
+        t.store.update('orgs', (orgs) => ({
+          ...orgs,
+          byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: value } },
+        })),
+      );
+    const people = `${page(t)}/${target.id}/people`;
+    for (const [path, route, list, found] of [
+      [page(t), `GET /v1/workgroups/${t.wg}/deploy-targets`, 'release.targets.all', 'release.targets.item'],
+      [people, `GET /v1/deploy-targets/${target.id}`, 'release.targets.people', 'release.targets.people.target'],
+    ] as const) {
+      withLog(null);
+      const before = t.client.of(route).length;
+      open(t, path);
+      expect(await screen.findByTestId(`${list}.empty`)).toHaveAttribute('data-status', 'loading');
+      expect(t.client.of(route)).toHaveLength(before);
+      withLog(log);
+      expect(await screen.findByTestId(found)).toHaveTextContent('Hub');
+      expect(t.client.of(route)).toHaveLength(before + 1);
+      cleanup();
+    }
   });
 
   it('says that there is none and that the read failed', async () => {

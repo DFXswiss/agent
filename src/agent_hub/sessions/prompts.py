@@ -787,7 +787,7 @@ def pending_move(connection: Connection, session_id: UUID | str, now: datetime) 
     target (`release_target`, kept after the mark was cleared); None for every other session - also for a next session
     a move created that ended normally, whatever its first transition's reason -, and for one that ended earlier (its
     follow-up is placed by the scheduler as today and writes no `task.moved`). The next follow-up places its new main
-    session like the end would have (`moved_to`)."""
+    session like the end would have (`moved_to`), by the scheduler alone when the hub chose the program again for it."""
     row = connection.execute(
         "SELECT s.device_id, s.release_target FROM hub.session s WHERE s.id = %s AND s.state IN ('stopped', 'failed')"
         f" AND s.ended_at > %s AND {RELEASED_SQL}"
@@ -862,19 +862,27 @@ def moved_row(
 
 
 def moved_to(
-    connection: Connection, task: TaskRow, move: Released, now: datetime, *, plan: room.Plan | None = None
+    connection: Connection,
+    task: TaskRow,
+    move: Released,
+    now: datetime,
+    *,
+    plan: room.Plan | None = None,
+    chosen_again: bool = False,
 ) -> Decision:
     """Where the next session of a moved task goes: the stored target after checking its room again (as `sweep.move`
     places a successor on the device `target` chose), else the next device with room (`agent_hub.capacity.room`), else
     the scheduler as today. `plan` is the room computed before the locks (`move_plan`); under them only the bookings
     are read again (`room.pick`). Without a plan of this task and device (a caller with none, such as a test that
-    applies a transition directly) the room is computed here."""
+    applies a transition directly) the room is computed here. `chosen_again`: the hub chose the task's program again
+    since the target and the room were found, so the scheduler alone decides."""
     online = binding.online_window()
-    if plan is None or plan.task_id != str(task.id) or plan.source != move.device_id:
-        plan = room.plan(connection, task, room.device(connection, move.device_id, now), now, online)
-    found = room.pick(connection, plan, now, prefer=move.target)
-    if found is not None:
-        return found
+    if not chosen_again:
+        if plan is None or plan.task_id != str(task.id) or plan.source != move.device_id:
+            plan = room.plan(connection, task, room.device(connection, move.device_id, now), now, online)
+        found = room.pick(connection, plan, now, prefer=move.target)
+        if found is not None:
+            return found
     return load.decide(
         connection,
         task.wg_id,
@@ -920,9 +928,13 @@ def carry_over(
       (`moved_row`, with the job's cooldown `task.moved_at`), so the task page shows the move: to the device the next
       session is placed on; without a next session to the stored target, where the next follow-up places it first;
       without both, the next follow-up writes it with the device it placed the session on (`pending_move`,
-      `follow_up`).
+      `follow_up`). A released session that failed for want of an access lets the hub choose the program again first
+      (`agent_hub.sessions.rechoice.after_failure`); when that changed, the scheduler places the next session, since
+      the stored target and the room were found for the program before.
     Every next session is created after the end and after the last carried prompt, with `triggered_by` the author of
     the first carried one, so `resume_from` names the ended session and its restore waits for the final checkpoint."""
+    from agent_hub.sessions import rechoice  # noqa: PLC0415 - the choice reads modules that import this one
+
     move = released(connection, session_id, now)
     if task.state == "closed" or not create:
         return None
@@ -955,9 +967,10 @@ def carry_over(
     # after every carried prompt of the task (all of them belong to the ended session, the newest), so they stay
     # carried ones; `triggered_by` is the author of the first carried one
     created = max(now, *(prompt.received_at + TICK for prompt in takes))
+    chosen_again = move is not None and rechoice.after_failure(connection, task, created)
     decision = (
         moved_to(connection, task, move, created, plan=plan)
-        if move is not None
+        if move is not None and not chosen_again
         else load.decide(
             connection,
             task.wg_id,

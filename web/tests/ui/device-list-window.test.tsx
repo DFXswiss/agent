@@ -5,16 +5,20 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { DeviceNode, MonitoredSession, VmNode } from '../../src/core/monitoring/overview';
+import { HubError } from '../../src/core/net/signedFetch';
+import { createInvite } from '../../src/core/org/invites';
 import { pageTotal } from '../../src/core/org/pages';
 import type { DeviceRow, HubDevice } from '../../src/core/org/devices';
+import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { AllDevicesScreen } from '../../src/ui/screens/devices/AllDevicesScreen';
 import { detailRows } from '../../src/ui/screens/devices/DeviceDetail';
 import { DeviceInvitesScreen } from '../../src/ui/screens/devices/DeviceInvitesScreen';
 import { DeviceScreen } from '../../src/ui/screens/devices/DeviceScreen';
 import { DeviceVmsScreen, sessionRows, vmRows } from '../../src/ui/screens/devices/DeviceVmsScreen';
 import { sessionsKey, type TreeInput, vmsKey } from '../../src/ui/screens/monitoring/tree';
+import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
-import { mount as mountWorld } from './org-world';
+import { mount as mountWorld, names } from './org-world';
 import { reach } from './reach';
 
 const routes = [
@@ -114,6 +118,83 @@ describe('every device', () => {
     expect(targets(w, 'devices')).toContain(`/v1/orgs/${w.org}/devices?before=c1&limit=200`);
   });
 
+  it('orders by every fact of a row, a device the hub does not name last by its presence, memory and contact', async () => {
+    const one = await idOf('wg one');
+    const w = await orgWorld({
+      private: true,
+      platformDevices: ['pdev'],
+      setup: async (log, a) => {
+        await log.batch(a.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+        await log.admitDevice(a.ada, a.dev1, [one]);
+        await log.admitDevice(a.ada, a.dev2, [log.defaultWg]);
+        await log.batch(a.ada, [{ type: 'device_assign', device: a.pdev.id, wg: log.defaultWg, platform_seq: 2 }]);
+      },
+    });
+    const [dev1, dev2, pdev] = [w.others.dev1.id, w.others.dev2.id, w.others.pdev.id];
+    names(w, {}, { [one]: 'Alpha', [w.world.defaultWg]: 'Default' });
+    const busy = { used_mib: 100, budget_mib: 8192, share: 0.01, short: false, low_below_mib: 819.2 };
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [
+        hubDevice(dev2, { name_hint: 'Zeus', online: false, last_seen_at: '2026-11-20T12:00:00.000Z' }),
+        hubDevice(dev1, { name_hint: 'Atlas', memory_use: busy }),
+      ],
+      next_before: null,
+    }));
+    mount(w, 'all');
+    await waitFor(() => expect(listed()).toEqual([pdev, dev2, dev1]));
+    // each step changes the order shown before it
+    for (const [sort, order] of [
+      ['state', [dev1, dev2, pdev]],
+      ['name', [dev1, pdev, dev2]],
+      ['capacity', [dev1, dev2, pdev]],
+      ['workgroups', [dev1, pdev, dev2]],
+      ['seen', [dev1, dev2, pdev]],
+      ['kind', [dev2, dev1, pdev]],
+      ['newest', [pdev, dev2, dev1]],
+    ] as const) {
+      fireEvent.change(screen.getByTestId('devices.all.sort'), { target: { value: sort } });
+      await waitFor(() => expect(listed(), sort).toEqual(order));
+    }
+  });
+
+  it('says why the hub answers no list, neither that it loads nor that there is no device', async () => {
+    const { w } = await world('bob');
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(w, 'all');
+    expect(await screen.findByTestId('devices.error')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.queryByTestId('devices.loading')).toBeNull();
+    expect(screen.queryByTestId('devices.empty')).toBeNull();
+  });
+
+  it('removes a retired device from the organization once the admin confirms it', async () => {
+    const { w, dev1 } = await world();
+    const retired = { at: '2026-12-01T10:00:00.000Z', by: w.me.id, reason: 'broken' };
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: w.world.state.member(dev1) === null ? [] : [hubDevice(dev1, { retired })],
+      next_before: null,
+    }));
+    mount(w, 'all?state=retired');
+    fireEvent.click(await screen.findByTestId('devices.retired.menu.more'));
+    fireEvent.click(await screen.findByTestId('devices.retired.remove'));
+    expect(await screen.findByTestId('devices.unpair')).toBeInTheDocument();
+    expect(w.world.state.member(dev1)).not.toBeNull();
+    fireEvent.click(screen.getByTestId('devices.unpair.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('devices.unpair')).toBeNull());
+    expect(w.world.state.member(dev1)).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId('devices.retired.item')).toBeNull());
+  });
+
+  it.each(['all', 'x', 'x/vms'])('waits for the log of the organization before it shows anything: %s', async (at) => {
+    const { w } = await world('bob');
+    mountWorld(w, routes, `/o/other/devices/${at}`, { watchMonitoring: () => () => undefined });
+    expect(await screen.findByTestId('devices.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('devices.device.not-found')).toBeNull();
+    expect(screen.queryByTestId('devices.item')).toBeNull();
+  });
+
   it('shows an admin the retired devices still to remove, filtered by the hub', async () => {
     const { w, dev1 } = await world();
     const retired = { at: '2026-12-01T10:00:00.000Z', by: w.me.id, reason: 'broken' };
@@ -163,6 +244,52 @@ describe('the open device invitations', () => {
     expect(targets(w, 'invites')).toHaveLength(1);
     fireEvent.change(sort, { target: { value: 'expires' } });
     await waitFor(() => expect(targets(w, 'invites').at(-1)).toContain('before=c1'));
+  });
+
+  it('names the workgroups each invitation gives, orders by them and by the expiry, and finds one', async () => {
+    const { w } = await world();
+    const { defaultWg } = w.world;
+    const [one, two] = [await idOf('wg one'), await idOf('wg two')];
+    for (const wg of [one, two]) await w.world.batch(w.me, [{ type: 'wg_create', wg, epoch: 1 }]);
+    await w.sync();
+    names(w, {}, { [defaultWg]: 'Default', [one]: 'One', [two]: 'Two' });
+    const invite = async (wgs: string[], hours: number, fill: number) =>
+      createInvite(w.context, w.org, {
+        request: { kind: 'device', wgs, hours },
+        directory: EMPTY_DIRECTORY,
+        hubKey: { id: 'hub-test', public_key: 'A'.repeat(43) },
+        origin: 'https://hub.example',
+        code: () => new Uint8Array(16).fill(fill),
+      });
+    await invite([one], 24, 3);
+    await invite([defaultWg], 72, 4);
+    await invite([two], 48, 5);
+    await w.sync();
+    mount(w, 'invites');
+    const labels = () => screen.getAllByTestId('devices.invites.label').map((node) => node.textContent);
+    // the newest first; each order below differs from the two others
+    await waitFor(() => expect(labels()).toEqual(['Two', 'Default', 'One']));
+    const sort = screen.getByTestId('devices.invites-all.sort');
+    fireEvent.change(sort, { target: { value: 'workgroups' } });
+    await waitFor(() => expect(labels()).toEqual(['Default', 'One', 'Two']));
+    // the one that expires first stands first
+    fireEvent.change(sort, { target: { value: 'expires' } });
+    await waitFor(() => expect(labels()).toEqual(['One', 'Two', 'Default']));
+    fireEvent.change(sort, { target: { value: 'newest' } });
+    await waitFor(() => expect(labels()).toEqual(['Two', 'Default', 'One']));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'default' } });
+    await waitFor(() => expect(labels()).toEqual(['Default']));
+  });
+
+  it('says why the first read failed instead of the list', async () => {
+    const { w } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/invites`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(w, 'invites');
+    expect(await screen.findByTestId('devices.invites.error')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.queryByTestId('lists.loading')).toBeNull();
+    expect(screen.queryByTestId('devices.invites.empty')).toBeNull();
   });
 
   it('is closed to a member who is no admin, and asks for nothing', async () => {
