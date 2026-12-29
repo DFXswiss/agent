@@ -372,7 +372,7 @@ def sources(root: Path, definition: Definition) -> Iterator[tuple[str, Path]]:
             yield kind, path
 
 
-def tests_of(root: Path, definition: Definition, processes: int = 1) -> Inventory:
+def tests_of(root: Path, definition: Definition, processes: int = 1) -> Inventory:  # noqa: PT028 - no test of pytest
     """Every test of the source and every job that is a run, and why a file is not readable. An `OSError` is no fact
     about a file and goes to the caller; so does a source this module cannot follow to its end. With several
     `processes` each reads its share of the files, and the answer is the same."""

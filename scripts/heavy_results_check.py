@@ -281,9 +281,7 @@ def read(root: Path, processes: int = 1) -> tuple[Mapping[str, Any], Any, Any]:
     return results.held(file), definition, heavy.tests_of(root, definition, processes)
 
 
-def main(
-    argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None, processes: int = 1
-) -> int:
+def main(argv: Sequence[str] | None = None, root: Path = ROOT, now: datetime | None = None, processes: int = 1) -> int:
     """`processes` read the tests; only the script itself asks for several, since a copy of a process with threads may
     hang."""
     parser = argparse.ArgumentParser(description="Check that every heavy test run has a fresh pass.")
