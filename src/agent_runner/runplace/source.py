@@ -66,8 +66,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream
 from agent_runner.workvm import resultfiles
-# asked, and answered when its wait ran out, as every other ticket of the work VM queue
-from agent_runner.workvm.manager import ASK_AGAIN_S, QUEUE_POLL, poll_after
+from agent_runner.workvm.manager import ASK_AGAIN_S, QUEUE_POLL, poll_after  # as every ticket of the work VM queue
 
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
