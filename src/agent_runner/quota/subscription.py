@@ -360,7 +360,7 @@ class SubscriptionPoller:
         except cache.CredentialUnavailable:
             # both say nothing any more once another login took its place (`enqueue`, `unopened`)
             await self.failed(owner, outcome.UNOPENED, now, version)
-            await unopened.failed(self.context, self.desired, owner=owner, login=current.login, now=now)
+            await unopened.failed(self.context, self.desired, owner=owner, login=current.login, primary=True, now=now)
             return
         unopened.opened(self.context, current.login)
         if need.waits(self.context, self.desired, owner, current.login):
