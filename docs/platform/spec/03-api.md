@@ -4549,13 +4549,14 @@ Follow-up requests
     for a member of more than 100 workgroups it is also absent when the request has no time left to count them, and may be when more than 100 of these hold rows of the target;
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
   - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): `total=true` with `task`, without `target` and `before` (else `400 request_invalid`, pointer `/total`), also names `total`, the rows of the task the other filters keep, bounded: 201 means more than 200.
-    Such a request reads the newest 250 rows of the task, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
+    Such a request reads the newest 250 rows of the task before any other filter, those no list answers among them, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
     From these rows `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
     For a reader who is no admin only the rows this reader may read count as rows of the task, for the 250 as well: a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
-    For a task whose rows name more than 100 workgroups an admin's request goes down the rows in bounded steps instead: `total` is absent while the search is not at its end.
-    The same holds for a member of more than 100 workgroups when the newest 250 rows of the task are not found within the time of a page: the request then goes down the rows asked for themselves.
-    When it reaches their end, or more than 200 of them, `total` is named and right, also where the newest 250 rows of the task would not have settled it; with `wg`, whose rows are looked for in one workgroup, one step may be enough.
-    Otherwise the first page is partial and may hold no row although the task has some, `total` is absent and `next_before` set, and the next pages, asked for without `total`, hold the rest.
+    In two cases the request goes down the rows asked for themselves in bounded steps instead, whatever the newest 250 rows of the task are:
+    always for an admin when the rows of the task name more than 100 workgroups, also with `wg`, and for a member who reads more than 100 workgroups when these 250 are not found within the time of a page.
+    When it reaches the end of the rows asked for, or more than 200 of them, `total` is named and right, also where the newest 250 rows of the task would not have settled it; one step may be enough where few rows are asked for, such as those of one workgroup or a member's own actions.
+    Otherwise `total` is absent and `next_before` set: the first page may be full, partial or without a row although the task has some, and the next pages, asked for without `total`, hold the rest.
+    With `from` after `to` nothing is read and `total` is 0.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;

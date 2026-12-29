@@ -52,11 +52,12 @@ all of them however many there are (`agent_hub.audit.walk.Entries.newest`), and 
 window only, as a target window does (`task_window_statement`): at most that many random reads on a cold cache, named to
 the system ahead, whatever the length of the task's history and however rare the rows the filters keep. `total` is
 bounded: `TASK_MAX` + 1 says "more than `TASK_MAX`". It is named only when it is right: not when the window is full and
-holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the window. For a member of more than
-`walk.RANGES` workgroups the window may not be found within the time of a page: then the page goes down the rows asked
-for themselves (`_plain`), and names `total` only when it got to their end or found more than `TASK_MAX`, which settles
-it whatever a window would hold. With `wg` one step may do so. Neither the window's size nor its oldest `seq` says
-anything of a row the reader may not read, and a task of which the reader may read no row answers like an unknown one.
+holds at most `TASK_MAX` of those asked for. `next_before` then goes on below the window. There is no window for an
+admin when the rows of the task name more than `walk.RANGES` workgroups, also with `wg` and however much time is left,
+and for a member of more than `walk.RANGES` workgroups when it is not found within the time of a page: then the page
+goes down the rows asked for themselves (`_plain`), and names `total` only when it got to their end or found more than
+`TASK_MAX`, which settles it whatever a window would hold. Neither the window's size nor its oldest `seq` says anything
+of a row the reader may not read, and a task of which the reader may read no row answers like an unknown one.
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
