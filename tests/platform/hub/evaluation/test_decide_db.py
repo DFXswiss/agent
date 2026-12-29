@@ -59,6 +59,7 @@ def _facts() -> dict[str, Any]:
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     data["head_at"] = format_time(facts.head_at)
+    data["heavy_rows"] = "success"
     data["merge_methods"] = list(facts.merge_methods or ())
     data[KEY] = {"config": config_subset(APP.config()), "release_gate": None}
     data[review_columns.BUILT] = True  # built as a hub of the switch `records_decide` builds them

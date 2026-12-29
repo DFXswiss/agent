@@ -123,7 +123,7 @@ MODE = "hub"
 KIND: Final[Literal["ready"]] = "ready"
 SUMMARY_MISSING = "summary_missing"
 CHECKS_NOT_GREEN = "checks_not_green"
-"""The reason while the check of the rows of the heavy runs is red or not judged (`Assessment.heavy_rows_open`,
+"""The reason while the check of the rows of the heavy runs is red, open or not judged (`Assessment.heavy_rows_open`,
 `Assessment.heavy_rows_unjudged`, ADR-3478); a pull request outside the core repositories has it for every check
 (`agent_hub.records.outside_ready`)."""
 REASONS = (
@@ -318,7 +318,7 @@ def refusal_of(  # noqa: PLR0911 - one rule, its codes in their order
     nothing the pull request waits for (`Assessment.waits`: `waits_for`, `earlier_open`), every summary block the
     repository requires in the text (`Assessment.summary_both`, else `summary_missing`), a Review 2 model the
     hub could decide (the approval policy loaded, else `review_unreadable` as develop's rule), Review 1, no open
-    check of the rows of the heavy runs, whether red or not judged yet (`Assessment.heavy_rows_open`,
+    check of the rows of the heavy runs, whether red, open or not judged yet (`Assessment.heavy_rows_open`,
     `Assessment.heavy_rows_unjudged`, else `checks_not_green`, ADR-3478) and a clean Review 2
     of the head -, never another check or merge condition. Where Review 2 follows the merge
     (`Assessment.review2_after`), Review 1 is enough while no Review 2 of the head has defects

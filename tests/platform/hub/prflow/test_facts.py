@@ -29,9 +29,15 @@ CLASSED = replace(PASSING, head_sha=HEAD)
 
 
 def test_facts_that_pass_allow_the_merge() -> None:
-    found = facts.assessment_of(CLASSED, NOW)
+    found = facts.assessment_of(CLASSED, NOW, {checks.ROWS: "success"})
     assert (found.head_sha, found.review1, found.review2, found.light) == (HEAD, "clean", "clean", "passed")
     assert (found.merge_allowed, found.ready_allowed, found.holds, found.explanation) == (True, False, (), "")
+
+
+def test_facts_that_say_nothing_of_the_rows_pass_no_light_check() -> None:
+    """ADR-3478: facts of an earlier build name no state of the rows, which is no green one."""
+    found = facts.assessment_of(CLASSED, NOW)
+    assert (found.light, found.heavy_rows_open, found.heavy_rows_unjudged) == ("pending", False, True)
 
 
 def test_a_draft_that_meets_every_condition_may_become_ready() -> None:
@@ -66,14 +72,18 @@ def test_light_follows_the_gate_s_facts_not_every_check() -> None:
 def test_the_rows_of_the_heavy_runs_are_no_light_check(red: bool, state: str, light: str) -> None:
     """ADR-3478: the red check of the rows holds Ready and the merge, and the light checks are judged without it."""
     draft = replace(CLASSED, checks="failure", red_checks=True, draft=True)
-    kept = {checks.LIGHT_ALONE: {"red": red, "checks": state}}
+    kept = {checks.ROWS: "failure", checks.LIGHT_ALONE: {"red": red, "checks": state}}
     found = facts.assessment_of(draft, NOW, kept)
     assert (found.light, found.heavy_rows_open) == (light, True)
     assert (found.ready_allowed, found.merge_allowed) == (False, False)
     assert not facts.assessment_of(replace(draft, draft=False), NOW, kept).merge_allowed
     assert facts.assessment_of(replace(draft, light_missing=True), NOW, kept).light == ("failed" if red else "missing")
     assert facts.assessment_of(draft, NOW).heavy_rows_open is False
-    unjudged = facts.assessment_of(draft, NOW, {checks.LIGHT_ALONE: {"red": red, "checks": state, "rows": "pending"}})
+    waiting = replace(draft, checks="pending", red_checks=False, rows_open=True)  # `hubfacts.facts_of`; no red check
+    unrun = facts.assessment_of(waiting, NOW, {**kept, checks.ROWS: "open"})
+    assert (unrun.light, unrun.heavy_rows_open, unrun.heavy_rows_unjudged) == (light, True, False)
+    assert (unrun.ready_allowed, unrun.merge_allowed) == (False, False)
+    unjudged = facts.assessment_of(draft, NOW, {**kept, checks.ROWS: "pending"})
     assert unjudged.light == ("failed" if red else "pending")  # a missing verdict lets nothing pass
     assert (unjudged.heavy_rows_open, unjudged.heavy_rows_unjudged) == (False, True)
 
@@ -91,7 +101,9 @@ def test_the_rows_of_the_heavy_runs_are_no_light_check(red: bool, state: str, li
 def test_a_refused_row_is_no_light_check(*, red: bool, state: str, missing: bool, light: str, rows_open: bool) -> None:
     """ADR-3374 with ADR-3478: the verdict holds Ready and the merge and is named, and the light checks are judged
     without it. Red before: `failed` in each case, so a re-run of green checks was planned and no start was."""
-    kept: dict[str, Any] = {checks.LIGHT_ALONE: {"red": red, "checks": state, "rows": "failure"}} if rows_open else {}
+    kept: dict[str, Any] = {checks.ROWS: "success"}
+    if rows_open:
+        kept = {checks.ROWS: "failure", checks.LIGHT_ALONE: {"red": red, "checks": state}}
     built = hubfacts.Built(HEAD, "develop", {"checks": state, "red_checks": red, **kept}, hubfacts.Checked(True))
     after = ignores.with_reasons(built, [["web", ignores.OWN], ["hub", ignores.CLOSED], ["web 2", ignores.OWN]]).facts
     draft = replace(CLASSED, checks=after["checks"], red_checks=after["red_checks"], light_missing=missing, draft=True)
@@ -102,7 +114,8 @@ def test_a_refused_row_is_no_light_check(*, red: bool, state: str, missing: bool
 
 
 def test_an_entry_that_did_not_read_holds_the_head_and_names_no_refusal() -> None:
-    built = hubfacts.Built(HEAD, "develop", {"checks": "success", "red_checks": False}, hubfacts.Checked(True))
+    kept = {"checks": "success", "red_checks": False, checks.ROWS: "success"}
+    built = hubfacts.Built(HEAD, "develop", kept, hubfacts.Checked(True))
     after = ignores.with_reasons(built, [["a.csv", ignores.UNREAD]]).facts
     found = facts.assessment_of(replace(CLASSED, checks=after["checks"], red_checks=False), NOW, after)
     assert (found.light, found.heavy_rows_open, found.heavy_rows_unjudged) == ("pending", False, True)
@@ -188,6 +201,7 @@ def _kept_facts() -> dict[str, Any]:
     known["head_at"] = format_time(known["head_at"])
     known["merge_methods"] = list(known["merge_methods"])
     known.pop("head_sha")
+    known[checks.ROWS] = "success"
     known[review_columns.BUILT] = True  # built as a hub of the switch `records_decide` builds them
     return known
 
