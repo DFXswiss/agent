@@ -471,14 +471,18 @@ SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 PAUSED = "waiting for the label ci or ready for review"
 """The pending status of a light check whose pull request became a draft without the label `ci` before it started."""
 ALL_HEAVY = "*"
-"""In `Head.orders`: the manual command named no check, so every heavy check of the definition starts."""
+"""In `Head.orders`: the manual command named no check, so every heavy check of the definition starts. In front of a
+name it orders that check alone, and only while it is heavy (`pending_names`)."""
 ALL_LIGHT = "+"
 """In `Head.orders`: a start the hub ordered itself (ADR-3419), so every light check of the definition starts and no
 heavy one. No check has this name, and it is resolved only against the definition the head is followed with
-(`orders_check`), also after a restart, so a check the base made heavy meanwhile does not start."""
+(`orders_check`), also after a restart, so a check the base made heavy meanwhile does not start. In front of a name it
+orders that check alone, and only while it is light (`pending_names`)."""
 AGAIN = "!"
 """In front of a check name in `Head.orders`: a member's rerun, which runs the check again whatever its end was
 (ADR-889, amendment of 2026-12-29). No check name begins with it."""
+MARKS = (AGAIN, ALL_HEAVY, ALL_LIGHT)
+"""What can stand in front of a check name in `Head.orders`."""
 BY_RELEASE, BY_RECORD, BY_COMMENT = "release", "record", "comment"
 """What counts a head's Review 1 now (`Controller._review1`, `Head.reviewed_by`): its release rule, the hub's fresh
 clean Review 1 record while the review records decide (docs/platform/pull-request-records.md, switch `records_decide`),
@@ -800,7 +804,8 @@ class Head:
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check; `AGAIN` in
     front of one that runs again whatever its end was)."""
     unanswered: set[str] = field(default_factory=set)
-    """The names of `orders` a rerun asked of a running check whose state the runner did not answer (`_handled`)."""
+    """The orders of checks whose state the runner did not answer: of a running one, or of one whose start got no answer
+    (`Run.unsure`), which may have ended there already (`pending_names`, `_handled`)."""
     started: bool = False
     """The head got its first run: it was audited `accepted` and counted."""
     release_heavy: bool = False
@@ -1110,15 +1115,17 @@ the end) and, while that decision waits for the hub's schedule, when the end cam
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
-head SHA and the check names (`ALL_HEAVY` for every heavy check, `ALL_LIGHT` for every light one, `AGAIN` in front of a
-name that runs again; none in a handled command that named no check)."""
+head SHA and the check names (`ALL_HEAVY` for every heavy check, `ALL_LIGHT` for every light one, each in front of a
+name for this check alone while it is of that kind, `AGAIN` in front of a name that runs again; none in a handled
+command that named no check)."""
 
 
 def _named(name: object) -> bool:
     """Whether `name` fits as a name of a `Command`."""
     if not isinstance(name, str):
         return False
-    return name in (ALL_HEAVY, ALL_LIGHT) or NAME.fullmatch(name.removeprefix(AGAIN)) is not None
+    bare = name[1:] if name.startswith(MARKS) else name
+    return name in (ALL_HEAVY, ALL_LIGHT) or NAME.fullmatch(bare) is not None
 
 
 def command_of(value: object) -> Command | None:
@@ -1145,7 +1152,23 @@ def orders_check(check: Check, orders: set[str] | frozenset[str]) -> bool:
     names, light or heavy, and every heavy check when it named none (ADR-889 section 2 point 5); a start the hub ordered
     itself (`ALL_LIGHT`, ADR-3419) orders every light check and never a heavy one. The one rule of the comment command
     (`_grow_runs`) and of the hub's starts (`_start_end`). A rerun orders the checks it names (`runs_again`)."""
-    return check.name in orders or (ALL_HEAVY if check.heavy else ALL_LIGHT) in orders or runs_again(check, orders)
+    return check.name in orders or _of_kind(check, orders) or runs_again(check, orders)
+
+
+def _of_kind(check: Check, orders: set[str] | frozenset[str]) -> bool:
+    """Whether an order without names covers `check`: all of its kind, or it alone while it is of that kind."""
+    kind = ALL_HEAVY if check.heavy else ALL_LIGHT
+    return kind in orders or kind + check.name in orders
+
+
+def pending_names(check: Check, orders: set[str] | frozenset[str]) -> set[str]:
+    """How the orders of `check` stay pending on their own (`Head.unanswered`), each with what it allows: a plain name,
+    a rerun with `AGAIN`, and an order without names with the mark of its kind, so a check whose kind the base changes
+    meanwhile does not start by it."""
+    found = {name for name in (check.name, AGAIN + check.name) if name in orders}
+    if _of_kind(check, orders):
+        found.add((ALL_HEAVY if check.heavy else ALL_LIGHT) + check.name)
+    return found
 
 
 def runs_again(check: Check, orders: set[str] | frozenset[str]) -> bool:
@@ -2234,7 +2257,7 @@ class Controller:
             # a person's new command after a restart runs a heavy check again whatever its end (the escape hatch of
             # #889: its red status otherwise keeps blocking the merge), a light one only after an `error` - whether the
             # command was read before or after the head was accepted again (Review 1 round 11) - under the next key so
-            # the runner never joins the old end
+            # the runner never joins the old end (a `cancelled` end has the status `error` too)
             again = ordered and (check.heavy or STATUS_OF[state] == "error" or runs_again(check, head.orders))
             run.attempt = attempt + 1 if again else attempt
             if again:
@@ -2841,12 +2864,25 @@ class Controller:
             head.orders |= pending[1]
 
     def _handled(self, key: tuple[str, int], head: Head) -> None:
-        """The pending command of the head is applied; what a rerun asked of a check whose state the runner did not
-        answer (`Head.unanswered`) stays pending, so the next poll asks again and no rerun is lost."""
+        """The pending command of the head is applied; what it asked of a check whose state the runner did not answer
+        (`Head.unanswered`) stays pending, so the next poll asks again and no start is lost."""
         self.pending.pop(key, None)
         if head.unanswered:
             self._add_pending(key, head.sha, tuple(sorted(head.unanswered)))
             head.unanswered.clear()
+
+    def _fulfilled(self, head: Head, run: Run) -> None:
+        """The hub's schedule queued the check again: that run is the one a pending order of the check waited for, so
+        the order never adds another one after it."""
+        key = (head.repository.key, head.number)
+        sha, names = self.pending.get(key, ("", set()))
+        own = {run.check.name, *(mark + run.check.name for mark in MARKS)} & names
+        if sha != head.sha or not own:
+            return
+        run.ordered = True
+        names -= own
+        if not names:
+            del self.pending[key]
 
     async def _end_head(self, head: Head, reason: str, note: str = NEWER_HEAD) -> None:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
@@ -3233,15 +3269,17 @@ class Controller:
         waits for the hub's schedule (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a
         handled command is never applied again (`_orders`), so a replay does not. A member's rerun runs a check it names
         again whatever its end was (`runs_again`), and never joins an end the runner kept of the first key. Whether a
-        running check it names ended meanwhile is asked first (`_follow`), so no rerun is lost to an end the last tick
-        did not see."""
+        running check a command or a rerun names ended meanwhile is asked first (`_follow`), so none is lost to an end
+        the last tick did not see."""
         head.unanswered.clear()
         for run in head.runs:
-            asked = run.state == "running" and runs_again(run.check, head.orders)
-            # it may have ended since the last tick; without an answer the rerun is asked again on the next poll
-            if asked and not await self._follow(head, run):
-                head.unanswered.add(AGAIN + run.check.name)
             named = orders_check(run.check, head.orders)
+            # it may have ended since the last tick; without an answer the order is asked again on the next poll
+            # (a start without an answer, `Run.unsure`, may have ended there as well: its repeat says which check it is)
+            if named and (
+                (run.state == "queued" and run.unsure) or (run.state == "running" and not await self._follow(head, run))
+            ):
+                head.unanswered |= pending_names(run.check, head.orders)
             shown = STATUS_OF.get(run.state)  # None while the run is open
             red = shown == "error" or (shown == "failure" and run.check.heavy)
             if named and shown is not None and (red or run.restored or runs_again(run.check, head.orders)):
@@ -3786,7 +3824,8 @@ class Controller:
         and was audited: one that ended `error` with a reason the schedule lists and ran fewer than its `attempts`
         times is queued again under a new key (`Run.attempt`) that starts no earlier than `backoff_s[n - 1]` seconds
         from now (the last value for every later retry), its status `pending` "retry <n>/<attempts> after <reason>";
-        once it ran `attempts` times its `error` names them. A check that failed, timed out, passed or was cancelled,
+        once it ran `attempts` times its `error` names them. That run also fulfils an order of the check that waited for
+        the runner's answer (`_fulfilled`). A check that failed, timed out, passed or was cancelled,
         an `error` the schedule does not list, and every check while no schedule came (an older hub or runner) stay as
         they ended. A heavy check has a schedule of its own (`_runs_for`): the hub lists only the restart of the
         runner, once; after every other `error` it runs again only by a person's new command (ADR-902, `_order_again`).
@@ -3815,6 +3854,7 @@ class Controller:
         run.not_before_wall = self.wall() + wait  # the ledger keeps it: a restart waits out the rest (`_resume`)
         run.again = (str(reason), int(schedule["attempts"]))  # the ledger keeps it: a restart shows the same status
         run.want = again_status(run)
+        self._fulfilled(head, run)
         self.log(
             f"ci.check_again number={head.number} check={run.check.name} run={run.tries + 1} reason={reason}"
             f" wait_s={wait}"
