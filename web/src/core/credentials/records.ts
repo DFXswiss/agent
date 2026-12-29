@@ -32,7 +32,7 @@
 //   PR-3381), as every login on a device does.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
-//   `credentials` slice.
+//   `credentials` slice; of reads that overlap the one begun last counts, whichever ends last (`setCredentials`).
 import { meOrgs } from '../account/session';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
@@ -51,7 +51,7 @@ import { isRecord } from '../registry';
 import { EMAIL_RE } from '../requests/bodies';
 import { type RequestsContext, RequestError } from '../requests/client';
 import { ADDRESS_REQUIRED, addressFields, bodyEmail, ownOrgs, tokenAddress } from './address';
-import { type CredentialEntry, setCredentials } from '../store/slices/credentials';
+import { beginCredentials, type CredentialEntry, setCredentials } from '../store/slices/credentials';
 import { logsIncomplete } from '../store/slices/orgs';
 import type { Store } from '../store/store';
 import { ownStored } from '../subscriptions/addresses';
@@ -871,11 +871,12 @@ async function namedSummary(
   return { ...named, email: found.email };
 }
 
-/** Loads, opens and summarizes every record into the `credentials` slice (module comment). */
+/** Loads, opens and summarizes every record into the `credentials` slice (module comment). The answer is what the slice
+ *  holds then: a read that a later one overtook answers what that one found (`setCredentials`). */
 export async function loadCredentials(context: RequestsContext): Promise<readonly CredentialEntry[]> {
-  const generation = context.store.generation;
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
+  const read = beginCredentials(context.store);
   const listed = await listCredentials(context);
   const keys = listed.length === 0 ? [] : (await listOwnKeys(context, userId, identity)).opening;
   const entries: CredentialEntry[] = [];
@@ -890,8 +891,7 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
       entries.push({ ...item, status: 'unverifiable', summary: null, code: openCode(error) });
     }
   }
-  if (context.store.generation === generation) setCredentials(context.store, entries);
-  return entries;
+  return setCredentials(context.store, read, entries);
 }
 
 /** What a new login of either subscription kind keeps of the record it replaces: its owner's words and its own mailbox,

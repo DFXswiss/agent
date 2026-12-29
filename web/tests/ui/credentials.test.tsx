@@ -1218,6 +1218,44 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     expect(screen.queryByTestId(at('choose-use'))).toBeNull();
   });
 
+  it.each([true, false])('keeps the use of a new login when an older read ends last (own: %s)', async (own) => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const t = await programWorld();
+    const d = device(t);
+    // the former login and the new one serve the opposite
+    const use = (serves: boolean) => ({ ...body, use: { pool: false, orgs: serves ? [t.me.id] : [] } });
+    await seed(t, kind, use(!own), { author: t.device });
+    credentialsPage(t);
+    await open();
+    await start();
+    // a background read that begins before the login ends has the former record and waits for its answer
+    const late: (() => void)[] = [];
+    t.client.on(`GET /v1/me/credentials/${kind}`, async () => {
+      const { record } = t.hub.records.get(kind)!;
+      if (late.length === 0) await new Promise<void>((resolve) => late.push(resolve));
+      return { record };
+    });
+    act(() => vi.advanceTimersByTime(SUBSCRIPTIONS_REFRESH_MS));
+    // the intervals of `waitFor` stand still here, and nothing on the page changes
+    await vi.waitFor(() => expect(late).toHaveLength(1));
+    await seed(t, kind, use(own), { author: t.device, version: 2 });
+    await d.respond(0, { step: 'done', email }, true);
+    const chosen = () => {
+      if (own) expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+      else expect(screen.getByTestId(at('choose-use'))).toBeVisible();
+    };
+    const version = () => t.store.getState().credentials.entries!.find((entry) => entry.kind === kind)!.version;
+    await vi.waitFor(() => expect(version()).toBe(2));
+    await vi.waitFor(chosen);
+    await act(async () => {
+      late[0]!();
+      // the overtaken read is opened and dropped; it leaves nothing to wait for
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    });
+    expect(version()).toBe(2);
+    chosen();
+  });
+
   it('says that it is connected without an address no one names', async () => {
     const t = await programWorld();
     const d = device(t);
