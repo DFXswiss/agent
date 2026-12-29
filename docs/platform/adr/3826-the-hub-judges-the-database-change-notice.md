@@ -144,7 +144,7 @@ Points 1, 2 and 3 of the amendment above change as follows; the rest stands.
 
 ## Third amendment of 2026-12-29: the states of a changed file, and the view of the conditions
 
-On the findings of Review 2 of #4245 and Review 1 of #4264.
+On the findings of Review 2 of #4245 and Reviews 1 and 2 of #4264.
 Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
 
 1. **A file proves itself only in a form GitHub sends (amends point 2).**
@@ -158,6 +158,9 @@ Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
    So exactly one `removed` and one `added` entry of a path are in form; every other repetition (the same state twice, three entries, a pair with another state) stays out of form.
    Wherever the hub sets a list against `changed_files` it counts such a pair as one file (`_file_count`): the read of `GET /pulls/{n}/files`, the comparison that stands in for it, and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
    The notice judges both entries, so a type change of a migration needs the line.
+   A renamed or copied entry whose old name is its own name says what no rename or copy is and is out of form (`_formed`).
+   The entries of a list must also agree with each other where git leaves no doubt (`_related`): a path is renamed away at most once, and a path renamed away is not listed as `removed`, `modified`, `changed` or `unchanged` beside it, since the head has nothing there but a new file.
+   What git's detection of copies may list stays in form: a new file at the old path of a renamed one, two copies of one source, a copy of a file that is changed or renamed away as well, a copy whose source is listed in any state; both sides are compared entry by entry and the notice reads every name.
    A build whose own list is out of form judges the notice as for a cut list and compares nothing at its last read, as before, so it never loops.
 2. **The view reads the facts as the enforcement does (amends point 3).**
    The view of the merge conditions takes each key of the kept facts it reads (`merging.conditions.VIEWED`) exactly as the facts have it: absent where they lack it, a JSON null as null.

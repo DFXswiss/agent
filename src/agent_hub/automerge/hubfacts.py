@@ -104,10 +104,11 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
   since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
-  list out of form on either side (an entry not as GitHub sends it, such as a renamed file without its old name, or a
-  path named twice other than as the removal and addition of a type change) proves no file and moves it as well; a
+  list out of form on either side (an entry not as GitHub sends it, such as a renamed file without its old name or
+  with its own name as old name, a path named twice other than as the removal and addition of a type change, or
+  entries that contradict each other, such as two renames from one path) proves no file and moves it as well; a
   build whose own list is out of form judges the notice as for a cut list and compares nothing (`_formed`,
-  `_formed_files`, `_judged_files`, Reviews 2 of #4212 and #4245). GitHub counts the two entries of a type change as
+  `_formed_files`, `_related`, `_judged_files`, Reviews 2 of #4212, #4245 and #4264). GitHub counts the two entries of a type change as
   one file (`_file_count`, Review 1 of #4264). The next pass builds again from what GitHub answers then.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
@@ -2158,7 +2159,8 @@ older version, or of a hub before the version, may say green where this one hold
 of a login and of a file entry of Review 2 of #4212 took `login-form-formed-files` after
 `unidentified-creator-moved-files`, the states of a file of Review 2 of #4245 took `login-form-file-states`, and the
 type change of Review 1 of #4264 (`TYPE_CHANGED`, `_file_count`: a list one file short behind the second entry of a type
-change is now cut) took this one."""
+change is now cut) took this one, together with the old name that is the file's own name and the entries that
+contradict each other of Review 2 of #4264 (`_formed`, `_related`), which no hub judged with this one before."""
 EVIDENCE_CHECK = "evidence_check"
 """The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
 judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
@@ -2369,8 +2371,9 @@ def _formed(item: object) -> bool:
     as such a text, any other (`PLACED_STATES`) without the key of an old name, which GitHub sends only where there is
     one and the hub keeps only where GitHub sent it (`_bare_files`). An entry out of form proves nothing of the files
     (Review 2 of #4212 and of #4245): a renamed file without its old name may hide a migration renamed away, an old
-    name on any other state or an unknown state says what GitHub does not, so the build judges its list as cut
-    (`_judged_files`), and a comparison that names one moves the build (`_files_moved`)."""
+    name on any other state, an old name that is the file's own name (Review 2 of #4264: no rename or copy keeps its
+    path) or an unknown state says what GitHub does not, so the build judges its list as cut (`_judged_files`), and a
+    comparison that names one moves the build (`_files_moved`)."""
     if not isinstance(item, Mapping):
         return False
     name, state = item.get("filename"), item.get("status")
@@ -2378,7 +2381,7 @@ def _formed(item: object) -> bool:
         return False
     if state in MOVED_STATES:
         old = item.get("previous_filename")
-        return isinstance(old, str) and bool(old)
+        return isinstance(old, str) and bool(old) and old != name
     return state in PLACED_STATES and "previous_filename" not in item
 
 
@@ -2403,10 +2406,30 @@ def _formed_files(files: list[Any]) -> bool:
     """Whether every entry of a list of changed files is in form (`_formed`) and names its own path: GitHub lists each
     path once, but for a type change exactly one removal and one addition of it (`TYPE_CHANGED`), so a list that names a
     path twice in any other way (the same state twice, three entries, a pair with another state) proves no file (Reviews
-    2 of #4245 and 1 of #4264)."""
+    2 of #4245 and 1 of #4264), and whose entries do not contradict each other (`_related`)."""
     if not all(map(_formed, files)):
         return False
-    return len({item["filename"] for item in files}) == _file_count(files)
+    return len({item["filename"] for item in files}) == _file_count(files) and _related(files)
+
+
+GONE_STATES = frozenset({"removed", "modified", "changed", "unchanged"})
+"""The states a path cannot have in a list that renames a file away from it: the rename is the removal of the old path,
+so the head has nothing at it but a new file (`added`, or the new path of another rename or copy)."""
+
+
+def _related(files: list[dict[str, Any]]) -> bool:
+    """Whether the entries of a list in form (`_formed`) agree with each other as git lists them (Review 2 of #4264): a
+    path is renamed away at most once, and a path renamed away is neither removed nor kept (`GONE_STATES`) in the same
+    list. Only what is certainly contradictory is held; a new file at the old path of a renamed one, two copies of one
+    source, a copy of a file that is changed or renamed away as well, and a copy whose source the list names in any
+    state stay in form, since git's detection of copies may list them so."""
+    states: dict[str, set[str]] = {}
+    for item in files:
+        states.setdefault(item["filename"], set()).add(item["status"])
+    renamed = [item["previous_filename"] for item in files if item["status"] == "renamed"]
+    if len(set(renamed)) != len(renamed):
+        return False
+    return not any(states.get(old, set()) & GONE_STATES for old in renamed)
 
 
 def _judged_files(files: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
