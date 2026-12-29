@@ -677,7 +677,7 @@ class Run:
     """A person's manual command named the check (ADR-889): a light one runs also on a draft without the label `ci`."""
     attempt: int = 0
     """How often the check was stopped before it ended (`Controller._pause`), queued again by the hub's retry schedule
-    (`Controller._again`) or ordered again by a new command after an `error` (`Controller._grow_runs`): part of its key
+    (`Controller._again`) or ordered again by a new command (`Controller._grow_runs`): part of its key
     from the first time on, so the runner never joins the earlier check again."""
     tries: int = 0
     """How often the hub's retry schedule queued the check again after an infrastructure fault (`Controller._again`);

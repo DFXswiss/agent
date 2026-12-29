@@ -1,7 +1,7 @@
 """A check that ended in a fault of the platform runs again (contracts/changes/CI-RETRY.md): by the hub's retry
 schedule that the runner hands to the controller (`Controller._ask_retry`, `Controller._again`), and by a person's new
-manual command for a check whose run ended `error` (`Controller._order_again`). The runner's socket and GitHub are the
-in-memory doubles of `test_controller.py`."""
+manual command for a check whose run ended `error` or a heavy one whose run ended `failure`
+(`Controller._order_again`). The runner's socket and GitHub are the in-memory doubles of `test_controller.py`."""
 
 from __future__ import annotations
 

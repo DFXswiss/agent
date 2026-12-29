@@ -298,7 +298,7 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    knows the count of a check that ended asks for its first key again, and that check runs anew instead of answering
    the stopped attempt's `cancelled` (post-merge Review 1 of #895).
    A check that ended under a later key than its
-   first (a run again after an infrastructure fault, or by a new command after an `error`) is kept with that key in
+   first (a run again after an infrastructure fault, or by a new command) is kept with that key in
    the ledger (`ended`), with its end and status: a restarted controller restores such a check that ended for good -
    `success`, `failure` (`failed`, `timed_out`), or an `error` judged for good (the retry schedule's bound reached,
    its reason not listed, no schedule, a heavy check) - as ended with its status, and it starts nothing until a new
@@ -444,4 +444,5 @@ Until now a check that failed or passed never ran again on its head: only an `er
 7. A plain start or the comment command that orders a heavy check whose run ended `failure` runs it again under its next key, in the same run of the controller too.
    Before, that worked only after a restart of the controller; until then the hub showed the start as `taken` and nothing ran, as for the check `test` of DFXswiss/backend#7169 on 2026-12-29.
    It gives nobody a new right, because the same member may start every heavy check of the head by a plain start.
+   Unlike a rerun (point 4), a plain start counts from every workgroup with a task of the pull request, so a member of a second one may repeat such a check too.
    A check that passed and a light check that failed still run again only by a rerun.
