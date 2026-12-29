@@ -49,6 +49,7 @@ def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     WOKEN[0] = woken
     monkeypatch.setattr(hubdecide, "wake", woken.append)
     monkeypatch.setattr(verify_jobs, "_PENDING", {})
+    monkeypatch.setattr(verify_jobs, "_SEEN", {})
     hubdecide.TRIED.clear()
     yield woken
     hubdecide.TRIED.clear()
@@ -333,6 +334,96 @@ def test_a_link_left_alone_under_its_lock_ends_no_run_early(
     assert done == [1]  # the first link left alone under its lock, the second decided again
     rows = desk.rows("SELECT tag, reason, facts_key IS NULL FROM hub.auto_merge_state")
     assert sorted(tuple(row) for row in rows) == sorted([(first, "checks", False), (other, "refused", True)])
+
+
+def test_a_refusal_taken_over_after_the_grants_run_is_decided_at_the_next_pass(checkpoints: Checkpoints) -> None:
+    """The executor refused the request before the grant, but the link is still `merging` when the grant's run goes:
+    the job keeps the account's grant, and once the hub's decision took the refusal over, the next pass decides the
+    link again although it finds no new grant. Red before: the link waited `refused` until the next grant."""
+    ordered(checkpoints)
+    ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))  # the hub has not taken it over yet
+    assert state_of(checkpoints)[0] == "merging"
+    assert verified(checkpoints, None, "write", at(checkpoints, 2)) == []  # nothing to change yet: nothing woken
+    assert ACCOUNT in verify_jobs._PENDING  # kept for the next pass
+    assert hub_pass(checkpoints) == 0  # the hub takes the refusal over
+    assert state_of(checkpoints)[:3] == ("waiting", "refused", False)
+    assert verified(checkpoints, "write", "write", at(checkpoints, 3)) == [hubdecide.JOB]
+    assert verify_jobs._PENDING == {}
+    ordered_again(checkpoints)
+    assert requests(checkpoints) == 2
+
+
+def test_a_grant_without_a_link_in_transit_is_not_kept(checkpoints: Checkpoints) -> None:
+    """Without a link still `merging` on a refused request the grant is not kept: an attempt still open (its request
+    queued) keeps nothing, and a later pass without a new grant decides nothing."""
+    ordered(checkpoints)
+    verified(checkpoints, None, "write", at(checkpoints, 1))
+    assert verify_jobs._PENDING == {}
+    ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 2))  # refused after the grant
+    assert hub_pass(checkpoints) == 0
+    verified(checkpoints, "write", "write", at(checkpoints, 3))
+    nothing_again(checkpoints)
+
+
+def test_the_job_compares_with_the_grant_it_saw_last(checkpoints: Checkpoints) -> None:
+    """A grant another path's verification kept between two passes of the job still counts as new: the job compares
+    with the levels it saw at the end of its own last pass (`jobs._SEEN`), not with the provider's memory before it."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    levels = {ACCOUNT: None}
+    provider = SimpleNamespace(
+        key_fingerprint="k",
+        identity=SimpleNamespace(app_id=1),
+        verify=lambda: None,
+        status=lambda: {"installation_id": 2},
+        granted_levels=lambda _permission: dict(levels),
+    )
+    context = SimpleNamespace(pool=checkpoints.outbox.desk.hub.pool, clock=lambda: at(checkpoints, 2))
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(verify_jobs.shared, "current", lambda: provider)
+        patch.setattr(verify_jobs, "_further", lambda _provider: None)
+        patch.setattr(verify_jobs, "_head_read", lambda _context, _provider: None)
+        assert verify_jobs.verify(context) == 1
+        nothing_again(checkpoints)
+        levels[ACCOUNT] = "write"  # kept by another verification before the job's next pass
+        assert verify_jobs.verify(context) == 1
+    ordered_again(checkpoints)
+
+
+def test_a_failed_account_still_wakes_the_links_already_changed(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The statement of a later account fails: the links of the accounts before it are changed already, so the hub's
+    decisions are woken all the same; the failed account stays pending."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    real = granted.decide_again
+
+    def failing(pool: Any, accounts: Any, since: datetime) -> int:
+        if list(accounts) == ["zz-later"]:
+            raise RuntimeError("the statement failed")
+        return real(pool, accounts, since)
+
+    monkeypatch.setattr(granted, "decide_again", failing)
+    woken = WOKEN[0]
+    mark = len(woken)
+    context = SimpleNamespace(pool=checkpoints.outbox.desk.hub.pool, clock=lambda: at(checkpoints, 2))
+    with pytest.raises(RuntimeError):
+        verify_jobs._granted(context, {}, {ACCOUNT: "write", "zz-later": "write"})
+    assert woken[mark:] == [hubdecide.JOB]
+    assert set(verify_jobs._PENDING) == {"zz-later"}
+    ordered_again(checkpoints)
+
+
+def test_decide_again_never_moves_updated_at_back(checkpoints: Checkpoints) -> None:
+    """A grant found before the link's last change clears its facts key but keeps its newer `updated_at`."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.auto_merge_state SET updated_at = %s", at(checkpoints, 10))
+    assert granted.decide_again(desk.hub.pool, [ACCOUNT], at(checkpoints, 2)) == 1
+    [(updated, key)] = desk.rows("SELECT updated_at, facts_key FROM hub.auto_merge_state")
+    assert (updated, key) == (at(checkpoints, 10), None)
 
 
 def test_the_statement_names_the_reason_of_its_partial_index() -> None:

@@ -59,7 +59,8 @@ _STATEMENT = (
     " JOIN found ON s.wg_id = found.wg_id AND s.epoch = found.epoch AND s.tag = found.tag"
     " WHERE s.ordered = found.ordered AND s.state = 'waiting' AND s.reason = 'refused' AND s.facts_key IS NOT NULL"
     ' ORDER BY s.wg_id, s.epoch, s.tag COLLATE "C" FOR UPDATE OF s),'
-    " changed AS (UPDATE hub.auto_merge_state s SET facts_key = NULL, updated_at = %(granted)s FROM locked"
+    " changed AS (UPDATE hub.auto_merge_state s SET facts_key = NULL, updated_at = GREATEST(s.updated_at, %(granted)s)"
+    " FROM locked"
     " WHERE s.wg_id = locked.wg_id AND s.epoch = locked.epoch AND s.tag = locked.tag"
     " RETURNING s.wg_id)"
     " SELECT count(*), (SELECT count(*) FROM changed),"
@@ -75,6 +76,18 @@ _REFUSED = _STATEMENT.replace("<after>", "")
 the grant, at most `PER_STATEMENT`, their facts key cleared (module docstring)."""
 _REFUSED_AFTER = _STATEMENT.replace("<after>", _AFTER)
 """Each further statement of the run: as `_REFUSED`, after the last request the statement before found."""
+_IN_TRANSIT = (
+    "SELECT EXISTS (SELECT 1 FROM hub.merge_request m"
+    " CROSS JOIN LATERAL (SELECT 1 FROM hub.auto_merge_state s"
+    " WHERE s.wg_id = m.wg_id AND s.ordered IS NOT NULL AND textcat('auto-', s.ordered::text) = m.idempotency_key"
+    " AND s.state = 'merging' LIMIT 1) a"
+    " WHERE m.actor_kind = 'hub' AND m.state = 'refused' AND m.reason = 'workflows_permission_missing'"
+    " AND m.origin IN ('auto_merge', 'merge_order') AND m.ended_at < %(granted)s"
+    " AND split_part(m.repo, '/', 1) = ANY(%(accounts)s::text[]))"
+)
+"""Whether a request of the accounts' repositories ended refused for the missing permission before the grant while its
+link is still `merging`: the hub's decision has not taken the refusal over yet, so `_REFUSED` cannot match the link
+(`in_transit`)."""
 
 
 @dataclass(frozen=True)
@@ -121,3 +134,14 @@ def decide_again(pool: Any, accounts: Sequence[str], granted: datetime) -> int:
         if done.found < PER_STATEMENT or done.after is None:
             return changed
         after = done.after
+
+
+def in_transit(pool: Any, accounts: Sequence[str], granted: datetime) -> bool:
+    """Whether a link of `accounts` whose request the executor refused for the missing permission `workflows` before
+    `granted` still waits `merging`, because the hub's decision has not taken the refusal over yet (`_IN_TRANSIT`): the
+    job `dfx_app.verify` then keeps the account's grant for its next pass, so that link is decided again once it waits
+    `refused` (`jobs._granted`)."""
+    values = {"granted": granted, "accounts": sorted({account.lower() for account in accounts})}
+    with pool.connection() as connection:
+        row = connection.execute(_IN_TRANSIT, values).fetchone()
+    return bool(row is not None and row[0])

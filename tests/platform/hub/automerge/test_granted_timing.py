@@ -7,9 +7,10 @@ the hub's refused request of each, half of them for the missing permission, and 
 
 Timed around the hub's own call: the statement that changes `PER_STATEMENT` states, rolled back each time so every call
 finds as many; the statement for an account without a refusal; and then the job's real run (`granted.decide_again`),
-each statement of it timed until no refusal is left. Every call is asserted below 100 ms, and every hub statement of
-the test is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th percentile and median are
-printed only as an aid for reports. The plan reads the refusals by the partial index `merge_request_workflows_refused`
+each statement of it timed until no refusal is left. No test judges a time (ADR-3753): every figure goes to
+`tests/platform/hub/measured.py` as the row `WORK granted.decide_again`, which the list of the response times holds to
+100 ms, and a measuring run holds every hub statement of the test to 100 ms (`tests/platform/hub/statement_budget.py`);
+the maximum, 99th percentile and median are printed only as an aid for reports. The plan reads the refusals by the partial index `merge_request_workflows_refused`
 and the link of each by `auto_merge_state_ordered`, with no sequential scan."""
 
 from __future__ import annotations
@@ -23,13 +24,16 @@ import pytest
 
 from agent_hub.automerge import granted
 from agent_hub.merging.policy import WORKFLOWS_REFUSED
-from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
+from tests.platform.hub.autofix.test_autofix_timing import figures
 from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED, SEEDED
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.measured import measured as figure
 from tests.platform.hub.pulls.routes.test_pulls_read_timing import SEED
 from tests.platform.hub.quiet import quiet
 
+WORK = "granted.decide_again"
+"""The row `WORK granted.decide_again` of the list of the response times (`measured-work.csv` names this test)."""
 CALLS = 100
 WARM = 10
 EVERY = 50
@@ -138,8 +142,5 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
     for name, durations in measured.items():
         shown = figures(durations) if len(durations) > 1 else (durations[0] * 1000,) * 3
         print("ms max/p99/median", name, [round(value, 1) for value in shown])
-    over = {
-        name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
-        for name, durations in measured.items()
-    }
-    assert not any(over.values()), {name: found for name, found in over.items() if found}
+        for duration in durations:  # the row `WORK granted.decide_again` takes the slowest; no test judges it
+            figure(WORK, duration, name)

@@ -32,8 +32,12 @@ GRANTED = "write"
 """The level of `WORKFLOWS` that lets the App change a workflow file."""
 _PENDING: dict[str, datetime] = {}
 """The accounts whose grant of `WORKFLOWS` is new and whose refusals were not decided again yet, with the time of the
-pass that found the grant (`_granted`): kept until the statement passed, so a failed one is repeated at the next
-pass."""
+pass that found the grant (`_granted`): kept until the statement passed and no link of the account is still `merging`
+with a refused request (`granted.in_transit`), so a failed statement and a refusal the hub takes over later are decided
+again at the next pass."""
+_SEEN: dict[str, str | None] = {}
+"""The level of `WORKFLOWS` per account at the end of this job's last pass (`_granted`): a pass compares with what the job
+itself saw, so a grant another path's verification kept between two passes still counts as new."""
 
 
 def verify(context: Any) -> int:
@@ -50,7 +54,6 @@ def verify(context: Any) -> int:
             return 0
         shared.configure(provider)
         LOG.info("dfx_app.delivery ok key=%s", provider.key_fingerprint)
-    before = provider.granted_levels(WORKFLOWS)
     try:
         provider.verify()
     except DfxAppError as error:
@@ -65,7 +68,7 @@ def verify(context: Any) -> int:
     _further(provider)
     _head_read(context, provider)
     try:
-        _granted(context, before, provider.granted_levels(WORKFLOWS))
+        _granted(context, dict(_SEEN), provider.granted_levels(WORKFLOWS))
     except Exception:  # the verification stands; a pending grant is decided again at the next pass
         LOG.warning("dfx_app.verify workflows_granted failed pending=%d", len(_PENDING), exc_info=True)
     return 1
@@ -79,6 +82,8 @@ def _granted(context: Any, before: dict[str, str | None], after: dict[str, str |
     nothing, so no refusal is ordered again while the permission stays missing; an account whose grant is gone again
     before its statement passed is dropped. From memory, no call to GitHub (KONZEPT E-93)."""
     new = [account for account, level in after.items() if level == GRANTED and before.get(account) != GRANTED]
+    _SEEN.clear()
+    _SEEN.update(after)
     if new:
         now = context.clock()
         for account in new:
@@ -91,11 +96,15 @@ def _granted(context: Any, before: dict[str, str | None], after: dict[str, str |
     from agent_hub.automerge import granted, hubdecide  # noqa: PLC0415
 
     changed = 0
-    for account, since in sorted(_PENDING.items()):
-        changed += granted.decide_again(context.pool, [account], since)
-        del _PENDING[account]
-    LOG.info("dfx_app.verify workflows_granted decided_again=%d", changed)
-    hubdecide.again(every=True)
+    try:
+        for account, since in sorted(_PENDING.items()):
+            changed += granted.decide_again(context.pool, [account], since)
+            if not granted.in_transit(context.pool, [account], since):
+                del _PENDING[account]  # a link still `merging` keeps the grant for the next pass
+    finally:  # also when a later account failed: the links already changed are decided at once
+        if changed:
+            LOG.info("dfx_app.verify workflows_granted decided_again=%d", changed)
+            hubdecide.again(every=True)
 
 
 def _further(provider: Any) -> None:
