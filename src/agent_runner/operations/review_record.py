@@ -249,9 +249,9 @@ UNCOUNTED = (
     "not_counted: The record is stored, but the hub keeps the head {head} of this pull request, so the record counts"
     " for nothing yet: no Ready or merge reads it, and no check starts by it. It counts by itself once the hub keeps"
     " the verdict's head, at its next read of GitHub or the next push through the platform, unless the hub would refuse"
-    " the same verdict then. In a repository the hub cannot read, wait until five minutes after the last push of the pull"
-    " request, read it with github.get_pull_request, and if that shows the verdict's head, give the same verdict once"
-    " more: that makes this record count."
+    " the same verdict then. In a repository the hub cannot read, wait until five minutes after the last push of the"
+    " pull request, read it with github.get_pull_request, and if that shows the verdict's head, give the same verdict"
+    " once more: that makes this record count."
 )
 """The session's sentence of a record stored for a head the hub does not keep yet, with the head it keeps."""
 
