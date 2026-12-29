@@ -23,7 +23,9 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   refusal and the enqueue's error alike) does the writer write exactly once more, with `WORKFLOWS`, at the same pinned
   head. The token of that write is asked where it is sent, also again after a `401`; a lasting refusal of it there, or
   GitHub's second refusal naming `workflows`, is `policy.WORKFLOWS_REFUSED`; a passing refusal of the token is
-  `unclear`, nothing written. Only GitHub's own text (`message` as a string) is read for those words. An unclear
+  `unclear`, nothing written. Only GitHub's own text (`message` as a string) counts, and only when it is GitHub's
+  wording as a whole: a message that quotes or embeds those words, and an enqueue answer that mixes the refusal with
+  another error, a malformed item or enqueue data, is no such refusal (`enqueue_refused_for_workflows`). An unclear
   first answer (a timeout, a `5xx`, the rate limit) and a refusal for another reason never lead to it.
 - **The merge.** `PUT /repos/{repo}/pulls/{number}/merge` with `sha` the pinned head and the assessment's method:
   GitHub merges only that head (`409` for a moved head), so the hub never merges what it did not assess. `200` with a
@@ -99,12 +101,13 @@ organization's own installation answers too (`github_access.InstallationTokens`)
 latter also answers to a `5xx`, a rate limit or a malformed answer. For `WORKFLOWS` such a refusal decides only when a
 token of `WRITE` is given (`AppWriter._granted`): then the permission `workflows` is the one missing (`_chosen`)."""
 _WORKFLOWS_WORDS = re.compile(
-    r"\brefusing to allow a GitHub App to create or update workflow\b[^\n]*?\bwithout `?workflows`? permission\b",
-    re.IGNORECASE,
+    r"refusing to allow a GitHub App to create or update workflow `\.github/workflows/[^`\n]+` without `workflows`"
+    r" permission"
 )
 """GitHub's words of a refusal for the missing permission `workflows`, in REST and GraphQL alike: "refusing to allow a
-GitHub App to create or update workflow `.github/workflows/<name>` without `workflows` permission". Both parts with word
-boundaries on one line, so neither another wording nor a word that only begins like them (`permissions`) counts."""
+GitHub App to create or update workflow `.github/workflows/<name>` without `workflows` permission". Compared with the
+whole message (`fullmatch`, case and backticks as GitHub writes them): a message that only quotes or embeds these words,
+carries more text before or after them, or words them otherwise is no such refusal (Review 2 of #4101)."""
 BASE_MOVED = "base branch was modified"
 """The words of GitHub's refusal of a merge whose base moved meanwhile: a second try may pass, so it is unclear."""
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -495,9 +498,11 @@ class AppWriter:
     def _send(self, request: Pinned, ident: str, scope: Mapping[str, str]) -> Written:
         """The enqueue mutation of a pull request that is not in the queue yet (`_enqueue`), with the permissions of
         the merge call it follows (`_chosen`). A token the source refuses raises `TokenRefused`: the mutation was not
-        sent. An error naming `workflows` is GitHub's definite refusal and is classed at once, with no read: the one
-        write more (`_again`) after an enqueue with `WRITE`, `policy.WORKFLOWS_REFUSED` after one with `WORKFLOWS`.
-        Only another error leaves the queue membership open; one read of the pull request settles it as before (at most
+        sent. An answer that is unambiguously GitHub's refusal for the missing permission `workflows`
+        (`enqueue_refused_for_workflows`) is classed at once, with no read: the one write more (`_again`) after an
+        enqueue with `WRITE`, `policy.WORKFLOWS_REFUSED` after one with `WORKFLOWS`. Every other answer with errors -
+        also one that carries enqueue data beside a refusal - leaves the queue membership open and is never written a
+        second time; one read of the pull request settles it as before (at most
         two reads per merge: `_enqueue`'s and this one), and a read that fails is `enqueued` with `unclear`, which the
         executor's look at enqueued requests settles (`executor._look`)."""
         try:
@@ -506,12 +511,9 @@ class AppWriter:
             raise  # not sent: no answer GitHub may hold
         except WriterError:
             return Written("enqueued", code="unclear")  # sent: GitHub may hold it (module docstring)
-        errors = done.get("errors")
-        if not errors:
+        if not done.get("errors"):
             return Written("enqueued")
-        if isinstance(errors, list) and any(
-            isinstance(item, dict) and workflows_refusal(item.get("message")) for item in errors
-        ):
+        if enqueue_refused_for_workflows(done):  # only GitHub's unambiguous refusal: never one with enqueue data
             if scope is WRITE:
                 return self._again(request, lambda wider: self._send(request, ident, wider))
             return Written("refused", code=WORKFLOWS_REFUSED)
@@ -531,8 +533,24 @@ class AppWriter:
 
 
 def workflows_refusal(message: object) -> bool:
-    """Whether GitHub's `message` refuses a write for the missing permission `workflows` (`_WORKFLOWS_WORDS`)."""
-    return isinstance(message, str) and _WORKFLOWS_WORDS.search(message) is not None
+    """Whether GitHub's `message` as a whole is its refusal of a write for the missing permission `workflows`
+    (`_WORKFLOWS_WORDS`)."""
+    return isinstance(message, str) and _WORKFLOWS_WORDS.fullmatch(message) is not None
+
+
+def enqueue_refused_for_workflows(done: Mapping[str, Any]) -> bool:
+    """Whether GitHub's answer to the enqueue mutation is unambiguously its refusal for the missing permission
+    `workflows` (`AppWriter._send`): a non-empty list of errors each of which is such a refusal
+    (`workflows_refusal`), and no enqueue data beside them (`data` absent, null or `enqueuePullRequest` null). An answer
+    that mixes this refusal with another error, an item that is no object, or one that also carries a queue entry or
+    any other data is unclear: it never leads to the one write more with `WORKFLOWS`."""
+    errors = done.get("errors")
+    if not isinstance(errors, list) or not errors:
+        return False
+    if not all(isinstance(item, dict) and workflows_refusal(item.get("message")) for item in errors):
+        return False
+    data = done.get("data")
+    return data is None or (isinstance(data, dict) and set(data) <= {"enqueuePullRequest"} and not any(data.values()))
 
 
 def _rate_limited(answer: httpx.Response) -> bool:

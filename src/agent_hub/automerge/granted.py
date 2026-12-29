@@ -8,13 +8,17 @@ refusal of the head (`store.HEAD_REFUSALS`), so it orders again only on new fact
 fact of the pull request: without this module such a link would wait with the same head and facts until a person acts.
 
 The job `dfx_app.verify` reads the grant of every installation it verifies from memory (`DfxAppProvider.granted_levels`,
-no call to GitHub) and calls `decide_again` once for each account whose level became `write`. That clears the facts key
-of exactly the states that wait `refused` after their own last attempt (`State.ordered`) whose request the executor
-refused with `workflows_permission_missing` before the grant, in a repository of that account - the effect an
-`outdated` attempt has (`store._outcome`): the next decision of the link orders again on the same facts. Nothing else is
-touched: no other refusal, no attempt that is open or handed over (its request stays in the queue), no stopped link, no
-facts key of any other state, no request a person made (origin `api`) and no request of the merge coordinator (origin
-`coordinator`).
+no call to GitHub) and calls `decide_again` once for each account whose level became `write`, with the time of the
+verification that found the grant (`jobs.verify`). That clears the facts key of exactly the states that wait with the
+facts of their own last attempt (`State.ordered`) whose request the executor refused with `workflows_permission_missing`
+before the grant, in a repository of that account - whatever reason a report shows meanwhile (a check that runs, an
+unread report): a waiting state keeps its facts key only after a refusal (`store._against_head`), and the same facts
+coming back would otherwise put it back to `refused` for good (`store._facts`). It is the effect an `outdated` attempt
+has (`store._outcome`): the next decision of the link orders again on the same facts. A link still `merging` on such a
+request (the hub's decision has not taken the refusal over yet) is reported (`Run.transit`), so the job keeps the grant
+for its next pass. Nothing else is touched: no other refusal, no attempt that is open or handed over (its request stays
+in the queue), no stopped link, no facts key of any other state, no request a person made (origin `api`) and no request
+of the merge coordinator (origin `coordinator`).
 The refusals stay counted (`State.refusals`): a new refusal of the ordered attempt counts towards `store.MAX_REFUSALS`.
 
 Exactly once per grant: a refusal after the grant ended after it and is not decided again, and a cleared state no longer
@@ -26,11 +30,13 @@ bounded by `MAX_REFUSALS` per head.
 `merge_request_workflows_refused`, migration `20261228225500_auto_merge_state_refused`) and reads the link of each
 one's attempt by the key of the hub's request (`auto_merge_state_ordered`, one probe per request, `LIMIT 1` keeps the
 plan to it). No index names a column the decisions change on their links except `ordered`, so the writes of a report
-stay updates within their page (HOT). It changes at most `PER_STATEMENT` states per statement and locks them in the
-order of their keys, as a report does (`store._LOCKED_MANY`), so the two never wait for each other in a cycle; a link
-whose row changed meanwhile is checked again under its lock and left alone. The next statement goes on after the last
-request the one before found (`_REFUSED_AFTER`), so a link left alone ends no run early and none is found twice. It
-runs in the job, never in a request path (ADR-1191).
+stay updates within their page (HOT). It probes at most `PER_STATEMENT` refused requests per statement, however few of
+them still match a link, so a long history of refusals decided before never makes one statement read more; it locks the
+states it changes in the order of their keys, as a report does (`store._LOCKED_MANY`), so the two never wait for each
+other in a cycle; a link whose row changed meanwhile is checked again under its lock and left alone. The next statement
+goes on after the last request the one before probed (`_REFUSED_AFTER`), so neither a link left alone nor a page of
+refusals without a link ends a run early, and none is probed twice. It runs in the job, never in a request path
+(ADR-1191).
 """
 
 from __future__ import annotations
@@ -41,63 +47,67 @@ from datetime import datetime
 from typing import Any
 
 PER_STATEMENT = 100
-"""The states one statement finds and changes at most (`decide_again` repeats it after the last request it found until
-one finds fewer)."""
+"""The refused requests one statement probes at most, and so the states it changes at most (`decide_again` repeats it
+after the last request it probed until one probes fewer): the bound holds however few of them still match a link."""
 _AFTER = " AND (m.wg_id, m.idempotency_key) > (%(after_wg)s::uuid, %(after_key)s::text)"
-"""Only the requests after the last one the statement before found (`decide_again`), in the order of the index."""
+"""Only the requests after the last one the statement before probed (`decide_again`), in the order of the index."""
 _STATEMENT = (
-    "WITH found AS ("
-    "SELECT a.wg_id, a.epoch, a.tag, a.ordered, m.idempotency_key AS request_key FROM hub.merge_request m"
-    " CROSS JOIN LATERAL (SELECT s.wg_id, s.epoch, s.tag, s.ordered FROM hub.auto_merge_state s"
-    " WHERE s.wg_id = m.wg_id AND s.ordered IS NOT NULL AND textcat('auto-', s.ordered::text) = m.idempotency_key"
-    " AND s.state = 'waiting' AND s.reason = 'refused' AND s.facts_key IS NOT NULL LIMIT 1) a"
+    "WITH probed AS ("
+    "SELECT m.wg_id, m.idempotency_key FROM hub.merge_request m"
     " WHERE m.actor_kind = 'hub' AND m.state = 'refused' AND m.reason = 'workflows_permission_missing'"
     " AND m.origin IN ('auto_merge', 'merge_order') AND m.ended_at < %(granted)s"
     " AND split_part(m.repo, '/', 1) = ANY(%(accounts)s::text[])<after>"
     " ORDER BY m.wg_id, m.idempotency_key LIMIT %(limit)s),"
+    " found AS (SELECT a.wg_id, a.epoch, a.tag, a.ordered, a.state FROM probed p"
+    " CROSS JOIN LATERAL (SELECT s.wg_id, s.epoch, s.tag, s.ordered, s.state FROM hub.auto_merge_state s"
+    " WHERE s.wg_id = p.wg_id AND s.ordered IS NOT NULL AND textcat('auto-', s.ordered::text) = p.idempotency_key"
+    " AND (s.state = 'merging' OR (s.state = 'waiting' AND s.facts_key IS NOT NULL)) LIMIT 1) a),"
     " locked AS (SELECT s.wg_id, s.epoch, s.tag FROM hub.auto_merge_state s"
     " JOIN found ON s.wg_id = found.wg_id AND s.epoch = found.epoch AND s.tag = found.tag"
-    " WHERE s.ordered = found.ordered AND s.state = 'waiting' AND s.reason = 'refused' AND s.facts_key IS NOT NULL"
+    " WHERE found.state = 'waiting' AND s.ordered = found.ordered AND s.state = 'waiting' AND s.facts_key IS NOT NULL"
     ' ORDER BY s.wg_id, s.epoch, s.tag COLLATE "C" FOR UPDATE OF s),'
     " changed AS (UPDATE hub.auto_merge_state s SET facts_key = NULL, updated_at = GREATEST(s.updated_at, %(granted)s)"
     " FROM locked"
     " WHERE s.wg_id = locked.wg_id AND s.epoch = locked.epoch AND s.tag = locked.tag"
     " RETURNING s.wg_id)"
-    " SELECT count(*), (SELECT count(*) FROM changed),"
-    " (array_agg(found.wg_id ORDER BY found.wg_id DESC, found.request_key DESC))[1],"
-    " (array_agg(found.request_key ORDER BY found.wg_id DESC, found.request_key DESC))[1] FROM found"
+    " SELECT (SELECT count(*) FROM probed), (SELECT count(*) FROM changed),"
+    " EXISTS (SELECT 1 FROM found WHERE found.state = 'merging'),"
+    " (SELECT p.wg_id FROM probed p ORDER BY p.wg_id DESC, p.idempotency_key DESC LIMIT 1),"
+    " (SELECT p.idempotency_key FROM probed p ORDER BY p.wg_id DESC, p.idempotency_key DESC LIMIT 1)"
 )
-"""The statement of `decide_again` (`<after>`: where `_AFTER` goes): the waiting refusals of the accounts' repositories
-that ended before the grant, at most `PER_STATEMENT`, their facts key cleared under their lock; one row with how many it
-found and changed and the key of the last request it found (`Step`)."""
+"""The statement of `decide_again` (`<after>`: where `_AFTER` goes): at most `PER_STATEMENT` of the hub's requests of
+the accounts' repositories refused for the missing permission before the grant; of each the link whose last attempt it
+was, when that link waits with the facts of the refusal (whatever reason a later report shows) or is still `merging`;
+the facts key of the waiting ones cleared under their lock. One row: how many requests it probed, how many states it
+changed, whether a link is still `merging` on such a request, and the key of the last request it probed (`Step`)."""
 _REFUSED = _STATEMENT.replace("<after>", "")
-"""The run's first statement: the waiting refusals for the missing permission `workflows`
+"""The run's first statement: from the first refusal for the missing permission `workflows`
 (`merging.policy.WORKFLOWS_REFUSED`, the literal of the partial index) of the accounts' repositories that ended before
-the grant, at most `PER_STATEMENT`, their facts key cleared (module docstring)."""
+the grant (module docstring)."""
 _REFUSED_AFTER = _STATEMENT.replace("<after>", _AFTER)
-"""Each further statement of the run: as `_REFUSED`, after the last request the statement before found."""
-_IN_TRANSIT = (
-    "SELECT EXISTS (SELECT 1 FROM hub.merge_request m"
-    " CROSS JOIN LATERAL (SELECT 1 FROM hub.auto_merge_state s"
-    " WHERE s.wg_id = m.wg_id AND s.ordered IS NOT NULL AND textcat('auto-', s.ordered::text) = m.idempotency_key"
-    " AND s.state = 'merging' LIMIT 1) a"
-    " WHERE m.actor_kind = 'hub' AND m.state = 'refused' AND m.reason = 'workflows_permission_missing'"
-    " AND m.origin IN ('auto_merge', 'merge_order') AND m.ended_at < %(granted)s"
-    " AND split_part(m.repo, '/', 1) = ANY(%(accounts)s::text[]))"
-)
-"""Whether a request of the accounts' repositories ended refused for the missing permission before the grant while its
-link is still `merging`: the hub's decision has not taken the refusal over yet, so `_REFUSED` cannot match the link
-(`in_transit`)."""
+"""Each further statement of the run: as `_REFUSED`, after the last request the statement before probed."""
 
 
 @dataclass(frozen=True)
 class Step:
-    """One statement of `decide_again`: the states it found and changed, and the key of the last request it found
-    (`after_wg`, `after_key`; None when it found none)."""
+    """One statement of `decide_again`: the requests it probed, the states it changed, whether a link is still
+    `merging` on one of them (`transit`), and the key of the last request it probed (`after_wg`, `after_key`; None when
+    it probed none)."""
 
-    found: int
+    probed: int
     changed: int
+    transit: bool
     after: dict[str, Any] | None
+
+
+@dataclass(frozen=True)
+class Run:
+    """The run of `decide_again`: the states it changed, and whether a link of a refusal before the grant is still
+    `merging` (`transit`): the hub's decision has not taken that refusal over yet, so the job keeps the grant for its
+    next pass (`jobs._granted`)."""
+
+    changed: int
+    transit: bool
 
 
 def step(connection: Any, values: dict[str, Any], after: dict[str, Any] | None) -> Step:
@@ -105,43 +115,34 @@ def step(connection: Any, values: dict[str, Any], after: dict[str, Any] | None) 
     first statement of the run)."""
     statement, asked = (_REFUSED, values) if after is None else (_REFUSED_AFTER, {**values, **after})
     row = connection.execute(statement, asked).fetchone()
-    found, changed, wg, key = row if row is not None else (0, 0, None, None)
+    probed, changed, transit, wg, key = row if row is not None else (0, 0, False, None, None)
     last = None if wg is None else {"after_wg": wg, "after_key": key}
-    return Step(int(found), int(changed), last)
+    return Step(int(probed), int(changed), bool(transit), last)
 
 
-def decide_again(pool: Any, accounts: Sequence[str], granted: datetime) -> int:
-    """Clear the facts key of every state refused for the missing permission `workflows` in a repository of `accounts`
-    (logins in lower case) before `granted` (module docstring), up to `PER_STATEMENT` states per statement, each in a
-    transaction of its own; the number of states changed.
+def decide_again(pool: Any, accounts: Sequence[str], granted: datetime) -> Run:
+    """Clear the facts key of every state that waits with the facts of its last attempt, refused for the missing
+    permission `workflows` in a repository of `accounts` (logins in lower case) before `granted` (module docstring),
+    probing at most `PER_STATEMENT` refused requests per statement, each in a transaction of its own; the states
+    changed and whether a link of such a refusal is still `merging` (`Run`).
 
-    Each statement goes on after the last request the statement before found, in the order of the partial index, and
-    the run ends when a statement found fewer than `PER_STATEMENT`: nothing more is left. So a link found but left
-    alone under its lock ends no run early, and the run never finds the same request twice, so it ends after at most
-    one statement per `PER_STATEMENT` refusals it finds and one more, however many links stay locked or are left
-    alone."""
+    Each statement goes on after the last request the statement before probed, in the order of the partial index, and
+    the run ends when a statement probed fewer than `PER_STATEMENT`: nothing more is left. So neither a link left alone
+    under its lock nor a long history of refusals decided before ends a run early or makes one statement read more than
+    `PER_STATEMENT` requests, and the run never probes the same request twice: it ends after one statement per
+    `PER_STATEMENT` refusals of the accounts and one more."""
     values = {
         "granted": granted,
         "accounts": sorted({account.lower() for account in accounts}),
         "limit": PER_STATEMENT,
     }
-    changed = 0
+    changed, transit = 0, False
     after: dict[str, Any] | None = None
     while True:
         with pool.connection() as connection:
             done = step(connection, values, after)
         changed += done.changed
-        if done.found < PER_STATEMENT or done.after is None:
-            return changed
+        transit = transit or done.transit
+        if done.probed < PER_STATEMENT or done.after is None:
+            return Run(changed, transit)
         after = done.after
-
-
-def in_transit(pool: Any, accounts: Sequence[str], granted: datetime) -> bool:
-    """Whether a link of `accounts` whose request the executor refused for the missing permission `workflows` before
-    `granted` still waits `merging`, because the hub's decision has not taken the refusal over yet (`_IN_TRANSIT`): the
-    job `dfx_app.verify` then keeps the account's grant for its next pass, so that link is decided again once it waits
-    `refused` (`jobs._granted`)."""
-    values = {"granted": granted, "accounts": sorted({account.lower() for account in accounts})}
-    with pool.connection() as connection:
-        row = connection.execute(_IN_TRANSIT, values).fetchone()
-    return bool(row is not None and row[0])

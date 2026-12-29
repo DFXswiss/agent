@@ -8,7 +8,9 @@ refusal, no attempt handed over, no stopped link, no request of the merge coordi
 Red on the state of #3831: the facts key held a known lack, so states keyed before it and attempts handed over before
 the first verification of a start were decided again or stopped as moved; red before it: the link waited `refused`
 until a new head or new facts came. Red at a657b18d: a statement whose links were all left alone under their lock ended
-the run, so the refusals after them waited (`test_a_link_left_alone_under_its_lock_ends_no_run_early`)."""
+the run, so the refusals after them waited (`test_a_link_left_alone_under_its_lock_ends_no_run_early`). Every pass here
+is the job's real pass (`jobs.verify`, with a provider of the test), and the hub's next decision after it keeps what the
+hub remembers as the job's wake left it (Review 2 of #4101, finding 7)."""
 
 from __future__ import annotations
 
@@ -74,15 +76,60 @@ def ended(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
     )
 
 
-def verified(checkpoints: Checkpoints, before: str | None, after: str | None, when: datetime) -> list[str]:
-    """A pass of the job `dfx_app.verify` at `when` whose kept grant of the account's installation was `before` (absent
-    with None: the first pass after a start) and is `after` now (`jobs._granted`); the jobs this pass woke (a pass of
-    the hub wakes the executor's jobs as well, `hubdecide.wake_writers`)."""
+class Provider:
+    """The shared provider the job `dfx_app.verify` verifies (`shared.current`): its verifications pass, the grant of
+    each account is `levels` (`DfxAppProvider.granted_levels`), and `further` runs while the further installations are
+    verified (`verify_further`), after the provider's own verification."""
+
+    key_fingerprint = "k"
+    identity = SimpleNamespace(app_id=1)
+
+    def __init__(self, levels: dict[str, str | None], further: Any = None) -> None:
+        self.levels = levels
+        self.further = further
+
+    def verify(self) -> None:
+        return None
+
+    def status(self) -> dict[str, int]:
+        return {"installation_id": 2}
+
+    def granted_levels(self, _permission: str) -> dict[str, str | None]:
+        return dict(self.levels)
+
+    def verify_further(self) -> dict[int, Any]:
+        if self.further is not None:
+            self.further()
+        return {}
+
+
+def job_pass(checkpoints: Checkpoints, provider: Provider, clock: Any, pool: Any = None) -> list[str]:
+    """One real pass of the job `dfx_app.verify` (`jobs.verify`) with `provider` and the hub's clock `clock`, on the
+    hub's pool unless `pool` is named; the jobs this pass woke (a pass of the hub wakes the executor's jobs as well,
+    `hubdecide.wake_writers`)."""
     woken = WOKEN[0]
     mark = len(woken)
-    context = SimpleNamespace(pool=checkpoints.outbox.desk.hub.pool, clock=lambda: when)
-    verify_jobs._granted(context, {} if before is None else {ACCOUNT: before}, {ACCOUNT: after})
+    context = SimpleNamespace(
+        pool=checkpoints.outbox.desk.hub.pool if pool is None else pool,
+        clock=clock,
+        config=SimpleNamespace(features=None),  # the switch of the head read installation is off
+    )
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(shared, "current", lambda: provider)
+        assert verify_jobs.verify(context) == 1
     return woken[mark:]
+
+
+def verified(
+    checkpoints: Checkpoints, before: str | None, after: str | None, when: datetime, pool: Any = None
+) -> list[str]:
+    """A pass of the job `dfx_app.verify` at `when` whose last pass saw the grant of the account's installation as
+    `before` (absent with None: the first pass after a start) and whose verification finds `after` now (`jobs.verify`);
+    the jobs this pass woke."""
+    verify_jobs._SEEN.clear()
+    if before is not None:
+        verify_jobs._SEEN[ACCOUNT] = before
+    return job_pass(checkpoints, Provider({ACCOUNT: after}), lambda: when, pool)
 
 
 def requests_of(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
@@ -124,7 +171,8 @@ def refused(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
 
 
 def ordered_again(checkpoints: Checkpoints) -> None:
-    hubdecide.TRIED.clear()
+    """The hub's next pass orders the link again, with what the hub remembers (`hubdecide.TRIED`) as the job's wake left
+    it (`hubdecide.again`): nothing here clears it."""
     assert hub_pass(checkpoints) == 1
     assert state_of(checkpoints)[:4] == ("merging", None, True, True)
 
@@ -145,8 +193,12 @@ def test_a_new_grant_orders_the_refused_head_again_exactly_once_with_the_same_fa
     # the lack known: nothing moves, nothing is woken
     assert verified(checkpoints, None, None, at(checkpoints, 2)) == []
     nothing_again(checkpoints)
+    # the hub leaves the link alone on the same build (Review 2 of #4101, finding 7: the real path from the job's pass
+    # to the new decision, nothing clears that memory but the job's wake)
+    assert len(hubdecide.TRIED) == 1
     # the organization granted it: decided again at once, not after the sweep's wait
     assert verified(checkpoints, None, "write", at(checkpoints, 3)) == [hubdecide.JOB]
+    assert hubdecide.TRIED == {}  # the wake of the job's real pass (`hubdecide.again`)
     assert kept_state(checkpoints) == ("waiting", "refused", 1, None)  # only its facts key; still one refusal
     ordered_again(checkpoints)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]  # the end stays
@@ -246,19 +298,18 @@ def test_a_failed_statement_is_repeated_at_the_next_pass(checkpoints: Checkpoint
     decides it again although it finds no new grant; a grant gone again before that is dropped."""
     ordered(checkpoints)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
-    broken = SimpleNamespace(pool=None, clock=lambda: at(checkpoints, 2))
+    broken = SimpleNamespace()  # a pool without connections: the statement fails, the verification stands
     mark = len(fresh_memory)
-    with pytest.raises(AttributeError):
-        verify_jobs._granted(broken, {ACCOUNT: None}, {ACCOUNT: "write"})
+    assert verified(checkpoints, None, "write", at(checkpoints, 2), broken) == []  # nothing decided, nothing woken
     assert {ACCOUNT: at(checkpoints, 2)} == verify_jobs._PENDING
-    assert fresh_memory[mark:] == []  # nothing decided, nothing woken
+    assert fresh_memory[mark:] == []
     assert verified(checkpoints, "write", "write", at(checkpoints, 3)) == [hubdecide.JOB]
     assert verify_jobs._PENDING == {}
     ordered_again(checkpoints)
     # a pending grant taken away before its next pass is dropped
-    with pytest.raises(AttributeError):
-        verify_jobs._granted(broken, {ACCOUNT: None}, {ACCOUNT: "write"})
-    verified(checkpoints, "write", None, at(checkpoints, 4))
+    verified(checkpoints, None, "write", at(checkpoints, 4), broken)
+    assert ACCOUNT in verify_jobs._PENDING
+    verified(checkpoints, "write", None, at(checkpoints, 5))
     assert verify_jobs._PENDING == {}
 
 
@@ -312,7 +363,7 @@ def test_a_link_left_alone_under_its_lock_ends_no_run_early(
         " (array_agg(s.tag ORDER BY m.wg_id, m.idempotency_key))[2] FROM hub.merge_request m"
         " JOIN hub.auto_merge_state s ON s.wg_id = m.wg_id AND textcat('auto-', s.ordered::text) = m.idempotency_key"
     )
-    done: list[int | Exception] = []
+    done: list[granted.Run | Exception] = []
 
     def run() -> None:
         try:
@@ -322,8 +373,11 @@ def test_a_link_left_alone_under_its_lock_ends_no_run_early(
 
     worker = threading.Thread(target=run, name="decide_again")
     with owner.transaction():
-        # a report changes the first link meanwhile: the run's first statement finds it and waits for its lock
-        owner.execute("UPDATE hub.auto_merge_state SET reason = 'checks' WHERE tag = %s", (first,))
+        # a report changes the first link meanwhile (its attempt outdated: no facts of a refusal kept); the run's first
+        # statement finds it and waits for its lock
+        owner.execute(
+            "UPDATE hub.auto_merge_state SET reason = 'outdated', facts_key = NULL WHERE tag = %s", (first,)
+        )
         worker.start()
         # pg_locks is read live; pg_stat_activity would stay as it was first read in this transaction
         blocking = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND %s = ANY(pg_blocking_pids(pid)))"
@@ -332,9 +386,12 @@ def test_a_link_left_alone_under_its_lock_ends_no_run_early(
             assert time.monotonic() < deadline, "the run never waited for the lock of the first link"
             time.sleep(0.001)
     worker.join(10)
-    assert done == [1]  # the first link left alone under its lock, the second decided again
-    rows = desk.rows("SELECT tag, reason, facts_key IS NULL FROM hub.auto_merge_state")
-    assert sorted(tuple(row) for row in rows) == sorted([(first, "checks", False), (other, "refused", True)])
+    assert done == [granted.Run(1, False)]  # the first link left alone under its lock, the second decided again
+    rows = desk.rows("SELECT tag, reason FROM hub.auto_merge_state")
+    reasons = {row[0]: row[1] for row in rows}
+    assert reasons == {first: "outdated", other: "refused"}
+    [(cleared,)] = desk.rows("SELECT tag FROM hub.auto_merge_state WHERE facts_key IS NULL AND reason = 'refused'")
+    assert cleared == other
 
 
 def test_a_refusal_taken_over_after_the_grants_run_is_decided_at_the_next_pass(checkpoints: Checkpoints) -> None:
@@ -371,23 +428,11 @@ def test_the_job_compares_with_the_grant_it_saw_last(checkpoints: Checkpoints) -
     with the levels it saw at the end of its own last pass (`jobs._SEEN`), not with the provider's memory before it."""
     ordered(checkpoints)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
-    levels: dict[str, str | None] = {ACCOUNT: None}
-    provider = SimpleNamespace(
-        key_fingerprint="k",
-        identity=SimpleNamespace(app_id=1),
-        verify=lambda: None,
-        status=lambda: {"installation_id": 2},
-        granted_levels=lambda _permission: dict(levels),
-    )
-    context = SimpleNamespace(pool=checkpoints.outbox.desk.hub.pool, clock=lambda: at(checkpoints, 2))
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(shared, "current", lambda: provider)
-        patch.setattr(verify_jobs, "_further", lambda _provider: None)
-        patch.setattr(verify_jobs, "_head_read", lambda _context, _provider: None)
-        assert verify_jobs.verify(context) == 1
-        nothing_again(checkpoints)
-        levels[ACCOUNT] = "write"  # kept by another verification before the job's next pass
-        assert verify_jobs.verify(context) == 1
+    provider = Provider({ACCOUNT: None})
+    job_pass(checkpoints, provider, lambda: at(checkpoints, 2))
+    nothing_again(checkpoints)
+    provider.levels[ACCOUNT] = "write"  # kept by another verification before the job's next pass
+    assert job_pass(checkpoints, provider, lambda: at(checkpoints, 2)) == [hubdecide.JOB]
     ordered_again(checkpoints)
 
 
@@ -400,20 +445,56 @@ def test_a_failed_account_still_wakes_the_links_already_changed(
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     real = granted.decide_again
 
-    def failing(pool: Any, accounts: Any, since: datetime) -> int:
+    def failing(pool: Any, accounts: Any, since: datetime) -> granted.Run:
         if list(accounts) == ["zz-later"]:
             raise RuntimeError("the statement failed")
         return real(pool, accounts, since)
 
     monkeypatch.setattr(granted, "decide_again", failing)
-    woken = WOKEN[0]
-    mark = len(woken)
-    context = SimpleNamespace(pool=checkpoints.outbox.desk.hub.pool, clock=lambda: at(checkpoints, 2))
-    with pytest.raises(RuntimeError):
-        verify_jobs._granted(context, {}, {ACCOUNT: "write", "zz-later": "write"})
-    assert woken[mark:] == [hubdecide.JOB]
+    provider = Provider({ACCOUNT: "write", "zz-later": "write"})
+    assert job_pass(checkpoints, provider, lambda: at(checkpoints, 2)) == [hubdecide.JOB]
     assert set(verify_jobs._PENDING) == {"zz-later"}
     ordered_again(checkpoints)
+
+
+def test_a_refusal_behind_a_later_report_is_decided_again(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4101, finding 3: the hub took the refusal over before the grant, then a report shows another reason
+    (a check runs again) while the link keeps the facts of the refusal. The grant clears them all the same, so when the
+    same facts come back the head is ordered again. Red before: the statement matched only the reason `refused`, the
+    grant was spent, and the same facts put the link back to `refused` for good (`store._facts`)."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET reason = 'checks'")  # the report not read yet
+    assert verified(checkpoints, None, "write", at(checkpoints, 2)) == [hubdecide.JOB]
+    assert kept_state(checkpoints) == ("waiting", "checks", 1, None)
+    assert verify_jobs._PENDING == {}
+    ordered_again(checkpoints)  # the same facts again: ordered
+    assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
+
+
+def test_a_refusal_after_the_verification_that_found_the_grant_is_not_decided_again(
+    checkpoints: Checkpoints,
+) -> None:
+    """Review 2 of #4101, finding 4: the grant counts from the verification that found it. A refusal that ends later in
+    the same pass (here while the further installations are verified) is a refusal on that grant: it is neither decided
+    again nor keeps the grant for the next pass. Red before: the pass took its time only at its end, so the refusal
+    counted as one before the grant and was ordered again on the same grant at the next pass."""
+    ordered(checkpoints)
+    now = [at(checkpoints, 2)]
+
+    def refused_meanwhile() -> None:
+        ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 3))
+        now[0] = at(checkpoints, 4)
+
+    provider = Provider({ACCOUNT: "write"}, further=refused_meanwhile)
+    assert job_pass(checkpoints, provider, lambda: now[0]) == []
+    assert verify_jobs._PENDING == {}
+    provider.further = None
+    assert hub_pass(checkpoints) == 0  # the hub takes the refusal over
+    assert state_of(checkpoints)[:3] == ("waiting", "refused", False)
+    assert job_pass(checkpoints, provider, lambda: at(checkpoints, 5)) == []
+    nothing_again(checkpoints)
+    assert requests(checkpoints) == 1
 
 
 def test_decide_again_never_moves_updated_at_back(checkpoints: Checkpoints) -> None:
@@ -422,7 +503,7 @@ def test_decide_again_never_moves_updated_at_back(checkpoints: Checkpoints) -> N
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.auto_merge_state SET updated_at = %s", at(checkpoints, 10))
-    assert granted.decide_again(desk.hub.pool, [ACCOUNT], at(checkpoints, 2)) == 1
+    assert granted.decide_again(desk.hub.pool, [ACCOUNT], at(checkpoints, 2)) == granted.Run(1, False)
     [(updated, key)] = desk.rows("SELECT updated_at, facts_key FROM hub.auto_merge_state")
     assert (updated, key) == (at(checkpoints, 10), None)
 

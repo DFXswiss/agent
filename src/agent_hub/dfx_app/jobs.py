@@ -32,8 +32,8 @@ GRANTED = "write"
 """The level of `WORKFLOWS` that lets the App change a workflow file."""
 _PENDING: dict[str, datetime] = {}
 """The accounts whose grant of `WORKFLOWS` is new and whose refusals were not decided again yet, with the time of the
-pass that found the grant (`_granted`): kept until the statement passed and no link of the account is still `merging`
-with a refused request (`granted.in_transit`), so a failed statement and a refusal the hub takes over later are decided
+verification that found the grant (`_granted`): kept until the run passed and no link of the account is still `merging`
+with a refused request (`granted.Run.transit`), so a failed statement and a refusal the hub takes over later are decided
 again at the next pass."""
 _SEEN: dict[str, str | None] = {}
 """The level of `WORKFLOWS` per account at the end of this job's last pass (`_granted`): a pass compares with what the
@@ -59,6 +59,8 @@ def verify(context: Any) -> int:
     except DfxAppError as error:
         LOG.warning("dfx_app.verify refused code=%s status=%s", error.code, error.status)
         return 0
+    # the time of the verification that found a grant, taken at once: a refusal after it is no refusal before the grant
+    own, verified_at = provider.granted_levels(WORKFLOWS), context.clock()
     LOG.info(
         "dfx_app.verify ok app_id=%d installation_id=%d key=%s",
         provider.identity.app_id,
@@ -66,28 +68,32 @@ def verify(context: Any) -> int:
         provider.key_fingerprint,
     )
     _further(provider)
+    after, further_at = provider.granted_levels(WORKFLOWS), context.clock()
+    found = {account: verified_at if own.get(account) == GRANTED else further_at for account in after}
     _head_read(context, provider)
     try:
-        _granted(context, dict(_SEEN), provider.granted_levels(WORKFLOWS))
+        _granted(context, dict(_SEEN), after, found)
     except Exception:  # the verification stands; a pending grant is decided again at the next pass
         LOG.warning("dfx_app.verify workflows_granted failed pending=%d", len(_PENDING), exc_info=True)
     return 1
 
 
-def _granted(context: Any, before: dict[str, str | None], after: dict[str, str | None]) -> None:
+def _granted(
+    context: Any, before: dict[str, str | None], after: dict[str, str | None], found: dict[str, datetime]
+) -> None:
     """An installation whose level of `workflows` became `write` in this pass - also the first pass after a start that
     finds it, since the hub cannot tell whether it came while the hub was down -: auto-merge's refusals for the missing
     permission in its repositories that ended before this pass are decided again, exactly once (`automerge.granted`,
-    ADR-1759 section 3), and the hub's decisions are woken (`hubdecide.again`). A pass that finds no new grant does
-    nothing, so no refusal is ordered again while the permission stays missing; an account whose grant is gone again
-    before its statement passed is dropped. From memory, no call to GitHub (KONZEPT E-93)."""
+    ADR-1759 section 3), and the hub's decisions are woken (`hubdecide.again`). `found` is per account the time of the
+    verification that found its grant (`verify`): the provider's own right after `DfxAppProvider.verify`, a further
+    one's right after `verify_further`, so a refusal that ends later in the pass is no refusal before this grant. A pass
+    that finds no new grant does nothing, so no refusal is ordered again while the permission stays missing; an account
+    whose grant is gone again before its statement passed is dropped. From memory, no call to GitHub (KONZEPT E-93)."""
     new = [account for account, level in after.items() if level == GRANTED and before.get(account) != GRANTED]
     _SEEN.clear()
     _SEEN.update(after)
-    if new:
-        now = context.clock()
-        for account in new:
-            _PENDING.setdefault(account, now)
+    for account in new:
+        _PENDING.setdefault(account, found[account])
     for account in [account for account in _PENDING if after.get(account) != GRANTED]:
         del _PENDING[account]
     if not _PENDING:
@@ -98,8 +104,9 @@ def _granted(context: Any, before: dict[str, str | None], after: dict[str, str |
     changed = 0
     try:
         for account, since in sorted(_PENDING.items()):
-            changed += granted.decide_again(context.pool, [account], since)
-            if not granted.in_transit(context.pool, [account], since):
+            run = granted.decide_again(context.pool, [account], since)
+            changed += run.changed
+            if not run.transit:
                 del _PENDING[account]  # a link still `merging` keeps the grant for the next pass
     finally:  # also when a later account failed: the links already changed are decided at once
         if changed:

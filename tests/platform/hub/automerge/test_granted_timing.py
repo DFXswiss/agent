@@ -3,11 +3,14 @@ the missing permission `workflows` after a new grant (`automerge.granted._REFUSE
 also the first cold one after the seed, on a real PostgreSQL, over the volume of the hub decision's own timing
 test (`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull requests each and about 303,000 task links), with
 an auto-merge state for every link, every 50th of them waiting `refused` (about 6,000, far more than ever wait at once),
-the hub's refused request of each, half of them for the missing permission, and 100,000 merged requests of the past.
+the hub's refused request of each, half of them for the missing permission, 100,000 merged requests of the past, and
+20,000 refusals for the missing permission decided before (no link waits with their facts) between them, and 5,000 of
+an account with none waiting: sparse pages (Review 2 of #4101, finding 5).
 
 Timed around the hub's own call: the statement that changes `PER_STATEMENT` states, rolled back each time so every call
-finds as many; the statement for an account without a refusal; and then the job's real run (`granted.decide_again`),
-each statement of it timed until no refusal is left. No test judges a time (ADR-3753): every figure goes to
+finds as many; the statement for an account without a refusal; the statement of a page of decided refusals; and then
+the job's real runs (`granted.decide_again`), each statement of them timed until no refusal is left: of the seed's
+account and of the account with only decided refusals, each statement probing at most `PER_STATEMENT` requests. No test judges a time (ADR-3753): every figure goes to
 `tests/platform/hub/measured.py` as the row `WORK granted.decide_again`, which the list of the response times holds to
 100 ms, and a measuring run holds every hub statement of the test to 100 ms (`tests/platform/hub/statement_budget.py`);
 the maximum, 99th percentile and median are printed only as an aid for reports. The plan reads the refusals by the
@@ -41,6 +44,27 @@ EVERY = 50
 """Every 50th link waits `refused`."""
 HISTORY = 100_000
 """The hub's merged requests of the workgroup's past: the table the refusals are read from is mostly history."""
+DECIDED = 20_000
+"""The hub's requests refused for the missing permission `workflows` whose links are decided already (no link waits
+with their facts any more), between the waiting ones of the account in the order of the index: the sparse pages."""
+SPARSE = 5_000
+"""Such decided refusals of an account without one that still waits (`sparse/...`): every page of its run is sparse,
+the last one too (Review 2 of #4101, finding 5)."""
+DECIDED_STATES = f"""
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
+  state, reason, created_at, updated_at, ended_at)
+SELECT gen_random_uuid(), %(org)s, %(wg)s, 'dfxswiss/repo-' || (g %% 50), 2000000 + g, 'develop', repeat('a', 40),
+  'hub', 'auto_merge', 'auto-' || gen_random_uuid()::text, 'refused', %(reason)s, %(earlier)s, %(earlier)s,
+  %(earlier)s
+FROM generate_series(1, {DECIDED}) g;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
+  state, reason, created_at, updated_at, ended_at)
+SELECT gen_random_uuid(), %(org)s, %(wg)s, 'sparse/repo-' || (g %% 50), 3000000 + g, 'develop', repeat('a', 40),
+  'hub', 'auto_merge', 'auto-' || gen_random_uuid()::text, 'refused', %(reason)s, %(earlier)s, %(earlier)s,
+  %(earlier)s
+FROM generate_series(1, {SPARSE}) g
+"""
+"""The decided refusals: of the seed's account between its waiting ones, and of an account with none waiting."""
 STATES = f"""
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
   state, merge_sha, created_at, updated_at, ended_at)
@@ -86,17 +110,21 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
     for statement in (*SEED.split(";"), *FINISHED.split(";")):
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
-    for statement in STATES.split(";"):
+    for statement in (*STATES.split(";"), *DECIDED_STATES.split(";")):
         owner.execute(statement, {**values, "reason": WORKFLOWS_REFUSED, "earlier": now - timedelta(hours=1)})
     quiet(migrated_db, *SEEDED, "hub.auto_merge_state", "hub.merge_request")
     counted = owner.execute(
-        "SELECT count(*) FILTER (WHERE reason = %s), count(*) FROM hub.merge_request"
-        " WHERE wg_id = %s AND state = 'refused'",
-        (WORKFLOWS_REFUSED, str(scene_.wg)),
+        "SELECT count(*) FILTER (WHERE s.facts_key IS NOT NULL), count(*) FROM hub.merge_request m"
+        " JOIN hub.auto_merge_state s ON s.wg_id = m.wg_id AND textcat('auto-', s.ordered::text) = m.idempotency_key"
+        " WHERE m.wg_id = %s AND m.state = 'refused' AND m.reason = %s",
+        (str(scene_.wg), WORKFLOWS_REFUSED),
     ).fetchone()
     assert counted is not None
-    lacking, refusals = int(counted[0]), int(counted[1])
-    assert lacking > 10 * granted.PER_STATEMENT  # the job's run takes many statements
+    lacking = int(counted[0])
+    assert lacking == int(counted[1]) > 10 * granted.PER_STATEMENT  # the job's run takes many statements
+    [(refusals,)] = owner.execute(
+        "SELECT count(*) FROM hub.auto_merge_state WHERE wg_id = %s AND reason = 'refused'", (str(scene_.wg),)
+    ).fetchall()
     asked = {"granted": now, "accounts": ["dfxswiss"], "limit": granted.PER_STATEMENT}
     after = {"after_wg": str(scene_.wg), "after_key": ""}
     for statement, values in ((granted._REFUSED, asked), (granted._REFUSED_AFTER, {**asked, **after})):
@@ -113,26 +141,39 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
                 return granted.step(connection, {**asked, "accounts": accounts}, None).changed
 
         started = time.perf_counter()
-        assert changed(["dfxswiss"]) == granted.PER_STATEMENT  # the first, cold call
+        assert 0 < changed(["dfxswiss"]) <= granted.PER_STATEMENT  # the first, cold call
         measured["the first call after the seed"] = [time.perf_counter() - started]
-        measured[f"{granted.PER_STATEMENT} of {lacking:,} refusals changed"] = timed(lambda: changed(["dfxswiss"]))
+        page = f"the first page of {lacking:,} waiting and {DECIDED:,} decided refusals"
+        measured[page] = timed(lambda: changed(["dfxswiss"]))
         assert changed(["nobody"]) == 0
         measured["an account without a refusal"] = timed(lambda: changed(["nobody"]))
-        # the job's real run: every statement of it, committed, each after the last request the one before found, until
-        # one finds fewer than `PER_STATEMENT` (`granted.decide_again`)
-        run: list[float] = []
-        total = 0
-        last: dict[str, Any] | None = None
-        while True:
-            started = time.perf_counter()
-            with connection.transaction():
-                done = granted.step(connection, asked, last)
-            run.append(time.perf_counter() - started)
-            total += done.changed
-            if done.found < granted.PER_STATEMENT or done.after is None:
-                break
-            last = done.after
+        assert changed(["sparse"]) == 0
+        measured[f"a page of {granted.PER_STATEMENT} refusals decided before"] = timed(lambda: changed(["sparse"]))
+
+        def run_of(accounts: list[str]) -> tuple[list[float], int, int]:
+            """The job's real run: every statement of it, committed, each after the last request the one before probed,
+            until one probes fewer than `PER_STATEMENT` (`granted.decide_again`); its durations, states changed and
+            requests probed."""
+            run: list[float] = []
+            total = probed = 0
+            last: dict[str, Any] | None = None
+            while True:
+                started = time.perf_counter()
+                with connection.transaction():
+                    done = granted.step(connection, {**asked, "accounts": accounts}, last)
+                run.append(time.perf_counter() - started)
+                total, probed = total + done.changed, probed + done.probed
+                assert done.probed <= granted.PER_STATEMENT  # bounded however sparse the page
+                if done.probed < granted.PER_STATEMENT or done.after is None:
+                    return run, total, probed
+                last = done.after
+
+        run, total, probed = run_of(["dfxswiss"])
         measured[f"the job's run, {len(run)} statements"] = run
+        assert probed == lacking + DECIDED  # every refusal probed once, the decided ones too
+        sparse, none, probed = run_of(["sparse"])
+        measured[f"the run of an account with only decided refusals, {len(sparse)} statements"] = sparse
+        assert (none, probed) == (0, SPARSE)
     assert total == lacking
     left = owner.execute(
         "SELECT count(*) FILTER (WHERE facts_key IS NULL), count(*) FROM hub.auto_merge_state"

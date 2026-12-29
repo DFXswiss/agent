@@ -751,6 +751,51 @@ def test_ready_never_waits_for_a_request_to_github(github: GitHub, key: rsa.RSAP
     assert made.ready()
 
 
+def test_a_permission_taken_back_between_the_check_and_the_token_never_gives_the_wider_token(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    """Security (Review 2 of #4101, finding 2): the merge writer's token (`writer_token`) checks the grant and takes its
+    token under one state. A verification that takes `workflows` back on another thread right after the check comes
+    wholly after the token was taken, never between; it then drops the kept token of `merge.workflows`, so no later ask
+    gets it, while the token of `merge`, within the grant, stays."""
+    made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+    github.installation["permissions"] = {**FULL, "workflows": "read"}  # the organization takes `workflows` back
+    events: list[str] = []
+    revoking: list[threading.Thread] = []
+    taking = made._token
+
+    def revoke() -> None:
+        made.verify()
+        events.append("revoked")
+
+    def token(key: object, repo: str, permissions: dict[str, str]) -> str:
+        if not revoking:  # right after the check of the grant, before the kept token is looked up
+            revoking.append(threading.Thread(target=revoke))
+            revoking[0].start()
+            revoking[0].join(0.5)  # it finishes here unless the provider holds its state for the writer's token
+        return taking(key, repo, permissions)  # type: ignore[arg-type]
+
+    made._token = token  # type: ignore[method-assign]
+    try:
+        made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+        events.append("given")
+    except DfxAppError as refused:
+        events.append(refused.code)
+    finally:
+        for thread in revoking:
+            thread.join(10)
+    assert events != ["revoked", "given"], events  # never the wider token after it was taken back
+    assert sorted(events) == ["given", "revoked"]
+    assert not [key for key in made.kept_keys() if ("workflows", "write") in key.permissions]
+    with pytest.raises(DfxAppError) as raised:
+        made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    assert (raised.value.code, raised.value.message) == ("permission_missing", "workflows")
+    minted = len(github.mints())
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)
+    assert len(github.mints()) == minted  # the token within the grant is kept as before
+
+
 def test_a_refusal_ends_ready_until_a_verification_passes_again(made: DfxAppProvider, github: GitHub) -> None:
     assert not made.ready()
     made.verify()

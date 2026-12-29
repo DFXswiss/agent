@@ -804,7 +804,18 @@ class DfxAppProvider:
                 raise self._refuse("installation_suspended", status)
             verified = Verified(self._clock(), {str(k): str(v) for k, v in permissions.items()})
             self._account, self._verified, self._refusal = account, verified, None
+            self._drop_wider(self._app.installation_id, verified.permissions)
             return verified
+
+    def _drop_wider(self, installation_id: int, permissions: Mapping[str, str]) -> None:
+        """Under the lock: drop every kept token of `installation_id` that holds a permission above what its verification
+        now grants (`permissions`), so a permission taken back is never answered from a token kept before (Review 2 of
+        #4101). Every token within the grant stays as it is."""
+        with self._lock:
+            for key in [key for key in self._tokens if key.installation_id == installation_id]:
+                held = key.permissions
+                if any(LEVELS.get(permissions.get(name, ""), 0) < LEVELS.get(level, 0) for name, level in held):
+                    del self._tokens[key]
 
     def _fresh(self) -> Verified:
         with self._lock:
@@ -847,10 +858,13 @@ class DfxAppProvider:
         head SHA, ADR-1660). Never offered to another role."""
         if tenant != self.tenant:
             raise DfxAppError("cross_tenant")
-        self._fresh()
-        operation, canonical = self._scope("writer", name, repo, tenant)
-        key = self._grant(operation, canonical, tenant)
-        return self._token(key, canonical, operation.permissions), key
+        # the check of the grant and the take of its token under one state of the provider: a verification that takes a
+        # permission back (`_drop_wider`) comes wholly before or wholly after, never between them (Review 2 of #4101)
+        with self._lock:
+            self._fresh()
+            operation, canonical = self._scope("writer", name, repo, tenant)
+            key = self._grant(operation, canonical, tenant)
+            return self._token(key, canonical, operation.permissions), key
 
     def _scope(self, role: str, name: str, repo: str, tenant: str) -> tuple[Operation, str]:
         operation = self.identity.operations.get(name)
@@ -1222,6 +1236,7 @@ class DfxAppProvider:
         self._further_decided[installation_id] = ask
         if isinstance(result, Further):
             self._further = {**self._further, installation_id: result}
+            self._drop_wider(installation_id, result.permissions)
             self._further_open = still - this
         else:
             self._end_further(installation_id)

@@ -614,7 +614,10 @@ def test_github_s_refusal_for_the_missing_workflows_permission_is_named(request_
     assert writer(github).merge(request_, "squash").code == "rate_limited"
 
 
-ENQUEUE_REFUSED = {"errors": [{"type": "FORBIDDEN", "message": f"Pull request {WORKFLOW_WORDS} (enqueuePullRequest)"}]}
+ENQUEUE_REFUSED = {
+    "data": {"enqueuePullRequest": None},
+    "errors": [{"type": "FORBIDDEN", "path": ["enqueuePullRequest"], "message": WORKFLOW_WORDS}],
+}
 """GitHub's error of an enqueue it refuses for the missing permission `workflows`."""
 
 
@@ -810,6 +813,74 @@ def test_no_other_message_asks_for_the_larger_token(message: object) -> None:
     assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
 
 
+@pytest.mark.parametrize(
+    "message",
+    [
+        f"Merge refused by a required check: '{WORKFLOW_WORDS}'",
+        f"Repository rule violations found; {WORKFLOW_WORDS}",
+        f"{WORKFLOW_WORDS} (quoted from the pull request's body)",
+        f"{WORKFLOW_WORDS}\n{WORKFLOW_WORDS}",
+        f"Pull request {WORKFLOW_WORDS} (enqueuePullRequest)",
+    ],
+)
+def test_a_quoted_or_embedded_refusal_never_asks_for_the_larger_token(message: str) -> None:
+    """Security (Review 2 of #4101, finding 1): GitHub's words count only as the whole message. A message that quotes
+    them, embeds them in other text or repeats them is no refusal for the missing permission `workflows`: the merge
+    call ends `http_403` and the enqueue is settled by the one read, and `merge.workflows` is never asked."""
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(403, json={"message": message}))
+    found = writer(github, tokens).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == ("refused", "http_403")
+    assert len(github.seen) == 1
+    assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
+    refused = {"data": {"enqueuePullRequest": None}, "errors": [{"type": "FORBIDDEN", "message": message}]}
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), refused, pull())))
+    found = writer(github, tokens).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == ("refused", "queue_refused")
+    assert len(enqueues(github)) == 1
+    assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
+
+
+REFUSAL_ITEM = {"type": "FORBIDDEN", "path": ["enqueuePullRequest"], "message": WORKFLOW_WORDS}
+
+
+@pytest.mark.parametrize(
+    ("answer", "queued"),
+    [
+        # contradictory: the refusal beside a queue entry GitHub reports as made
+        ({"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}, "errors": [REFUSAL_ITEM]}, True),
+        ({"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}, "errors": [REFUSAL_ITEM]}, False),
+        ({"data": {"enqueuePullRequest": {"mergeQueueEntry": None}}, "errors": [REFUSAL_ITEM]}, False),
+        ({"data": {"enqueuePullRequest": None, "other": {"id": "x"}}, "errors": [REFUSAL_ITEM]}, False),
+        ({"data": "enqueued", "errors": [REFUSAL_ITEM]}, False),
+        # partial: the refusal and another error
+        ({"errors": [REFUSAL_ITEM, {"type": "UNPROCESSABLE", "message": "Pull request is in clean status"}]}, False),
+        # malformed: an item that is no object, or a message that is no string
+        ({"errors": [REFUSAL_ITEM, WORKFLOW_WORDS]}, False),
+        ({"errors": [REFUSAL_ITEM, {"type": "FORBIDDEN", "message": None}]}, False),
+    ],
+)
+def test_an_enqueue_answer_that_is_no_unambiguous_refusal_is_never_written_again(
+    answer: dict[str, Any], queued: bool
+) -> None:
+    """Security (Review 2 of #4101, finding 1): only an enqueue answer whose every error is GitHub's refusal for the
+    missing permission `workflows` and that carries no enqueue data leads to the one enqueue more. A contradictory,
+    partial or malformed answer is unclear: one read settles it, the enqueue is never sent a second time and
+    `merge.workflows` is never asked."""
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    read = pull("MQE_1") if queued else pull()
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), answer, read)))
+    found = writer(github, tokens).merge(REQUEST, "squash")
+    assert found.outcome == ("enqueued" if queued else "refused")
+    assert found.code != WORKFLOWS_REFUSED
+    assert len(enqueues(github)) == 1
+    assert reads(github) == 2
+    assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
+
+
 class WithoutWorkflows(Tokens):
     """A token source of an installation that grants `merge` but not `workflows`, refusing with `code`."""
 
@@ -885,7 +956,12 @@ def test_a_source_that_gives_no_write_token_at_all_raises_as_before(code: str) -
     [
         (WORKFLOW_WORDS, True),
         ("Repository rule violations found; refusing to allow a GitHub App to create or update workflow"
-         " .github/workflows/a.yaml without workflows permission", True),
+         " .github/workflows/a.yaml without workflows permission", False),
+        (WORKFLOW_WORDS.upper(), False),
+        (WORKFLOW_WORDS.replace("`", ""), False),
+        (WORKFLOW_WORDS.replace(".github/workflows/ci.yml", "ci.yml"), False),
+        (WORKFLOW_WORDS.replace("ci.yml", "a` without `workflows` permission; and `b"), False),
+        (f"{WORKFLOW_WORDS}\n", False),
         ("Resource not accessible by integration", False),
         ("Head branch was modified", False),
         (None, False),
