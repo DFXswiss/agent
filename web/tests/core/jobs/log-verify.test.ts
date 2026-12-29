@@ -166,11 +166,7 @@ describe('log verification job', () => {
   it('a stored pin overrides genesis (L3: a replaced founder is log_genesis)', async () => {
     const factory = new IDBFactory();
     const setup = await signedIn(hub, alice, factory);
-    await setup.persist.savePinned(
-      hub.world.org,
-      { founder: b64uEncode(bob.identity.sigPublic()), head: null },
-      null,
-    );
+    await setup.persist.savePinned(hub.world.org, { founder: b64uEncode(bob.identity.sigPublic()), head: null }, null);
     expect(await rejection(() => verifyOrgLog(setup.context, hub.world.org))).toBe('log_genesis');
   });
 
