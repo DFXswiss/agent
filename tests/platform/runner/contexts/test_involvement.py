@@ -835,12 +835,24 @@ def test_a_hung_hub_delays_one_write_by_seconds_and_no_write_for_a_minute_after(
 def test_a_push_names_its_boundaries_and_nothing_else_does(named: Any, sent: Any) -> None:
     """Review 1 of #4172 at 526a4942: the push's boundary commits reach the hub with `written`; a result without them,
     or with anything but at most four full SHAs, names none, so the head has no proof."""
-    result: dict[str, Any] = {"sha": HEAD, "before": BEFORE}
+    result: dict[str, Any] = {"sha": HEAD, "before": BEFORE, "base": "e" * 40}
     if named is not None:
         result["boundaries"] = named
     found = involvement.written("github.push", ORG, TIED, result, CORE)
     assert found is not None
     assert found.get("boundaries") == sent
+    assert found.get("base_sha") == (None if sent is None else "e" * 40)
+
+
+@pytest.mark.parametrize("base", [None, "not-a-sha", "absent"])
+def test_boundaries_without_the_default_branchs_head_they_were_measured_against_name_none(base: Any) -> None:
+    """Finding 3 of Review 2 of #4172: the hub checks the default branch's head the walk passed over against its heads
+    since the branch was last rewritten; boundaries without that head would escape the check, so neither is named."""
+    result: dict[str, Any] = {"sha": HEAD, "before": BEFORE, "boundaries": []}
+    if base != "absent":
+        result["base"] = base
+    found = involvement.written("github.push", ORG, TIED, result, CORE)
+    assert found == {**TIED, "head_sha": HEAD, "before_sha": BEFORE}
 
 
 def test_a_round_keeps_the_hubs_list_for_the_heads(rig: Rig) -> None:

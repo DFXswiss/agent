@@ -1,0 +1,6 @@
+{
+  "summary": "github.push names the head of the default branch the walk of its boundaries passed over (base), which the hub checks against the default branch's heads since its last rewrite (ADR-695 addendum of 2026-12-29).",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result_github_push"
+  ]
+}

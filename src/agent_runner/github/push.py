@@ -388,7 +388,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     )
     if current != sha:
         commits = await brought(github, repo, sha, current, mine, compared=compared)
-    bounds = None if forked is not None else await boundaries(github, repo, sha, mine)
+    bounds, base = (None, None) if forked is not None else await walked(github, repo, sha, mine)
     _BEFORE.pop(ctx.operation.id, None)
     result = {
         "branch": branch,
@@ -397,6 +397,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         "commits": commits,
         "before": before,
         "boundaries": bounds,
+        "base": base,
     }
     return result if forked is None else {**result, "fork": forked}
 
@@ -408,7 +409,19 @@ AHEAD_MAX = 250
 
 
 async def boundaries(github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]) -> list[str] | None:
-    """The boundary commits of the head `sha` (ADR-695, addendum of 2026-12-29; `agent_hub.automerge.heads`): of the
+    """The boundary commits of the head `sha` (`walked`)."""
+    return (await walked(github, repo, sha, mine))[0]
+
+
+async def walked(
+    github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]
+) -> tuple[list[str] | None, str | None]:
+    """The boundary commits of the head `sha` and the head of the default branch the walk passed over (`base`, None
+    without boundaries). The hub counts the boundaries only while that head is one of its default branch's heads since
+    the branch was last rewritten (`hub.core_default_head`, ADR-695 addendum of 2026-12-29): a walk against a default
+    branch that was then forced back or replaced proves nothing.
+
+    The boundary commits (ADR-695, addendum of 2026-12-29; `agent_hub.automerge.heads`): of the
     commits reachable from `sha` over all parents and not contained in the repository's default branch (`_ahead`),
     those not made by the task (`mine`) that the head reaches through commits of the task alone, sorted. The hub proves
     the head when each of them is itself a proven head of a merge owner's task, so whatever the branch carries besides
@@ -416,11 +429,11 @@ async def boundaries(github: GitHubClient, repo: str, sha: str, mine: set[str] |
     GitHub's compare answers in full, the head is more than `AHEAD_MAX` commits ahead, the head itself is not one of
     the task's own commits (it would name itself as its boundary, Review 1 of #4172 at 8cfe05ae), or more than
     `BOUNDARIES_MAX` remain."""
-    ahead = await _ahead(github, repo, sha)
-    if ahead is None or len(ahead) > AHEAD_MAX:
-        return None
+    ahead, base = await _ahead(github, repo, sha)
+    if ahead is None or base is None or len(ahead) > AHEAD_MAX:
+        return None, None
     if sha in ahead and sha not in mine:
-        return None  # a head the task did not make proves nothing, not even itself
+        return None, None  # a head the task did not make proves nothing, not even itself
     found_bounds: set[str] = set()
     seen: set[str] = set()
     todo = [sha]
@@ -433,51 +446,59 @@ async def boundaries(github: GitHubClient, repo: str, sha: str, mine: set[str] |
             todo.extend(ahead[current])
         else:
             found_bounds.add(current)
-    return sorted(found_bounds) if len(found_bounds) <= BOUNDARIES_MAX else None
+    return (sorted(found_bounds), base) if len(found_bounds) <= BOUNDARIES_MAX else (None, None)
 
 
-async def _ahead(github: GitHubClient, repo: str, sha: str) -> Mapping[str, Sequence[str]] | None:
+Ahead = tuple[Mapping[str, Sequence[str]] | None, str | None]
+
+
+async def _ahead(github: GitHubClient, repo: str, sha: str) -> Ahead:
     """The commits `sha` reaches over all parents that the repository's default branch does not, each with its parents
-    (`boundaries`). Over the Git protocol, which costs nothing of the REST quota (ADR-370 addendum of 2026-12-26): the
-    default branch's head (`gitdata.resolve` of `HEAD`), then the commit graph (`gitdata.ahead`, complete or nothing;
-    a commit it cannot place below the default branch counts as ahead, so it may name more than the compare, never
-    fewer). Only where the protocol does not answer, GitHub's compare from the default branch over REST (`_compare`);
-    None when that does not answer in full either."""
+    (`boundaries`), and the head of the default branch they were measured against. Over the Git protocol, which costs
+    nothing of the REST quota (ADR-370 addendum of 2026-12-26): the default branch's head (`gitdata.resolve` of
+    `HEAD`), then the commit graph (`gitdata.ahead`, complete or nothing; a commit it cannot place below the default
+    branch counts as ahead, so it may name more than the compare, never fewer). Only where the protocol does not
+    answer, GitHub's compare from the default branch over REST (`_compare`); None when that does not answer in full
+    either."""
     try:
         default = await gitdata.resolve(github, repo, "HEAD")
         if default is not None:
-            return await gitdata.ahead(github, repo, sha, default)
+            return await gitdata.ahead(github, repo, sha, default), default
     except (gitdata.Unavailable, GitHubError):
         pass
     return await _compare(github, repo, sha)
 
 
-async def _compare(github: GitHubClient, repo: str, sha: str) -> dict[str, list[str]] | None:
-    """`_ahead` from GitHub's compare of the default branch (`GET /repos/{r}`, `GET /repos/{r}/compare/{b}...{sha}`);
-    None when GitHub does not answer, or lists fewer commits than are ahead (more than `AHEAD_MAX`)."""
+async def _compare(github: GitHubClient, repo: str, sha: str) -> Ahead:
+    """`_ahead` from GitHub's compare of the default branch (`GET /repos/{r}`, `GET /repos/{r}/compare/{b}...{sha}`),
+    the head of the default branch from the compare's `base_commit`; None when GitHub does not answer, names no such
+    head, or lists fewer commits than are ahead (more than `AHEAD_MAX`)."""
     try:
         default = member(ops.obj((await github.request("GET", f"/repos/{repo}")).data), "default_branch")
         if not isinstance(default, str) or not default:
-            return None
+            return None, None
         answer = await github.request("GET", f"/repos/{repo}/compare/{quote(default, safe='')}...{sha}")
     except GitHubError:
-        return None
+        return None, None
     data = ops.obj(answer.data)
     listed_commits = data.get("commits")
     total = data.get("total_commits")
+    base = member(data.get("base_commit"), "sha")
     if (
         not isinstance(listed_commits, list)
         or not isinstance(total, int)
         or total > min(len(listed_commits), AHEAD_MAX)
+        or not isinstance(base, str)
+        or ops.SHA_RE.fullmatch(base) is None
     ):
-        return None
+        return None, None
     found: dict[str, list[str]] = {}
     for item in listed_commits:
         commit, parents = member(item, "sha"), member(item, "parents")
         if not isinstance(commit, str) or not isinstance(parents, list):
-            return None
+            return None, None
         found[commit] = [str(member(parent, "sha")) for parent in parents]
-    return found
+    return found, base
 
 
 _BEFORE: dict[str, str | None] = {}

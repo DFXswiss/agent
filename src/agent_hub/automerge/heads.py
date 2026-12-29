@@ -60,8 +60,25 @@ _REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND u
 (`tests/platform/hub/pulls/test_coordinated_reads.py`, `READER`)."""
 _HEAD = (
     "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,"
-    " boundaries, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (operation_id) DO NOTHING"
+    " boundaries, base_sha, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (operation_id) DO NOTHING"
 )
+_DEFAULT_HEAD = (
+    "INSERT INTO hub.core_default_head (id, repo_id, branch, sha, line, at)"
+    " SELECT n.id, r.id, %(branch)s, %(after)s,"
+    " CASE WHEN %(plain)s AND c.sha = %(before)s AND c.branch = %(branch)s THEN c.line ELSE n.id END, %(now)s"
+    " FROM hub.core_repo r LEFT JOIN LATERAL (SELECT d.branch, d.sha, d.line FROM hub.core_default_head d"
+    " WHERE d.repo_id = r.id ORDER BY d.id DESC LIMIT 1) c ON true"
+    " CROSS JOIN LATERAL (SELECT nextval('hub.core_default_head_id_seq') AS id) n"
+    " WHERE r.id = %(repo)s AND r.default_branch = %(branch)s"
+    " AND (NOT %(plain)s OR c.branch IS DISTINCT FROM %(branch)s OR c.sha IS DISTINCT FROM %(after)s)"
+)
+"""One row per delivered push to the repository's default branch (`default_pushed`, hub migration
+`20261229160000_core_default_head`): the head it left and its `line`, the ID of the row that began the run of pushes
+that were not forced and each started where the one before ended (as `hub.core_branch.linear_since` keeps it by
+time). Any other push - forced, a deleted branch, one after a lost delivery or out of order, the first one, the first
+one after GitHub's default branch changed - begins a new line with its own ID. The order is the IDs, never a clock. A
+second hook's copy of the newest push adds nothing; an ID the sequence gave a row that is not written is only a gap."""
 
 
 def before(written: Any) -> tuple[str | None, bool]:
@@ -90,9 +107,30 @@ def published(
         return None
     head_before, created = before(written)
     bounds = getattr(written, "boundaries", None) if kind == "github.push" else None
-    values = (operation, org, task, found[0], written.branch, written.head_sha, head_before, created, bounds, at)
+    base = getattr(written, "base_sha", None) if bounds is not None else None
+    branch, head = written.branch, written.head_sha
+    values = (operation, org, task, found[0], branch, head, head_before, created, bounds, base, at)
     stored = connection.execute(_HEAD, values)
     return found[0] if stored.rowcount > 0 else None
+
+
+def default_pushed(
+    connection: Connection,
+    repo: UUID,
+    branch: str,
+    *,
+    before: str | None,
+    after: str | None,
+    forced: object,
+    now: datetime,
+) -> None:
+    """Keep a delivered push to a branch of the listed core repository `repo` when it is the repository's default
+    branch (`_DEFAULT_HEAD`; `agent_hub.pulls.handoff`, in the delivery's transaction): the line of default branch
+    heads a proof's `base_sha` must lie on (`hub.core_head_chain`). `plain` as `hub.core_branch.linear_since`: `forced`
+    exactly false and a head left."""
+    plain = forced is False and after is not None
+    values = {"repo": repo, "branch": branch, "before": before, "after": after, "plain": plain, "now": now}
+    connection.execute(_DEFAULT_HEAD, values)
 
 
 def decide_again(repo: UUID) -> None:

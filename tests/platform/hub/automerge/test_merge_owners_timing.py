@@ -100,20 +100,30 @@ WHERE p.repo_id = f.repo_id AND p.number = f.number AND p.org_id = %(org)s AND p
 pull requests would make a range instead of a probe."""
 PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
+DEFAULT_PUSHES = 1000
+"""The delivered pushes of each repository's default branch on its current line (`hub.core_default_head`)."""
 HEADS = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
-  boundaries, at)
+  boundaries, base_sha, at)
 SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id
   AND ct.number = p.number ORDER BY ct.at LIMIT 1), p.repo_id, COALESCE(p.head, 'feature-' || p.number),
   CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END,
   CASE WHEN a < {PUSHES} THEN md5(p.id::text || '-' || (a + 1)) || repeat('0', 8) END, a = {PUSHES},
   CASE WHEN a < {PUSHES} THEN ARRAY[md5(p.id::text || '-' || (a + 1)) || repeat('0', 8)] ELSE '{{}}' END,
-  %(now)s - make_interval(mins => a)
-FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0
+  repeat('b', 40), %(now)s - make_interval(mins => a)
+FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
+UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %(org)s;
+INSERT INTO hub.core_default_head (id, repo_id, branch, sha, line, at)
+SELECT s.id, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo), %(now)s FROM (
+  SELECT nextval('hub.core_default_head_id_seq') AS id, r.id AS repo,
+    CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END AS sha
+  FROM hub.core_repo r CROSS JOIN generate_series(1, {DEFAULT_PUSHES}) g WHERE r.org_id = %(org)s
+) s
 """
 """The heads the owners' tasks published (ADR-695, addendum of 2026-12-29): `PUSHES` on the branch of every finished
 pull request, the first of them created the branch, each further one names the head before it, the last is its present
-head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`)."""
+head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`); each measured against a
+head of its repository's default branch `develop`, whose current line holds `DEFAULT_PUSHES` delivered pushes."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -121,6 +131,8 @@ OWNED_TABLES = (
     "hub.gh_pull",
     "hub.merge_request",
     "hub.core_head_write",
+    "hub.core_default_head",
+    "hub.core_repo",
 )
 WORKS = (
     ("the seed's links", "merge_owners.unlinked_pulls"),
@@ -135,6 +147,7 @@ WORKS = (
     ("owners.holds", "merge_owners.holds"),
     ("requests.owner_hold", "merge_owners.owner_hold"),
     ("heads.published", "merge_owners.heads_published"),
+    ("heads.default_pushed", "merge_owners.default_pushed"),
     ("hubdecide._FINISHED_PULLS", "merge_owners.finished_pulls"),
     ("hubdecide._REVIEWED_ONCE", "merge_owners.reviewed_once"),
     ("decide.row_statement", "merge_owners.decide_row"),
@@ -221,6 +234,12 @@ def heads_of(
 
     measured["heads.published, a head rolled back"] = every_call(published)
 
+    def default_pushed() -> None:
+        with connection.transaction(force_rollback=True):
+            heads.default_pushed(connection, one[0], "develop", before="b" * 40, after="c" * 40, forced=False, now=now)
+
+    measured["heads.default_pushed, a push of the default branch rolled back"] = every_call(default_pushed)
+
 
 def candidates(
     owner: psycopg.Connection[Any],
@@ -269,12 +288,12 @@ def candidates(
 
 LONG = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
-  boundaries, at)
+  boundaries, base_sha, at)
 SELECT {V7}, p.org_id, w.task_id, p.repo_id, w.branch,
   CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-long-' || a) || repeat('0', 8) END,
   CASE WHEN a < %(chain)s THEN md5(p.id::text || '-long-' || (a + 1)) || repeat('0', 8) END, a = %(chain)s,
   CASE WHEN a < %(chain)s THEN ARRAY[md5(p.id::text || '-long-' || (a + 1)) || repeat('0', 8)] ELSE '{{}}' END,
-  %(now)s - make_interval(secs => a)
+  repeat('b', 40), %(now)s - make_interval(secs => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, %(chain)s) a
 JOIN LATERAL (SELECT task_id, branch FROM hub.core_head_write h WHERE h.repo_id = p.repo_id
   AND h.head_sha = p.head_sha AND h.branch = p.head LIMIT 1) w ON true

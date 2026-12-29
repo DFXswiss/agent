@@ -240,8 +240,9 @@ def written(
     head. `before_sha` is the head the branch was at before: null for a branch the write created, the head itself when
     the branch was at it already (`github.push`'s `before`, `github.rebase`'s `old_sha`); it is left out when the
     result does not name it. A push also names `boundaries` (`boundaries`), the only thing the hub's proof of the
-    head's content rests on; without it the head has no proof. The branch without `refs/heads/`, as GitHub names a
-    pull request's head."""
+    head's content rests on, with `base_sha`, the head of the default branch the walk passed over (the result's
+    `base`), which the hub checks against the default branch's heads since its last rewrite; without both the head has
+    no proof. The branch without `refs/heads/`, as GitHub names a pull request's head."""
     if kind not in WRITTEN or core is None:
         return None
     before: str | None = None
@@ -266,7 +267,10 @@ def written(
     if named:
         found["before_sha"] = before
     bounds = boundaries(result.get("boundaries")) if kind == "github.push" else None
-    return found if bounds is None else {**found, "boundaries": bounds}
+    base = _sha(result.get("base")) if kind == "github.push" else None
+    if bounds is None or base is None:
+        return found  # boundaries without the default branch's head they were measured against prove nothing
+    return {**found, "boundaries": bounds, "base_sha": base}
 
 
 BOUNDARIES_MAX = 4

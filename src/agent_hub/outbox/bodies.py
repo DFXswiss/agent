@@ -438,6 +438,10 @@ class WrittenHead(Strict):
     ) = None
     """A push's boundary commits (`agent_runner.github.push.boundaries`), the proof of the head's content; absent: the
     device could not name them, so the head has no proof."""
+    base_sha: Annotated[str, StringConstraints(pattern=r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")] | None = None
+    """The head of the default branch the walk of the boundaries passed over (`agent_runner.github.push.walked`): the
+    boundaries count only while it is one of the default branch's heads since its last rewrite
+    (`hub.core_default_head`); absent: they prove nothing."""
 
 
 class NoHead(Strict):
