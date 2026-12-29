@@ -1429,11 +1429,11 @@ def test_the_first_failure_counts_per_login(version: int, sig: str) -> None:
         return unopened._failing(context)["r"].since
 
     assert asyncio.run(failed()) == (NOW if (version, sig) == (2, "sig") else NOW + 5000)
-    older = ("r", 1, "older")
-    asyncio.run(unopened.failed(context, None, owner="o", login=older, now=NOW + 6000))
-    unopened.opened(context, older)  # the older version this device still caches says nothing about the newer one
-    assert unopened._failing(context)["r"].state == (version, sig)
-    unopened.opened(context, ("r", version, sig))
+    lower = ("r", 1, "stored-again-later")  # the record was removed and stored again: its versions begin at 1
+    asyncio.run(unopened.failed(context, None, owner="o", login=lower, now=NOW + 6000))
+    assert unopened._failing(context) == {"r": unopened.Failing((1, "stored-again-later"), NOW + 6000)}
+    unopened._failing(context)["r"] = unopened.Failing((version, sig), NOW)
+    unopened.opened(context, lower)
     assert unopened._failing(context) == {}
 
 

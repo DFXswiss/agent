@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 import httpx
 import pytest
 
-from agent_runner.credentials import subscriptions
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.subaddress import PROFILE_CLAIM, open_address, open_owner_address, seal_owner_address
@@ -332,6 +332,22 @@ def test_a_new_login_of_a_record_nobody_named_waits_until_the_round_has_an_answe
         assert (len(seen), answers) == (2 if silent is None else 3, [])
 
     run(store_dsn, body, answers)
+
+
+def test_a_primary_login_stored_again_at_the_same_version_is_judged_as_the_one_the_poller_reads(store_dsn: str) -> None:
+    """The notice read it as the owner's primary record; the copy kept by its ID is still the login before it."""
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        record = hub.add(subscription_body(), owner=ALICE, primary=True)
+        await synced(env)
+        hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
+        await cache.fetch(env.context, ALICE, KIND)
+        takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
+        await writer.tick(takes, [ALICE], NOW)
+        assert need.waits(env.context, takes, ALICE, (record, *state_of(hub, record))) is False
+        assert routes.named() == [(record, "team@example.com")]  # over the stored record, by its signature
+
+    run(store_dsn, body)
 
 
 @pytest.mark.parametrize(

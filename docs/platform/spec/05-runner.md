@@ -4144,6 +4144,7 @@ An entry under `models` opens no access: the second program's models are listed 
   The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens, has a new version or was stored again, which the signature tells.
   The signature of a refused record is not proven; it is only compared, so it says whether two answers of the hub are the same record.
   While the hub's last answer for a record stands refused, the login cached under its ID neither ends those failures by opening nor counts its own.
+  A refused answer stands until the record is fetched again, or until the owner's list no longer names it as one that is read by its ID (`credentials/subscriptions.py`, `_drop_refused`).
   The cause `failure: "unopened"` (`quota/outcome.py`, below) is sent beside it at the first failure: it names no version and moves no duty.
   The hub refuses a reading of either program from a device it did not elect with `403 forbidden` and keeps nothing of it; a report with `unopened` it takes from every eligible device, so all failures of a round count although the first one moves the duty (03-api.md §6.1).
 - A stop of the daemon cancels no renewal under way, of either agent program, for as long as its supervisor waits (7 s from the signal, §1.1): the request to the provider and the storing of its answer go on (`renewal.to_end`), and no request begins while the daemon stops (`claims.allowed`).
@@ -4169,6 +4170,7 @@ An entry under `models` opens no access: the second program's models are listed 
   When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub holds no address of is reported with the need `address_unknown` (§10.6a).
   The provider names no address only when it answers so: `401`/`403` (no right to the profile) or a profile without one; a transport error, `429`, `5xx` or a malformed document is no answer.
   A login is measured only after the round that judged it, by its version and its signature, so a new login of a record nobody names sends no reading without its need.
+  Where the device holds a primary record twice at the same version, the round judges the login the readings use.
   One that is stored again under the same ID and version between that round and the readings waits for the next round, and nothing said of the login before it is reported of it.
   While the hub or the provider gives no answer about such a login it stays unread and is asked about with the next round; every other record is read.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.

@@ -105,7 +105,8 @@ class AddressWriter:
                 self.line(f"addresses_failed owner={owner} error={type(exc).__name__}")
 
     async def _held(self, owner: str) -> dict[str, Subscription]:
-        """Every subscription record of the owner this device caches, by ID."""
+        """Every subscription record of the owner this device caches, by ID. One both caches hold at the same version is
+        taken from the primary one: the pollers read that login, and the other copy may be the one before it."""
         found: dict[str, Subscription] = {}
         async with store_session(self.context.pool) as conn:
             for kind in BY_KIND:
@@ -114,7 +115,7 @@ class AddressWriter:
                 if primary is not None:
                     version, record = primary
                     record_id = str(record["header"]["id"])
-                    if record_id not in found or found[record_id].version < version:
+                    if record_id not in found or found[record_id].version <= version:
                         found[record_id] = Subscription(record_id, owner, True, int(version), record)
         return found
 

@@ -69,11 +69,10 @@ def _former(context: Any, login: Login) -> bool:
 
 
 def opened(context: Any, login: Login) -> None:
-    """The record opened as `login`: its failures up to that version say nothing any more."""
-    failing = _failing(context)
-    known = failing.get(login[0])
-    if known is not None and known.state[0] <= login[1] and not _former(context, login):
-        del failing[login[0]]
+    """The record opened as `login`, and no other login of it stands refused: its failures are over, also those of a
+    higher version, which a record that was removed and stored again had before."""
+    if not _former(context, login):
+        _failing(context).pop(login[0], None)
 
 
 def forget(context: Any, record_id: str) -> None:
@@ -91,10 +90,8 @@ async def refused(context: Any, desired: Mapping[str, Any] | None, owners: Colle
 
 
 async def failed(context: Any, desired: Mapping[str, Any] | None, *, owner: str, login: Login, now: float) -> None:
-    """The cached record did not open as `login`; reported when it is due (module docstring)."""
-    known = _failing(context).get(login[0])
-    if known is not None and known.state[0] > login[1]:
-        return  # the newer one fails already, and the hub counts nothing of an older one
+    """The cached record did not open as `login`; reported when it is due (module docstring). Nothing of one the hub
+    answered another login after, which is refused here."""
     if not _former(context, login):
         await _count(context, desired, owner, login, now)
 
