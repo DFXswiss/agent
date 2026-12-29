@@ -10,8 +10,8 @@ others, and after an outage of eight seconds for up to seven seconds more. `Open
 - It opens one connection at a time. While the database does not answer it tries again every `RETRY_SECONDS`; then it
   opens the others one after the other, with a pause of `PAUSE_SECONDS` in which the requests get the processor, or
   without one while a borrower waits.
-- A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up. While nobody waits it
-  gets eight small reads of the system catalogs first (`agent_hub.db.pool.configure_cold`), which end at the first
+- A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up. While nobody waits
+  it gets eight small reads of the system catalogs first (`agent_hub.db.pool.configure_cold`), which end at the first
   borrower that waits. The connections opened before the hub serves, and later those that replace one that reached its
   age, are warmed. The latter also get the preparation their lane was given (`Lane.prepare`,
   `agent_hub.device.rehearsal`), so no request does it.
