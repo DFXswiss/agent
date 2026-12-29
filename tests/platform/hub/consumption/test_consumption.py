@@ -830,9 +830,9 @@ def test_a_filter_leaves_its_tasks_alone_in_the_order_of_a_figure(watch: Watch, 
     least = None if order in figures.MEASURED else 0
     expected = [(large, 500), *((task, 70) for task in sorted(tied, reverse=True)), (never, least)]
 
-    def walk(**query: str) -> list[list[tuple[str, int | None]]]:
+    def walk(**query: Any) -> list[list[tuple[str, int | None]]]:
         pages: list[list[tuple[str, int | None]]] = []
-        before: dict[str, str] = {}
+        before: dict[str, Any] = {}
         while True:
             response = _list(watch, order, limit="2", **query, **before)
             assert response.status_code == 200, response.text
