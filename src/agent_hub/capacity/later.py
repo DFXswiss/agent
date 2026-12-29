@@ -3,13 +3,13 @@
 Only a judgement may grant a start, and a judgement needs the placement lock (`agent_hub.scheduler.occupancy`, "Lock
 order"; never the global audit lock) and the rows of its task, its session and its ticket, and it reads every device of
 the workgroup: at production volume up to 86 statements and 102.9 ms (V23), so no request makes one, also while every
-lock is free (`starts.dispatch`). A request that is to be judged
-answers what is true of its ticket at that moment - the ticket waits (`left`) - and names in `poll_after_ms` how soon
-the asking runner asks again (`_poll_ms`, the hub decides it, rule E-76): soon while the first judgement of the ticket
-is about to come, growing with the ticket's age, and at the runner's usual interval once the ticket was judged and waits
-for room, so the hub gets no more calls from the starts that wait. Right after that answer's commit the route hands the
-same request to the one worker here (`queue`), which judges it by `starts.dispatch`. So a start is never judged only by
-the luck of its polls, and the next poll finds the grant and renews it.
+lock is free (`starts.dispatch`). A request that is to be judged answers what is true of its ticket at that moment -
+the ticket waits (`left`) - and names in `poll_after_ms` how soon the asking runner asks again (`_poll_ms`, the hub
+decides it, rule E-76): soon while the first judgement of the ticket is about to come, growing with the ticket's age,
+and at the runner's usual interval once the ticket was judged and waits for room, so the hub gets no more calls from
+the starts that wait. Right after that answer's commit the route hands the same request to the one worker here
+(`queue`), which judges it by `starts.dispatch`. So a start is never judged only by the luck of its polls, and the next
+poll finds the grant and renews it.
 
 What `left` writes needs no placement lock: a new ticket gets its row, and with it its place in the order of its
 device's starts, at once (`starts.opened`: of the first polls that arrive together one opens the ticket, and the first
@@ -66,8 +66,8 @@ delivers the kept answer and closes the ticket. It does so only while
 the ticket is as the worker left it (`retry_at` is the time of that judgement, which every later judgement, refusal or
 placement replaces) and for `starts.RETRY`, as long as every judgement of a ticket stands; an older one is made anew,
 since the devices may have changed. A hub that restarted has none and judges again. A run that used up its attempts
-needs no judgement: they never come back, so
-`left` ends its ticket itself, after it settled an attempt whose lease ran out, as the poll without the lock does.
+needs no judgement: they never come back, so `left` ends its ticket itself, after it settled an attempt whose lease ran
+out, as the poll without the lock does.
 
 Every result of a judgement reaches the runner although none of its polls judges. A result the hub wrote
 is read from its rows by the next poll that needs no judgement (`starts._answered`): a grant (`grant_yield` too), a

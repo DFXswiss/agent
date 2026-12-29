@@ -152,8 +152,11 @@ def test_a_run_that_waits_names_the_reason_of_its_judgement(scene: Moves) -> Non
 
 @pytest.mark.parametrize("kind", KINDS)
 def test_every_due_poll_during_a_rollout_names_it(scene: Moves, kind: str) -> None:
-    """The runner's deadline counts from the last answer that names it (PR 3021), so no due poll may leave it out."""
+    """The runner's deadline counts from the last answer that names it (PR 3021), so no due poll of a start that waits
+    may leave it out. Both devices are full: a rollout closes a device for new sessions, not for its own work starts."""
     found = start(scene, kind)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, MINI_FULL)
     rollout(scene, scene.short, scene.room)
     assert found.post().json()["rollout"] is True
     later.wait()
