@@ -366,8 +366,10 @@ This amends sections 1, 2, 4 and 6 and the amendment of 2026-12-18; every other 
 - **The workgroup** (section 2): an active admin asks for and cancels a merge in every workgroup of the organization that is not archived, without write access of their own (`merging.grants.may_ask`).
   Otherwise two admins would still differ by the workgroups each had joined, and an admin can give themself write access at any time.
   The same rule holds for the auto-merge setting of a linked pull request (`automerge.store.set_link`, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 10) and for its conflict auto-fix (`autofix.setting.set_setting`, [ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md) section 7).
-  Two settings stay with write access, because an admin loses nothing by it.
-  The merge constraints of a workgroup only copy a settings event a person with write access signed, so the route alone would give an admin nothing.
+  Two settings stay with write access, which an admin can give themself at any time.
+  The merge constraints of a workgroup belong to its settings, which only a person with write access saves: once a settings event exists, only its author sets the copy of it.
+  While a workgroup has no settings event, every person with write access can publish constraints (`scope_seq` 0, amendment of 2026-12-19), and an admin without it cannot.
+  That stays so, because the constraints become rules of the repository that an admin sets ([amendment of 2026-12-28](#amendment-of-2026-12-28-adr-3765)).
   The working mode `auto_merge` changes the task itself, and the setting of its pull request has the same effect on the merge.
   The hub's workflow starts take an admin by the role as well, there without a look at the workgroup (`workflowruns.target`).
   Everybody else still needs `wg:write`; reading the workgroup's requests and grants stays `wg:read`, which every admin has in every workgroup of the organization ([ADR-058](058-admins-read-every-workgroup.md)).
