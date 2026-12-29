@@ -2887,7 +2887,9 @@
   },
   "src/agent_hub/automerge/mergerules.py": {
    "REPOS_MAX": "answer",
-   "RULES_MAX": "setting"
+   "RULES_MAX": "setting",
+   "SEEDED_MAX": "setting",
+   "STORED_MAX": "setting"
   },
   "src/agent_hub/automerge/hubdecide.py": {
    "ASKED_LIMIT": "size",
@@ -6872,6 +6874,8 @@
   },
   "contracts/api/device-ci-starts.response.json": {
    "/properties/automatic/maxItems": "page",
+   "/properties/reruns/maxItems": "page",
+   "/properties/reruns/items/properties/checks/maxItems": "answer",
    "/properties/starts/maxItems": "page",
    "/properties/starts/items/properties/checks/maxItems": "answer"
   },

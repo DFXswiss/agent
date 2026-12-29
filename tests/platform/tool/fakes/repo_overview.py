@@ -230,13 +230,14 @@ def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None
             ("/pulls", rule["merge_after"] != "review1" and rule["pulls"] != "all"),
             ("/repair_ignores", rule["base"] == "main" and rule.get("repair_ignores") is True),
             ("/verified_rows", rule["base"] == "main" and rule.get("verified_rows") is True),
+            ("/database_notice", rule["base"] == "main" and rule.get("database_notice") is True),
             ("/repo", rule["repo"] not in repos(hub).listed),
         ):
             if refused:
                 return refuse(pointer)
         key = (rule["repo"], rule["base"])
         stored = next((item for item in repos(hub).rules if (item["repo"], item["base"]) == key), None)
-        flags = {"repair_ignores": False, "verified_rows": False}
+        flags = {"repair_ignores": False, "verified_rows": False, "database_notice": False}
         before = {"merge_after": "both", "pulls": "all", **flags} if stored is None else stored
         rule = {**{name: before[name] for name in flags}, **rule}
         if any(rule[name] != before[name] for name in ("merge_after", "pulls", *flags)):

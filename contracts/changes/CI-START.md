@@ -69,3 +69,15 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `api/device-ci-start-post.response.json`: new required field `automatic` (boolean), true when the hub ordered the start itself, also on the repeat of an end.
   An older runner does not read it.
   From an older hub it is missing, and a newer controller then holds only a start with names whose list did not tell the hub's own starts apart: one it saved before it knew the list `automatic`, or one of a hub from before that list.
+
+## Addendum 2026-12-29: ended checks run again (ADR-889)
+
+- `api/workgroup-ci-starts-post.request.json`: new optional field `rerun` (boolean); true needs at least one name in `checks` (`400 request_invalid` otherwise, a rule of the hub's model, not of the schema) and runs each named check again on the same head whatever its end was.
+  An older hub refuses the field with `400 request_invalid`, so nothing else starts.
+- `api/workgroup-ci-starts-post.response.json` and `api/workgroup-ci-starts.response.json`: new optional field `rerun` (boolean) of a start; an older client does not read it.
+- `api/device-ci-starts.response.json`: new required list `reruns` (`{id, wg_id, repo, number, head_sha, checks, created_at}`), the members' reruns, which stand in no other list; the three lists together hold at most 20.
+  An older runner or controller does not read it, so a rerun stays open for a newer one of the workgroup or expires after an hour.
+- `hub.ci_start.rerun` (boolean, default false; migration `20261228231658_ci_start_rerun`).
+- A rerun needs write rights and the current head of the open pull request.
+  It is never refused `review1_missing`, needs no linked task for a release pull request of the repository's own branches that no task leads (one that only tasks of other workgroups lead is `404 not_found`), and is a `duplicate` only of an open rerun of the same workgroup that names one of its checks.
+  The controller takes it only for the workgroup that bears the head's run and refuses every other one `unknown_check`.

@@ -174,7 +174,8 @@ How the first step decides the details (`agent_hub.operations.review_records`, c
 - Where the hub keeps no row of the pull request - a repository that is no listed core repository (`not_core`) or a pull request it has not read yet (`not_kept`) - it has nowhere to store a record, as before this step: the verdict is accepted as without the facts, no record is stored, and the answer and the verdict's result name the reason.
   After `not_core` the review stays a comment, as in every repository that is no listed, coordinated core repository.
   After `not_kept` it stays a comment only while `records_decide` is off; while it is on the hub counts no review comment there, so once the hub has read the pull request a new review subagent gives the verdict with its record again, since a second verdict of the same session at the same head is the `duplicate` of its first.
-- A refusal is about the facts the session named: `rejected` with `params_invalid` and its reason, besides the reasons of the section "Shapes", `review_facts`, `finding`, `stale_head` and `not_reviewer`, so the session corrects them.
+- A refusal is about the facts the session named: `rejected` with `params_invalid` and its reason, besides the reasons of the section "Shapes", `review_facts`, `finding`, `stale_head`, `not_reviewer` and `no_change_yet`, so the session corrects them.
+  `no_change_yet` refuses the record of either run for a head that changes no file against its base, by the reader's count for exactly that head (`agent_hub.pulls.unchanged`): there is nothing a review could pass.
   The form allows 100 findings, so the hub refuses more than 50 with its own reason instead of a malformed registration.
 - The same verdict given again under a new operation ID (the runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first: the hub decides the record after the dedupe slot, so it never answers `review_recorded` for it.
 - The decision keeps what the record check decided (the detail `review_record` of the decision's audit row), and a repetition of the registration answers exactly that: a reason only where the record check decided it, never one derived anew from later facts.
@@ -903,7 +904,7 @@ Every switch stays off until the one activation turns them on together; no step 
 - The start of checks as a platform action and the link line, both built before the activation.
   From the activation on the hub offers the start of the comment command `/agent-ci run <head sha> [<check> ...]` as a platform action for a member with write rights, the same in the web, a local agent and the hosted orchestrator.
   The action does what the command does: it names the current head of an open pull request and optionally checks, light or heavy; without names it starts every heavy check of the base's definition.
-  Within one run of the controller it starts a check that already has a run on the head only when that run ended `error`.
+  Within one run of the controller it starts a check that already has a run on the head only when that run ended `error`, unless the start is a member's rerun (`rerun`), which runs the checks it names again whatever their end was ([ADR-889](adr/889-one-ci-start-rule.md), addendum of 2026-12-29).
   After a restart of the controller it starts a heavy check again whatever its earlier end, and a light check only after `error`.
   On an ordinary head every check it starts, light or heavy, still waits for the Review 1 of the head, which is then the record.
   The head of a configured release rule, also `develop` -> `staging`, counts as reviewed from its acceptance, so its checks wait for no Review 1.

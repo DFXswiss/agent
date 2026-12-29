@@ -1,5 +1,6 @@
-"""`pr ci-start` and `pr ci-starts`: a member with write rights starts the heavy checks of a pull request head as a
-platform action (docs/platform/pull-request-records.md, "The comments end"; the hub's side: `agent_hub.cistart`).
+"""`pr ci-start`, `pr ci-starts` and `task ci-rerun`: a member with write rights starts the checks of a pull request
+head, or runs ended ones again, as a platform action (docs/platform/pull-request-records.md, "The comments end"; the
+hub's side: `agent_hub.cistart`).
 
 The same action as the control on the web's pull request page, for a local agent and for the hosted orchestrator,
 which runs the agent tool for its user (ADR-1528). It asks the hub, which decides and answers at once; the tool never
@@ -15,6 +16,13 @@ calls GitHub and decides nothing (KONZEPT E-58).
   next poll. `pr ci-starts <owner>/<name>#<n> [--before <start>]` shows one page of the starts, newest first, with their
   state (`open`, `taken`, `refused`, and as the hub reads them `not_the_head`, `not_open`, `expired`) and the reason of
   a refused one; `next` names the `--before` of the next page while older ones follow.
+- **The rerun** (ADR-889, amendment of 2026-12-29). `task ci-rerun --task <task_id> --run <run> [--check <check> ...]
+  [--all]` runs checks of a platform CI run again on the same head, as "Re-run jobs" does on GitHub: those that ended
+  and did not pass, with `--all` every ended one, with `--check` the named ones. It reads the run's sealed events as
+  `task ci` does, takes the pull request, the head and the names from them and asks the hub for a start with `rerun`.
+  A run without a check to run again is `invalid_argument` `nothing_to_rerun`, an unknown one `run_unknown`; a check
+  still open runs on and is left out. `pr ci-start --rerun --check <check>` asks the same for a run whose events
+  cannot be read. The hub needs no Review 1 for it.
 - **The workgroup.** `--wg`, else the workgroup of the task the hub links to the pull request (as `pr merge` finds it);
   a pull request the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task `ci_start_no_task`.
 - **Refusals.** The hub's refusal comes as it is, with its `reason`: `forbidden` (no write rights),
@@ -29,7 +37,7 @@ import re
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import prmerge, pulls, sessions
+from agent_platform import prmerge, pulls, sessions, taskci
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -47,6 +55,7 @@ CHECKS_MAX = 20
 """The most names one start carries (`agent_hub.cistart.models.CHECKS_MAX`)."""
 CONFLICT_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
 """Why the hub refuses a start with `409 conflict` (`agent_hub.cistart.store`)."""
+RERUN_WORDS = "ci rerun re-run retry again restart failed aborted jobs check wiederholen erneut neu starten"
 WORDS = "ci checks heavy schwer start starten prüfungen run agent-ci suite"
 
 
@@ -79,7 +88,9 @@ def refusal(error: PlatformError) -> PlatformError:
     return error
 
 
-def ci_start(account: Account, ref: str, *, head: str, checks: list[str], wg: str | None) -> dict[str, Any]:
+def ci_start(
+    account: Account, ref: str, *, head: str, checks: list[str], wg: str | None, rerun: bool = False
+) -> dict[str, Any]:
     """`pr ci-start` (module docstring): the stored start as the hub answered it."""
     if not enabled(account):
         raise PlatformError("hub_refused", reason=SWITCHED_OFF)
@@ -89,18 +100,47 @@ def ci_start(account: Account, ref: str, *, head: str, checks: list[str], wg: st
     names = sorted(set(checks))
     if len(names) > CHECKS_MAX or any(CHECK_RE.fullmatch(name) is None for name in names):
         raise PlatformError("invalid_argument", reason="check")
+    if rerun and not names:
+        raise PlatformError("invalid_argument", reason="check")
     place = _workgroup(account, repo, number, wg)
-    body = {"repo": repo.lower(), "number": number, "head_sha": head, "checks": names}
+    body: dict[str, Any] = {"repo": repo.lower(), "number": number, "head_sha": head, "checks": names}
+    if rerun:
+        body["rerun"] = True  # an older hub refuses the field instead of starting something else
     try:
         start = account.call("POST", f"/v1/workgroups/{segment(place)}/ci-starts", body)
     except PlatformError as error:
         raise refusal(error) from None
     shown = f"{repo}#{number}"
     lines = [
-        f"{start.get('state')}: {shown} {head[:12]} checks={','.join(names) or 'every heavy check'}",
+        f"{start.get('state')}: {shown} {head[:12]} checks={','.join(names) or 'every heavy check'}"
+        + (" rerun" if rerun else ""),
         "  > the CI controller takes it on its next poll: pr ci-starts " + shown,
     ]
     return {"pull": shown, "wg_id": place, "start": start, "lines": lines}
+
+
+def ci_rerun(account: Account, task: str, *, run: str, checks: list[str], every: bool) -> dict[str, Any]:
+    """`task ci-rerun` (module docstring): the checks of the run that run again and the stored start."""
+    if not enabled(account):
+        raise PlatformError("hub_refused", reason=SWITCHED_OFF)
+    if every and checks:
+        raise PlatformError("invalid_argument", reason="check")
+    runs = taskci.task_ci(account, task, run=run, limit=taskci.LIMIT_MAX)["runs"]
+    if not runs:
+        raise PlatformError("invalid_argument", reason="run_unknown")
+    found = runs[0]
+    ended = {str(check["check"]): check["state"] for check in found["checks"] if check["state"] not in taskci.OPEN}
+    if checks:
+        if any(name not in ended for name in checks):
+            raise PlatformError("invalid_argument", reason="check")
+        names = sorted(set(checks))
+    else:
+        names = sorted(name for name, state in ended.items() if every or state != "passed")
+    if not names:
+        raise PlatformError("invalid_argument", reason="nothing_to_rerun")
+    wg = str(sessions.task_row(account, task)["wg_id"])
+    pull = f"{found['repo']}#{found['number']}"
+    return {"run": run, **ci_start(account, pull, head=found["sha"], checks=names, wg=wg, rerun=True)}
 
 
 def _line(item: dict[str, Any]) -> str:
@@ -109,7 +149,7 @@ def _line(item: dict[str, Any]) -> str:
     names = ",".join(str(name) for name in checks) if isinstance(checks, list) else ""
     reason = item.get("reason")
     shown = f"{item.get('state')}: {str(item.get('head_sha'))[:12]} checks={names or 'heavy'}"
-    return shown + (f" reason={reason}" if reason else "")
+    return shown + (" rerun" if item.get("rerun") is True else "") + (f" reason={reason}" if reason else "")
 
 
 def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None = None) -> dict[str, Any]:
@@ -134,7 +174,11 @@ def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None 
 
 
 def _start(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return ci_start(account, args.pull, head=args.head, checks=args.check or [], wg=args.wg)
+    return ci_start(account, args.pull, head=args.head, checks=args.check or [], wg=args.wg, rerun=args.rerun)
+
+
+def _rerun(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return ci_rerun(account, args.task, run=args.run, checks=args.check or [], every=args.all)
 
 
 def _starts(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -161,6 +205,11 @@ def register(tree: Tree) -> None:
         "--check", action="append", help="a check of .agent/ci.json, light or heavy (repeatable; none: every heavy one)"
     )
     start.add_argument("--wg", help="the workgroup (default: the workgroup of the pull request's task)")
+    start.add_argument(
+        "--rerun",
+        action="store_true",
+        help="run each --check again on this head whatever its end was (no Review 1 needed)",
+    )
     listed = tree.command(
         group,
         "ci-starts",
@@ -173,3 +222,18 @@ def register(tree: Tree) -> None:
     listed.add_argument("pull", help=pulls.PULL_HELP)
     listed.add_argument("--wg", help="the workgroup (default: the workgroup of the pull request's task)")
     listed.add_argument("--before", help="the start the page ends before (the next of the page before)")
+    again = tree.command(
+        tree.group("task", "tasks (sealed and opened on this computer)"),
+        "ci-rerun",
+        _rerun,
+        "run the failed or aborted checks of a platform CI run again on the same head, as Re-run jobs does on GitHub"
+        " (--all: every ended check; only while ci_start_action is on)",
+        writes=True,
+        example="agent-platform task ci-rerun --task <task_id> --run <run>",
+        words=RERUN_WORDS,
+        then="agent-platform task ci --task <task_id>",
+    )
+    again.add_argument("--task", required=True, help="the task that bears the run")
+    again.add_argument("--run", required=True, help="the run (run of `task ci`, run= of its page)")
+    again.add_argument("--check", action="append", help="only this ended check of the run (repeatable)")
+    again.add_argument("--all", action="store_true", help="every ended check of the run, also the passed ones")
