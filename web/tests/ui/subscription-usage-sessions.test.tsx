@@ -17,7 +17,9 @@ import {
   SubscriptionUsageSessionsScreen,
 } from '../../src/ui/screens/subscriptions/SubscriptionUsageScreen';
 import { titlesOf } from '../../src/ui/subscriptions/UsagePeople';
-import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { type SubscriptionKind, subscriptionOf, SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
+import { STORED } from '../core/credentials/stored';
+import { credWorld, type CredWorld, storedRecord } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { taskRow } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -80,14 +82,19 @@ const title = (t: CredWorld, task: string, text: string, seq: number): EventEntr
   body: { title: text },
 });
 
-async function world(people: (t: CredWorld) => unknown[], at = `/subscriptions/usage/${SUB}`): Promise<CredWorld> {
+async function worldOf(
+  kind: SubscriptionKind,
+  people: (t: CredWorld) => unknown[],
+  at = `/subscriptions/usage/${SUB}`,
+): Promise<CredWorld> {
+  const provider = subscriptionOf(kind).family;
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
-  const record = await storedRecord(t, 'claude_subscription', SUBSCRIPTION, { id: SUB });
+  const record = await storedRecord(t, kind, STORED[kind].body, { id: SUB });
   t.client.on(`GET /v1/subscriptions/${SUB}`, () => ({ owner_id: t.me.id, primary: false, record }));
   const stored = iso(NOW);
   const times = { created_at: stored, updated_at: stored };
-  const own = { id: SUB, owner_id: t.me.id, primary: false, version: 1, epoch: 1, ...times };
+  const own = { id: SUB, kind, provider, owner_id: t.me.id, primary: false, version: 1, epoch: 1, ...times };
   t.client.on('GET /v1/me/subscriptions', () => ({ subscriptions: [{ ...own, reading: null }] }));
   const rows = [
     taskRow(t, { task_id: TASK, title_event_id: 'title-1' }) as TaskRow,
@@ -111,6 +118,7 @@ async function world(people: (t: CredWorld) => unknown[], at = `/subscriptions/u
     subscriptions: [
       {
         subscription_id: SUB,
+        provider,
         owner_id: t.me.id,
         primary: false,
         own: true,
@@ -148,7 +156,9 @@ const sessionsOf = (node: HTMLElement) => fireEvent.click(within(node).getByTest
 beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
-describe('the sessions of every person', () => {
+describe.each(SUBSCRIPTIONS)('the sessions of every person on a $kind', ({ kind }) => {
+  const world = (people: (t: CredWorld) => unknown[], at?: string) => worldOf(kind, people, at);
+
   it('lists the sessions only on request, the latest first, with their task where the user reads it', async () => {
     const t = await world((w) => [
       person(
@@ -167,6 +177,8 @@ describe('the sessions of every person', () => {
       ),
     ]);
     const [me] = await people();
+    // the page names the subscription by its address
+    await waitFor(() => expect(screen.getByRole('main')).toHaveTextContent(STORED[kind].email));
     // the page asks for its subscription alone: only then the hub lists the sessions (ADR-103 section 8), ten of each
     expect(t.client.of('GET /v1/me/subscriptions/usage')[0]!.target).toBe(
       `/v1/me/subscriptions/usage?period=five_hour&subscription=${SUB}&by_session=10`,

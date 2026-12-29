@@ -82,6 +82,27 @@ def _pinned(keys: Keys, kind: str) -> str:
     return session
 
 
+def _own(keys: Keys, program: kinds.Program) -> tuple[str, str, str]:
+    """The writer's own subscription of every program, and a session whose task is pinned to the one of `program`,
+    placed on it; the session, and the limit keys of `program`'s record and of the other one."""
+    for entry in kinds.PROGRAMS:
+        entry.own(keys)
+    session = _session(keys)
+    agent, family = PINS[program.kind]
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, %s, %s, 'subscription', %s FROM hub.session WHERE id = %s",
+        agent,
+        family,
+        _now(keys),
+        session,
+    )
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", "own")
+    writer = keys.bill.scene.writer.id
+    [other] = [entry for entry in kinds.PROGRAMS if entry != program]
+    return session, program.key(writer), other.key(writer)
+
+
 def _claude(keys: Keys) -> str:
     """A first-program session of the writer on the own subscription, placed now."""
     session = _session(keys)
@@ -221,20 +242,18 @@ def test_observations_and_successes_of_either_program_limit_only_its_own_record(
     assert renewed == {codex: 1, claude: 0, other: 0}
 
 
+@kinds.both
 def test_a_pinned_session_is_held_on_its_providers_refusal_also_after_a_production_log_read(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, program: kinds.Program
 ) -> None:
-    """`_holds` for a session pinned to the second program's subscription while its provider refuses the record: its
-    order is kept - also for a task that has read production logs (ADR-775 section 3 as amended on 2026-12-23: the
-    family `openai` is a permitted provider family). A family outside the list is left out, fail closed."""
-    keys.bill.meter.subscribe(keys.bill.scene.writer)
-    _first, second = _keys(keys)
-    _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
+    """`_holds` for a session pinned to a subscription while its provider refuses the record: its order is kept - also
+    for a task that has read production logs (ADR-775 section 3 as amended on 2026-12-23: both families are permitted
+    provider families). A family outside the list is left out, fail closed."""
+    session, key, _other = _own(keys, program)
     now = _now(keys)
-    _limit(keys, second, "blocked", codex, at=now - timedelta(seconds=1))
+    _limit(keys, key, "blocked", session, at=now - timedelta(seconds=1))
     with keys.hub.pool.connection() as connection:
-        facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
+        facts = access.facts_of(connection, session, now, keys.hub.config.platform_root_key)
         assert facts is not None
         current = connection.execute(access.CURRENT, (facts.session,)).fetchone()
         assert current is not None
@@ -246,22 +265,24 @@ def test_a_pinned_session_is_held_on_its_providers_refusal_also_after_a_producti
 
         assert holds(facts) is True
         assert holds(dataclasses.replace(facts, logs=True)) is True
-        monkeypatch.setattr(combinations, "LOG_PROVIDERS", frozenset({"claude"}))
-        assert holds(dataclasses.replace(facts, logs=True)) is False
+        monkeypatch.setattr(combinations, "LOG_PROVIDERS", combinations.LOG_PROVIDERS - {PINS[program.kind][1]})
+        # the list bars a family beside the registry's first one (`access._logs_bar`)
+        assert holds(dataclasses.replace(facts, logs=True)) is (program.family is None)
 
 
-def test_a_runner_refusal_of_the_pinned_record_is_no_refusal_of_its_provider(keys: Keys) -> None:
+@kinds.both
+def test_a_runner_refusal_of_the_pinned_record_is_no_refusal_of_its_provider(
+    keys: Keys, program: kinds.Program
+) -> None:
     """A pinned session keeps its order only while its provider refuses the record (`401`/`403`, `_holds`): the
     runner's own refusal of the record on its device takes the access of the session that runs on it until the
     refusal ends, as before."""
-    keys.bill.meter.subscribe(keys.bill.scene.writer)
-    _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
+    session, _key, _other = _own(keys, program)
     _wait(keys, 120)
-    assert _refuse(keys, codex) == ("ok", None)
+    assert _refuse(keys, session) == ("ok", None)
     ends = _now(keys) + limits.RUNNER_REFUSED_TIME
-    assert _current(keys, codex)[1:4] == (None, None, None)
-    assert _current(keys, codex)[4] == {"until": format_time(ends), "dfx_choice": False}
+    assert _current(keys, session)[1:4] == (None, None, None)
+    assert _current(keys, session)[4] == {"until": format_time(ends), "dfx_choice": False}
 
 
 def test_an_observation_changes_no_order_of_the_other_programs_session(keys: Keys) -> None:
@@ -284,45 +305,37 @@ def test_an_observation_changes_no_order_of_the_other_programs_session(keys: Key
     assert _decisions(keys, claude) == made
 
 
-def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_nothing(keys: Keys) -> None:
-    """The grace of an own subscription (`GRACE`): a `401` within it after the second program's record was written
-    is the refusal of the token its renewal revoked - judged by that record, never by the first program's."""
-    meter = keys.bill.meter
-    meter.subscribe(keys.bill.scene.writer)
-    first, second = _keys(keys)
-    _record(keys, "subscription")
-    codex = _pinned(keys, "subscription")
+@kinds.both
+def test_a_refusal_of_a_login_right_after_its_renewal_blocks_nothing(keys: Keys, program: kinds.Program) -> None:
+    """The grace of an own subscription (`GRACE`): a `401` within it after the record was written is the refusal of
+    the token its renewal revoked - judged by that record, never by the one of the other program."""
+    session, key, other = _own(keys, program)
     _wait(keys, 120)
-    keys.execute(
-        "UPDATE hub.credential SET version = 2, updated_at = %s WHERE owner_id = %s AND kind = %s",
-        _now(keys),
-        keys.bill.scene.writer.id,
-        f"{FAMILY}_subscription",
-    )
-    assert _observe(keys, codex, "401") == ("ok", None)
-    assert _effects(keys, codex) == ["none"]
-    assert _held(keys, second) == []
-    # the first program's record written just now does not shield the second program's: a later `401` blocks
+    written = "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE owner_id = %s AND kind = %s"
+    writer = keys.bill.scene.writer.id
+    keys.execute(written, _now(keys), writer, program.kind)
+    assert _observe(keys, session, "401") == ("ok", None)
+    assert _effects(keys, session) == ["none"]
+    assert _held(keys, key) == []
+    # the other program's record written just now does not shield this one: a later `401` blocks
     _wait(keys, 120)
-    keys.execute(
-        "UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND kind = 'claude_subscription'",
-        _now(keys),
-        keys.bill.scene.writer.id,
-    )
-    assert _observe(keys, codex, "401") == ("ok", None)
-    assert _held(keys, second) == [("blocked", None, None)]
-    assert _held(keys, first) == []
+    [apart] = [entry.kind for entry in kinds.PROGRAMS if entry != program]
+    keys.execute(written, _now(keys), writer, apart)
+    assert _observe(keys, session, "401") == ("ok", None)
+    assert _held(keys, key) == [("blocked", None, None)]
+    assert _held(keys, other) == []
 
 
-def test_the_grace_read_of_a_record_and_of_a_key_without_one(keys: Keys) -> None:
+@kinds.both
+def test_the_grace_read_of_a_record_and_of_a_key_without_one(keys: Keys, program: kinds.Program) -> None:
     """`_renewed_since` beside the own keys: an access key that is a record's ID is judged by the write of that record
     (after `since`, not at it), and the key of a former token file (`operator:<label>`) has no record, so it was
     never renewed."""
-    _record(keys, "subscription")
+    program.own(keys)
     [(record, written)] = keys.rows(
         "SELECT id::text, updated_at FROM hub.credential WHERE owner_id = %s AND kind = %s",
         keys.bill.scene.writer.id,
-        f"{FAMILY}_subscription",
+        program.kind,
     )
     assert limits.RECORD_RE.fullmatch(record)
     with keys.hub.pool.connection() as connection:
@@ -425,7 +438,8 @@ def _started(keys: Keys, program: kinds.Program) -> tuple[str, str]:
     """A task of the writer pinned to `program`'s subscription, created through the browser API with its first prompt,
     and its main session, which the scheduler's worker placed on the scene's device right after the answer; that
     placement decided its access (`agent_hub.sessions.lifecycle.place`). The device's runner carries the access orders
-    out, runs both programs and the model a person chose for a task; the other scene device is offline."""
+    out, runs both programs and the model a person chose for a task; the other scene device is offline. The task of the
+    first program names its model, as a person does who chooses one."""
     desk = keys.bill.meter.desk
     keys.execute(
         "UPDATE hub.device SET features = features || ARRAY(SELECT f FROM unnest(%s::text[]) f"
@@ -436,10 +450,20 @@ def _started(keys: Keys, program: kinds.Program) -> tuple[str, str]:
     desk.offline(keys.issuer)
     desk.online(keys.device)
     agent, family = PINS[program.kind]
-    task, session = desk.started(
-        program={"agent_program": agent, "provider_family": family, "access_kind": "subscription"}
-    )
+    pinned = {"agent_program": agent, "provider_family": family, "access_kind": "subscription"}
+    chosen = {"model_id": program.model} if program.family is None else {}
+    task, session = desk.started(program={**pinned, **chosen})
     return str(task), str(session)
+
+
+def _ran(keys: Keys, program: kinds.Program, session: str) -> str:
+    """The model the session runs: what a person chose for the task of the first program (`access.DECIDED_MODEL`; the
+    next attempt, bound to nothing, runs it as well), else the one the device is told, its family's default."""
+    if program.family is None:
+        return program.model
+    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
+    assert entry["program"]["model_id"] == DEFAULT
+    return str(DEFAULT)
 
 
 def _attempt(keys: Keys, failed: str) -> str:
@@ -472,29 +496,25 @@ def _task_switches(keys: Keys, task: str) -> list[tuple[Any, ...]]:
     )
 
 
+@kinds.both
 @pytest.mark.parametrize("of", ["own", "organization"])
-def test_a_model_refused_at_the_start_of_a_second_program_session_is_judged_within_the_grace(
-    keys: Keys, of: str
+def test_a_model_refused_at_the_start_of_a_session_is_judged_within_the_grace(
+    keys: Keys, program: kinds.Program, of: str
 ) -> None:
     """Review 1 of #3768: within `limits.GRACE` of a session's first order every observation but a `401`/`403` was
-    graced, so a model the provider refused at the session's start - exactly the failed start of the second program on
-    a subscription - made no `refused_model` limit, the task showed no wait, and the next attempt ran the same model
+    graced, so a model the provider refused at the session's start - exactly the failed start of a program on a
+    subscription - made no `refused_model` limit, the task showed no wait, and the next attempt ran the same model
     again. A session that ran on no other access before is judged at once for its model as for its credential
     (`limits.FIRST_PLACEMENT_FACTS`): the limit holds for the model it ran, the session waits for its end, and the hub's
     next attempt after the failed start (`agent_hub.sessions.recovery`) is not ordered to run that model on that access
     but waits as well."""
-    if of == "own":
-        _record(keys, "subscription")
-        key, order = _keys(keys)[1], Order("subscription", "own")
-    else:
-        key = kinds.SECOND.shared(keys)
-        order = Order("subscription", SHARED, key)
+    key, order = _access(keys, program, of)
+    if program.family is None:
+        _settings(keys, "subscription")  # the first program's session waits for a subscription
     _wait(keys, 120)  # the records were written long before: no renewal race
-    task, session = _started(keys, kinds.SECOND)
+    task, session = _started(keys, program)
     assert _current(keys, session)[1:4] == (order.kind, order.source, order.key)
-    [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
-    ran = entry["program"]["model_id"]
-    assert ran == DEFAULT
+    ran = _ran(keys, program, session)
     _wait(keys, 5)  # well within the grace of the first order
     assert _observe(keys, session, "model_not_in_plan", model=ran) == ("ok", None)
     until = _now(keys) + limits.REFUSED_MODEL_TIME
@@ -559,14 +579,7 @@ def test_a_start_that_failed_before_its_model_was_refused_shows_the_refusal_on_t
     _wait(keys, 120)  # the records were written long before: no renewal race
     task, session = _started(keys, program)
     assert _current(keys, session)[1:4] == (order.kind, order.source, order.key)
-    if program.family is None:
-        # the first program's sessions of the task run the model a person chose for it (`access.DECIDED_MODEL`): the
-        # attempt, bound to nothing, runs it as well
-        _task(keys, session, model_id=program.model, model_by_role=False)
-        ran = program.model
-    else:
-        [entry] = [item for item in keys.state(keys.device)["sessions"] if item["session_id"] == session]
-        ran = entry["program"]["model_id"]
+    ran = _ran(keys, program, session)
     # the start fails, and the hub creates its next attempt, waiting for its backoff, before the refusal arrives
     desk = keys.bill.meter.desk
     desk.walk(session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", device=keys.device)

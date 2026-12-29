@@ -50,6 +50,7 @@ import { meOrgs } from '../../../core/account/session';
 import { formatNumber } from '../../../core/i18n';
 import { pullKey, pullLabel, type PullRef, pullUrl } from '../../../core/pulls/address';
 import {
+  BLOCKERS_LIST,
   type DeepLinkFound,
   type DeepLinkHit,
   deepLinkPath,
@@ -86,7 +87,7 @@ import {
 } from '../../release/ReleaseSection';
 import { PullNotes } from '../../records/PullNotes';
 import { PullRecords } from '../../records/PullRecords';
-import { FindingsAll, RecordsAll } from '../../records/RecordLists';
+import { BlockersAll, FindingsAll, RecordsAll } from '../../records/RecordLists';
 import type { RowProps } from '../../lists/WindowedList';
 import { InvolvedAll } from '../../pulls/InvolvedAll';
 import { PullHead, PullRow } from '../../pulls/PullRow';
@@ -123,8 +124,8 @@ export function PullDeepLinkScreen() {
 
 /** The sub-page of every link, with `?list=release` of every workgroup of the release action, or with `?list=reviews` of
  *  every organization with the reviews of the release (module comment). The lists of one organization: `?list=involved`
- *  every task that worked on it in a workgroup, `?list=records` every record of its earlier heads and `?list=findings`
- *  every finding of one review. */
+ *  every task that worked on it in a workgroup, `?list=records` every record of its earlier heads, `?list=findings`
+ *  every finding of one review and `?list=blockers` everything its stored decision still misses. */
 export function PullDeepLinkAllScreen() {
   const ref = useRoutePull();
   const [list] = useQueryParam(LIST_KEY);
@@ -133,6 +134,7 @@ export function PullDeepLinkAllScreen() {
   if (list === INVOLVED_LIST) return <InvolvedAll key={pullKey(ref)} pull={ref} />;
   if (list === RECORDS_LIST) return <RecordsAll key={pullKey(ref)} pull={ref} />;
   if (list === FINDINGS_LIST) return <FindingsAll key={pullKey(ref)} pull={ref} />;
+  if (list === BLOCKERS_LIST) return <BlockersAll key={pullKey(ref)} pull={ref} />;
   const page = (pull: PullRef, status: Status) =>
     list === RELEASE_LIST ? <AllReleases pull={pull} status={status} /> : <AllLinks pull={pull} status={status} />;
   return <Lookup key={pullKey(ref)} pull={ref} page={page} />;

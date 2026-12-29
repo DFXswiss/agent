@@ -714,12 +714,14 @@ def bounded(connection: Connection, asked: bool) -> Iterator[None]:
     The bound is the database's bound of one statement: each statement of the block has its own time, so a request
     of several can take a multiple of it, and a statement that waits for a lock is stopped like one that works.
 
-    The statements of the block run without JIT compilation (`jit` off, local to the transaction as well): a tree
-    with per-task sub-selects passes `jit_above_cost`, and compiling its expressions took longer than the statement
-    itself (ADR-1191: on the WM-10 scene of 40,001 tasks forty-nine `linkedTasks` beside `situation` took 200-550 ms
-    and inside a nested group 1.3-3.8 s, without JIT 46-60 ms), as `agent_hub.monitoring.capacity._no_jit` found for
-    its reads."""
+    The statements of the block run without JIT compilation (`jit` off, local to the transaction as well), those of a
+    request without a query too: a tree with per-task sub-selects or a filter by the attention record passes
+    `jit_above_cost`, and compiling its expressions took longer than the statement itself (ADR-1191: on the WM-10 scene
+    of 40,001 tasks forty-nine `linkedTasks` beside `situation` took 200-550 ms and inside a nested group 1.3-3.8 s,
+    without JIT 46-60 ms; at 100,000 tasks `state=failed` with `situation=merge` up to 401 ms, without JIT 34 ms), as
+    `agent_hub.monitoring.capacity._no_jit` found for its reads."""
     if not asked:
+        connection.execute("SELECT pg_catalog.set_config('jit', 'off', true)")
         yield
         return
     connection.execute(
@@ -1520,13 +1522,8 @@ def ordered_page(
         values, task = _decode_cursor(before, order, [form for _sql, _desc, form in keys])
         sql, more = _after(keys, values, task)
         clauses, params = [*clauses, sql], [*params, *more]
-    ordering = ", ".join(f"{sql} {'DESC' if descending else 'ASC'}" for sql, descending, _form in keys)
-    picked = ", ".join(sql for sql, _desc, _form in keys)
-    found = connection.execute(
-        f"SELECT {rows.TASK_COLUMNS}, {picked} FROM hub.task t WHERE {' AND '.join(clauses)}"
-        f" ORDER BY {ordering}, t.id DESC LIMIT %s",
-        [*params, limit + 1],
-    ).fetchall()
+    ordering = [(sql, descending) for sql, descending, _form in keys]
+    found = rows.task_rows(connection, " AND ".join(clauses), [*params, limit + 1], ordering)
     width = len(keys)
     page = found[:limit]
     last = page[-1] if len(found) > limit else None

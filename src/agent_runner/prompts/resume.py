@@ -32,9 +32,9 @@
    came in time. A session that was `suspended` goes back to `suspended` with that answer, so every caller that
    resumes suspended sessions tries it again. The model is the entry's (the task's model as a required model when the
    entry marks it, ADR-641 section 2 - so a resume runs a changed task model with `--model`), for a session the hub
-   does not list its recorded model; a child that asked for a model at its start keeps the model its start took - the
-   one the hub decided for it, also in place of the requested one (`child_model`) - as a required model
-   (`Desired.model_required`); the transcript it keeps never moves to an access outside the permitted provider
+   does not list its recorded model; a child the hub does not list that asked for a model at its start keeps the model
+   its start took - the one the hub decided for it, also in place of the requested one (`child_model`) - as a required
+   model (`Desired.model_required`); the transcript it keeps never moves to an access outside the permitted provider
    families once its task has read production logs (ADR-775 section 3 as amended on 2026-12-23): the hub orders none,
    and the runner's check refuses an order of DFX access for such a task (`model.ordered`, `logs_read`);
 4. `POST /v1/sessions` with the same session ID and `resume_claude_session_id` (the guest keeps user, directories and
@@ -175,18 +175,27 @@ def listed(env: SessionEnv, session_id: str) -> Mapping[str, Any] | None:
     return lifetime.entry(env.desired, session_id)
 
 
+def _own_entry(env: SessionEnv, session_id: str, place: tuple[str, str, str]) -> Desired | None:
+    """The hub's entry of the session in the last desired state, None when it is not listed, not well-formed or of
+    another `place` (task, organization, workgroup)."""
+    entry = listed(env, session_id)
+    if entry is not None:
+        with contextlib.suppress(ValueError):
+            for found in desired_sessions({"sessions": [entry]}):
+                if (found.task_id, found.org_id, found.wg_id) == place:
+                    return found
+    return None
+
+
 def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
     """The session as the start needs it: the hub's entry when it is listed and well-formed, else the local row as
     it is - its recorded access as the preference and its recorded model, with the order its registration answer
     named and the model that order was decided for, required where the hub said so (a subagent the hub does not list
     yet: `orders.remembered`, `orders.model_pref`). No entry of another session stands in for it (ADR-818 section
     10): the access of such a session is what its order says, and a session without one gets none."""
-    entry = listed(env, session.id)
+    entry = _own_entry(env, session.id, (session.task_id, session.org_id, session.wg_id))
     if entry is not None:
-        with contextlib.suppress(ValueError):
-            for found in desired_sessions({"sessions": [entry]}):
-                if (found.task_id, found.org_id, found.wg_id) == (session.task_id, session.org_id, session.wg_id):
-                    return found
+        return entry
     model, required = orders.model_pref(orders.remembered_model(env.context, session.id), session.model_id)
     found = Desired(
         session_id=session.id,
@@ -229,19 +238,33 @@ def requested(desired: Desired, model: str) -> Desired:
 
 
 async def child_model(env: SessionEnv, desired: Desired) -> Desired:
-    """A child that asked for a model at its start keeps the model its start took as a required model - at its
-    resume, when a stalled start is set up again (`startguard.reconcile`) and when its gateway takes a new order
-    (`model.gateways`). That is the model the hub decided for it, kept with its first instruction
+    """The model of a child at its resume, when a stalled start is set up again (`startguard.reconcile`) and when its
+    gateway takes a new order (`model.gateways`). A child the hub lists runs the model of its entry, whatever its
+    request named: the hub alone decides whether a model still runs, for every agent program (rule E-76, ADR-1027
+    amendment of 2026-12-29).
+
+    A child the hub does not list that asked for a model at its start keeps the model its start took as a required
+    model. That is the model the hub decided for it, kept with its first instruction
     (`instructions.requested_model`): the request's own, or the one the hub put in its place (the base's model of
     Review 2, ADR-1882 amendment of 2026-12-23), never the request's when the hub decided another; for a child started
-    before the start kept it, its request's `model_id` (an older hub's entry named the task's model, its parent's or the
-    owner's default, never the child's own; HOT-31, ADR-641 section 2). One that asked for none keeps what `desired_of`
-    found: the task's model as a required
+    before the start kept it, its request's `model_id` (HOT-31, ADR-641 section 2). One that asked for none keeps what
+    `desired_of` found: the task's model as a required
     model (ADR-641 section 2), else its parent's model for a child whose parent runs on another device (ADR-631 section
     7), or the owner's default - and the binding the hub lists, for such a child its parent's (ADR-791 section 2;
     `requested` drops it for a child with a model of its own)."""
     if desired.depth == 0:
         return desired
+    entry = _own_entry(env, desired.session_id, (desired.task_id, desired.org_id, desired.wg_id))
+    if entry is not None:
+        return replace(
+            desired,
+            bound_family=entry.bound_family,
+            bound_model_id=entry.bound_model_id,
+            model_id_pref=entry.model_id_pref,
+            model_required=entry.model_required,
+            agent_program=entry.agent_program,
+            program=entry.program,
+        )
     async with env.transaction() as conn:
         model = await instructions.requested_model(conn, desired.session_id)
     return desired if not model else requested(desired, model)

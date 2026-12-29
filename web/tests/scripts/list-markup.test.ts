@@ -164,12 +164,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the first ten workgroups of one release, with a link to the page of all of them (ADR-099 section 3)',
   },
-  'src/ui/settings/sections/github/own.tsx': {
-    count: 1,
-    reason:
-      'the workgroups of a release that could not follow the primary mark, one page of OVERVIEW_LIMIT = 10 after the ' +
-      'other in the same place (`usePlacePages`)',
-  },
   // how a task is handled (ADR-1012)
   'src/ui/composer/HandlingChoice.tsx': {
     count: 2,
@@ -646,7 +640,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       'the section of the records per organisation that links the pull request (a handful), the to-do list of ' +
       'each task that links it there (at most OVERVIEW_LIMIT = 10; pull-request-records.md "The page") and the ' +
-      'blockers of its stored decision, one page of OVERVIEW_LIMIT = 10 after the other in the same place',
+      'first OVERVIEW_LIMIT = 10 blockers of its stored decision, all of them on their list page',
   },
   // the acts of a person on GitHub (ADR-3726)
   'src/ui/personacts/ActDialog.tsx': { count: 1, reason: 'the three merge methods of GitHub' },
@@ -841,9 +835,10 @@ const NATIVE_SELECTS: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/members/member-org.tsx': { count: 1, reason: 'the access of a grant: read, write' },
   'src/ui/screens/merge-rules/MergeRulesScreen.tsx': {
-    count: 4,
+    count: 5,
     reason:
-      'the two times of the merge, the two choices of whose pull requests, the two for ignored test runs and the two for the test rows',
+      'the two times of the merge, the two choices of whose pull requests, the two for ignored test runs, the two ' +
+      'for the test rows and the two for the database change notice',
   },
   'src/ui/screens/offers/Offers.tsx': { count: 1, reason: 'the seven sizes of the memory' },
   'src/ui/screens/open-pulls/EveryOpenPull.tsx': { count: 1, reason: 'the four orders (SORTS)' },

@@ -60,6 +60,7 @@ export const LIST_KEY = 'list';
 export const INVOLVED_LIST = 'involved';
 export const FINDINGS_LIST = 'findings';
 export const RECORDS_LIST = 'records';
+export const BLOCKERS_LIST = 'blockers';
 /** The link `INVOLVED_LIST` is of where no pull request names it: its epoch and its tag, on the workgroup's list page. */
 export const EPOCH_KEY = 'epoch';
 export const TAG_KEY = 'tag';

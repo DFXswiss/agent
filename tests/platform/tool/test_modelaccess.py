@@ -12,6 +12,8 @@ import pytest
 
 from agent_platform import modelaccess
 from agent_runner.crypto.ids import uuid7
+from agent_runner.subscription_kinds import BY_KIND
+from tests.platform.kind_cases import each_kind
 
 from .conftest import Tool
 from .fakes.model_access import model_access
@@ -42,7 +44,7 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert empty == {
         "ok": True,
         "org_id": org,
-        "own": {"quotas": [], "unreadable_since": None, "limited": None},
+        "own": {"quotas": [], "unreadable_since": None, "limited": None, "providers": []},
         "operator": {"granted": False},
         "platform": {"available": False},
     }
@@ -70,6 +72,7 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         "quotas": [],
         "unreadable_since": AT,
         "limited": {"at": AT, "until": None, "readable": False},
+        "providers": [],
     }
     for limited in (
         "x",
@@ -88,7 +91,13 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert other.run("quotas", "--org", org)[1]["hub_error"] == "not_found"
     assert other.run("quotas", "--org", team)[1]["operator"] == {"granted": False}
     # without --org the user's own quotas as before
-    assert tool.run("quotas")[1] == {"ok": True, "available": False, "quotas": [], "unreadable_since": None}
+    assert tool.run("quotas")[1] == {
+        "ok": True,
+        "available": False,
+        "quotas": [],
+        "unreadable_since": None,
+        "providers": [],
+    }
 
 
 @pytest.mark.parametrize("granted", [True, False])
@@ -238,3 +247,28 @@ def test_fallback_body() -> None:
         "operator_to_platform": True,
     }
     assert modelaccess.fallback_body("broken", "on", "off") == {"own_to_dfx": True, "operator_to_platform": False}
+
+
+@each_kind()
+def test_the_quotas_of_every_provider_are_shown_with_the_same_fields(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """`providers` of both reads: the newest reading per window, since when it is refused and the limit, at the
+    provider's name; an entry without its form is left out."""
+    org, family = private_org(hub, account), BY_KIND[subscription_kind].family
+    row = {"provider": family, **ANSWER["own"], "unreadable": {"since": AT}}
+    providers = [row, "x", {**row, "provider": "Not a family!"}, {**row, "provider": None}]
+    model_access(hub).quotas[org] = {**ANSWER, "own": {**ANSWER["own"], "providers": providers}}
+    hub.hooks[("GET", "/v1/me/quotas")] = lambda body, request: (
+        200,
+        {"quotas": [], "unreadable": None, "providers": providers},
+    )
+    of_org, mine = tool.run("quotas", "--org", org)[1]["own"], tool.run("quotas")[1]
+    [shown] = of_org["providers"]
+    assert mine["providers"] == [shown]
+    assert shown == {
+        "provider": family,
+        "quotas": of_org["quotas"],
+        "unreadable_since": AT,
+        "limited": {"at": AT, "until": LATER, "readable": True},
+    }

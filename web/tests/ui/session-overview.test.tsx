@@ -90,6 +90,16 @@ const device = (online: boolean) => ({
 
 const tile = (id: string) => screen.getByTestId(`session.tile.${id}`);
 
+describe('the model of the overview', () => {
+  it.each([
+    [{ model_id: 'model-x-1', model_label: 'Model X 1' }, 'Model X 1'],
+    [{ model_id: 'model-x-1' }, 'model-x-1'],
+  ])('is named by the hub, else by its ID', async (session, shown) => {
+    await page({ session });
+    expect(screen.getByTestId('session.model').textContent).toBe(shown);
+  });
+});
+
 describe('the device of the overview', () => {
   it('names the VM of the session and that the hub reaches the device', async () => {
     await page({ session: { device_id: DEVICE, vm_id: VM }, online: true });

@@ -79,6 +79,15 @@
         }
       ]
     },
+    "providers": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/own_quota"
+      },
+      "minItems": 0,
+      "maxItems": 16,
+      "description": "one entry per registered kind of subscription (contracts/subscriptions/kinds.json), in its order, whole in every answer; the fields beside it are those of the one provider older clients know; absent from an older hub"
+    },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before",
       "description": "the `before` of the next page, null at the end; only in an answer to a page"

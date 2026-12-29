@@ -70,6 +70,7 @@ Section 5a says what the hub, the runner and the stored data do with the token f
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): before a GitHub operation is handed over and before a GitHub token is minted for it, the hub decides that every repository it names is assigned to the task's workgroup; the central executor gets a token for exactly those repositories, and it decides nothing about them itself.
 Until the central executor runs the sessions' GitHub operations (P4 to P6), devices that hold the App's key go on minting tokens themselves after the hub's answer; the package RA-12 ends that, and RA-11 narrows the token of the controller of checks to the repository of its job.
 Amended 2026-12-28 (pull request #4027): the hub's feature switch `central_builds` is the one control of the image builds of section 4c, and the central executor's own setting for them is retired (section 4c points 9 and 12).
+Amended 2026-12-29 (pull request #4141): with that switch off the hub orders no new build and finishes every build that runs (section 4c point 12).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -1034,7 +1035,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - Nothing is built before the root signed a build rule; the records are the operator's steps, one per command, each with its way back.
 - Way back of a rule: `agent-hub platform build-rule --remove`; the hub starts no build of it any more, and the channel tag stays on the last image pushed.
 - Way back of the token or the key: a new version with `--remove`, and the token or the key revoked at the registry or at GitHub.
-- Way back of the whole step: the hub's feature switch `central_builds` off (amended 2026-12-28, point 12); the hub orders no step and no build VM any more, and the archive channel of section 4b stays as it is.
+- Way back of the whole step: the hub's feature switch `central_builds` off (amended 2026-12-28 and 2026-12-29, point 12); the hub orders no new build any more and finishes those that run, and the archive channel of section 4b stays as it is.
 - This step needs the archive channel of section 4b point 3 and the report `central_channel`; until both are built, no build is ordered.
 
 **10. The archive channel of the image builds (amendment of 2026-12-18, pull request #1632).**
@@ -1092,13 +1093,22 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - The hub's feature switch `central_builds` (`src/agent_hub/features.json`, [ADR-906](906-work-management.md) section 11) is the one control of the image builds of this section, branch rules and external rules alike; a pull request that changes its line switches them in an environment.
 - Reason: a setting in the runner configuration of the hub host is changed by hand on that host, is seen by nobody else and lets a device decide what the hub decides (rule E-76).
 - On: the builds run as points 1 to 11 describe.
-- Off: the hub orders no build.
-  The job `centralbuilds.loop` reads and writes nothing, `central.builds` and `central_builds` of the desired state are empty without a read of a build, and the two report routes do not exist (`404`).
+- Off: the hub orders no new build (amended 2026-12-29, below).
 - Off, everything else stays: the build rules and the central secrets are signed, stored and listed, and the executor reads the rules in `central.build_rules`, so an environment is prepared before its switch is on.
-- A build that ran when the switch went off is ordered nowhere: its device cancels it and deletes its VM (`withdrawn`, point 3), the executor drops its archives, its row stays as it was, and it counts nothing in the occupancy of its device ([ADR-1452](1452-all-work-symmetric-across-eligible-runners.md)).
-- On again, the loop goes on from the newest row of every rule: a build that waited, was judged or fetched its head goes on; one whose archives are gone ends `failed` or `error` (`image_missing` at the executor, also in the state `upload`), and its rule builds the next head or a re-signed rule.
 - The executor's own setting of point 9 (`CENTRAL_BUILDS`) is retired: the runner reads it no more, accepts a left-over value on every device and names it once at its start (`config_ignored`, `decided_by_hub`), so an old configuration starts as before and nothing has to be changed on a host first.
 - The executor announces `central.builds` by its archive channel alone, which says what it can do and not what it shall do.
+
+Amendment of 2026-12-29 (pull request #4141): off ends the ordering and never a build that runs.
+
+- As #4027 built it, off also emptied `central.builds` and `central_builds`, closed the two report routes (`404`), stopped the whole job and left the builds out of the occupancy, so a build that ran at that moment was cut off.
+- Reason for the change: cutting it off lost work and left states nothing repaired.
+  A device could delete an image its executor still waited for, and the hub never listed the digest of an external image that was published while the switch went off.
+- Off, the job `centralbuilds.loop` reads no branch head, makes no build for one and starts no waiting build, which stays `waiting`.
+- Off, a build that runs already (`judge`, `fetch`, `placing`, `building`, `upload`, `publish`) is finished, as a newer head never cancels a running build (point 2).
+  Its losses, retries and placement are decided, its orders stand in the desired state, both report routes take its reports, its image is published, and it counts in the occupancy of its device ([ADR-1452](1452-all-work-symmetric-across-eligible-runners.md)).
+- With nothing running, the job only asks whether a build runs: one read of the rules and one of each rule's newest row.
+- On again, the next pass judges the current heads and starts the waiting builds.
+- In both positions the job also decides the kept builds while no rule is in force: a lost one is found, and a waiting one of a removed rule ends `superseded` once the switch is on.
 
 ### 5. Migration of existing data
 

@@ -122,6 +122,8 @@ describe('the section "Heavy checks"', () => {
     expect(screen.getByText('Not started: the head was pushed over')).toBeVisible();
     expect(screen.getByText('Not started: the pull request is closed')).toBeVisible();
     expect(screen.getByTestId('ci.start.row.reason')).toHaveAttribute('data-reason', 'unknown_check');
+    // the section asks for the five it shows
+    expect(t.client.of(`GET ${startsPath(t.wg)}`)[0]!.target).toMatch(/&limit=5$/);
     const all = screen.getByTestId('ci.start.overview.remainder');
     expect(all).toHaveTextContent('Show all starts');
     expect(all).toHaveAttribute('href', `${PULL}/ci-starts/${t.wg}`);
@@ -267,8 +269,8 @@ describe('the sub-page of every start', () => {
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(22));
     const targets = t.client.of(`GET ${startsPath(t.wg)}`).map((call) => call.target);
     expect(targets).toEqual([
-      `${startsPath(t.wg)}?repo=dfxswiss%2Fagent&number=42`,
-      `${startsPath(t.wg)}?repo=dfxswiss%2Fagent&number=42&before=${first[19]!.id}`,
+      `${startsPath(t.wg)}?repo=dfxswiss%2Fagent&number=42&limit=20`,
+      `${startsPath(t.wg)}?repo=dfxswiss%2Fagent&number=42&limit=20&before=${first[19]!.id}`,
     ]);
     // the hub said that nothing older follows: no further page is read
     expect(screen.queryByTestId('ci.starts.all.rows.older')).toBeNull();

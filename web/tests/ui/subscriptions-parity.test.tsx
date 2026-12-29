@@ -12,10 +12,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { formatClock, localTimeZone } from '../../src/core/i18n/format';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
-import { KIND } from '../../src/core/credentials/subscriptions';
+import { type Subscription, SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
-import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
+import { STORED } from '../core/credentials/stored';
+import { credWorld, type CredWorld, storedRecord } from '../core/credentials/world';
 import { assertHubAnswer, assertServedPair, iso, listedReading, SUMMARY } from '../core/subscriptions/answer';
 import { actor } from '../core/log/world';
 import { mount } from './chat-world';
@@ -58,6 +59,10 @@ const ANSWER = fixture('contracts/fixtures/api/subscriptions-summary.response/va
   readonly at: string;
   readonly general: { readonly subscriptions: Account[] };
 };
+/** The hub's answer to the same readings of subscriptions of `family`: the hub computes both kinds alike, so what a
+ *  reader must see (`SHOWN`) is the same for each. */
+const answerOf = (family: string) =>
+  JSON.parse(JSON.stringify(ANSWER).replaceAll('"provider":"claude"', `"provider":"${family}"`)) as typeof ANSWER;
 const SHOWN = (
   fixture('tests/platform/hub/models/subscriptions-summary.shown.json') as {
     readonly variants: Record<'general' | 'fable', Shown>;
@@ -85,12 +90,15 @@ const NAMES: Readonly<Record<string, string>> = {
 /** The list and the records of the fixture's keys, as the browser finds them: `UNOPENED` is refused now, one the hub
  *  names `unverifiable` is written by somebody who may not, one of "View only" is measured only, a3 is used by an
  *  organization; every other one serves the pool. */
-async function world(): Promise<CredWorld> {
+async function worldOf({ kind, family }: Subscription): Promise<CredWorld> {
+  const answer = answerOf(family);
   const t = await credWorld();
   setPhase(t.store, 'unlocked');
   t.client.on('GET /v1/me/subscriptions', () => ({
     subscriptions: RECORDS.map((found) => ({
       id: found.key,
+      kind,
+      provider: family,
       owner_id: t.me.id,
       primary: found.key === PRIMARY,
       version: 1,
@@ -98,7 +106,7 @@ async function world(): Promise<CredWorld> {
       created_at: ANSWER.at,
       updated_at: ANSWER.at,
       // the reading each row of the hub's answer comes from (`listedReading`)
-      reading: listedReading(ANSWER as unknown as Record<string, unknown>, found.key),
+      reading: listedReading(answer as unknown as Record<string, unknown>, found.key),
     })),
   }));
   const stranger = await actor('no writer');
@@ -118,8 +126,8 @@ async function world(): Promise<CredWorld> {
           : { pool: true, orgs: [] };
     const record = await storedRecord(
       t,
-      KIND,
-      { ...SUBSCRIPTION, name: NAMES[found.key] ?? 'never shown', use },
+      kind,
+      { ...STORED[kind].body, name: NAMES[found.key] ?? 'never shown', use },
       {
         id: found.key,
         ...(found.key === PRIMARY && { author: t.device }),
@@ -128,9 +136,9 @@ async function world(): Promise<CredWorld> {
     );
     t.client.on(route, () => ({ owner_id: t.me.id, primary: found.key === PRIMARY, record }));
   }
-  t.client.on(SUMMARY, () => ANSWER);
+  t.client.on(SUMMARY, () => answer);
   // the real hub's answer and the list beside it are a pair the hub sends
-  assertHubAnswer(ANSWER as unknown as Record<string, unknown>);
+  assertHubAnswer(answer as unknown as Record<string, unknown>);
   await assertServedPair(t.client);
   return t;
 }
@@ -207,7 +215,10 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('the pages show the figures of the hub as they are', () => {
+describe.each(SUBSCRIPTIONS)('the pages show the figures of the hub for a $kind as they are', (entry) => {
+  const world = () => worldOf(entry);
+  const answer = answerOf(entry.family);
+
   it('with the switch "Fable" off and on', async () => {
     const t = await world();
     mount(t, PAGES, '/subscriptions/all');
@@ -257,7 +268,7 @@ describe('the pages show the figures of the hub as they are', () => {
     // ADR-703: the hub counts a shared subscription in "DFX Workspace"; page and tool list the own ones in the
     // chosen order and then the shared ones (`test_subsummary.py`, the same expected orders)
     const other = '0193002d-0000-7000-8000-00000000b0b0';
-    const withShared = structuredClone(ANSWER) as unknown as Record<'general' | 'fable', SharedVariant>;
+    const withShared = structuredClone(answer) as unknown as Record<'general' | 'fable', SharedVariant>;
     for (const variant of [withShared.general, withShared.fable]) {
       const template = variant.subscriptions.find((found) => found.key === a(2))!;
       variant.subscriptions.push({ ...template, key: other, source: 'shared' });
@@ -298,7 +309,7 @@ describe('the pages show the figures of the hub as they are', () => {
   it('shows no token file of an older hub, and every figure as without it', async () => {
     // a hub before 2026-12-27 lists the holder's token files after the own records (`operator:<label>`, its `entry`)
     const file = 'operator:seat-c';
-    const older = structuredClone(ANSWER) as unknown as Record<'general' | 'fable', SharedVariant>;
+    const older = structuredClone(answer) as unknown as Record<'general' | 'fable', SharedVariant>;
     for (const variant of [older.general, older.fable]) {
       const template = variant.subscriptions.find((found) => found.key === a(7))!;
       const entry = { label: 'seat-c', state: 'exhausted', readable: true, used_percent: 100, fetched_at: iso(NOW) };

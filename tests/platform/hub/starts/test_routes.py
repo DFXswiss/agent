@@ -39,6 +39,13 @@ from tests.platform.hub.starts.support import (
     unpin,
 )
 
+MODELS = [
+    {"model": OPUS, "model_label": "Claude Opus 5.5", "count": 3},
+    {"model": FABLE, "model_label": "Claude Fable 5.2", "count": 2},
+    {"model": None, "model_label": None, "count": 1},
+]
+"""The totals of the two tests that count the same sessions: each model with its name in the hub's catalog."""
+
 
 def _ids(body: dict[str, object], key: str = "tasks") -> list[str]:
     rows = body[key]
@@ -81,7 +88,8 @@ def test_the_whole_tree_comes_in_one_request(situation: Situation) -> None:
     assert nodes[grandchild]["parent_session_id"] == first
     assert nodes[great]["parent_session_id"] == grandchild  # three levels below the main session
     assert all(
-        set(row) == {"session_id", "task_id", "parent_session_id", "model_id", "created_at"} for row in nodes.values()
+        set(row) == {"session_id", "task_id", "parent_session_id", "model_id", "model_label", "created_at"}
+        for row in nodes.values()
     )
 
 
@@ -283,6 +291,7 @@ def test_the_creator_is_the_first_author_of_a_task_meta(situation: Situation) ->
         "task_id": host,
         "parent_session_id": None,
         "model_id": FABLE,
+        "model_label": "Claude Fable 5.2",
         "created_at": body["sessions"][_ids(body, "sessions").index(host_main)]["created_at"],
     }
 
@@ -396,7 +405,7 @@ def test_the_totals_name_every_model_most_used_first(situation: Situation) -> No
         session(situation, created, parent=main, model=model, at=now - timedelta(minutes=minutes))
     assert tree(situation, situation.scene.reader)["totals"] == {
         "sessions": 6,
-        "models": [{"model": OPUS, "count": 3}, {"model": FABLE, "count": 2}, {"model": None, "count": 1}],
+        "models": MODELS,
     }
 
 
@@ -443,7 +452,7 @@ def test_the_totals_are_the_same_uncut_and_cut_and_an_uncut_read_asks_once_less(
     assert (uncut["sessions_cut"], cut["sessions_cut"]) == (False, True)
     expected = {
         "sessions": 6,
-        "models": [{"model": OPUS, "count": 3}, {"model": FABLE, "count": 2}, {"model": None, "count": 1}],
+        "models": MODELS,
     }
     assert uncut["totals"] == expected
     assert cut["totals"] == expected

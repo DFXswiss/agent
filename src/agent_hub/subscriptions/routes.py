@@ -79,6 +79,9 @@ subscription keeps, in its transaction, the open decision of the sessions it con
 the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A new version of an organization's
 subscription by a browser or by a device's login continues the hosted orchestrators of its members that wait for an
 access (`agent_hub.sessions.model_retry.after_org_credential`, ADR-079); a device's renewal or re-seal continues none.
+A new version of a person's own subscription by a browser or the agent tool continues the owner's tasks that wait for
+an access the record gives by its use (`model_retry.after_own_record`), unless it says that the login stayed
+(`same_login`).
 """
 
 from __future__ import annotations
@@ -1093,6 +1096,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
         if owner.kind == records.ORG and change.stored:
             model_retry.after_org_credential(connection, owner.id, kind, now, effects)
+        elif change.stored and body.same_login is None:
+            model_retry.after_own_record(connection, owner.id, kind, now, effects)
         return change, account, owner.id, effects
 
     # a push may hold the audit lock and wait for the record this write holds (`accounts.NAME`)

@@ -103,12 +103,15 @@ COUNTED_SOURCES = {query_fields.ATTENTION[0]: query_fields.ATTENTION_CODES}
 attention record of each task as `a` (`_counted`), so `overview` and `situation` are read from that join."""
 
 
-OVERVIEW_SQL = (
-    "EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = ANY(%s)"
-    " AND NOT (a.category = %s AND a.reason = %s))"
-)
-"""A task of one overview of the open tasks (`agent_hub.attention.derive.OVERVIEW`, the start page's three numbers):
-its attention record has a category of the overview and is not `done/closed`."""
+OVERVIEW_SQL = "a.category = ANY(%s) AND NOT (a.category = %s AND a.reason = %s)"
+"""The attention record `a` of a task of one overview of the open tasks (`agent_hub.attention.derive.OVERVIEW`, the
+start page's three numbers): it has a category of the overview and is not `done/closed`."""
+RECORDED_SQL = "EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.wg_id = %s AND {}) IS TRUE"
+"""A task of the listed workgroup whose attention record meets a condition over `a` (a record carries its task's
+workgroup, which never changes). `IS TRUE` keeps the planner from joining the records: it reads the matching ones of the
+workgroup once into a hash, or probes one per task where they do not fit its memory. As a join, an order walked one
+probe per task until a rare match filled the page (`order=urgency` with `situation=merge` at 100,000 tasks: 90 ms
+against 39 ms this way, #4177, ADR-1191)."""
 
 DONE_SINCE_SQL = (
     "t.id = ANY(ARRAY(SELECT a.task_id FROM hub.task_attention a WHERE a.wg_id = %s AND a.category = %s"
@@ -155,27 +158,30 @@ class TicketFilter:
     closed_since: datetime | None = None
 
     def clauses(self, wg: UUID | None = None, org: UUID | None = None) -> tuple[list[str], list[Any]]:
-        """The SQL conditions over `hub.task t` and their parameters; `wg` is the listed workgroup, which
-        `closed_since` reads its tasks of (`DONE_SINCE_SQL`; only the list of one workgroup sets it), `org` the listed
-        organization, whose attention records alone are then read (`list_org_tasks`; a record carries its task's
-        organization)."""
+        """The SQL conditions over `hub.task t` and their parameters; `wg` is the listed workgroup, whose attention
+        records alone are then read (`RECORDED_SQL`, `DONE_SINCE_SQL`; only the list of one workgroup sets it), `org`
+        the listed organization, whose attention records alone are then read (`list_org_tasks`; a record carries its
+        task's organization)."""
         record, of = ("a.task_id = t.id", []) if org is None else ("a.org_id = %s AND a.task_id = t.id", [org])
         clauses: list[str] = []
         params: list[Any] = []
         if self.mine is not None:
             clauses.append(MINE_SQL)
             params.extend([self.mine] * 4)
+        recorded: list[tuple[str, Sequence[Any]]] = []
         if self.overview is not None:
-            clauses.append(OVERVIEW_SQL.replace("a.task_id = t.id", record))
-            params.extend([*of, list(OVERVIEW[self.overview]), DONE, CLOSED])
+            recorded.append((OVERVIEW_SQL, (list(OVERVIEW[self.overview]), DONE, CLOSED)))
         if self.situation is not None:
-            condition, values = situation_clause(self.situation)
-            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE {record} AND {condition})")
-            params.extend([*of, *values])
+            recorded.append(situation_clause(self.situation))
         if self.work_state is not None:
-            condition, values = work_state_clause(self.work_state)
-            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE {record} AND {condition})")
-            params.extend([*of, *values])
+            recorded.append(work_state_clause(self.work_state))
+        for condition, values in recorded:
+            if wg is not None:
+                clauses.append(RECORDED_SQL.format(condition))
+                params.extend([wg, *values])
+            else:
+                clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE {record} AND {condition})")
+                params.extend([*of, *values])
         if self.closed_since is not None:
             clauses.append(DONE_SINCE_SQL)
             params.extend([wg, DONE, CLOSED, self.closed_since])
@@ -197,9 +203,8 @@ class TicketFilter:
 URGENCY = "urgency"
 URGENCY_RANKS = {"low": 0, "normal": 1, "high": 2, "urgent": 3}
 RANK_SQL = "(CASE t.urgency WHEN 'urgent' THEN 3 WHEN 'high' THEN 2 WHEN 'normal' THEN 1 ELSE 0 END)"
-"""The rank of a task's urgency for `order=urgency` (ADR-108 section 2): the most urgent first."""
-_URGENCY_INDEX = rows.TASK_FIELDS.index("urgency")
-_ACTIVITY_INDEX = ORDERS["activity"][1]
+"""The rank of a task's urgency for `order=urgency` (ADR-108 section 2): the most urgent first. The index
+`task_wg_urgency` holds this expression, so a changed one needs an index of its own."""
 
 
 def encode_rank_cursor(rank: int, at: datetime, task: UUID) -> str:
@@ -319,6 +324,9 @@ def list_tasks(
     if sort:
         return query.ordered_page(connection, clauses, params, sort, before=before, limit=limit)
     if order == URGENCY:
+        if ticket is not None and ticket.urgency in URGENCY_RANKS:  # one rank: the index is read from there alone
+            clauses.append(f"{RANK_SQL} = %s")
+            params.append(URGENCY_RANKS[ticket.urgency])
         return _by_urgency(connection, clauses, params, before=before, limit=limit)
     if order == RANK:
         return _by_rank(connection, wg, clauses, params, before=before, limit=limit)
@@ -330,10 +338,10 @@ def list_tasks(
         clauses.append(f"({column}, t.id) < (%s, %s)")
         params.extend([at, task])
     params.append(limit + 1)
-    found = rows.task_rows(connection, " AND ".join(clauses), params, column)
+    found = rows.task_rows(connection, " AND ".join(clauses), params, ((column, True),))
     page = found[:limit]
     return {
-        "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
+        "tasks": with_attention(connection, [rows.task_row_json(row[:-1]) for row in page]),
         "next_before": encode_cursor(page[-1][at_index], page[-1][0]) if len(found) > limit else None,
     }
 
@@ -497,14 +505,13 @@ def _by_urgency(
         clauses.append(f"({RANK_SQL}, t.last_activity_at, t.id) < (%s, %s, %s)")
         params.extend([rank, at, task])
     params.append(limit + 1)
-    found = rows.task_rows(connection, " AND ".join(clauses), params, f"{RANK_SQL} DESC, t.last_activity_at")
+    order = ((RANK_SQL, True), ("t.last_activity_at", True))
+    found = rows.task_rows(connection, " AND ".join(clauses), params, order)
     page = found[:limit]
     last = page[-1] if len(found) > limit else None
     return {
-        "tasks": with_attention(connection, [rows.task_row_json(row) for row in page]),
-        "next_before": None
-        if last is None
-        else encode_rank_cursor(URGENCY_RANKS[last[_URGENCY_INDEX]], last[_ACTIVITY_INDEX], last[0]),
+        "tasks": with_attention(connection, [rows.task_row_json(row[:-2]) for row in page]),
+        "next_before": None if last is None else encode_rank_cursor(last[-2], last[-1], last[0]),
     }
 
 

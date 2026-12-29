@@ -4,7 +4,7 @@
 //
 // - `startChecks`: `POST /v1/workgroups/{wg}/ci-starts {repo, number, head_sha, checks}` for the head the hub keeps,
 //   never another one; the hub checks write rights, the head, the open pull request and its Review 1 again.
-// - `listStarts`: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&before=`, one page of the starts of the pull
+// - `listStarts`: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&limit=&before=`, one page of the starts of the pull
 //   request, newest first; `before` the last start of the page before (`cut`: older ones follow).
 // - `startErrorReason`: the reason of a refusal (`409 conflict` with `detail.reason`), else null.
 import { HubError } from '../net/signedFetch';
@@ -96,16 +96,17 @@ export async function startChecks(
   return found;
 }
 
-/** One page of the starts of the pull request in the workgroup, newest first, older than `before` when given; `cut`
+/** At most `limit` starts of the pull request in the workgroup, newest first, older than `before` when given; `cut`
  *  when older ones follow (the next page is before the last start). */
 export async function listStarts(
   context: Client,
   wg: string,
   repo: string,
   number: number,
+  limit: number,
   before: string | null = null,
 ): Promise<{ readonly starts: readonly CiStart[]; readonly cut: boolean }> {
-  const query = new URLSearchParams({ repo: repo.toLowerCase(), number: String(number) });
+  const query = new URLSearchParams({ repo: repo.toLowerCase(), number: String(number), limit: String(limit) });
   if (before !== null) query.set('before', before);
   const answer = await context.client.request('GET', `${starts(wg)}?${query.toString()}`);
   if (!isRecord(answer) || !Array.isArray(answer.starts) || typeof answer.cut !== 'boolean') return invalid();

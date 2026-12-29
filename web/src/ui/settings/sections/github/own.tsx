@@ -1,6 +1,7 @@
 // The user's own GitHub accounts as the settings section "GitHub" (`Accounts.tsx`, the first ten) and their list page
 // (`AccountsScreen.tsx`) show them: `useOwnAccounts` holds the accounts and their changes, `OwnAccountRow` is one of
-// them, `OwnNotices` says what failed, `OwnDialog` asks before one is disconnected.
+// them, `OwnNotices` says what failed (a release that did not follow, with the way to all of its workgroups,
+// `NotMovedAll.tsx`), `OwnDialog` asks before one is disconnected.
 import '../../../../core/i18n/lazy/github';
 import '../../../../core/i18n/lazy/identities';
 import { useCallback, useState } from 'react';
@@ -17,9 +18,10 @@ import {
 import { ReleaseNotMoved } from '../../../../core/github/release';
 import { PREVIEW } from '../../../../core/org/pages';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { type GithubNotMoved, setGithubNotMoved } from '../../../../core/store/slices/githubIdentities';
+import { Overview, OverviewList } from '../../../calm/Overview';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
-import { PageButtons, usePlacePages } from '../../../lists/PlacePages';
 import type { RowProps } from '../../../lists/WindowedList';
 import { Dialog } from '../../../screens/members/Dialog';
 import { type PagedList, usePagedList } from '../../../screens/members/usePagedList';
@@ -67,7 +69,7 @@ export interface OwnAccounts {
   readonly setOpen: (open: Open) => void;
   readonly busy: boolean;
   readonly failed: string | null;
-  readonly notMoved: ReleaseNotMoved | null;
+  readonly notMoved: GithubNotMoved | null;
   readonly remove: (identity: GithubIdentity) => void;
 }
 
@@ -85,8 +87,9 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   // "make primary" took the release off but could not write it again (`ReleaseNotMoved`): the workgroups to release it
-  // to again, whether the mark moved or not
-  const [notMoved, setNotMoved] = useState<ReleaseNotMoved | null>(null);
+  // to again, whether the mark moved or not; the store keeps them for their list page and the way back from it
+  const notMoved = useStore((state) => state.githubIdentities.notMoved, app.store);
+  const setNotMoved = (value: GithubNotMoved | null) => setGithubNotMoved(app.store, value);
   // a page of the user holds no company account (only those are owned by an organization)
   const listed = (list.rows ?? NONE).flatMap(({ identity }) => (identity.status === 'company' ? [] : [identity]));
   // the account being connected again stays, as it was read, when a later read no longer names it on the pages read:
@@ -110,7 +113,7 @@ export function useOwnAccounts(limit: number, version: unknown = null): OwnAccou
       refresh();
     } catch (caught) {
       if (caught instanceof ReleaseNotMoved) {
-        setNotMoved(caught);
+        setNotMoved({ wgs: caught.wgs, promoted: caught.promoted });
         refresh();
       } else setFailed(requestErrorCode(caught));
     } finally {
@@ -262,24 +265,46 @@ export function OwnLoadFailed({ code, onRetry }: { readonly code: string; readon
   );
 }
 
-/** The workgroups to release the connection to again: at most 50 (`MAX_GITHUB_WGS`), ten at a time in this place. */
-function NotMoved({ notMoved }: { readonly notMoved: ReleaseNotMoved }) {
+/** The list page of the workgroups to release the connection to again (`AccountsScreen.tsx`). */
+export const NOT_MOVED_LIST = 'release-again';
+
+const wgKey = (wg: string): string => wg;
+const wgAttributes = (wg: string) => ({ 'data-testid': `github.accounts.release-not-moved.${wg}` });
+
+function NotMovedRow({ item: wg }: RowProps<string>) {
   const { t } = useI18n();
   const releasable = useReleasable();
-  const pages = usePlacePages(notMoved.wgs);
+  return (
+    <WorkgroupLabel
+      org={releasable.get(wg)}
+      wg={wg}
+      format={(workgroup, org) => t('github.release.workgroup', { workgroup, org })}
+    />
+  );
+}
+
+/** The first workgroups to release the connection to again (at most 50, `MAX_GITHUB_WGS`), the way to all. */
+function NotMoved({ notMoved }: { readonly notMoved: GithubNotMoved }) {
+  const { t } = useI18n();
   return (
     <div role="alert" data-testid="github.accounts.release-not-moved" data-promoted={notMoved.promoted}>
       <p>{t(notMoved.promoted ? 'identities.release-not-moved' : 'identities.release-not-given-back')}</p>
-      {pages.shown.map((wg) => (
-        <p key={wg} className="pl-4" data-testid={`github.accounts.release-not-moved.${wg}`}>
-          <WorkgroupLabel
-            org={releasable.get(wg)}
-            wg={wg}
-            format={(workgroup, org) => t('github.release.workgroup', { workgroup, org })}
-          />
-        </p>
-      ))}
-      <PageButtons pages={pages} testId="github.accounts.release-not-moved" />
+      <Overview
+        total={notMoved.wgs.length}
+        allTo="/settings/connections/github"
+        filters={{ list: NOT_MOVED_LIST }}
+        testId="github.accounts.release-not-moved.overview"
+      >
+        <OverviewList<string>
+          items={notMoved.wgs}
+          getKey={wgKey}
+          Row={NotMovedRow}
+          rowAttributes={wgAttributes}
+          label={t('identities.release-again.title')}
+          framed={false}
+          testId="github.accounts.release-not-moved.list"
+        />
+      </Overview>
     </div>
   );
 }
