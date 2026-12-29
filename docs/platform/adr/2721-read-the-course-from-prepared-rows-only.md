@@ -82,7 +82,7 @@ Neither the page size nor autovacuum caused it; the first reads of a server that
    It watches the sockets: when the server closes one, the pool checks its idle connections at once, before a borrower meets a broken one.
    While the database does not answer it tries one connection every 20 ms; then it opens the others one after the other, 30 ms apart, or without a pause while a borrower waits.
    A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up and without a rehearsal.
-   Since #4275 two small statements read the system catalogs on it first (`agent_hub.db.pool.configure_cold`), so the borrower's first statement does not carry that read.
+   Its first statement therefore reads the system catalogs as well, an open violation of ADR-1191 after a restart of the database's machine ([V16.PR4284](../hub-call-inventory/V16.PR4284.md)).
    One that replaces a connection of the pool's highest age (an hour) is warmed as at the start.
    The number of connections stays at 10 per lane: the pool still decides how many there are and asks for each.
    The thread uses the public interface of psycopg_pool alone (`connection_class`, `kwargs`, `num_workers`, `check`, `get_stats`); the two private names the hub's pool needs stay in `HubPool`.
@@ -139,12 +139,15 @@ Rejected:
 - The warm-up of every connection before it is lent after such a restart: 87 to 158 ms of the first request on one core; with the thread of decision 9 and the warm-up 10 of 640 requests went over 100 ms, without it none.
 - psycopg_pool's own opening: it pauses 1, 2, 4 seconds and so on after an attempt that failed, so the first request after 8 seconds of downtime took 5.4 to 6.7 seconds.
 - Always a pause between two openings, also while a borrower waits: with six requests at once after a cold restart 19 of 72 went over 100 ms on four cores instead of 11; on one core the slowest was lower (193 ms instead of 289 ms), and more went over (31 of 48 instead of 27).
+- Small reads of the system catalogs on a connection before a borrower gets it (#4275, taken out again by #4284): with six requests at once and an empty page cache 64 of 1,149 went over 100 ms instead of 27 of 1,112 on one core.
+  No variant of them kept every request within 100 ms ([V16.PR4284](../hub-call-inventory/V16.PR4284.md)).
 
 ## Consequences
 
 - An own record with a former owner has no value before the caller's first sample, where a value of the former owner stood for some spans.
 - A subscription keeps one row more per owner.
-- After a restart of the database under a running hub a single request took at most 65 ms on one core and 58 ms on four ([F-PR2721](../hub-call-inventory/F-PR2721.md)).
+- After a restart of the database under a running hub a single request took at most 65 ms on one core and 58 ms on four ([F-PR2721](../hub-call-inventory/F-PR2721.md)), measured on 2026-12-25.
+  On 2026-12-29, on other machines and with an empty page cache, it took at most 88.8 ms on one core and 111.4 ms on four, where 4 of 849 went over 100 ms ([V16.PR4284](../hub-call-inventory/V16.PR4284.md)): a remaining violation too.
 - Of six requests at once right after such a restart with an empty disk cache some still go over 100 ms: 11 of 72 on four cores, at most 138 ms.
   Each of them meets a new connection without caches and reads from the disk, at the same time as the other five.
   That is a remaining violation of ADR-1191; this decision does not excuse it.
