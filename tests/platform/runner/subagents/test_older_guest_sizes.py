@@ -58,7 +58,14 @@ def test_every_gate_of_an_answer_has_its_older_form() -> None:
 def test_a_guest_before_the_base_gets_the_push_result_without_it() -> None:
     """Finding 3 of Review 2 of #4172: the push result's `base`, the default branch's head the walk passed over, is left
     out for a guest without `PUSH_BASE`, which knows `before` and `boundaries`; any other result stays as it is."""
-    pushed: dict[str, Any] = {"branch": "b", "sha": "a" * 40, "url": "u", "before": None, "boundaries": [], "base": None}
+    pushed: dict[str, Any] = {
+        "branch": "b",
+        "sha": "a" * 40,
+        "url": "u",
+        "before": None,
+        "boundaries": [],
+        "base": None,
+    }
     answer = {"operation_id": "o", "status": "succeeded", "result": pushed}
     assert guest_features.without_push_base(answer)["result"] == {
         key: value for key, value in pushed.items() if key != "base"

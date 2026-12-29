@@ -181,7 +181,7 @@ def test_a_push_through_the_platform_counts_before_any_involvement_row(
     branch, sha = head_of(checkpoints)
     _task, session = checkpoints.outbox.session()
     base = on_line(checkpoints)
-    proof = {"before_sha": None, "boundaries": [], "base_sha": base}
+    proof: dict[str, Any] = {"before_sha": None, "boundaries": [], "base_sha": base}
     body: dict[str, Any] = {
         "the head": {"repo": OTHER, "branch": branch, "head_sha": sha, **proof},
         "the branch": {"repo": OTHER, "branch": branch, "head_sha": "e" * 40, **proof},

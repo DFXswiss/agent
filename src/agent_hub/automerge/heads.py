@@ -10,9 +10,9 @@ transition (`written`, `agent_runner.contexts.involvement.written`), and the hub
 as the operation's end (`published`):
 
 - `{repo, branch, head_sha, before_sha, boundaries, base_sha}` of a push for a listed core repository of the
-  operation's organization: a row with the boundaries (`agent_runner.github.push.boundaries`: walking all parents from the head
-  down to the default branch as GitHub has it, the device passes over the task's own commits, `results.own_commits`,
-  and names every commit where that stops, at most four);
+  operation's organization: a row with the boundaries (`agent_runner.github.push.boundaries`: walking all parents from
+  the head down to the default branch as GitHub has it, the device passes over the task's own commits,
+  `results.own_commits`, and names every commit where that stops, at most four);
 - the same without `boundaries` (a device that cannot name them, a rebase, a creation of a branch): a row without
   proof;
 - `{}` (the write named no listed core repository, or a rebase found the branch up to date), or no `written` at all (a
