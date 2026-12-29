@@ -2456,9 +2456,9 @@ _UNTOLD_COUNT = (
 """The number of the links of a workgroup `untold` shows: the rows of `_UNTOLD` for the whole workgroup with its two
 decisions (a told conflict is none; `since` past the bound) in SQL, without the newest main session and the device's
 presence, which decide only the reason - and the closed task's links of `_UNREAD`.
-`agent_hub.contexts.store.untold_count_of` takes it, with the counted-link condition of `agent_hub.contexts.same`, for
-`untold` of the open list's `counts` (ADR-1191 section 6), so a pull request whose links of a closed task are marked
-same counts once there as well, by the link the open list shows."""
+The job `contexts.link_states` (`agent_hub.contexts.linkstates`) takes its links instead of their number and stores
+`untold` of each counted open link, so a pull request whose links of a closed task are marked same counts once in the
+open list's `counts` as well, by the link the list shows."""
 
 
 TASKS_SCOPE = (

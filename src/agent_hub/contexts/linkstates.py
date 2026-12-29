@@ -19,8 +19,10 @@ that applies:
 A state only a device reports, `clean` or `conflict`, never makes a link open: the hub does not know its pull request.
 
 A link is tied to its pull request by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
-by its name in the clear (`hub.pr_link_pull`). Why a state is unknown (`_reason_of`): `not_core` (the repository is no
-longer listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `not_tied`.
+by the pull request its conflict watch kept, where the hub's own record ties that to the link's task (as
+`watch.reader_ended`), else by its name in the clear (`hub.pr_link_pull`). Why a state is unknown (`_reason_of`):
+`not_core` (the repository is no longer listed, or the installation does not reach it), `read_failed`, `not_read_yet`,
+`not_tied`.
 A short failure of the reader (`core_repo.read_failure`, a throttle) leaves an open pull request open; a repository
 GitHub does not let the hub read (`read_error`) makes it unknown.
 
@@ -195,11 +197,15 @@ def _facts_sql() -> str:
         " AND o.tag = l.tag)"
         " FROM (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND (epoch, tag) IN"
         " (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[])) OFFSET 0) l"
-        " LEFT JOIN LATERAL (SELECT w.state, w.checked_at FROM hub.pr_link_watch w WHERE w.wg_id = l.wg_id"
-        " AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
+        " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
+        " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
         " LEFT JOIN LATERAL (SELECT q.org_id, q.repo, q.number, q.state, q.read_at, q.read_error"
         " FROM hub.pr_link_pull q WHERE q.wg_id = l.wg_id AND q.epoch = l.epoch AND q.tag = l.tag LIMIT 1) p ON true"
-        f" LEFT JOIN LATERAL ({merge_requests.NEWEST_ROW}) x ON true"
+        f" LEFT JOIN LATERAL ({merge_requests.NEWEST_ROW}) nr ON true"
+        # a name the conflict watch kept counts only where the hub's own record ties it to the link's task
+        " LEFT JOIN LATERAL (SELECT nr.repo_id, nr.number WHERE nr.repo_id IS NOT NULL UNION ALL"
+        " SELECT k.repo_id, k.number WHERE nr.repo_id IS NULL AND EXISTS (SELECT 1 FROM hub.core_pull_task e"
+        " WHERE e.repo_id = k.repo_id AND e.number = k.number AND e.task_id = l.task_id)) x ON true"
         " LEFT JOIN LATERAL (SELECT y.* FROM hub.core_repo y WHERE CASE WHEN x.repo_id IS NOT NULL "
         "THEN y.id = x.repo_id ELSE y.org_id = p.org_id AND y.full_name = p.repo END"
         " ORDER BY y.unlisted_at IS NULL DESC LIMIT 1) r ON true"

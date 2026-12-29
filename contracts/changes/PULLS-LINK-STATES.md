@@ -42,7 +42,7 @@ Each field is present in every row of the route and in the read of one link (`GE
 - `state`: `open`, `ended` or `unknown`.
 - `state_reason`: null while `open`; `merged` or `closed` while `ended`; while `unknown` one of
   - `not_core`: the hub does not read the repository of the pull request;
-  - `not_tied`: no device and no member named the pull request of the link to the hub;
+  - `not_tied`: no device and no member named the pull request of the link to the hub, or only the conflict watch of a device did and no record of the hub ties that pull request to the link's task;
   - `not_read_yet`: the hub reads the repository, and holds no row of the pull request yet;
   - `read_failed`: the hub tried to read the pull request and could not.
 - `opened_at`: time, the start of the age.

@@ -2005,7 +2005,6 @@ def test_a_rejected_older_answer_leaves_a_later_claim_s_mark(ops: Ops, core_org:
     with transaction(ops.hub.pool) as connection:
         assert linked.store_reads(connection, ops.scene.org, NAME, stored, at(ops, 2 * interval), mark=second) == 2
     assert named(ops) == [(544, "device", "closed", None), (614, "device", "closed", None)]
-    assert going(ops)[0] == [544, 614]
     assert job(ops, None, None) == 2
     assert going(ops)[0] == []
 

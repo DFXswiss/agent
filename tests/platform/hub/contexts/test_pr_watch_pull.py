@@ -575,6 +575,10 @@ def test_a_closed_tasks_link_takes_the_end_the_hubs_reader_keeps(
     # a pull request the hub's records do not tie to the task is no source: the row stays
     jobs.pr_watch_outcomes(context)
     assert watch_row(checkpoints) == seeded
+    # nor does it say the link's stored state: the hub knows no state of it, and no list shows it as open
+    assert open_list(checkpoints)["counts"]["open"] == 0
+    assert desk.rows("SELECT state, reason FROM hub.pr_link_state") == [("unknown", "not_tied")]
+    assert watch_row(checkpoints) == seeded
     tied(checkpoints, repo_id, task)
     # nor is a reader that does not keep the repository current
     desk.execute("UPDATE hub.core_repo SET read_error = 'not_installed' WHERE id = %s", repo_id)

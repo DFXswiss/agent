@@ -6,7 +6,7 @@ outcome on every row and the counts on the task row (contracts/changes/PR-LINKS.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -739,6 +739,9 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
     )
     # the merge account: a GitHub record of the organization enabled for the workgroup, and the workgroup switched on
     merge_account(checkpoints)
+    # the rows below are aged by the database's time, so the hub's clock is set to it
+    clock = checkpoints.outbox.hub.clock
+    clock.advance((datetime.now(UTC) - clock()).total_seconds())
     stopped = ("stopped", False, None)
     kinds = [
         # (task, session, created, watch state, checked, conflict since, told, outcome, setting,
