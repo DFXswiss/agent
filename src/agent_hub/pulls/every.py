@@ -3,7 +3,7 @@ order of 2026-12-22; the feature `pulls_one_page`): `GET /v1/orgs/{org}/pulls/op
 "Pull Requests".
 
 The rows are exactly the pull requests `agent_hub.pulls.overview.counts` counts - every open pull request GitHub lists
-of a repository of the setting whose read is current, drafts, every author and base, with or without a task. The list
+of a repository of the setting with a current count, drafts, every author and base, with or without a task. The list
 selects, sorts and answers what the job `coordinator.next_steps` stored (`agent_hub.pulls.shown`, ADR-1516 section 13,
 KONZEPT E-101) and works out nothing:
 
@@ -22,14 +22,15 @@ KONZEPT E-101) and works out nothing:
 `form` (`FORM`) asks for this answer. A request without it comes from a client from before #4386 - a page that was open
 during the deployment - and gets the words that client knows until it is loaded again (`_former`): one state `review`
 for `shown.REVIEWS`, no actor `session` or `hub`, and a number for every total, the stored one. Nothing is counted for
-it: a set of filters the hub stores no figure for, and one that client does not know (`Filter.present`), is
-`409 client_outdated`, whose text asks to load the page again. The filter `state=review` of a kept address means both
-states of `shown.REVIEWS` with either form, with a stored figure of its own.
+it: a set of filters the hub stores no figure for, and one that client does not know (`Filter.present`), is `409
+client_outdated`, whose text asks to load the page again. So is a `person` other than `none`, here and in the three
+other reads of the page: that client means the person's pull requests of every workgroup the caller reads. The filter
+`state=review` of a kept address means both states of `shown.REVIEWS` with either form, with a stored figure of its own.
 
 `total` is the stored figure with exactly the filters of the request, which the hub keeps for a scope, an age and a
 kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters, for a `repo`
-without a current read and while no repository has a current count, when a page goes on by `more` and `next` alone.
-`uncounted` names the repositories of the setting without a current read, whose pull requests no row holds. The filters
+without a current count and while no repository has a current count, when a page goes on by `more` and `next` alone.
+`uncounted` names the repositories of the setting without a current count, whose pull requests no row holds. The filters
 are the hub's, checked by the route: `kind`, `repo` (an entry of the setting, any case, else `404 not_found`), `state`,
 `next`, the scope `wg` and `person` (`overview.scope`), `person=none` (without a responsible task), `age` (`AGES`: open
 for longer than a day, a week or 30 days; while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age

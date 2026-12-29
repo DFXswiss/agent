@@ -18,7 +18,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.features import Switches
-from agent_hub.pulls import age, history
+from agent_hub.pulls import age, every, history
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
@@ -54,6 +54,7 @@ def seed(desk: Desk) -> Seed:
 
 def read(desk: Desk, route: str, status: int = 200, **params: str) -> Json:
     extensions = NOT_CONTRACT if status != 200 else {}
+    params |= {"form": every.FORM} if "person" in params else {}
     response = desk.scene.reader.browser.get(
         f"/v1/orgs/{desk.scene.org}/pulls/{route}", params=params, extensions=extensions
     )
@@ -132,7 +133,7 @@ def test_the_list_of_every_open_pull_request_and_its_total_follow_each_age(desk:
         assert {(row["repo"], row["number"]) for row in found["pulls"]} == expected, choice
         assert found["total"] == len(expected) == read(desk, "open-counts", age=choice)["total"]
         scope = {"age": choice, "wg": world.wg, "person": world.writer}
-        mine = read(desk, "open-all", form="2", **scope)
+        mine = read(desk, "open-all", **scope)
         writers = [number for number in older if number in WRITERS]
         assert sorted(row["number"] for row in mine["pulls"]) == writers, choice
         assert mine["total"] == len(writers) == read(desk, "open-counts", **scope)["total"]

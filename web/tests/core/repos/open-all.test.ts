@@ -55,7 +55,7 @@ describe('the query of one page', () => {
 
   it('names the workgroup only with a person', () => {
     const search = (person: string | null) => openAllQuery({ kind: 'feature', person, wg: 'w' }, null).toString();
-    expect(search('p')).toBe('person=p&wg=w');
+    expect(search('p')).toBe('person=p&form=2&wg=w');
     expect([search(null), search(''), search('none')]).toEqual(['', '', 'person=none']);
   });
 });
@@ -243,8 +243,10 @@ describe('a hub from before the present form of the answer', () => {
     for (const [name, read] of Object.entries(reads)) {
       let present = false;
       t.client.on(`GET /v1/orgs/${t.org}/pulls/${name}`, (_body: unknown, target: string) => {
-        if (!present && new URL(target, 'https://hub.example').searchParams.has('wg'))
-          throw new HubError('request_invalid', 400);
+        const query = new URL(target, 'https://hub.example').searchParams;
+        // the present hub refuses a person without the form, as it does the page from before (Review 1 of #4386)
+        if (present && query.has('person') && query.get('form') !== '2') throw new HubError('client_outdated', 409);
+        if (!present && (query.has('wg') || query.has('form'))) throw new HubError('request_invalid', 400);
         return { ...answers[name], ...(present && { counted_at: null, counts: {} }) };
       });
       for (const wg of ['w', null])

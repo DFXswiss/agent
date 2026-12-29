@@ -247,7 +247,7 @@ def test_after_the_fix_a_refused_private_repository_gets_its_fresh_facts_and_cou
         with writer.transaction():
             pulls = [row[0] for row in writer.execute("SELECT id FROM hub.core_pull WHERE state = 'open'").fetchall()]
             nextstore.keep(writer, pulls, scene.clock(), records=False)
-            shown.settle(writer, UUID(ORG), scene.clock(), checked=True)
+            shown.settle(writer, UUID(ORG), scene.clock())
             answer = overview.counts(writer, UUID(ORG))
         return {name: answer[name] for name in ("repos", "total", "uncounted")}
 

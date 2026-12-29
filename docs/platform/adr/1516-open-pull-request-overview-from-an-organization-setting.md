@@ -329,8 +329,8 @@ Until then a request worked out state, blockers, next actor, age, totals and the
 What is stored (migration `20261229140500_pull_figures`):
 
 - `hub.core_pull_shown`, one row per open pull request: its state, blockers, next actor, next step (ADR-3368), age class, kind, responsible task with workgroup and person, and whether it counts.
-  It counts while it is open, of a repository of the setting, and the read of that repository is current (section 3).
-- `hub.core_pull_counted`, one row per organization: the repositories of the setting, whether each read is current, how many they are and how many have no current read, how many open pull requests have no row yet, whether the totals are known, and when the hub last checked the figures against the rows.
+  It counts while it is open and of a repository of the setting with a current count.
+- `hub.core_pull_counted`, one row per organization: the repositories of the setting, whether each has a current count and when a pass last worked out all of it, how many they are and how many have none, whether the totals are known, and when the hub last checked the figures against the rows.
   The first save of a setting writes it with no repository counted, so no request works out a state of "not counted yet".
 - `hub.core_pull_figure`: the figures of a scope, an age and a kind: open, per state, per next actor, per repository, and without a responsible task.
 - `hub.core_pull_open_slot`, `hub.core_pull_open_point` and `hub.core_pull_open_window`: the chart's slots, its points per scope, and what the page says beside its line.
@@ -345,23 +345,26 @@ The rules:
   The job moves a row to its next class when it passes the bound; no request compares a time.
 - A total is answered only where a stored figure has exactly the filters of the request: scope, age and kind with at most one of state, next actor, repository or "no task".
   Any other combination has `total` null, and its list goes on by `more` and `next`.
-- Whether a repository's read is current is stored, and the job changes it, so a request compares no time with 600 seconds.
+- Whether a repository has a current count is stored, and the job changes it, so a request compares no time with 600 seconds.
 - A list and its total come from one snapshot of the database, and the job writes rows and figures in one transaction, so they agree at every moment.
 
 The job `coordinator.next_steps` writes the rows and figures every five seconds:
 
 - For each page of 50 pull requests it reads the facts, derives the next step and stores the step, the facts and the figures in one transaction.
   So the next actor and the step of [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) come from one derivation.
-- At the end of a pass it settles each organization: which reads are current, which rows count, and every figure counted again from the rows.
+- At the end of a pass it settles each organization: which repositories have a current count, which rows count, and every figure counted again from the rows.
 - Each of these transactions reads one snapshot of the database (`REPEATABLE READ`), so the facts of one head never stand beside the step of another.
 - The step stands in the row of the facts: a hub of the release before still writes its own into `hub.core_pull_next` during a deployment, and the lists read nothing of it.
 - An advisory lock per organization, taken before the first read, lets two hubs of a deployment write one after the other; no request takes it.
   No statement waits for it: a hub that finds it taken ends its transaction and tries again with a new snapshot, three times, a tenth of a second apart; then the page waits for its next pass.
   Where the other hub stored something since the snapshot, PostgreSQL refuses to write over it, and the page is read again.
-- A repository without a count gets one only once each of its open pull requests has a row, so a first pass that failed is never shown as a count of the rest.
+- A repository has a current count while its read is current (section 3) and a pass worked out every one of its open pull requests within the last 10 minutes.
+  So it gets its first count only once each of them has a row, and a first pass that failed is never shown as a count of the rest.
   In a counted one a new pull request that has no row yet is missing in the list and its total alike.
-- A pull request that cannot be worked out keeps its last row and hides no other; `counted_at` of its organization then stays where it was, so the age of the last complete check is visible.
-  The other organizations' moves on, and no snapshot of the chart becomes partial for it: that one needs the figures checked against the rows, which each pass does.
+- A pull request that cannot be worked out keeps its last row and hides no other: a kept row says what held when the hub last worked it out, with the age, person and state of that time.
+  `counted_at` of its organization then stays where it was, so the age of the last complete check is visible, and the other organizations' moves on.
+  After 10 minutes without a pass that worked out all of its repository that one has no current count any more: it is one of `uncounted`, its count is null and its rows are in no list, until a pass works out all of it again.
+  So no kept row is shown as a present one without an end, and the chart does not read these rows at all.
 
 The state "review" is split in two: `review_defects` when Review 1 or Review 2 found defects at the head, `review_missing` when none did and one is missing.
 The two need different work, so one figure for both led nobody anywhere.
@@ -370,14 +373,17 @@ A page that was open during the deployment runs a client that knows neither the 
 So the present client asks for the present words with `form=2`, as this repository does with a field an older side does not know (contracts/changes/PR-3378.md); without it the hub answers in the former words.
 A former client expects a number for every total, and no request counts one, not for it either.
 So without `form` the hub answers only the filters whose total it stores, and refuses every other set of filters, and every value only the present form knows, with `409 client_outdated`: that page shows a failed read until it is loaded again.
+A person's figures are of one workgroup now, where that page means the sum over every workgroup the caller reads.
+So without `form` a chosen person is `409 client_outdated` in all four reads, and never answered with other figures under the same filter.
 The other way round, the present client asks a hub from before only for what that hub means the same by; a person's figures of one workgroup and either state of a review it cannot answer, and the read fails instead of showing a wider list.
 The filter `state=review` of a kept address stays and means both states, with a stored figure.
 
 The chart:
 
-- A snapshot copies the stored figures of its moment and is complete only while every read is current, every open pull request has a row and the figures were checked within the last minute.
-  That check is of an earlier moment, so the job also compares in its own snapshot of the database: every open pull request of the setting as it is now is counted, and every counted row is of one.
-  A pull request that opened or closed and a setting that changed since the check therefore never leave a wrong complete count.
+- A snapshot is append-only, so it copies no stored figure: those are up to a pass older than its moment, and keep the last facts of a pull request that cannot be worked out.
+  The job counts the open pull requests of the setting itself, with the workgroup and person of their responsible tasks and their ages at that moment, in one snapshot of the database and 500 per statement.
+  A changed person or responsible task, a crossed age, a pull request that opened or closed and a changed setting therefore never leave a wrong count.
+  It is complete only while the read of every repository of the setting is current at that moment.
   Else the job tries again until the last three minutes of the slot, and keeps a partial one then.
 - An advisory lock per organization, a different one from that of the figures, lets two hubs of a deployment write the history one after the other.
   Each transaction takes it first and none waits for it: a hub that finds it taken leaves the organization to a later pass.

@@ -681,8 +681,8 @@ core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside
 core_pull_shown: corepulls | pull_id:uuid org_id:uuid repo_id:uuid number:number counted:flag state:code rank:number
   blockers:codes next:code age_hours:number release:flag task_id:uuid wg_id:uuid person_id:uuid created_at:time
   changed_at:time wgs:uuids work:json outside:json stored_at:time
-core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number uncovered:number known:flag
-  settled_at:time counted_at:time
+core_pull_counted: corepulls | org_id:uuid repos:json size:number uncounted:number known:flag
+  counted_at:time
 core_pull_figure: corepulls | id:number org_id:uuid wg_id:uuid person_id:uuid age:code kind:code name:code key:code
   value:number stored_at:time
 core_pull_open_slot: corepulls | org_id:uuid slot:time state:code state_aged:code

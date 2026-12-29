@@ -376,11 +376,11 @@ describe('the age in the core', () => {
       null,
     ]);
     expect(historyTarget('o', 7, null, '3d')).toBe('/v1/orgs/o/pulls/open-history?days=7&age=3d');
-    expect(historyTarget('o', 7, 'p')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=p');
+    expect(historyTarget('o', 7, 'p')).toBe('/v1/orgs/o/pulls/open-history?days=7&person=p&form=2');
     const t = await taskWorld();
     await scene(t);
     expect((await loadOpenCounts(t.context, t.org, t.me.id, '7d')).total).toBe(0);
-    expect(reads(t, '/open-counts').at(-1)).toContain(`person=${t.me.id}&age=7d`);
+    expect(reads(t, '/open-counts').at(-1)).toContain(`person=${t.me.id}&form=2&age=7d`);
     expect((await loadOpenCounts(t.context, t.org)).total).toBe(2);
     expect(reads(t, '/open-counts').at(-1)!.endsWith('/open-counts')).toBe(true);
     expect((await loadOpenList(t.context, t.org, 'example-org/app', null, null, '3d')).open).toBe(1);

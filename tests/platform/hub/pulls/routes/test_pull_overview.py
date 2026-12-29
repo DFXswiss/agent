@@ -21,7 +21,7 @@ from agent_hub import github_access
 from agent_hub.coordinator import nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import overview, sync, tasks
+from agent_hub.pulls import every, overview, sync, tasks
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -60,6 +60,11 @@ def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None, *, counted
     if status == 200 and counted:
         count(desk)
     return dict(response.json())
+
+
+def formed(params: dict[str, Any]) -> dict[str, Any]:
+    """The query as the present client sends it: with `form` where it names a person (`routes._person_form`)."""
+    return {**params, "form": every.FORM} if "person" in params else params
 
 
 def plain(answer: Json) -> Json:
@@ -479,7 +484,7 @@ def test_the_volume_seed_keeps_the_read_of_its_core_repository_current(
 def open_list(desk: Desk, status: int = 200, actor: Any = None, **params: str) -> Json:
     extensions = NOT_CONTRACT if status != 200 else {}
     response = (actor or desk.scene.reader).browser.get(
-        f"/v1/orgs/{desk.scene.org}/pulls/open-list", params=params, extensions=extensions
+        f"/v1/orgs/{desk.scene.org}/pulls/open-list", params=formed(params), extensions=extensions
     )
     assert response.status_code == status, response.text
     return dict(response.json())
@@ -608,7 +613,7 @@ def test_a_short_answer_names_the_first_repositories_and_the_figures_of_the_whol
 
     def short(status: int = 200, **params: str) -> Json:
         extensions = NOT_CONTRACT if status != 200 else {}
-        response = desk.scene.reader.browser.get(counts_path(desk), params=params, extensions=extensions)
+        response = desk.scene.reader.browser.get(counts_path(desk), params=formed(params), extensions=extensions)
         assert response.status_code == status, response.text
         return dict(response.json())
 
@@ -725,7 +730,7 @@ def test_the_counts_filter_by_a_workgroup_and_the_responsible_person_in_it(desk:
     path = counts_path(desk)
 
     def counted(actor: Any = None, **params: str) -> tuple[dict[str, Any], Any, Any]:
-        response = (actor or desk.scene.reader).browser.get(path, params=params)
+        response = (actor or desk.scene.reader).browser.get(path, params=formed(params))
         assert response.status_code == 200, response.text
         answer = response.json()
         return {row["repo"]: row["open"] for row in answer["repos"]}, answer["total"], answer["uncounted"]
@@ -755,18 +760,21 @@ def test_the_counts_filter_by_a_workgroup_and_the_responsible_person_in_it(desk:
     assert counted(desk.scene.admin, **hidden) == ({"example-org/app": 1, "example-org/lib": 0}, 1, 0)
     assert counted(desk.scene.admin, wg=wg, person=writer)[1] == 4
     # for the reader that workgroup is not found, as one that does not exist, on every read that takes it
-    routes: dict[str, Json] = {"open-counts": {}, "open-list": {"repo": "example-org/app"}, "open-all": {"form": "2"}}
-    for route, extra in {**routes, "open-history": {}}.items():
+    repo = {"repo": "example-org/app"}
+    routes: dict[str, Json] = {"open-counts": {}, "open-list": repo, "open-all": {}, "open-history": {}}
+    for route, extra in routes.items():
         for unknown in (w["hidden"], seed.id()):
             for more in ({}, {"person": writer}):
                 refused = desk.scene.reader.browser.get(
                     f"/v1/orgs/{desk.scene.org}/pulls/{route}",
-                    params={"wg": unknown, **more, **extra},
+                    params={"wg": unknown, **more, **extra, "form": every.FORM},
                     extensions=NOT_CONTRACT,
                 )
                 assert (refused.status_code, refused.json()["error"]) == (404, "not_found"), route
         malformed = desk.scene.reader.browser.get(
-            f"/v1/orgs/{desk.scene.org}/pulls/{route}", params={"wg": "x", **extra}, extensions=NOT_CONTRACT
+            f"/v1/orgs/{desk.scene.org}/pulls/{route}",
+            params={"wg": "x", **extra, "form": every.FORM},
+            extensions=NOT_CONTRACT,
         )
         assert malformed.json() == {"error": "request_invalid", "detail": {"pointers": ["/wg"]}}, route
 
@@ -781,17 +789,41 @@ def test_a_person_without_a_workgroup_is_that_person_in_the_default_workgroup(de
     task = seed.task(default, w["writer"])
     seed.insert("core_pull_task", {**link, "task_id": task, "role": "created", "source": "operation", "at": seed.now})
     count(desk)
-    alone = get(desk, f"{counts_path(desk)}?person={w['writer']}", actor=desk.scene.admin)
+    alone = get(desk, f"{counts_path(desk)}?person={w['writer']}&form=2", actor=desk.scene.admin)
     assert alone["total"] == 1
-    assert alone == get(desk, f"{counts_path(desk)}?wg={default}&person={w['writer']}", actor=desk.scene.admin)
+    named = f"?wg={default}&person={w['writer']}&form=2"
+    assert alone == get(desk, counts_path(desk) + named, actor=desk.scene.admin)
     # every member reads the default workgroup until that access is withdrawn
-    assert get(desk, f"{counts_path(desk)}?person={w['writer']}") == alone
+    assert get(desk, f"{counts_path(desk)}?person={w['writer']}&form=2") == alone
     seed.run(
         "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %(wg)s AND user_id = %(user)s",
         {"wg": default, "user": desk.scene.reader.id},
     )
-    refused = desk.scene.reader.browser.get(counts_path(desk), params={"person": w["writer"]}, extensions=NOT_CONTRACT)
+    query = formed({"person": w["writer"]})
+    refused = desk.scene.reader.browser.get(counts_path(desk), params=query, extensions=NOT_CONTRACT)
     assert refused.status_code == 404
+
+
+def test_a_page_from_before_gets_no_other_figures_of_a_person(desk: Desk, seed: Seed) -> None:
+    """That page means the person's pull requests of every workgroup the caller reads. Red before: without `form` it
+    got those of the default workgroup under the same filter (Review 1 of #4386)."""
+    w = people_world(desk, seed)
+    base, repo = f"/v1/orgs/{desk.scene.org}/pulls/", {"repo": "example-org/app"}
+
+    def asked(route: str, **params: str) -> tuple[int, Any]:
+        params |= repo if route == "open-list" else {}
+        response = desk.scene.reader.browser.get(base + route, params=params, extensions=NOT_CONTRACT)
+        return response.status_code, response.json().get("error")
+
+    for route in ("open-counts", "open-list", "open-all", "open-history"):
+        for person in (w["writer"], *(["mine"] if route == "open-history" else [])):
+            for scope in ({}, {"wg": str(desk.scene.wg)}):
+                assert asked(route, person=person, **scope) == (409, "client_outdated"), (route, person)
+                assert asked(route, person=person, form=every.FORM, **scope) == (200, None), (route, person)
+        assert asked(route) == (200, None), route
+        # what is no value of a query is refused as before
+        assert asked(route, person="nobody") == (400, "request_invalid"), route
+        assert asked(route, form="1") == (400, "request_invalid"), route
 
 
 def stored_is_the_rule(desk: Desk, seed: Seed) -> dict[tuple[str, int], str | None]:
@@ -825,7 +857,9 @@ def test_the_stored_responsible_task_is_the_rule_after_every_kind_of_change(desk
 
     def by_person(person: str) -> dict[str, int]:
         count(desk)
-        answer = desk.scene.reader.browser.get(counts, params={"wg": str(desk.scene.wg), "person": person}).json()
+        answer = desk.scene.reader.browser.get(
+            counts, params=formed({"wg": str(desk.scene.wg), "person": person})
+        ).json()
         return {row["repo"]: row["open"] for row in answer["repos"]}
 
     def link(repo: str, number: int, task: str, role: str) -> None:

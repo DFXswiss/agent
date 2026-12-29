@@ -1,12 +1,12 @@
 """U-HUB-open-history (ADR-1516 section 8): the history of the open pull requests of the overview setting.
 
-The job `pulls.open_history` writes at most one snapshot per organization and slot of 30 minutes, a copy of the stored
-figures of `open-counts`, and what the chart shows of it; `GET /v1/orgs/{org}/pulls/open-history` answers the stored
-points, one per slot - the stock at that time, a partial or a missing slot as null, never a zero or a line across a gap
-- for everyone, a workgroup or a responsible person in one. Checked here: open, close and reopen move the stock; nothing
-is counted twice; a missing or partial count is no point; the person of a point is the one of its time; another
-workgroup's pull requests stay out of a person's line; a complete snapshot equals the page's total at the same time;
-the slots, gaps and points answered are the stored ones."""
+The job `pulls.open_history` writes at most one snapshot per organization and slot of 30 minutes, counted from the open
+pull requests themselves at that moment and never from the stored figures of `open-counts`, and what the chart shows of
+it; `GET /v1/orgs/{org}/pulls/open-history` answers the stored points, one per slot - the stock at that time, a partial
+or a missing slot as null, never a zero or a line across a gap - for everyone, a workgroup or a responsible person in
+one. Checked here: open, close and reopen move the stock; nothing is counted twice; a missing or partial count is no
+point; the person of a point is the one of its time; another workgroup's pull requests stay out of a person's line; a
+complete snapshot equals the page's total at the same time; the slots, gaps and points answered are the stored ones."""
 
 from __future__ import annotations
 
@@ -22,7 +22,7 @@ import pytest
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import history, overview, shown
+from agent_hub.pulls import every, history, overview, shown
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
@@ -37,6 +37,8 @@ def path(desk: Desk) -> str:
 
 
 def get(desk: Desk, query: str = "", status: int = 200, actor: Any = None) -> Json:
+    """The answer to the present client, which names its form with a person."""
+    query += f"&form={every.FORM}" if "person=" in query else ""
     extensions = NOT_CONTRACT if status != 200 else {}
     response = (actor or desk.scene.reader).browser.get(path(desk) + query, extensions=extensions)
     assert response.status_code == status, response.text
@@ -265,10 +267,10 @@ def last_minute(desk: Desk) -> None:
     desk.hub.clock.advance((end - now(desk)).total_seconds())
 
 
-def test_a_first_fill_that_failed_is_no_complete_count(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The first pass cannot work out one page, so the open pull requests of that page have no row at all. Red before:
-    the pass still marked the repositories current, and the chart kept a complete 0 for good (Review 2 of #4386). It is
-    no count until every one of them has its row: a later pass of the slot takes the whole one."""
+def test_a_snapshot_needs_no_figure_of_the_page(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The first pass cannot work out any page, then one pull request alone has no row: the page counts none of them and
+    the chart counts what is open. Red before: a first fill that failed was a complete 0 for good (Review 2 of
+    #4386)."""
     real = nextstep.read
 
     def fail(*_args: Any) -> Any:
@@ -277,12 +279,10 @@ def test_a_first_fill_that_failed_is_no_complete_count(desk: Desk, monkeypatch: 
     monkeypatch.setattr(nextstep, "read", fail)
     scene = scene_of(desk)
     assert (counts(desk)["total"], counts(desk)["uncounted"]) == (None, 2)
-    assert (job(desk), rows(desk)) == (0, [])
-    monkeypatch.setattr(nextstep, "read", real)
-    assert run(desk) == 1
+    assert job(desk) == 1
     assert [row[1:] for row in rows(desk)] == [(True, 4, 0, 1)]
-    assert values(get(desk, "?days=1")) == [(4, "complete")]
-    # one pull request alone without its first row, to the end of the slot: partial, never a complete 4
+    monkeypatch.setattr(nextstep, "read", real)
+    count(desk)
     next_slot(desk)
     read_all(desk, scene.app, scene.docs)
     new = UUID(scene.seed.pull(scene.app, 6))
@@ -291,21 +291,14 @@ def test_a_first_fill_that_failed_is_no_complete_count(desk: Desk, monkeypatch: 
         return fail() if new in pulls else real(connection, pulls, at)
 
     monkeypatch.setattr(nextstep, "read", fail_new)
-    assert run(desk) == 0
-    last_minute(desk)
-    read_all(desk, scene.app, scene.docs)
     assert run(desk) == 1
-    assert [row[1:] for row in rows(desk)][1:] == [(False, 4, 0, None)]
-    assert values(get(desk, "?days=1")) == [(4, "complete"), (None, "partial")]
-    # and complete again with the slot after its recovery
-    next_slot(desk)
-    read_all(desk, scene.app, scene.docs)
-    monkeypatch.setattr(nextstep, "read", real)
-    assert run(desk) == 1
-    assert values(get(desk, "?days=1"))[-1] == (5, "complete")
+    # half an hour after the last pass that covered it, the repository of the failing one has no count on the page
+    assert (counts(desk)["total"], counts(desk)["uncounted"]) == (1, 1)
+    assert [row[1:] for row in rows(desk)][1:] == [(True, 5, 0, 2)]
+    assert values(get(desk, "?days=1")) == [(4, "complete"), (5, "complete")]
 
 
-def test_a_pull_request_that_came_during_the_pass_makes_no_complete_count_without_it(
+def test_a_pull_request_that_came_during_the_pass_is_in_the_snapshot(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """It is stored after the pass listed the open ones and before it settles the figures. Red before: the snapshot was
@@ -322,10 +315,9 @@ def test_a_pull_request_that_came_during_the_pass_makes_no_complete_count_withou
     monkeypatch.setattr(nextstore, "_settle", come)
     before = counts(desk)["counted_at"]
     desk.hub.clock.advance(5)
-    assert (run(desk), rows(desk)) == (0, [])
+    assert run(desk) == 1
     # the page keeps the four it can show and says that they were not checked
     assert (counts(desk)["total"], counts(desk)["uncounted"], counts(desk)["counted_at"]) == (4, 0, before)
-    assert run(desk) == 1
     assert [row[1:] for row in rows(desk)] == [(True, 5, 0, 2)]
 
 
@@ -356,36 +348,102 @@ def moved(desk: Desk, scene: Any, change: str) -> int:
     return 5 if change == "added" else 4
 
 
-CHANGES = ("opened", "closed", "added", "removed", "replaced", "read_failed")
-
-
-@pytest.mark.parametrize("change", CHANGES)
-def test_a_change_after_the_figures_were_checked_makes_no_complete_count(desk: Desk, change: str) -> None:
-    """The figures were checked seconds ago and are not of this moment any more. Red before: the snapshot believed that
-    check and kept a complete 4 for good (Review 2 of #4386), also where one repository replaced another and the
-    number stayed the same."""
+@pytest.mark.parametrize("change", ["opened", "closed", "added", "removed", "replaced"])
+def test_a_change_after_the_figures_were_stored_is_in_the_snapshot(desk: Desk, change: str) -> None:
+    """The stored figures are of some seconds before. Red before: the snapshot copied a complete 4 for good (Review 2 of
+    #4386), also where one repository replaced another and the number stayed the same."""
     scene = scene_of(desk)
     desk.hub.clock.advance(5)
     expected = moved(desk, scene, change)
-    assert (job(desk), rows(desk)) == (0, [])
-    assert values(get(desk, "?days=1")) == []
-    # the next pass of the figures and then of this job, in the same slot; a failed read stays without a count
-    whole = change != "read_failed"
-    assert run(desk) == whole
-    assert [(row[1], row[2]) for row in rows(desk)] == ([(True, expected)] if whole else [])
+    assert job(desk) == 1
+    assert [(row[1], row[2]) for row in rows(desk)] == [(True, expected)]
+    assert values(get(desk, "?days=1")) == [(expected, "complete")]
 
 
-@pytest.mark.parametrize("change", CHANGES)
-def test_a_change_after_the_last_check_of_a_slot_makes_it_partial(desk: Desk, change: str) -> None:
+def test_a_read_that_failed_after_the_figures_were_stored_makes_no_complete_count(desk: Desk) -> None:
     scene = scene_of(desk)
+    desk.hub.clock.advance(5)
+    moved(desk, scene, "read_failed")
+    assert (job(desk), rows(desk)) == (0, [])
     last_minute(desk)
     read_all(desk, scene.app, scene.docs)
-    count(desk)
-    moved(desk, scene, change)
     assert job(desk) == 1
-    assert [(row[1], row[4]) for row in rows(desk)] == [(False, None)]
+    assert [row[1:] for row in rows(desk)] == [(False, 3, 1, None)]
     assert persons(desk) == []
     assert values(get(desk, "?days=1")) == [(None, "partial")]
+
+
+def own(desk: Desk, scene: Any) -> dict[str, tuple[int, ...]]:
+    """The figures of the newest snapshot: of the whole setting, and of the writer and the reader in the scene's
+    workgroup, each all open ones and those older than 24 hours, 3 days and 7 days; `none` without a person."""
+    named = {scene.writer: "writer", scene.reader: "reader"}
+    figures = "older_24h, older_3d, older_7d"
+    newest = "slot = (SELECT max(slot) FROM hub.core_pull_open_snapshot)"
+    [(none, *whole)] = desk.fleet.rows(
+        f"SELECT unattributed, total, {figures} FROM hub.core_pull_open_snapshot WHERE {newest} AND complete"
+    )
+    people = desk.fleet.rows(
+        f"SELECT person_id::text, open, {figures} FROM hub.core_pull_open_person WHERE {newest} AND wg_id = %s",
+        desk.scene.wg,
+    )
+    return {"whole": tuple(whole), "none": (none,), **{named[person]: tuple(found) for person, *found in people}}
+
+
+@pytest.mark.parametrize("change", ["person", "task", "age"])
+@pytest.mark.parametrize("failing", [False, True], ids=["seconds-later", "never-worked-out-again"])
+def test_a_persons_figures_and_the_ages_are_those_of_the_moment_of_the_snapshot(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, change: str, *, failing: bool
+) -> None:
+    """The person of a task, the responsible task or a bound crossed changes between the pass of the figures and the
+    snapshot; or that pull request cannot be worked out again, so the page keeps its last facts through every pass.
+    Red before: the append-only rows kept the old person and age for good (Review 1 of #4386)."""
+    scene = scene_of(desk)
+    scene.seed.run("UPDATE hub.core_pull SET created_at = %(at)s", {"at": now(desk) - timedelta(hours=1)})
+    scene.seed.run(
+        "UPDATE hub.core_pull SET created_at = %(at)s WHERE repo_id = %(repo)s AND number IN (2, 3)",
+        {"at": now(desk) - timedelta(hours=72) + timedelta(seconds=3), "repo": scene.app},
+    )
+    count(desk)
+    before = counts(desk)
+    pulls = dict(desk.fleet.rows("SELECT number, id FROM hub.core_pull WHERE repo_id = %s", scene.app))
+    real = nextstep.read
+
+    def read(connection: Any, asked: Any, at: Any) -> Any:
+        if {pulls[2], pulls[3]} & set(asked):
+            raise ValueError("invented")
+        return real(connection, asked, at)
+
+    assert job(desk) == 1
+    young = {"whole": (4, 2, 0, 0), "none": (1,), "writer": (1, 0, 0, 0), "reader": (1, 1, 0, 0)}
+    assert own(desk, scene) == young
+    if failing:
+        monkeypatch.setattr(nextstep, "read", read)
+    if change == "person":
+        # app#2 is the writer's now
+        desk.fleet.rows("UPDATE hub.task SET assignee_id = NULL WHERE id = %s RETURNING id", scene.assigned)
+        expected = {"whole": (4, 2, 0, 0), "none": (1,), "writer": (2, 1, 0, 0)}
+    elif change == "task":
+        # app#3 had no task and has the reader's now
+        row = {"id": scene.seed.id(), "org_id": scene.seed.org, "repo_id": scene.app, "number": 3}
+        scene.seed.insert("core_pull_task", {**row, "task_id": scene.assigned, "source": "title", "at": now(desk)})
+        expected = {**young, "none": (0,), "reader": (2, 2, 0, 0)}
+    else:
+        # some seconds later app#2 and app#3 are open for more than three days
+        expected = {**young, "whole": (4, 2, 2, 0), "reader": (1, 1, 1, 0)}
+    # the next slot: the bound of three days is crossed only where it is the change
+    if change != "age":
+        scene.seed.run(
+            "UPDATE hub.core_pull SET created_at = created_at + interval '1 hour' WHERE repo_id = %(repo)s",
+            {"repo": scene.app},
+        )
+    next_slot(desk)
+    read_all(desk, scene.app, scene.docs)
+    if failing:
+        count(desk)  # a pass that works out every other one
+        assert counts(desk)["counted_at"] == before["counted_at"]
+    assert job(desk) == 1
+    assert own(desk, scene) == expected
+    assert values(get(desk, "?days=1")) == [(4, "complete")] * 2
 
 
 def test_a_setting_that_was_emptied_after_the_check_has_no_snapshot(desk: Desk) -> None:
@@ -443,14 +501,14 @@ def test_a_slot_another_hub_committed_since_the_snapshot_keeps_its_row(
     assert "failed" not in caplog.text
 
 
-def test_figures_nobody_checked_within_a_minute_are_no_complete_count(desk: Desk) -> None:
-    """The job that stores the figures stands still: they are the last ones, not those of this slot."""
+def test_a_snapshot_is_right_while_the_job_of_the_figures_stands_still(desk: Desk) -> None:
     scene = scene_of(desk)
+    set_state(desk, scene.app, 1, "closed")
     last_minute(desk)
     read_all(desk, scene.app, scene.docs)
     assert job(desk) == 1
-    assert [row[1:] for row in rows(desk)] == [(False, 4, 0, None)]
-    assert values(get(desk, "?days=1")) == [(None, "partial")]
+    assert counts(desk)["total"] == 4
+    assert [row[1:] for row in rows(desk)] == [(True, 3, 0, 1)]
 
 
 def agent_of(desk: Desk, scene: Any, user: str) -> str:

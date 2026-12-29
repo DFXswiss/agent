@@ -18,7 +18,7 @@
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
-import { setPerson, unknownParameter } from './openCounts';
+import { FORM, setPerson, unknownParameter } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The kinds of list: the feature pull requests and the release pull requests (the stored fact `release`). */
@@ -117,8 +117,6 @@ export const AGES = ['day', 'week', 'month'] as const;
 export const SORTS = ['newest', 'oldest', 'changed', 'state'] as const;
 /** `person=none`: the open pull requests without a responsible task. */
 export const NO_TASK = 'none';
-/** The form of the answer this client reads (`agent_hub.pulls.every.FORM`). */
-export const FORM = '2';
 /** The rows of one page of the hub (`agent_hub.pulls.every.OPEN_ALL_MAX`). */
 export const OPEN_ALL_PAGE = 50;
 
@@ -287,8 +285,8 @@ export function openAllQuery(query: OpenAllQuery, after: string | null, limit: n
     const value = query[name];
     if (value !== undefined && value !== '') found.set(name, value);
   }
-  if (query.person !== undefined && query.person !== '')
-    setPerson(found, query.person, query.person === NO_TASK ? null : (query.wg ?? null));
+  if (query.person === NO_TASK) found.set('person', NO_TASK);
+  else if (query.person !== undefined && query.person !== '') setPerson(found, query.person, query.wg ?? null);
   if (query.sort !== undefined && query.sort !== '' && query.sort !== SORTS[0]) found.set('sort', query.sort);
   if (limit !== null) found.set('limit', String(limit));
   if (after !== null) found.set('after', after);

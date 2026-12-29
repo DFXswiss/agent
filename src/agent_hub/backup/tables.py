@@ -921,7 +921,7 @@ EXCLUDED: Mapping[str, str] = {
         " again within seconds"
     ),
     "core_pull_counted": (
-        "which repositories of the overview setting have a current read (migration 20261229140500_pull_figures),"
+        "which repositories of the overview setting have a current count (migration 20261229140500_pull_figures),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
     "core_pull_figure": (

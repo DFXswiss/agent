@@ -10,17 +10,15 @@ the activation on and never rebuilt from the past. The job `pulls.open_history` 
 `PASS_SECONDS`, for every organization with a setting:
 
 - `snapshot`: at most one row per organization and slot of `SLOT_SECONDS` in `hub.core_pull_open_snapshot`, and for a
-  complete one a row per responsible person and workgroup in `hub.core_pull_open_person`. It copies the stored figures
-  (`hub.core_pull_figure`, `agent_hub.pulls.shown`), so a complete row equals the page's total at the same database
-  state, and a later change of a task's person never rewrites a point. The person is a user; a row from before migration
-  `20261229140500_pull_figures` may name one of the user's agents. The pull requests without a responsible task are
-  `unattributed`. A row is `complete` when the hub held a current count of every repository of the setting, the figures
-  were checked against the rows within `FRESH_SECONDS`, and - asked of the snapshot's own database state, not of the
-  stored check - the rows the figures count are exactly the open pull requests of the setting as it is now
-  (`shown.agrees`). A pull request that opened or closed and a setting that changed since the figures were stored
-  therefore make no complete count: the job looks again until the last minutes of the slot (`LAST_TRY_SECONDS`) and
-  keeps a partial row then. One pull request the hub cannot work out again makes no slot partial: it keeps its last row,
-  which the figures count.
+  complete one a row per responsible person and workgroup in `hub.core_pull_open_person`. Both tables are append-only,
+  so a row counts the open pull requests, their responsible tasks with workgroup and person (`shown.PERSON`) and their
+  ages themselves (`OPEN`), in one transaction of `REPEATABLE READ` at the time `at`: never the stored figures of the
+  page (`hub.core_pull_figure`), which are up to one pass older and keep the last facts of a pull request the hub cannot
+  work out again. So a changed person, a crossed age or such a pull request makes no point wrong, and a later change
+  never rewrites one. The person is a user; a row from before migration `20261229140500_pull_figures` may name one of
+  the user's agents. The pull requests without a responsible task are `unattributed`. A row is `complete` when at that
+  moment the read of every repository of the setting is current (`shown.setting`), the condition of the page's count.
+  Else the job looks again until the last minutes of the slot (`LAST_TRY_SECONDS`) and keeps a partial row then.
 - `settle`: what the chart shows, for a request to answer as it is stored (ADR-1516 section 13, KONZEPT E-101): each
   slot up to the newest settled one as `complete`, `partial` or `missing`, and as the age filter shows it, which has no
   figures of an older snapshot (`absent`; `hub.core_pull_open_slot`), the points of a complete slot per scope
@@ -51,8 +49,9 @@ point is `absent`, and `age_since` names the first slot that holds them.
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from datetime import UTC, datetime, timedelta
+from itertools import chain
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -74,8 +73,6 @@ PASS_SECONDS = 60.0
 LAST_TRY_SECONDS = 3 * PASS_SECONDS
 """A slot whose counts are not all current is written as partial only in its last minutes: until then a later pass of
 the same slot may still find every count current and write a complete row."""
-FRESH_SECONDS = 60.0
-"""The oldest check of the figures (`shown.Counted.settled_at`) a complete snapshot copies."""
 GRACE = timedelta(seconds=60)
 """How long after its end a slot without a snapshot is left open (`settle`): another hub of the deployment may still
 commit the one it took at the end of the slot, and a settled slot never changes."""
@@ -94,11 +91,17 @@ MINE = "mine"
 """`person` of the query for the caller, as the page's responsible-person filter writes it (the answer names the
 caller's ID)."""
 
+PAGE = 500
+"""The open pull requests of one statement of `OPEN`."""
 OPEN: LiteralString = (
-    "SELECT f.wg_id, f.person_id, f.age, f.value FROM hub.core_pull_figure f"
-    " WHERE f.org_id = %s AND f.kind = 'all' AND f.name = 'open' AND f.value > 0"
+    "SELECT p.number, p.created_at, tt.wg_id, "
+    + shown.PERSON
+    + " FROM (SELECT q.number, q.created_at, q.responsible_task FROM hub.core_pull q WHERE q.repo_id = %(repo)s"
+    " AND q.state = 'open' AND q.number > %(after)s ORDER BY q.number LIMIT %(page)s) p"
+    " LEFT JOIN hub.task tt ON tt.id = p.responsible_task ORDER BY p.number"
 )
-"""The open pull requests of every scope and age."""
+"""One page of the open pull requests of a repository after the number `after`, by the partial index
+`core_pull_open_number`: when GitHub opened each, and the workgroup and the person of its responsible task."""
 
 
 def slot_of(now: datetime) -> datetime:
@@ -121,6 +124,17 @@ def lock(connection: Connection, org_id: UUID) -> None:
         raise shown.Contended(str(org_id))
 
 
+def _open(connection: Connection, repo: UUID) -> Iterable[tuple[datetime, UUID | None, UUID | None]]:
+    """Every open pull request of the repository, by pages (`OPEN`): when it was opened, its workgroup and person."""
+    after, more = 0, True
+    while more:
+        found = connection.execute(OPEN, {"repo": repo, "after": after, "page": PAGE}).fetchall()
+        for _number, opened, wg, person in found:
+            yield opened, wg, person
+        more = len(found) == PAGE
+        after = found[-1][0] if more else after
+
+
 def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     """Write the row of the organization's slot of `now` (module docstring) in the caller's transaction of REPEATABLE
     READ, which holds `lock`; False when the slot has its row already, the setting names no repository, or a later pass
@@ -131,26 +145,25 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     ).fetchone()
     if taken is not None:
         return False
-    counted, setting = shown.counted(connection, org_id), shown.setting(connection, org_id, now)
+    setting = shown.setting(connection, org_id, now)
     if not setting:
         return False
-    held = {(repo["name"], repo["id"]) for repo in counted.repos if repo["current"]}
-    uncounted = sum(not fresh or (name, str(repo)) not in held for name, repo, fresh in setting)
-    checked = counted.settled_at is not None and counted.settled_at >= now - timedelta(seconds=FRESH_SECONDS)
-    complete = checked and uncounted == 0 and counted.uncovered == 0
-    if complete:  # the stored check is of an earlier moment: only the rows themselves say what is open in this snapshot
-        complete = shown.agrees(connection, org_id, [repo for _name, repo, _fresh in setting])
+    fresh = [repo for _name, repo, current in setting if repo is not None and current]
+    uncounted = len(setting) - len(fresh)
+    complete = uncounted == 0
     if not complete and now < slot + timedelta(seconds=SLOT_SECONDS - LAST_TRY_SECONDS):
         return False  # a count may come back within the slot: a partial row only from its last passes
-    figures: dict[tuple[UUID | None, UUID | None], dict[str, int]] = {}
-    for wg, person, older, value in connection.execute(OPEN, (org_id,)).fetchall():
-        figures.setdefault((wg, person), {})[older] = value
-
-    def values(found: dict[str, int]) -> list[int]:
-        return [found.get(older, 0) for older in shown.AGES]
-
-    total, *aged = values(figures.get((None, None), {}))
-    persons = [(person, wg, values(found)) for (wg, person), found in figures.items() if person is not None]
+    # all open ones, then those older than each bound of `age.AGES`: of the whole setting and of each person
+    every = [0] * (1 + len(age.AGES))
+    people: dict[tuple[UUID, UUID], list[int]] = {}
+    for opened, wg, person in chain.from_iterable(_open(connection, repo) for repo in fresh):
+        reached = age.bound(opened, now)
+        counts = [1, *(int(reached >= hours) for hours in age.AGES.values())]
+        every = [a + b for a, b in zip(every, counts, strict=True)]
+        if wg is not None and person is not None:
+            own = people.get((person, wg), [0] * len(counts))
+            people[person, wg] = [a + b for a, b in zip(own, counts, strict=True)]
+    total, *aged = every
     snapshot_id = uuid7(int(now.timestamp() * 1000))
     # where another hub committed the slot between this transaction's snapshot and its lock, the unique key refuses this
     # insert at once: `run_job` leaves the organization to its next pass, and the slot keeps the other hub's row
@@ -162,20 +175,20 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
             org_id,
             slot,
             now,
-            [name for name, _repo, _fresh in setting],
-            total if counted.known else None,
+            [name for name, _repo, _current in setting],
+            total if fresh else None,
             uncounted,
             complete,
-            total - sum(found[0] for _person, _wg, found in persons) if complete else None,
+            total - sum(own[0] for own in people.values()) if complete else None,
             *(aged if complete else [None] * len(aged)),
         ),
     )
-    if complete and persons:
+    if complete and people:
         with connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO hub.core_pull_open_person (snapshot_id, org_id, slot, person_id, wg_id, open, older_24h,"
                 " older_3d, older_7d) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                [(snapshot_id, org_id, slot, person, wg, *found) for person, wg, found in persons],
+                [(snapshot_id, org_id, slot, person, wg, *own) for (person, wg), own in sorted(people.items())],
             )
     return True
 

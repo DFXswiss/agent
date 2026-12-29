@@ -22,10 +22,11 @@ wrote one of its rows since the snapshot, PostgreSQL refuses the older write, an
 It writes a row only when its answer changed, and tells the browsers of the organization after the commit (the frame
 `pulls`). A page that fails is taken again one pull request at a time, so one that cannot be worked out keeps its last
 answer and holds back no other. A page the database refused, for example for a deadlock, waits for the next pass, and
-the pages after it go on; only a lost connection ends the pass (`_lost`). An organization of which a pass could not work
-out every pull request keeps its `counted_at`, so its figures never look checked when they were not; the other
-organizations' moves on. A pull request that is no longer open keeps its last row, no longer counted: no page lists it,
-and nothing is deleted.
+the pages after it go on; only a lost connection ends the pass (`_lost`). An organization with a repository of its
+setting of which a pass could not work out every pull request keeps its `counted_at`, so its figures never look checked
+when they were not; the other organizations' moves on. While that lasts longer than `shown.STALE_SECONDS` the repository
+has no current count any more, so no kept answer is shown as a present one without an end (`shown.settle`). A pull
+request that is no longer open keeps its last row, no longer counted: no page lists it, and nothing is deleted.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ ATTEMPTS = 3
 """How often a transaction runs that another writer overtook or held up, before its page waits for the next pass."""
 PAUSE_SECONDS = 0.1
 """Before the next try where another hub holds the lock: longer than one page of it takes, and outside a transaction."""
-OPEN: LiteralString = "SELECT id, org_id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
+OPEN: LiteralString = "SELECT id, org_id, repo_id FROM hub.core_pull WHERE state = 'open' ORDER BY id"
 ORGS: LiteralString = "SELECT org_id FROM hub.core_pull_overview ORDER BY org_id"
 
 
@@ -111,34 +112,36 @@ def _written[T](context: Any, orgs: Collection[UUID], work: Callable[[Connection
     raise AssertionError  # every attempt returned or raised
 
 
-def _page(context: Any, pulls: Mapping[UUID, UUID]) -> tuple[dict[UUID, UUID], set[UUID]]:
-    """One page in a transaction of its own (module docstring): `pulls` are the organizations of its pull requests, by
-    their ID. What `keep` answers, and the organizations of the pull requests that could not be worked out."""
+def _page(context: Any, pulls: Mapping[UUID, tuple[UUID, UUID]]) -> tuple[dict[UUID, UUID], set[UUID]]:
+    """One page in a transaction of its own (module docstring): `pulls` are the organization and the repository of each
+    of its pull requests, by their ID. What `keep` answers, and the repositories of the pull requests that could not be
+    worked out."""
     records = context.config.features.enabled(features.RECORDS_DECIDE)
-    orgs, idents = set(pulls.values()), list(pulls)
+    orgs, repos, idents = {org for org, _repo in pulls.values()}, {repo for _org, repo in pulls.values()}, list(pulls)
     try:
         return _written(context, orgs, lambda found: keep(found, idents, context.clock(), records=records)), set()
     except shown.Contended:
-        return {}, orgs  # another hub writes them now: this one's figures count as checked with a later pass
+        return {}, repos  # another hub writes them now: this one's figures count as checked with a later pass
     except Exception as error:
         if _lost(error):
             raise  # the database, not a pull request: the next pass tries again
         LOG.exception("coordinator.next_steps failed for %d pull requests from %s on", len(pulls), next(iter(pulls)))
         if len(pulls) == 1 or isinstance(error, psycopg.OperationalError):
-            return {}, orgs  # a lock or a time limit: the page waits for the next pass, not 50 more such statements
+            return {}, repos  # a lock or a time limit: the page waits for the next pass, not 50 more such statements
         found: dict[UUID, UUID] = {}
         failed: set[UUID] = set()
-        for pull, org in pulls.items():
-            one, without = _page(context, {pull: org})
+        for pull, places in pulls.items():
+            one, without = _page(context, {pull: places})
             found, failed = {**found, **one}, failed | without
         return found, failed
 
 
-def _settle(context: Any, org: UUID, *, checked: bool) -> None:
-    """The end of the pass for one organization (`shown.settle`), in a transaction of its own."""
+def _settle(context: Any, org: UUID, failed: Collection[UUID]) -> None:
+    """The end of the pass for one organization (`shown.settle`), in a transaction of its own; `failed` are the
+    repositories of the pull requests the pass could not work out."""
     try:
         changed = _written(
-            context, [org], lambda connection: shown.settle(connection, org, context.clock(), checked=checked)
+            context, [org], lambda connection: shown.settle(connection, org, context.clock(), failed=failed)
         )
     except shown.Contended:
         return  # the other hub settles them
@@ -159,12 +162,12 @@ def run_job(context: Any) -> int:
     changed: set[UUID] = set()
     failed: set[UUID] = set()
     for start in range(0, len(pulls), PAGE):
-        found, without = _page(context, dict(pulls[start : start + PAGE]))
+        found, without = _page(context, {pull: (org, repo) for pull, org, repo in pulls[start : start + PAGE]})
         frames.send(found.values())
         changed |= set(found)
         failed |= without
     for org in orgs:
-        _settle(context, org, checked=org not in failed)
+        _settle(context, org, failed)
     return len(changed)
 
 

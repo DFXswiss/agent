@@ -7,7 +7,7 @@
 -- `pulls.open_history` (`agent_hub.pulls.history`) store them here and a request selects and sorts stored rows.
 --
 -- `core_pull_shown`: one row per open pull request with what a list shows of it and selects it by. `counted`: open, of a
--- repository of the overview setting whose read is current; a list holds exactly the counted rows and a figure counts
+-- repository of the overview setting with a current count; a list holds exactly the counted rows and a figure counts
 -- exactly them. `age_hours`: the largest bound (24, 72, 168 or 720 hours) it is open for longer than, else 0. A pull
 -- request that ended keeps its last row, no longer counted. `work`, `outside` and `wgs` are what happens next on it for a
 -- caller who reads all of `wgs` and for every other one (ADR-3368): in this row and no longer in `core_pull_next`, which
@@ -15,11 +15,12 @@
 -- `core_pull_next` stays for that hub, and for one that is rolled back.
 --
 -- `core_pull_counted`: one row per organization with a setting. `repos`: its repositories in order, each with its name,
--- the ID of its listed row and whether its read is current; `size`: how many they are; `uncounted`: how many of them
--- have no current read; `uncovered`: how many open pull requests of the others have no row in `core_pull_shown` yet, and
--- while there is one no snapshot of the chart is complete; `known`: at least one repository is counted, so the totals
--- are known. `settled_at`: when a pass last checked the rows and the figures against each other; `counted_at`: when one
--- did that worked out every pull request of the organization; both null until the first one.
+-- the ID of its listed row, `current` and `worked_at`: when a pass last worked out every open pull request of it. It has
+-- a current count while its read is current and `worked_at` is at most ten minutes back, so the last facts of a pull
+-- request the hub cannot work out again are not shown as present ones for longer. `size`: how many they are;
+-- `uncounted`: how many of them have no current count; `known`: at least one has one, so the totals are known.
+-- `counted_at`: when a pass last worked out every open pull request of the repositories with a current read and checked
+-- the rows and the figures against each other, null until the first one.
 --
 -- `core_pull_figure`: the figures over the counted rows. Scope: the whole setting (`wg_id` null), a workgroup, or a
 -- workgroup and a person; `age` (`all`, or longer than `24h`, `3d`, `7d`); `kind` (`all`, `feature`, `release`); `name`
@@ -70,9 +71,7 @@ CREATE TABLE hub.core_pull_counted (
   repos      jsonb   NOT NULL,
   size       integer NOT NULL CHECK (size >= 0),
   uncounted  integer NOT NULL CHECK (uncounted BETWEEN 0 AND size),
-  uncovered  integer NOT NULL DEFAULT 0 CHECK (uncovered >= 0),
   known      boolean NOT NULL,
-  settled_at timestamptz,
   counted_at timestamptz
 );
 INSERT INTO hub.core_pull_counted (org_id, repos, size, uncounted, known)

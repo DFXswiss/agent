@@ -12,7 +12,8 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
   The filter `age=24h` holds the classes `24h`, `3d` and `7d`.
 - Kind: `feature`, `release` (the head branch is `develop` or `staging`) or `all` (both).
 - Scope: the whole setting of the organization; a workgroup (`wg`: the responsible task lies in it); a workgroup and a person (`wg` and `person`: that task's responsible person).
-- Counted: open, of a repository of the setting whose read is current.
+- Current count: a repository has one while its read is current and the hub worked out every open pull request of it within the last 10 minutes.
+- Counted: open, of a repository of the setting with a current count.
   A row a list shows and a pull request a figure counts are the same stored fact, written in one transaction.
 
 ## Queries
@@ -24,9 +25,10 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 | `kind` | `open-all` | `feature` (default), `release`, new `all` |
 | `state` | `open-all` | the states below, and the former `review`: `review_defects` and `review_missing` together |
 | `next` (new) | `open-all` | the next actors below |
-| `form` (new) | `open-all` | `2`: the answer below; without it the former words or a refusal ("Clients from before") |
+| `form` (new) | all four | `2`: the present form; without it the former words or a refusal ("Clients from before") |
 
 - `person` without `wg` means the default workgroup of the organization, as the page's address does; a caller who does not read it gets `404 not_found`.
+- `person` needs `form=2` on each of the four, `person=none` of `open-all` alone does not; without it the answer is `409 client_outdated`.
 - `person=none` (`open-all`) is not combined with `wg`: `400 request_invalid` at `/person`.
 - `person=mine` (`open-history`) stays.
 
@@ -53,8 +55,10 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
   A page without a total goes on by `more` and `next`.
 - `uncounted`: integer, stored; before the first pass ended, the number of repositories of the setting.
 - `counted_at` (new): time or null, when the hub last checked the figures against its rows after it worked out every pull request of the organization; null until it did.
+  While the job that stores the answers itself stands still, nothing else changes: the stored values stay and this time says how old they are.
 - A repository that had no current count gets one only once the hub worked out every open pull request of it; until then it stays one of `uncounted`.
   A new pull request of a counted repository joins the list, the figures and `counted_at` with its first row, some seconds later.
+  One the hub cannot work out again keeps its last row, and `counted_at` stands still; after 10 minutes its repository has no current count and is one of `uncounted` until the hub works out all of it.
 
 A total is stored for each scope, each age (none, `24h`, `3d`, `7d`; `day` and `week` read those of `24h` and `7d`) and each kind, alone or with one of `state`, `next`, `repo` and `person=none`.
 
@@ -72,7 +76,7 @@ Each figure is the `total` of `open-all` with the same scope, age and kind and t
 
 ## `GET /v1/orgs/{org}/pulls/open-list`
 
-- `open`: the stored figure of the repository, null while its read is not current; the rows are the stored counted ones.
+- `open`: the stored figure of the repository, null while it has no current count; the rows are the stored counted ones.
 - `counted_at` (new): as above.
 
 ## `GET /v1/orgs/{org}/pulls/open-history`
@@ -84,7 +88,8 @@ Each figure is the `total` of `open-all` with the same scope, age and kind and t
 - `absent` (new): integer, those of the gaps that are older than the figures by age; 0 without an age.
 - `stale` (new): boolean, the newest snapshot is older than two slots.
   Only the job `pulls.open_history` writes it, so while that job itself stands still the last value stays; `latest_at` is the time of the newest snapshot in any case.
-- A snapshot is complete only while the counted rows are exactly the open pull requests of the setting's repositories at the moment the job takes it; the hub tries again within the slot and else keeps it as partial.
+- A snapshot counts the open pull requests of the setting, their persons and their ages at the moment the job takes it, not the stored figures.
+  It is complete only while the read of every repository of the setting is current then; the hub tries again within the slot and else keeps it as partial.
 - `points` end at the newest slot the hub settled, so a slot whose snapshot is still to come is no gap; a slot without one counts as a gap from 60 seconds after its end on.
 - For up to about a minute after the deploy the job has settled no window yet: `points` is empty and `first_at` null, as without a snapshot.
 - `person`, `age`, `age_since`, `first_at`, `latest_at` stay.
@@ -92,7 +97,7 @@ Each figure is the `total` of `open-all` with the same scope, age and kind and t
 ## Clients from before
 
 A page that was open during the deployment keeps its client until it is loaded again, and that client refuses the whole list for one word it does not know.
-It sends no `form`, so `open-all` answers it in its own words:
+It sends no `form`, so `open-all` answers it in its own words, and the other three reads as before with new fields:
 
 - `state` is `review` for `review_defects` and `review_missing`.
 - `next` is `person` for `session` and `hub`, or `author` where the caller sees no responsible person.
@@ -100,19 +105,23 @@ It sends no `form`, so `open-all` answers it in its own words:
   No request counts: filters without a stored total (more than one of `state`, `repo` and `person=none`, or `age=month`) are `409 client_outdated`.
 - What only the present form knows is `409 client_outdated` without `form` as well: `next`, `wg`, `kind=all`, `state=review_defects` and `state=review_missing`.
 - That page then shows the failed read with the hub's text, which asks to load the page again; its other lists go on.
-- A `person` means the person in the default workgroup there, too; before, it was the sum over the workgroups the caller reads.
+- A chosen person is `409 client_outdated` without `form` in all four reads, also `person=mine` of `open-history`.
+  That client means the sum over the workgroups the caller reads, which the hub does not store, and other figures under the same filter would be wrong without a sign of it.
+  `person=none` is answered as before.
 
 `age` and `counted_at` are in both answers; that client ignores them.
 A hub from before answers `form` with `400 request_invalid` without a pointer.
 The web client then asks once more without `form`, and reads that hub's `review` as it is, but only where that hub means the same pull requests by the query.
 It does not for a chosen person, whom that hub sums over the workgroups the caller reads, nor for `review_defects` or `review_missing`, which it does not know apart.
 Those reads fail like any answer in another form, and the page says that they are not available.
-The other three reads do the same for a chosen person: that hub refuses their `wg`, and without `wg` its answer lacks `counted_at` (`open-counts`, `open-list`) or `counts` (`open-history`).
+The other three reads do the same for a chosen person: that hub refuses their `form`, and their `wg`.
+They also check the answer for `counted_at` (`open-counts`, `open-list`) or `counts` (`open-history`).
 
 ## Clients
 
 - The web client of this change sends `form=2` and reads the new states and actors and a null `total`; it shows no new figure.
 - A kept address with the former state `review` shows both states of a review; the filter offers it only while the address names it.
+- With a chosen person it sends `form=2` in the other three reads as well.
 - Any other caller of `open-all` sends `form=2` for the states, actors and totals above.
 - With a chosen person it sends `wg`, the workgroup of the page's address, in all four reads, and its links to the lists carry it; an address without `wg` means the default workgroup, in the client as in the hub, and is sent without it.
 - The page itself is rebuilt on these fields by pull requests of its own.

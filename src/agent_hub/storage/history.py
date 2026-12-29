@@ -1351,7 +1351,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "core_pull_counted": (
             "3c",
-            "which repositories of the overview setting have a current read, replaced as core_pull_shown"
+            "which repositories of the overview setting have a current count, replaced as core_pull_shown"
             " (20261229140500_pull_figures); the setting is in core_pull_overview, the read in core_repo",
         ),
         "core_pull_figure": (

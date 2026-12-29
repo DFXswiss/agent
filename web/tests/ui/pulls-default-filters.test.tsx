@@ -540,13 +540,14 @@ describe('the links of the page', () => {
     serve(t);
     t.client.on(`GET /v1/workgroups/${one}/pr-links`, () => ({ items: [], next_cursor: null, total: 0 }));
     switches(t);
-    /** The route, the person and the workgroup of every read of the hub's four routes since the call `from`. */
+    /** The route, the person, the workgroup and the form of every read of the hub's four routes since the call `from`. */
     const asked = (from = 0) =>
       t.client.calls.slice(from).flatMap((call) => {
         const { pathname, searchParams } = new URL(call.target, 'https://hub.example');
         const part = /\/pulls\/(open-[a-z]+)$/.exec(pathname)?.[1];
         if (part === undefined) return [];
-        return [{ part, person: searchParams.get('person'), wg: searchParams.get('wg') }];
+        const [person, wg, form] = ['person', 'wg', 'form'].map((name) => searchParams.get(name));
+        return [{ part, person, wg, form }];
       });
     // more pull requests than the preview shows, so it leads to the list page
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
@@ -560,7 +561,7 @@ describe('the links of the page', () => {
     const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=${OTHER}&wg=${one}`);
     await allRead(t);
     expect(new Set(asked().map((read) => read.part))).toEqual(new Set(['open-counts', 'open-history', 'open-all']));
-    expect(asked().every((read) => read.person === OTHER && read.wg === one)).toBe(true);
+    expect(asked().every((read) => read.person === OTHER && read.wg === one && read.form === '2')).toBe(true);
     expect(explained('open-pulls.history.info')).toContain('in the chosen workgroup');
     // the links to a repository, to every repository and to every open pull request
     const named = { person: OTHER, age: '24h', wg: one };
@@ -579,7 +580,7 @@ describe('the links of the page', () => {
       // each list page asks for the same workgroup and leads back to it
       expect(searchOf(await screen.findByTestId(back)), href).toEqual(named);
       await waitFor(() => expect(asked(from).some((read) => read.part === part)).toBe(true));
-      expect(asked(from).every((read) => read.person === OTHER && read.wg === one)).toBe(true);
+      expect(asked(from).every((read) => read.person === OTHER && read.wg === one && read.form === '2')).toBe(true);
     }
     expect(searchOf(await screen.findByTestId('open-pulls.all.link'))).toEqual(named);
     // without a person, and for those of no task, the figures are no workgroup's

@@ -155,7 +155,8 @@ def test_every_figure_is_the_number_of_the_rows_of_its_list(desk: Desk, seed: Se
     path_counts = f"/v1/orgs/{desk.scene.org}/pulls/open-counts"
     wg = str(desk.scene.wg)
     for scope in ({}, {"age": "24h"}, {"wg": wg}, {"wg": wg, "person": w["writer"]}, {"wg": wg, "age": "7d"}):
-        figures = desk.scene.reader.browser.get(path_counts, params=scope).json()["figures"]
+        asked_as = {**scope, "form": every.FORM}
+        figures = desk.scene.reader.browser.get(path_counts, params=asked_as).json()["figures"]
         for kind, split in figures.items():
             asked: list[tuple[int, dict[str, str]]] = [(split["open"], {})]
             asked += [(value, {"state": state}) for state, value in split["states"].items()]
@@ -278,7 +279,6 @@ def test_a_client_from_before_the_present_words_gets_an_answer_it_can_read(desk:
         ({"state": "red", "age": "24h"}, 1),
         ({"repo": "example-org/app"}, 7),
         ({"person": "none"}, 7),
-        ({"person": str(desk.scene.writer.id)}, 0),
         ({"repo": "example-org/unread"}, 0),
     ):
         found = former(desk, status=200, **asked)
@@ -327,6 +327,7 @@ def test_a_client_from_before_is_refused_what_its_words_cannot_answer_and_nothin
         {"state": "review_defects"},
         {"state": "review_missing"},
         {"wg": str(desk.scene.wg)},
+        {"person": str(desk.scene.writer.id)},
         {"wg": str(desk.scene.wg), "person": str(desk.scene.writer.id)},
     )
     for asked in (*combined, *unknown):
@@ -434,7 +435,7 @@ def test_the_responsible_task_and_person_of_a_readable_workgroup(desk: Desk, see
     ]
     assert mine["total"] == 4
     counted = desk.scene.reader.browser.get(
-        f"/v1/orgs/{desk.scene.org}/pulls/open-counts", params={"wg": wg, "person": writer}
+        f"/v1/orgs/{desk.scene.org}/pulls/open-counts", params={"wg": wg, "person": writer, "form": every.FORM}
     ).json()
     assert counted["total"] == mine["total"]
     assert {item["person_id"] for item in mine["pulls"]} == {writer}
@@ -735,10 +736,9 @@ def test_a_row_that_cannot_be_worked_out_concerns_its_own_organization_alone(
     store(desk)
     now = desk.hub.clock()
     times = {
-        str(org): (counted, settled)
-        for org, counted, settled in desk.fleet.rows("SELECT org_id, counted_at, settled_at FROM hub.core_pull_counted")
+        str(org): counted for org, counted in desk.fleet.rows("SELECT org_id, counted_at FROM hub.core_pull_counted")
     }
-    assert times == {seed.org: (now, now), other: (seed.now, now)}
+    assert times == {seed.org: now, other: seed.now}
     assert history.run_job(desk.hub.app.state.hub) == 2
     assert desk.fleet.rows("SELECT DISTINCT complete, total FROM hub.core_pull_open_snapshot") == [(True, 2)]
 
@@ -830,6 +830,8 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
     broken = type(broken)(new)
     assert store(desk) == 0
     assert read(desk) == whole
+    counts = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
+    assert (counts["total"], counts["figures"]["feature"]["open"], len(whole["pulls"])) == (8, 8, 8)
     monkeypatch.setattr(nextstep, "read", real)
     assert store(desk) == 1
     assert (read(desk)["total"], read(desk)["counted_at"]) == (9, format_time(desk.hub.clock()))
@@ -841,6 +843,47 @@ def test_a_pull_request_that_cannot_be_worked_out_holds_back_no_other(
     monkeypatch.setattr(nextstep, "read", lost)
     with pytest.raises(psycopg.OperationalError):
         store(desk)
+
+
+def test_a_row_the_hub_cannot_work_out_again_is_shown_for_ten_minutes_only(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its last facts are kept, with the age and the person of that time. Red before: they were shown as present ones
+    without an end (Review 1 of #4386). After `shown.STALE_SECONDS` its repository alone has no current count, until a
+    pass works out all of it again."""
+    app, lib = (seed.repo(f"example-org/{name}", read_at=seed.now, reconciled_at=seed.now) for name in ("app", "lib"))
+    broken = UUID(seed.pull(app, 1))
+    seed.pull(app, 2)
+    seed.pull(lib, 1)
+    put(desk, ["example-org/app", "example-org/lib"])
+    real = nextstep.read
+
+    def read_but_one(connection: Any, pulls: Any, now: Any) -> Any:
+        if broken in pulls:
+            raise ValueError("invented")
+        return real(connection, pulls, now)
+
+    def later(seconds: int) -> tuple[Any, ...]:
+        """The figures after a pass so much later, with every repository read again."""
+        desk.hub.clock.advance(seconds)
+        seed.run("UPDATE hub.core_repo SET read_at = %(at)s", {"at": desk.hub.clock()})
+        store(desk)
+        found = read(desk)
+        return found["total"], found["uncounted"], len(found["pulls"]), found["counted_at"]
+
+    checked = format_time(seed.now)
+    monkeypatch.setattr(nextstep, "read", read_but_one)
+    assert later(shown.STALE_SECONDS) == (3, 0, 3, checked)
+    assert later(1) == (1, 1, 1, checked)
+    counts = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/open-counts").json()
+    assert [entry["open"] for entry in counts["repos"]] == [None, 1]
+    monkeypatch.setattr(nextstep, "read", real)
+    assert later(1) == (3, 0, 3, format_time(desk.hub.clock()))
+    # a pass that only moves the time of the last check is no news for a page
+    told: list[Any] = []
+    monkeypatch.setattr(frames, "send", told.extend)
+    assert later(5) == (3, 0, 3, format_time(desk.hub.clock()))
+    assert told == []
 
 
 @pytest.mark.parametrize(
@@ -1152,8 +1195,8 @@ def test_the_state_before_the_first_pass_is_stored_with_the_setting(desk: Desk, 
     """KONZEPT E-101: the first save writes that no repository is counted yet. Red before: the request counted the names
     of the setting."""
     put(desk, ["example-org/app", "example-org/lib"], counted=False)
-    kept = "SELECT size, uncounted, known, settled_at, counted_at FROM hub.core_pull_counted"
-    assert desk.fleet.rows(kept) == [(2, 2, False, None, None)]
+    kept = "SELECT size, uncounted, known, counted_at FROM hub.core_pull_counted"
+    assert desk.fleet.rows(kept) == [(2, 2, False, None)]
     counts = f"/v1/orgs/{desk.scene.org}/pulls/open-counts?limit=1"
     answer = desk.scene.reader.browser.get(counts).json()
     assert (answer["repos"], answer["repos_total"]) == ([{"repo": "example-org/app", "open": None}], 2)

@@ -336,7 +336,7 @@ describe('the core read of the history', () => {
   });
 
   it('names the window and the person in the address, and takes only an ID as the person', () => {
-    expect(historyTarget('o', 7, PERSON)).toBe(`/v1/orgs/o/pulls/open-history?days=7&person=${PERSON}`);
+    expect(historyTarget('o', 7, PERSON)).toBe(`/v1/orgs/o/pulls/open-history?days=7&person=${PERSON}&form=2`);
     expect(historyTarget('o', 30, null)).toBe('/v1/orgs/o/pulls/open-history?days=30');
     expect(personOf(PERSON.toUpperCase())).toBe(PERSON);
     expect(personOf('')).toBeNull();
@@ -349,6 +349,6 @@ describe('the core read of the history', () => {
     expect(isolatedIndices([1, 2])).toEqual([]);
     // "Mine" of the page's filter: the hub reads it as the reader
     expect(personOf('mine')).toBe('mine');
-    expect(historyTarget('o', 30, 'mine')).toBe('/v1/orgs/o/pulls/open-history?days=30&person=mine');
+    expect(historyTarget('o', 30, 'mine')).toBe('/v1/orgs/o/pulls/open-history?days=30&person=mine&form=2');
   });
 });

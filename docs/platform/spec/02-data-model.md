@@ -2583,13 +2583,14 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: index (`org_id`, `created_at` DESC, `pull_id` DESC) WHERE `counted` (`core_pull_shown_counted`)
   - Notes: what the lists of open pull requests show of a row and select it by (hub migration `20261229140500_pull_figures`, as the next five tables), written by the job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`, `agent_hub.pulls.shown`) when it changed.
     `work` is what happens next on it (ADR-3368) for a caller who reads all of `wgs` (the workgroups `work` names: of the task and of the merge request), `outside` the answer for every other one.
-    `counted`: open, of a repository of the overview setting whose read is current; an ended pull request keeps its last row, no longer counted.
+    `counted`: open, of a repository of the overview setting with a current count; an ended pull request keeps its last row, no longer counted.
     This table and the next five are derived (§2.10, class `3c`) and in no export: a restored hub works them out again.
 - Table: `core_pull_counted` **(new, ADR-1516 section 13)**
-  - Columns: `org_id` PK (no FK), `repos` jsonb (`[{name, id, current}]` in the setting's order), `size`, `uncounted`, `uncovered`, `known`, `settled_at` NULL, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE
-  - Notes: the repositories of the setting and whether the read of each is current; `size` is their number, `uncounted` the number of those without a current read, and `known` says that at least one has one, so the totals are known.
-    `uncovered` is how many open pull requests of repositories with a current read have no row in `core_pull_shown` yet: a repository that was not counted becomes current only without one, and no snapshot of the chart is complete while there is one.
-    `settled_at` is when a pass last checked the figures against the rows, `counted_at` when one did that worked out every pull request of the organization.
+  - Columns: `org_id` PK (no FK), `repos` jsonb (`[{name, id, current, worked_at}]` in the setting's order), `size`, `uncounted`, `known`, `counted_at` NULL; writer grants SELECT, INSERT, UPDATE
+  - Notes: the repositories of the setting and whether each has a current count; `size` is their number, `uncounted` the number of those without one, and `known` says that at least one has one, so the totals are known.
+    A count is current while the read of the repository is and a pass worked out every open pull request of it (`worked_at`) at most 10 minutes ago.
+    So the last facts of a pull request the hub cannot work out again are shown as present ones no longer than that.
+    `counted_at` is when a pass last worked out every open pull request of the repositories with a current read and checked the figures against the rows.
     The first save of a setting writes the row, and the migration did for the settings before it; the job `coordinator.next_steps` keeps it.
 - Table: `core_pull_figure` **(new, ADR-1516 section 13)**
   - Columns: `id` PK, `org_id`, `wg_id` NULL, `person_id` NULL (only with `wg_id`), `age` (`all`, `24h`, `3d`, `7d`), `kind` (`all`, `feature`, `release`), `name` (`open`, `state`, `next`, `repo`, `no_task`), `key`, `value`, `stored_at`; writer grants SELECT, INSERT, UPDATE

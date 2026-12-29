@@ -251,6 +251,8 @@ def agree(head: facts.Facts, work: dict[str, Any], actor: str, task: bool, *, le
     if (kind, step) == ("owner", "merge") or step == "release_merge":  # a superseded one waits for its end, not a merge
         assert "superseded" not in head.blockers, said
         assert step == "merge" or head.release, said
+    if step in ("person_merge", "person_wait"):  # nor for the person who would make it Ready or merge it
+        assert "superseded" not in head.blockers, said
     if step == "person_wait":  # only a finished head waits for a person: its checks passed and both reviews hold
         assert head.finished, said
     if head.awaits is not None and kind == "idle":  # the hub reads the result itself, so the row names what else rests
@@ -285,6 +287,23 @@ def test_a_superseded_pull_request_waits_for_nobodys_merge() -> None:
         superseded = replace(pull, superseded=True)
         assert shown(derive(superseded, None, None, NOW)) == ("idle", "not_led", None, None, None)
         assert nextstep._shown({MAIN}, superseded, derive(superseded, None, None, NOW), NOW).outside["kind"] == "hidden"
+
+
+@pytest.mark.parametrize("reason", ["person_merge", "ready_pending", "merge_pending", "earlier_open", None])
+@pytest.mark.parametrize("held", [False, True])
+def test_a_superseded_pull_request_the_machine_finished_waits_for_its_end(reason: str | None, held: bool) -> None:
+    """The machine leads it and calls its head finished. Red before: with the reason `person_merge` the row said that
+    the owner has the merge beside the blocker `superseded` (Review 1 of #4386)."""
+    since = ago(minutes=5)
+    pull = Pull(HEAD, leads=True, finished=True, superseded=True, held=held)
+    answer = derive(pull, state("done", since, wait_reason=reason), None, NOW)
+    assert shown(answer) == ("idle", "closing", None, *times(since, None))
+    assert nextstep.actor(answer.json(NOW), ready=False, release=False, task=True) == "session"
+    # what still runs on the head is awaited first, and the same head without the word waits for the person
+    checks = derive(replace(pull, awaits="checks"), state("done", since, wait_reason=reason), None, NOW)
+    assert shown(checks)[:2] == ("waiting", "checks_pending")
+    alive = derive(replace(pull, superseded=False), state("done", since, wait_reason="person_merge"), None, NOW)
+    assert alive.step == ("person_wait" if held else "person_merge")
 
 
 def test_no_row_contradicts_itself_without_a_leading_machine() -> None:

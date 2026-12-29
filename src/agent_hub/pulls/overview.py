@@ -20,8 +20,8 @@ compares a time.
 
 - `counts(...)`: `GET /v1/orgs/{org}/pulls/open-counts` (a member of the organization): per repository of the setting,
   in its order, the number of pull requests GitHub lists as open (drafts, every author, every base, with or without a
-  task, also the ones a person ignores). The count is null - "not available", never a false zero - while the read of the
-  repository is not current (`shown.SETTING`). `total` counts all of them (null while no repository has a count) and
+  task, also the ones a person ignores). The count is null - "not available", never a false zero - while the
+  repository has no current count (`shown.settle`). `total` counts all of them (null while no repository has one) and
   `uncounted` the repositories whose count is null; `figures` splits the total by kind, state, next actor and task, and
   `counted_at` says when the hub last checked all of it. With `limit` (1 to `MAX_REPOS`,
   contracts/changes/LISTS-OPEN-PULLS.md) the answer holds only the first repositories of the setting, for the preview of

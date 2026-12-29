@@ -24,7 +24,7 @@ import pytest
 from agent_hub import github_access
 from agent_hub.coordinator import nextstep
 from agent_hub.http import limits
-from agent_hub.pulls import handoff, overview, shown, store, sync
+from agent_hub.pulls import every, handoff, overview, shown, store, sync
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import job_summary
@@ -97,7 +97,7 @@ def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now
             work = nextstep.Next(nextstep.IDLE, nextstep.NO_TASK).json(now)
             step = shown.Step(actor="author", work=work, outside=work, wgs=())
             shown.store(owner, facts, dict.fromkeys(facts, step), now)
-        shown.settle(owner, ident, now, checked=True)
+        shown.settle(owner, ident, now)
     quiet(database, *FACTS)
 
 
@@ -166,7 +166,7 @@ def test_every_request_of_every_route_of_the_overview_stays_below_100_ms(
         return admin.put(setting, json={"repos": SETTING[step:] + SETTING[:step]})
 
     listed = f"/v1/orgs/{org}/pulls/open-list"
-    mine = {"wg": tasks["wg"], "person": tasks["reader"]}
+    mine = {"wg": tasks["wg"], "person": tasks["reader"], "form": every.FORM}
     try:
         assert admin.put(setting, json={"repos": SETTING}).status_code == 200
         counted(owner, migrated_db, org, now)

@@ -15,17 +15,16 @@ of its pass it settles each organization (`settle`). The reads of `agent_hub.pul
   the workgroups it names (`outside`) and these workgroups (`wgs`; `Step`); the age class
   (`agent_hub.pulls.age.bound`); its responsible task (`hub.core_pull.responsible_task`, ADR-1137 section 6) with the
   workgroup and the responsible person (`PERSON`).
-  `counted` says that it is open, of a repository of the setting, and that the read of that repository is current
-  (`SETTING`).
-- `hub.core_pull_counted`, one row per organization with a setting: its repositories in order, each with whether its
-  read is current, how many they are (`size`), how many of them have no current read (`uncounted`), and whether the
-  hub counts at least one, so that its totals are known (`known`). `uncovered` is how many open pull requests of the
-  repositories with a current read have no row yet. A repository that was not counted before becomes current only once
-  every open pull request of it has its row, so a first fill that failed is never shown as a count of the rest; one that
-  is counted stays so while a new pull request waits for its first row, and the chart takes no complete snapshot
-  meanwhile: it compares the counted rows with the open pull requests itself (`agrees`). `settled_at` is when a pass
-  last checked the figures against the rows, and `counted_at` when one did that with every pull request of the
-  organization worked out. The first save of a setting writes the row (`first`), so a request never works one out.
+  `counted` says that it is open and of a repository of the setting with a current count.
+- `hub.core_pull_counted`, one row per organization with a setting: its repositories in order, each with whether it has
+  a current count (`current`), how many they are (`size`), how many of them have none (`uncounted`), and whether the
+  hub counts at least one, so that its totals are known (`known`). A count is current while the read of the repository
+  is (`SETTING`) and a pass worked out every open pull request of it within `STALE_SECONDS` (`worked_at` of the entry).
+  So a first fill that failed is never shown as a count of the rest, and a row the hub cannot work out again is kept,
+  with its last facts, only that long: then its repository is one of `uncounted` until a pass works out all of it.
+  Meanwhile a new pull request without its first row is in no list and in no figure. `counted_at` is when a pass last
+  worked out every open pull request of the repositories with a current read and checked the figures against the rows.
+  The first save of a setting writes the row (`first`), so a request never works one out.
 - `hub.core_pull_figure`: how many counted rows a scope, an age and a kind hold, in all and per state, next actor,
   repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
   that writes its rows, one such transaction at a time (`lock`), so a list and its total are the same fact in every
@@ -39,9 +38,9 @@ some of them.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -410,7 +409,8 @@ def refigure(connection: Connection, org_id: UUID, now: datetime) -> int:
 
 STALE_SECONDS = 600
 """A read older than this is no current count: twice the reconciliation interval while the bucket runs low (300 s,
-ADR-1137 section 3), so a reader that reads keeps every count, and one that stopped shows a dash within ten minutes."""
+ADR-1137 section 3), so a reader that reads keeps every count, and one that stopped shows a dash within ten minutes. The
+same holds for rows the hub no longer works out (`settle`)."""
 SETTING: LiteralString = (
     "SELECT s.name, r.id, r.id IS NOT NULL AND r.read_at IS NOT NULL AND r.read_error IS NULL"
     " AND r.read_failure IS NULL AND r.reconciled_at IS NOT NULL"
@@ -432,29 +432,16 @@ IN: LiteralString = (
     " AND p.state = 'open' AND p.repo_id = ANY(%(current)s::uuid[])"
 )
 UNCOVERED: LiteralString = (
-    "SELECT p.repo_id, count(*) FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id"
-    " WHERE p.org_id = %(org)s AND p.state = 'open' AND p.repo_id = ANY(%(read)s::uuid[]) AND s.pull_id IS NULL"
-    " GROUP BY p.repo_id"
+    "SELECT DISTINCT p.repo_id FROM hub.core_pull p LEFT JOIN hub.core_pull_shown s ON s.pull_id = p.id"
+    " WHERE p.org_id = %(org)s AND p.state = 'open' AND p.repo_id = ANY(%(listed)s::uuid[]) AND s.pull_id IS NULL"
 )
-"""The open pull requests without a row, per repository: their page failed, or they came after the pass had listed the
+"""The repositories with an open pull request without a row: its page failed, or it came after the pass had listed the
 open ones."""
-LEFT_OUT: LiteralString = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = ANY(%(repos)s::uuid[]) AND p.state = 'open'"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_shown s WHERE s.pull_id = p.id AND s.org_id = %(org)s AND s.counted))"
-)
-"""Whether an open pull request of the repositories is not counted."""
-TOO_MANY: LiteralString = (
-    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_shown s WHERE s.org_id = %(org)s AND s.counted AND NOT EXISTS"
-    " (SELECT 1 FROM hub.core_pull p WHERE p.id = s.pull_id AND p.state = 'open'"
-    " AND p.repo_id = ANY(%(repos)s::uuid[])))"
-)
-"""Whether a counted row is of no open pull request of the repositories."""
 COUNTED: LiteralString = (
-    "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, uncovered, known, settled_at, counted_at)"
-    " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(uncovered)s, %(known)s, %(now)s, %(at)s)"
+    "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, known, counted_at)"
+    " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(known)s, %(at)s)"
     " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, size = EXCLUDED.size, uncounted = EXCLUDED.uncounted,"
-    " uncovered = EXCLUDED.uncovered, known = EXCLUDED.known, settled_at = EXCLUDED.settled_at,"
-    " counted_at = coalesce(EXCLUDED.counted_at, c.counted_at)"
+    " known = EXCLUDED.known, counted_at = coalesce(EXCLUDED.counted_at, c.counted_at)"
 )
 FIRST: LiteralString = (
     "INSERT INTO hub.core_pull_counted (org_id, repos, size, uncounted, known)"
@@ -464,7 +451,7 @@ FIRST: LiteralString = (
 
 def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> None:
     """The stored state of an organization's first setting until the first pass settled it: no repository is counted."""
-    repos = [{"name": name, "id": None, "current": False} for name in names]
+    repos = [{"name": name, "id": None, "current": False, "worked_at": None} for name in names]
     connection.execute(FIRST, {"org": org_id, "repos": Jsonb(repos), "size": len(repos)})
 
 
@@ -474,41 +461,42 @@ def setting(connection: Connection, org_id: UUID, now: datetime) -> list[tuple[s
     return [(name, repo, fresh) for name, repo, fresh in connection.execute(SETTING, asked).fetchall()]
 
 
-def agrees(connection: Connection, org_id: UUID, repos: Sequence[UUID | None]) -> bool:
-    """The counted rows of the organization are exactly the open pull requests of `repos` in the caller's snapshot of
-    the database. The figures are written with the rows, so they count exactly these then."""
-    asked = {"org": org_id, "repos": list(repos)}
-    differs = (connection.execute(query, asked).fetchone() for query in (LEFT_OUT, TOO_MANY))
-    return not any(row is None or row[0] for row in differs)
-
-
-def settle(connection: Connection, org_id: UUID, now: datetime, *, checked: bool) -> bool:
-    """Store which repositories of the setting have a current read, which rows count, and the figures; True when any of
-    it changed. `checked`: every row of the organization was worked out in the pass, so `counted_at` moves to `now`,
-    unless an open pull request has no row (`UNCOVERED`); `settled_at` always does. The caller holds `lock`."""
-    asked = {"org": org_id, "now": now}
+def settle(connection: Connection, org_id: UUID, now: datetime, *, failed: Collection[UUID] = ()) -> bool:
+    """Store which repositories of the setting have a current count, which rows count, and the figures; True when any of
+    it changed. `failed` are the repositories of the pull requests the pass could not work out: like one with an open
+    pull request without a row (`UNCOVERED`) they keep their last `worked_at`, and `counted_at` stays where it was while
+    one of them has a current read. The caller holds `lock`."""
     present = setting(connection, org_id, now)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
-    held = {repo["id"] for repo in before[0] if repo["current"]} if before is not None else set()
-    read = [repo for _name, repo, fresh in present if fresh]
-    missing = dict(connection.execute(UNCOVERED, {**asked, "read": read}).fetchall())
-    repos = [
-        {"name": name, "id": _text(repo), "current": fresh and (repo not in missing or _text(repo) in held)}
-        for name, repo, fresh in present
-    ]
-    current = [repo["id"] for repo in repos if repo["current"]]
-    moved = [connection.execute(flip, {**asked, "current": current}).rowcount for flip in (OUT, IN)]
+    kept = {repo["id"]: repo.get("worked_at") for repo in before[0]} if before is not None else {}
+    listed = [repo for _name, repo, _fresh in present if repo is not None]
+    uncovered = connection.execute(UNCOVERED, {"org": org_id, "listed": listed}).fetchall()
+    behind = {repo for (repo,) in uncovered} | set(failed)
+    since = now - timedelta(seconds=STALE_SECONDS)
+    repos: list[dict[str, Any]] = []
+    for name, repo, fresh in present:
+        worked = kept.get(_text(repo)) if repo is None or repo in behind else now.isoformat()
+        current = fresh and worked is not None and datetime.fromisoformat(worked) >= since
+        repos.append({"name": name, "id": _text(repo), "current": current, "worked_at": worked})
+    counted_now = [repo["id"] for repo in repos if repo["current"]]
+    asked = {"org": org_id, "now": now, "current": counted_now}
+    moved = [connection.execute(flip, asked).rowcount for flip in (OUT, IN)]
     changed = refigure(connection, org_id, now)
     values = {
+        "org": org_id,
         "repos": Jsonb(repos),
         "size": len(repos),
-        "uncounted": len(repos) - len(current),
-        "uncovered": sum(missing.values()),
-        "known": bool(current),
-        "at": now if checked and not missing else None,
+        "uncounted": len(repos) - len(counted_now),
+        "known": bool(counted_now),
+        "at": None if any(fresh and repo in behind for _name, repo, fresh in present) else now,
     }
-    connection.execute(COUNTED, {**asked, **values})
-    return before is None or before[0] != repos or any(moved) or changed > 0
+    connection.execute(COUNTED, values)
+    return before is None or _said(before[0]) != _said(repos) or any(moved) or changed > 0
+
+
+def _said(repos: Iterable[Mapping[str, Any]]) -> list[tuple[Any, ...]]:
+    """What the reads answer of the entries: `worked_at` moves with every pass and is no news for a page."""
+    return [(repo["name"], repo["id"], repo["current"]) for repo in repos]
 
 
 # ---------------------------------------------------------------------------------------------------------- the reads
@@ -554,11 +542,8 @@ class Counted:
     """Each repository in the setting's order: `name`, `id` of its listed row or None, `current`."""
     size: int
     uncounted: int
-    uncovered: int
-    """The open pull requests of repositories with a current read that have no row yet."""
     known: bool
     """The hub counts at least one repository, so a figure without a row is a real 0."""
-    settled_at: datetime | None
     counted_at: datetime | None
 
     def named(self, name: str) -> Mapping[str, Any] | None:
@@ -570,11 +555,10 @@ def counted(connection: Connection, org_id: UUID) -> Counted:
     """The stored state of the setting, that of an empty one without a row. Before the end of the first pass no
     repository of it is counted (`first`); `counted_at` stays null until a pass worked out every pull request."""
     row = connection.execute(
-        "SELECT c.repos, c.size, c.uncounted, c.uncovered, c.known, c.settled_at, c.counted_at"
-        " FROM hub.core_pull_counted c WHERE c.org_id = %s",
+        "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at FROM hub.core_pull_counted c WHERE c.org_id = %s",
         (org_id,),
     ).fetchone()
-    return Counted((), 0, 0, 0, False, None, None) if row is None else Counted(tuple(row[0]), *row[1:])
+    return Counted((), 0, 0, False, None) if row is None else Counted(tuple(row[0]), *row[1:])
 
 
 def read_figures(connection: Connection, org_id: UUID, scope: Scope, older: str) -> dict[tuple[str, str, str], int]:

@@ -42,7 +42,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    3. an operation, a review, another subagent or the main session works on it;
    4. a job is ordered and on its way;
    5. the machine waits for a named event, or for work that may be for a delivered job though the hub cannot tie it to the pull request or ties it to another one ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)), or for the end of the turn its undelivered job waits for ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md));
-   6. a finished head only a person makes Ready or merges ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)) is the owner's as well;
+   6. a finished head only a person makes Ready or merges ([ADR-3371](3371-a-finished-pull-request-names-what-holds-it.md)) is the owner's as well, never of a superseded pull request;
    7. otherwise `idle`: nothing works on it.
 4. An ordered job or a wait whose time passed is `idle`, too.
    A delivered job nobody works on is `idle` until the machine orders it again, and `until` names that time.
@@ -56,8 +56,8 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    For that the hub stores two answers, one for a caller who reads every workgroup the answer names and one for every other.
 8. The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) works the answer out for every open pull request every five seconds and stores it when it changed, since #4386 in the row of `hub.core_pull_shown` that holds the facts of the same snapshot ([KONZEPT E-101](../KONZEPT.md#e-101)).
    The request reads the stored row and computes nothing of it.
-   `work` is null until the job stored the first answer of a new pull request.
-   A pull request whose answer cannot be worked out keeps its last one and holds back no other.
+   A row exists only together with its answer, so a new pull request is in no list and in no figure until the job stored its first one; `work` is null only from a hub before #4386.
+   A pull request whose answer cannot be worked out keeps its last one and holds back no other; how long that one is shown is bounded ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
    So does a page of 50 the database refused, for example for a deadlock; only a lost connection ends the pass.
    Nothing is asked of GitHub.
 
@@ -72,6 +72,8 @@ The list showed a pull request with defects of Review 1 as one that waits for a 
 - Repair: without a leading machine the step is `person_wait` only for a finished head: no conflict, green checks, and both reviews without a defect at it.
   Any other head shows that nothing works on it.
   Where the machine leads, its step `done` counts only while the head still is finished: with a conflict, a red check or a review that no longer holds the row waits for the hub's next look at it.
+- A superseded pull request has neither Ready nor a merge before it, so with a finished head it waits for no person and no merge.
+  Where the machine leads it, its step is `closing`, for its end; else nothing works on it.
 - Where nothing of the work is missing and only the checks run, or GitHub computes the merge state, the step is a wait for these also without a leading machine, and never `idle`: the hub reads their result by itself.
 - `next` came from a derivation of its own in the request.
   Now `nextstep.actor` derives it from the same answer `work` holds, and the job stores both in one transaction ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 13), so the two cannot contradict each other.

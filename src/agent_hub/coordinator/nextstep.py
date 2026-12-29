@@ -13,8 +13,8 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 1. `running` or `waiting`: the hub merges it now, or has its merge in the queue;
 2. `owner`: only the owner's merge is missing - the hub's decision for exactly this head and state says so (an author
    who is no admin, a rule of `mergepolicy.contract.BY_A_PERSON`), or a finished release pull request goes into `main`;
-   never of a superseded one (`Pull.superseded`);
    also, after 3 to 5, a finished head the machine says only a person makes Ready or merges (`person_merge`, ADR-3371);
+   none of it of a superseded one (`Pull.superseded`), which waits for its end and for no merge;
 3. `running`: an operation (a test run first), a review, another subagent or the main session of the task works on it;
 4. `ordered`: the hub ordered a job, and either the device has not confirmed it within `DELIVERY_BOUND` yet, or the
    session has not begun its turn within `DELIVERY_BOUND` after the delivery;
@@ -515,7 +515,7 @@ def _finished(kept: Kept, reason: str | None, around: Around) -> Next:
     """The finished head (`machine._finished`): it waits for a merge only a person makes, for an earlier pull request,
     or for the hub's own Ready or merge, which has `machine.HUB_WAIT` from the finish and from the end of the newest
     check run, at the latest `machine.CHECKS_WAIT` while one runs."""
-    if reason == machine.PERSON_MERGE:
+    if reason == machine.PERSON_MERGE:  # never of a superseded one (`_done`, `derive`)
         return Next(OWNER, reason, PERSON, None, kept.since)
     since = kept.hub_since
     if since is None or reason not in (machine.READY_PENDING, machine.MERGE_PENDING):
@@ -607,7 +607,7 @@ def _unled(pull: Pull) -> Next | None:
         return None
     if pull.verdict == "merge":
         return Next(WAITING, machine.MERGE_PENDING, HUB, None, pull.changed, _after(pull.changed, machine.HUB_WAIT))
-    if pull.held and pull.finished:
+    if pull.held and pull.finished and not pull.superseded:
         return Next(IDLE, machine.PERSON_WAIT)
     return Next(IDLE, NOT_LED if pull.task else NO_TASK)
 
@@ -642,11 +642,14 @@ def _done(pull: Pull, kept: Kept) -> Next | None:
     """The machine calls the head finished, and no job is on its way; None where its own wait says what happens next.
     Checks that run again are awaited first. With work missing meanwhile, for example a conflict of a moved base, or
     without a check on the head, its decision is outdated until its next pass. A wait for a person holds only Ready and
-    the merge (ADR-3398)."""
+    the merge (ADR-3398). A superseded one has neither before it, whatever the machine or a person was to do: it waits
+    for its end, the step `closing`, which its task has."""
     if pull.awaits == CHECKS:
         return Next(WAITING, machine.CHECKS_PENDING, CHECKS)
     if not pull.finished:
         return Next(WAITING, HEAD_UNREAD, HUB)
+    if pull.superseded:
+        return Next(IDLE, machine.CLOSING, since=kept.since)
     return Next(IDLE, machine.PERSON_WAIT, since=kept.since) if pull.held else None
 
 
@@ -691,6 +694,8 @@ def derive(
     if found is not None:
         return _awaited(pull, found, now)
     waits = _wait(kept, main, around)
+    if pull.superseded and waits.step == machine.PERSON_MERGE:  # it waits for its end, whatever step was kept (`_done`)
+        waits = Next(IDLE, machine.CLOSING, since=kept.since)
     return _awaited(pull, replace(waits, until=None) if kept.endless else waits, now)
 
 

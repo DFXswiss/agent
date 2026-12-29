@@ -389,6 +389,14 @@ def _age(value: str | None) -> str | None:
         raise _invalid("age") from None
 
 
+def _person_form(form: str | None, named: bool) -> None:
+    """The query `form` of a read that takes `person` (`every.FORM`). A page from before #4386 means a person's pull
+    requests of every workgroup the caller reads; the hub stores those of one workgroup, so without `form` a read for a
+    person is `409 client_outdated` and never answers other figures under the same filter (ADR-1516 section 13)."""
+    if _choice("form", form, (every.FORM,)) is None and named:
+        raise HubError("client_outdated")
+
+
 @router.get(
     "/v1/orgs/{org}/pulls/open-counts",
     auth="browser",
@@ -405,8 +413,10 @@ async def get_open_counts(
     person: str | None = None,
     age: str | None = None,
     limit: str | None = None,
+    form: str | None = None,
 ) -> dict[str, Any]:
     group, wanted, older = _id("wg", wg), _id("person", person), _age(age)
+    _person_form(form, wanted is not None)
     size = _limit(limit, overview.MAX_REPOS)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
@@ -434,6 +444,7 @@ async def get_open_list(
     wg: str | None = None,
     person: str | None = None,
     age: str | None = None,
+    form: str | None = None,
 ) -> dict[str, Any]:
     if repo is None or REPO_RE.fullmatch(repo) is None:
         raise _invalid("repo")
@@ -441,6 +452,7 @@ async def get_open_list(
         raise _invalid("after")
     name, page_after = repo.lower(), None if after is None else int(after)
     group, wanted, older = _id("wg", wg), _id("person", person), _age(age)
+    _person_form(form, wanted is not None)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = overview.scope(connection, org_id, user, group, wanted)
@@ -497,8 +509,7 @@ async def get_open_all(
         limit=_limit(limit, every.OPEN_ALL_MAX),
         former=_choice("form", form, (every.FORM,)) is None,
     )
-    if found.former and group is not None:
-        raise HubError("client_outdated")
+    _person_form(form, group is not None or wanted is not None)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = overview.scope(connection, org_id, user, group, wanted)
@@ -523,6 +534,7 @@ async def get_open_history(
     wg: str | None = None,
     person: str | None = None,
     age: str | None = None,
+    form: str | None = None,
 ) -> dict[str, Any]:
     window = history.check_days(days)
     if window is None:
@@ -530,6 +542,7 @@ async def get_open_history(
     # `mine` is the caller, as the responsible-person filter of the page writes it into the address
     mine = person == history.MINE
     group, who, older = _id("wg", wg), None if mine else _id("person", person), _age(age)
+    _person_form(form, mine or who is not None)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = overview.scope(connection, org_id, user, group, user if mine else who)

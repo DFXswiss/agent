@@ -52,12 +52,17 @@ function count(value: unknown): OpenCount {
   return { repo: value.repo, open: value.open };
 }
 
+/** The form of the answers this client reads (`agent_hub.pulls.every.FORM`). */
+export const FORM = '2';
+
 /** Sets the person a read counts for and the workgroup their figures are of (`wg`, null: the default workgroup, which
  *  the hub takes without one). The workgroup goes only with a person: without one the figures are those of every open
- *  pull request, linked to a task or not (ADR-1516 section 13). */
+ *  pull request, linked to a task or not (ADR-1516 section 13). `form` says that this client knows it: without it the
+ *  hub refuses the person, whom a client from before #4386 means in every workgroup. */
 export function setPerson(query: URLSearchParams, person: string | null, wg: string | null): void {
   if (person === null) return;
   query.set('person', person);
+  query.set('form', FORM);
   if (wg !== null) query.set('wg', wg);
 }
 
@@ -69,9 +74,9 @@ export function unknownParameter(error: unknown): boolean {
 }
 
 /** The answer to `target`, which counts for `person` in one workgroup (null: for everybody). A hub from before #4386
- *  counts a person's pull requests over every workgroup the reader reads: it refuses the query `wg`, and without it its
- *  answer lacks the field `mark` of the present one. Neither is what the page asked for, so the read fails as for any
- *  answer in another form and the page shows no wider figure. */
+ *  counts a person's pull requests over every workgroup the reader reads: it refuses the queries `form` and `wg`, and
+ *  its answer lacks the field `mark` of the present one. Neither is what the page asked for, so the read fails as for
+ *  any answer in another form and the page shows no wider figure. */
 export async function readFor(
   context: TasksContext,
   target: string,

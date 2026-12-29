@@ -9,7 +9,7 @@ workgroup. Measured, each single one within 100 ms:
 - every statement of the job `pulls.open_history` at that volume (`agent_hub.http.timing`): the first pass, which
   settles the 30 days of the chart a day per transaction, one that takes the snapshot of a new slot and settles it, and
   both with two jobs at once, as two hubs of a deployment run them: no statement of either waits for the other. The
-  snapshot compares the 45,000 counted rows with the open pull requests of the setting in both directions.
+  snapshot reads the 45,000 open pull requests with the person and workgroup of each, `history.PAGE` per statement.
 """
 
 from __future__ import annotations
@@ -28,7 +28,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import limits, timing
-from agent_hub.pulls import history, shown
+from agent_hub.pulls import every, history, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measured import measured
@@ -126,15 +126,17 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     quiet(migrated_db, *SEEDED)
     reader = desk.scene.reader.browser
     assert desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
-    # the first pass finds no checked figures: it takes no snapshot yet and settles the 30 days before
+    # the first pass finds a repository without a current read: it takes no snapshot yet and settles the 30 days before
+    owner.execute("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE org_id = %s", (org,))
     statements = {"two jobs at once, the 30 days before": job(desk, monkeypatch, written=0, hubs=2)}
+    owner.execute("UPDATE hub.core_repo SET read_error = NULL WHERE org_id = %s", (org,))
     counted(owner, migrated_db, org, now)
     quiet(migrated_db, *POINTS)
     statements["job, a new slot"] = job(desk, monkeypatch, written=1)
     desk.hub.clock.advance(history.SLOT_SECONDS)
     owner.execute("UPDATE hub.core_repo SET read_at = %s WHERE org_id = %s", (desk.hub.clock(), org))
     with owner.transaction():
-        shown.settle(owner, UUID(str(org)), desk.hub.clock(), checked=True)
+        shown.settle(owner, UUID(str(org)), desk.hub.clock())
     statements["two jobs at once, a new slot"] = job(desk, monkeypatch, written=1, hubs=2)
     found = owner.execute(
         "SELECT owner_id FROM hub.task WHERE org_id = %s AND wg_id = %s LIMIT 1", (org, desk.scene.wg)
@@ -146,7 +148,7 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     assert len(everyone) == slots
     assert {point["state"] for point in everyone} == {"complete"}
     assert everyone[-1]["open"] == REPOS * (PULLS - PULLS // 10)
-    person_query = f"{base}&wg={desk.scene.wg}&person={person}"
+    person_query = f"{base}&wg={desk.scene.wg}&person={person}&form={every.FORM}"
     mine = reader.get(person_query).json()["points"]
     assert len(mine) == slots
     assert {point["open"] for point in mine[:-2]} == {1125}  # the last two are the slots the job took itself
