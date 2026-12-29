@@ -26,7 +26,7 @@ import { countedTotal, PREVIEW } from '../org/pages';
 import { isRecord } from '../registry';
 import { requestErrorCode, RequestError, type RequestsContext } from '../requests/client';
 import { PROGRAM_KIND } from './addresses';
-import { putKnown } from './newer';
+import { putKnown, putOver } from './newer';
 import { ordered } from './orders';
 
 /** The list without the user's own use and tasks of the subscriptions of other owners (`shared=brief`,
@@ -269,14 +269,14 @@ export async function readById(context: RequestsContext, id: string, second: boo
   }
 }
 
-/** The fields of a write by the record's ID an older hub may not know, the newest one first: `same_login` came last there
- *  (PR-4098), so a hub that knows the others keeps comparing by them. */
-const NEWER_BY_ID: readonly string[] = ['same_login', 'compared', 'expected_sig'];
+/** The fields of a write by the record's ID an older hub may not know and that may be left out, the newest one first:
+ *  `same_login` came last there (PR-4098), so a hub that knows the other keeps comparing by it. */
+const NEWER_BY_ID: readonly string[] = ['same_login', 'compared'];
 
 /** Writes a new version of a subscription by its ID, only over the record `only` names (its signature, and the other
- *  record it was compared with): a record deleted and created again has the same ID and may have the same version. A hub
- *  from before compares the version alone (`putKnown`). `sameLogin`: only the owner's words or the use changed, which
- *  the hub cannot see in the sealed record. */
+ *  record it was compared with). A hub that does not compare the signature stores nothing (`putOver`,
+ *  `signature_hub_outdated`). `sameLogin`: only the owner's words or the use changed, which the hub cannot see in the
+ *  sealed record. */
 export async function writeById(
   context: RequestsContext,
   id: string,
@@ -290,12 +290,13 @@ export async function writeById(
     ...(compared !== undefined && { compared }),
     ...(sameLogin && { same_login: true }),
   };
-  await putKnown(context, `/v1/subscriptions/${encodeURIComponent(id)}`, put, NEWER_BY_ID);
+  await putOver(context, `/v1/subscriptions/${encodeURIComponent(id)}`, put, NEWER_BY_ID);
 }
 
 /** Writes a new version of the user's own login of the second provider by its `kind`, the one route the hub takes it on,
- *  only over the record with the signature `sig` (`writeById`). There the hub takes every new version for a new login
- *  unless the write says `same_login` (only the owner's words changed). */
+ *  only over the record with the signature `sig`; an older hub compares the version and the record's ID (`putKnown`).
+ *  There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
+ *  changed). */
 export async function writeSecond(
   context: RequestsContext,
   kind: string,

@@ -11,6 +11,7 @@ import {
   asOne,
   NEED_LOADING,
   needIn,
+  type Only,
   orgList,
   OWN_LIST,
   ownList,
@@ -340,7 +341,6 @@ describe('a write at a hub of any age', () => {
     [[], 1, ['compared', 'expected_sig', 'same_login']],
     [['same_login'], 2, ['compared', 'expected_sig']],
     [['same_login', 'compared'], 3, ['expected_sig']],
-    [['same_login', 'compared', 'expected_sig'], 4, []],
   ] as const)('by the ID still compares what the hub knows, without the fields %j', async (unknown, asks, known) => {
     const client = new FakeClient();
     client.on('PUT /v1/subscriptions/p', (body) => {
@@ -352,6 +352,33 @@ describe('a write at a hub of any age', () => {
     await writeById(context, 'p', { record: 'r' }, true, { version: 1, sig: 's', compared });
     expect(client.calls).toHaveLength(asks);
     expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
+  });
+
+  const seen: Only = { version: 1, sig: 's' };
+  const guarded: [string, Only, boolean, number][] = [
+    ['with every field', { ...seen, compared }, true, 3],
+    ['with the signature alone', seen, false, 1],
+  ];
+  it.each(guarded)('by the ID never replaces a record created again meanwhile: %s', async (_what, only, same, asks) => {
+    // the hub knows none of the fields; after its first refusal the record is another login of the same version
+    let held = { version: 1, record: 'opened' };
+    const client = new FakeClient();
+    client.on('PUT /v1/subscriptions/p', (body) => {
+      const sent = body as { record: string; expected_version: number };
+      if (['expected_sig', 'compared', 'same_login'].some((field) => field in sent)) {
+        held = { version: 1, record: 'created again' };
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      }
+      if (sent.expected_version === held.version) held = { version: 2, record: sent.record };
+      return {};
+    });
+    const context = { client } as unknown as RequestsContext;
+    const write = writeById(context, 'p', { record: 'r', expected_version: 1 }, same, only);
+    await expect(write).rejects.toMatchObject({ code: 'signature_hub_outdated' });
+    expect(held).toEqual({ version: 1, record: 'created again' });
+    expect(client.calls.map((call) => (call.body as { expected_sig?: string }).expected_sig)).toEqual(
+      Array(asks).fill('s'),
+    );
   });
 
   it('is asked once without such a field, and every other refusal stands', async () => {

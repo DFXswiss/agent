@@ -5581,6 +5581,9 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A move that ended half-way goes on with the same job when the button is pressed again.
 - A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
   the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
+- A change of a subscription by its ID and a move replace only the record the page opened, by its signature (`expected_sig`).
+  A hub that does not know the field stores nothing; the page never asks again without it and says that the platform must be updated first (`signature_hub_outdated`), because a record created again under the same ID could be another login.
+  A write by the kind is still repeated without the field, because the hub refuses a record with another ID there.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"

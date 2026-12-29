@@ -23,6 +23,8 @@
 // - A move whose answer was lost, or that ended before its write, leaves the job's item pending. The same move started
 //   again finds it (`409 conflict` `duplicate` with its `transfer_id`) and goes on with exactly that job when the user
 //   started it in the same direction; any other pending move is `transfer_pending`.
+// - The write replaces only the record that was opened, by its signature. A hub that does not compare it stores nothing
+//   and the move ends `signature_hub_outdated` (`newer.ts`).
 import { newHeader, sealCredential } from '../crypto/credential';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
@@ -45,7 +47,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { readStoredAddress } from './addresses';
-import { putKnown, unknownField } from './newer';
+import { putOver } from './newer';
 import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
@@ -210,14 +212,9 @@ function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
   return own ? rest : body;
 }
 
-/** Seals the opened record for its new owner and stores it as the job's item: whether the hub took whom it serves
- *  (`stored`), or `outdated` when a newer version is stored. */
-async function store(
-  context: RequestsContext,
-  move: Move,
-  job: string,
-  login: OpenedLogin,
-): Promise<'stored' | 'stored-without-use' | 'outdated'> {
+/** Seals the opened record for its new owner and stores it as the job's item, only over the record that was opened
+ *  (`putOver`); false when another one is stored. */
+async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
   const body = { ...servedBy(move, login.body), email: login.email };
   const { epoch, key } = await targetKey(context, move);
   const toOrg = move.direction === 'to_org';
@@ -241,25 +238,18 @@ async function store(
   const item = { record, expected_version: login.version, expected_sig: login.sig, ...address };
   // the mirror of the sealed use, as every write of a record sends it
   const use = mirrorOfUse(body, move.direction === 'to_org' ? move.org : undefined);
-  let stored: 'stored' | 'stored-without-use' = 'stored';
   try {
-    // a hub from before 2026-12-28 knows no `expected_sig` here, one from before 2026-12-27 no `use` either
-    const answer = await putKnown(context, path, { ...item, ...use }, ['expected_sig']).catch((error: unknown) => {
-      if (use.use === undefined || !unknownField(error)) throw error;
-      stored = 'stored-without-use';
-      const { expected_sig: _unknown, ...known } = item;
-      return context.client.request('PUT', path, { body: known });
-    });
+    const answer = await putOver(context, path, { ...item, ...use });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
-    return stored;
+    return true;
   } catch (error) {
-    if (error instanceof HubError && error.code === 'version_conflict') return 'outdated';
+    if (error instanceof HubError && error.code === 'version_conflict') return false;
     throw error instanceof HubError ? exists(error, move) : error;
   }
 }
 
-/** The move of an opened login; whether the hub did not take whom it serves (`Moved.useNotTaken`). */
-async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<boolean> {
+/** The move of an opened login. */
+async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<void> {
   if (move.direction === 'to_org') {
     // the organization's first key is made before the job, as the agent tool makes it, and no job starts whose record
     // this browser cannot seal the address of for the members
@@ -267,24 +257,17 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
     await orgAddresses(context.store.getState(), login.id, login.email, [move.org]);
   }
   const job = await startJob(context, move, login.id);
-  let stored = await store(context, move, job, login);
-  if (stored === 'outdated') {
-    // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
-    const newest = await open(context, move, login.id);
-    checkRenewal(context, move, newest);
-    stored = await store(context, move, job, newest);
-  }
-  if (stored === 'outdated') throw new RequestError('version_conflict');
-  return stored === 'stored-without-use';
+  if (await store(context, move, job, login)) return;
+  // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
+  const newest = await open(context, move, login.id);
+  checkRenewal(context, move, newest);
+  if (!(await store(context, move, job, newest))) throw new RequestError('version_conflict');
 }
 
 /** What a finished move leaves to say. */
 export interface Moved {
   /** The organization's records of the provider the login was not compared with. */
   readonly notCompared: readonly NotCompared[];
-  /** The hub is from before 2026-12-27 and did not take whom the subscription serves, so its list may show another
-   *  use than the sealed record names. */
-  readonly useNotTaken: boolean;
 }
 
 /** Moves a subscription of the user to the organization (module comment). */
@@ -293,7 +276,8 @@ export async function moveToOrg(context: RequestsContext, org: string, target: M
   const login = await open(context, move, target.id);
   checkRenewal(context, move, login);
   const notCompared = await checkAccount(context, move, login);
-  return { notCompared, useNotTaken: await run(context, move, login) };
+  await run(context, move, login);
+  return { notCompared };
 }
 
 /** Moves one of the organization's subscriptions back to the user who moved it there (module comment). The hub compares
@@ -302,5 +286,6 @@ export async function moveBack(context: RequestsContext, org: string, provider: 
   const move = moveOf(context, org, provider, 'to_user');
   const login = await open(context, move, id);
   checkRenewal(context, move, login);
-  return { notCompared: [], useNotTaken: await run(context, move, login) };
+  await run(context, move, login);
+  return { notCompared: [] };
 }

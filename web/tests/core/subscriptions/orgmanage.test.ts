@@ -686,11 +686,18 @@ describe.each(BOTH)('a login that ended ($provider)', ({ provider, login, place,
   });
 
   it('is logged out instead of removed at a hub that cannot remove one state alone; its refusals are passed on', async () => {
-    const w = await manageWorld({ older: true });
+    const w = await manageWorld();
+    w.hub.older = true;
     await w.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
     await w.put(P2, login({ email: 'one@example.com' }), place);
     expect(await check(w, P2)).toEqual({ ...STAYS, refused: 'one@example.com' });
     expect(await w.opened(P2)).toEqual({ ...out, email: 'one@example.com' });
+    // one that does not compare the signature either: nothing is taken back, and the check says so
+    const before = await manageWorld({ older: true });
+    await before.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
+    await before.put(P2, login({ email: 'one@example.com' }), place);
+    await expect(check(before, P2)).rejects.toMatchObject({ code: 'signature_hub_outdated' });
+    expect(await before.opened(P2)).toEqual(login({ email: 'one@example.com' }));
     const now = await manageWorld();
     await now.put(P1, login({ email: 'one@example.com' }), { ...first, ts: EARLIER });
     await now.put(P2, login({ email: 'one@example.com' }), place);
