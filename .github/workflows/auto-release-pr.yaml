@@ -149,8 +149,8 @@ jobs:
             fi
             echo "$head -> $base: opened $url"
             # GitHub holds the pull_request run of a pull request this token opened, so the release source check starts
-            # here: a dispatch on the head branch with the number, whose run checks the branch's tip and fails when the
-            # pull request's head is another commit (platform-release-source.yml)
+            # here: a dispatch on the head branch with the number, whose run checks the branch's tip and judges
+            # nothing when a newer head replaced it (platform-release-source.yml)
             number="${url##*/}"
             case "$number" in
               '' | *[!0-9]*)

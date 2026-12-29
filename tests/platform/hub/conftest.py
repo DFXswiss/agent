@@ -56,7 +56,7 @@ from agent_hub.auth.keys import (
     ed25519_verifier,
     session_verifier,
 )
-from agent_hub.automerge import review_columns, selfmerge
+from agent_hub.automerge import hubdecide, review_columns, selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.capacity import later as work_starts
 from agent_hub.config import HubConfig, load_config
@@ -197,6 +197,16 @@ def echo_of_own_writes() -> Iterator[None]:
     yield
     github_echo.ECHO.switch(False)
     github_echo.ECHO.clock = clock
+
+
+@pytest.fixture(autouse=True)
+def owners_cursor_at_the_start() -> Iterator[None]:
+    """The cursors of the hub's own pass over the pull requests of its merge owners (`hubdecide._UNLINKED_AFTER`) are
+    memory of the process: every test starts and ends with them at the start, so no window of one test hides a pull
+    request of another."""
+    hubdecide._UNLINKED_AFTER.clear()
+    yield
+    hubdecide._UNLINKED_AFTER.clear()
 
 
 @pytest.fixture(autouse=True)

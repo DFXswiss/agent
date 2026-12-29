@@ -160,11 +160,14 @@ def attempts(outbox: Outbox, migrated_db: HubDatabase) -> str:
 
 
 @pytest.fixture
-def few_attempts(outbox: Outbox) -> tuple[str, str]:
+def few_attempts(outbox: Outbox) -> tuple[str, str, str]:
     """Two sessions, each in one placement table alone and on a device of its own: `FEW` ended attempts of the first on
-    the other device, `FEW` ended placements of the second's work VMs on this one. So each hit needs its own lookup."""
+    the other device, `FEW` ended placements of the second's work VMs on this one. So each hit needs its own lookup.
+    The third has `FEW` rows in both tables on this device: both lookups hit, and it is still one session."""
     here, there = outbox.device, outbox.scene.other_device
     (ran_task, ran), (placed_task, placed) = outbox.session(there), outbox.session(here)
+    both_task, both = outbox.session(here)
+    both_attempts = ATTEMPT_SEED.replace("'op-'", "'both-op-'")  # an operation starts one run: IDs of its own
     with (
         statement_budget.fixture_setup("few_attempts"),
         outbox.hub.pool.connection() as connection,
@@ -173,9 +176,11 @@ def few_attempts(outbox: Outbox) -> tuple[str, str]:
         for seed, session, task, device in (
             (ATTEMPT_SEED, ran, ran_task, there),
             (PLACEMENT_SEED, placed, placed_task, here),
+            (both_attempts, both, both_task, here),
+            (PLACEMENT_SEED, both, both_task, here),
         ):
             connection.execute(seed, {"session": session, "task": task, "device": device.id, "count": FEW})
-    return ran, placed
+    return ran, placed, both
 
 
 def _answers(outbox: Outbox, measured: str, times: int) -> dict[str, float]:
@@ -212,24 +217,35 @@ def _answers(outbox: Outbox, measured: str, times: int) -> dict[str, float]:
 
 
 def test_the_session_of_a_work_vm_sample_is_found_by_its_placements(
-    outbox: Outbox, few_attempts: tuple[str, str]
+    outbox: Outbox, few_attempts: tuple[str, str, str]
 ) -> None:
-    """Each device finds, once, the one session placed on it and not the other's: the test runs' alone on the other
-    device, the work VMs' alone on this one."""
-    ran, placed = few_attempts
+    """Each device finds, each once, the sessions placed on it and not the other's: the one of the test runs alone on
+    the other device; on this one that of the work VMs alone and the one placed both ways. Of 1,000 unknown sessions it
+    finds none."""
+    ran, placed, both = few_attempts
     here, there = outbox.device.id, outbox.scene.other_device.id
     assert handlers_metrics.SESSION_OF_WORKVM == SESSION_BEFORE
-    many = [ran, placed, *(str(uuid4()) for _ in range(998))]
+    many = [ran, placed, both, *(str(uuid4()) for _ in range(997))]
+    unknown = [str(uuid4()) for _ in range(1000)]
     with outbox.hub.pool.connection() as connection:
-        for device, found, missed in ((there, ran, placed), (here, placed, ran)):
-            hit, miss = {"session": found, "device": device}, {"session": missed, "device": device}
-            assert connection.execute(handlers_metrics.PLACED_ON, hit).fetchall() == [(1,)]
-            assert connection.execute(handlers_metrics.PLACED_ON, miss).fetchall() == []
-            rows = connection.execute(handlers_metrics.PLACED_MANY, {"sessions": many, "device": device}).fetchall()
-            assert [str(row[0]) for row in rows] == [found]
+
+        def on(session: str, device: str) -> list[tuple[Any, ...]]:
+            asked = {"session": session, "device": device}
+            rows: list[tuple[Any, ...]] = connection.execute(handlers_metrics.PLACED_ON, asked).fetchall()
+            return rows
+
+        def of(sessions: list[str], device: str) -> list[str]:
+            asked = {"sessions": sessions, "device": device}
+            return sorted(str(row[0]) for row in connection.execute(handlers_metrics.PLACED_MANY, asked).fetchall())
+
+        for device, found, missed in ((there, [ran], [placed, both]), (here, [placed, both], [ran])):
+            assert all(on(session, device) == [(1,)] for session in found), found
+            assert not any(on(session, device) for session in missed), missed
+            assert of(many, device) == sorted(found)
+            assert of(unknown, device) == []
             # from the lowest device on, the next entry of the index is the session's own row on another device: a miss
-            lowest = {"session": found, "device": "00000000-0000-0000-0000-000000000000"}
-            assert connection.execute(handlers_metrics.PLACED_ON, lowest).fetchall() == []
+            lowest = "00000000-0000-0000-0000-000000000000"
+            assert not any(on(session, lowest) for session in found), found
 
 
 @pytest.mark.timing

@@ -16,7 +16,7 @@ import pytest
 from pydantic import ValidationError
 
 from agent_hub.central import store as central_store
-from agent_hub.outbox.bodies import QuotaNeed
+from agent_hub.outbox.bodies import QuotaBody, QuotaNeed
 from agent_hub.subscriptions import jobs, need, outcomes
 from agent_hub.subscriptions.jobs import name_unaddressed
 from agent_hub.subscriptions.unfinished import LOGIN, remove
@@ -24,7 +24,14 @@ from tests.platform.hub import subscription_addresses as scenes
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_need import elect_for_the_organization
-from tests.platform.hub.usage.test_subscription_outcomes import CLAUDE, PROGRAM, _listed, _pending, _record
+from tests.platform.hub.usage.test_subscription_outcomes import (
+    CLAUDE,
+    PROGRAM,
+    _listed,
+    _pending,
+    _record,
+    copy_of,
+)
 
 INCOMPLETE = {"cause": outcomes.INCOMPLETE, "blocker": "manual", "version": 1}
 UNKNOWN = {"cause": outcomes.ADDRESS_UNKNOWN, "blocker": "manual"}
@@ -234,6 +241,43 @@ def test_a_measurement_from_before_a_record_was_stored_again_says_nothing_about_
     for at, kept in ((late, []), (meter.time(), [("unreachable",)])):
         held.push({"failure": "unreachable", "fetched_at": at})
         assert meter.rows("SELECT cause FROM hub.subscription_failure") == kept
+
+
+@EVERY
+@pytest.mark.parametrize("renewed", [False, True])
+def test_the_copy_a_device_read_decides_whose_measurement_it_is(
+    meter: Meter, which: tuple[str, bool | None], renewed: bool
+) -> None:
+    """A login stored after a round began and read in it: the time of the item is from before the record. `renewed`:
+    each of the two records got a second version after the device read its first."""
+    held = Held(meter, which)
+    failed, early = {"failure": "unreachable"}, meter.time()
+
+    def read() -> dict[str, Any]:
+        found = copy_of(meter, held.record)
+        if renewed:
+            meter.execute(
+                "UPDATE hub.credential SET version = 2, sig = %s WHERE id = %s", secrets.token_bytes(64), held.record
+            )
+        return found
+
+    former = read()
+    held.again()
+    stored = read()
+    for at, copy, kept in ((meter.time(), former, []), (early, stored, ["unreachable"])):
+        held.push({**failed, "fetched_at": at, **copy})
+        assert [row[0] for row in meter.rows("SELECT cause FROM hub.subscription_failure")] == kept
+
+
+def test_an_item_names_the_copy_of_no_other_record() -> None:
+    body = {"owner_id": new_id(), "failure": "unreachable", "fetched_at": "2026-12-28T12:00:00.000Z"}
+    copy = {"id": new_id(), "sig": "A" * 85 + "Q"}
+    assert QuotaBody.model_validate({**body, "subscription_id": copy["id"], "read_copy": copy}).read_copy is not None
+    long = {**copy, "sig": "A" * 86 + "Q"}
+    refused: list[dict[str, Any]] = [{"subscription_id": new_id()}, {"read_copy": long}, {"read_copy": None}]
+    for wrong in refused:
+        with pytest.raises(ValidationError):
+            QuotaBody.model_validate({**body, "read_copy": copy, **wrong})
 
 
 @EVERY

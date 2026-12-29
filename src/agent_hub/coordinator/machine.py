@@ -59,7 +59,9 @@ from the start of its wait, never ordered a second time (`State.running`); the j
 light checks of the head have no result (`_light_open`), queued or running alike, also where a gate holds the head
 until they are green (`checks_pending`, not `checks_held`: `store.wait_of`); it waits in `checks` as in point 6, at most
 `CHECKS_WAIT`. A red light check gives the job of point 6 instead of Review 2, and so do missing rows of the heavy runs
-once every light check passed (`ROWS_OPEN`): the job is then `fix_checks`, whose step 1c starts the runs, and their rows
+once every light check passed (`ROWS_OPEN`): the job is then `fix_checks`, which names that reason
+(`Order.reason`), since the hub decides by the light workflow's own report, and GitHub shows no check of the rows at all
+while a run is open (`agent_hub.automerge.heavyrows`); its step 1c starts the runs, and their rows
 make a new head. While nobody has judged the rows yet, the head waits as for a check that runs.
 That job is given once per head: when the checks of the head are pending again meanwhile, because its heavy runs show
 there or a read failed, the job stays the head's and no round is counted (`_checking`).
@@ -304,7 +306,7 @@ UNNAMED = 0
 """The request for changes whose review the facts do not name (`Facts.requests`)."""
 REASONS = (ROUNDS_REASON, NO_VERDICT, NO_PUSH, CHECKS_REASON, *SESSION_HOLDS, NOT_MERGED)
 """Why the machine stopped at the head (`Order.reason` of the job `ask`); from `SESSION_HOLDS` on that of a finished one
-(module docstring, "A finished pull request")."""
+(module docstring, "A finished pull request"). A job `fix_checks` for the rows of the heavy runs names `ROWS_OPEN`."""
 PERSON_HOLDS = frozenset(
     {
         "not_admin",
@@ -332,7 +334,7 @@ it and the hub's own time starts after it."""
 NO_DEFECT, DEFECTS, INVALID = "no_defect", "defects", "invalid"
 CHECKS_PENDING, CHECKS_HELD, LIGHT_MISSING = "checks_pending", "checks_held", "light_missing"
 ROWS_OPEN = "rows_open"
-"""`Facts.ci` of a head whose every light check passed while the check of the rows of its heavy runs is red
+"""`Facts.ci` of a head whose every light check passed while a heavy run has no row yet or its check of the rows is red
 (`agent_hub.automerge.rules.checks.HEAVY_ROWS`, ADR-3478)."""
 FORK_HEAD = "fork_head"
 AUTO_FIX, CONFLICT_LIST, RERUN_PENDING, TURN_OPEN = "auto_fix", "conflict_list", "rerun_pending", "turn_open"
@@ -661,8 +663,8 @@ class Facts:
     carry_on: bool = False
     """The switch `coordinator_review_carry` is on: only then does a judgement `carried` count (ADR-1468)."""
     rows_open: bool = False
-    """The check of the rows of the heavy runs is red or not judged yet, whatever the light checks say
-    (`checks.LIGHT_ALONE`, ADR-3478)."""
+    """The check of the rows of the heavy runs is red, has open runs or is not judged yet, whatever the light checks say
+    (`checks.ROWS`, ADR-3478)."""
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
     the head)."""
@@ -2575,9 +2577,10 @@ def _red(
     found defects, whose review comment the same fix job names (ADR-1478); `findings`: the same while the record decides
     (`Order.findings`), whose review row names no comment; `left`: the review run whose subagent may
     still run and the start of its wait (ADR-1478) - kept with its tries (`State.running`) and named in the job `rerun`,
-    whose session acts on that review's result; the fix job with run 1 ends Review 1. While the hub leads, a fix job
-    nobody works on comes again on the same head (`_rested`, ADR-3364). The job names the refused rows of the head
-    (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once."""
+    whose session acts on that review's result; the fix job with run 1 ends Review 1. A fix job for the rows of the
+    heavy runs alone says so (`Order.reason` `ROWS_OPEN`), since GitHub shows nothing of open ones. While the hub leads,
+    a fix job nobody works on comes again on the same head (`_rested`, ADR-3364). The job names the refused rows
+    of the head (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once."""
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         if set(facts.refused) <= set(cast(Order, state.order).refused):
             return _unpushed(facts, state, now, make_id)
@@ -2608,7 +2611,8 @@ def _red(
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     run, records = 1 if review else None, facts.records
-    named = {"records": records, "findings": findings, "refused": facts.refused}
+    why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
+    named = {"records": records, "findings": findings, "refused": facts.refused, "reason": why}
     fixed = _round(state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, **named, **kept)
     return replace(fixed, running=running, running_since=since)
 

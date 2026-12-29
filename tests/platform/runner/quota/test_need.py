@@ -1164,6 +1164,27 @@ def test_a_record_the_hub_refuses_is_read_again_with_a_growing_wait(store_dsn: s
     run(store_dsn, body)
 
 
+def test_the_owners_own_record_the_hub_refuses_is_read_again_with_the_same_growing_wait(store_dsn: str) -> None:
+    """The round of the own record is 900 s: it comes earlier for the next try, and only for that."""
+
+    async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
+        kind = "claude_subscription"
+        env.hub.records[(ALICE, kind)] = make_record(EMPTY, kind=kind)
+        await cache.fetch(env.context, ALICE, kind)
+        primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+        tried = []
+        for at in range(0, 3000, 30):
+            env.hub.get_refusals[:] = [(403, {"error": "forbidden"})]
+            await primary.tick(ADDRESSES, NOW + at)
+            tried += [at] * (1 - len(env.hub.get_refusals))
+        assert tried == [0, 30, 90, 210, 450, 1350, 2250]
+        env.hub.get_refusals.clear()
+        await primary.tick(ADDRESSES, NOW + 3150)
+        assert needs(await quota_items(env)) == [("unavailable", INCOMPLETE)]
+
+    run(store_dsn, body)
+
+
 def test_a_primary_login_stored_again_under_the_same_version_is_never_reported_unfinished(store_dsn: str) -> None:
     async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
         kind = "claude_subscription"

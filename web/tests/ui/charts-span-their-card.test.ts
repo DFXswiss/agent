@@ -291,6 +291,8 @@ function values(node: ts.Expression, budget: Budget, classes = false, depth = 0)
 /** `values` before the empty text or a mark stands in for what it cannot read. */
 function valuesOf(node: ts.Expression, budget: Budget, classes: boolean, depth: number): Value[] {
   spend(budget);
+  const kept = loose(node, budget, classes);
+  if (kept !== null) return kept;
   const plain = unwrap(node);
   if (ts.isNumericLiteral(plain)) return [Number(plain.text)];
   if (ts.isStringLiteral(plain) || ts.isNoSubstitutionTemplateLiteral(plain)) return [plain.text];
@@ -390,9 +392,29 @@ function texts(value: Value, budget: Budget, depth: number): string[] {
 }
 
 /** A text or number a spread may give that is no array, as one element: what a call returns is read like every other
- *  form (`[...Array.of(40)]`, `[...'w-32 p-2'.split(' ')]`). */
-const element = (value: string | number): ts.Expression =>
-  typeof value === 'number' ? ts.factory.createNumericLiteral(value) : ts.factory.createStringLiteral(value);
+ *  form (`[...Array.of(40)]`, `[...'w-32 p-2'.split(' ')]`). In a class each of its classes touches a mark, like a part
+ *  of a call, since what gave it may glue to it or change it (`[...'w-0 flex-1'.split(' ')][0]`; `loose`). */
+const LOOSE = new WeakSet<ts.Expression>();
+function element(value: string | number): ts.Expression {
+  const node =
+    typeof value === 'number' ? ts.factory.createNumericLiteral(value) : ts.factory.createStringLiteral(value);
+  LOOSE.add(node);
+  return node;
+}
+
+/** The place of an array behind a spread that is not for certain an array literal, which may not be there: `undefined`,
+ *  read like every name the guard cannot read, a mark in a class and else the empty text
+ *  (`['120', [...'x'][1], 'px'].join('')`). */
+const ABSENT = ts.factory.createIdentifier('undefined');
+
+/** The values of an element `element` made; null for every other node. */
+function loose(node: ts.Expression, budget: Budget, classes: boolean): Value[] | null {
+  if (!LOOSE.has(node)) return null;
+  const { text } = node as ts.LiteralExpression;
+  if (!classes) return [ts.isNumericLiteral(node) ? Number(text) : text];
+  spend(budget, text.length);
+  return [text.replace(/\S+/g, `$&${MARK}`)];
+}
 
 /** The lists of elements an array literal may have where all of them are taken (made a text, `.join`): the elements in
  *  their order, and for an array spread into it each array it may be in a list of its own (`[...(c ? A : B)]`), and the
@@ -433,8 +455,9 @@ const objects = (node: ts.Expression, budget: Budget, depth = 0): ts.ObjectLiter
   literals(node, budget, depth).filter(ts.isObjectLiteralExpression);
 
 /** The elements of an array literal: the one at a literal index before the first spread, else each, with the elements
- *  of an array spread into it each on its own and each text or number a spread may give as one (`element`); each
- *  element is a step of the budget. */
+ *  of an array spread into it each on its own and each text or number a spread may give as one (`element`), and behind
+ *  a spread that is not for certain an array literal also the place that may not be there (`ABSENT`); each element is a
+ *  step of the budget. */
 function items(array: ts.ArrayLiteralExpression, index: string | null, budget: Budget, depth: number): ts.Expression[] {
   const first = array.elements.findIndex(ts.isSpreadElement);
   const placed = index !== null && (first < 0 || Number(index) < first);
@@ -442,13 +465,15 @@ function items(array: ts.ArrayLiteralExpression, index: string | null, budget: B
     spend(budget);
     if (placed && String(at) !== index) return [];
     if (!ts.isSpreadElement(item)) return [item];
-    return values(item.expression, budget, false, depth + 1).flatMap((one) =>
+    const inner = values(item.expression, budget, false, depth + 1).flatMap((one) =>
       typeof one !== 'object'
         ? [element(one)]
         : ts.isArrayLiteralExpression(one)
           ? items(one, null, budget, depth + 1)
           : [],
     );
+    const sure = certainly(item.expression);
+    return sure !== null && ts.isArrayLiteralExpression(sure) ? inner : [...inner, ABSENT];
   });
 }
 
@@ -955,6 +980,15 @@ describe('every chart spans its card (ADR-3670)', () => {
       ['<div style={{ width: `${[...Array.of(120)]}px` }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
       ["<div style={{ width: [...Array.of('120px')].join('') }}><Chart id=\"t\" /></div>", 'width: 120px'],
       ["<div className={[...'w-32 p-2'.split(' ')][0]}><Chart id=\"t\" /></div>", 'a fixed width (w-32)'],
+      // in a class each class of such an element touches a mark, and a place behind such a spread may not be there
+      ["<div className={[...'w-0 flex-1'.split(' ')][0]}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      ["<div className={[...'flex-1 w-0'.split(' ')][1]}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      ["<div className={[...cn('w-0 flex-1', open && 'p-2')][0]}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
+      ["<div style={{ width: ['120', [...'x'][1], 'px'].join('') }}><Chart id=\"t\" /></div>", 'width: 120px'],
+      [
+        "const a = { __proto__: [] } as any;\n<div style={{ width: ['120', ['x', ...a][1], 'px'].join('') }}><Chart id=\"t\" /></div>",
+        'width: 120px',
+      ],
       // an array as a style value is a text to React, and each array a spread may be gives a list of its own
       ['<div style={{ width: [\'120px\'] as any }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
       [
@@ -1073,6 +1107,7 @@ describe('every chart spans its card (ADR-3670)', () => {
       // the characters of a text are charged before it is copied: a class of a call marked, a class text split, and
       // each element of an array made a text, also a spread of an empty array
       [`<div className={cn('${'x'.repeat(135_000)}')}><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
+      [`<div className={[...cn('${'x'.repeat(130_000)}')][0]}><Chart id="t" /></div>`, 'cannot judge'],
       [`<div className="${'x'.repeat(600_000)}"><Chart id="t" /></div>`, 'with a width the guard cannot judge'],
       [`const E = [];\n${inText(`[${'...E, '.repeat(3000)}]`)}`, 'with a width the guard cannot judge'],
       // a list of a thousand holes copied for each of 400 spreads: each hundred elements copied are a step
@@ -1161,6 +1196,8 @@ describe('every chart spans its card (ADR-3670)', () => {
       // a read of a receiver that is one of two constant objects reads their property alone
       "const A = { x: 'w-full', y: 'w-32' };\nconst B = { x: 'max-w-3xl', y: 'w-32' };\n" +
         '<div className={(c ? A : B).x}><Chart id="t" /></div>',
+      // a place behind a spread of an array literal is there
+      "<div style={{ width: ['120', [...['x']][0], 'px'].join('') }}><Chart id=\"t\" /></div>",
       // a wide maximum width in a style, and objects spread into each other seven deep
       '<div style={{ maxWidth: 320 }}><LineChart title="t" series={[]} xLabels={[]} /></div>',
       spreads(7, 1),

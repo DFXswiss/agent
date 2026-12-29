@@ -257,6 +257,7 @@ EXPECTED = {
     "merge_methods": ["squash", "rebase"],
     "light_missing": False,
     "red_checks": False,
+    "heavy_rows": "success",
     "ready_hold": {"state": "none", "holder": None, "else": "none"},
     "review2_model_read": True,
     "check_details": {"not_started": [], "helpers": [], "time_limit": []},
@@ -367,6 +368,7 @@ def test_the_failing_values_of_facts_that_do_not_read(rules: Rules) -> None:
         "wording": False,
         "merge_methods": [],
         "red_checks": True,
+        "heavy_rows": "pending",  # nobody knows a verdict without the lists
         "light_unread": True,
         "migrations_unread": True,
         "review2_model_read": False,  # the policy did not load: no Review 2 model decided (WP-29b)
@@ -699,9 +701,8 @@ def test_the_checks_of_an_ignored_workflow_are_kept_for_the_release_alone(
         found = {"sha": HEAD, "ref": head, "repo": {"full_name": "DFXswiss/agent"}}
         read.pulls = [pull(head=found, base={"ref": base, "repo": {"default_branch": "develop"}})]
         facts = build(read).facts
-        # a branch of the repository itself owes the verdict on its heavy runs, which no job gave here (ADR-3478)
-        state = "pending" if head == "feature" and other == "success" else other
-        assert (facts["checks"], facts["red_checks"]) == (state, True)
+        # no constant holds the hub's own repository to a verdict on its rows: here no setting asks for it (ADR-3478)
+        assert (facts["checks"], facts["red_checks"], facts[checks.ROWS]) == (other, True, "success")
         kept = {"runs": [21], "suites": [9], "red_checks": other == "failure"}
         assert facts.get(checks.IGNORED) == (kept if head == "staging" else None)
 
@@ -1001,12 +1002,13 @@ def test_the_rows_of_the_heavy_runs_hold_the_head_and_are_no_light_check(rules: 
     rules.gate = False
     found = _built(_with_rows("failure"))
     assert (found["checks"], found["red_checks"]) == ("failure", True)
-    assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success", "rows": "failure"}
+    assert found[checks.LIGHT_ALONE] == {"red": False, "checks": "success"}
     assert (found["triage"]["red"], found["triage"]["checks"]) == (False, "success")
     red = _built(_with_rows("failure", check="failure"))[checks.LIGHT_ALONE]
-    assert red == {"red": True, "checks": "failure", "rows": "failure"}
-    pending = _built(_with_rows("pending"))[checks.LIGHT_ALONE]
-    assert pending == {"red": False, "checks": "success", "rows": "pending"}
+    assert red == {"red": True, "checks": "failure"}
+    pending = _built(_with_rows("pending"))
+    assert pending[checks.LIGHT_ALONE] == {"red": False, "checks": "success"}
+    assert (found[checks.ROWS], pending[checks.ROWS]) == ("failure", "pending")
     rules.light = False
     found = _built(_with_rows("failure"))
     assert (found[checks.LIGHT_ALONE]["checks"], found["triage"]["checks"]) == ("failure", "failure")
@@ -1019,8 +1021,25 @@ def test_the_rows_of_the_heavy_runs_hold_the_head_and_are_no_light_check(rules: 
 def test_the_light_checks_alone_fail_closed_on_an_unread_list() -> None:
     rows = [{"context": checks.HEAVY_ROWS, "state": "failure"}]
     found = checks.light_alone([], rows, frozenset(), None, "success", leave_out=frozenset(), rows="failure")
-    assert found == {checks.LIGHT_ALONE: {"red": False, "checks": "failure", "rows": "failure"}}
-    assert checks.rows_state({checks.LIGHT_ALONE: {"red": False, "checks": "success"}}) == "failure"  # an older build
+    assert found == {checks.LIGHT_ALONE: {"red": False, "checks": "failure"}}
+
+
+@pytest.mark.parametrize(
+    ("facts", "state"),
+    [
+        ({checks.ROWS: "success"}, "success"),
+        ({checks.ROWS: "failure"}, "failure"),
+        ({checks.ROWS: "open"}, "open"),
+        ({checks.ROWS: "pending"}, "pending"),
+        ({checks.ROWS: "green"}, "pending"),
+        ({}, "pending"),  # an earlier build that saw no rows status
+        ({checks.LIGHT_ALONE: {"red": False, "checks": "success"}}, "pending"),
+        ({checks.LIGHT_ALONE: {"red": False, "checks": "success", "rows": "failure"}}, "pending"),
+    ],
+)
+def test_facts_that_name_no_state_of_the_rows_are_no_success(facts: dict[str, Any], state: str) -> None:
+    """Review 2 of #3595: facts of an earlier build said nothing of the rows and looked like rows found complete."""
+    assert checks.rows_state(facts) == state
 
 
 def test_a_repository_the_hub_gates_runs_agent_ci_s_merge_gate(rules: Rules, monkeypatch: pytest.MonkeyPatch) -> None:

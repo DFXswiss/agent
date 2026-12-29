@@ -975,6 +975,48 @@ describe('reading position', () => {
       newer.update({ items: [head!, ...make(90, 1), ...make(80, 1), ...rest], ...props });
       expect(scroll).toBe(59);
       newer.unmount();
+      // the same when the new row was just drawn: its own top did not move with the line below it
+      const drawn = joined();
+      late = 100;
+      drawn.update({ items: [head!, ...make(90, 1), ...make(80, 1), ...rest], ...props });
+      expect(scroll).toBe(59);
+      drawn.unmount();
+      // a row above both was just drawn: t91, which is held from now on, stood 5 px below the edge before that
+      scroll = 5;
+      late = 64;
+      const both = mount({ items: make(0, 4), ...props });
+      both.update({ items: [head!, ...make(90, 2), ...rest], ...props });
+      expect(scroll).toBe(69);
+      late = 100;
+      both.update({ items: [head!, ...make(90, 2), ...make(80, 1), ...rest], ...props });
+      expect(scroll).toBe(105);
+      both.unmount();
+      // the new row was drawn and corrected before: it is held where it stood after that correction
+      const corrected = joined();
+      draw(10);
+      corrected.update({ items: [head!, ...make(90, 1), ...make(80, 1), ...rest], ...props });
+      expect(scroll).toBe(5);
+      corrected.unmount();
+      // the line that is held was drawn itself and did not move; then it goes, and the one below it stays
+      const [t90, t91] = make(90, 2);
+      const [, t1, , t3] = make(0, 4);
+      scroll = 5;
+      late = 64;
+      const itself = mount({ items: [head!, t1!, t90!, t3!], ...props });
+      itself.update({ items: [head!, t91!, t90!, t3!], ...props });
+      draw(10);
+      expect(scroll).toBe(5);
+      itself.update({ items: [head!, t91!, t3!], ...props });
+      expect(scroll).toBe(-5);
+      itself.unmount();
+      // the person scrolled, and its event has not come yet: the new row stays where the person sees it
+      const scrolled = joined();
+      scroll = 40;
+      document.documentElement.scrollTop = 40;
+      scrolled.update({ items: [head!, ...make(90, 1), ...make(80, 1), ...rest], ...props });
+      expect(scroll).toBe(40);
+      scrolled.unmount();
+      document.documentElement.scrollTop = 0;
       // the new row is drawn right before further ones come in, and no size was reported yet
       const between = joined(25);
       late = 10;
