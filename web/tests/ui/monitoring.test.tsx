@@ -1572,7 +1572,7 @@ describe('monitoring tree volume', () => {
   });
 
   it('leads from a session with more work VMs than its page holds to the list of all of them', async () => {
-    const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}/vms?vm=vm-00000001` });
+    const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}/vms` });
     const body = overview(t.w, t.now) as unknown as Listed;
     const id = '01930000-0000-7000-8000-000000000001';
     const one = { ...body.sessions[0]!, session_id: id, vm_id: 'vm-00000001', workvms_total: 101 };
@@ -1593,8 +1593,10 @@ describe('monitoring tree volume', () => {
         ? { ...page, workvms: work.slice(100), total: 101 }
         : { ...page, workvms: work.slice(0, 100), next_before: 'c1', total: 101 };
     });
+    act(() => void t.router.navigate(`${devicesPath(t.w)}/${DEV}/vms?vm=vm-00000001`));
     await waitFor(() => expect(session(id)).toBeDefined());
-    readOn('devices.vms.rows');
+    // the link stands below the 100 work VMs of the page
+    toEnd('devices.vms.rows');
     const link = await screen.findByTestId('monitoring.all.link');
     const address = `${devicesPath(t.w)}/${DEV}/vms?vm=vm-00000001&session=${id}`;
     expect([link.getAttribute('href'), link.getAttribute('data-total')]).toEqual([address, '101']);
@@ -1602,21 +1604,23 @@ describe('monitoring tree volume', () => {
     await waitFor(() =>
       expect(screen.getByTestId('devices.vms.title')).toHaveTextContent('Every work VM of one session'),
     );
-    expect(session(id)).toBeDefined();
+    // the title stands before the first page is read
+    await waitFor(() => expect(session(id)).toBeDefined());
     expect(screen.getByTestId('devices.vms.back')).toHaveAttribute(
       'href',
       `${devicesPath(t.w)}/${DEV}/vms?vm=vm-00000001`,
     );
+    toEnd('devices.vms.rows');
     readOn('devices.vms.rows');
     await waitFor(() =>
       expect(t.w.client.of('GET /v1/monitoring/overview').map((call) => call.target)).toContain(
         `/v1/monitoring/overview?org=${t.w.org}&part=session&session=${id}&before=c1&limit=100`,
       ),
     );
-    readOn('devices.vms.rows');
-    await waitFor(() =>
-      expect(screen.getAllByTestId('monitoring.workvm').map((row) => row.dataset.workvm)).toContain('wvm-00000100'),
-    );
+    await waitFor(() => {
+      toEnd('devices.vms.rows');
+      expect(screen.getAllByTestId('monitoring.workvm').map((row) => row.dataset.workvm)).toContain('wvm-00000100');
+    });
   });
 
   it('keeps the failure of one open VM when the sessions of another are read', async () => {

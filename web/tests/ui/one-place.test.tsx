@@ -671,6 +671,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/notifications/useOpen.ts',
     // the account menu of the header (the DFX Work design's shell): "AI subscriptions"
     'src/ui/shell/AccountMenu.tsx',
+    // a task that asks for a subscription of the organization (`accessPage`), on the start page and in its chat
+    'src/ui/screens/home/Actions.tsx',
+    'src/ui/task-tabs/chat/ModelAccessCard.tsx',
   ],
   // the one list of the single subscriptions (ADR-796 section 13). The links of the overview and of a notification
   // with a subscription build their query inside the address, which this check does not read
@@ -1585,6 +1588,7 @@ const code = (text: string): string =>
 /** Helpers outside `src/ui` that return a link path: a module that calls one links to every path its body names, and
  *  to every path of a helper its body calls in turn. */
 const LINK_HELPERS: Readonly<Record<string, string>> = {
+  accessPage: 'src/core/tasks/combination.ts',
   loginPath: 'src/core/subscriptions/subscriptions.ts',
   startLoginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
@@ -1597,9 +1601,12 @@ const LINK_HELPERS: Readonly<Record<string, string>> = {
  *  5): they name every place, so the link check skips them. */
 const NAVIGATION = /(\/screens\/[^/]+\/routes\.tsx|\/nav\.ts|\/settings\/pages\.ts)$/;
 
-/** The body of the exported function `name` in the module at `path` (to the first line that closes it). */
+/** The body of the exported function `name` in the module at `path` (to the first line that closes it, of an arrow
+ *  function to the end of its statement). */
 const helperBody = (name: string, path: string): string =>
-  new RegExp(`export function ${name}\\([\\s\\S]*?\\n\\}`).exec(code(readFileSync(join(WEB_DIR, path), 'utf8')))![0];
+  new RegExp(`export (?:function ${name}\\([\\s\\S]*?\\n\\}|const ${name} = [\\s\\S]*?;\\n)`).exec(
+    code(readFileSync(join(WEB_DIR, path), 'utf8')),
+  )![0];
 
 /** The settings page a `pagePath(<page>, …)` call names: a page literal (`'connections'`), or the `page` of the section
  *  module imported under that name (`import { section as telegram } from '../telegram'`, `telegram.page`). A call the

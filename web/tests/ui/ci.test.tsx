@@ -98,10 +98,15 @@ function hubRuns(t: TaskWorld, target: string) {
   };
 }
 
-function show(t: TaskWorld, search = '?tab=ci', runs: () => unknown = () => null) {
+function show(
+  t: TaskWorld,
+  search = '?tab=ci',
+  runs: () => unknown = () => null,
+  events: () => unknown = () => ({ events: [], next_before: null, head: 0 }),
+) {
   putTasks(t.store, [taskRow(t)]);
   t.client.on(RUNS, (_body, target) => runs() ?? hubRuns(t, target));
-  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, events);
   return mount(t, PATHS, `/o/${t.org}/t/${TASK}${search}`);
 }
 
@@ -306,19 +311,16 @@ describe('task tab CI', () => {
   it('never shows a run as passed before every event of it was read: a failed check may be missing here', async () => {
     const { t } = await logWorld();
     putEvents(t.store, t.wg, [entry(t, body({ state: 'passed' }))]);
-    show(t, `?tab=ci&run=${RUN}`);
     const failed = entry(t, body({ check: 'lint', state: 'failed', exit_code: 1 }));
     t.context.ingest.mockImplementation(async (_org, _scope, _items, each) => each?.(failed));
     let answer!: (value: unknown) => void;
     let refuse!: (error: unknown) => void;
-    t.client.on(
-      `GET /v1/scopes/${t.wg}/events`,
-      () =>
-        new Promise((resolve, reject) => {
-          answer = resolve;
-          refuse = reject;
-        }),
-    );
+    const events = () =>
+      new Promise((resolve, reject) => {
+        answer = resolve;
+        refuse = reject;
+      });
+    show(t, `?tab=ci&run=${RUN}`, undefined, events);
     const state = () => [
       screen.getByTestId('ci.run').dataset.state,
       screen.getByTestId('ci.run.state').textContent!.trim(),
@@ -344,7 +346,16 @@ describe('task tab CI', () => {
     await arrive(t, [entry(t, body({ state: 'passed' })), unverified as EventEntry]);
     const state = () => screen.getByTestId('ci.run').dataset.state;
     expect(state()).toBe('unread');
-    fireEvent.click(screen.getByTestId('ci.run.open'));
+    // one that just came in and is still being checked says so, and the state stands once it is read
+    const later = entry(t, body({ check: 'types', state: 'passed' }), NEXT);
+    act(() => putEvents(t.store, t.wg, [entry(t, body({ state: 'passed' }), NEXT)]));
+    const next = () => screen.getAllByTestId('ci.run').find((run) => run.dataset.run === NEXT)?.dataset.state;
+    await waitFor(() => expect(next()).toBe('passed'));
+    act(() => putEvents(t.store, t.wg, [{ ...later, status: 'pending', header: null, body: null } as EventEntry]));
+    expect(next()).toBe('reading');
+    act(() => putEvents(t.store, t.wg, [later]));
+    expect(next()).toBe('passed');
+    await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=ci&run=${RUN}`));
     await waitFor(() => expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'ready'));
     expect(state()).toBe('unread');
     await act(() => router.navigate(`/o/${t.org}/t/${TASK}/ci/checks?run=${RUN}`));

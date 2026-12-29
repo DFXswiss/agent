@@ -594,7 +594,9 @@ describe('an act', () => {
     cleanup();
     // an act that is no longer among the newest, and an address that names none, which reads nothing
     mount(t, routes, to.replace(ACT_ID, SECOND));
-    expect(await screen.findByTestId('acts.passed.all.empty')).toHaveTextContent('no longer among the newest ten');
+    await waitFor(() =>
+      expect(screen.getByTestId('acts.passed.all.empty')).toHaveTextContent('no longer among the newest ten'),
+    );
     cleanup();
     const before = reads(t);
     mount(t, routes, to.replace(ACT_ID, 'none'));

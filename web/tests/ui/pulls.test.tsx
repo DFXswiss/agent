@@ -1738,7 +1738,6 @@ describe('Who worked on it (ADR-650)', () => {
     expect(router.state.location.pathname).toBe(`/github/${A.repo}/pull/${A.number}/all`);
     expect(router.state.location.search).toBe(`?list=involved&org=${t.org}&wg=${t.wg}`);
     // the eleven that pushed and the task of the link
-    // the second page is read once the reader comes near the end of the first
     await screen.findByTestId('pulls.involved.all.rows');
     readOn('pulls.involved.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(12));
@@ -1765,7 +1764,6 @@ describe('Who worked on it (ADR-650)', () => {
     const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
     expect(router.state.location.pathname).toBe(all);
     expect(router.state.location.search).toBe(`?list=involved&epoch=1&tag=${link.tag}`);
-    // the second page is read once the reader comes near the end of the first
     await screen.findByTestId('pulls.involved.all.rows');
     readOn('pulls.involved.all.rows');
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(12));

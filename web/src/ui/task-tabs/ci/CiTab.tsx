@@ -71,6 +71,10 @@ type Load = { readonly status: 'loading' | 'ready' | 'failed'; readonly code: st
  *  not be read. Only a whole run has a state: a check that is missing may have failed. */
 export type Reading = 'whole' | 'reading' | 'unread';
 
+/** What is known of `run` after a read that reached all of its events (`whole`) or not. */
+const readingOf = (whole: boolean, run: CiRun | null): Reading =>
+  !whole || run === null ? 'unread' : run.known ? 'whole' : run.checking ? 'reading' : 'unread';
+
 /** The run and task pages say with this word that a run has no state yet, in place of the state. */
 export function useReadingWord(): (reading: Exclude<Reading, 'whole'>) => string {
   const { t } = useI18n();
@@ -357,7 +361,7 @@ export function useCiRuns(orgId: string, taskId: string) {
     const byId = new Map(known.map((run) => [run.run, run]));
     return (rows ?? []).flatMap(({ run: id, whole }) => {
       const run = byId.get(id);
-      return run === undefined ? [] : [{ run, reading: whole && run.known ? ('whole' as const) : ('unread' as const) }];
+      return run === undefined ? [] : [{ run, reading: readingOf(whole, run) }];
     });
   }, [rows, known]);
   const status = code !== null && !list.paging.failed ? 'failed' : rows === null ? 'loading' : 'ready';
@@ -395,8 +399,7 @@ export function useCiRun(orgId: string, taskId: string, id: string | null) {
     [current, live, wg, taskId, id],
   );
   // until the read ended, the run holds only what the live channel and the store happen to have
-  const reading: Reading =
-    load.status === 'loading' ? 'reading' : current?.whole === true && run?.known === true ? 'whole' : 'unread';
+  const reading = load.status === 'loading' ? 'reading' : readingOf(current?.whole === true, run);
   return { load, run, reading, again: () => setAttempt((count) => count + 1) };
 }
 

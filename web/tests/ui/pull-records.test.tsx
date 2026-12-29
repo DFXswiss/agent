@@ -932,7 +932,10 @@ describe('the list pages of the records', () => {
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
     for (const org of [t.org, 'nobody']) {
       page(t, `list=blockers&org=${org}`);
-      expect(await screen.findByTestId('records.decision.blockers.all.empty')).toHaveAttribute('data-status', 'ready');
+      // the same element says "loading" until the read ends
+      await waitFor(() =>
+        expect(screen.getByTestId('records.decision.blockers.all.empty')).toHaveAttribute('data-status', 'ready'),
+      );
       cleanup();
     }
   });
