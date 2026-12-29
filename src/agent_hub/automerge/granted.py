@@ -3,26 +3,28 @@ section 3, ADR-1660 amendment of 2026-12-28).
 
 GitHub refuses a merge whose head changes a workflow file while the App's installation lacks the permission `workflows`;
 the hub's merge executor ends that request `refused` with `workflows_permission_missing`
-(`agent_hub.merging.policy.WORKFLOWS_REFUSED`), and auto-merge keeps the facts of the refused attempt, as with every
-refusal of the head (`store.HEAD_REFUSALS`), so it orders again only on new facts. A grant of the permission is no new
-fact of the pull request: without this module such a link would wait with the same head and facts until a person acts.
+(`agent_hub.merging.policy.WORKFLOWS_REFUSED`), and auto-merge keeps in place of the facts of the refused attempt a key
+no facts ever have (`store.LACKING_FACTS`), so no facts of the same head order it again - also not when the base moves,
+which changes the facts key (Review 1 of #4187 at f012c1f7) -, only a new head. A grant of the permission is no new
+fact of the pull request: without this module such a link would wait with the same head until a person acts.
 
 At every pass the job `dfx_app.verify` reads from memory (`DfxAppProvider.granted_at`, no call to GitHub) every
 account whose kept verification shows `workflows: write`, with the time of that verification, and calls `decide_again`
 once for all of them (`jobs._granted`). It compares with nothing the job saw before: no change of the grant between two
-passes is detected or needed. The run clears the facts key of exactly the states that wait with the facts of their own
+passes is detected or needed. The run clears the facts key of exactly the states that wait with the key of their own
 last attempt (`State.ordered`) whose request the executor refused with `workflows_permission_missing` before that
 verification of its account, in a repository of that account - whatever reason a report shows meanwhile (a check that
-runs, an unread report): a waiting state keeps its facts key only after a refusal (`store._against_head`), and the same
-facts coming back would otherwise put it back to `refused` for good (`store._facts`). It is the effect an `outdated`
-attempt has (`store._outcome`): the next decision of the link orders again on the same facts. A link still `merging` on
-such a request (the hub's decision has not taken the refusal over yet) is reported (`Run.transit`); the next pass finds
-it waiting. Nothing else is touched: no other refusal, no attempt that is open or handed over (its request stays in the
-queue), no stopped link, no facts key of any other state, no request a person made (origin `api`) and no request of the
-merge coordinator (origin `coordinator`).
+runs, an unread report): a waiting state keeps a facts key only after a refusal (`store._against_head`), and any facts
+of the same head would otherwise put it back to `refused` for good (`store._facts`). It is the effect an `outdated`
+attempt has (`store._outcome`): the next decision of the link orders again on the facts it has then. A link still
+`merging` on such a request (the hub's decision has not taken the refusal over yet) is reported (`Run.transit`); the
+next pass finds it waiting. Nothing else is touched: no other refusal, no attempt that is open or handed over (its
+request stays in the queue), no stopped link, no facts key of any other state, no request a person made (origin `api`)
+and no request of the merge coordinator (origin `coordinator`).
 A refusal for the missing permission `workflows` says something about the installation, not about the head: it counts
 nothing towards `store.MAX_REFUSALS` (`store.Outcome.lacking`, Review 2 of #4187 at 0e71c55e), so it never stops a
-link - GitHub may revoke the grant while a verification lists the repositories and grant it again later.
+link - GitHub may revoke the grant while a verification lists the repositories and grant it again later -, and while
+the permission is missing nothing but a new head orders the link again, so the task is told of it once.
 
 At most once per verification, without any memory of the job: a cleared state no longer matches, and the next attempt
 is ordered only after the run that cleared it, so its refusal ends after the verification the run used and waits for a

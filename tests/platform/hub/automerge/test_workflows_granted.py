@@ -376,6 +376,35 @@ def test_a_refusal_github_repeats_while_the_grant_says_write_is_decided_once_per
     assert kept_state(checkpoints)[:3] == ("waiting", "refused", 1)
 
 
+def refusals_audited(checkpoints: Checkpoints) -> int:
+    """The `pr.auto_merge` rows `refused` of the link: each one a refusal the task is told of."""
+    [(count,)] = checkpoints.outbox.desk.rows(
+        "SELECT count(*) FROM hub.audit WHERE action = %s AND detail ->> 'event' = 'refused'", store.AUDIT
+    )
+    return int(count)
+
+
+def test_new_facts_of_the_same_head_order_nothing_while_the_permission_is_missing(checkpoints: Checkpoints) -> None:
+    """Review 1 of #4187 at f012c1f7: the refusal for the missing permission `workflows` counts nothing towards
+    `MAX_REFUSALS`, so new facts of the same head - develop moves, and the comparison of the base is part of the facts
+    key - must not order it again either: one attempt, one refusal told, however often develop moves while the
+    permission is missing; once a verification shows the grant, the head is ordered again. Red at f012c1f7: every
+    move of develop ordered the head again, GitHub refused it again, and the task heard one more `refused`, without an
+    end."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    for moved in range(1, 4):
+        # develop moved: the same head with new facts (`support.kept_facts` keys the test's facts key with them)
+        finished(checkpoints, facts(**{hubfacts.WORKFLOWS: True, "facts_key": f"{'D' * 41}{moved}A"}))
+        nothing_again(checkpoints)
+        assert kept_state(checkpoints)[:3] == ("waiting", "refused", 0)
+    assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED)]
+    assert refusals_audited(checkpoints) == 1
+    assert verified(checkpoints, "write", at(checkpoints, 5)) == [hubdecide.JOB]
+    ordered_again(checkpoints)
+    assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
+
+
 def test_a_request_of_the_coordinator_is_not_decided_again(checkpoints: Checkpoints) -> None:
     """Only the hub's requests of auto-merge (origins `auto_merge`, `merge_order`) are decided again: a request of
     another origin with the same key, here the merge coordinator's, changes no state."""

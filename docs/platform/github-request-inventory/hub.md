@@ -361,6 +361,7 @@ Notes:
     A merge call's answer with those words beside a sign of a merge (`merged`, a commit SHA) is `unclear`, and an error of H-65 with those words on another field or of another type is no refusal (`github_writer._merge_signs`, `_enqueue_refusal`).
     Every answer of H-64 and H-65 has one class before any other branch (`github_writer.merge_class`, `enqueue_class`): an unclear one adds no write, only the reads named below.
     The grant of `workflows` adds no request: at each pass the job `dfx_app.verify` takes it from the verifications it keeps, and auto-merge then orders only its own links refused before that verification again, each with the usual H-64 or H-65 (`automerge.granted`).
+    While the permission is missing no new facts of the same head order it again, also when the base moves (`store.LACKING_FACTS`): only a new head or a newer verification that shows the grant does.
     Such a refusal never stops a link, so a GitHub that keeps refusing while its verifications say `write` costs at most 12 attempts per hour per head, each 3 to 7 calls, at most 84 per hour per head.
     H-66 changes no file and always asks for WRITE.
     The hourly formulas (section 5) count calls: a call answered `401` drops its token and sends once more (`github_writer._call`), so every call is at most 2 sends.

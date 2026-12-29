@@ -157,9 +157,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   longer awaits (the attempt it last ordered, `State.ordered`, read with the locked row and never from the audit),
   because every merge writes its audit row `merged` (`_merged`); `refused` counts against the head
   (`refusals`; after `MAX_REFUSALS` refusals of one head the state is `stopped`) - except the executor's refusal for
-  the missing permission `workflows`, which says something about the installation (`Outcome.lacking`) -, and the hub
-  orders again only on new facts; `outdated` drops the attempt and the hub decides again on the facts of the same
-  report. Then, for a
+  the missing permission `workflows`, which says something about the installation (`Outcome.lacking`) and is ordered
+  again only on a new head or the grant (`LACKING_FACTS`) -, and the hub orders again only on new facts; `outdated`
+  drops the attempt and the hub decides again on the facts of the same report. Then, for a
   candidate without an open attempt: no facts -> `waiting` with the reason that says why ("Without facts");
   the first missing condition (`conditions.first_missing`) -> `waiting` with
   it, audited as the event `waiting` whenever the head or that condition is new (the task learns why the merge waits;
@@ -253,6 +253,12 @@ NOT_ELIGIBLE = "not_eligible"
 """The reason of a head in no class (`conditions.first_missing`, ADR-1276); `class_reason` says why."""
 ENDED = (MERGED, STOPPED)
 MAX_REFUSALS = 3
+LACKING_FACTS = "workflows_permission_missing" + "_" * 14 + "A"
+"""The facts key a waiting state keeps after a refusal for the missing permission `workflows` (`Outcome.lacking`,
+`_against_head`) in place of the facts of the attempt: no facts are ever keyed so (the shape of a key,
+`hub.auto_merge_state.facts_key`, but no hash), so `_facts` orders nothing on any facts of the same head - also when
+develop moves and the facts key with it (Review 1 of #4187 at f012c1f7) -, only on a new head or once
+`automerge.granted.decide_again` cleared it after a verification that shows the grant (ADR-1759 section 3)."""
 PROTECTED_PATHS = (
     ".github/**",
     ".agent/ci.json",
@@ -871,18 +877,21 @@ def _against_head(decision: Decision, state: State, outcome: Outcome) -> bool:
     The facts of a refused attempt stay - the hub orders again only on new facts (ADR-695 section 7) -, while the same
     facts may be ordered again after an unclear answer: GitHub refused nothing about the head. A refusal for the missing
     permission `workflows` (`Outcome.lacking`) is not counted: it says something about the installation, not the head,
-    so it never stops a head for good; its facts stay like every refusal's, and only a verification newer than it that
-    shows the grant orders the head again (`automerge.granted`), at most once per verification (ADR-1759 section 3)."""
+    so it never stops a head for good; the state keeps `LACKING_FACTS` in place of its facts, so no new facts of the
+    same head order it again - develop moving changes the facts key -, only a new head or a verification newer than the
+    refusal that shows the grant (`automerge.granted`), at most once per verification (ADR-1759 section 3)."""
     refused = outcome.outcome == "refused"
     name = "refused" if refused else "outdated"
-    refusals = state.refusals + (0 if refused and outcome.lacking else 1)
+    lacking = refused and outcome.lacking
+    refusals = state.refusals + (0 if lacking else 1)
     decision.events.append((name, outcome.id, name, outcome.code))
     if refusals >= MAX_REFUSALS:
         decision.state = replace(state, state=STOPPED, reason=STOPPED, attempt=None, refusals=MAX_REFUSALS, method=None)
         decision.events.append((STOPPED, outcome.id, STOPPED, outcome.code))
         return True
     after = replace(state, state=WAITING, reason=name, attempt=None, refusals=refusals, method=None)
-    decision.state = after if refused else replace(after, facts_key=None)
+    kept = LACKING_FACTS if lacking else after.facts_key if refused else None
+    decision.state = replace(after, facts_key=kept)
     return False
 
 
@@ -955,7 +964,8 @@ def _facts(
         decision.state = replace(state, state=WAITING, reason=reason, detail=detail, class_reason=None)
         return
     waited = (state.head_key, state.reason, state.class_reason)
-    if facts.head_key != state.head_key:
+    renewed = facts.head_key != state.head_key
+    if renewed:
         state = replace(state, head_key=facts.head_key, refusals=0)
     state = replace(state, head_sha=facts.head_sha, class_reason=None)  # the head in the clear for orders and notices
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
@@ -985,9 +995,10 @@ def _facts(
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
             decision.waiting = named
         return
-    if state.facts_key == facts.facts_key:
+    if state.facts_key == facts.facts_key or (state.facts_key == LACKING_FACTS and not renewed):
         # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
-        # missed a condition (its reason would stay shown although every condition holds now)
+        # missed a condition (its reason would stay shown although every condition holds now); refused for the missing
+        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow
         decision.state = replace(state, state=WAITING, reason="refused")
         return
     attempt = UUID(uuid7(int(now.timestamp() * 1000)))
@@ -1364,8 +1375,9 @@ workgroup's own criteria that refuse it on facts the hub read (`merging_policy.H
 approval, a green check); every other end of the hub's side (a new policy version, an assessment without fresh facts,
 `assessment_failed` with `facts_unread` or `merge_criteria`, a lagging reader) is unclear: counted against the head and
 decided again, so `MAX_REFUSALS` bounds it. The refusal for `workflows` alone counts nothing (`Outcome.lacking`,
-`_against_head`): it is ordered again only after a newer verification shows the grant (`automerge.granted`), at most
-once per verification, which bounds it instead (Review 2 of #4187 at 0e71c55e)."""
+`_against_head`): no new facts of the same head order it again (`LACKING_FACTS`), only a new head or a newer
+verification that shows the grant (`automerge.granted`), at most once per verification, which bounds it instead
+(Review 2 of #4187 at 0e71c55e, Review 1 of #4187 at f012c1f7)."""
 
 
 def _key_of(attempt: UUID) -> str:
