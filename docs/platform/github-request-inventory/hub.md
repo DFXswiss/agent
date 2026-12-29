@@ -365,7 +365,7 @@ Notes:
     Every answer of H-64 and H-65 has one class before any other branch (`github_writer.merge_class`, `enqueue_class`): an unclear one adds no write, only the reads named below.
     The grant of `workflows` adds no request: at each pass the job `dfx_app.verify` takes it from the verifications it keeps, and auto-merge then orders only its own links refused before that verification again, each with the usual H-64 or H-65 (`automerge.granted`).
     Where the hub watches the grant (`merging.policy.grant_watched`, the shared provider) no new facts of the same head order it again while the permission is missing, also when the base moves (`store.LACKING_FACTS`): only a new head or a newer verification that shows the grant does; with the organization's own installation as the writer new facts do.
-    Such a refusal counts towards the three refusals that stop a link (Review 2 of #4187 at 515e2272), so a GitHub that keeps refusing while its verifications say `write` costs at most two attempts after a grant per head, each 3 to 6 calls, then the link stops.
+    Such a refusal never stops a link (Review 1 of #4332 at 36cf67d7), so a GitHub that keeps refusing while its verifications say `write` costs at most 12 attempts per hour per head, each 3 to 6 calls (no read after the refusal), at most 72 per hour per head.
     H-66 changes no file and always asks for WRITE.
     The hourly formulas (section 5) count calls: a call answered `401` drops its token and sends once more (`github_writer._call`), so every call is at most 2 sends.
     Each look of an enqueued request, at most once per `RECHECK_SECONDS` 60, sends H-62 once and then H-63 at most once (`executor._look`), so up to 120 calls of the two per hour for one enqueued request.

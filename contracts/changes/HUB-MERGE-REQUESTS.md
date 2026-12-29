@@ -95,7 +95,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `writer_unavailable` (the hub's shared credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub did not answer whether it merged), `unclear`, `github_refused`, `merge_unconfirmed`, `merge_unconfirmed_workflows`, `attempts_exhausted`.
     A request waits without a reason while the hub has no writer (ADR-1660 section 7).
     `merge_unconfirmed` and `merge_unconfirmed_workflows`: GitHub refused after an earlier write or out of the merge queue, so the merge may have gone through.
-    The request waits up to 10 minutes for the hub's synced facts (KONZEPT E-93), then ends `merged`, `refused` or `failed` with `merge_unconfirmed`.
+    The request waits up to 10 minutes for the hub's synced facts (KONZEPT E-93), then ends `merged`, `refused` (only on facts read after GitHub's answer) or `failed` with `merge_unconfirmed`; after `failed` auto-merge may ask again with a new request.
     It also fails with `workflows_permission_missing`: GitHub refused a merge that changes or may change a workflow file for the missing permission `workflows`, or the installation does not grant it for good for a head whose facts name a workflow change (ADR-1759 section 3).
     That request stays ended.
     Once the organization grants `workflows`, a new request follows by itself only for a request auto-merge ordered (origin `auto_merge` or `merge_order`) whose link is still a candidate and not stopped, while the hub's shared provider serves the organization.

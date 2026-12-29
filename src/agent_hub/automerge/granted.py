@@ -24,20 +24,19 @@ and no request of the merge coordinator (origin `coordinator`).
 The states wait so only where the hub watches the grant (`merging.policy.grant_watched`: the executor writes through
 the shared provider, whose job runs this module); with the organization's own installation as the writer a refusal
 for the permission keeps its facts and new facts order it again (`store._executed`, Review 2 of #4187 at 515e2272).
-While the permission is missing nothing but a new head orders the link again, so the task is told of it once. Such a
-refusal counts towards `store.MAX_REFUSALS` like every refusal (Review 2 of #4187 at 515e2272): a GitHub that keeps
-refusing while every verification shows the grant stops the head after three refusals and the task is told, instead
-of an order after each verification without end.
+A refusal for the missing permission `workflows` says something about the installation, not about the head: it counts
+nothing towards `store.MAX_REFUSALS` (`store.Outcome.workflows`, Review 2 of #4187 at 0e71c55e, Review 1 of #4332 at
+36cf67d7), so it never stops a link - GitHub may revoke the grant while a verification lists the repositories and grant
+it again later, and the hub merges at once what then meets the conditions -, and while the permission is missing
+nothing but a new head orders the link again, so the task is told of it once.
 
 At most once per verification, without any memory of the job: a cleared state no longer matches, and the next attempt
 is ordered only after the run that cleared it, so its refusal ends after the verification the run used and waits for a
 newer one. The time of a verification is the moment before GitHub was asked for the installation's permissions
 (`Verified.at`, `Further.at`), so a refusal after a revocation during the rest of that check never looks older than it.
 A refusal GitHub repeats while the verifications say `write` is so decided again at most once per pass of the job
-(`jobs.INTERVAL_SECONDS`), which is the pause, and at most until `store.MAX_REFUSALS` of the head stop the link; each
-attempt is a new request the executor writes at most once, and a refusal wrote nothing. A start of the hub, a failed
-or partial pass, a
-failed later page or a revocation and grant between two passes need nothing of their own: the next verification that
+(`jobs.INTERVAL_SECONDS`, 12 per hour), which is the pause; each attempt is a new request the executor writes at most
+once, and a refusal wrote nothing. A start of the hub, a failed or partial pass, a failed later page or a revocation and grant between two passes need nothing of their own: the next verification that
 shows the grant decides every refusal before it.
 
 `_REFUSED` starts from the hub's requests refused for the missing permission (the partial index

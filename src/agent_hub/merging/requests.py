@@ -140,8 +140,9 @@ REASON_TEXTS: dict[str, str] = {
         "The hub lacks the workflows permission for this merge, which changes or may change a workflow file."
     ),
     "merge_unconfirmed": (
-        "GitHub refused a merge that may have gone through; the hub waits up to 10 minutes for its own facts to decide"
-        " it and leaves it unconfirmed when they show a merge without its commit or nothing of the pull request."
+        "GitHub refused a merge that may have gone through; the hub waits up to 10 minutes for its own facts read after"
+        " GitHub's answer and leaves this request unconfirmed when there are none or they show a merge without its"
+        " commit, and auto-merge may ask again with a new request."
     ),
     "merge_unconfirmed_workflows": (
         "GitHub refused a merge for the workflows permission that may have gone through; the hub waits up to 10 minutes"

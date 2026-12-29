@@ -57,9 +57,10 @@
   mirror of GitHub's deliveries with its merge commit (`_MERGED_KNOWN`) end it `merged`; until they do it waits
   `queued` with `UNCONFIRMED` (no attempt, no write, looked at in the executor's passes, `_unconfirmed_waits`), and
   only after `CONFIRM_SECONDS` without them is the refusal recorded where the facts show the pull request not merged
-  at its head - else `failed` (`MERGE_UNCONFIRMED`): the reader shows the merge and the mirror never names its commit,
-  or the hub keeps no facts of the pull request (`_OUTSIDE_MERGED_KNOWN`), so a merge it cannot rule out is never
-  recorded as refused.
+  at its head on a read newer than the writer's answer (`read_at` after `answered_at`) - else `failed`
+  (`MERGE_UNCONFIRMED`): the reader shows the merge and the mirror never names its commit, the hub keeps no facts of
+  the pull request (`_OUTSIDE_MERGED_KNOWN`), or it read them before the answer, so a merge it cannot rule out is
+  never recorded as refused.
   The write carries the kept fact whether exactly the pinned head changes a workflow file (`scoped`: yes, no or not
   known): the writer asks for the permission `workflows` for yes and not known, and a merge that lacks it ends
   `refused` with `policy.WORKFLOWS_REFUSED`, never put back without end (ADR-1759 section 3).
@@ -180,22 +181,28 @@ UNSETTLED_CODES = frozenset({"queue_refused"})
 """The writer's refusals that follow a sent write whose answer was unclear (`github_writer.AppWriter._settled`): GitHub
 may have merged the queue entry before the writer's read, so the refusal may hide a merge."""
 _MERGED_KNOWN = (
-    "SELECT p.state = 'merged' AND p.head_sha = %(head)s, g.merge_sha FROM hub.core_repo r"
+    "SELECT p.state = 'merged' AND p.head_sha = %(head)s, g.merge_sha, p.read_at FROM hub.core_repo r"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.gh_pull g ON g.repository_id = r.github_id AND g.number = p.number AND g.merged"
     " AND g.owner = split_part(r.full_name, '/', 1) AND g.head_sha = %(head)s"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
-"""Whether the hub's own facts show the pull request merged at exactly the pinned head, and the merge commit the mirror
-of GitHub's deliveries names (KONZEPT E-93 point 8, `agent_hub.personacts.settle.DUE` alike): the unique name of a
-listed `hub.core_repo`, the unique key of `hub.core_pull` and of `hub.gh_pull`, at most one row; no read of GitHub."""
+"""Whether the hub's own facts show the pull request merged at exactly the pinned head, the merge commit the mirror of
+GitHub's deliveries names (KONZEPT E-93 point 8, `agent_hub.personacts.settle.DUE` alike) and the hub's time of its
+read of the pull request (`read_at`, the reader's or the webhook hand-off's write, never GitHub's `updated_at`): the
+unique name of a listed `hub.core_repo`, the unique key of `hub.core_pull` and of `hub.gh_pull`, at most one row; no
+read of GitHub."""
 _OUTSIDE_MERGED_KNOWN = (
-    "SELECT state = 'merged' AND head_sha = %(head)s, NULL::text FROM hub.pull_record_pull"
+    "SELECT state = 'merged' AND head_sha = %(head)s, NULL::text, read_at FROM hub.pull_record_pull"
     " WHERE org_id = %(org)s AND repo = %(repo)s AND number = %(number)s AND state IS NOT NULL"
 )
 """`_MERGED_KNOWN` of a request of origin `requests.OUTSIDE`: the state the hub's own read of a pull request outside
-the core repositories keeps (`requests.OUTSIDE_PULL`, `pull_record_pull_key`, at most one row); no mirror names its
-merge commit, so such a merge is never confirmed `merged` by the facts - after `CONFIRM_SECONDS` it ends `failed`."""
+the core repositories keeps and the time of that read (`requests.OUTSIDE_PULL`, `pull_record_pull_key`, at most one
+row; `read_at`, never GitHub's `updated_at`); no mirror names its merge commit, so such a merge is never confirmed
+`merged` by the facts - after `CONFIRM_SECONDS` it ends `failed`."""
+_ANSWERED = "SELECT answered_at FROM hub.merge_request WHERE id = %s"
+"""When the writer's answer to the request's last write came (`_wait_unconfirmed`; migration
+`20261229131500_merge_request_answered`), by its primary key."""
 _EXPIRED = (
     "UPDATE hub.merge_request SET attempts = least(attempts + 1, 10), lease_until = NULL, claim_id = NULL,"
     " updated_at = %(now)s, state = 'queued',"
@@ -555,14 +562,21 @@ def _merge_known(connection: Connection, row: tuple[Any, ...]) -> tuple[bool | N
     """Whether the hub's own facts show the request's pull request merged at exactly its pinned head - None when the
     hub keeps no facts of the pull request at all, so they can say neither -, and the merge commit the mirror names for
     it (`_MERGED_KNOWN`, `_OUTSIDE_MERGED_KNOWN`; None while the mirror names none)."""
+    merged, sha, _read = _merge_read(connection, row)
+    return merged, sha
+
+
+def _merge_read(connection: Connection, row: tuple[Any, ...]) -> tuple[bool | None, str | None, datetime | None]:
+    """`_merge_known` and the hub's time of its read of the pull request that says it (`read_at`; None without one)."""
     keys = {"org": row[ORG], "repo": row[REPO], "number": row[NUMBER], "head": row[HEAD]}
     statement = _OUTSIDE_MERGED_KNOWN if row[ORIGIN] == requests.OUTSIDE else _MERGED_KNOWN
     found = connection.execute(statement, keys).fetchone()
     if found is None:
-        return None, None
+        return None, None, None
+    read = cast(datetime | None, found[2])
     if found[0] is not True:
-        return False, None
-    return True, found[1]
+        return False, None, read
+    return True, found[1], read
 
 
 def _unconfirmed_waits(connection: Connection, row: tuple[Any, ...], now: datetime) -> bool:
@@ -1072,7 +1086,8 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
         return _merged(pool, clock, row, written.merge_sha)
     out_of_scope = written.outcome == "refused" and written.code == SCOPE_REFUSED
     if written.outcome == "refused" and not out_of_scope and _unsettled(row, written):
-        return _unconfirmed(pool, clock, row, _refusal_reason(written))
+        # the time the writer's answer came, taken before any statement of the hub
+        return _unconfirmed(pool, clock, row, _refusal_reason(written), clock())
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
@@ -1113,23 +1128,39 @@ def _unsettled(row: tuple[Any, ...], written: Written) -> bool:
     return int(row[ATTEMPTS]) > 0 or written.code in UNSETTLED_CODES
 
 
-def _unconfirmed(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], reason: str) -> str:
+def _unconfirmed(
+    pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], reason: str, answered: datetime
+) -> str:
     """A refusal that may hide a merge (`_unsettled`), with no read of GitHub: `merged` when the hub's facts show the
     merge with its commit (`_MERGED_KNOWN`), else back to `queued` with the waiting reason of `reason` (`UNCONFIRMED`),
-    without an attempt and without a write, until the facts settle it (`_unconfirmed_waits`, `_confirmed`)."""
+    without an attempt and without a write, until the facts settle it (`_unconfirmed_waits`, `_confirmed`); `answered`
+    is the time the writer's answer came."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
         merged, sha = _merge_known(connection, fresh)
         if not (merged and sha is not None):
-            return _wait_unconfirmed(connection, fresh, UNCONFIRMED[reason], clock())
+            return _wait_unconfirmed(connection, fresh, UNCONFIRMED[reason], clock(), answered)
     return _merged(pool, clock, row, sha)
 
 
-def _wait_unconfirmed(connection: Connection, fresh: tuple[Any, ...], waiting: str, now: datetime) -> str:
-    """Back to `queued` with `waiting` (`UNCONFIRMED`), no attempt, looked at again in the executor's passes."""
-    _wait_queued(connection, fresh, now, waiting)
+def _wait_unconfirmed(
+    connection: Connection, fresh: tuple[Any, ...], waiting: str, now: datetime, answered: datetime
+) -> str:
+    """Back to `queued` with `waiting` (`UNCONFIRMED`), no attempt, looked at again in the executor's passes, as
+    `_wait_queued` puts it back; it keeps the time of the writer's answer (`answered_at`), which no claim, look or
+    cancel moves, for `_confirmed`."""
+    looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS)
+    done = _update(
+        connection,
+        fresh,
+        "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s,"
+        " answered_at = %s",
+        (waiting, now, looked, answered),
+    )
+    if done is not None and fresh[REASON] != waiting:
+        requests.audit(connection, done, "requeued", now=now, actor=None)
     return waiting
 
 
@@ -1137,25 +1168,36 @@ def _confirmed(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
     """Settle a claimed request that waits after a refusal that may hide a merge (`UNCONFIRMED`) by the hub's facts
     alone, never by a read or a write at GitHub: `merged` with the commit the mirror names; `cancelled` on a cancel;
     else `CONFIRM_SECONDS` passed since its refusal (the claim took it only then, `_unconfirmed_waits`, as the claim
-    itself moves `updated_at`): `refused` with the refusal's reason where the hub's facts show the pull request not
-    merged at its head, else `failed` (`MERGE_UNCONFIRMED`): the reader shows the merge and the mirror never named its
-    commit, or the hub keeps no facts of the pull request - a merge the hub cannot rule out is never refused."""
+    itself moves `updated_at`): `refused` with the refusal's reason only where the hub's facts show the pull request
+    not merged at its head on a read newer than the writer's answer (`read_at` after `answered_at`), else `failed`
+    (`MERGE_UNCONFIRMED`): the reader shows the merge and the mirror never named its commit, the hub keeps no facts of
+    the pull request, or its read is older than the answer (a lost webhook, a stalled reader, a pull request outside
+    the core repositories read every 60 to 1800 seconds) - a merge the hub cannot rule out is never refused."""
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:
             return "lost"
-        merged, sha = _merge_known(connection, fresh)
+        merged, sha, read = _merge_read(connection, fresh)
         if not (merged and sha is not None):
             now = clock()
             if fresh[CANCEL]:
                 _end(connection, fresh, "cancelled", "cancelled", now)
                 return "cancelled"
             waiting = str(fresh[REASON])
-            if merged is not False:  # merged, or no facts that could tell: never recorded as refused
+            if merged is not False or not _read_after(connection, fresh, read):
+                # merged, no facts that could tell, or a read before the answer: never recorded as refused
                 _end(connection, fresh, "failed", MERGE_UNCONFIRMED, now)
                 return MERGE_UNCONFIRMED
             return _refused(connection, fresh, UNCONFIRMED_ENDS[waiting], now, released=True)
     return _merged(pool, clock, row, sha)
+
+
+def _read_after(connection: Connection, fresh: tuple[Any, ...], read: datetime | None) -> bool:
+    """Whether the hub read the pull request after the writer's answer to the request's last write (`_ANSWERED`): a
+    request that waited before `answered_at` existed, or a row never read, is not."""
+    found = connection.execute(_ANSWERED, (fresh[ID],)).fetchone()
+    answered = cast(datetime | None, found[0]) if found is not None else None
+    return read is not None and answered is not None and read > answered
 
 
 def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now: datetime) -> str:

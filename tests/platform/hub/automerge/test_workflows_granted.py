@@ -10,9 +10,10 @@ The job compares with nothing it saw before (Review 2 of #4187 at 3a67f86b): eve
 ended before a kept verification showing the grant, at most once per verification, so a revocation and grant between two
 passes, a token exchange GitHub refused between two verifications that both show the grant, a restart of the hub, a
 failed pass and a failed later page leave no refusal undecided, and a refusal GitHub repeats while the grant says
-`write` is decided again once per newer verification, until `store.MAX_REFUSALS` of the head stop the link (Review 2
-of #4187 at 515e2272, hint 7). The placeholder is kept only where the hub watches the grant (`policy.grant_watched`,
-finding 2), and a link another transaction holds is skipped for the next pass (finding 3). Red at 3a67f86b: the job only
+`write` is decided again once per newer verification; it counts nothing towards `store.MAX_REFUSALS`, so it never stops
+the link (Review 2 of #4187 at 0e71c55e, finding 1b; Review 1 of #4332 at 36cf67d7). The placeholder is kept only where
+the hub watches the grant (`policy.grant_watched`, Review 2 of #4187 at 515e2272, finding 2), and a link another
+transaction holds is skipped for the next pass (finding 3). Red at 3a67f86b: the job only
 acted on a change of the grant it saw (`jobs._SEEN`), so those heads stayed refused for good, and a failed second page
 woke nothing.
 
@@ -234,8 +235,8 @@ def test_a_grant_orders_the_refused_head_again_once_with_the_same_facts(
     ordered(checkpoints, workflows)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     before, (_state, _reason, refusals, key) = kept_facts(checkpoints), kept_state(checkpoints)
-    # counted like every refusal, waiting for a new head or the grant
-    assert (refusals, key) == (1, store.LACKING_FACTS)
+    # a refusal about the installation counts nothing against the head; it waits for a new head or the grant
+    assert (refusals, key) == (0, store.LACKING_FACTS)
     # the lack known: nothing moves, nothing is woken
     assert verified(checkpoints, None, at(checkpoints, 2)) == []
     nothing_again(checkpoints)
@@ -249,7 +250,7 @@ def test_a_grant_orders_the_refused_head_again_once_with_the_same_facts(
     # the wake of the job's real pass (`hubdecide.again`): due now
     assert [entry.until for entry in hubdecide.WAITING.values()] == [None]
     assert WAKES[hubdecide.JOB].is_set()  # the real wake ended the wait of the sweep (`agent_hub.jobs.wake`)
-    assert kept_state(checkpoints) == ("waiting", "refused", 1, None)  # only its facts key; the refusal stays counted
+    assert kept_state(checkpoints) == ("waiting", "refused", 0, None)  # only its facts key; no refusal counted
     ordered_again(checkpoints)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]  # the end stays
     assert kept_facts(checkpoints) == before  # the same head and the same kept facts
@@ -352,15 +353,16 @@ def test_a_refusal_between_two_passes_that_both_show_the_grant_is_decided_again(
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
 
 
-def test_a_refusal_github_repeats_while_the_grant_says_write_stops_the_head_after_max_refusals(
+def test_a_refusal_github_repeats_while_the_grant_says_write_is_decided_once_per_verification_and_never_stops(
     checkpoints: Checkpoints,
 ) -> None:
-    """Review 2 of #4187 at 515e2272, hint 7: GitHub keeps refusing a head while every verification shows the grant.
-    Each refusal is decided again by the first verification after it, once - a second pass on the same verification and
+    """Review 2 of #4187 at 0e71c55e, finding 1b, kept by Review 1 of #4332 at 36cf67d7: GitHub keeps refusing a head
+    while every verification shows the grant. The refusal says something about the installation, not about the head,
+    so it counts nothing towards `MAX_REFUSALS` and never stops the link - a grant given later merges it at once: each
+    refusal is decided again by the first verification after it, once - a second pass on the same verification and
     passes while the grant is missing order nothing, which is the pause -, and every attempt is a new request written
-    at most once; but each refusal counts towards `MAX_REFUSALS`, so the head stops after three and the task is told,
-    instead of an order and a notice after each verification without end. Red at 515e2272: such a refusal counted
-    nothing, and the head was ordered again after every verification, 12 times an hour, for good."""
+    at most once. Red at 36cf67d7: the third refusal stopped the link for good, also when GitHub had revoked the grant
+    during a listing and granted it again later."""
     ordered(checkpoints)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     for minutes in (2, 3):
@@ -368,21 +370,20 @@ def test_a_refusal_github_repeats_while_the_grant_says_write_stops_the_head_afte
         nothing_again(checkpoints)
     assert verified(checkpoints, "write", at(checkpoints, 4)) == [hubdecide.JOB]
     ordered_again(checkpoints)
-    for attempt in range(2, store.MAX_REFUSALS):
-        minutes = 3 + 2 * attempt
+    for attempt in range(store.MAX_REFUSALS + 1):
+        minutes = 5 + 2 * attempt
         refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, minutes))  # GitHub refuses again
-        assert kept_state(checkpoints) == ("waiting", "refused", attempt, store.LACKING_FACTS)
+        assert kept_state(checkpoints) == ("waiting", "refused", 0, store.LACKING_FACTS)
         assert verified(checkpoints, "write", at(checkpoints, minutes - 1)) == []  # the same verification: the pause
         nothing_again(checkpoints)
         assert verified(checkpoints, "write", at(checkpoints, minutes + 1)) == [hubdecide.JOB]  # the next one
         ordered_again(checkpoints)
-    ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 20))  # the third refusal of the head
-    assert hub_pass(checkpoints) == 0
-    assert kept_state(checkpoints)[:3] == ("stopped", "stopped", store.MAX_REFUSALS)
-    for minutes in (21, 22):  # a stopped link is never decided again by a verification
-        assert verified(checkpoints, "write", at(checkpoints, minutes)) == []
-        nothing_again(checkpoints)
-    assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED)] * store.MAX_REFUSALS
+    assert requests_of(checkpoints) == [
+        *[("refused", policy.WORKFLOWS_REFUSED)] * (store.MAX_REFUSALS + 2),
+        ("queued", None),
+    ]
+    refused(checkpoints, "github_refused", at(checkpoints, 20))  # a refusal for another reason still counts
+    assert kept_state(checkpoints)[:3] == ("waiting", "refused", 1)
 
 
 def test_without_a_watched_grant_new_facts_order_the_refused_head_again(checkpoints: Checkpoints) -> None:
@@ -395,7 +396,7 @@ def test_without_a_watched_grant_new_facts_order_the_refused_head_again(checkpoi
     ordered(checkpoints)
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     (_state, _reason, refusals, key) = kept_state(checkpoints)
-    assert (refusals, key not in (None, store.LACKING_FACTS)) == (1, True)  # the facts of the attempt, counted
+    assert (refusals, key not in (None, store.LACKING_FACTS)) == (0, True)  # the facts of the attempt, not counted
     finished(checkpoints, facts(**{hubfacts.WORKFLOWS: True, "facts_key": "E" * 42 + "A"}))  # new facts of the head
     hubdecide.WAITING.clear()
     ordered_again(checkpoints)
@@ -423,7 +424,7 @@ def test_new_facts_of_the_same_head_order_nothing_while_the_permission_is_missin
         # develop moved: the same head with new facts (`support.kept_facts` keys the test's facts key with them)
         finished(checkpoints, facts(**{hubfacts.WORKFLOWS: True, "facts_key": f"{'D' * 41}{moved}A"}))
         nothing_again(checkpoints)
-        assert kept_state(checkpoints)[:3] == ("waiting", "refused", 1)
+        assert kept_state(checkpoints)[:3] == ("waiting", "refused", 0)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED)]
     assert refusals_audited(checkpoints) == 1
     assert verified(checkpoints, "write", at(checkpoints, 5)) == [hubdecide.JOB]
@@ -650,7 +651,7 @@ def test_a_refusal_behind_a_later_report_is_decided_again(checkpoints: Checkpoin
     refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
     checkpoints.outbox.desk.execute("UPDATE hub.auto_merge_state SET reason = 'checks'")  # the report not read yet
     assert verified(checkpoints, "write", at(checkpoints, 2)) == [hubdecide.JOB]
-    assert kept_state(checkpoints) == ("waiting", "checks", 1, None)
+    assert kept_state(checkpoints) == ("waiting", "checks", 0, None)
     ordered_again(checkpoints)  # the same facts again: ordered
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
 
