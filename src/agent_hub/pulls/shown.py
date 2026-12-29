@@ -1,23 +1,24 @@
 """What the page "Pull Requests" shows of the open pull requests, worked out outside the request and stored (ADR-1516
 section 13, KONZEPT E-101): the facts of each row, the state of the overview setting and every figure.
 
-The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) writes all of it. Per page of pull requests it reads
-their facts (`facts`), works out the next step (`agent_hub.coordinator.nextstep`) and stores both in one transaction
-(`store`), so `state`, `blockers`, `next`, the age class and the field `work` always come from the same moment. At the
-end of its pass it settles each organization (`settle`). The reads of `agent_hub.pulls.overview`,
+The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) writes all of it. Per page of pull requests it
+reads their facts (`facts`), works out the next step (`agent_hub.coordinator.nextstep`) and stores both in one
+transaction (`store`), so `state`, `blockers`, `next`, the age class and the field `work` always come from the same
+moment. At the end of its pass it settles each organization (`settle`). The reads of `agent_hub.pulls.overview`,
 `agent_hub.pulls.every` and `agent_hub.pulls.history` select, sort and answer these rows and work out nothing.
 
-- `hub.core_pull_shown`, one row per open pull request: `state`, the first of `STATES` that holds; `blockers`, every fact
-  of `BLOCKERS` that keeps it from its merge; `next`, who acts next (`NEXT`, `agent_hub.coordinator.nextstep.actor`); the
-  age class (`agent_hub.pulls.age.bound`); its responsible task (`hub.core_pull.responsible_task`, ADR-1137 section 6)
-  with the workgroup and the responsible person (`PERSON`). `counted` says that it is open, of a repository of the
-  setting, and that the read of that repository is current (`SETTING`).
-- `hub.core_pull_counted`, one row per organization with a setting: its repositories in order, each with whether its read
-  is current, and `counted_at`, when a complete pass last checked the figures against the rows.
+- `hub.core_pull_shown`, one row per open pull request: `state`, the first of `STATES` that holds; `blockers`, every
+  fact of `BLOCKERS` that keeps it from its merge; `next`, who acts next (`NEXT`,
+  `agent_hub.coordinator.nextstep.actor`); the age class (`agent_hub.pulls.age.bound`); its responsible task
+  (`hub.core_pull.responsible_task`, ADR-1137 section 6) with the workgroup and the responsible person (`PERSON`).
+  `counted` says that it is open, of a repository of the setting, and that the read of that repository is current
+  (`SETTING`).
+- `hub.core_pull_counted`, one row per organization with a setting: its repositories in order, each with whether its
+  read is current, and `counted_at`, when a complete pass last checked the figures against the rows.
 - `hub.core_pull_figure`: how many counted rows a scope, an age and a kind hold, in all and per state, next actor,
   repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
-  that writes its rows, one such transaction at a time (`lock`), so a list and its total are the same fact in every state
-  of the database. A figure without a row is 0.
+  that writes its rows, one such transaction at a time (`lock`), so a list and its total are the same fact in every
+  state of the database. A figure without a row is 0.
 
 A repository becomes counted, or is no longer, in one step for all of its rows (`settle`), so no reader meets a sum of
 some of them.

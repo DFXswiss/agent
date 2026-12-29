@@ -7,9 +7,9 @@ held only by review rows of the source the switch `records_decide` does not coun
 the switch on and off: each row of a page takes both lookups of `agent_hub.pulls.review_source.hidden` per run.
 
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
-the release list, both kinds in one, a workgroup's, the short pages of 10 rows of a preview, each state, each next actor,
-each age of the page's age filter (`24h`, `3d`, `7d`) alone and with each person in the workgroup and `none`, each person
-in the workgroup and `none`, and each repository - every single request
+the release list, both kinds in one, a workgroup's, the short pages of 10 rows of a preview, each state, each next
+actor, each age of the page's age filter (`24h`, `3d`, `7d`) alone and with each person in the workgroup and `none`,
+each person in the workgroup and `none`, and each repository - every single request
 through the hub app as a member's signed request, from the client's call to its answer. Every request and every
 statement of the route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a
 pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed; the

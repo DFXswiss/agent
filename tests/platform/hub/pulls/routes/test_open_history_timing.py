@@ -6,8 +6,8 @@ workgroup. Measured, each single one within 100 ms:
 
 - every request of `GET /v1/orgs/{org}/pulls/open-history` through the hub app (signature, rights, read log,
   statements, encoding): the longest window for everyone and for one person, `CALLS` times each;
-- every statement of the job `pulls.open_history` at that volume (`agent_hub.http.timing`): the first pass, which settles
-  the 30 days of the chart a day per transaction, and one that takes the snapshot of a new slot and settles it.
+- every statement of the job `pulls.open_history` at that volume (`agent_hub.http.timing`): the first pass, which
+  settles the 30 days of the chart a day per transaction, and one that takes the snapshot of a new slot and settles it.
 """
 
 from __future__ import annotations

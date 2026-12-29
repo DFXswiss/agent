@@ -1,5 +1,5 @@
-"""The stored next step, facts and figures of every open pull request (ADR-3368, ADR-1516 section 13, KONZEPT E-101): the
-job `coordinator.next_steps`.
+"""The stored next step, facts and figures of every open pull request (ADR-3368, ADR-1516 section 13, KONZEPT E-101):
+the job `coordinator.next_steps`.
 
 Every `INTERVAL_SECONDS` it works out what happens next on each open pull request of the central state
 (`agent_hub.coordinator.nextstep`) and stores the answer in `hub.core_pull_next`, exactly as the list of every open

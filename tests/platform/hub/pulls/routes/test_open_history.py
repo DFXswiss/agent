@@ -2,8 +2,8 @@
 
 The job `pulls.open_history` writes at most one snapshot per organization and slot of 30 minutes, a copy of the stored
 figures of `open-counts`, and what the chart shows of it; `GET /v1/orgs/{org}/pulls/open-history` answers the stored
-points, one per slot - the stock at that time, a partial or a missing slot as null, never a zero or a line across a gap -
-for everyone, a workgroup or a responsible person in one. Checked here: open, close and reopen move the stock; nothing
+points, one per slot - the stock at that time, a partial or a missing slot as null, never a zero or a line across a gap
+- for everyone, a workgroup or a responsible person in one. Checked here: open, close and reopen move the stock; nothing
 is counted twice; a missing or partial count is no point; the person of a point is the one of its time; another
 workgroup's pull requests stay out of a person's line; a complete snapshot equals the page's total at the same time;
 the slots, gaps and points answered are the stored ones."""

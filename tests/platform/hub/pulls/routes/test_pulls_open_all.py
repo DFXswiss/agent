@@ -162,8 +162,8 @@ def test_every_figure_is_the_number_of_the_rows_of_its_list(desk: Desk, seed: Se
 
 def test_no_author_is_waived_review_2_and_who_acts_on_a_waiting_pull_request(desk: Desk, seed: Seed) -> None:
     """An author `one_review_authors` lists (any case) still needs Review 2, as every merge does (ADR-1153): without it
-    the row is `review_missing` with the Review 2 blocker, like any other author's; `ci` acts only while the checks run or
-    GitHub computes the merge state, a waiting row without checks names the author."""
+    the row is `review_missing` with the Review 2 blocker, like any other author's; `ci` acts only while the checks run
+    or GitHub computes the merge state, a waiting row without checks names the author."""
     now = seed.now
     app = seed.repo("example-org/app", read_at=now, reconciled_at=now, one_review_authors=["listed-author"])
     seed.pull(app, 1, author="Listed-Author", ci="pending", **CLEAN, **R1_OK)

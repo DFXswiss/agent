@@ -19,21 +19,22 @@ KONZEPT E-101) and works out nothing:
   (`agent_hub.coordinator.nextstep`, ADR-3368): the full answer for a caller who reads the workgroups it names, else the
   one without them.
 
-`total` is the stored figure with exactly the filters of the request, which the hub keeps for a scope, an age and a kind,
-alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters and while no
-repository has a current count, when a page goes on by `more` and `next` alone. `uncounted` names the repositories of the setting without
-a current read, whose pull requests no row holds. The filters are the hub's, checked by the route: `kind`, `repo` (an
-entry of the setting, any case, else `404 not_found`), `state`, `next`, the scope `wg` and `person` (`overview.scope`),
-`person=none` (without a responsible task), `age` (`AGES`: open for longer than a day, a week or 30 days; while the
-feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age filter at the top, ADR-1516 section 11) and the
-order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest change, `state` by the
-order of precedence of `state`, then newest first).
+`total` is the stored figure with exactly the filters of the request, which the hub keeps for a scope, an age and a
+kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters and while no
+repository has a current count, when a page goes on by `more` and `next` alone. `uncounted` names the repositories of
+the setting without a current read, whose pull requests no row holds. The filters are the hub's, checked by the route:
+`kind`, `repo` (an entry of the setting, any case, else `404 not_found`), `state`, `next`, the scope `wg` and `person`
+(`overview.scope`), `person=none` (without a responsible task), `age` (`AGES`: open for longer than a day, a week or
+30 days; while the feature `pulls_age_filter` is on instead `PAGE_AGES`, the page's age filter at the top, ADR-1516
+section 11) and the order `sort` (`SORTS`: `newest` and `oldest` by GitHub's creation time, `changed` by the newest
+change, `state` by the order of precedence of `state`, then newest first).
 
-A page holds at most `OPEN_ALL_MAX` rows, or the `limit` of the request (1 to `OPEN_ALL_MAX`: the preview of a page reads
-10, contracts/changes/LISTS-OPEN-PULLS.md); `after` is the ID of the last row of the page before (keyset paging in the
-chosen order). A page is read as the pull requests stand at that moment, and it starts behind the place the row `after`
-has then: where a place can change (`changed`, `state`), a pull request can be on two pages or on none, and one that
-enters or leaves the filter between two pages can be on none; a client keeps one row per pull request.
+A page holds at most `OPEN_ALL_MAX` rows, or the `limit` of the request (1 to `OPEN_ALL_MAX`: the preview of a page
+reads 10, contracts/changes/LISTS-OPEN-PULLS.md); `after` is the ID of the last row of the page before (keyset
+paging in the chosen order). A page is read as the pull requests stand at that moment, and it starts behind the
+place the row `after` has then: where a place can change (`changed`, `state`), a pull request can be on two pages or on
+none, and one that enters or leaves the filter between two pages can be on none; a client keeps one row per pull
+request.
 """
 
 from __future__ import annotations

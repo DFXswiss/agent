@@ -16,16 +16,16 @@ the activation on and never rebuilt from the past. The job `pulls.open_history` 
   `20261229140500_pull_figures` may name one of the user's agents. The pull requests without a responsible task are
   `unattributed`. A row is `complete` when the setting names a repository, the hub held a current count of every one and
   checked the figures within `FRESH_SECONDS`; else it is partial.
-- `settle`: what the chart shows, for a request to answer as it is stored (ADR-1516 section 13, KONZEPT E-101): each slot
-  up to the newest settled one as `complete`, `partial` or `missing` (`hub.core_pull_open_slot`), the points of a
+- `settle`: what the chart shows, for a request to answer as it is stored (ADR-1516 section 13, KONZEPT E-101): each
+  slot up to the newest settled one as `complete`, `partial` or `missing` (`hub.core_pull_open_slot`), the points of a
   complete slot per scope (`hub.core_pull_open_point`: the setting, each workgroup, each person in it), and per window
   of `DAYS` and age what the chart says beside its line (`hub.core_pull_open_window`): its slots, those with a count,
   its gaps, those older than the figures by age, and whether the newest snapshot is older than `STALE_SLOTS` slots.
 
-`history(connection, org, scope, days, older)` is `GET /v1/orgs/{org}/pulls/open-history` (a member): one point per slot of
-the stored window: `complete` with its count, `partial` (some count was missing) or `missing` (the hub took no snapshot)
-- both with a null count, so the chart breaks its line there and never draws a zero or a line across the gap. The count
-of a complete slot without a point of the scope is 0.
+`history(connection, org, scope, days, older)` is `GET /v1/orgs/{org}/pulls/open-history` (a member): one point per
+slot of the stored window: `complete` with its count, `partial` (some count was missing) or `missing` (the hub took no
+snapshot) - both with a null count, so the chart breaks its line there and never draws a zero or a line across the gap.
+The count of a complete slot without a point of the scope is 0.
 
 `first_at` is the first slot of the organization's history (its coverage), `latest_at` the hub's time of its newest row
 (its freshness); both null without a row.
@@ -33,9 +33,9 @@ of a complete slot without a point of the scope is 0.
 The age filter (ADR-1516 section 11, the feature `pulls_age_filter`): every complete row also counts the open pull
 requests GitHub opened more than 24 hours, 3 days and 7 days before (the columns `older_24h`, `older_3d`, `older_7d`,
 migration `20261222132551_core_pull_open_history_age`), whatever the switch, so the chart has the figures once it is
-switched on. `history` with `older` draws those figures - the pull requests that were open and older than the age at that
-time, never today's old ones projected back -, and a complete row written before the migration holds none: its point is
-`absent`, and `age_since` names the first slot that holds them.
+switched on. `history` with `older` draws those figures - the pull requests that were open and older than the age at
+that time, never today's old ones projected back -, and a complete row written before the migration holds none: its
+point is `absent`, and `age_since` names the first slot that holds them.
 """
 
 from __future__ import annotations

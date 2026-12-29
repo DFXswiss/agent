@@ -35,11 +35,11 @@ compares a time.
   is null the read answers `open` null and no row, never a row that looks current and is not.
 
 The scope (`scope`, `shown.Scope`): both reads, the full list and the history take an optional `wg` and `person`. A pull
-request belongs to the workgroup of its responsible task (ADR-1137 section 6) and to that task's responsible person - the
-task's person, else its owner, an agent read as its user (`shown.PERSON`). A figure exists for the whole setting, for a
-workgroup and for a person in a workgroup, never for a caller's own set of workgroups: a person without `wg` is that
-person in the organization's default workgroup, and a workgroup the caller does not read is `404 not_found`, so a scope
-reveals nothing of another workgroup.
+request belongs to the workgroup of its responsible task (ADR-1137 section 6) and to that task's responsible person -
+the task's person, else its owner, an agent read as its user (`shown.PERSON`). A figure exists for the whole setting,
+for a workgroup and for a person in a workgroup, never for a caller's own set of workgroups: a person without `wg` is
+that person in the organization's default workgroup, and a workgroup the caller does not read is `404 not_found`, so a
+scope reveals nothing of another workgroup.
 
 The age (ADR-1516 section 11, the feature `pulls_age_filter`): both reads take an optional `older`, one of
 `agent_hub.pulls.age.AGES`, and then hold only the pull requests whose stored age class reaches it.

@@ -6,8 +6,8 @@ tasks, the reader a person with 3,001 tasks and 4,000 open pull requests.
 
 Before the stored task the person's count ran the rule of the responsible task over every open pull request of the
 setting at each request, up to 154 ms per request on a work VM of 1 core beside that backlog. Now the job that stores
-the figures of the page reads the stored task (`agent_hub.pulls.shown`), and the reads take the stored rows and figures of
-the person in the workgroup (ADR-1516 section 13).
+the figures of the page reads the stored task (`agent_hub.pulls.shown`), and the reads take the stored rows and figures
+of the person in the workgroup (ADR-1516 section 13).
 
 Measured, every single one through the hub app as a member's signed request on a real PostgreSQL: `CALLS` requests
 each of `open-counts` (also with the age `24h`), `open-list` and `open-all` with the person. Every request and every

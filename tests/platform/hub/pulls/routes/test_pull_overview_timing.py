@@ -84,8 +84,8 @@ BATCH = 1000
 
 def counted(owner: psycopg.Connection[Any], database: HubDatabase, org: str, now: datetime) -> None:
     """The setting `SETTING` with the stored facts and figures of the volume, as the passes of the job
-    `coordinator.next_steps` leave them (ADR-1516 section 13), written by the schema's owner and with one next actor: the
-    job itself is measured at its own volume (`test_pulls_open_all_timing.py`)."""
+    `coordinator.next_steps` leave them (ADR-1516 section 13), written by the schema's owner and with one next actor:
+    the job itself is measured at its own volume (`test_pulls_open_all_timing.py`)."""
     ident = UUID(str(org))
     with owner.transaction():
         shown.lock(owner, [ident])
