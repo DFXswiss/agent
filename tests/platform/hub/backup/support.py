@@ -1927,8 +1927,8 @@ class Estate:
                 (writer.id, now + timedelta(hours=5), now, device.id),
             ),
             (
-                "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) VALUES (%s, %s, %s)",
-                (writer.id, now, device.id),
+                "INSERT INTO hub.quota_unreadable (owner_id, since, device_id, refused_at) VALUES (%s, %s, %s, %s)",
+                (writer.id, now, device.id, now),
             ),
             # a further subscription of the writer and its reading (KOR-69, ADR-090)
             (

@@ -41,8 +41,10 @@ central executor once one that takes the measurement is eligible for the owner, 
 other report - another eligible device, an owner the device may not serve - is `403 forbidden`, which
 the outbox acknowledges as `rejected` and audits as `outbox.rejected`. Each window keeps the newest fetch: an older
 report than the stored one (a late retry, a report of the previous polling device) leaves the row unchanged. A report
-`unavailable: true` (the usage endpoint refused the owner's token) drops the owner's windows fetched at or before it,
+`unavailable: true` (the usage endpoint refused the owner's token) drops the owner's windows fetched before it,
 so `GET /v1/me/quotas` answers no rows and the web shows "not available" instead of an old snapshot (KOR-05).
+Which of a reading and a refusal counts, and since when the provider refuses, is one rule for both ways of keeping a
+reading, whatever order the reports arrive in (`agent_hub.subscriptions.order`).
 
 With `subscription_id` (KOR-69, ADR-090 section 4) the reading belongs to that further subscription of the owner:
 it is kept in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; the newer fetch wins, a record
@@ -112,7 +114,7 @@ from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
-from agent_hub.subscriptions import accounts, history, need, outcomes
+from agent_hub.subscriptions import accounts, history, need, order, outcomes
 from agent_hub.subscriptions.outcomes import INCOMPLETE
 from agent_hub.subscriptions.reported import kind_of
 from agent_hub.subscriptions.store import store_family_reading, store_reading
@@ -156,20 +158,6 @@ UPSERT_DAILY = (
     " ON CONFLICT (org_id, day, device_id) DO UPDATE"
     " SET cost_micro_usd = hub.usage_daily.cost_micro_usd + EXCLUDED.cost_micro_usd"
 )
-UPSERT_QUOTA = (
-    'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, severity, fetched_at, device_id)'
-    ' VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (owner_id, "window") DO UPDATE SET'
-    " used_percent = EXCLUDED.used_percent, resets_at = EXCLUDED.resets_at, severity = EXCLUDED.severity,"
-    " fetched_at = EXCLUDED.fetched_at, device_id = EXCLUDED.device_id"
-    " WHERE hub.quota_snapshot.fetched_at <= EXCLUDED.fetched_at"
-)
-DROP_QUOTA = "DELETE FROM hub.quota_snapshot WHERE owner_id = %s AND fetched_at <= %s"
-MARK_UNREADABLE = (
-    "INSERT INTO hub.quota_unreadable (owner_id, since, device_id) SELECT %s, %s, %s"
-    " WHERE NOT EXISTS (SELECT 1 FROM hub.quota_snapshot WHERE owner_id = %s AND fetched_at > %s)"
-    " ON CONFLICT (owner_id) DO NOTHING"
-)
-CLEAR_UNREADABLE = "DELETE FROM hub.quota_unreadable WHERE owner_id = %s AND since <= %s"
 UPSERT_LIMIT = (
     "INSERT INTO hub.quota_limit (owner_id, at, until, readable, device_id, fetched_at) VALUES (%s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (owner_id) DO UPDATE SET at = EXCLUDED.at, until = EXCLUDED.until, readable = EXCLUDED.readable,"
@@ -469,26 +457,14 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
         observed = (body.owner_id, moment(limited.at), until, limited.readable, item.device, fetched)
         item.connection.execute(UPSERT_LIMIT, observed)
     if body.unavailable:
-        item.connection.execute(DROP_QUOTA, (body.owner_id, fetched))
-        # a late report after a newer successful read leaves no marker (review L5)
-        item.connection.execute(MARK_UNREADABLE, (body.owner_id, fetched, item.device, body.owner_id, fetched))
+        order.refused(item.connection, body.owner_id, fetched, item.device)
         history.record_reading(item.connection, UUID(body.owner_id), None)
         return
-    item.connection.execute(CLEAR_UNREADABLE, (body.owner_id, fetched))
-    values = [
-        (
-            body.owner_id,
-            entry.window,
-            entry.used_percent,
-            None if entry.resets_at is None else moment(entry.resets_at),
-            entry.severity,
-            fetched,
-            item.device,
-        )
+    read = [
+        (entry.window, entry.used_percent, None if entry.resets_at is None else moment(entry.resets_at), entry.severity)
         for entry in body.windows
     ]
-    with item.connection.cursor() as cursor:
-        cursor.executemany(UPSERT_QUOTA, values)
+    order.worked(item.connection, body.owner_id, fetched, item.device, read)
     history.record_reading(item.connection, UUID(body.owner_id), None)
 
 

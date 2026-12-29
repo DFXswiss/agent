@@ -744,6 +744,7 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   check), 5 000 tasks in the workgroup, 2 000 notifications, 200 members, 150 org devices, 200 open org and 1 000
   open platform invitations, 300 whiteboard entries on each level and 200 versions of one 64 KiB entry, a subagent
   chain deeper than the hub's limit with more siblings than it allows, and the audit rows of all of it.
+  120 of the members are muted in the community; the test of their list has the moderator role for its visit only.
   Each volume
   worker onboards its own user, who joins the org as admin (`POST /volume/invite`, `joinWithCode`) and gets the
   notifications and the platform role `inviter` (`POST /volume/joined`); it signs in once and opens every view by
