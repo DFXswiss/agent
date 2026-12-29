@@ -39,7 +39,7 @@ from tests.platform.hub.tasks.support import audit_rows
 
 
 def test_without_a_grant_no_member_may_request_a_merge(checkpoints: Checkpoints) -> None:
-    """Deny by default: no membership, write right or GitHub right grants it (an admin: `test_admin_merges.py`)."""
+    """Deny by default: no membership, write right or GitHub right grants it (an admin: `test_merge_managers.py`)."""
     pull(checkpoints, 11)
     refused = (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
     assert ask(checkpoints, checkpoints.scene.writer, 11) == refused
