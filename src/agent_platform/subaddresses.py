@@ -438,9 +438,7 @@ def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
     return entries, emails
 
 
-def _own_unlisted(
-    account: Any, entries: list[dict[str, Any]], listed: set[str]
-) -> tuple[list[dict[str, Any]], Opened]:
+def _own_unlisted(account: Any, entries: list[dict[str, Any]], listed: set[str]) -> tuple[list[dict[str, Any]], Opened]:
     """The entries without those whose record is gone, and the `Read` of each own record the list leaves out (`listed`:
     the IDs it names) - one before its first measurement or of an account nobody named -, opened by its ID."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it names subscriptions by this module
@@ -598,9 +596,7 @@ def _put(
     return stored, None
 
 
-def store_missing(
-    account: Any, record: SealedFor, opened: tuple[int, str], email: str, entry: dict[str, Any]
-) -> None:
+def store_missing(account: Any, record: SealedFor, opened: tuple[int, str], email: str, entry: dict[str, Any]) -> None:
     """Stores the address `email`, the one the hub keeps beside the caller's own record in the state `opened`, where it
     is still missing by its `entry`: for the owner (`owner_due`, or none stored) and for each organization of the caller
     without one. One that is stored already is never written over, so a login that is refused afterwards leaves the
