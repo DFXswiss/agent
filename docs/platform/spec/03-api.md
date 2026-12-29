@@ -1166,12 +1166,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `assignee_id` the task's responsible user or null and `opened` its oldest `task.meta` events exactly as stored (at most 3, oldest first; contracts/changes/PR-LIST-OPEN.md: the responsible person of a pull request is the assignee, else the first signed author of these that is a person or an agent account, resolved by the client through the verified log; both absent from an older hub);
     with `&before=&limit=` one page of the tasks of all named tags together as on the workgroup route, a task under several tags once, with `next_before`, `total` and `first_review_at` beside `places` (LISTS-TOOK-PART);
     with `&made=1` such a page (10 tasks without `limit`) and beside it, whatever its tasks, `made` `[{wg_id,epoch,tag,row}]`, the at most 10 oldest rows of all named tags in which a session created or adopted the pull request,
-    and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE);
+    and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE); only with it `limit` may be 0, for a page without a task and `next_before` null;
+    with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total` (at most 1000 pairs of a task and a tag; with more `total` is null; anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
     the hub finds the tags through the keys of `pr_link` and `pr_involvement` (no scan over tasks, no GitHub call); read audit `read.me.pr_involvement`
 - Endpoint: `POST /v1/me/pr-involvement` **(LISTS-TOOK-PART-MADE)**
   - Right: user
-  - Request → Response: `{at,before?,limit?,made?}` → the page the `GET` answers with `limit`, for up to 1000 tags: an address carries no more than the 200 of the `GET`, and a pull request read in several requests has no order and no total;
-    `limit` a number (1 to 20, 10 without it), `made` true or false; it writes nothing but its audit row (`request.write`)
+  - Request → Response: `{at,before?,limit?,made?,sort?}` → the page the `GET` answers with `limit`, for up to 1000 tags: an address carries no more than the 200 of the `GET`, and a pull request read in several requests has no order and no total;
+    `limit` a number (1 to 20, 10 without it, 0 only with `made`), `made` true or false, `sort` as in the `GET`; it writes nothing but its audit row (`request.write`)
 - Endpoint: `GET /v1/orgs/{org}/devices`
   - Right: org:member
   - Request → Response: `?before=&limit=&retired=none|only&kind=org|platform&device=` (all optional) → devices of the org and platform devices assigned to its workgroups:
@@ -5923,7 +5924,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Field `decision` **(features `pull_decision_read` and `e93_agent_db_authority`; ADR-1869 part 1)**: only while both switches are on (with either off the answer has no `decision`), the stored decision of the pull request from `hub.core_pull_decision`, read by its key `(repo_id, number)` in the route's one statement.
     It is null when none is stored, else `{head_sha, assessed_sha, verdict, blockers, rule_version, assessed_at, facts_built_at, source_changed_at, on_head, covers}`.
     `verdict` is the stored word (`merge`, `person`, `wait`, `blocked`, `unknown`, `ended`), `blockers` every stored code in stored order.
-    With the parameter `blockers` (1 to 64, anything else `400 request_invalid` at `/blockers`) it holds only the first ones, and `blockers_total` says how many are stored; without it the answer has no `blockers_total`.
+    With the parameter `blockers` (1 to 64, anything else `400 request_invalid` at `/blockers`) it holds only the first ones, and `blockers_total` says how many are stored, a number the hub keeps with the decision (KONZEPT E-101, migration `20261229125830_decision_blockers_total`); without it the answer has no `blockers_total`.
     `on_head` is true only when `head_sha` is the `head_sha` of the same answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; `assessed_at` gives the time of the assessment.
     `covers` is always `pull_request_rules`: the decision covers the pull request's own rules and the hub-wide gates.
     A stored `merge` means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it.
