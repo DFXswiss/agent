@@ -497,7 +497,8 @@ def test_a_hosted_orchestrator_is_started_only_while_an_organization_serves_it(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, case: access_cases.Case, served: bool
 ) -> None:
     """Its owner holds no access: the subscriptions of the organization that serves it on a device its task may run on
-    count (`reach.hosted_records`)."""
+    count (`reach.hosted_records`) while they hold a login (`model_kinds.pooled`). The stored one is released to nobody,
+    so it starts a session only where that organization names it."""
     desk = checkpoints.outbox.desk
     desk.execute("UPDATE hub.device SET features = features || %s::text[]", [AGENT_CODEX, PROGRAM_SESSIONS])
     task, session = scene(checkpoints)
@@ -513,7 +514,10 @@ def test_a_hosted_orchestrator_is_started_only_while_an_organization_serves_it(
     failed(checkpoints, session, case.reason)
     access_cases.lacking(desk, case, session)
     settings.bind(desk.hub.config)
-    on = {str(checkpoints.scene.device.id): frozenset({str(uuid7())})} if served else {}
+    owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+    subscription = access_cases.FIRST_SUBSCRIPTION if case.pin is None else case
+    record = access_cases.further(desk, subscription, owner, desk.hub.clock(), None)
+    on = {str(checkpoints.scene.device.id): frozenset({record})} if served else {}
     monkeypatch.setattr(reach, "hosted_records", lambda *_asked, **_platform: on)
     expected = answer("started" if served else "waits")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})

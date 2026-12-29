@@ -175,7 +175,8 @@ def test_a_view_counts_a_record_only_where_a_device_of_its_kind_opens_it(
     assert seen(state) == [record]
     assert seen(None) == ([] if there else [record])  # without the platform state every device is judged without it
     if walk.program is None:
-        desk.execute("UPDATE hub.wg_access SET inherited = true WHERE user_id = %s", writer)
+        # an inherited access is one to read (`wg_access_inherited_read`)
+        desk.execute("UPDATE hub.wg_access SET inherited = true, access = 'read' WHERE user_id = %s", writer)
     else:
         desk.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND scope_id = %s", desk.org)
     assert seen(state) == []  # no device opens the owner's credentials

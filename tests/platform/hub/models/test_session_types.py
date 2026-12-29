@@ -646,10 +646,11 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     assert judged() == ({failed: True}, True, False, False)
     # a newer one a stranger signed serves nothing, though the device opens it (`access.pool_org`)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
-    if second:
-        stranger = org_credential(keys, _desk(keys).org, case.kind, forged=True)
-    else:
-        stranger = _further(keys, writer, 20, forged=True)
+    stranger = (
+        org_credential(keys, _desk(keys).org, case.kind, forged=True)
+        if second
+        else _further(keys, writer, 20, forged=True)
+    )
     stored(stranger, 1)
     assert judged() == ({failed: True}, True, False, False)
     keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [stranger, own])
