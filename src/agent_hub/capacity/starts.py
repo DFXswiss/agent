@@ -6,8 +6,8 @@ Work requires a live local session. CI also accepts the assigned controller of a
 When the target differs, the session release protocol must complete before that runner can execute anything.
 
 Lock order (`dispatch`, `agent_hub.scheduler.occupancy`, "Lock order"): the caller is authenticated without a lock,
-then the placement lock is taken alone, without the global audit lock, while the request holds no row, and only then the
-task row, the session row and the ticket's row, each `SKIP LOCKED`. A judgement changes no state the audit chain records
+then the judgement takes the placement lock alone, without the global audit lock, while it holds no row, and only then
+the task row, the session row and the ticket's row, each `SKIP LOCKED`. It changes no state the audit chain records
 and appends no audit row (its history is `hub.work_start_history`), so it runs inside `audit.chain.without_audit_lock`:
 an append there would raise and roll the judgement back, never lose a row. Every writer of the chain holds the audit
 lock until its commit; a start that waited for it stood behind all of them (production 2026-12-26: the lock held in 95

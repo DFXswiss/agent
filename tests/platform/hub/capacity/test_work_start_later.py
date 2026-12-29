@@ -2266,7 +2266,7 @@ def test_a_refusal_whose_ticket_is_held_gives_its_grant_back_and_no_poll_renews_
     later.wait()
     given_back = (None, None, starts.REFUSED, scene.now() + starts.RETRY)
     assert found.row("target, granted_at, reason, retry_at") == given_back
-    assert found.post().json() == {"state": "waiting"}
+    assert waits(found.post().json()) == ("waiting", starts.REFUSED)
     assert not [key for key in later._refused if str(key[1]) == found.session]
     scene.desk.hub.clock.advance(4)
     assert found.post().json() == {"state": "grant"}
