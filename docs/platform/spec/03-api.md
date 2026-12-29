@@ -6009,8 +6009,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     The filter `state=review` means `review_defects` and `review_missing` with either form.
   - `age` is the largest bound of `24h`, `3d` and `7d` the pull request is open for longer than, null within its first 24 hours.
   - `uncounted` is the number of repositories of the setting without a current read, whose pull requests no row holds.
-  - `state` is the first that holds of `draft`, `conflict`, `red`, `ready`, `review_defects`, `review_missing`, `waiting` (`agent_hub.pulls.shown`).
-    `sort=state` orders by `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready`, then newest first.
+  - `state` is the first that holds of `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready` (`agent_hub.pulls.shown`).
+    `sort=state` orders by the same sequence, then newest first.
   - `waiting` needs Review 1 and Review 2 on the head without defects, for every author, as every merge does (ADR-1153); a superseded pull request, a release one as well, that is otherwise ready is `waiting`, too, since `superseded` keeps it from its merge.
   - `blockers` names every stored fact that keeps the pull request from its merge: `draft`, `conflict`, `merge_state`, `checks_red`, `checks_running`, `checks_none`, `review1_missing`, `review1_defects`, `review2_missing`, `review2_defects`, `superseded`, `release`.
   - `task` (`{id, number}`) and `person_id` are the responsible task and person of ADR-1516 section 6, only for a task in a workgroup the caller reads; `task_hidden` is true for a responsible task of another workgroup.

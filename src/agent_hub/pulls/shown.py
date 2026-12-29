@@ -141,11 +141,11 @@ def state_of(item: Mapping[str, Any]) -> str:
         return "conflict"
     if item["ci"] == "failure":
         return "red"
-    if item["merge_ready"] and not _superseded(item):
-        return READY
     if "defects" in reviews:
         return "review_defects"
-    return "review_missing" if "missing" in reviews else "waiting"
+    if "missing" in reviews:  # before `ready`: a `merge_ready` stored under an older rule waives no review (ADR-1153)
+        return "review_missing"
+    return READY if item["merge_ready"] and not _superseded(item) else "waiting"
 
 
 def blockers_of(item: Mapping[str, Any]) -> list[str]:
@@ -160,7 +160,7 @@ def blockers_of(item: Mapping[str, Any]) -> list[str]:
     found += {"failure": ["checks_red"], "pending": ["checks_running"], "none": ["checks_none"]}.get(item["ci"], [])
     for run in (1, 2):
         review = _review(item, run)
-        if review is not None and state_of(item) != READY:
+        if review is not None:
             found.append(f"review{run}_{review}")
     if _superseded(item):
         found.append("superseded")

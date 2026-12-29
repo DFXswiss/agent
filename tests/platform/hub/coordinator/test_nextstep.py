@@ -199,6 +199,19 @@ def test_a_superseded_release_is_never_ready() -> None:
         assert (found.state, found.blockers) == (state_, blockers), title
 
 
+def test_a_review_goes_before_ready_in_the_order_of_the_states() -> None:
+    """The order of the contract, also for a `merge_ready` stored under an older rule, which the reader has not derived
+    again yet. Red before: such a row was `ready` and named no missing review."""
+    clean = {"draft": False, "mergeable": "clean", "mergeable_current": True, "ci": "success", "merge_ready": True}
+    clean |= {"release": False, "title": "Change", "labels": []}
+    clean |= {"review1_result": "no_defect", "review1_on_head": True}
+    for result, name in ((None, "missing"), ("defects", "defects")):
+        item = {**clean, "review2_result": result, "review2_on_head": result is not None}
+        found = facts.facts_of((MAIN, MAIN, MAIN, 7, NOW, NOW, False, None, None, None, item))
+        assert (found.state, found.blockers) == (f"review_{name}", (f"review2_{name}",))
+        assert (found.ready, found.finished) == (False, False)
+
+
 def test_the_state_the_blockers_and_what_a_head_waits_for_agree_for_every_head() -> None:
     names = {
         "draft": {"draft"},
