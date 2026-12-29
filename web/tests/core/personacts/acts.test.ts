@@ -514,7 +514,11 @@ describe('the proof of the account', () => {
     }));
     const { devices, preferred } = await devicesFor(t.context, 'person_act', { org: t.org });
     expect(devices.map((item) => item.online)).toEqual([true, true]);
-    withProof(t, both.find(({ id }) => id === preferred)!, false);
+    withProof(
+      t,
+      both.find(({ id }) => id === preferred)!,
+      false,
+    );
     expect(await proven(t)).toBe(false);
     expect(t.client.of('POST /v1/device-requests')).toHaveLength(1);
   });
