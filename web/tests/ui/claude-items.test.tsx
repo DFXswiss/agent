@@ -1186,37 +1186,38 @@ describe('prompts, sessions and the frame of the tab', () => {
 
   it('leaves a prompt that waits behind the ones read out of the protocol, and links to all of them', async () => {
     const t = await tab();
-    const first = verified(t, 'prompt', { text: 'First' });
-    const second = verified(t, 'prompt', { text: 'Second' });
-    const third = verified(t, 'prompt', { text: 'Third' });
-    // the hub names the first waiting prompt and the place behind which the others wait; the third one was withdrawn
-    t.client.on(`GET /v1/tasks/${TASK}/queue`, () => ({
-      prompts: [
-        {
-          event_id: first.header!.id,
+    const waiting = Array.from({ length: 11 }, (_, n) => verified(t, 'prompt', { text: `Waiting ${n + 1}.` }));
+    const taken = verified(t, 'prompt', { text: 'Taken back' });
+    // the hub names the ten first waiting prompts and the place behind which the eleventh waits; one was withdrawn
+    t.client.on(`GET /v1/tasks/${TASK}/queue`, (_body, target) => {
+      const shown = waiting.slice(0, Number(new URL(target, 'https://hub.example').searchParams.get('limit')));
+      return {
+        prompts: shown.map((entry) => ({
+          event_id: entry.header!.id,
           author_id: t.me.id,
           via_agent: false,
-          scope_seq: first.scopeSeq,
+          scope_seq: entry.scopeSeq,
           received_at: '2026-11-21T12:00:06.000Z',
           session_id: MAIN,
           device_id: null,
-          state: 'waiting',
-        },
-      ],
-      next_after: first.scopeSeq,
-      total: 2,
-      withdrawals: [{ event_id: third.header!.id, state: 'withdrawn', requested_at: '2026-11-21T12:00:07.000Z' }],
-    }));
-    put(t, first, second, third);
+          state: 'waiting_for_device',
+        })),
+        next_after: shown.length < waiting.length ? shown.at(-1)!.scopeSeq : null,
+        total: waiting.length,
+        withdrawals: [{ event_id: taken.header!.id, state: 'withdrawn', requested_at: '2026-11-21T12:00:07.000Z' }],
+      };
+    });
+    put(t, ...waiting, taken);
     const all = await screen.findByTestId('chat.queue.show-all');
-    expect(all).toHaveTextContent('Show all 2');
+    expect(screen.getAllByTestId('chat.queue.item')).toHaveLength(10);
+    expect(all).toHaveTextContent('Show all 11');
     expect(all).toHaveAttribute('href', `/o/${t.org}/t/${TASK}/queue`);
     // in Claude Code's look, as the other controls of the tab
     expect(all.style.color).toBe(rgb(CLAUDE.permission));
     const conversation = screen.getByTestId('task.terminal.protocol');
-    expect(conversation).not.toHaveTextContent('First');
-    expect(conversation).not.toHaveTextContent('Second');
-    expect(conversation).toHaveTextContent('Third');
+    expect(conversation).not.toHaveTextContent('Waiting 1.');
+    expect(conversation).not.toHaveTextContent('Waiting 11.');
+    expect(conversation).toHaveTextContent('Taken back');
     expect(screen.getByTestId('chat.prompt.withdrawal')).toHaveTextContent('Withdrawn');
   });
 
