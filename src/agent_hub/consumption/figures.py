@@ -43,6 +43,8 @@ SESSIONS = 100
 """The most sessions of the tasks of one statement, counted at the start of the pass; a task with more is read in parts.
 Each session brings its usage, its totals and its reservations: 25 tasks of 200 sessions each took over 400 ms in one
 statement, and with an empty page cache 250 sessions still took over 100 ms."""
+TOTALS = 300
+"""The most folded totals of one statement of a task read in parts: one row per session and work VM."""
 WALK = 1000
 """The tasks a pass takes of the walk."""
 
@@ -144,7 +146,12 @@ _STORED = (
     f" CROSS JOIN ({_RESERVED} {_PRICED} WHERE r.session_id = ANY(%(sessions)s)) sr"
 )
 """The sums of the stored rows of some sessions: tokens, value, runtime and reservations."""
-_TOTAL_OF = f"{_TOTAL} %s"
+_TOTALS_OF = (
+    "DECLARE totals NO SCROLL CURSOR FOR"
+    " SELECT k.cpu_core_seconds, k.mem_peak_bytes FROM hub.metric_total k WHERE k.task_id = %s"
+)
+_NEXT_TOTALS = f"FETCH {TOTALS} FROM totals"
+"""The folded totals of one task, `TOTALS` of them per statement; the cursor ends with its transaction."""
 _KEEP_ADDED = (
     "WITH su AS (SELECT %(tokens)s::bigint AS tokens, %(value)s::bigint AS value, %(runtime)s::bigint AS runtime),"
     " sr AS (SELECT %(reserved)s::numeric AS amount), le AS (SELECT %(egress)s::numeric AS amount),"
@@ -223,8 +230,8 @@ def _named(entities: Sequence[tuple[str, str, UUID]]) -> dict[str, list[Any]]:
 
 def _refresh_large(connection: Connection, task: UUID, entities: Sequence[tuple[str, str, UUID]], now: datetime) -> int:
     """Compute and keep the figures of one task with more than `ENTITIES` live entities or `SESSIONS` sessions; the
-    number of changed rows. Its live sums are read in parts of `ENTITIES` and its stored rows in parts of `SESSIONS`,
-    so no statement adds up the whole task but the one over its folded totals (`_TOTAL_OF`), one small row per entity.
+    number of changed rows. Its live sums are read in parts of `ENTITIES`, its usage and reservations in parts of
+    `SESSIONS` and its folded totals in parts of `TOTALS`, so no statement adds up the whole task.
     All reads see one snapshot: a fold that commits meanwhile is wholly in the stored rows or wholly in the live ones.
     The write follows in a transaction of its own, because a row changed since the snapshot would refuse it there."""
 
@@ -242,15 +249,19 @@ def _refresh_large(connection: Connection, task: UUID, entities: Sequence[tuple[
             read(_STORED, {"sessions": sessions[start : start + SESSIONS], "now": now})[0]
             for start in range(0, len(sessions), SESSIONS)
         ]
-        [(total_cpu, total_mem)] = read(_TOTAL_OF, (task,))
+        connection.execute(_TOTALS_OF, (task,), prepare=False)
+        folded: list[tuple[Any, ...]] = []
+        while some := read(_NEXT_TOTALS, None):
+            folded += some
     # a figure that was measured in no part stays null, never 0
     cpu, mem, egress = ([row[place] for row in live if row[place] is not None] for place in range(3))
+    total_cpu, total_mem = ([row[place] for row in folded if row[place] is not None] for place in range(2))
     values = {
         "task": task,
         **{name: sum(row[place] for row in stored) for place, name in enumerate(("tokens", "value", "runtime"))},
         "reserved": sum(row[3] for row in stored),
-        "total_cpu": total_cpu,
-        "total_mem": total_mem,
+        "total_cpu": sum(total_cpu) if total_cpu else None,
+        "total_mem": max(total_mem, default=None),
         "live_cpu": sum(cpu) if cpu else None,
         "live_mem": max(mem, default=None),
         "egress": sum(egress),

@@ -1018,6 +1018,52 @@ def test_a_task_read_in_parts_has_the_figures_of_one_statement(watch: Watch, mon
     assert (unmeasured["core_time"], unmeasured["memory_peak"]) == (None, None)
 
 
+def test_every_read_of_a_large_task_is_bounded(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No statement reads more than `ENTITIES` live entities, `SESSIONS` sessions or the portion of the folded totals,
+    and together they read each once."""
+    scene = _large(watch)
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        fold(connection, scene.start + timedelta(seconds=300))  # some entities have both, totals and live rollups
+    expected = _kept(watch, scene.task)
+    _execute(watch.hub, "UPDATE hub.task_figure SET core_ms = 0, tokens = 0")
+    monkeypatch.setattr(figures, "ENTITIES", 2)
+    monkeypatch.setattr(figures, "SESSIONS", 2)
+    monkeypatch.setattr(figures, "_NEXT_TOTALS", "FETCH 3 FROM totals")
+    entities: list[str] = []
+    sessions: list[UUID] = []
+    totals: list[int] = []
+
+    class Seen:
+        """The connection of the job, the size of each read noted."""
+
+        def __init__(self, connection: Any) -> None:
+            self.transaction = connection.transaction
+            self._execute = connection.execute
+
+        def execute(self, statement: str, values: Any = None, **named: Any) -> Any:
+            answer = self._execute(statement, values, **named)
+            if statement == figures._PART:
+                assert len(values["ids"]) <= 2
+                entities.extend(values["ids"])
+            elif statement == figures._STORED:
+                assert len(values["sessions"]) <= 2
+                sessions.extend(values["sessions"])
+            elif statement == figures._NEXT_TOTALS:
+                totals.append(answer.rowcount)
+            return answer
+
+    with watch.hub.pool.connection() as connection:
+        live = figures.live_entities(connection)[UUID(scene.task)]
+        assert figures.refresh(cast(Any, Seen(connection)), [UUID(scene.task)], watch.hub.clock()) == 1
+    assert sorted(entities) == sorted(entity for _kind, entity in live)
+    stored = _rows(watch.hub, "SELECT id FROM hub.session WHERE task_id = %s", scene.task)
+    assert sorted(sessions) == sorted(row[0] for row in stored)
+    [(folded,)] = _rows(watch.hub, "SELECT count(*) FROM hub.metric_total WHERE task_id = %s", scene.task)
+    assert (sum(totals), max(totals)) == (folded, 3)
+    kept = _rows(watch.hub, f"SELECT {figures.picked()} FROM hub.task_figure f WHERE f.task_id = %s", scene.task)
+    assert dict(zip(figures.ORDERS, kept[0], strict=True)) == expected
+
+
 def test_the_parts_of_a_task_are_one_snapshot(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
     """A fold that commits between two parts moves rollups into the stored totals: they count once."""
     scene = _large(watch)
