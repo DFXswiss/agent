@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-release-overview.request.json",
   "title": "GET /v1/workgroups/{wg}/release-overview request",
-  "description": "query parameters (03-api.md section 4.5, ADR-1821): repo, the repository of the release pull request (only DFXswiss/agent, in any case; another is 400 request_invalid with the pointer /repo), and number, its pull request number; both required. contracts/changes/LISTS-RELEASE.md: limit alone answers the lists in short with their totals, part one page of one list, continued with before (only with part; else 400 request_invalid with the pointer /part).",
+  "description": "query parameters (03-api.md section 4.5, ADR-1821): repo, the repository of the release pull request (only DFXswiss/agent, in any case; another is 400 request_invalid with the pointer /repo), and number, its pull request number; both required. contracts/changes/LISTS-RELEASE.md: limit alone answers the lists in short with their totals, part one page of one list, continued with before (only with part; else 400 request_invalid with the pointer /part). contracts/changes/LISTS-CONDITIONS.md: conditions, 1 to 80, answers at most that many conditions of own with their number (conditions_total); without it every one, also with limit.",
   "type": "object",
   "properties": {
     "repo": {
@@ -28,6 +28,10 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_list"
+    },
+    "conditions": {
+      "type": "string",
+      "pattern": "^([1-9]|[1-7][0-9]|80)$"
     }
   },
   "required": [

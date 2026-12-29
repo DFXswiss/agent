@@ -455,6 +455,29 @@ def test_the_writer_keeps_only_exactly_the_asked_token(case: str) -> None:
     tokens.close()
 
 
+def test_the_writer_never_keeps_a_token_of_workflows_write() -> None:
+    """ADR-1759 section 3 (Review 2 of #4187 at 1b96196d): a token of `workflows: write` is exchanged for each write
+    that asks for it and never kept, so GitHub judges the present grant every time, as the shared provider does
+    (`dfx_app.provider.UNKEPT`); the token of `merge` stays kept."""
+    found = github_access.installation_of(installation.config(github_api_url=API, github_writer=True))
+    assert found is not None
+    scope = github_access.Scope(ORG_A)
+    scope.set_installed(frozenset({"synthetic-org/alpha"}))
+    scope._listed = frozenset({"synthetic-org/alpha"})
+    calls: list[str] = []
+    tokens = github_access.InstallationTokens(
+        found, scope, transport=_exchanging("exact", calls), clock=lambda: NOW_EPOCH
+    )
+    for _ in range(2):
+        tokens.token("synthetic-org/alpha", {**WRITE, "workflows": "write"}, org=ORG_A)
+    assert len(calls) == 2
+    assert tokens._tokens == {}
+    for _ in range(2):
+        tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
+    assert len(calls) == 3
+    tokens.close()
+
+
 @pytest.mark.parametrize(
     ("status", "headers", "content", "code"),
     [

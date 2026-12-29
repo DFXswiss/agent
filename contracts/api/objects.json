@@ -14562,6 +14562,11 @@
             "maxLength": 2112
           }
         },
+        "passed_over_total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 80
+        },
         "role": {
           "anyOf": [
             {
@@ -14635,7 +14640,7 @@
         "outcome_at"
       ],
       "additionalProperties": false,
-      "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over; act_unanswered: no executor answered in time (outcome_at the end of that time)"
+      "description": "ADR-3726: one act of a person on GitHub through their own account, with every condition of the platform the person passed over, or with the parameter conditions the first ones and passed_over_total, their stored number (contracts/changes/LISTS-CONDITIONS.md); act_unanswered: no executor answered in time (outcome_at the end of that time)"
     },
     "own_quota": {
       "type": "object",

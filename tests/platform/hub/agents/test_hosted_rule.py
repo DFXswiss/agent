@@ -213,6 +213,7 @@ def test_the_orchestrator_exceptions_are_pinned() -> None:
         ("PUT", "/v1/vault/items/{id}/send"),
         ("PUT", "/v1/mailboxes/{id}/write"),
         ("POST", "/v1/sessions/{session}/orchestrator"),
+        ("POST", "/v1/orgs/{org}/person-acts"),
         ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"),
     }
     assert all(reason.strip() for reason in ORCHESTRATOR_EXCEPTIONS.values())

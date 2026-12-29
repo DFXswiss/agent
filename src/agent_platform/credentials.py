@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from typing import Any
 
@@ -685,34 +685,63 @@ CHOOSE_USE = (
     'it: your user opens "My subscriptions" in the web and chooses its use again, with their own sessions'
 )
 """What `own_sessions: false` of a login without an ID asks for; no command of this tool names the own sessions."""
+OWN_LOGIN = (
+    "this subscription is not released for your user's own sessions, so they do not run on it: a login of their own "
+    "serves them, with `agent-platform claude login --email <address>` or `agent-platform program login`, whichever is "
+    "of its provider; this command releases the subscription to an organization: "
+)
+"""What `own_sessions: false` of a further record asks for, before the command of its use: no page and no command gives
+the own sessions a further record whose use leaves them out."""
+FULL_LOGIN = "oauth_login"
+"""The kind of a login that renews itself, while it holds its refresh token."""
 
 
 def whom(record_id: str, use: object) -> dict[str, Any]:
     """What an answer says of the record that holds a login: its ID, whom it serves and the command that changes
-    that."""
+    that. A use as `subscriptions.shown_use` shows it that leaves the own sessions out is followed by that fact, and
+    its next step names what gives them a login first (`OWN_LOGIN`)."""
     step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
+    if isinstance(use, dict) and use.get("own") is not True:
+        return {"subscription_id": record_id, "use": use, "own_sessions": False, "next": OWN_LOGIN + step}
     return {"subscription_id": record_id, "use": use, "next": step}
+
+
+def lost_renewal(replaced: Mapping[str, Any]) -> dict[str, str]:
+    """What an answer adds when the token it stored replaced `replaced`: the kind of a login that renewed itself, which
+    this record does not do any more (no token this tool stores does); nothing for any other one, also one that had lost
+    its refresh token before."""
+    renewed = replaced.get("kind") == FULL_LOGIN and replaced.get("refresh_token")
+    return {"replaced": FULL_LOGIN} if renewed else {}
 
 
 @dataclass
 class Told:
     """What the answer to a login of the user's primary subscription says of the record that holds it, for every
     provider alike. `put_record` fills it from the bodies it has in hand, so nothing is read again after the write: the
-    one an attempt read, then the one it sealed once the hub stored that; a later attempt replaces both. It keeps no
-    body."""
+    one an attempt read, then the one it sealed once the hub stored that, with what it replaced (`lost_renewal`); a
+    later attempt replaces both. It keeps no body."""
 
     id: str = ""
     email: str | None = None
     own: bool = True
+    lost: dict[str, str] = field(default_factory=dict)
 
-    def hold(self, account: Account, kind: str, record_id: str, body: Mapping[str, Any]) -> None:
+    def hold(
+        self,
+        account: Account,
+        kind: str,
+        record_id: str,
+        body: Mapping[str, Any],
+        replaced: Mapping[str, Any] | None = None,
+    ) -> None:
+        """`replaced`: the body a stored write replaced; None while nothing is written, or without one."""
         self.id, self.email = record_id, subaddresses.body_address(kind, dict(body))
-        self.own = serves_own(kind, account.user_id, body)
+        self.own, self.lost = serves_own(kind, account.user_id, body), lost_renewal(replaced or {})
 
     def answer(self) -> dict[str, Any]:
-        """The record, its address and whom it serves; when its use, or a name without one, leaves the own sessions out,
-        that and what the user does then."""
-        named = {"subscription_id": self.id, "email": self.email}
+        """The record, its address, that it held a login that renewed itself, and whom it serves; when its use, or a
+        name without one, leaves the own sessions out, that and what the user does then."""
+        named = {"subscription_id": self.id, "email": self.email, **self.lost}
         if self.own:
             return {**named, **whom(self.id, OWN_SESSIONS)}
         return {**named, "own_sessions": False, "next": CHOOSE_USE}
@@ -853,7 +882,8 @@ def _put(
         subaddresses.explain_required(error)
         raise
     if told is not None:
-        told.hold(account, kind, record_id, body)  # before the addresses still due, whose failure is no other login
+        # before the addresses still due, whose failure is no other login
+        told.hold(account, kind, record_id, body, replaced)
     result, opened = {"stored": True, "version": answer.get("version")}, (version + 1, str(sealed["sig"]))
     # a subscription's: the organizations this write did not name
     return subaddresses.store_beyond(account, record_id, opened, email, orgs=further, named=extra, result=result)

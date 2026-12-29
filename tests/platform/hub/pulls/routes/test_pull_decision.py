@@ -17,6 +17,7 @@ from agent_hub import features
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.pulls import read
+from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
 
@@ -162,6 +163,34 @@ def test_the_blockers_keep_their_stored_order(desk: Desk, seed: Seed) -> None:
     assert decision["blockers"] == blockers
     assert (decision["verdict"], decision["assessed_sha"], decision["facts_built_at"]) == ("blocked", None, None)
     assert decision["on_head"] is True
+
+
+@pytest.mark.parametrize(("asked", "shown"), [("1", 1), ("10", 10), ("12", 12), ("64", 12)])
+def test_a_request_gets_the_first_blockers_and_their_number(desk: Desk, seed: Seed, asked: str, shown: int) -> None:
+    """A page shows ten blockers and loads no more; without the parameter the answer is the one of before."""
+    repo = world(seed)
+    blockers = [f"code_{number}" for number in range(12)]
+    decide(seed, repo, 2, verdict="blocked", blockers=blockers)
+    whole = get(desk, "/dfxswiss/agent/2")["decision"]
+    assert (whole["blockers"], "blockers_total" in whole) == (blockers, False)
+    part = get(desk, f"/dfxswiss/agent/2?blockers={asked}")["decision"]
+    assert part == {**whole, "blockers": blockers[:shown], "blockers_total": 12}
+
+
+def test_a_pull_request_without_a_decision_ignores_the_number_of_blockers(desk: Desk, seed: Seed) -> None:
+    world(seed)
+    assert get(desk, "/dfxswiss/agent/1?blockers=10")["decision"] is None
+
+
+@pytest.mark.parametrize("asked", ["0", "65", "x", "", "100"])
+def test_a_malformed_number_of_blockers_is_refused(desk: Desk, seed: Seed, asked: str) -> None:
+    world(seed)
+    answer = desk.scene.reader.browser.get(
+        f"/v1/orgs/{desk.scene.org}/pulls/dfxswiss/agent/1",
+        params={"blockers": asked},
+        extensions=NOT_CONTRACT,
+    )
+    assert (answer.status_code, answer.json()["detail"]) == (400, {"pointers": ["/blockers"]})
 
 
 def test_a_decision_of_another_head_is_never_on_the_head(desk: Desk, seed: Seed) -> None:

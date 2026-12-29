@@ -440,6 +440,16 @@ def test_the_file_changes_of_a_run_carry_one_time(volume_module: ModuleType) -> 
     assert {event["header"]["task"] for event in events} == {task}
 
 
+def test_the_newest_round_of_the_chat_changes_more_files_than_a_group_lists(volume_module: ModuleType) -> None:
+    """Every tenth round has a group of two files; the newest one has twelve, so its group offers "Show all"."""
+    files = [volume_module.Seeder.grouped_files(index, 1_000) for index in range(1_000)]
+    assert [index for index, bodies in enumerate(files) if len(bodies) == 1] == list(range(0, 1_000, 10))
+    assert [index for index, bodies in enumerate(files) if len(bodies) > 1] == [999]
+    assert len({body["path"] for body in files[999]}) == volume_module.GROUPED_FILES == 11
+    # the newest round of a data set shrunk to a round that has a group anyway
+    assert len(volume_module.Seeder.grouped_files(0, 1)) == 11
+
+
 def test_the_follow_up_routes_take_the_sizes_a_cached_seed_did_not_name(volume_module: ModuleType) -> None:
     seeder = volume_module.Seeder(Director())
     assert seeder.sizes() == volume_module.COUNTS  # not seeded yet

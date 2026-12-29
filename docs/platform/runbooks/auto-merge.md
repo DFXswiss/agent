@@ -215,7 +215,7 @@ agent-platform wg merge-orders --wg <workgroup> --end <order>  # end one; it sta
 The hub's answer tells the device what to tell the task's live session, and the device writes the notice (the hub never sees it):
 
 - `merged`: "The hub merged pull request <repo>#<n> at head <sha>", once the hub took the merge;
-- `refused` with GitHub's code, and `stopped` after three refusals of one head;
+- `refused` with GitHub's code, and `stopped` after three refusals of one head (a refusal for the missing permission `workflows` counts none: the head is ordered again once a newer verification shows the grant);
 - the reason that holds a head whose Review 1 and Review 2 are clean: a red check, a red guard (named by its source: the guard's status `A38 / report`, or the gate's `agent/approval` where the guard is removed), the migration status, a conflict, a review requesting changes, the pull request text, the merge criteria, a protected path, or no allowed merge method.
 - `readied` once the hub had a finished draft marked ready - since WP-29b (ADR-1939) with its own writer, only where
   it cannot write for the organization by the order of before to a runner of version 7 or later without `ready.hub`

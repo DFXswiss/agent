@@ -133,6 +133,7 @@
     "credentials.orgkas.revealed": "state",
     "credentials.orgkas.saved": "state",
     "credentials.orgkas.unverifiable": "error",
+    "credentials.program-subscription.replaced": "state",
     "credentials.program-subscription.saved": "state",
     "credentials.program-subscription.unnamed": "error",
     "error-pages.not-available.body": "error",

@@ -205,9 +205,12 @@ class MetricsDouble:
         quota = {"owner_id": str(body["owner_id"]), "windows": windows, "fetched_at": format_time(moment)}
         self.push(device_id, [("quota", quota)])
 
-    def measured(self, device_id: str, owner_id: str, subscription_id: str) -> None:
-        """The outcome of the first measurement of a further subscription: the double reaches no provider."""
+    def measured(self, device_id: str, owner_id: str, subscription_id: str, family: str | None = None) -> None:
+        """The outcome of the first measurement of a further subscription: the double reaches no provider. `family`
+        names the second program's subscriptions, as the runner does."""
         outcome = {"owner_id": owner_id, "subscription_id": subscription_id, "failure": "unreachable"}
+        if family is not None:
+            outcome["family"] = family
         self.push(device_id, [("quota", {**outcome, "fetched_at": format_time(now())})])
 
     def rollups(self, device_id: str, body: Json) -> None:

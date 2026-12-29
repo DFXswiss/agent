@@ -6,21 +6,15 @@
 //
 // - `GET /v1/subscriptions/{id}` answers the own records of both providers and an organization's to its admins
 //   (`readById` of `onelist.ts`): the own subscription of either provider logs in on "Model access" (`startLoginPath`),
-//   a further one of either here by link and code, automatically when the opened record holds its own mailbox; an
-//   organization's on a device of its key.
+//   a further one of either here by link and code, automatically when the opened record holds an own mailbox a device can
+//   sign in with (`mailboxSignsIn`); an organization's on a device of its key.
 // - any other ID - removed meanwhile, not the reader's to log in, or of no kind this version knows - is null: nothing
 //   opens.
 //
 // A record that does not open here is logged in by link and code: the login needs its ID only.
 import { orgKeys } from '../credentials/orgkeys';
-import { ownKeys } from '../credentials/records';
-import {
-  fetchSubscription,
-  isMailbox,
-  type LoginInput,
-  openSubscription,
-  providerOfKind,
-} from '../credentials/subscriptions';
+import { mailboxSignsIn, ownKeys } from '../credentials/records';
+import { fetchSubscription, type LoginInput, openSubscription, providerOfKind } from '../credentials/subscriptions';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext } from '../requests/client';
 import { startLoginPath } from './subscriptions';
@@ -55,7 +49,7 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
       (opened) => opened.body,
       () => null,
     );
-  const own = body !== null && isMailbox(body.mailbox);
+  const own = body !== null && mailboxSignsIn(body.mailbox);
   // the plain login is the organization's primary one's, which only the second provider has, without a name, a note
   // and a mailbox; one that does not open is named by its ID, as every further one is
   const plain = primary && body !== null && [body.name, body.note, body.mailbox].every((value) => value === undefined);

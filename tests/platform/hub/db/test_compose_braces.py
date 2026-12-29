@@ -152,6 +152,10 @@ OTHER_BRACES = {
     "20261228084800_wg_hub_leads": "`PUT /v1/workgroups/{wg}/hub-leads`",
     # the quantifiers of the check of the refused orders of a pull request (#3801)
     "20261228154800_core_pull_order_refused": "'^[0-9a-f]{32}(,[0-9a-f]{32})*$'",
+    # the quantifiers of the generation of a handed-over renewal and of the one its confirmation names (ADR-538, #4294,
+    # #4309), which no entry listed: the test failed on develop from 20261229075000_renewal_generation on
+    "20261229075000_renewal_generation": "'^[0-9a-f]{64}$'",
+    "20261229090300_renewal_proof": "'^[0-9a-f]{64}$'",
 }
 """Later migrations with a brace the old way read as a placeholder as well, and the text `compose` keeps."""
 REFUSED_THE_OLD_WAY = (*QUANTIFIED, *OTHER_BRACES)

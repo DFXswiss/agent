@@ -26,7 +26,7 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    session clears them, every other transition keeps a wait the item `session_wait` set; `wait_at` is the device
    time of the change), writes the audit row `session.<state>` and derives the task (`refresh_task`); the same
    quota pause reported again with another wait updates only the wait and derives the task again (the attention
-   record carries the wait);
+   record carries the wait), unless the stored wait changed after the report's `at`;
 5. records the `session` frame (row + transition), the `task` frame and the signal `task.state` in `Applied.effects`;
    a session that ends (`stopped`, `failed`) or is suspended revokes its main orchestrator (`session_ended`) in the
    same transaction - a suspend of a hosted orchestrator's main session does not (ADR-320 section 4) -
@@ -431,15 +431,20 @@ def _rewait(
     received_at: datetime,
     actor: Actor,
 ) -> Applied:
-    """The current state again: a changed wait of the same quota pause is stored and the task derived again."""
+    """The current state again: a changed wait of the same quota pause is stored and the task derived again. A report
+    older than the stored change of the wait (`wait_at`) changes nothing, as in `agent_hub.models.outbox.session_wait`:
+    a repeated report never brings back a wait the hub changed or cleared since (`agent_hub.models.moves.wait`). The
+    one exception: with a device clock that runs ahead by more than the time between the pause and the hub's change, a
+    repeated report can still bring the old wait back."""
     applied = Applied(changed=False, state=session.state)
     if session.state != SUSPENDED or reason != MODEL_QUOTA:
         return applied
     wait_until, dfx_choice = wait
     changed = connection.execute(
         "UPDATE hub.session SET wait_until = %s, dfx_choice = %s, wait_at = %s WHERE id = %s AND state_reason = %s"
+        " AND (wait_at IS NULL OR wait_at <= %s)"
         " AND (wait_until, dfx_choice) IS DISTINCT FROM (%s::timestamptz, %s::boolean) RETURNING id",
-        (wait_until, dfx_choice, at, session.id, reason, wait_until, dfx_choice),
+        (wait_until, dfx_choice, at, session.id, reason, at, wait_until, dfx_choice),
     ).fetchone()
     if changed is not None:
         applied.effects.org_frame(task.org_id, "session", rows.session_frame(connection, session.id))

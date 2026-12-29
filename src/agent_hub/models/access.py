@@ -773,7 +773,7 @@ class OrgReads:
     verdicts: list[str]
     active: dict[str, list[limits.Limit]]
     stale: set[Any]
-    readings: dict[UUID, dict[str, Any]]
+    readings: Mapping[UUID, dict[str, Any]]
     asked: Asked | None = None
     """What was asked for exactly these records besides (`Asked`), for the session and device the reads were made for;
     None when a part of the prepared list did not hold."""

@@ -3320,6 +3320,7 @@ of work management").
   WM-14 and WM-15 add their kinds there.
 - *The preferences.*
   The section "Notifications of tasks" of the page "Preferences" (`ui/settings/sections/work-notifications`), one switch per preference key, a section of the feature.
+  From `md` the switches stand in two columns, so the page keeps to the height of a calm page (ADR-796 C2) with push devices in its list.
 - *Mentions.*
   The chat's prompt offers "Mention a person" while the switch is on: the people of the verified log who read the task's workgroup (`nameable`), inserted as `@[<name>](user:<id>)`.
   The writer is left out of the picker; the hub would skip a person naming themselves.

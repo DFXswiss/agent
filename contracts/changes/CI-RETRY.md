@@ -71,7 +71,7 @@ device's desired state").
 ## A person's new command after an `error`
 
 Not a contract change: the manual command `/agent-ci run <sha> <check> ...` (ADR-889) now also runs a check again
-whose run on that head ended `error` when a new comment names it - never a light check that ended `failure` or
+whose run on that head ended `error` or `cancelled` when a new comment names it - never a light check that ended `failure` or
 `success`, also after a restart of the controller, whether the command is read before or after the head is followed
 again.
 Within one run of the controller a new command also runs a heavy check that ended `failure` again (ADR-889, addendum

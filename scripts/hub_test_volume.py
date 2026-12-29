@@ -112,6 +112,7 @@ from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
 from agent_hub.pulls import derive, lists, overview, skips
 from agent_hub.release import text as release_text
+from agent_hub.sessions import taskstate
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import store as subscription_store
 from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
@@ -145,8 +146,10 @@ COUNTS: dict[str, int] = {
     "subagent_siblings": 30,
     "live_sessions": 20,
     "community_messages": 2_000,
+    "community_mutes": 120,
     "pr_links": 1_000,
     "task_links": 1_000,
+    "task_changes": 180,
     "log_queries": 500,
     "shared_subscriptions": 400,
     "subscriptions": 64,
@@ -261,6 +264,8 @@ the detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in m
 `todos`: the to-dos of the small task (pull request records, behind the switch `task_todos`), a person's each, every
 seventh dropped, more than two pages of the hub's list (50), so the card shows ten and `/o/:org/t/:task/todos` all, in
 more than one page; the small task, whose few events let the browser's bounded walk open every text.
+`task_changes`: the changes of the big task's urgency in the audit (`Seeder.task_changes`), more than one page of 100 of
+its history, so `/o/:org/t/:task/history` opens at its head with older entries behind it.
 `timeline_epics`, `timeline_links`: the epics of the first topic with their start and due dates (WM-22), more than the
 timeline shows (ten) and more than one page of its full list `/o/:org/topics/:topic/timeline/all` (100), and the
 `blocks` links between consecutive epics, every fifth one late, so the timeline draws its arrows.
@@ -268,7 +273,9 @@ timeline shows (ten) and more than one page of its full list `/o/:org/topics/:to
 `credits`: the credit entries of the volume org, more than one page of 50; its usage covers the 30 days of the billing
 page for `value_people` members (`Seeder.billing`).
 `founder_passkeys`: the sign-in passkeys of the founder, more than the ten of the member's dialog.
-`ended_agents`, `push_devices`: the ended agents and the push devices of the joined user (`Seeder.own_devices`)."""
+`ended_agents`, `push_devices`: the ended agents and the push devices of the joined user (`Seeder.own_devices`).
+`community_mutes`: the members muted in the community, more than one page of 100 of their list `/community/mutes`, which
+a moderator alone reads (`web/e2e/volume/community.spec.ts` gives the browser user that role for its visit)."""
 READ_CORE_SECONDS = 60.0
 """How often the core repository of `core_pulls` is marked read again (`Seeder.read_core`), the reader's interval."""
 FLEET_ONLINE = 3
@@ -323,6 +330,8 @@ SECOND = "%Y-%m-%dT%H:%M:%SZ"
 BATCH = 2_000
 """Events per `append_events` transaction."""
 EXPIRES = timedelta(days=20)
+GROUPED_FILES = 11
+"""File changes that follow the one of the newest chat round (`Seeder.grouped_files`): a group of twelve."""
 BIG = 64 * 1024
 """The contract's largest text of a message, tool input or result, whiteboard entry (64 KiB)."""
 REPOSITORIES = 2_000
@@ -811,8 +820,8 @@ class Seeder:
         ]
         self.pr_links(founder, org, tasks[:2], counts["pr_links"], members)
         lap("pr links")
-        self.task_links(founder, org, tasks, counts["task_links"])
-        lap("task links")
+        self.links_and_changes(founder, org, tasks, counts)
+        lap("task links and changes")
         self.log_queries(founder, org, tasks[0], big["session"], counts["log_queries"])
         lap("log queries")
         self.monitors(org, tasks, counts["monitors"])
@@ -838,7 +847,7 @@ class Seeder:
         lap("children, watchers, work logs, topics, automation rules and to-dos")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
-        self.community(founder, counts["community_messages"])
+        self.community(founder, counts["community_messages"], members[: counts["community_mutes"]])
         lap("community")
         return {
             "org": org.id,
@@ -1117,18 +1126,7 @@ class Seeder:
                     "",
                 ),
             ]
-            # a second file right after the first: a file group, every tenth round and the newest one, so the first
-            # window of the chat (about ten rounds) holds one whatever the number of kinds per round
-            if index % 10 == 0 or index == per_kind - 1:
-                kinds.insert(
-                    3,
-                    (
-                        "session.file",
-                        {"path": f"repo/group{index}.txt", "op": "edit", "sha256": "1" * 64, "size": 4},
-                        session,
-                        "",
-                    ),
-                )
+            kinds[3:3] = [("session.file", body, session, "") for body in self.grouped_files(index, per_kind)]
             at = format_time(now())
             workvm: list[tuple[str, object, str, str]] = []
             workvm.append(
@@ -1343,6 +1341,17 @@ class Seeder:
         )
         events.extend(org.seal(device, kind, body, task=task, session=session, ref=operation) for kind, body in bodies)
         return operation
+
+    @staticmethod
+    def grouped_files(index: int, per_kind: int) -> list[Json]:
+        """The file changes right after the one of round `index`, which form a file group with it: one in every tenth
+        round, and `GROUPED_FILES` in the newest one of `per_kind`. So the first window of the chat (about ten rounds)
+        holds a group whatever the number of kinds per round, and its newest group has more files than a group lists
+        (ten): its "Show all" leads to `/o/:org/t/:task/sessions/:session/files`."""
+        newest = index == per_kind - 1
+        paths = [f"repo/group{index}.txt"] if newest or index % 10 == 0 else []
+        paths += [f"repo/group{index}/file{number}.txt" for number in range(1, GROUPED_FILES)] if newest else []
+        return [{"path": path, "op": "edit", "sha256": "1" * 64, "size": 4} for path in paths]
 
     @staticmethod
     def round_events(org: Org, device: Actor, task: str, kinds: Sequence[tuple[str, object, str, str]]) -> list[Json]:
@@ -1804,6 +1813,24 @@ class Seeder:
                         "UPDATE hub.pr_link SET assignee_id = %s WHERE wg_id = %s AND epoch = 1 AND tag = %s",
                         (person.id, org.wg, tag),
                     )
+
+    def links_and_changes(self, founder: Actor, org: Org, tasks: Sequence[str], counts: dict[str, int]) -> None:
+        """The links of the big task (`task_links`) and the changes of its history (`task_changes`)."""
+        self.task_links(founder, org, tasks, counts["task_links"])
+        self.task_changes(founder, org, tasks[0], counts["task_changes"])
+
+    def task_changes(self, founder: Actor, org: Org, task: str, count: int) -> None:
+        """`count` changes of the urgency of `task` by the founder, a second apart up to now: the audit rows the hub
+        writes for a change of the fields (`agent_hub.sessions.taskstate.audit`), in turn to "high" and back to
+        "normal". An even `count` ends with the urgency the task has."""
+        first = now() - timedelta(seconds=count)
+        actor = taskstate.Actor("user", UUID(founder.id))
+        row = taskstate.TaskRow(UUID(task), UUID(org.id), UUID(org.wg), UUID(founder.id), "working", None)
+        with self.pool.connection() as connection, connection.transaction(), audit_chain.held(connection):
+            for index in range(count):
+                detail = {"urgency": "normal" if index % 2 else "high"}
+                at = first + timedelta(seconds=index)
+                taskstate.audit(connection, actor, "task.fields", row, at, detail=detail)
 
     def task_links(self, founder: Actor, org: Org, tasks: Sequence[str], count: int) -> None:
         """`count` links of the big task (ADR-455 section 4; the hub's bound is 1 000 per task), "relates to" the next
@@ -2724,10 +2751,11 @@ class Seeder:
         for part in chunks(bodies, 500):
             self.director.append(*part)
 
-    def community(self, founder: Actor, count: int) -> None:
-        """`count` community messages of the founder over the last 20 days, sealed under the community key.
+    def community(self, founder: Actor, count: int, muted: Sequence[Actor] = ()) -> None:
+        """`count` community messages of the founder over the last 20 days, sealed under the community key, and the
+        members `muted`.
 
-        The lane of a volume project has no other community member (decisions/HOT-21.md): the founder creates epoch 1
+        No other member of a lane holds the key (decisions/HOT-21.md; `community_mutes`): the founder creates epoch 1
         with its self-wrap (14-community.md section 4.2, the first member) and holds the key, so it hands the key to
         the browser users of the volume project when they first open the community (`serve_community`).
         """
@@ -2762,6 +2790,17 @@ class Seeder:
             with self.pool.connection() as connection, connection.transaction():
                 for at, message in part:
                     community_store.post(connection, user, message, at)
+        self.community_mutes(founder, muted)
+
+    def community_mutes(self, founder: Actor, members: Sequence[Actor]) -> None:
+        """The members `members` join the community and are muted by the founder, one an hour up to now; they hold no
+        key and write nothing, so the founder stays the only one who hands the key out."""
+        start = now() - timedelta(hours=len(members))
+        with self.pool.connection() as connection, connection.transaction():
+            for index, member in enumerate(members):
+                at = start + timedelta(hours=index)
+                community_store.join(connection, UUID(member.id), at)
+                community_store.set_mute(connection, UUID(founder.id), UUID(member.id), True, at)
 
     # --- the founder as community key holder ---
 
@@ -3337,7 +3376,7 @@ class Seeder:
                 if windows is not None:
                     subscription_store.store_reading(
                         connection, subscription=record, owner=UUID(user_id), windows=windows, fetched_at=at,
-                        device=UUID(device.id),
+                        device=UUID(device.id), whole_at=at,
                     )  # fmt: skip
             shared = self.founder_subscriptions(connection, counts["founder_subscriptions"], at)
             for owner in (user_id, org.founder.id):
@@ -3519,7 +3558,7 @@ class Seeder:
             if windows is not None:
                 subscription_store.store_reading(
                     connection, subscription=record_id, owner=owner, windows=windows, fetched_at=at,
-                    device=UUID(device.id),
+                    device=UUID(device.id), whole_at=at,
                 )  # fmt: skip
             found.append(record_id)
         return found

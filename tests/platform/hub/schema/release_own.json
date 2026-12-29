@@ -4,14 +4,22 @@
     ["number", "integer"],
     ["org_id", "uuid"],
     ["offer", "jsonb"],
-    ["changed_at", "timestamp with time zone"]
+    ["changed_at", "timestamp with time zone"],
+    ["conditions_total", "integer"]
   ],
   "primary_key": ["wg_id", "number"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["release_own_conditions_total", "O", ["row", "before", "insert", "update"], "release_own_conditions_total"]
+  ],
   "notes": {
     "columns": [
       "what a person may do with a release, worked out outside the request (ADR-3726, KONZEPT E-101, migration",
-      "20261228164000_person_offers)"
+      "20261228164000_person_offers); how many conditions the offer holds (migration 20261229050500_condition_totals)"
+    ],
+    "triggers": [
+      "the number of the conditions of the offer, counted when it is written, for every writer (migration",
+      "20261229050500_condition_totals; 1 = row, 2 = before, 4 = insert, 16 = update of offer or the number)"
     ]
   }
 }

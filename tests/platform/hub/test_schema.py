@@ -304,6 +304,10 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("credit_account_refilled",),
             # how many people a deploy target asks (KONZEPT E-101, migration 20261228124942_deploy_target_ask_total)
             ("deploy_target_ask_total",),
+            # how many conditions an act passed over and a release offer holds (KONZEPT E-101, migration
+            # 20261229050500_condition_totals)
+            ("person_act_passed_over_total",),
+            ("release_own_conditions_total",),
             ("device_presence_kept",),
             # a write of the previous hub code keeps a login request's binding (Review 2 of #2401, migration
             # 20261224012514_request_binding_kept)
@@ -774,8 +778,10 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "pr_link_auto_merge_pull",  # migration 20261222193551_pr_link_auto_merge_pull
         "topic_type_list_version",  # migration 20261223132236_topic_type_list_version
         "deploy_target_ask_total",  # migration 20261228124942_deploy_target_ask_total
-        "core_head_chain",  # migration 20261229120000_owner_head_writes
+        "person_act_passed_over_total",  # migration 20261229050500_condition_totals
+        "release_own_conditions_total",
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
+        "core_head_chain",  # migration 20261229120000_owner_head_writes
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

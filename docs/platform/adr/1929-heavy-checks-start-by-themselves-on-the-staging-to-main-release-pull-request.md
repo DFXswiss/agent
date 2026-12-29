@@ -38,7 +38,7 @@ The owner decided that the controller starts these checks by itself on that one 
    Each heavy check posts its own `agent/<name>` in every setting of `statuses`, and `agent/ci` counts it, as for a check a command started.
    The merge gate requires a heavy check that ran, so a red or pending heavy check blocks the merge of the release pull request.
 6. **The manual start is unchanged.**
-   `/agent-ci run <head sha> [<check> ...]` keeps working on every head; on a release head whose heavy checks run already it starts nothing twice, and a command that names a check whose run ended `error`, a heavy check whose run ended `failure` - or, after a restart, a heavy check whatever its end - runs it again under a new key.
+   `/agent-ci run <head sha> [<check> ...]` keeps working on every head; on a release head whose heavy checks run already it starts nothing twice, and a command that names a check whose run ended `error` or `cancelled`, a heavy check whose run ended `failure` - or, after a restart, a heavy check whatever its end - runs it again under a new key.
 7. **Draft.**
    The heavy checks of point 1 are queued like the light checks: only while the release pull request is no draft or carries the label `ci` (ADR-889 rule 1).
    A draft without the label starts none of them by itself: a queued one waits ("waiting for the label ci or ready for review"), a running one is stopped and starts again under a new key once the pull request leaves draft or gets the label.

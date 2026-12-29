@@ -21,7 +21,9 @@ compared is written: when another write reached it meanwhile, the own records ar
 start, `ownlogins.COMPARISONS` times at most, then `hub_refused` `version_conflict`. When none holds the login and the
 account of one of them is not known (it does not open, or nothing names its address), `sync` stores nothing
 (`own_unreadable`, which `watch` reports once), because nobody asked for a second record; `connect` and `setup-token`,
-which a person asks for, create one then. The answer names the record that holds the login, whom it serves (`use`) and
+which a person asks for, create one then. The same holds when the address names several with different uses
+(`own_ambiguous`), unless those that hold a `login_token`, the kind `sync` keeps up to date, have the same use: the
+login goes on into them. The answer names the record that holds the login, whom it serves (`use`) and
 the command that changes that (`credentials.whom`), because a record that is only measured serves no session. The
 address the hub keeps beside a record counts only for the record of the same signature, and a hub that does not
 compare the signature of the replaced record stores nothing (`signature_hub_outdated`): else a record deleted and
@@ -86,7 +88,17 @@ from agent_platform import subaddresses
 from agent_platform.account import Account
 from agent_platform.credentials import Guard, ReadFirst, Told, is_email, put_record, whom
 from agent_platform.errors import PlatformError
-from agent_platform.ownlogins import COMPARISONS, Held, Moved, OwnLogin, holding, into, own_logins, token_digest
+from agent_platform.ownlogins import (
+    COMPARISONS,
+    Held,
+    Moved,
+    OwnLogin,
+    holding,
+    into,
+    of_token,
+    own_logins,
+    token_digest,
+)
 from agent_platform.state import Home, keychain_available, run_security, security_program
 from agent_runner.crypto.encoding import format_time
 from agent_runner.crypto.ids import uuid7
@@ -298,7 +310,8 @@ def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
 
 class _Skipped(Exception):
     """Nothing is written (`store`), for this `reason`: the same token would be written again without an address
-    (`unchanged`), or an own record whose account is not known may hold the login (`OWN_UNREADABLE`)."""
+    (`unchanged`), an own record whose account is not known may hold the login (`OWN_UNREADABLE`), or the address names
+    own records and leaves open which of them holds it (`OWN_AMBIGUOUS`)."""
 
     def __init__(self, reason: str) -> None:
         super().__init__()
@@ -306,6 +319,14 @@ class _Skipped(Exception):
 
 
 OWN_UNREADABLE = "own_unreadable"
+OWN_AMBIGUOUS = "own_ambiguous"
+WAITS = {
+    OWN_UNREADABLE: "one of your subscriptions does not open here or names no account, so it may hold this login;"
+    " nothing is stored until that one is logged in again or",
+    OWN_AMBIGUOUS: "several of your subscriptions have the address of this login and serve different people, so it is"
+    " not clear which one it belongs to; nothing is stored until their use is the same or",
+}
+"""Why `watch` stores nothing although the login is a new one, as it says it once (`_reported`)."""
 
 
 def _kept(held: OwnLogin, login: Mapping[str, Any], replace: bool) -> dict[str, Any] | None:
@@ -322,7 +343,7 @@ def _settled(
     """The answer when the own record of the same token settles, before the provider is asked for the account, that
     nothing is stored: the token is unchanged (as in `_guard`), or it stands there as another kind of login. The
     address of the local login settles nothing here: it may be the one of another account than the token's."""
-    held = holding(logins, login, None)
+    held = of_token(logins, str(login["token"]))
     if held is None:
         return None
     if only_changed and (held.email is not None or login["email"] is None):
@@ -340,7 +361,7 @@ def _into(
 def _nothing_stored(reason: str, holder: OwnLogin | None, told: Told) -> dict[str, Any]:
     """The answer of a `_Skipped` write. An unchanged token names the record that holds it, whom it serves and the
     command that changes that (`credentials.whom`), as every other answer about it: the own record `holder`, else the
-    primary one (`told`). With `OWN_UNREADABLE` no record is known to hold the login, so none is named."""
+    primary one (`told`). With a reason of `WAITS` no record is known to hold the login, so none is named."""
     if reason != "unchanged":
         return {"stored": False, "reason": reason, "email": None}
     if holder is None:
@@ -412,18 +433,20 @@ def store(
             raise PlatformError("invalid_argument", reason="login_unnamed")
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
-        holder = holding(own, body, email)
+        renews = LOGIN_TOKEN if only_changed else None
+        holder, unclear = holding(own, body, email, unknown=unknown[0], renews=renews)
         if holder is not None:
             raise Held(holder, verified=found is not None and known is not None)
-        if only_changed and unknown[0]:  # one of the own records may hold it, and nobody asked for a second one
-            raise _Skipped(OWN_UNREADABLE)
+        # one of the own records may hold it, and nobody asked for a second one
+        if only_changed and (unknown[0] or unclear):
+            raise _Skipped(OWN_UNREADABLE if unknown[0] else OWN_AMBIGUOUS)
         return {} if ref is None else {"account_ref": ref}
 
     for _attempt in range(COMPARISONS):
         try:
             result = put_record(account, kind, body, guard, fields, new_id=fresh, first=first, told=told)
         except _Skipped as skipped:
-            return _nothing_stored(skipped.reason, holding(own, body, None), told)
+            return _nothing_stored(skipped.reason, of_token(own, token), told)
         except Moved:
             continue
         except Held as held:
@@ -488,18 +511,19 @@ def preflight(account: Account, environ: Mapping[str, str]) -> None:
         return
 
 
-def _reported(result: Mapping[str, Any], reported: bool) -> bool:
-    """Says once on stderr that `watch` stores nothing because of an own record of an unknown account; whether that is
-    still the state."""
-    waits = result.get("reason") == OWN_UNREADABLE
-    if waits and not reported:
+def _reported(result: Mapping[str, Any], reported: str | None) -> str | None:
+    """Says once on stderr that `watch` stores nothing because it is not known which own record holds the login
+    (`WAITS`); the reason while that is the state."""
+    reason = result.get("reason")
+    if reason not in WAITS:
+        return None
+    if reason != reported:
         print(
-            f"agent-platform: claude sync waits ({OWN_UNREADABLE}): one of your subscriptions does not open here or"
-            " names no account, so it may hold this login; nothing is stored until that one is logged in again or"
-            " `agent-platform claude connect` stores this login as a new one",
+            f"agent-platform: claude sync waits ({reason}): {WAITS[reason]} `agent-platform claude connect` stores this"
+            " login as a new one",
             file=sys.stderr,
         )
-    return waits
+    return str(reason)
 
 
 def _sync_failed(error: PlatformError) -> bool:
@@ -531,11 +555,11 @@ def watch(
     """`sync` every `interval` seconds, each round after `upkeep` (the browser's jobs, `upkeep.sync`); failures other
     than a lost pairing are reported on stderr (codes only); a login stored while only its address is still due counts
     as stored (`_sync_failed`). An account the hub refused as a duplicate is reported
-    once; then that token and that account are sent again only after `ASK_AGAIN_S` (module docstring). `own_unreadable`
-    is reported once as well (`_reported`), and the provider is not asked in every round (`Profiles`)."""
+    once; then that token and that account are sent again only after `ASK_AGAIN_S` (module docstring). A reason of
+    `WAITS` is reported once as well (`_reported`), and the provider is not asked in every round (`Profiles`)."""
     runs = stored = asked = 0
     refused: Refusal | None = None
-    reported = False
+    reported: str | None = None
     profiles = Profiles()
     while iterations is None or runs < iterations:
         if runs:
@@ -558,7 +582,7 @@ def watch(
                 raise
             if error.code != DUPLICATE:
                 if _sync_failed(error):
-                    stored, reported, refused = stored + 1, False, None
+                    stored, reported, refused = stored + 1, None, None
                 continue
             found = error.detail["refusal"]
             assert isinstance(found, Refusal)

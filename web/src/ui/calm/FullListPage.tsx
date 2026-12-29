@@ -126,6 +126,9 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly matches?: (item: T, values: Readonly<Record<string, string>>) => boolean;
   /** The hub holds no number of the entries: the page states none, also when every item is read (KONZEPT E-101). */
   readonly uncounted?: boolean;
+  /** Entries are left out that no further page brings (the caller says so in `intro`): the page states no number, and
+   *  where no item is shown it says so of the loaded ones only, never `empty`. */
+  readonly incomplete?: boolean;
   /** The hub applied every filter to the items: nobody knows how many there are without them, so a filter alone leaves
    *  the number of the items; only the search, which looks through them here, makes it "x of y". */
   readonly filteredByHub?: boolean;
@@ -331,8 +334,9 @@ function Listed<T>(
     return sort === undefined ? found : [...found].sort(sort.compare);
   }, [items, text, held, query, locale, matches, values, sort]);
   const count = (value: number) => formatNumber(value, locale);
-  // while the hub has a further page the loaded items are not the whole list: the page states no number of them
-  const partial = props.hasMore === true;
+  // while the hub has a further page, or entries are left out, the loaded items are not the whole list: the page states
+  // no number of them
+  const partial = props.hasMore === true || props.incomplete === true;
   const counted = !partial && props.uncounted !== true;
   // "x of y" where the search or a filter narrows the items here, not where the hub did
   const narrowed = props.filteredByHub === true ? query.trim() !== '' : props.filtered;
@@ -378,12 +382,12 @@ function Listed<T>(
           {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
           {...(props.failed !== undefined && { failed: props.failed })}
           loaded={items.length}
-          uncounted={props.uncounted === true}
+          uncounted={props.uncounted === true || props.incomplete === true}
           empty={
             partial ? (
-              // no loaded item is shown while the hub has a further page: the page says nothing about the whole list
-              // (neither "no entry matches" nor the caller's "no item at all"); the windowed list
-              // reads on below this text
+              // no loaded item is shown while the hub has a further page or entries are left out: the page says nothing
+              // about the whole list (neither "no entry matches" nor the caller's "no item at all"); the windowed list
+              // reads on below this text while there is a page
               items.length > 0 && (
                 <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
                   {t('calm.list.none.loaded')}

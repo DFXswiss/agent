@@ -743,6 +743,12 @@
                 "minLength": 1
               }
             },
+            "blockers_total": {
+              "description": "only with the query parameter blockers: how many blockers are stored, of which the answer holds the first ones",
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 64
+            },
             "rule_version": {
               "type": "string",
               "minLength": 1,

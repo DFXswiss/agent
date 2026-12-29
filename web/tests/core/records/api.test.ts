@@ -24,6 +24,7 @@ import { dropEvents, type EventEntry, putEvents } from '../../../src/core/store/
 import { type TaskWorld, taskWorld } from '../tasks/world';
 import findingsBasic from './contract/findings-basic.json';
 import pullDecision from './contract/pull-decision.json';
+import pullDecisionFirst from './contract/pull-decision-first.json';
 import pullDecisionNone from './contract/pull-decision-none.json';
 import pullReviewCarried from './contract/pull-review-carried.json';
 import pullReviewLapsed from './contract/pull-review-lapsed.json';
@@ -329,6 +330,22 @@ describe('readPull', () => {
     const view = await readPull(t.context, t.org, FIXTURE_REF);
     expect(view.served).toBe(false);
     expect(view.decision).toMatchObject({ verdict: 'wait', blockers: ['review2_missing', 'ci_pending'] });
+    // the first blockers, with the number of all of them (LISTS-BLOCKERS)
+    const first = await readPull(t.context, t.org, FIXTURE_REF, undefined, 1);
+    expect(t.client.calls.at(-1)!.target).toBe(`${pullPath(t.org, FIXTURE_REF)}?blockers=1`);
+    expect(first.decision?.blockers_total).toBeUndefined();
+    t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => pullDecisionFirst);
+    const part = await readPull(t.context, t.org, FIXTURE_REF, undefined, 1);
+    expect(part.decision).toMatchObject({ blockers: ['review2_missing'], blockers_total: 2 });
+    for (const blockers_total of [0, 65, 1.5, '2', null]) {
+      t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => ({
+        ...pullDecisionFirst,
+        decision: { ...pullDecisionFirst.decision, blockers_total },
+      }));
+      await expect(readPull(t.context, t.org, FIXTURE_REF, undefined, 1)).rejects.toMatchObject({
+        code: 'unavailable',
+      });
+    }
     t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => pullDecisionNone);
     expect((await readPull(t.context, t.org, FIXTURE_REF)).decision).toBeNull();
     t.client.on(`GET ${pullPath(t.org, FIXTURE_REF)}`, () => ({

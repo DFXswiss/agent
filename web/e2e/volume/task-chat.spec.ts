@@ -71,7 +71,7 @@ test.describe.configure({ mode: 'serial' });
 
 let small: Measurement | null = null;
 let bigResult: Measurement | null = null;
-/** The list page of the first run of file changes the chat of the volume task shows ("Show all" of the group). */
+/** The list page of the newest run of file changes the chat of the volume task shows ("Show all" of the group). */
 let filesHref: string | null = null;
 
 test('scale:chat.1000', async ({ volume }, info) => {
@@ -117,8 +117,9 @@ test('route:/o/:org/t/:task', async ({ volume }, info) => {
       if (count > 0) shown.push(`chat:${kind}`);
     }
     // a file group lists its files when opened; on slow devices the group may render a moment after the first
-    // window and the list may expand a moment after the click, so wait for both instead of checking once
-    const group = page.getByTestId('chat.files.toggle').first();
+    // window and the list may expand a moment after the click, so wait for both instead of checking once. The newest
+    // group is the one of more than ten files (`Seeder.grouped_files`): only it leads to the list page
+    const group = page.getByTestId('chat.files.toggle').last();
     const grouped = await group.waitFor({ timeout: 15_000 }).then(
       () => true,
       () => false,
