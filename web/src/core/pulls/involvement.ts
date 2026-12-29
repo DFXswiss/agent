@@ -8,8 +8,8 @@
 //   entry and counts once. More tags than an address carries (`PLACES_MAX`) go in the body of the `POST` of the same
 //   path: only one answer has an order and a total. Past `PLACES_POSTED` the list page leaves the oldest epochs out,
 //   which `truncated` says, and there is no total; the lookup, the deep link and who made the pull request are read
-//   under every epoch, in several requests (`readEveryPart`), and an opened row (`firstInvolved`) reads on from the
-//   newest epochs until it holds ten tasks (`readFirstPart`). The tasks stand in the
+//   under every epoch, in several requests that bring ten tasks together (`readEveryPart`), and an opened row
+//   (`firstInvolved`) reads on from the newest epochs until it holds ten tasks (`readFirstPart`). The tasks stand in the
 //   hub's order, the one that took part last first, with the hub's total (null: more than it counts) and `next`, the
 //   `before` of the page after it. Every row is opened with the workgroup
 //   key of the epoch, bound to the row's workgroup, epoch, tag, task and origin (`device:<session>` or, for `asked`,
@@ -213,14 +213,16 @@ const NOBODY: TookPart = {
 };
 
 /** The page behind `before` (null: the first one) of at most `limit` tasks that took part under `held`, whose last places
- *  are left out past the bound; without a place nothing is asked. Null from an older hub without the route (module
- *  comment). */
+ *  are left out past the bound; without a place nothing is asked. `limit` 0 goes with `made` alone; `oldest` is the
+ *  hub's order the other way round (contracts/changes/LISTS-TOOK-PART-SORT.md). Null from an older hub without the
+ *  route (module comment). */
 export async function readTookPart(
   context: TasksContext,
   held: readonly Place[],
   before: string | null,
   made: boolean,
   limit = TASKS_PAGE,
+  oldest = false,
 ): Promise<TookPart | null> {
   const named = held.slice(0, PLACES_POSTED);
   if (named.length === 0) return NOBODY;
@@ -230,11 +232,12 @@ export async function readTookPart(
   try {
     if (at.length > PLACES_MAX) {
       const page = { at, limit, ...(before !== null && { before }), ...(made && { made }) };
-      body = await context.client.request('POST', path, { body: page });
+      body = await context.client.request('POST', path, { body: { ...page, ...(oldest && { sort: 'oldest' }) } });
     } else {
       const query = new URLSearchParams([...at.map((place) => ['at', place]), ['limit', String(limit)]]);
       if (before !== null) query.set('before', before);
       if (made) query.set('made', '1');
+      if (oldest) query.set('sort', 'oldest');
       body = await context.client.request('GET', `${path}?${query.toString()}`);
     }
   } catch (error) {
@@ -281,36 +284,52 @@ const unnumbered = (answer: Record<string, unknown>): Record<string, unknown> =>
     .map((row) => ({ ...row, review: undefined })),
 });
 
+/** The row of each task among `rows`: of several the first one, which is that of the newest epochs. */
+export function taskRows(rows: readonly Record<string, unknown>[]): Map<unknown, Record<string, unknown>> {
+  const found = new Map<unknown, Record<string, unknown>>();
+  for (const row of rows) if (!found.has(row.task_id)) found.set(row.task_id, row);
+  return found;
+}
+
 /** The first tasks of the answers of several requests; `unread`: places are left that none of them asked for. Each answer
- *  has an order of its own; the one with the newest epochs leads. A task may stand in several of them, so there is a
- *  total only where every task of each stands on its page and all of them on this one. Else `cut` says that tasks are
- *  missing, and `next` only that an answer has more. */
+ *  has an order of its own; the one with the newest epochs leads, and of a task several of them name its row counts,
+ *  whether it stands there in the list or among those that made the pull request. There is a total only where every task
+ *  of each stands on its page and all of them on this one. Else `cut` says that tasks are missing, and `next` only that
+ *  an answer has more. */
 function joined(pages: readonly TookPart[], unread: boolean): TookPart {
-  const rows = new Map(pages.flatMap(({ tasks }) => tasks.map((row) => [row.task_id, row] as const)));
+  const facts = taskRows(pages.flatMap(({ tasks, madeTasks }) => [...tasks, ...madeTasks]));
+  const newest = (row: Record<string, unknown>) => facts.get(row.task_id)!;
+  const rows = taskRows(pages.flatMap(({ tasks }) => tasks));
   const next = pages.find((page) => page.next !== null)?.next ?? null;
-  const cut = unread || next !== null || rows.size > TASKS_PAGE || pages.some(({ total }) => total === null);
+  // an answer asked for no task has no next page: only its total says that it leaves tasks out
+  const short = pages.some(({ tasks, total }) => total === null || total > tasks.length);
+  const cut = unread || next !== null || rows.size > TASKS_PAGE || short;
   const reviews = pages.flatMap(({ firstReviewAt }) => (firstReviewAt === null ? [] : [firstReviewAt]));
   return {
     answers: new Map(pages.flatMap(({ answers }) => [...answers].map(([key, answer]) => [key, unnumbered(answer)]))),
-    tasks: [...rows.values()].slice(0, TASKS_PAGE),
+    tasks: [...rows.values()].slice(0, TASKS_PAGE).map(newest),
     total: cut ? null : rows.size,
     next,
     firstReviewAt: reviews.sort()[0] ?? null,
     made: pages.flatMap((page) => page.made),
-    madeTasks: pages.flatMap((page) => page.madeTasks),
+    madeTasks: pages.flatMap((page) => page.madeTasks).map(newest),
     cut,
   };
 }
 
 /** Who made the pull request, its links and the first tasks that took part under all of `held`, however many places: past
- *  the bound of one request several are read, so no epoch is left out. */
+ *  the bound of one request several are read, the newest epochs first, so no epoch is left out. Each is asked only for the
+ *  tasks missing to ten, as in `readFirstPart`, and once there are ten for none: its links and who made the pull request
+ *  come all the same. */
 export async function readEveryPart(context: TasksContext, held: readonly Place[]): Promise<TookPart | null> {
   if (held.length <= PLACES_POSTED) return readTookPart(context, held, null, true);
   const pages: TookPart[] = [];
+  let missing = TASKS_PAGE;
   for (let from = 0; from < held.length; from += PLACES_POSTED) {
-    const page = await readTookPart(context, held.slice(from, from + PLACES_POSTED), null, true);
+    const page = await readTookPart(context, held.slice(from, from + PLACES_POSTED), null, true, missing);
     if (page === null) return null;
     pages.push(page);
+    missing -= page.tasks.length;
   }
   return joined(pages, false);
 }
@@ -416,6 +435,20 @@ const NOTHING: Involvement = {
   older: false,
 };
 
+/** The row of a task the answers of two places name. Those of one request name the same sessions. Those of two may not:
+ *  each holds the oldest sessions and the ones its own entries name, so the sessions of both count, and all else is the
+ *  row of the newer epoch. The order is the hub's, never one made here: the sessions of the newer row as it names them,
+ *  then those the older one alone names, as that one does. */
+function joinedTask(newer: Record<string, unknown> | undefined, older: Record<string, unknown>) {
+  if (newer === undefined) return older;
+  const sessions = listOf(newer.sessions).filter(isRecord);
+  const known = new Set(sessions.map((session) => session.session_id));
+  const further = listOf(older.sessions)
+    .filter(isRecord)
+    .filter((session) => !known.has(session.session_id));
+  return { ...newer, sessions: [...sessions, ...further] };
+}
+
 /** The tasks of the page of one workgroup's places with what each did (module comment); null: an older hub. */
 export async function involvementOf(
   context: TasksContext,
@@ -449,7 +482,8 @@ export async function involvementOf(
       else entries.push({ ...entry, afterReview: firstReview !== null && entry.at > firstReview });
     }
     for (const row of listOf(answer.tasks).filter(isRecord)) {
-      hubTasks.set(row.task_id, row);
+      // the newest epoch comes first
+      hubTasks.set(row.task_id, joinedTask(hubTasks.get(row.task_id), row));
       truncated ||= row.sessions_truncated === true;
     }
     truncated ||= answer.truncated === true;

@@ -7,7 +7,7 @@ whose work the reasons without facts change answer every single request within 1
   that alternates between them (every call a new reason: the state row, its audit row and the notice change).
 - `GET /v1/workgroups/{wg}/pr-links` and `GET /v1/device/pr-watch`: the link reads, which select `reason_detail`.
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`: a person's setting, which answers the link's
-  `auto_merge` with its detail.
+  `auto_merge` with its detail; set by an admin without write access of their own.
 
 The volume is the core pull requests' own timing seed (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`: 50
 repositories with 1,000 pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks), an involvement
@@ -225,8 +225,14 @@ def prepare(
 
         return call
 
+    # set by an admin without write access of their own, the longest check of `merging.grants.may_ask`
+    owner.execute(
+        "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %(wg)s AND user_id = %(user)s",
+        {"wg": wg, "user": scene.admin.id},
+    )
+
     def flip() -> Any:
-        assert setting(checkpoints, next(flips), extensions=NOT_CONTRACT)[0] == 200
+        assert setting(checkpoints, next(flips), actor=scene.admin, extensions=NOT_CONTRACT)[0] == 200
 
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)

@@ -24,9 +24,9 @@
 // (ADR-1088, `AutoFix.tsx`).
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
-// account or a company account, ADR-113, ADR-636), the responsible person by hand and the auto-merge settings for
-// writers, a blocked conflict auto-fix's reason and step and its switch for writers, and "Who worked on it" (ADR-650,
-// `Involved`).
+// account or a company account, ADR-113, ADR-636), the responsible person by hand for writers, the auto-merge settings
+// for writers and the organization's admins, a blocked conflict auto-fix's reason and step and its switch for writers,
+// and "Who worked on it" (ADR-650, `Involved`).
 //
 // What asks for a step stays in sight below the lines: "Conflicts fixed, branch updated" with the merge commit, the
 // sentence for a fork, "Connect GitHub" right in the row for a read refused with `github_not_connected` (E-05, then it
@@ -63,6 +63,7 @@ import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
 import { GithubConnect } from '../settings/sections/github/Connect';
 import { useReason } from '../settings/sections/github/reason';
+import { useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { useNow } from '../countdown/useNow';
 import { AutoFixBlock } from './AutoFix';
@@ -305,6 +306,9 @@ export function PullRow({
   // the details of the row, in the one dialog
   const [detail, setDetail] = useState(false);
   const busy = action.kind === 'busy';
+  // whom the hub lets set auto-merge: a writer, or an admin while the workgroup is not archived (`grants.may_ask`)
+  const { state: log, userId } = useOrgView(org);
+  const setter = writer || (log !== null && userId !== null && log.isAdmin(userId) && log.writable(wg));
   // offered only for a link whose pull request is known ("Check again", Connect GitHub after a failed read)
   const recheck = () => checkPulls(app.tasks, { org, wg, task }, [pull!], { force: true });
   const run = async (step: () => Promise<unknown>, code: (failure: unknown) => string, done: Action) => {
@@ -411,7 +415,7 @@ export function PullRow({
         </p>
       )}
       {writer && <PersonChange org={org} link={link} />}
-      <AutoMergeBlock link={link} writer={writer} part="settings" />
+      <AutoMergeBlock link={link} writer={setter} part="settings" />
       <AutoFixBlock org={org} link={link} writer={writer} part="details" />
       <Involved org={org} link={link} />
     </div>

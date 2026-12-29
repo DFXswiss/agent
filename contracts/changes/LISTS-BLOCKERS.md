@@ -9,6 +9,7 @@ A request without the new parameter gets exactly the answer of before.
 
 ## Hub
 - The route reads the same one statement and cuts the list it read: a stored decision holds at most 64 blockers.
+  Their number is stored with the decision and kept by a trigger (KONZEPT E-101, migration `20261229125830_decision_blockers_total`).
 - Any other value is `400 request_invalid` at `/blockers`.
 
 ## Compatibility

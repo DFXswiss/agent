@@ -371,6 +371,7 @@
                       "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
                     },
                     "branch": {
+                      "description": "1 to 255 characters, as the hub keeps it (hub.core_head_write.branch); the device cuts a longer name",
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 255

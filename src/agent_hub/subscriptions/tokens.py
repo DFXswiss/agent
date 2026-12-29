@@ -7,10 +7,10 @@ slot of `hub.subscription_usage`), session, person (`triggered_by` when that per
 session's owner - the rule of `subscription_usage`), access kind and model (`row_of`, `add`). The access
 kind (`access_of`):
 
-- a subscription record named by the item (`subscription_id`): `pool` when its use names the operator's pool,
-  `own_subscription` when it is the primary record of the session's owner or that person's subscription of a further
-  agent program, `shared` when its use names the session's organization or that organization holds it for a further
-  agent program (or, for an admin's private organization, an organization of the rule alone, `shared.admin_orgs` with
+- a subscription record named by the item (`subscription_id`): `own_subscription` when the session's owner uses it for
+  the own sessions (`shared.OWN_RECORD`), `pool` when its use names the operator's pool, `shared` when its use names
+  the session's organization or that organization holds it for a further agent program (or, for an admin's private
+  organization, an organization of the rule alone, `shared.admin_orgs` with
   `devices` false, ADR-1907 section 5) - in this
   order, the rule by which `subscription_usage` keeps a row;
 - else, when the item names a record that serves the session no longer - removed, or its release ended before the usage
@@ -145,12 +145,13 @@ BY_SESSION = {"api_key": OWN_KEY, "subscription": OWN_SUBSCRIPTION, "platform": 
 """The access kind of a session's reported `model_access`, for an item of an older runner."""
 
 
-def _of_record(pooled: bool, primary: bool, released: bool) -> str | None:
-    """The access kind of a named record by the rule `subscription_usage` keeps a row by; None: it may not serve."""
+def _of_record(pooled: bool, own: bool, released: bool) -> str | None:
+    """The access kind of a named record by the rule `subscription_usage` keeps a row by; None: it may not serve. One
+    the session's owner uses for the own sessions is that person's own, whoever else its use names."""
+    if own:
+        return OWN_SUBSCRIPTION
     if pooled:
         return POOL
-    if primary:
-        return OWN_SUBSCRIPTION
     return SHARED if released else None
 
 
@@ -161,10 +162,10 @@ def access_of(
     cost_basis: str,
     unknown: bool = False,
 ) -> str:
-    """The access kind of a `usage` item (module docstring): `record` the pool, primary-of-owner and organization flags
-    of the record it names (None: it names none; all false: one that may not serve, or none the hub keeps), `origin` its
-    `access_origin`, `session_access` the session's reported `model_access`, `cost_basis` the item's, `unknown` its
-    `subscription_unknown`."""
+    """The access kind of a `usage` item (module docstring): `record` the pool, own-record and organization flags of
+    the record it names (None: it names none; all false: one that may not serve, or none the hub keeps),
+    `origin` its `access_origin`, `session_access` the session's reported `model_access`, `cost_basis` the item's,
+    `unknown` its `subscription_unknown`."""
     if record is not None:
         return _of_record(*record) or UNKNOWN
     if unknown:

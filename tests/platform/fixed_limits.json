@@ -1554,7 +1554,8 @@
    "PATCH_LIMIT": "page"
   },
   "src/agent_runner/contexts/involvement.py": {
-   "BOUNDARIES_MAX": "answer"
+   "BOUNDARIES_MAX": "answer",
+   "BRANCH_MAX": "size"
   },
   "src/agent_runner/github/push.py": {
    "AHEAD_MAX": "external",

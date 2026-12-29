@@ -4,23 +4,30 @@ whether it is readable, since when not, and which windows stand after complete a
 
 from __future__ import annotations
 
+import json
+import threading
+import time
 from collections.abc import Callable, Sequence
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import timedelta
 from itertools import permutations
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.credentials.records import SUBSCRIPTION
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscription_kinds import BY_KIND
-from agent_hub.subscriptions import order
+from agent_hub.subscriptions import order, outcomes, store
 from agent_hub.subscriptions.reported import by_owner
 from agent_runner.relay.wires import WINDOW_HEADERS
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.kept import history
+from tests.platform.hub.seeding import storing
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_central_measurement import joined
-from tests.platform.kind_cases import each_kind
+from tests.platform.kind_cases import KINDS, each_kind
 
 Report = tuple[int, bool]
 """The minute a device observed the subscription at and whether the reading worked."""
@@ -57,6 +64,8 @@ FIVE, WEEK, FABLE = "five_hour", "seven_day", "weekly:Fable"
 WHOLE, PART = True, False
 """A reading of the usage document, and one of the windows an answer of the provider named."""
 Windows = dict[str, int]
+Usable = tuple[bool, bool | None]
+CUT = [f"weekly:Model{number:02}" for number in range(order.NAMED_AT_MOST)]
 
 SETS: dict[str, tuple[tuple[tuple[int, bool, Windows], ...], Windows, tuple[bool, bool]]] = {
     # the case of the review: the provider no longer names the used-up week
@@ -100,9 +109,23 @@ SETS: dict[str, tuple[tuple[tuple[int, bool, Windows], ...], Windows, tuple[bool
         {FIVE: 20, WEEK: 100},
         (False, False),
     ),
+    # at one time the higher use stands, whichever arrives first and whichever is the complete one
+    "two complete ones at one time": (
+        ((1, WHOLE, {FIVE: 100, WEEK: 40}), (1, WHOLE, {FIVE: 30, WEEK: 60})),
+        {FIVE: 100, WEEK: 60},
+        (False, False),
+    ),
+    "a complete and a partial one at one time": (
+        ((1, WHOLE, {FIVE: 30, FABLE: 10}), (1, PART, {FIVE: 20, WEEK: 100})),
+        {FIVE: 30, WEEK: 100, FABLE: 10},
+        (False, False),
+    ),
 }
 """The readings with the use of their windows, the windows that stand after them, and whether the subscription is then
 usable at all and for the one model with a week of its own."""
+PARTIAL = [name for name, (readings, _windows, _usable) in SETS.items() if any(not whole for _, whole, _ in readings)]
+RELAYING = [kind for kind in KINDS if by_owner(kind, True)]
+"""The kinds whose provider names windows in its answers; of any other one every reading is complete."""
 
 
 class Reports:
@@ -145,17 +168,42 @@ class Reports:
         self.meter.desk.online(self.device)
         assert self.meter.status("quota", body, self.device) == ("ok", None)
 
+    def of_before(self) -> None:
+        """The stored rows as the hub before the times of the windows left them."""
+        self.meter.execute("UPDATE hub.quota_snapshot SET whole_at = NULL, mark = NULL")
+        self.meter.execute("UPDATE hub.subscription_quota SET whole_at = NULL, windows_at = NULL, mark = NULL")
+
+    def written_before(self, minute: int, used: int) -> None:
+        """That hub stores a reading of the 5 hours alone, as it does after a rollback: no time and no mark changes."""
+        at = self.at(minute)
+        if self.with_owner:
+            self.meter.execute("UPDATE hub.quota_snapshot SET used_percent = %s, fetched_at = %s", used, at)
+        else:
+            stored = json.dumps([{"window": FIVE, "used_percent": used, "resets_at": None, "severity": None}])
+            self.meter.execute("UPDATE hub.subscription_quota SET windows = %s::jsonb, fetched_at = %s", stored, at)
+
+    def written_again_before(self, minute: int) -> None:
+        """That hub stores the very windows that stand once more, as a newer reading: only its time changes."""
+        table = "quota_snapshot" if self.with_owner else "subscription_quota"
+        self.meter.execute(f"UPDATE hub.{table} SET fetched_at = %s", self.at(minute))
+
     def refuse(self, minute: int) -> None:
         """The provider refused the reading of the platform device."""
         body: Json = {"owner_id": self.writer.id, "fetched_at": format_time(self.at(minute)), **self.names}
         self.meter.desk.online(self.device)
         assert self.meter.status("quota", {**body, "unavailable": True}, self.device) == ("ok", None)
 
-    def shown(self) -> tuple[Windows, tuple[bool, bool]]:
+    def shown(self) -> tuple[Windows, Usable]:
         """The windows of the listed reading, and whether the subscription is usable at all and for the one model."""
         row = self.listed()
         used = {item["window"]: item["used_percent"] for item in row["reading"]["windows"]}
-        return used, (row["state"]["usable"], row["fable_state"]["usable"])
+        fable = row["fable_state"]
+        return used, (row["state"]["usable"], None if fable is None else fable["usable"])
+
+    def usable(self, whole: bool, fable: bool) -> Usable:
+        """What `shown` says of it: only a program whose reading its owner keeps has a week of its own per model, any
+        other one has null there (`agent_hub.subscriptions.onelist`)."""
+        return whole, fable if by_owner(self.kind, True) else None
 
     def quotas(self) -> Windows:
         """The windows of the own subscription in `GET /v1/me/quotas`."""
@@ -279,18 +327,9 @@ def test_a_refusal_of_the_hub_before_the_column_stays_usable(meter: Meter) -> No
     assert (meter.rows(row), subscription.kept()) == ([], (None, [2]))
 
 
-@each_kind()
-@EITHER
-@pytest.mark.parametrize("case", SETS)
-def test_changing_windows_stand_the_same_in_every_order(
-    meter: Meter, subscription_kind: str, named: bool, case: str
-) -> None:
-    """A complete reading ends the windows it leaves out, a partial one none, whichever arrives first."""
+def _stand_in_every_order(meter: Meter, kind: str, named: bool, case: str) -> None:
     readings, windows, usable = SETS[case]
-    family = None if by_owner(subscription_kind, True) else BY_KIND[subscription_kind].family
-    if family is not None and any(whole is PART for _minute, whole, _used in readings):
-        pytest.skip("no answer of this provider names a window, so each of its readings is complete")
-    subscription = Reports(meter, subscription_kind, named)
+    subscription = Reports(meter, kind, named)
     subscription.relayed()
     found = {}
     for arrived in permutations(range(len(readings))):
@@ -300,7 +339,27 @@ def test_changing_windows_stand_the_same_in_every_order(
         if not named:
             assert subscription.quotas() == windows, arrived
         subscription.forget()
-    assert found == dict.fromkeys(found, (windows, usable))
+    assert found == dict.fromkeys(found, (windows, subscription.usable(*usable)))
+
+
+@each_kind()
+@EITHER
+@pytest.mark.parametrize("case", [name for name in SETS if name not in PARTIAL])
+def test_changing_windows_stand_the_same_in_every_order(
+    meter: Meter, subscription_kind: str, named: bool, case: str
+) -> None:
+    """A complete reading ends the windows it leaves out, whichever arrives first."""
+    _stand_in_every_order(meter, subscription_kind, named, case)
+
+
+@each_kind(kinds=RELAYING)
+@EITHER
+@pytest.mark.parametrize("case", PARTIAL)
+def test_a_partial_reading_ends_no_window_in_any_order(
+    meter: Meter, subscription_kind: str, named: bool, case: str
+) -> None:
+    """A partial reading ends none of the windows it leaves out, whichever arrives first."""
+    _stand_in_every_order(meter, subscription_kind, named, case)
 
 
 @each_kind()
@@ -322,7 +381,7 @@ def test_a_refusal_ends_the_windows_before_it_in_every_order(meter: Meter, subsc
         subscription.read(3, PART, {FIVE: 20})
         assert subscription.shown()[0] == {}
         subscription.forget()
-    assert found == dict.fromkeys(found, ({FIVE: 20}, (True, True)))
+    assert found == dict.fromkeys(found, ({FIVE: 20}, subscription.usable(whole=True, fable=True)))
 
 
 @each_kind()
@@ -338,25 +397,208 @@ def test_every_reading_of_an_organizations_device_is_complete(
         body = {"owner_id": subscription.writer.id, "windows": windows, **subscription.names}
         body["fetched_at"] = format_time(subscription.at(minute))
         assert meter.status("quota", body, meter.low) == ("ok", None)
-    assert subscription.shown() == ({FIVE: 20}, (True, True))
+    assert subscription.shown() == ({FIVE: 20}, subscription.usable(whole=True, fable=True))
+
+
+@each_kind()
+@EITHER
+def test_a_reading_of_the_hub_before_the_times_is_a_whole_one(
+    meter: Meter, subscription_kind: str, named: bool
+) -> None:
+    """Rows without `whole_at`, `windows_at` and `mark`: a late report brings no window back that they left out, a
+    newer partial one leaves their other windows, a newer complete one ends them."""
+    subscription = Reports(meter, subscription_kind, named)
+    subscription.relayed()
+    subscription.read(2, WHOLE, {FIVE: 20, FABLE: 30})
+    subscription.of_before()
+    subscription.read(1, WHOLE, {FIVE: 10, WEEK: 100})
+    assert subscription.shown() == ({FIVE: 20, FABLE: 30}, subscription.usable(whole=True, fable=True))
+    if by_owner(subscription_kind, True):  # no answer of the other provider names a window
+        subscription.read(3, PART, {FIVE: 25})
+        assert subscription.shown()[0] == {FIVE: 25, FABLE: 30}
+    subscription.read(4, WHOLE, {WEEK: 100})
+    assert subscription.shown() == ({WEEK: 100}, subscription.usable(whole=False, fable=False))
+
+
+@each_kind()
+@EITHER
+def test_the_times_of_other_windows_count_for_nothing_after_a_rollback(
+    meter: Meter, subscription_kind: str, named: bool
+) -> None:
+    """The hub before the times stores a newer reading and leaves the times as they are; a report between the two
+    changes nothing after the way forward."""
+    subscription = Reports(meter, subscription_kind, named)
+    subscription.relayed()
+    subscription.read(1, WHOLE, {FIVE: 10})
+    subscription.written_before(3, 30)
+    subscription.read(2, WHOLE, {FIVE: 100, WEEK: 100})
+    assert subscription.shown() == ({FIVE: 30}, subscription.usable(whole=True, fable=True))
+    subscription.read(4, WHOLE, {WEEK: 40})
+    assert subscription.shown() == ({WEEK: 40}, subscription.usable(whole=True, fable=True))
+
+
+@each_kind()
+@EITHER
+@pytest.mark.parametrize("late", [WORKED, REFUSED], ids=["worked", "refused"])
+def test_the_same_windows_stored_again_after_a_rollback_are_a_newer_reading(
+    meter: Meter, subscription_kind: str, named: bool, late: bool
+) -> None:
+    """The hub before the times stores the same windows at a newer time, so the mark still fits them; a report between
+    the two, a complete reading or a refusal, changes nothing after the way forward."""
+    subscription = Reports(meter, subscription_kind, named)
+    subscription.relayed()
+    subscription.read(1, WHOLE, {FIVE: 10})
+    subscription.written_again_before(3)
+    if late is WORKED:
+        subscription.read(2, WHOLE, {FIVE: 100, WEEK: 100})
+    else:
+        subscription.refuse(2)
+    assert subscription.shown() == ({FIVE: 10}, subscription.usable(whole=True, fable=True))
+    subscription.read(4, WHOLE, {WEEK: 40})
+    assert subscription.shown() == ({WEEK: 40}, subscription.usable(whole=True, fable=True))
+
+
+@each_kind()
+@EITHER
+def test_a_use_of_minus_zero_keeps_the_times_of_its_window(meter: Meter, subscription_kind: str, named: bool) -> None:
+    """`jsonb` keeps -0.0 as 0: the mark is that of the stored windows all the same."""
+    subscription = Reports(meter, subscription_kind, named)
+    owner, device = UUID(subscription.writer.id), UUID(meter.low.id)
+    with storing(meter.hub.pool) as connection:
+        [(record,)] = connection.execute("SELECT id FROM hub.credential WHERE owner_id = %s", (owner,)).fetchall()
+        at = subscription.at(1)
+        if subscription.with_owner:
+            order.worked(connection, owner, at, device, [(FIVE, -0.0, None, None)], whole=False)
+            kept = order.of_owner(connection, owner)
+        else:
+            listed = [{"window": FIVE, "used_percent": -0.0, "resets_at": None, "severity": None}]
+            told: dict[str, Any] = {"owner": owner, "windows": listed, "fetched_at": at, "device": device}
+            if subscription_kind == SUBSCRIPTION:
+                store.store_reading(connection, subscription=record, whole_at=None, **told)
+            else:
+                family = BY_KIND[subscription_kind].family
+                store.store_family_reading(connection, family=family, record=record, whole=False, **told)
+            kept = store._kept(connection, store._KEPT_RECORD, {"id": record})
+    assert kept is not None
+    assert (kept.at, kept.whole) == (at, None)  # without its mark it would be a whole reading
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["parts", "before"])
+def test_every_reader_shows_the_same_windows_of_two_devices(meter: Meter, known: bool) -> None:
+    """After partial readings alone every window stands, whichever device named it; of the rows of the hub before the
+    times only those of the newest device do, as that hub counted them."""
+    [kind] = [kind for kind in BY_KIND if by_owner(kind, True)]
+    subscription = Reports(meter, kind, named=False)
+    owner, first, second = UUID(subscription.writer.id), UUID(meter.low.id), UUID(meter.high.id)
+    with storing(meter.hub.pool) as connection:
+        order.worked(connection, owner, subscription.at(1), first, [(WEEK, 100, None, None)], whole=False)
+        order.worked(connection, owner, subscription.at(2), second, [(FIVE, 20, None, None)], whole=False)
+    if not known:
+        subscription.of_before()
+    windows = {FIVE: 20, WEEK: 100} if known else {FIVE: 20}
+    assert subscription.shown() == (windows, (not known, not known))
+    assert subscription.quotas() == windows
+    with storing(meter.hub.pool) as connection:  # what a move takes along
+        [(record,)] = connection.execute("SELECT id FROM hub.credential WHERE owner_id = %s", (owner,)).fetchall()
+        connection.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", (record,))
+        store.carry(connection, record, owner, kind, subscription.now)
+        reading = store.reading_of(connection, record, owner, primary=False)
+    assert reading is not None
+    assert {item["window"]: item["used_percent"] for item in reading["windows"]} == windows
 
 
 @EITHER
-def test_the_windows_of_the_hub_before_the_time_of_a_complete_reading(meter: Meter, named: bool) -> None:
-    """A row without `whole_at` and `windows_at` (`20261229114500_quota_whole_at`), from before them or after a
-    rollback: a partial reading leaves its other windows, the first complete one ends them."""
+def test_a_report_of_the_most_windows_ends_none(meter: Meter, named: bool) -> None:
+    """The runner cuts a usage document at that many, so a used-up week the report does not name may still be there."""
     [kind] = [kind for kind in BY_KIND if by_owner(kind, True)]
     subscription = Reports(meter, kind, named)
     subscription.relayed()
-    subscription.read(1, WHOLE, {FIVE: 10, WEEK: 100})
-    if named:
-        meter.execute("UPDATE hub.subscription_quota SET whole_at = NULL, windows_at = NULL")
-    else:
-        meter.execute("UPDATE hub.quota_snapshot SET whole_at = NULL")
-    subscription.read(2, PART, {FIVE: 20})
-    assert subscription.shown() == ({FIVE: 20, WEEK: 100}, (False, False))
-    subscription.read(3, WHOLE, {FIVE: 30})
-    assert subscription.shown() == ({FIVE: 30}, (True, True))
+    models = {f"weekly:Model{number:02}": 1 for number in range(order.NAMED_AT_MOST)}
+    first = dict(list(models.items())[: order.NAMED_AT_MOST - 1])
+    subscription.read(1, WHOLE, {**first, FABLE: 100})  # cut as well, and the first one: every window it names stands
+    subscription.read(2, WHOLE, models)
+    assert subscription.shown() == ({**models, FABLE: 100}, (True, False))
+    if not named:
+        assert subscription.quotas() == {**models, FABLE: 100}
+    subscription.read(3, WHOLE, {FIVE: 5})
+    assert subscription.shown() == ({FIVE: 5}, (True, True))
+
+
+def _read_or_waits(meter: Meter, read: threading.Event) -> None:
+    """Wait until the other report has read what is kept, or waits for a lock before that."""
+    waiting = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    deadline = time.monotonic() + 10
+    while not read.is_set():
+        with meter.hub.pool.connection() as watch:
+            if watch.execute(waiting).fetchone() is not None:
+                return
+        assert time.monotonic() < deadline, "the other report neither read nor waited"
+        time.sleep(0.01)
+
+
+@each_kind()
+@EITHER
+@pytest.mark.parametrize("stored", [True, False], ids=["stored", "first"])
+def test_two_reports_at_once_count_one_after_the_other(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, subscription_kind: str, named: bool, stored: bool
+) -> None:
+    """The measuring goes over to another device while a report of the former one is still under way: each on its own
+    connection. The newer one has read what is kept and writes only when the older one has read it too or waits for a
+    lock; the older one writes after the newer one is committed. Without the lock of the first statement
+    (`outcomes.STORED`) both have read the state from before, and the older report brings its ended week back. Only a
+    stored row of `hub.subscription_quota` is a lock of its own (`store._KEPT_RECORD`)."""
+    subscription = Reports(meter, subscription_kind, named)
+    owner, old, new = UUID(subscription.writer.id), UUID(meter.low.id), UUID(meter.high.id)
+    [(record,)] = meter.rows("SELECT id FROM hub.credential WHERE owner_id = %s", owner)
+
+    def keep(connection: Any, minute: int, device: UUID, used: Windows) -> None:
+        """What the handler of a `quota` item does with the reading, in its order (`usage.outbox.handle_quota`)."""
+        at, about = subscription.at(minute), record if named else None
+        assert not outcomes.of_former(connection, owner=owner, kind=subscription_kind, record=about, at=at)
+        if subscription.with_owner:
+            windows = [(name, value, None, None) for name, value in used.items()]
+            order.worked(connection, owner, at, device, windows, whole=True)
+            return
+        listed = [
+            {"window": name, "used_percent": value, "resets_at": None, "severity": None} for name, value in used.items()
+        ]
+        kept: dict[str, Any] = {"owner": owner, "windows": listed, "fetched_at": at, "device": device}
+        if subscription_kind == SUBSCRIPTION:
+            store.store_reading(connection, subscription=record, whole_at=at, **kept)
+        else:
+            family = BY_KIND[subscription_kind].family
+            store.store_family_reading(connection, family=family, record=about, whole=True, **kept)
+
+    if stored:
+        with storing(meter.hub.pool) as connection:
+            keep(connection, 0, old, {FIVE: 5, FABLE: 100})
+    read, written, after = threading.Event(), threading.Event(), order.after
+    older: list[Future[None]] = []
+
+    def later() -> None:
+        with meter.hub.pool.connection() as connection, connection.transaction():
+            keep(connection, 1, old, {FIVE: 10, WEEK: 100})
+
+    def overlapping(kept: order.Kept | None, report: order.Report) -> order.Kept:
+        """`order.after`, called when a report has read what is kept and before it writes."""
+        if report.at == subscription.at(1):
+            read.set()
+            assert written.wait(30)
+        else:
+            older.append(pool.submit(later))
+            _read_or_waits(meter, read)
+        return after(kept, report)
+
+    monkeypatch.setattr(order, "after", overlapping)
+    with ThreadPoolExecutor(max_workers=1) as pool, meter.hub.pool.connection() as connection:
+        try:
+            with connection.transaction():
+                keep(connection, 2, new, {FIVE: 20})
+        finally:
+            written.set()
+        [waiting] = older
+        waiting.result(timeout=30)
+    assert subscription.shown() == ({FIVE: 20}, subscription.usable(whole=True, fable=True))
 
 
 @pytest.mark.parametrize(
@@ -367,6 +609,9 @@ def test_the_windows_of_the_hub_before_the_time_of_a_complete_reading(meter: Met
         ([FIVE, FABLE], None, None, True, True),
         ([FIVE], "openai", None, True, True),
         ([FIVE], None, None, False, True),
+        (CUT, None, "a" * 64, True, False),  # the most windows a report names: the runner may have cut the rest
+        (CUT, None, None, False, False),
+        (CUT[1:], None, None, False, True),
     ],
 )
 def test_what_a_released_runner_sends_tells_a_complete_reading(
