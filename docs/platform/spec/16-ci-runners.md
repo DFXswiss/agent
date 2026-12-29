@@ -2256,7 +2256,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    is not started twice, except one whose run ended `error` (a fault of the platform): a new command that names it
    replaces that run (`controller.Controller._order_again`; within one run of the controller never after `failure` or
    `success`, after its restart a new command runs a heavy check again whatever its end, `Controller._new_run`, the
-   escape hatch of ADR-889), and the hub's retry
+   escape hatch of ADR-889; a member's rerun runs a check it names again whatever its end, always under a new key,
+   ADR-889 addendum of 2026-12-29), and the hub's retry
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
    the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
@@ -2477,6 +2478,7 @@ The status of a definition that does not fit links to the task (the head has no 
 The log of an ended check is only its reference `{bytes, kept: "nowhere"}` (step 5): the hub stores no full log (ADR-080, addendum of 2026-12-12), so the page shows the state, the counts and the size of the output and says that the full log is not kept by the hub; a log stored before (`{object_id, ...}`, under the job ID of the check's command) is still shown; there is no live log.
 The final event of a red check also carries `tail`, its masked failure tail of step 5 (ADR-080, clarification of 2026-12-16), which the page shows under the check.
 The event carries names, states, closed reasons, times and counts and, of the output, only that tail - never the command or its environment - and the hub takes it only from a device assigned to the workgroup, for a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that device wrote first; devices never pull it.
+A session the hub moved off the device since still counts as running there for this kind ([ADR-691](../adr/691-ci-check-page.md), amendment of 2026-12-29).
 A device of the task's workgroup reads the task's events for a session's `get_task` with `ci` (`GET /v1/device/tasks/{task}/ci`), and `agent-platform task ci` reads them as the page does.
 The readers are the task's readers.
 A report that fails changes no check and no status.

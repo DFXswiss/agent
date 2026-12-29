@@ -1,4 +1,0 @@
-11127ac4,2026-12-27T14:20:41.975Z,8.7,,GET /v1/orgs/{org}/pulls
-11127ac4,2026-12-27T14:20:47.595Z,3.8,,GET /v1/orgs/{org}/pulls/summary
-11127ac4,2026-12-27T14:20:51.771Z,5.8,,GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records
-11127ac4,2026-12-27T14:21:24.221Z,3.7,,GET /v1/workgroups/{wg}/ci-starts

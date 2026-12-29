@@ -65,13 +65,20 @@ def reviewed(checkpoints: Checkpoints, number: int, *, head: str = HEAD) -> str:
 
 
 def release(
-    checkpoints: Checkpoints, number: int, head: str, base: str, *, fork: bool | None, branch: str | None
+    checkpoints: Checkpoints,
+    number: int,
+    head: str,
+    base: str,
+    *,
+    fork: bool | None,
+    branch: str | None,
+    task: str | None = None,
 ) -> None:
     """Pull request `number` from the branch `head` into `base` at `HEAD`, without a review, as the reader keeps it;
     with what proves whose branch it is: `fork` of its facts (None: no facts) and the commit the repository's own
-    branch `head` stands at (None: no such branch)."""
+    branch `head` stands at (None: no such branch); linked to `task` (None: a new one of the scene)."""
     desk = checkpoints.outbox.desk
-    pull(checkpoints, number, base=base)
+    pull(checkpoints, number, task=task, base=base)
     set_pull(checkpoints, number, head=head, release=head in ("develop", "staging"))
     repo = repo_id(checkpoints)
     if branch is not None:
@@ -93,6 +100,20 @@ def release(
             repo,
             number,
         )
+
+
+def unled(checkpoints: Checkpoints, number: int, *, like: int) -> None:
+    """Pull request `number` as the reader keeps `like`, linked to no task."""
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) SELECT %s, org_id,"
+        " repo_id, %s, title, author, draft, state, base, head, head_sha, created_at, updated_at, class, counted,"
+        " merge_ready, release, read_at, written_by FROM hub.core_pull WHERE repo_id = %s AND number = %s",
+        new_id(),
+        number,
+        repo_id(checkpoints),
+        like,
+    )
 
 
 def ask(checkpoints: Checkpoints, actor: Any, number: int, **extra: Any) -> tuple[int, Any]:
