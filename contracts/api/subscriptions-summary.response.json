@@ -407,15 +407,13 @@
           "type": "array",
           "items": {
             "$ref": "#/$defs/factor"
-          },
-          "maxItems": 66
+          }
         },
         "uncounted": {
           "type": "array",
           "items": {
             "$ref": "#/$defs/window"
-          },
-          "maxItems": 64
+          }
         },
         "entry": {
           "$ref": "objects.json#/$defs/operator_subscription"

@@ -56,8 +56,7 @@
         ],
         "additionalProperties": false
       },
-      "minItems": 0,
-      "maxItems": 100
+      "minItems": 0
     },
     "unreadable": {
       "description": "KOR-40: since when the user's subscription refuses the read of its quotas (the device reported quota unavailable), null when it does not; absent from an older hub",
