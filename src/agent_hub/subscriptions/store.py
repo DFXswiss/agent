@@ -24,9 +24,8 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   subscription of one of the user's organizations (`agent_hub.subscriptions.accounts`, HOT-39), false for every other
   record. `need` is what the record needs before it can be measured or used again (`{cause, blocker, since}`,
   `need_of`): the measuring device's (`agent_hub.subscriptions.need`), else a login by its owner while the provider
-  refuses it (a `blocked` limit of `agent_hub.models.limits`: a further record's by its ID, the primary record's by
-  `limits.own_key`) or for a reading the provider refused and that came without a need (the hub's own cause
-  `unreadable`); null when it needs nothing.
+  refuses it (a `blocked` limit of its ID, `agent_hub.models.limits`) or for a reading the provider refused
+  and that came without a need (the hub's own cause `unreadable`); null when it needs nothing.
   `reading_of(...)`: that reading of one record; `readings_of(...)` those of many records in one read, whoever owns
   them and whether or not they are primary (the lists, the summary of ADR-703, the usage overview of ADR-103).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
@@ -37,7 +36,7 @@ readings are kept with the record (`subscription_quota`), those of its primary o
   (anything else is dropped without an error: the record may have been deleted meanwhile), the newer `fetched_at` wins.
   `store_limit(connection, ...)`: the limit the item says its device observed, kept with the record likewise.
 - `family_reading(...)`: the newest reading of the record an owner's own step means, for the decision
-  (`agent_hub.models.access.own_step`). `record_keys(...)`: the limit keys of a named record.
+  (`agent_hub.models.access.own_step`). `holds(...)`: whether an owner holds a named record.
 - `family_records(connection, owner)`: the owner's own subscription logins of the further programs' families with
   their newest readings and stored needs in one read, the rows of "My subscriptions" of the second agent program
   (`agent_hub.subscriptions.summary.program_rows`).
@@ -228,17 +227,6 @@ def blocked_since(found: Sequence[limits.Limit]) -> datetime | None:
     return min((limit.at for limit in found if limit.kind == limits.BLOCKED), default=None)
 
 
-def access_keys(identity: Identity) -> list[str]:
-    """The keys the hub keeps the limits of a subscription record under (`agent_hub.models.limits`): the record's ID for
-    a further one, `limits.own_key` for a person's primary one, and both for an organization's primary one of the second
-    program - its sessions' refusals are kept under the ID, the marks of its readings under the family's key."""
-    if not identity.primary:
-        return [str(identity.id)]
-    if identity.kind == SUBSCRIPTION:
-        return [limits.own_key(identity.owner.id)]
-    return [str(identity.id), limits.own_key(identity.owner.id, KIND_FAMILIES[identity.kind])]
-
-
 def rows_for(
     connection: Connection,
     user: UUID,
@@ -250,10 +238,8 @@ def rows_for(
     """`GET /v1/me/subscriptions` (module docstring); `identities`: the user's records when the caller read them
     already (`owner_records`), so they are read once. Also the rows of an organization's records of both programs
     (`orgowned.org_records`), in the same statements: a record of the second program is judged as a further one, and the
-    limits of its primary one are those under its ID and under the family's key of the organization, as the access
-    decision reads them (`agent_hub.models.access._program_reads`). `held`: the limits that hold for the keys of
-    every record (`access_keys`) and for the owner's own one, when the caller read them already (`limits.active`).
-    Nothing is read for no record."""
+    limits of every record are those of its ID (`limits.active`), as the access decision reads them. `held`: those that
+    hold for the IDs of the records, when the caller read them already. Nothing is read for no record."""
     if identities is not None and not identities:
         return []
     records = owner_records(connection, user) if identities is None else identities
@@ -265,11 +251,8 @@ def rows_for(
     # one read per program the user holds a primary record of (a primary one alone is a duplicate, `accounts`)
     held_primary = sorted({identity.kind for identity in records if identity.primary})
     duplicate = {kind for kind in held_primary if duplicate_owners(connection, [user], kind)}
-    # the limits the hub keeps centrally (ADR-818 section 6): a further record's by its ID, the primary record's by the
-    # owner's key (`limits.own_key`, ended by `limits.renewed`)
-    own = limits.own_key(user)
-    keys = {identity.id: access_keys(identity) for identity in records}
-    asked = [own, *(key for found in keys.values() for key in found)]
+    # the limits the hub keeps centrally (ADR-818 section 6), of every record by its ID (ADR-1892 section 6h)
+    asked = [str(identity.id) for identity in records]
     active = limits.active(connection, asked, now) if held is None else held
     read = {identity.id: readings.get(identity.id) for identity in records}
     # a record is listed only with an outcome of its measurement (ADR-1892 section 6d): its reading, its failure or both
@@ -281,7 +264,7 @@ def rows_for(
         failure = outcomes.beside(failed.get(identity.id), reading)
         if identity.id in unlisted or (reading is None and failure is None):
             continue
-        its = [limit for key in keys[identity.id] for limit in active.get(key, [])]
+        its = active.get(str(identity.id), [])
         blocked = blocked_since(its)
         if identity.primary and identity.kind == SUBSCRIPTION:
             state, fable = (
@@ -404,11 +387,10 @@ PROVIDER = "claude"
 """The provider family of the first program's records (`SUBSCRIPTION`)."""
 
 
-def record_keys(connection: Connection, owner: UUID, family: str, record: UUID) -> list[str]:
-    """The keys the limits of the owner's record `record` of `family` are kept under (`access_keys`); none when the
-    owner holds no such record of that family."""
+def holds(connection: Connection, owner: UUID, family: str, record: UUID) -> bool:
+    """Whether `owner` holds the record `record` of `family`."""
     identity = load_identity(connection, record, FAMILY_KINDS[family])
-    return [] if identity is None or identity.owner.id != owner else access_keys(identity)
+    return identity is not None and identity.owner.id == owner
 
 
 def family_reading(connection: Connection, owner: UUID | str, family: str | None) -> dict[str, Any] | None:

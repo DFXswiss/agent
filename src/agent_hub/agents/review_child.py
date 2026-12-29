@@ -323,8 +323,7 @@ def _access(
     ):
         if now is None:
             return subscription, None
-        own = limits.own_key(owner, family)
-        held = limits.active(connection, [own], now).get(own, [])
+        held = limits.of_own(connection, owner, kind, now)
         refusal = access.own_refusal(connection, owner, held, kind)
         if refusal is None and not review2_fallback.quota_used_up(
             connection, owner=owner, held=held, family=family, model=model, now=now
@@ -333,8 +332,8 @@ def _access(
         quota = refusal != access.TOKEN
         barred = refusal is None and not access.crosses(connection, owner, task)
 
-    def holders() -> Iterator[tuple[UUID, UUID | None, list[UUID], str]]:
-        """The organizations whose subscriptions of the family serve the reviewer, lazily, each with the record every
+    def holders() -> Iterator[tuple[UUID | None, list[UUID], str]]:
+        """The organizations whose subscriptions of the family serve the reviewer, lazily, of each the record every
         runner opens, its verified ones among that and the further ones (while `takes`) and the feature a device needs
         for the further ones: the task's own, then - for an admin's private organization, while `admin_on` - each it is
         served for, then what persons released for any of these; each read only when the ones before are missing or not
@@ -344,7 +343,7 @@ def _access(
         primary = access.org_record(connection, org, kind)
         further = shared.org_further(connection, org, kind)
         held = {org: _records(primary, further if further and takes(PROGRAM_RECORDS) else ())}
-        yield org, primary, _verified(connection, held, kind)[org], PROGRAM_RECORDS
+        yield primary, _verified(connection, held, kind)[org], PROGRAM_RECORDS
         admin = shared.admin_orgs(connection, org, owner, on=admin_on)  # no statement while it is off
         if admin:
             # the records and the volume bound from one statement, failing closed (ADR-1907 section 7a)
@@ -353,24 +352,22 @@ def _access(
             held = {UUID(served): _records(records.get(served), others.get(served, ())) for served in admin}
             verified = _verified(connection, held, kind)
             for served in admin:
-                yield UUID(served), records.get(served), verified[UUID(served)], PROGRAM_RECORDS
+                yield records.get(served), verified[UUID(served)], PROGRAM_RECORDS
         if takes(PROGRAM_PERSONAL):
-            # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
+            # all of them as one: whose they are makes no difference
             released: dict[UUID, list[UUID]] = {}
             lent = shared.lent(connection, [org, *admin], _platform(connection), kind, private=org)
             for item in shared.startable(connection, org, lent):
                 released.setdefault(item.owner, []).append(item.id)
             verified = _verified(connection, released, kind)
-            yield org, None, [record for records in verified.values() for record in records], PROGRAM_PERSONAL
+            yield None, [record for records in verified.values() for record in records], PROGRAM_PERSONAL
 
-    for holder, primary, found, needs in holders():
+    for primary, found, needs in holders():
         if not found:
             continue
         free = set(found)
         if now is not None:
-            free, used_up = review2_fallback.judged(
-                connection, found, primary, limits.own_key(holder, family), model=model, now=now
-            )
+            free, used_up = review2_fallback.judged(connection, found, model=model, now=now)
             quota = quota or used_up
         if free:
             return subscription if primary in free else replace(subscription, needs=needs), None

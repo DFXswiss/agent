@@ -286,9 +286,8 @@ def _release(found: datetime | None, now: datetime) -> datetime | None:
 def _own_refused(connection: Connection, user: UUID, now: datetime, program: str | None = None) -> bool:
     """The own subscription's current version is refused by its provider or needs a login (`access.own_refusal`): the
     first program's, or with `program` that of this provider family."""
-    key = limits.own_key(user, program)
     kind = access.record_kind("subscription", program)
-    held = limits.active(connection, [key], now).get(key, [])
+    held = limits.of_own(connection, user, kind, now)
     return access.own_refusal(connection, user, held, kind) is not None
 
 
@@ -364,23 +363,19 @@ def _verified(
     return [record for record in owners if judged[record] == verdict_rule.VERIFIED]
 
 
-def _entries(
-    connection: Connection, ids: Sequence[UUID], now: datetime, unnamed: Mapping[str, str] | None = None
-) -> list[dict[str, Any]]:
+def _entries(connection: Connection, ids: Sequence[UUID], now: datetime) -> list[dict[str, Any]]:
     """The subscriptions `ids` of an organization's pool, of either agent program, as pool entries with their newest
     reading (`subscription_quota`). One without a reading, or whose reading is unreadable, counts as usable: the hub's
     decision keeps it eligible and ranks it after every one with a figure (`agent_hub.models.access`, ADR-818 section
     4). The limit the hub keeps centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state:
-    `blocked`, `exhausted` until its end, or `deferred`. `unnamed`: by record the second key its limits are kept under
-    as well (`access._program_reads`)."""
-    also = {} if unnamed is None else unnamed
+    `blocked`, `exhausted` until its end, or `deferred`."""
     rows = connection.execute(SHARED_WITH, {"ids": list(ids)}).fetchall()
-    active = limits.active(connection, [*(record for record, _windows, _unreadable in rows), *also.values()], now)
+    active = limits.active(connection, [record for record, _windows, _unreadable in rows], now)
     # a record whose current version needs a login offers nothing, as the decision excludes it (`access.TOKEN`)
     stale = access.needing_login(connection, ids)
     found = []
     for record, windows, unreadable in rows:
-        limit = limits.state([*active.get(record, []), *active.get(also.get(record, ""), [])])
+        limit = limits.state(active.get(record, []))
         state = USABLE if limit is None else limit.kind
         found.append(
             {
@@ -543,8 +538,7 @@ def _family_pool(
     those the hub's verdict verifies (`_verified`). A further record counts while a device of `org` runs sessions on it
     (`shared.takes_further`, asked only when there may be one). So does one a person released for these organizations,
     by name or through the operator's pool, by the rule of the first program's (`shared.lent`), while a device of `org`
-    opens those, for one of the pool alone a platform device (`shared.startable`). The limits of the record every
-    runner of the program opens are kept under its organization's key of the family as well."""
+    opens those, for one of the pool alone a platform device (`shared.startable`)."""
     kind = access.record_kind("subscription", family)
     primary = access.org_record(connection, org, kind)
     unnamed = {} if primary is None else {primary: org}
@@ -558,9 +552,7 @@ def _family_pool(
             owners |= dict.fromkeys(others, UUID(owner))
     lent = shared_rule.lent(connection, [org, *admin], platform, kind, private=org)
     owners |= {release.id: release.owner for release in shared_rule.startable(connection, org, lent)}
-    records = _verified(connection, owners, platform, kind)
-    by_family = {str(record): limits.own_key(unnamed[record], family) for record in records if record in unnamed}
-    return _entries(connection, records, now, by_family)
+    return _entries(connection, _verified(connection, owners, platform, kind), now)
 
 
 def _family_models(

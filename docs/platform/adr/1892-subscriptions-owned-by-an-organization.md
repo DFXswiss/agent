@@ -513,7 +513,9 @@ The hub keeps the limits it makes of refusals (`access_limit`, [ADR-818](818-the
 Those of a further subscription stand under the record's ID, those of the subscription an order without an ID means under `own:<owner>` or `own:<family>:<owner>`.
 
 - **The record beside the key.** `access_limit.credential_id` names the record a limit under an owner's key holds for, for both programs, a person and an organization.
-  Whoever asks about a record asks by its ID and finds what is kept under either (`agent_hub.models.limits`).
+  Whoever asks about a record asks by its ID and finds what is kept under either (`agent_hub.models.limits`): the decision and its choices, the lists, the summary, the history, the measurements and what follows a reading.
+  A list of the ended limits therefore shows those of this record alone, no longer those of a record the owner held before it.
+- **The owner's key stays where it names an order.** That is the key a runner's facts are written under, the live sessions of an order without an ID, and the end of the blocks by a new login, which also ends those of the record it replaces.
 - **The database keeps it.** A trigger names the record of a new limit; two on the records move the open limits when another record becomes the one the key means, or a record is it no more.
   So an open limit is found by the key exactly when it is found by the record, whichever version of the hub wrote either.
 - **No limit begins, ends or changes.** The migration `20261229003400_access_limit_by_record` only fills the column; the keys stay.

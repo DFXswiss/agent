@@ -91,8 +91,6 @@ class Access:
     owner: UUID
     record: UUID
     reading: Mapping[str, Any] | None
-    marks: tuple[str, ...] = ()
-    """The other keys the hub keeps limits of it under: the family key of an organization's primary login."""
     needs: str | None = None
     """The feature a device needs to run a session on it (`shared.Release.needs`)."""
     pooled: bool = False
@@ -211,7 +209,7 @@ def _second(connection: Connection, org: UUID, platform: PlatformState | None) -
     it, the operator's pool included as for the first program (`shared.lent`); of all those the hub verified."""
     entry = BY_PROGRAM[SECOND]
     primary = access.org_record(connection, org, entry.kind)
-    held = [] if primary is None else [Access(SECOND, org, primary, None, (limits.own_key(org, entry.family),))]
+    held = [] if primary is None else [Access(SECOND, org, primary, None)]
     held += [
         Access(SECOND, org, record, None, needs=PROGRAM_RECORDS)
         for record in shared.org_further(connection, org, entry.kind)
@@ -230,13 +228,13 @@ def _judged(connection: Connection, now: datetime, items: Sequence[Access]) -> l
     """Each subscription as the access decision judges it (`access.candidates`), with its program: refused, used up,
     deferred or on probation, else free with its selection figure and its placements."""
     keys = [item.key for item in items]
-    held = limits.active(connection, [key for item in items for key in (item.key, *item.marks)], now)
+    held = limits.active(connection, keys, now)
     stale = access.needing_login(connection, [item.record for item in items])
     unproven = limits.probation(connection, keys, now)
     live = access.placements(connection, NOBODY, keys, unproven)
     judged = []
     for item in items:
-        marks = [limit for key in (item.key, *item.marks) for limit in held.get(key, [])]
+        marks = held.get(item.key, [])
         reason, until = (REFUSED, None) if item.key in stale else _state(item, marks, now)
         tried = live[item.key].tried
         if reason is None and tried is not None and tried + limits.PROBATION_SPACING > now:

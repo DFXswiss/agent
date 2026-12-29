@@ -11,11 +11,13 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.credentials.records import load_identity
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
-from agent_hub.models import limits
+from agent_hub.models import access, limits, occasions, quotas
 from agent_hub.scheduler import settings
 from agent_hub.subscription_kinds import SUBSCRIPTIONS
-from agent_hub.subscriptions import store
+from agent_hub.subscriptions import refusals, store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import LATER, T0, _decide, _further, _limit, _session, _settings
 
@@ -150,3 +152,62 @@ def test_the_sessions_of_an_order_without_an_id_are_found_by_the_record(keys: Ke
         assert limits.sessions_on(connection, [record]) == [UUID(session)]
         assert limits.sessions_on(connection, [_key(writer, kind)]) == [UUID(session)]
         assert limits.sessions_on(connection, [further]) == []
+
+
+@BOTH
+def test_every_reader_of_a_record_finds_what_is_kept_under_the_owners_key(keys: Keys, kind: str) -> None:
+    """By the owner (`limits.of_own`, `quotas.own_release`) and by the ID (`access.own_record`) the same limits."""
+    writer, session = keys.bill.scene.writer.id, _session(keys)
+    family = limits.OWN_FAMILIES[kind]
+    with keys.hub.pool.connection() as connection:
+        assert limits.of_own(connection, writer, kind, T0) == []
+    record = _stored(keys, writer, kind)
+    _limit(keys, _key(writer, kind), "exhausted", session, until=LATER)
+    _limit(keys, record, "blocked", session, identity="1")
+    _limit(keys, record, "blocked", session, identity="7")  # of a version the record does not hold
+    with keys.hub.pool.connection() as connection:
+        assert access.own_record(connection, UUID(writer), kind) == UUID(record)
+        held = limits.of_own(connection, writer, kind, T0)
+        assert sorted(held, key=lambda limit: limit.kind) == sorted(
+            limits.active(connection, [record], T0)[record], key=lambda limit: limit.kind
+        )
+        assert sorted(limit.kind for limit in held) == ["blocked", "exhausted"]
+        release = quotas.own_release(connection, UUID(writer), [], T0, blocked=False, program=family)
+        assert release == LATER
+
+
+@BOTH
+def test_the_history_of_a_record_names_its_limits_under_both_keys_and_no_others(keys: Keys, kind: str) -> None:
+    writer, session = keys.bill.scene.writer.id, _session(keys)
+    key = _key(writer, kind)
+    _limit(keys, key, "blocked", session, at=T0 - timedelta(hours=5))
+    keys.execute("UPDATE hub.access_limit SET ended_at = %s", T0 - timedelta(hours=4))  # of a login before the record
+    record = _stored(keys, writer, kind)
+    times = [T0 - timedelta(minutes=minutes) for minutes in (10, 20, 30)]
+    for at, under in zip(times, (key, record, key), strict=True):
+        _limit(keys, under, "exhausted", session, at=at, until=LATER)
+    _limit(keys, _further(keys, writer, 10, kind=kind), "deferred", session, until=LATER, identity="1")
+
+    with keys.hub.pool.connection() as connection:
+        identity = load_identity(connection, UUID(record), kind)
+        assert identity is not None
+        first = refusals.answer(connection, identity, UUID(writer), None, T0, size=2)
+        cursor = refusals.checked(first["next_cursor"])
+        second = refusals.answer(connection, identity, UUID(writer), cursor, T0, size=2)
+    assert (first["total"], second["total"], second["next_cursor"]) == (3, 3, None)
+    assert [item["at"] for item in (*first["limits"], *second["limits"])] == [format_time(at) for at in times]
+
+
+@BOTH
+def test_a_reading_of_the_record_serves_the_owners_sessions_without_an_access(keys: Keys, kind: str) -> None:
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+    _settings(keys, "subscription")
+    session = _session(keys)
+    order = _decide(keys, session, T0, applied=True)
+    assert order is not None
+    assert order.kind is None  # nobody holds a subscription
+    mine, theirs = _stored(keys, writer, kind), _stored(keys, reader, kind)
+    with keys.hub.pool.connection() as connection:
+        assert occasions.unserved(connection, [mine], keys.hub.config) == [UUID(session)]
+        assert occasions.unserved(connection, [_key(writer, kind)], keys.hub.config) == [UUID(session)]
+        assert occasions.unserved(connection, [theirs], keys.hub.config) == []

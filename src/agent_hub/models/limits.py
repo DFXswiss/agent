@@ -18,8 +18,8 @@ step (`agent_hub.models.access.own_step`).
 its owner and program the runner opens. A limit kept under such a key names that record in `credential_id`, which the
 database keeps (hub migration `20261229003400_access_limit_by_record`), so everything that asks about a record asks by
 its ID, whether or not it is the one such an order means: `active` and its readers, `read` and `sessions_on` take the
-ID and find what is kept under either. The key stays beside it: the order it was observed under, and what the previous
-hub code reads.
+ID and find what is kept under either, and `of_own` answers for a caller that knows only the owner. The key stays
+beside it: the order it was observed under, and what the previous hub code reads.
 
 `observe(connection, seen, now)` judges one observation and keeps it (`hub.access_observation`, with what the hub made
 of it as `effect`):
@@ -193,7 +193,7 @@ session has an order without an access, which neither of them finds.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -303,17 +303,20 @@ def own_key(owner: UUID | str, family: str | None = None) -> str:
 
 OWN_FAMILIES = {entry.kind: entry.family if REPORTS[entry.family].names_family else None for entry in SUBSCRIPTIONS}
 """The family in the key of an owner's own subscription (`own_key`) by the kind of its record."""
-_NAMED_OWN = "SELECT owner_id, kind FROM hub.credential WHERE id = ANY(%s::uuid[]) AND is_primary"
+_NAMED_OWN = (
+    "SELECT id::text, owner_id, kind FROM hub.credential WHERE id = ANY(%s::uuid[]) AND is_primary"
+    " AND (NOT %s OR owner_kind = 'user')"
+)
 
 
-def own_keys_of(connection: Connection, keys: Iterable[str]) -> list[str]:
-    """The keys of the orders without an ID that mean one of the records among `keys` (module docstring, "A limit is of
-    a record"): those of the primary ones, by the primary key of the records."""
-    records = [key for key in keys if RECORD_RE.fullmatch(key)]
+def own_keys_of(connection: Connection, keys: Iterable[str], *, persons: bool = False) -> dict[str, str]:
+    """The keys of the orders without an ID by the record among `keys` they mean (module docstring, "A limit is of a
+    record"): those of the primary ones, with `persons` of a person's alone, by the primary key of the records."""
+    records = sorted({key for key in keys if RECORD_RE.fullmatch(key)})
     if not records:
-        return []
-    rows = connection.execute(_NAMED_OWN, (records,)).fetchall()
-    return sorted(own_key(owner, OWN_FAMILIES[kind]) for owner, kind in rows if kind in OWN_FAMILIES)
+        return {}
+    rows = connection.execute(_NAMED_OWN, (records, persons)).fetchall()
+    return {record: own_key(owner, OWN_FAMILIES[kind]) for record, owner, kind in rows if kind in OWN_FAMILIES}
 
 
 def owned(key: str) -> tuple[str | None, str]:
@@ -387,6 +390,27 @@ every element with a regular expression in Python (ADR-1191, as `agent_hub.audit
 records go as one array literal, which needs no quotes."""
 
 
+_OF_OWN = (
+    "SELECT c.id::text AS key, " + _SHOWN + " AS session, l.id FROM hub.credential c"
+    " JOIN hub.access_limit l ON l.access_key = c.id::text"
+    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND l.ended_at IS NULL AND l.at <= %(now)s"
+    " AND (l.until IS NULL OR l.until > %(now)s) AND (l.identity IS NULL OR l.identity = c.version::text)"
+    " UNION ALL SELECT c.id::text, " + _SHOWN + ", l.id FROM hub.credential c"
+    " JOIN hub.access_limit l ON l.credential_id = c.id"
+    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND l.ended_at IS NULL AND l.at <= %(now)s"
+    " AND (l.until IS NULL OR l.until > %(now)s) ORDER BY at, id"
+)
+"""`_ACTIVE` of the one record of an owner and a kind an order without an ID means: one probe of the unique index
+`credential_owner_primary`, then its limits by `access_limit_key` and `access_limit_record_open`."""
+
+
+def of_own(connection: Connection, owner: UUID | str, kind: str, now: datetime) -> list[Limit]:
+    """The limits that hold at `now` for the owner's record of `kind` an order without an ID means (`active` of its
+    ID), for a caller that asks by the owner; none without such a record."""
+    rows = connection.execute(_OF_OWN, {"owner": owner, "kind": kind, "now": now}).fetchall()
+    return [Limit(*row[:7]) for row in rows]
+
+
 def active(connection: Connection, keys: Iterable[str], now: datetime) -> dict[str, list[Limit]]:
     """The limits of `keys` that hold at `now` (module docstring), oldest first per key."""
     return active_sent(connection, keys, now)()
@@ -428,15 +452,6 @@ def states_in(held: dict[str, list[Limit]]) -> dict[str, Limit]:
     """`states` over the limits that hold, as `active` reads them (one read serves the states and the marks)."""
     found = {key: state(limits) for key, limits in held.items()}
     return {key: limit for key, limit in found.items() if limit is not None}
-
-
-def states_of(connection: Connection, keys: Mapping[str, Sequence[str]], now: datetime) -> dict[str, Limit]:
-    """`state` of each subscription of `keys` over the limits of every access key it is kept under (one read for all of
-    them): a record of an organization under its ID, the primary one of a further program under the family's key of the
-    organization as well (`own_key` with the family), as the access decision joins them."""
-    held = active(connection, [key for named in keys.values() for key in named], now)
-    found = {name: state([limit for key in named for limit in held.get(key, [])]) for name, named in keys.items()}
-    return {name: limit for name, limit in found.items() if limit is not None}
 
 
 def of(connection: Connection, key: str, now: datetime) -> Limit | None:
@@ -962,7 +977,7 @@ def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> 
     before it (`_OWN_WORKS`), when it shows the access used up (`full`) a streak mark made before it, and when it shows
     the access free a mark from a provider's `retry_after` made before it. A record also ends what is kept of it under
     its owner's key (`own_keys_of`), by the rules of that key. The number of limits it ended."""
-    ended = sum(read(connection, own, fetched, full=full) for own in own_keys_of(connection, [key]))
+    ended = sum(read(connection, own, fetched, full=full) for own in own_keys_of(connection, [key]).values())
     if full:
         ended += connection.execute(
             "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = %s"
@@ -1214,7 +1229,7 @@ def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = 
     wanted = sorted(set(keys))
     if not wanted:
         return []
-    wanted = sorted({*wanted, *own_keys_of(connection, wanted)})
+    wanted = sorted({*wanted, *own_keys_of(connection, wanted).values()})
     rows = connection.execute(_SESSIONS, sessions_values(wanted, waiting=waiting)).fetchall()
     return [UUID(str(row[0])) for row in rows]
 

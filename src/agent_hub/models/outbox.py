@@ -126,6 +126,7 @@ from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
 from agent_hub.subscriptions import store
+from agent_hub.subscriptions.reported import kind_of
 from agent_hub.usage import binding
 
 RENEWED = "renewed"
@@ -191,8 +192,8 @@ def operator_quota(item: ItemContext, _body: OperatorQuotaBody) -> None:
 
 def quota_read(item: ItemContext, body: QuotaBody) -> None:
     """After the usage area stored a reading of a subscription (module docstring): the limits and the sessions on
-    it - for a reading of a further program's own login (`family`) under that family's own key
-    (`limits.own_key(owner, family)`, `own:<family>:<owner>`), never the first program's. While `multi_agent` is off
+    it, by the ID of the record the reading is of (`_measured`): of a further program's (`family`) that program's
+    record, never the first one's. While `multi_agent` is off
     such a reading is ignored here as in the usage area's handler (`binding.family_ignored`): it ends no limit and
     leaves no decision. A reading of the owner's own subscription the usage endpoint refused (`unavailable`) ends no
     limit either, but the usage area kept it in the place of the record's windows read before it
@@ -200,37 +201,35 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     login - a new version is polled at once - no longer hold its sessions, so the hub decides again for the sessions
     that wait on it.
 
-    A reading that names its record beside the family (`subscription_id`) is read under the keys of exactly that record
-    (`agent_hub.subscriptions.store.record_keys`); nothing follows when the owner holds no such record.
-
-    A reading of a family without a named record whose owner is an organization holding the family's subscription as its
-    primary record (`access.org_record`, ADR-1882 as amended on 2026-12-21) is the reading of that record as well: its
-    sessions are ordered under the record's ID (`access._program_reads`), so the reading is applied to the record's
-    key too (`limits.read`, `limits.sessions_on`, `_serve`; module docstring of `agent_hub.models.limits`, "A record
-    that works again").
+    A reading that names its record beside the family (`subscription_id`) is of exactly that record; nothing follows
+    when the owner holds no such record (`agent_hub.subscriptions.store.holds`). One that names none is of the record an
+    order without an ID means (`access.own_record`), a person's and an organization's alike: the limits and the sessions
+    of a record are found by its ID, also those under its owner's key (`limits.read`, `limits.sessions_on`, `_serve`;
+    module docstring of `agent_hub.models.limits`, "A limit is of a record", "A record that works again").
 
     A report the usage area dropped (`ItemContext.dropped`), such as a late one about the login before the stored one,
     ends no limit of the stored one and leaves no decision."""
     if item.dropped or binding.family_ignored(body.family) or body.failure is not None or body.unopened is not None:
         # a failed measurement or a record the device could not open read nothing: no limit ends and no decision follows
         return
-    keys: list[str]
-    if body.family is not None:
-        owner = UUID(str(body.owner_id))
-        if body.subscription_id is not None:
-            keys = store.record_keys(item.connection, owner, body.family, UUID(body.subscription_id))
-        else:
-            keys = [limits.own_key(body.owner_id, body.family)]
-            held = access.org_record(item.connection, owner, f"{body.family}_subscription")
-            keys += [] if held is None else [str(held)]
-    else:
-        keys = [body.subscription_id or limits.own_key(body.owner_id)]
+    keys = _measured(item, body)
     if body.unavailable:
         if body.subscription_id is None or body.family is not None:
             _again(item, access.READING, limits.sessions_on(item.connection, keys, waiting=True))
         return
     windows = [entry.model_dump() for entry in body.windows]
     _read(item, [(key, windows, moment(body.fetched_at)) for key in keys])
+
+
+def _measured(item: ItemContext, body: QuotaBody) -> list[str]:
+    """The ID of the record a reading is of (`quota_read`), none without such a record."""
+    owner = UUID(str(body.owner_id))
+    if body.subscription_id is None:
+        record = access.own_record(item.connection, owner, kind_of(body.family))
+        return [] if record is None else [str(record)]
+    if body.family is not None and not store.holds(item.connection, owner, body.family, UUID(body.subscription_id)):
+        return []
+    return [body.subscription_id]
 
 
 def _online(item: ItemContext) -> relay.Online:

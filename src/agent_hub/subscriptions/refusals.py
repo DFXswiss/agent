@@ -6,9 +6,8 @@ of a session's gateway that made one (`hub.access_observation`); nothing deletes
 for the owner of a subscription record, newest first (`at`, then the limit's ID), `PAGE` limits at a time with
 `next_cursor`:
 
-- the access keys of the record (`store.access_keys`): the record's ID for a further subscription, `own:<owner>` for the
-  primary record (`limits.own_key`; ADR-818 section 6), and for an organization's primary subscription of the second
-  program its ID and the family's key of the organization (ADR-1882);
+- the limits of the record, whichever key they are kept under (ADR-1892 section 6h): those whose access key is its ID
+  and those kept under its owner's key that name it (`hub.access_limit.credential_id`, `agent_hub.models.limits`);
 - per limit its `kind` (`blocked`, `exhausted`, `deferred`, `refused_model`, `runner_refused`), `at`, `until`, the
   `model` of a `refused_model`, the `reason` (the runner's reason of a `runner_refused`, `retry_after` of a mark from a
   provider's wait), the record version it was made for (`identity`; a limit of the primary record names none), and the
@@ -44,7 +43,6 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.models import limits
 from agent_hub.orgs import rights
-from agent_hub.subscriptions.store import access_keys
 
 Connection = psycopg.Connection[Any]
 
@@ -62,10 +60,15 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 _LIMITS = (
     "SELECT l.id, l.kind, l.at, l.until, l.ended_at, l.ended_by, l.model, l.reason, l.identity,"
     " l.session_id, l.device_id, o.status, s.task_id, s.wg_id, s.org_id, l.access_key"
-    " FROM (SELECT x.* FROM unnest(%(keys)s::text[]) AS k(key) CROSS JOIN LATERAL (SELECT * FROM hub.access_limit a"
-    " WHERE a.access_key = k.key AND (%(at)s::timestamptz IS NULL OR a.at < %(at)s"
-    " OR (a.at = %(at)s AND a.id < %(id)s)) ORDER BY a.at DESC, a.id DESC LIMIT %(limit)s) x"
-    " ORDER BY x.at DESC, x.id DESC LIMIT %(limit)s) l"
+    " FROM (SELECT x.* FROM ("
+    + " UNION ALL ".join(
+        "(SELECT a.* FROM hub.access_limit a WHERE "
+        + named
+        + " AND (%(at)s::timestamptz IS NULL OR a.at < %(at)s OR (a.at = %(at)s AND a.id < %(id)s))"
+        " ORDER BY a.at DESC, a.id DESC LIMIT %(limit)s)"
+        for named in ("a.access_key = %(record)s::text", "a.credential_id = %(record)s::uuid")
+    )
+    + ") x ORDER BY x.at DESC, x.id DESC LIMIT %(limit)s) l"
     " LEFT JOIN LATERAL (SELECT x.status FROM hub.access_observation x WHERE l.kind <> 'runner_refused'"
     " AND x.session_id = l.session_id AND x.access_key = l.access_key AND x.at = l.at"
     " AND x.received_at = l.created_at AND x.status <> 'success'"
@@ -73,15 +76,18 @@ _LIMITS = (
     " LEFT JOIN hub.session s ON s.id = l.session_id"
     " ORDER BY l.at DESC, l.id DESC"
 )
-"""The limits of a record's access keys, newest first, after the cursor `(at, id)` (none: from the newest): at most one
-page of each key by its index, then the page of them all. `ended_by` is the
+"""The limits of a record, newest first, after the cursor `(at, id)` (none: from the newest): at most one page of those
+under its ID and one of those that name it, each by its index (`access_limit_key`, `access_limit_record_at`), then the
+page of them all. `ended_by` is the
 column of `20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`, and
 `limits.renewed_marks` for an `exhausted` mark of the primary record a new version ended) set."""
 _TOTAL = (
-    "SELECT count(*) FROM (SELECT 1 FROM unnest(%s::text[]) AS k(key) JOIN hub.access_limit a ON a.access_key = k.key"
-    " LIMIT %s) AS c"
+    "SELECT count(*) FROM (SELECT 1 FROM ("
+    "(SELECT 1 FROM hub.access_limit a WHERE a.access_key = %(record)s::text LIMIT %(most)s) UNION ALL"
+    " (SELECT 1 FROM hub.access_limit a WHERE a.credential_id = %(record)s::uuid LIMIT %(most)s)) AS u"
+    " LIMIT %(most)s) AS c"
 )
-"""The number of a record's limits, from the index `access_limit_key` and at most the bound (`TOTAL_MAX` + 1)."""
+"""The number of a record's limits, from the two indexes of `_LIMITS` and at most the bound (`TOTAL_MAX` + 1)."""
 
 
 @dataclass(frozen=True)
@@ -211,7 +217,7 @@ def answer(
     the caller reads in the same snapshot as the page (`agent_hub.db.snapshot`)."""
     limit = PAGE if size is None else size
     values = {
-        "keys": access_keys(identity),
+        "record": str(identity.id),
         "at": None if cursor is None else cursor.at,
         "id": None if cursor is None else cursor.id,
         "limit": limit + 1,
@@ -228,7 +234,7 @@ def answer(
     last = page[-1] if len(rows) > limit else None
     total = {}
     if size is not None:
-        counted = connection.execute(_TOTAL, (access_keys(identity), TOTAL_MAX + 1)).fetchone()
+        counted = connection.execute(_TOTAL, {"record": str(identity.id), "most": TOTAL_MAX + 1}).fetchone()
         assert counted is not None  # an aggregate always answers one row
         total = {"total": int(counted[0])}
     return {

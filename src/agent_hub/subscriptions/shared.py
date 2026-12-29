@@ -361,9 +361,6 @@ class Shared:
     """False for a login of a further program (not an organization's primary one) while no device of the organizations
     it is released for runs sessions on it (`unopened`, ADR-1882): the lists show it, because it exists, as not usable
     (`agent_hub.models.quotas.unopened`)."""
-    primary: bool = False
-    """A login of a further program that is the organization's primary one: the hub keeps the marks of the family's key
-    of the organization (`agent_hub.models.limits.own_key` with the family) for it as well."""
 
     @classmethod
     def of(cls, release: Release) -> Shared:
@@ -419,14 +416,7 @@ def shown(connection: Connection, releases: Sequence[Release]) -> list[Shared]:
     """The releases as the lists show them (`usable_by`, `agent_hub.subscriptions.summary.org_rows`), in their order:
     each with its kind and whether a device opens it."""
     without = unopened(connection, releases)
-    return [
-        replace(
-            Shared.of(release),
-            opened=release.id not in without,
-            primary=release.primary and release.family() is not None,
-        )
-        for release in releases
-    ]
+    return [replace(Shared.of(release), opened=release.id not in without) for release in releases]
 
 
 def unopened(connection: Connection, releases: Sequence[Release]) -> set[UUID]:

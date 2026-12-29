@@ -185,9 +185,12 @@ through the index `audit_actor_at`."""
 _OWN_REFUSED = (
     "SELECT DISTINCT l.device_id::text, o.key FROM unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
     " JOIN hub.credential c ON c.owner_id = %(owner)s::uuid AND c.kind = o.kind AND c.is_primary"
-    " JOIN hub.access_limit l ON l.access_key = o.key AND l.kind = 'runner_refused'"
-    " AND l.device_id = ANY(%(devices)s::uuid[]) AND l.reason = ANY(%(refusals)s) AND l.at >= c.updated_at"
+    " CROSS JOIN LATERAL (SELECT x.device_id, x.kind, x.reason, x.at FROM hub.access_limit x"
+    " WHERE x.credential_id = c.id AND x.at >= c.updated_at"
+    " UNION ALL SELECT x.device_id, x.kind, x.reason, x.at FROM hub.access_limit x"
+    " WHERE x.access_key = o.key AND x.credential_id IS NULL AND x.at >= c.updated_at) l"
     " JOIN hub.device_presence p ON p.device_id = l.device_id AND l.at >= p.connected_at"
+    " WHERE l.kind = 'runner_refused' AND l.device_id = ANY(%(devices)s::uuid[]) AND l.reason = ANY(%(refusals)s)"
     " UNION SELECT p.device_id::text, o.key FROM hub.device_presence p"
     " CROSS JOIN unnest(%(keys)s::text[], %(kinds)s::text[]) o(key, kind)"
     " JOIN hub.credential c ON c.owner_id = %(owner)s::uuid AND c.kind = o.kind AND c.is_primary"
@@ -199,12 +202,13 @@ _OWN_REFUSED = (
 )
 """`(device, key)` for every own access of the session's owner (`key` its limit key, `kinds` its credential kind) whose
 current primary record the device's runner refused since the record was stored and since the device's current
-connection: an order of it (`runner_refused` for a reason of the device, as `_ORDERED`, kept under the own key without
-a version, so compared with the record's `updated_at`; no time ends it, Review 1 of #1992 at b07cbe5d) or a fetch of
-it within `REJECTED_SECONDS` (`runner.inbound_rejected` with the source `credential` and the target
-`<owner>:<kind>`, written by `agent_runner.credentials.cache.fetch`). Read through `access_limit_key`, and through
-`audit_actor_at` per device and key from the latest of `since`, its connection and the record's version: a `LATERAL`
-read with `LIMIT 1`, which stops at the first refusal and which the planner cannot turn into a join over every refusal
+connection: an order of it (`runner_refused` for a reason of the device, as `_ORDERED`, that names the subscription's
+record or is kept under the own key of an API key, without a version, so compared with the record's `updated_at`; no
+time ends it, Review 1 of #1992 at b07cbe5d) or a fetch of it within `REJECTED_SECONDS` (`runner.inbound_rejected`
+with the source `credential` and the target `<owner>:<kind>`, written by `agent_runner.credentials.cache.fetch`). Read
+through `access_limit_record_at` and `access_limit_key`, and through `audit_actor_at` per device and key from the latest
+of `since`, its connection and the record's version: a `LATERAL` read with `LIMIT 1`, which stops at the first refusal
+and which the planner cannot turn into a join over every refusal
 (a join of the refusals with the devices took 36 ms at the volume of `test_placement_routes_timing.py`, an `EXISTS`
 115 ms at the volume of `test_reach_timing.py` as a merge semi-join over a scan of the audit rows)."""
 
@@ -341,8 +345,7 @@ def _own_serves(
 
     person = UUID(str(asked.owner))
     family = None if walk.program is None else walk.program.family
-    key = limits.own_key(str(person), family)
-    held = limits.active(connection, [key], now).get(key, [])
+    held = limits.of_own(connection, person, walk.own_kind, now)
     if access.own_refusal(connection, person, held, walk.own_kind) is not None:
         return False
     if family is None:

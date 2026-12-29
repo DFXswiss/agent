@@ -61,7 +61,7 @@ from agent_hub.models import limits
 from agent_hub.models.quotas import further_usage, own_usage
 from agent_hub.monitoring.rollup import BUCKET_SECONDS, ROLLUP_RETENTION, bucket_start
 from agent_hub.subscriptions import steps
-from agent_hub.subscriptions.store import FAMILY_KINDS, access_keys, family_records, reading_of, readings_of
+from agent_hub.subscriptions.store import FAMILY_KINDS, family_records, reading_of, readings_of
 
 Connection = psycopg.Connection[Any]
 SAMPLE_SECONDS = BUCKET_SECONDS
@@ -116,8 +116,9 @@ def record_reading(connection: Connection, owner: UUID, record: UUID) -> None:
     at = parse_time(reading["fetched_at"])
     windows = reading["windows"]
     if identity.primary:
-        state = own_usage(connection, owner, windows, at)
-        fable = own_usage(connection, owner, windows, at, fable=True)
+        kept = limits.active(connection, [str(record)], at).get(str(record), [])
+        state = own_usage(connection, owner, windows, at, held=kept)
+        fable = own_usage(connection, owner, windows, at, fable=True, held=kept)
         limit = connection.execute(OBSERVED_LIMIT, (record,)).fetchone()
         if limit is not None and limit[0] is None:
             # limited without a known end: used up for an unknown time, whatever a window's reset (module docstring)
@@ -181,8 +182,8 @@ def store_sample(
 def record_program_reading(connection: Connection, owner: UUID, family: str, record: UUID) -> None:
     """The sample of exactly the owner's record `record` of a further program's `family`, after a `quota` item that
     names both (module docstring): its newest reading with the states every reader of the record sees
-    (`store.rows_for`), by the limits kept under its keys (`store.access_keys`) at the reading's time. Nothing without
-    the record or a reading."""
+    (`store.rows_for`), by the limits the hub keeps of it at the reading's time. Nothing without the record or a
+    reading."""
     kind = FAMILY_KINDS[family]
     identity = load_identity(connection, record, kind)
     if identity is None or identity.owner.id != owner:
@@ -191,8 +192,7 @@ def record_program_reading(connection: Connection, owner: UUID, family: str, rec
     if reading is None:
         return
     at, windows = parse_time(reading["fetched_at"]), reading["windows"]
-    held = limits.active(connection, access_keys(identity), at)
-    limit = limits.state([found for of_key in held.values() for found in of_key])
+    limit = limits.of(connection, str(record), at)
     store_sample(
         connection,
         record,
@@ -209,8 +209,8 @@ def record_program_reading(connection: Connection, owner: UUID, family: str, rec
 def record_family_reading(connection: Connection, owner: UUID, family: str) -> None:
     """The sample of the owner's primary subscription login of a further program's `family` after a `quota` item with
     `family` (module docstring): its newest reading as `store.family_records` gives it, with the states by the rule of
-    a further subscription (`further_usage`) and the limit the hub keeps under the family's own key at the reading's
-    time (`limits.own_key(owner, family)`, `own:<family>:<owner>`) - the state the summary's row of it shows
+    a further subscription (`further_usage`) and the limit the hub keeps of the record at the reading's
+    time (`limits.of`) - the state the summary's row of it shows
     (`agent_hub.subscriptions.summary.program_rows`). Kept with that record's ID, never with a record of the first
     program; nothing without the record or a reading."""
     own = [item for item in family_records(connection, owner) if item.identity.primary]
@@ -220,7 +220,7 @@ def record_family_reading(connection: Connection, owner: UUID, family: str) -> N
     reading = found.reading
     at = parse_time(reading["fetched_at"])
     windows = reading["windows"]
-    limit = limits.of(connection, limits.own_key(owner, family), at)
+    limit = limits.of(connection, str(found.identity.id), at)
     store_sample(
         connection,
         UUID(str(found.identity.id)),

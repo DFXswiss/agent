@@ -117,7 +117,7 @@ KEY_FAMILY = {
     for item in combinations.ALLOWED
     if item.kind == combinations.SUBSCRIPTION and item.program in FAMILY
 }
-"""The family in the key an own access of the program keeps its limits under (`limits.own_key`)."""
+"""The family in the key of an order of the program's own access (`limits.own_key`)."""
 LOGINS = [kind for program, kind in SUBSCRIPTIONS.items() if KEY_FAMILY[program] is not None]
 """The kinds of the subscriptions an organization holds as a login of a further program (`shared.ORG_HELD`)."""
 OPENS = shared.OPENS
@@ -234,15 +234,14 @@ class Device:
 
 @dataclass(frozen=True)
 class Access:
-    """One subscription that takes part: the record `record` of `owner`, its limits under `key` and `marks`."""
+    """One subscription that takes part: the record `record` of `owner`, under `key` in the orders: its ID, or for the
+    creator's own one the key of an order without an ID (`limits.own_key`)."""
 
     program: str
     key: str
     owner: UUID
     record: UUID
     reading: Mapping[str, Any] | None
-    marks: tuple[str, ...] = ()
-    """The other keys the hub keeps limits of it under: the family key of an organization's primary login."""
     needs: str | None = None
     """The feature of `OPENS` a device needs to run a session on it (`shared.Release.needs`)."""
     own: bool = False
@@ -635,9 +634,8 @@ def _verified(connection: Connection, asked: Asked, logins: list[Access]) -> lis
 
 def _login(record: UUID, org: UUID, kind: str, primary: bool) -> Access:
     entry = subscription_kinds.BY_KIND[kind]
-    marks = (limits.own_key(org, entry.family),) if primary else ()
     needs = None if primary else PROGRAM_RECORDS
-    return Access(entry.program, str(record), org, record, None, marks, needs, named=frozenset({str(org)}))
+    return Access(entry.program, str(record), org, record, None, needs, named=frozenset({str(org)}))
 
 
 def _runs(features: Sequence[str], *, window: bool) -> frozenset[str]:
@@ -702,7 +700,7 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
 
 
 def _key(asked: Asked, program: str, name: str, source: str) -> str:
-    """The key the limits of a candidate are kept under (`Draft.key`): a record of an organization under its ID."""
+    """The key an order of the candidate has (`Draft.key`): the ID of a record of an organization."""
     return limits.own_key(asked.user, KEY_FAMILY[program]) if source == access.OWN else name
 
 
@@ -769,11 +767,11 @@ def _judged(
     session would run, or deferred - else free."""
     if not items:
         return []
-    held = limits.active(connection, [key for item in items for key in (item.key, *item.marks)], asked.now)
+    held = limits.active(connection, [str(item.record) for item in items], asked.now)
     stale = access.needing_login(connection, [item.record for item in items])
     found = []
     for item in items:
-        marks = [limit for key in (item.key, *item.marks) for limit in held.get(key, [])]
+        marks = held.get(str(item.record), [])
         # a device whose runner refused it could not start a session on it
         on = {device for device in seen.on(item) if limits.refused_by(marks, {device}, asked.now) is None}
         # without any device nobody can say who opens an own one: only its limits and its reading judge it

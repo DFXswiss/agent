@@ -219,14 +219,13 @@ def own_release(
     `401`/`403` that blocks it) counts like the one its measuring device reported: the later release of both.
     Without `blocked` a block of the record does not count: the release besides the block, which the decision and the
     model picker read next to the block itself (`agent_hub.models.access.own_step`, `own_refusal`) - "My
-    subscriptions" shows the block. `held`: the limits that hold for `limits.own_key`, when the caller read them
-    already (`limits.active`). `program`: the provider family of a further agent program whose subscription `windows`
-    are of; its limits are those of the family's key, and no device reports an observed one of it."""
+    subscriptions" shows the block. `held`: the limits that hold for the record, when the caller read them already
+    (`limits.active` of its ID, else `limits.of_own`). `program`: the provider family of a further agent program whose
+    subscription `windows` are of; no device reports an observed limit of it."""
     limit = connection.execute(OWN_LIMIT, (user, kind_of(None))).fetchone() if program is None else None
     until = None if limit is None else limit[1]
     found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]
-    key = limits.own_key(user, program)
-    kept = limits.active(connection, [key], now).get(key, []) if held is None else held
+    kept = limits.of_own(connection, user, kind_of(program), now) if held is None else held
     central = limits.state([item for item in kept if blocked or item.kind != limits.BLOCKED])
     if central is not None:
         found.append(subscription_state(windows, now, limited=True, until=central.until, fable=fable, family=family))

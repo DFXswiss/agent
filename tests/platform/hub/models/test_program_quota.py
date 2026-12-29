@@ -284,7 +284,7 @@ def test_a_record_of_another_owner_or_program_keeps_no_reading(keys: Keys, org_r
     for record in (others, RECORD):
         assert _of_record(keys, record, 60) == ("ok", None)
         with keys.hub.pool.connection() as connection:
-            assert store.record_keys(connection, UUID(keys.org), FAMILY, UUID(record)) == []
+            assert store.holds(connection, UUID(keys.org), FAMILY, UUID(record)) is False
     assert _kept(keys, "subscription_quota") == {}
     assert _kept(keys, "subscription_sample") == {}
 

@@ -313,7 +313,7 @@ class Program:
 
     @property
     def primary(self) -> bool:
-        """As `shared.Shared.primary`: the primary record of the organization that holds it."""
+        """The primary record of the organization that holds it."""
         return self.release.primary
 
 

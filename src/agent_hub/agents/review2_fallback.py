@@ -176,21 +176,18 @@ def _limited(held: Iterable[Any], model: str | None) -> bool:
 def judged(
     connection: Connection,
     records: Sequence[UUID],
-    primary: UUID | None,
-    primary_key: str,
     *,
     model: str | None,
     now: datetime,
 ) -> tuple[set[UUID], bool]:
     """The usable ones among the verified records `records` of one organization (ADR-1882,
-    `review_child._verified`), and whether another one is used up: each by `quota_used_up`'s rule over its own limits -
-    the `primary` one also over those of the family's key `primary_key` - and its own newest reading. One that needs a
-    login (`access.NEEDS_LOGIN`) is neither usable nor used up. Three statements for all of them, never one per record
-    (ADR-1191)."""
+    `review_child._verified`), and whether another one is used up: each by `quota_used_up`'s rule over its own limits
+    and its own newest reading. One that needs a login (`access.NEEDS_LOGIN`) is neither usable nor used up. Three
+    statements for all of them, never one per record (ADR-1191)."""
     from agent_hub.models import access, limits, quotas  # noqa: PLC0415 - as in `quota_used_up`
     from agent_hub.subscriptions.store import readings_of  # noqa: PLC0415 - the same
 
-    active = limits.active(connection, [*(str(record) for record in records), primary_key], now)
+    active = limits.active(connection, [str(record) for record in records], now)
     needing = access.needing_login(connection, records)
     readings = readings_of(connection, records)
     usable: set[UUID] = set()
@@ -198,10 +195,9 @@ def judged(
     for record in records:
         if str(record) in needing:
             continue
-        held = [*active.get(str(record), []), *(active.get(primary_key, []) if record == primary else [])]
         reading = readings.get(record)
         spent = reading is not None and quotas.subscription_state(reading["windows"], now) is not None
-        if spent or _limited(held, model):
+        if spent or _limited(active.get(str(record), []), model):
             used_up = True
         else:
             usable.add(record)

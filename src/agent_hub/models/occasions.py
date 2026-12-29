@@ -265,8 +265,8 @@ def _with_private(connection: Connection, served: Iterable[str], config: HubConf
 
 def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> list[UUID]:
     """The live sessions without an access that a new reading of the accesses `keys` (`limits.ACCESS_KEY`) may serve,
-    by ID: for an owner's own subscription (`own:<owner>`, or `own:<family>:<owner>` of a further program's family)
-    the owner's sessions; for a further subscription the sessions of the organizations the one rule releases it for
+    by ID: for the subscription an owner's order without an ID means (`limits.own_keys_of`, also named by such a key
+    itself) the owner's sessions; for any other one the sessions of the organizations the one rule releases it for
     (`released_in`, as `_waiting_for`). An order without an access is no placement and names no access key
     (`access.applies`), so no reading of an access leads to its session by that key. The platform log is verified only
     when a session without an access exists and a key needs it."""
@@ -274,9 +274,11 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     if not orgs:
         return []
     # `own:<owner>` and a further program's `own:<family>:<owner>` alike: the owner (`limits.owned`)
-    owners = sorted({limits.owned(key)[1] for key in keys if key.startswith(limits.OWN)})
+    own = limits.own_keys_of(connection, keys, persons=True)
+    owners = sorted({limits.owned(key)[1] for key in (*keys, *own.values()) if key.startswith(limits.OWN)})
     found = set(_sessions(connection, _WITHOUT_OF, owners))
-    records = {key for key in keys if limits.RECORD_RE.fullmatch(key)}
+    # a person's primary record is released to no organization (`shared.RELEASABLE`)
+    records = {key for key in keys if limits.RECORD_RE.fullmatch(key) and key not in own}
     if records:
         platform = platform_state(connection, config.platform_root_key)
         asked = _asked(connection, orgs, config)

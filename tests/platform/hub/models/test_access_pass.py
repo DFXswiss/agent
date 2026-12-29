@@ -83,12 +83,14 @@ def test_a_pass_answers_an_owners_record_from_what_it_read(keys: Keys, subscript
     owner = UUID(keys.bill.scene.writer.id)
     kept: dict[Any, Any] = {}
     with keys.hub.pool.connection() as connection:
-        first = access.has_record(connection, owner, subscription_kind, kept)
-        assert kept == {("record", owner, subscription_kind): first}
+        assert access.own_record(connection, owner, subscription_kind, kept) is None
+        assert kept == {("record", owner, subscription_kind): None}
         # the pass reads it no more: what it kept is the answer
-        kept[("record", owner, subscription_kind)] = not first
-        assert access.has_record(connection, owner, subscription_kind, kept) is (not first)
-        assert access.has_record(connection, owner, subscription_kind) is first
+        held = uuid4()
+        kept[("record", owner, subscription_kind)] = held
+        assert access.own_record(connection, owner, subscription_kind, kept) == held
+        assert access.own_record(connection, owner, subscription_kind) is None
+        assert access.has_record(connection, owner, subscription_kind) is False
 
 
 @each_kind()

@@ -337,7 +337,7 @@ def test_the_figure_of_some_devices_counts_the_operators_pool_only_with_a_platfo
 def test_a_limit_of_the_primary_record_of_the_second_program_counts_under_both_keys(
     keys: Keys, family_key: bool
 ) -> None:
-    """`limits.states_of`: the hub keeps a limit of the primary record under its ID or under the family's key of the
+    """`limits.states`: the hub keeps a limit of the primary record under its ID or under the family's key of the
     organization; the figure counts either as it counts one of the first program's subscriptions."""
     first = _further(keys, keys.bill.scene.writer.id, 30)
     primary = org_further(keys, keys.bill.scene.admin, 30, "openai_subscription", primary=True)

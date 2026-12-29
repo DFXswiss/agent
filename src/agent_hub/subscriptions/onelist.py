@@ -43,7 +43,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered
 from agent_hub.models import limits
 from agent_hub.subscriptions import choice
-from agent_hub.subscriptions.store import access_keys, placed, rows_for
+from agent_hub.subscriptions.store import placed, rows_for
 
 Connection = psycopg.Connection[Any]
 ONE = "one"
@@ -75,8 +75,8 @@ def records_of(connection: Connection, owner: UUID, *, programs: bool) -> list[I
 
 @dataclass(frozen=True)
 class Read:
-    """What one transaction read of an owner's subscriptions: the records, the limits that hold for their keys
-    (`limits.active` of `store.access_keys`) and the rows of `store.rows_for`."""
+    """What one transaction read of an owner's subscriptions: the records, the limits that hold for their IDs
+    (`limits.active`) and the rows of `store.rows_for`."""
 
     identities: list[Identity]
     active: dict[str, list[limits.Limit]]
@@ -85,7 +85,7 @@ class Read:
 
 def read(connection: Connection, owner: UUID, now: datetime, identities: list[Identity]) -> Read:
     """The rows of `identities`, all of them records of `owner`, with the limits they were made from."""
-    active = limits.active(connection, (key for identity in identities for key in access_keys(identity)), now)
+    active = limits.active(connection, (str(identity.id) for identity in identities), now)
     return Read(identities, active, rows_for(connection, owner, now, identities, held=active))
 
 
@@ -143,7 +143,7 @@ def rows(connection: Connection, owner: UUID, found: Read) -> list[dict[str, Any
     for identity in sorted(found.identities, key=lambda item: (item.updated_at, item.id), reverse=True):
         row = shown.get(str(identity.id))
         if row is not None:
-            held = [limit for key in access_keys(identity) for limit in found.active.get(key, [])]
+            held = found.active.get(str(identity.id), [])
             listed.append(row_of(identity, row, held, uses.get(identity.id)))
     return listed
 

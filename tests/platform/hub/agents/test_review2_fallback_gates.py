@@ -287,8 +287,8 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     org, owner, record, task = UUID(int=11), UUID(int=12), UUID(int=13), UUID(int=14)
     asked: list[Any] = []
 
-    def judged(_connection: Any, records: Any, primary: Any, key: str, **_named: Any) -> tuple[set[UUID], bool]:
-        asked.append((records, primary, key))
+    def judged(_connection: Any, records: Any, **_named: Any) -> tuple[set[UUID], bool]:
+        asked.append(records)
         return (set(), True) if "org" in used_up.split() else (set(records), False)
 
     def has_record(_connection: Any, holder: UUID, kind: str) -> bool:
@@ -299,7 +299,7 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
         assert (who, where) == (owner, task)
         return crosses
 
-    monkeypatch.setattr(limits, "active", lambda *_: {})
+    monkeypatch.setattr(limits, "of_own", lambda *_: [])
     monkeypatch.setattr(shared, "org_further", lambda *_: ())
     _opening(monkeypatch)  # no device opens a further or a released record
     monkeypatch.setattr(accounts, "own_duplicate", lambda *_, opens, **_named: bool(opens))
@@ -320,7 +320,7 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     if served == "own":
         assert asked == []
     elif served == "org":
-        assert asked == [([record], record, limits.own_key(org, "openai"))]
+        assert asked == [[record]]
     # without a clock no limit is judged: the first record that is there
     combination, why = found(None)
     first = next((name for name in ("own", "org", "key") if name in holds.split()), None)

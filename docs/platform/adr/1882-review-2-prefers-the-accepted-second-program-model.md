@@ -930,7 +930,7 @@ While the switch `org_program_subscriptions` is off, neither a login nor a move 
 
 ### Built: the measurement
 
-1. `quota.family` names its record with `subscription_id` (`subscriptions.api` 10); the hub keeps the reading, the history and the limits with exactly that record (`agent_hub.subscriptions.store.record_keys`, `history.record_program_reading`).
+1. `quota.family` names its record with `subscription_id` (`subscriptions.api` 10); the hub keeps the reading, the history and the limits with exactly that record (`agent_hub.subscriptions.store.holds`, `history.record_program_reading`).
 2. The device the hub elects for the owner measures every record of the owner by its ID with the schedule of the first program's further records (`agent_runner.quota.program_quota`): one that does not answer or open stops no other.
 3. A login brings the first reading with it (`agent_runner.quota.after_login`), for both programs: the device the hub names for the owner reads as soon as it knows the record version.
    When its last desired state is older than the owner's first subscription, a central executor fetches the state first.
