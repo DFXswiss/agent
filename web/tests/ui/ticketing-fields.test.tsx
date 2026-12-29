@@ -1006,6 +1006,70 @@ describe('the custom fields and labels of a task', () => {
     expect(screen.queryByTestId('task.custom.field')).toBeNull();
   });
 
+  it('orders the lines of the list page by name on demand, a value of no known field last', async () => {
+    const unknown = '0190f000-0000-7000-8003-000000000001';
+    const { t, row } = await world({ [unknown]: 'Value', [POINTS.id]: 7 });
+    act(() => putTasks(t.store, [row]));
+    mountPath(t, '/o/:org/t/:task/fields', <CustomFieldsScreen />, `/o/${t.org}/t/${TASK}/fields?sort=name`);
+    await waitFor(() => expect(screen.getByTestId('task.fields.page.rows')).toHaveAttribute('data-total', '7'));
+    const shown = [...screen.getByTestId('task.fields.page.rows').querySelectorAll<HTMLElement>('[data-field]')];
+    expect(shown.map((node) => node.dataset.field)).toEqual([
+      AREAS.id,
+      CODE.id,
+      '96b44ce9-245a-7c1d-851f-a085bc53dd6d', // Done
+      'bba8f316-66e6-7f43-84f0-ba287b87fbd1', // Due
+      POINTS.id,
+      PRIO.id,
+      unknown,
+    ]);
+  });
+
+  it('says on the list page of the custom fields why there are none', async () => {
+    const { t, row } = await world({});
+    const page = '/o/:org/t/:task/fields';
+    const path = `/o/${t.org}/t/${TASK}/fields`;
+    let fail = true;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [], next_before: null };
+    });
+    const says = () => screen.getByTestId('task.fields.page.empty');
+    // a task without a topic: its failed read is said, then that it has none
+    const loose = { ...row, topic_id: null } as TaskRow;
+    act(() => putTasks(t.store, [loose]));
+    const first = mountPath(t, page, <CustomFieldsScreen />, path);
+    const failed = await screen.findByTestId('task.fields.page.failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(within(failed).getByTestId('task.fields.page.failed.retry'));
+    await waitFor(() => expect(says()).toHaveTextContent('Choose a topic to use its custom fields.'));
+    first.view.unmount();
+    // a topic that defines no field
+    const bare = { topic_id: '0190f000-0000-7000-8000-0000000000c3', updated_at: '2027-01-01T00:00:00.000Z' };
+    act(() => putTasks(t.store, [{ ...row, ...bare } as TaskRow]));
+    mountPath(t, page, <CustomFieldsScreen />, path);
+    await waitFor(() => expect(says()).toHaveTextContent('This topic has no custom fields yet.'));
+    // the newest values are sealed with a key this browser does not hold
+    act(() =>
+      putEvents(t.store, t.wg, [
+        { ...entry(t, t.wg, 60, { kind: 'task.fields', task: TASK }, null), status: 'locked', code: 'key_missing' },
+      ]),
+    );
+    await waitFor(() => expect(says()).toHaveTextContent('are locked'));
+  });
+
+  it('orders the labels of the list page by name on demand', async () => {
+    const { t, row } = await world({}, [
+      '8a1cee43-6cba-7c14-889a-1883c9d886fc',
+      '2804bad6-fe94-7a55-8f18-b2b37e300919',
+    ]);
+    act(() => putTasks(t.store, [row]));
+    mountPath(t, '/o/:org/t/:task/labels', <LabelsScreen />, `/o/${t.org}/t/${TASK}/labels?sort=name`);
+    await waitFor(() =>
+      expect(screen.getAllByTestId('task.label').map((node) => node.textContent)).toEqual(['Bug', 'Docs']),
+    );
+  });
+
   it('shows ten labels of a task and lists every one on the list page', async () => {
     const ids = Array.from({ length: 12 }, (_, n) => `0190f000-0000-7000-8004-0000000000${String(n).padStart(2, '0')}`);
     const { t, row } = await world({}, ids);

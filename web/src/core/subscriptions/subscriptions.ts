@@ -190,6 +190,9 @@ export interface SubscriptionRow {
   readonly needCode?: string;
 }
 
+/** A row of `sharedRows`: it always carries `shared` with the hub's sealed address (one without is left out). */
+export type SharedRow = SubscriptionRow & { readonly shared: SharedUse & { readonly hub: SealedAddress } };
+
 const time = (value: unknown): number | null => {
   const parsed = typeof value === 'string' ? Date.parse(value) : NaN;
   return Number.isFinite(parsed) ? parsed : null;
@@ -343,10 +346,10 @@ function sharedOwner(value: unknown, use: Use): string | null | undefined {
  * malformed item, a repeated ID and one without an address are left out (one whose address only does not open here
  * stays).
  */
-export function sharedRows(body: unknown): SubscriptionRow[] {
+export function sharedRows(body: unknown): SharedRow[] {
   if (!isRecord(body) || !Array.isArray(body.shared)) return [];
   const seen = new Set<string>();
-  return body.shared.flatMap((item): SubscriptionRow[] => {
+  return body.shared.flatMap((item): SharedRow[] => {
     const use = isRecord(item) ? parseUse(item.via) : null;
     if (!isRecord(item) || typeof item.id !== 'string' || seen.has(item.id) || use === null) return [];
     const owner = sharedOwner(item.owner_id, use);
@@ -381,16 +384,12 @@ export function sharedRows(body: unknown): SubscriptionRow[] {
 }
 
 /** The shared rows with their addresses opened with the member keys the browser holds now (`openAddressOf`). */
-export async function openSharedAddresses(
-  state: StoreState,
-  rows: readonly SubscriptionRow[],
-): Promise<SubscriptionRow[]> {
+export async function openSharedAddresses(state: StoreState, rows: readonly SharedRow[]): Promise<SubscriptionRow[]> {
   return Promise.all(
-    rows.map(async (row) =>
-      row.shared === undefined
-        ? row
-        : { ...row, shared: { ...row.shared, address: await openAddressOf(state, row.key, row.shared.hub) } },
-    ),
+    rows.map(async (row) => ({
+      ...row,
+      shared: { ...row.shared, address: await openAddressOf(state, row.key, row.shared.hub) },
+    })),
   );
 }
 
@@ -658,11 +657,10 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
   // verified log (ADR-754): its log is read like the logs of the own records' organizations (each once per load), and
   // so is the log of the organization a shared row's address is sealed for, whose member key opens it
   // (`openSharedAddresses`)
-  const sealedFor = (row: SubscriptionRow): string[] => (row.shared?.hub != null ? [row.shared.hub.orgId] : []);
   const orgs = new Set([
     ...(listed.length > 0 ? own : []),
     ...shared.flatMap((row) => sharedOrg(row) ?? []),
-    ...shared.flatMap(sealedFor),
+    ...shared.map((row) => row.shared.hub.orgId),
   ]);
   // the devices that log a subscription in write its record: their keys come from the verified logs, read again with
   // the data (a log loaded earlier may name a device no longer entitled, or miss a new one); every log has its own
@@ -697,8 +695,8 @@ export async function openSubscriptions(context: LoadContext, list: Subscription
   // otherwise no verdict now
   const logsMissing = logsIncomplete(context.store.getState().orgs, own);
   // a record whose body names no address shows the one the hub holds sealed for its owner (`storedAddress`); without
-  // one there it has no row (`holdsNone`)
-  const held = isRecord(body) ? body.own_addresses : undefined;
+  // one there it has no row (`holdsNone`). An answer with listed items is a record (`listedItems`)
+  const held = (body as Readonly<Record<string, unknown>>).own_addresses;
   const stored = addressEntries(held);
   const rows = await Promise.all(
     listed.map(async (item, index): Promise<SubscriptionRow | null> => {

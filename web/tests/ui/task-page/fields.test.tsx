@@ -194,6 +194,39 @@ describe('the type of the task', () => {
     await waitFor(() => expect(choices()).toHaveLength(5));
   });
 
+  it('shows ten of more types and finds the others by their name', async () => {
+    const { t, row } = await world({ issue_type: 'task' });
+    const own = Array.from({ length: 10 }, (_, n) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`);
+    putSealed(
+      t.store,
+      t.org,
+      own.map((id, n) => sealed(t.org, 300 + n, 'type.profile', id, { name: `Own type ${n + 1}` })),
+    );
+    t.client.on(`GET /v1/orgs/${t.org}/issue-types`, () => ({
+      types: own.map((id) => ({ type_id: id, level: 'standard', icon: 'research', color: null, archived_at: null })),
+    }));
+    t.client.on(`GET /v1/orgs/${t.org}/topics/${TOPIC}/types`, () => ({
+      topic: {
+        listed: true,
+        types: [
+          { issue_type: 'story', type_id: null, hidden: false },
+          { issue_type: 'bug', type_id: null, hidden: false },
+          ...own.map((id) => ({ issue_type: 'custom', type_id: id, hidden: false })),
+        ],
+      },
+    }));
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => ({ task: { ...row, issue_type: 'custom', type_id: own[9] } }));
+    mountWork(t, <TypeField row={row} writer />);
+    fireEvent.click(typeButton());
+    await waitFor(() => expect(choices()).toHaveLength(10));
+    expect(choices().map((choice) => choice.textContent)).not.toContain('Own type 10');
+    fireEvent.change(screen.getByTestId('task.type.button.menu.search'), { target: { value: 'own type 10' } });
+    expect(choices().map((choice) => choice.textContent)).toEqual(['Own type 10']);
+    fireEvent.click(choices()[0]!);
+    await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(1));
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ issue_type: 'custom', type_id: own[9] });
+  });
+
   it('gives the focus to the type the task holds when the menu opens, also where it is not the first choice', async () => {
     const { t, row } = await world({ issue_type: 'bug' });
     mountWork(t, <TypeField row={row} writer />);

@@ -346,7 +346,8 @@ export function useCiRuns(orgId: string, taskId: string) {
   // the newest run the live channel named that the pages did not hold
   const [begun, setBegun] = useState('');
   const read = useCallback(
-    (before: string | null) => readCiRuns(app.tasks, orgId, wg ?? '', taskId, before),
+    // read only once the task's row names its workgroup
+    (before: string | null) => readCiRuns(app.tasks, orgId, wg!, taskId, before),
     [app, orgId, wg, taskId],
   );
   const list = usePagedList(read, listedRun, begun, wg !== undefined);

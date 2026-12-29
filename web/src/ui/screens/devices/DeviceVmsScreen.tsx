@@ -242,8 +242,9 @@ function WorkvmsOfSession(props: PageProps & { readonly vm: string | null; reado
   const pages = usePagedList<MonitoredWorkvm, MonitoredSession>(read, workvmId, turn);
   const { rows, meta } = pages;
   const entities = useMemo(
+    // the hub names the session with every page of its work VMs
     (): Entities | null =>
-      rows === null ? null : { devices: [], vms: [], sessions: meta === null ? [] : [meta], workvms: rows },
+      rows === null || meta === null ? null : { devices: [], vms: [], sessions: [meta], workvms: rows },
     [rows, meta],
   );
   const data = useShownTree(org, entities);

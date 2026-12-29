@@ -15,6 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.agents import choice, combinations, programs
+from agent_hub.credentials import eligibility
 from agent_hub.db import kept
 from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.handling import settings as handling_settings
@@ -283,12 +284,20 @@ def test_the_choice_judges_a_model_for_a_subscription(monkeypatch: pytest.Monkey
 def test_a_view_without_a_device_judges_by_the_devices_of_the_sessions_organization(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`reach._opened`: a record counts while one device of the session's organization meets every condition of it. The
-    organization's own one that every device opens needs none."""
+    """`reach._opened`: a record counts while one device of the session's organization meets every condition of it, the
+    key of its owner included. The organization's own one that needs no feature and verifies on both kinds of devices
+    needs none."""
     here, there = str(ORG), str(UUID(int=8))
     announced: dict[str, frozenset[str]] = {}  # by device of the session's organization
     admitted: dict[str, tuple[str, ...]] = {}
     platforms: set[str] = set()
+    keyless: set[str] = set()
+
+    def owners(_connection: Any, asked: Any, users: Any) -> dict[str, set[str]]:
+        assert set(users) == {"m"}
+        return {device: {"m"} for device in asked if device not in keyless}
+
+    monkeypatch.setattr(eligibility, "owners_by_device", owners)
 
     def devices(_connection: Any, org: str) -> list[str]:
         assert org == here
@@ -325,3 +334,10 @@ def test_a_view_without_a_device_judges_by_the_devices_of_the_sessions_organizat
     assert opened() == ["own", "named", "pooled", "plain", "further"]
     # a record that verifies on the other kind of device alone counts on none of these
     assert opened(ids - {"further"}) == ["own", "named", "pooled", "plain"]
+    assert opened(ids - {"own"}) == ["named", "pooled", "plain", "further"]
+    platforms.discard(B)  # one device of the other kind is enough for the organization's own one
+    assert opened(ids - {"own"}) == ["own", "named", "pooled", "plain", "further"]
+    keyless.add(B)  # unless it does not open the credentials of the record's owner
+    assert opened(ids - {"own"}) == ["named", "pooled", "plain", "further"]
+    keyless.add(A)
+    assert opened() == ["own"]

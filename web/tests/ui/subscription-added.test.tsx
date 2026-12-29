@@ -105,6 +105,25 @@ describe('the own login of the second provider that was just logged in', () => {
     await pause(100);
     expect(w.t.client.of(OWN)).toHaveLength(after);
   });
+
+  it('is announced also before the first list is there', async () => {
+    const w = await manageWorld();
+    const answer = w.t.client.routes.get(OWN)!;
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => (release = resolve));
+    w.t.client.on(OWN, async (sent, target) => {
+      await held;
+      return answer(sent, target);
+    });
+    mount(w.t, [{ path: '/s', element: <OwnList /> }], '/s');
+    fireEvent.click(await screen.findByTestId('own.added'));
+    expect(await screen.findByTestId('own.reading')).toHaveTextContent(READING);
+    expect(screen.queryByTestId(`own.${MINE}`)).toBeNull();
+    await w.put(MINE, programBody({ email: 'mine@example.com' }), { program: true, own: true, primary: true });
+    release();
+    expect(await screen.findByTestId(`own.${MINE}`)).toHaveTextContent('logged_in');
+    await waitFor(() => expect(screen.queryByTestId('own.reading')).toBeNull());
+  });
 });
 
 /** Ten subscriptions of either owner that wait for a login: they stand first and take every row of the page. */

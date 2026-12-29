@@ -367,7 +367,7 @@ def test_a_view_without_a_device_counts_only_what_one_device_serves_alone(scene:
     the pool's records, the device that serves X is none: each meets a part of the conditions and no session could start
     on either, so the view counts nothing. Red before: it asked for each condition whether some device meets it. Once
     the device that serves X is a platform device too, the record counts."""
-    org, operator = admin_org(scene), scene.scene.admin.id
+    org, operator = admin_org(scene), scene.scene.writer.id  # both devices open the writer's credentials
     record = pooled(scene, operator, walk)
     device, other_device = scene.scene.device.id, scene.scene.other_device.id
     features(scene, PROGRAM_PERSONAL, device, other_device)

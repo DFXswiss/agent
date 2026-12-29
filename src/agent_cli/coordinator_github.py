@@ -1332,6 +1332,19 @@ def _a38_accepts_actual_check(
     )
 
 
+_SHOWN_URL = re.compile(r"https://github\.com/[^/]+/[^/]+/actions/runs/[0-9]+")
+
+
+def _shown_run(check: dict[str, Any]) -> bool:
+    """A check run the hub shows a dispatched run with: it belongs to no workflow and links the run itself, where
+    the check run of a workflow's job names its workflow and links its job."""
+    return (
+        not check.get("context")
+        and not check.get("workflowName")
+        and _SHOWN_URL.fullmatch(str(check.get("detailsUrl") or "")) is not None
+    )
+
+
 def _classify_rollup_and_inventory(
     rollup: list[Any],
     latest: dict[str, dict[str, Any]],
@@ -1340,11 +1353,13 @@ def _classify_rollup_and_inventory(
 ) -> _CiObservation:
     """Classify fetched rollup+inventory facts. Never guesses from log text.
 
-    The hub's own entry of the light checks repeats what the inventory says and is no check.
+    The hub's own entries repeat what the inventory says and are no checks: the state of the light
+    checks and the check runs that show a dispatched run (ADR-3794, `_shown_run`).
     """
     rollup = [
         check for check in rollup
-        if not (isinstance(check, dict) and check.get("context") == LIGHT_STATUS)
+        if not (isinstance(check, dict) and (LIGHT_STATUS in (check.get("context"), check.get("name"))
+                                             or _shown_run(check)))
     ]
     pending = False
     failures: list[str] = []

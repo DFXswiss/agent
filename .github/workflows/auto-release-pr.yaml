@@ -29,10 +29,11 @@ name: Auto Release PR
 #
 # On a push to develop the job then posts the commit status `light checks of develop` as `pending` on the pushed commit
 # and on the tip of develop, the head of the release pull request develop -> staging (ADR-957, addendum "Every head of
-# develop gets its light result"). The run of platform-pr-check.yml for that commit replaces it, by `running` at its
-# start and by its result at its end, so a head without a finished light run shows there as not passed instead of not
-# at all; that addendum names the exceptions under "Limits". A newer push to develop cancels the light run of an older
-# head, which then stays `pending` or ends `error`, unless its result was stored before. No ruleset requires it.
+# develop gets its light result"). The run of platform-pr-check.yml for that commit replaces it by its result at its
+# end, so a head without a finished light run shows there as not passed instead of not at all; that addendum names the
+# exceptions under "Limits". While the run goes GitHub lists it there as a check run in progress (ADR-3794). A newer
+# push to develop cancels the light run of an older head, which then stays `pending` or ends `error`, unless its result
+# was stored before. No ruleset requires it.
 on:
   push:
     branches: [develop, staging]
@@ -176,8 +177,12 @@ jobs:
             exit 1
           fi
 
-      # After the release pull requests, so they still open within seconds, and also when that step failed. The runs of
-      # platform-pr-check.yml for the commit post `running` and their result; the newest of those always stands on top:
+      # After the release pull requests, so they still open within seconds, and also when that step failed. `pending` says
+      # that no run of platform-pr-check.yml goes and none has finished, never that one goes: a run that goes shows as a
+      # check run in progress by itself, and GitHub draws every `pending` as waiting (ADR-3794). A run that is only
+      # queued does not go: it may be cancelled before a job of it starts and then posts nothing, so the step waits up to
+      # 30 seconds for its start and posts `pending` when it still waits then. The runs for the commit
+      # post their result; the newest of those always stands on top:
       # the step posts nothing where one is there, and one that came between its read and its post it posts again, with
       # `#shown-again` at its link: so the step knows a post of its own also when GitHub's answer to it was lost.
       # It also opens the tip of develop: a run of this workflow for an older commit may have replaced the waiting one
@@ -194,10 +199,17 @@ jobs:
           page="$GITHUB_SERVER_URL/$REPO/actions/workflows/platform-pr-check.yml"
           tab=$'\t'
           again="#shown-again"
-          open="pending${tab}no finished run of platform-pr-check for this commit yet${tab}${page}"
+          open="pending${tab}no run of platform-pr-check for this commit goes or has finished${tab}${page}"
+          # `goes` when a run for the commit goes, `queued` when one only waits for its start; a failed read is neither
+          light_run() {
+            gh api "repos/$REPO/actions/workflows/platform-pr-check.yml/runs?branch=develop&head_sha=$1" --jq '
+              [.workflow_runs[].status] | if any(. == "in_progress") then "goes"
+              elif any(. != "completed") then "queued" else "" end' || true
+          }
           show() {
-            local sha="$1" try list top other value state text url
-            for try in 1 2 3 4 5 6; do
+            local sha="$1" try=0 waits=0 run list top other value state text url
+            while [ "$try" -lt 6 ]; do
+              try=$((try + 1))
               if [ "$try" -gt 1 ]; then sleep 1; fi
               # newest first; the link tells a light run's own status from the posts of this step
               list=$(gh api --paginate "repos/$REPO/commits/$sha/statuses?per_page=100" \
@@ -215,6 +227,20 @@ jobs:
               if [ -n "$top" ] && { [ -z "$other" ] || [ "$top" = "$other" ]; }; then
                 echo "$sha shows '$CONTEXT': ${top%%"$tab"*}"
                 return 0
+              fi
+              if [ -z "$other" ]; then
+                run=$(light_run "$sha")
+                if [ "$run" = goes ]; then
+                  echo "$sha shows its run of platform-pr-check, which goes"
+                  return 0
+                fi
+                if [ "$run" = queued ] && [ "$waits" -lt 10 ]; then
+                  waits=$((waits + 1)) try=$((try - 1))
+                  sleep 3
+                  continue
+                fi
+                # GitHub may list the run of a push a moment later than this one
+                if [ "$try" -lt 3 ]; then continue; fi
               fi
               IFS="$tab" read -r state text url <<< "${other:-$open}"
               if [ -n "$other" ]; then url="$url$again"; fi

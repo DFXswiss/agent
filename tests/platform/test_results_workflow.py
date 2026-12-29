@@ -88,7 +88,7 @@ def test_it_calls_every_heavy_suite_at_the_one_commit_and_a_failed_one_stops_non
             "needs": ["commit", *WAITS.get(name, [])],
             **({"if": "${{ !cancelled() && needs.commit.result == 'success' }}"} if name in WAITS else {}),
             # a called workflow gets no more rights than its caller; the volume suite posts no commit status
-            "permissions": {"contents": "read"} if volume else ds.PERMISSIONS,
+            "permissions": {"contents": "read", "pull-requests": "read"} if volume else ds.BRANCH_PERMISSIONS,
             "uses": f"./.github/workflows/{file}",
             "with": {"commit": "${{ needs.commit.outputs.commit }}"},
         }
@@ -160,13 +160,13 @@ def test_the_called_suites_are_the_ones_of_the_definition() -> None:
 def test_a_suite_tests_the_given_commit_in_every_job(name: str) -> None:
     data = load(name)
     given = data[True]["workflow_call"]["inputs"]
-    assert set(given) == {"commit"}
+    # the called guest tests also know the status of the suite that calls them (ADR-3794)
+    assert set(given) == ({"commit", "suite"} if name == "platform-guest-linux.yml" else {"commit"})
     assert {key: given["commit"][key] for key in ("required", "default", "type")} == {
         "required": False,
         "default": "",
         "type": "string",
     }
-    ref = "${{ inputs.commit || inputs.ref }}" if name == "platform-hub-volume.yml" else "${{ inputs.commit }}"
     checkouts = [
         found["with"]["ref"]
         for job in data["jobs"].values()
@@ -174,11 +174,11 @@ def test_a_suite_tests_the_given_commit_in_every_job(name: str) -> None:
         if str(found.get("uses") or "").startswith("actions/checkout@")
     ]
     assert checkouts
-    assert set(checkouts) == {ref}
+    assert set(checkouts) == {"${{ inputs.commit }}"}
     # the suite passes it on to the one it calls
     for job in data["jobs"].values():
         if str(job.get("uses") or "").startswith("./"):
-            assert job["with"] == {"commit": "${{ inputs.commit }}"}
+            assert job["with"]["commit"] == "${{ inputs.commit }}"
 
 
 # --- the reports of the suites --------------------------------------------------------------------------------------

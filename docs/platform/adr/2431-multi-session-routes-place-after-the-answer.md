@@ -109,6 +109,7 @@ Amended by [ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md): the s
    Without a chosen device it prefers the device of the workgroup's booked Mac (`load.mac_preference`, ADR-1106) for every waiting main session, as `load.decide` does.
    A canary of a release keeps waiting `device_offline` from its request, as before.
    A follow-up within `MOVE_COOLDOWN` after the end of a session a move released keeps its placement on the stored target in the request ([ADR-631](631-a-task-moves-off-a-device-short-of-room.md) section 4, `prompts.moved_to`): only that placement knows the device the audit row `task.moved` names.
+   When the hub chose the task's program again for it, the scheduler places it there, in the request as well.
    What the request reported before reaches the person from the worker.
    The reason a task waits (`no_device`, `platform_access_required`, `device_offline`, `capacity_exhausted`, a missing runtime or model) is set on the task with its `task` frame and its attention (`task.attention`), and the decision of the model access with its notices (`models.access.decide_placed`).
    A main session the worker leaves waiting for a device tells the author of every follow-up prompt it received since its creation once per prompt (`prompt.waiting_for_device`, `reschedule._told_waiting`), also when its task waited for that reason already.

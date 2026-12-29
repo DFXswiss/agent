@@ -64,6 +64,12 @@ function isPinned(value: unknown): value is Pinned {
   return isRecord(value) && isText(value.founder) && (value.head === null || isHead(value.head));
 }
 
+const headOf = (value: unknown): Head | null => (isHead(value) ? value : null);
+const pinnedOf = (value: unknown): Pinned | null => (isPinned(value) ? value : null);
+const headKey = (head: Head | null): string => (head === null ? '' : `${head.seq} ${head.hash}`);
+const pinnedKey = (pinned: Pinned | null): string =>
+  pinned === null ? '' : `${pinned.founder} ${headKey(pinned.head)}`;
+
 function isCursors(value: unknown): value is CursorMap {
   return isRecord(value) && Object.values(value).every(isSeq);
 }
@@ -120,6 +126,31 @@ export class Persist {
     await committed(transaction);
   }
 
+  /**
+   * Replaces a stored value only if it is still `seen`, the one the caller checked, or absent. Comparing and saving are
+   * one transaction, so what another tab stored meanwhile is never overwritten unchecked: it is returned instead.
+   */
+  async #replace<T>(
+    store: string,
+    key: string,
+    value: T,
+    seen: T | null,
+    parse: (stored: unknown) => T | null,
+    keyOf: (value: T | null) => string,
+  ): Promise<T | undefined> {
+    const transaction = this.#db.transaction(store, 'readwrite');
+    const target = transaction.objectStore(store);
+    const read = target.get(key);
+    let other: T | undefined;
+    read.onsuccess = () => {
+      const stored = parse(read.result);
+      if (stored === null || keyOf(stored) === keyOf(seen)) target.put(value, key);
+      else other = stored;
+    };
+    await committed(transaction);
+    return other;
+  }
+
   /** Stores the session; an extractable private key is refused (it must never be persisted). */
   async saveSession(session: StoredSession): Promise<void> {
     if (!isSession(session)) throw new Error('refusing to store an invalid or extractable session key');
@@ -139,25 +170,26 @@ export class Persist {
     await committed(transaction);
   }
 
-  async savePinned(org: string, pinned: Pinned): Promise<void> {
-    await this.#put(HEADS, org, {
-      founder: pinned.founder,
-      head: pinned.head && { seq: pinned.head.seq, hash: pinned.head.hash },
-    });
+  /**
+   * Pins founder and head of an org in place of the checked pin `seen`. Another pin that stands there meanwhile stays
+   * and is returned: the caller checks it and saves again.
+   */
+  async savePinned(org: string, pinned: Pinned, seen: Pinned | null): Promise<Pinned | undefined> {
+    const head = pinned.head && { seq: pinned.head.seq, hash: pinned.head.hash };
+    return this.#replace<Pinned>(HEADS, org, { founder: pinned.founder, head }, seen, pinnedOf, pinnedKey);
   }
 
   async loadPinned(org: string): Promise<Pinned | null> {
-    const value = await this.#get(HEADS, org);
-    return isPinned(value) ? value : null;
+    return pinnedOf(await this.#get(HEADS, org));
   }
 
-  async savePlatformHead(head: Head): Promise<void> {
-    await this.#put(PLATFORM, CURRENT, { seq: head.seq, hash: head.hash });
+  /** Stores the verified head of the platform log in place of the checked head `seen`, as `savePinned` does. */
+  async savePlatformHead(head: Head, seen: Head | null): Promise<Head | undefined> {
+    return this.#replace<Head>(PLATFORM, CURRENT, { seq: head.seq, hash: head.hash }, seen, headOf, headKey);
   }
 
   async loadPlatformHead(): Promise<Head | null> {
-    const value = await this.#get(PLATFORM, CURRENT);
-    return isHead(value) ? value : null;
+    return headOf(await this.#get(PLATFORM, CURRENT));
   }
 
   async saveCursors(org: string, cursors: CursorMap): Promise<void> {

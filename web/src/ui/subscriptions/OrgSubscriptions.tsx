@@ -14,7 +14,7 @@
 //   offers the same, beside the rows read before.
 //
 // Nobody but an active admin sees anything of it.
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useLayoutEffect, useMemo, useState } from 'react';
 import { logsInByMailbox } from '../../core/credentials/subscriptions';
 import { formatNumber } from '../../core/i18n';
 import { HubError } from '../../core/net/signedFetch';
@@ -78,16 +78,13 @@ function useOrgAnswers(orgs: readonly string[]): {
   }
   const reload = useCallback(() => setRound((value) => value + 1), []);
   useListReload(orgs, reload);
-  useEffect(() => {
+  // a layout effect: it ends in the very commit that brings another identity or list, so an answer for the former one
+  // never enters the state of the next one
+  useLayoutEffect(() => {
     let current = true;
     const set = (org: string, next: (before: OrgState | undefined) => OrgState) => {
       if (!current) return;
-      setLast((before) =>
-        // an answer for a former identity or list never enters the state of the next one
-        before.identity !== identity || before.orgs !== orgs
-          ? before
-          : { ...before, states: new Map(before.states).set(org, next(before.states.get(org))) },
-      );
+      setLast((before) => ({ ...before, states: new Map(before.states).set(org, next(before.states.get(org))) }));
     };
     for (const org of orgs) {
       loadOrgSubscriptions(app.tasks, org).then(

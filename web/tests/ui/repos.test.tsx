@@ -638,6 +638,33 @@ describe('a repository', () => {
     expect(queries).toHaveLength(2);
   });
 
+  it('orders the list by the last change, the newest first', async () => {
+    const t = await taskWorld();
+    serveSummary(t);
+    const at = (number: number, day: number) => pullRow(number, { updated_at: `2026-12-${day}T12:00:00.000Z` });
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => ({
+      pulls: [at(9, 10), at(7, 12), at(5, 11)],
+      more: false,
+      next: null,
+    }));
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend/pulls`);
+    const numbers = () => screen.queryAllByTestId('repos.pull').map((row) => row.dataset.number);
+    await waitFor(() => expect(numbers()).toEqual(['9', '7', '5']));
+    fireEvent.change(screen.getByTestId('repos.repo.all.sort'), { target: { value: 'updated' } });
+    await waitFor(() => expect(numbers()).toEqual(['7', '5', '9']));
+  });
+
+  it('names no blocked branch where none is red, and says that no pull request is open', async () => {
+    const t = await taskWorld();
+    serveSummary(t, () => summary([summaryRepo({ blocked: false })], { blocked: 0 }));
+    t.client.on(`GET /v1/orgs/${t.org}/pulls`, () => ({ pulls: [], more: false, next: null, total: 0 }));
+    mount(t, `/o/${t.org}/repos/dfxswiss/backend`);
+    expect(await screen.findByTestId('repos.repo.empty')).toBeVisible();
+    expect(await screen.findByTestId('repos.repo.facts')).toBeVisible();
+    expect(screen.queryByTestId('repos.blocked')).toBeNull();
+    expect(screen.queryByTestId('repos.repo.pulls')).toBeNull();
+  });
+
   it('sends the filters of the address and the switches for release and ignored pull requests to the hub', async () => {
     const t = await taskWorld();
     serveSummary(t);

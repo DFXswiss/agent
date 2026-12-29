@@ -21,12 +21,19 @@ import {
   listTarget,
   loadBoard,
   loadBoardPage,
+  loadBoardTotal,
   loadHistory,
   loadHistoryPage,
 } from '../../../src/core/whiteboards/actions';
 import { boardKey, orgBoard, taskBoard, wgBoard } from '../../../src/core/whiteboards/location';
 import { projectBoard, TEXT_MAX } from '../../../src/core/whiteboards/project';
-import { keepWrite, setBoardError, setBoardLoading, setHistoryLoad } from '../../../src/core/store/slices/whiteboards';
+import {
+  keepWrite,
+  putBoardRows,
+  setBoardError,
+  setBoardLoading,
+  setHistoryLoad,
+} from '../../../src/core/store/slices/whiteboards';
 import { boardEvent, boardWorld, entryId } from './world';
 
 const TASK = '0190f000-0000-7000-8000-00000000000c';
@@ -181,6 +188,24 @@ describe('loadBoard', () => {
     });
     await loadHistory(w.context, board, 'e2');
     expect(w.store.getState().whiteboards.histories).toEqual({});
+  });
+
+  it("reads the number of entries again, and leaves the next person's alone after a sign-out", async () => {
+    const w = await boardWorld();
+    const board = orgBoard(w.org);
+    const total = () => w.store.getState().whiteboards.boards[boardKey(board)]!.total;
+    putBoardRows(w.store, boardKey(board), [], 0, null, 7);
+    w.client.on('GET /v1/whiteboards', () => ({ entries: [], next_before: null, total: 8 }));
+    await loadBoardTotal(w.context, board);
+    expect(total()).toBe(8);
+    expect(w.client.of('GET /v1/whiteboards')[0]!.target).toBe(listTarget(board, null, 1, false));
+    w.client.on('GET /v1/whiteboards', () => {
+      w.store.reset();
+      putBoardRows(w.store, boardKey(board), [], 0, null, 3);
+      return { entries: [], next_before: null, total: 9 };
+    });
+    await loadBoardTotal(w.context, board);
+    expect(total()).toBe(3);
   });
 
   it('keeps nothing of a write whose answer arrives after a sign-out', async () => {

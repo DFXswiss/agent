@@ -109,21 +109,48 @@ async function refreshPlatformNow(context: JobContext, generation: number): Prom
   else verified = await appendPlatform(current, read.entries, context.rootKey);
   const head = { seq: verified.state.seq, hash: verified.state.head };
   requireHead(head, read.head, 'log_chain');
-  const advance = await mayAdvance(await persist.loadPlatformHead(), head, verified.entries);
   if (store.generation !== generation) return verified;
-  setPlatform(store, verified);
-  if (advance) await persist.savePlatformHead(head);
+  await keepPlatformHead(persist, head, verified.entries);
+  if (store.generation === generation) setPlatform(store, verified);
   return verified;
 }
 
 /**
- * A stored head must not go back (L9 across tabs): one at or below the new head must lie on the new log
- * (`log_rollback`); one beyond it (another tab verified more) is kept. Returns whether the new head may be stored.
+ * Stores the head of a verified platform log. A stored head must not go back and no fork may pass between tabs (L9): one
+ * at or below the new head must lie on the new log (`log_rollback`), one beyond it (another tab verified more) stays.
+ * The save replaces only the head that was checked; one another tab stored meanwhile is checked first.
  */
-async function mayAdvance(stored: Head | null, head: Head, entries: readonly unknown[]): Promise<boolean> {
-  if (stored !== null && stored.seq > head.seq) return false;
-  await checkExtends(stored, entries);
-  return true;
+async function keepPlatformHead(
+  persist: JobContext['persist'],
+  head: Head,
+  entries: readonly unknown[],
+): Promise<void> {
+  let seen = await persist.loadPlatformHead();
+  while (seen === null || seen.seq <= head.seq) {
+    await checkExtends(seen, entries);
+    const other = await persist.savePlatformHead(head, seen);
+    if (other === undefined) return;
+    seen = other;
+  }
+}
+
+/** Pins a verified log of an org by the same rule; a pin of another founder is `log_genesis` (L3). */
+export async function keepPin(
+  persist: Pick<JobContext['persist'], 'loadPinned' | 'savePinned'>,
+  org: string,
+  log: VerifiedLog,
+): Promise<void> {
+  const { founder } = log.state;
+  let seen = await persist.loadPinned(org);
+  for (;;) {
+    if (seen !== null && seen.founder !== founder) fail('log_genesis');
+    const stored: Head | null = seen === null ? null : seen.head;
+    if (stored !== null && stored.seq > log.head.seq) return;
+    await checkExtends(stored, log.entries);
+    const other = await persist.savePinned(org, { founder, head: log.head }, seen);
+    if (other === undefined) return;
+    seen = other;
+  }
 }
 
 /** The founder for a first verification: the stored pin, or the key of `genesis` (checked by `anchor`). */
@@ -193,10 +220,11 @@ export async function verifyOrgLog(
   const platformBefore = store.getState().orgs.platform;
   const evidence: Evidence = { served: null };
   let log: VerifiedLog;
-  let advance: boolean;
   try {
     log = await verifyOrg(context, org, await refreshPlatform(context, generation), evidence);
-    advance = await mayAdvance((await persist.loadPinned(org))?.head ?? null, log.head, log.entries);
+    if (store.generation !== generation) return;
+    // pinned before anything uses the log: a conflicting pin of another tab blocks the org
+    await keepPin(persist, org, log);
   } catch (error) {
     if (error instanceof CryptoError && store.generation === generation) {
       blockOrg(store, org, { code: error.code, stored: before, served: evidence.served, lh: null });
@@ -210,7 +238,6 @@ export async function verifyOrgLog(
     return;
   }
   setLog(store, org, log);
-  if (advance) await persist.savePinned(org, { founder: log.state.founder, head: log.head });
   context.changed?.(org);
 }
 

@@ -97,7 +97,7 @@ interface CandidateChoice {
   readonly onChoose: (row: CandidateRow) => void;
 }
 
-const choiceKey = (choice: CandidateChoice) => choice.row.device_id;
+const choiceKey = (choice: CandidateChoice) => candidateKey(choice.row);
 const choiceText = (choice: CandidateChoice) => choice.row.device_id;
 const choiceChosen = (choice: CandidateChoice) => (choice.chosen ? choice.name : null);
 

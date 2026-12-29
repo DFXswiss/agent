@@ -59,9 +59,6 @@ export interface CardContext {
   readonly toOrg: boolean;
   readonly names: ReadonlyMap<string, string>;
   readonly onOpen: (open: Open) => void;
-  /** The card is the device's detail (the dialog the device table opens, titled by the device's name): no name line of
-   *  its own; its actions are the same menu as the table's row. */
-  readonly detail?: boolean;
   /** The page of the device: the first VMs always follow the card, which has no drill-down to them of its own. */
   readonly whole?: boolean;
 }
@@ -211,7 +208,8 @@ export function cardNeedsAttention(card: CardRow): boolean {
   );
 }
 
-/** The card of one device (module comment). */
+/** The card of one device (module comment). It has no name line of its own: the dialog the device table opens and the page
+ *  of the device are titled by the device's name; its actions are the same menu as the table's row. */
 export function DeviceCard({ card }: { readonly card: CardRow }) {
   const { row, context, monitored } = card;
   const { names } = context;
@@ -231,11 +229,6 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
     <>
       <div className="flex min-w-0 items-start gap-2">
         <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-4 gap-y-1">
-          {context.detail !== true && (
-            <h2 className="min-w-0 font-semibold [overflow-wrap:anywhere]" data-testid="devices.item.name">
-              {name}
-            </h2>
-          )}
           <StateLabel
             label={t(`devices.presence.${presence}`)}
             tone={PRESENCE_TONE[presence]}
@@ -420,5 +413,6 @@ export const cardAttributes = (card: CardRow): RowAttributes => ({
   'data-device': card.row.id,
   'data-assigned-org': String(card.row.org),
   'data-stale': String(card.stale),
-  'data-detail': String(card.context.detail === true),
+  // the card is always the detail of its device, never the device's row of a list
+  'data-detail': 'true',
 });

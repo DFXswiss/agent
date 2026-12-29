@@ -64,5 +64,8 @@ describe('the reads of the detail of a device', () => {
     expect(read.vms[0]).not.toHaveProperty('sessions_total');
     for (const body of [null, { ...vmsPage, vms: 'x' }])
       await expect(loadDevice(hub(body).context, 'o', DEVICE, 10)).rejects.toEqual(new HubError('unavailable', 200));
+    // a cursor of another form could not be read on: the page is refused, never shown as the last one
+    const page = loadWorkvmsOfSession(hub({ ...workvmsPage, next_before: 5 }).context, 'o', SESSION, null);
+    await expect(page).rejects.toEqual(new HubError('unavailable', 200));
   });
 });

@@ -343,7 +343,8 @@ function ReposSection({ org, read }: { readonly org: string; readonly read: Open
           <Overview
             figures={figures(answer)}
             inline
-            total={answer.reposTotal ?? null}
+            // an answer to a read of the first ones names the number of all (`loadOpenCounts`)
+            total={answer.reposTotal!}
             allTo={allReposPath(org, named.person, named.age)}
             testId="open-pulls.overview"
           >

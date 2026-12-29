@@ -11,7 +11,7 @@ import { type Column, ResponsiveTable, ROW_HIT } from '../../../src/ui/calm/Resp
 import { RowMenu } from '../../../src/ui/calm/RowMenu';
 import { Segmented } from '../../../src/ui/calm/Segmented';
 import { ShortId } from '../../../src/ui/calm/ShortId';
-import { firstDirection, nextSort, sortRows, useTableSort } from '../../../src/ui/calm/useTableSort';
+import { compareColumn, firstDirection, nextSort, sortRows, useTableSort } from '../../../src/ui/calm/useTableSort';
 import { Sheet } from '../../../src/ui/responsive/Sheet';
 import { mount } from './harness';
 
@@ -298,6 +298,22 @@ describe('the card table', () => {
       expect(header.className).toContain('md:sticky md:top-0');
       expect(header.className).toContain('md:bg-white');
     }
+  });
+
+  it('caps its rows also without a card around it, whose inner corners the frame then does not take', () => {
+    mount(
+      <ResponsiveTable label="Devices" columns={COLUMNS} rows={DEVICES} getKey={(row) => row.id} capped limit={100} />,
+    );
+    const classes = screen.getByTestId('calm.table.frame').className.split(' ');
+    expect(classes).toEqual(expect.arrayContaining(['md:max-h-[480px]', 'md:overflow-y-auto']));
+    expect(classes).not.toContain('md:rounded-[11px]');
+    expect(screen.queryByTestId('calm.table.card')).toBeNull();
+  });
+
+  it('leaves the rows of a column without a value to order by as they are', () => {
+    const compare = compareColumn<Device>({}, 'asc', 'en');
+    expect([...DEVICES].sort(compare)).toEqual(DEVICES);
+    expect([...DEVICES].reverse().sort(compare)).toEqual([...DEVICES].reverse());
   });
 });
 

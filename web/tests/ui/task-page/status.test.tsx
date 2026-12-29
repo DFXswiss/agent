@@ -415,6 +415,20 @@ describe('a move that needs a resolution', () => {
     ]);
   });
 
+  it('keeps the chosen one of more than ten resolutions named while the search hides its row', async () => {
+    await asked(() => ({ resolutions: Array.from({ length: 12 }, (_, n) => ({ resolution_id: `r${n + 1}` })) }));
+    const options = await screen.findAllByTestId('task.status.resolution.option');
+    expect(screen.queryByTestId('task.status.resolution.picker.chosen')).toBeNull();
+    fireEvent.click(options[1]!);
+    fireEvent.change(screen.getByTestId('task.status.resolution.picker.search'), {
+      target: { value: 'Resolution 12' },
+    });
+    expect(screen.getAllByTestId('task.status.resolution.option').map((item) => item.getAttribute('value'))).toEqual([
+      'r12',
+    ]);
+    expect(screen.getByTestId('task.status.resolution.picker.chosen')).toHaveTextContent('Resolution 2');
+  });
+
   it('closes on Cancel and on Escape, the focus back on the button', async () => {
     await asked(() => ({ resolutions: [{ resolution_id: 'r1' }] }));
     await screen.findAllByTestId('task.status.resolution.option');

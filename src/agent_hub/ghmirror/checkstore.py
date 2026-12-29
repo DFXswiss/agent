@@ -23,9 +23,10 @@ first projection of these deliveries (stored while the switch was off), so it op
 reasons of S4's kinds as a first projection does (`store.CHECK_KINDS`, `store.REPLAY_CLOSE`). A check is joined to
 its pull requests by its commit (`gh_pull.head_sha`), never by the pull requests its payload names (cap 8: none for
 a fork's push). A consumer that judges a head reads these rows only through `agent_hub.ghmirror.ci.head_checks`, and the
-workflow runs a write of the hub names through `agent_hub.ghmirror.runs.pull_runs`, for one owner. The one reader beside
-them judges nothing: `agent_hub.prflow.cistatus` shows the state of the light checks on the page of every open pull
-request and reads the workflow runs of a page of heads in one statement, for one owner each.
+workflow runs a write of the hub names through `agent_hub.ghmirror.runs.pull_runs`, for one owner. The readers beside
+them judge nothing: `agent_hub.prflow.cistatus` shows the state of the light checks on the page of every open pull
+request and reads the workflow runs of a page of heads in one statement, for one owner each, and
+`agent_hub.prflow.runchecks` shows the dispatched runs there (ADR-3794).
 """
 
 from __future__ import annotations
@@ -83,10 +84,12 @@ STATEMENTS = (FIND_RUN, WRITE_RUN, FIND_WORKFLOW_RUN, WRITE_WORKFLOW_RUN, FIND_S
 times each."""
 
 
-UNDIGESTED = frozenset({"as_of", "event", "head_branch", "head_repository_id", "linked_head_sha", "linked_base_sha"})
-"""The fields outside the digest: the time, and where a workflow run comes from. The latter came with a later migration
-(`20261226095416_github_mirror_run_origin`) and never changes within an attempt, so a second hook's copy of a run stored
-before it stays the same fact instead of a tie."""
+UNDIGESTED = frozenset(
+    {"as_of", "event", "head_branch", "head_repository_id", "linked_head_sha", "linked_base_sha", "workflow_name"}
+)
+"""The fields outside the digest: the time, and where a workflow run comes from with its workflow's name. The latter
+came with later migrations (`20261226095416_github_mirror_run_origin`, `20261228095911_core_run_check`) and never change
+within an attempt, so a second hook's copy of a run stored before them stays the same fact instead of a tie."""
 
 
 def fact_digest(fact: CheckRunFact | WorkflowRunFact) -> bytes:

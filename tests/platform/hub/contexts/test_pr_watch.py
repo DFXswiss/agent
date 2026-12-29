@@ -18,10 +18,10 @@ from agent_hub.contexts import watch as hub_watch
 from agent_hub.crypto import context
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.whole import WholeCursor
+from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS
 from agent_hub.http import timing
-from agent_hub.models import access
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import reach, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.sessions import model_kinds, prompts, recovery
 from agent_hub.sessions.taskstate import TaskRow
@@ -496,8 +496,11 @@ def test_a_further_subscription_starts_a_session_only_when_it_serves_the_task(
 def test_a_hosted_orchestrator_is_started_only_while_an_organization_serves_it(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, case: access_cases.Case, served: bool
 ) -> None:
-    """Its owner holds no access: the subscriptions of the organization that serves it (`access.pool_org`) count."""
+    """Its owner holds no access: the subscriptions of the organization that serves it on a device its task may run on
+    count (`reach.hosted_records`) while they hold a login (`model_kinds.pooled`). The stored one is released to nobody,
+    so it starts a session only where that organization names it."""
     desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.device SET features = features || %s::text[]", [AGENT_CODEX, PROGRAM_SESSIONS])
     task, session = scene(checkpoints)
     if case.pin is not None:
         desk.execute(
@@ -511,11 +514,44 @@ def test_a_hosted_orchestrator_is_started_only_while_an_organization_serves_it(
     failed(checkpoints, session, case.reason)
     access_cases.lacking(desk, case, session)
     settings.bind(desk.hub.config)
-    org = UUID(str(desk.org)) if served else None
-    monkeypatch.setattr(access, "pool_org", lambda _connection, _facts: org)
+    owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+    subscription = access_cases.FIRST_SUBSCRIPTION if case.pin is None else case
+    record = access_cases.further(desk, subscription, owner, desk.hub.clock(), None)
+    on = {str(checkpoints.scene.device.id): frozenset({record})} if served else {}
+    monkeypatch.setattr(reach, "hosted_records", lambda *_asked, **_platform: on)
     expected = answer("started" if served else "waits")
     assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + served,)]
+
+
+@pytest.mark.parametrize("used", [True, False])
+@pytest.mark.parametrize("case", access_cases.PROGRAMS.values(), ids=access_cases.PROGRAMS)
+def test_a_hosted_orchestrator_is_started_for_an_own_login_only_with_a_kind_a_device_uses(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, case: access_cases.Case, used: bool
+) -> None:
+    """Beside what an organization serves the owner's own login counts by its kind (`model_kinds.Served.own`), in the
+    report's own read as in the decision under its locks."""
+    desk = checkpoints.outbox.desk
+    task, session = scene(checkpoints)
+    if case.pin is not None:
+        desk.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " VALUES (%s, %s, %s, %s, %s)",
+            task,
+            *case.pin,
+            desk.hub.clock(),
+        )
+    failed(checkpoints, session, case.reason)
+    access_cases.lacking(desk, case, session)
+    settings.bind(desk.hub.config)
+    owner = str(desk.rows("SELECT owner_id FROM hub.task WHERE id = %s", task)[0][0])
+    access_cases.stored(desk, owner, case.kind, desk.hub.clock())
+    other = access_cases.SECOND if case is access_cases.FIRST else access_cases.FIRST
+    found = model_kinds.Served(False, frozenset({case.kind if used else other.kind}))
+    monkeypatch.setattr(model_kinds, "pooled", lambda _connection, asked, **_since: dict.fromkeys(asked, found))
+    expected = answer("started" if used else "waits")
+    assert report(checkpoints, item(notice=NOTICE)) == (200, {"items": [expected]})
+    assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == [(1 + used,)]
 
 
 def test_a_session_that_stopped_gets_a_new_session_for_its_conflict(checkpoints: Checkpoints) -> None:

@@ -455,9 +455,9 @@ describe('record volume', () => {
 });
 
 describe('record page', () => {
-  it('reads every entry page by page while it is scrolled, and shows a new one by itself', async () => {
+  /** The page of the record `hub` holds. */
+  async function page(hub: RecordHub) {
     const t = await taskWorld();
-    const hub = new RecordHub(Array.from({ length: 130 }, (_, index) => read(index + 1)));
     const listeners: BrowserListener[] = [];
     const context: BrowserContext = {
       ...hub.context(),
@@ -479,6 +479,12 @@ describe('record page', () => {
       'en',
       context,
     );
+    return { t, listeners };
+  }
+
+  it('reads every entry page by page while it is scrolled, and shows a new one by itself', async () => {
+    const hub = new RecordHub(Array.from({ length: 130 }, (_, index) => read(index + 1)));
+    const { t, listeners } = await page(hub);
     await waitFor(() => expect(rows()[0]).toHaveAttribute('data-seq', '130'));
     expect(hub.requests).toHaveLength(1);
     expect(hub.requests[0]).toContain(`limit=${RECORD_READ}&`);
@@ -491,6 +497,61 @@ describe('record page', () => {
     await waitFor(() => readOn('browser.record.page.rows'));
     await waitFor(() => expect(hub.requests).toHaveLength(2));
     expect(listeners).toHaveLength(1);
+  });
+
+  it('says that the record could not be read and reads it again on request', async () => {
+    const hub = new RecordHub([read(1), read(2)]);
+    hub.fail = new HubError('unavailable', 503);
+    await page(hub);
+    expect(await screen.findByTestId('browser.record.page.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('browser.record.page.empty')).toBeNull();
+    hub.fail = null;
+    fireEvent.click(screen.getByTestId('browser.record.page.failed.retry'));
+    await waitFor(() => expect(rows().map((row) => row.getAttribute('data-seq'))).toEqual(['2', '1']));
+    expect(screen.queryByTestId('browser.record.page.failed')).toBeNull();
+    expect(hub.requests).toHaveLength(2);
+  });
+
+  it('says when the record has no entry', async () => {
+    const hub = new RecordHub();
+    await page(hub);
+    // the same paragraph says that the record is read before it says that there is nothing
+    await waitFor(() =>
+      expect(screen.getByTestId('browser.record.page.empty')).toHaveTextContent('No actions recorded yet.'),
+    );
+    expect(hub.requests).toHaveLength(1);
+    expect(screen.queryByTestId('browser.record.page.failed')).toBeNull();
+  });
+
+  it('keeps the entries beside a failed read of an older page, which is read again on request', async () => {
+    const hub = new RecordHub(Array.from({ length: 130 }, (_, index) => read(index + 1)));
+    await page(hub);
+    await waitFor(() => expect(rows()[0]).toHaveAttribute('data-seq', '130'));
+    await waitFor(() => toEnd('browser.record.page.rows'));
+    hub.fail = new HubError('unavailable', 503);
+    await waitFor(() => readOn('browser.record.page.rows'));
+    expect(await screen.findByTestId('browser.record.page.more-failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(rows().length).toBeGreaterThan(0);
+    hub.fail = null;
+    fireEvent.click(screen.getByTestId('browser.record.page.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('browser.record.page.more-failed')).toBeNull());
+    expect(hub.requests.at(-1)).toContain('before=31&');
+    await waitFor(() => expect(screen.getByTestId('browser.record.page.rows')).toHaveAttribute('data-total', '130'));
+  });
+
+  it('finds an entry by what its row says; one that could not be read says nothing to find', async () => {
+    const hub = new RecordHub([
+      read(1, { body: action(1, { title: 'Invoice overview' }) }),
+      read(2, { status: 'unverifiable' }),
+      read(3),
+    ]);
+    await page(hub);
+    await waitFor(() => expect(rows()).toHaveLength(3));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'invoice' } });
+    await waitFor(() => expect(rows().map((row) => row.getAttribute('data-seq'))).toEqual(['1']));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'signature_invalid' } });
+    expect(await screen.findByTestId('browser.record.page.none')).toBeInTheDocument();
+    expect(screen.queryAllByTestId('browser.record.page.empty')).toHaveLength(0);
   });
 });
 

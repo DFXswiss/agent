@@ -1043,6 +1043,24 @@ def test_independent_check_blocks_ready(status, conclusion):
     assert fake.transitions == [True]
 
 
+@pytest.mark.parametrize("status,conclusion", [("in_progress", None), ("completed", "failure")])
+@pytest.mark.parametrize("name", ["test", "agent/light-checks"])
+def test_a_check_run_that_only_shows_a_run_is_no_check(name, status, conclusion):
+    """ADR-3794: the App's display neither holds Ready nor stands in for a check; its verdict does."""
+    fake = LifecycleAPI()
+    fake.pull["draft"] = True
+    fake.own_authorization()
+    shown = dict(id=11, name=name, check_suite={"id": 300}, status=status, conclusion=conclusion,
+                 app={"id": 6080269, "slug": "dfx-agent"})
+    fake.checks = [shown]
+    reconcile_pull(fake.api(), REPO, 1)
+    assert fake.transitions == [False]
+    fake = LifecycleAPI()
+    fake.checks = [{**shown, "name": "agent/approval"}]
+    reconcile_pull(fake.api(), REPO, 1)
+    assert fake.transitions == [True]
+
+
 @pytest.mark.parametrize(
     "name,conclusion",
     [

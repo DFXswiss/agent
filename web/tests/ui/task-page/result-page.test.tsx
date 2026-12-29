@@ -70,12 +70,12 @@ async function world(type: string, result: unknown) {
         ),
       ]),
     );
-  const show = () =>
+  const show = (query = '') =>
     mountPath(
       t,
       '/o/:org/t/:task/operations/:operation/result',
       <ResultScreen />,
-      `/o/${t.org}/t/${TASK}/operations/op-1/result`,
+      `/o/${t.org}/t/${TASK}/operations/op-1/result${query}`,
     );
   return { t, answered, show, read: () => ({ operation, transitions: [] }) };
 }
@@ -113,6 +113,43 @@ describe('the full list an operation answered with', () => {
     show();
     await waitFor(() => expect(screen.getByTestId('task.result.page.rows')).toHaveAttribute('data-total', '11'));
     expect(screen.getAllByTestId('operation.issue.comment')[0]).toHaveTextContent('Comment 0');
+  });
+
+  it('orders the issues by title on demand and finds one whose author is not named', async () => {
+    const issues = [
+      { ...issue(1), title: 'Rotate keys' },
+      { ...issue(2), title: 'Audit logs', author: null },
+      { ...issue(4), title: 'Mend the fence' },
+    ];
+    const { t, answered, show, read } = await world('github.list_issues', { issues, next_page: null });
+    t.client.on(READ, read);
+    answered();
+    show('?sort=name');
+    const numbers = () => screen.queryAllByTestId('operation.entry').map((row) => row.getAttribute('data-number'));
+    await waitFor(() => expect(numbers()).toEqual(['2', '4', '1']));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'audit' } });
+    await waitFor(() => expect(numbers()).toEqual(['2']));
+    // the missing author is no word of the row
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'null' } });
+    expect(await screen.findByTestId('task.result.page.none')).toBeInTheDocument();
+  });
+
+  it('finds a comment whose author is not named by its text', async () => {
+    const comments = [
+      { id: 1, author: 'alice', body: 'Looks good' },
+      { id: 2, author: null, body: 'Needs a test' },
+    ];
+    const result = { ...issue(4), body: null, comments, comments_total: 2, comments_next_page: null };
+    const { t, answered, show, read } = await world('github.get_issue', result);
+    t.client.on(READ, read);
+    answered();
+    show();
+    await waitFor(() => expect(screen.getAllByTestId('operation.issue.comment')).toHaveLength(2));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'needs' } });
+    await waitFor(() => expect(screen.getAllByTestId('operation.issue.comment')).toHaveLength(1));
+    expect(screen.getByTestId('operation.issue.comment')).toHaveTextContent('Needs a test');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'null' } });
+    expect(await screen.findByTestId('task.result.page.none')).toBeInTheDocument();
   });
 
   it('lists every label of an entry with more than ten, and leads back to the whole list', async () => {
