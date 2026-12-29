@@ -575,6 +575,7 @@ def _candidates(
     connection: Connection,
     now: datetime,
     pulls: Collection[tuple[UUID, int]] | None,
+    *,
     examined: Examined | None = None,
     windows: list[FinishedWindow] | None = None,
     live: set[Pull] | None = None,
@@ -829,7 +830,7 @@ def decide_finished(
     live: set[Pull] = set()
     with transaction(pool) as connection:
         examined: Examined = {}
-        found = _candidates(connection, now, pulls, examined, finished, live)
+        found = _candidates(connection, now, pulls, examined=examined, windows=finished, live=live)
     if pulls is not None:
         for key, _built, _pull in found:  # one another transaction's lock keeps from this pass is the next sweep's
             _forget(key)

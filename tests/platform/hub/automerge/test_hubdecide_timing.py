@@ -96,7 +96,7 @@ def values_of(now: datetime) -> dict[str, Any]:
 def swept(connection: psycopg.Connection[Any], now: datetime, pulls: Any) -> list[Any]:
     """`hubdecide._candidates` as a pass calls it (`decide_finished`): with the pull requests examined in full, the
     windows and the pull requests with a live attempt (`_LIVE_OF`), so every statement of the read is timed."""
-    return hubdecide._candidates(connection, now, pulls, {}, [], set())
+    return hubdecide._candidates(connection, now, pulls, examined={}, windows=[], live=set())
 
 
 def text_of(statement: str) -> str:
@@ -140,9 +140,7 @@ def left_alone(
     try:
         with hub.pool.connection() as connection:
             assert swept(connection, now, None) == []
-            measured["every link of a finished pull request merging"] = timed(
-                lambda: swept(connection, now, None)
-            )
+            measured["every link of a finished pull request merging"] = timed(lambda: swept(connection, now, None))
     finally:
         owner.execute("DELETE FROM hub.auto_merge_state WHERE wg_id = %s", (str(scene_.wg),))
         quiet(database, "hub.auto_merge_state")
@@ -382,9 +380,7 @@ def under_old_statistics(
     with hub.pool.connection() as connection:
         connection.execute("DISCARD PLANS")  # the plans of the states before
         assert swept(connection, now, None) == []
-        measured["2,500 clean Review 1 under old statistics"] = timed(
-            lambda: swept(connection, now, None)
-        )
+        measured["2,500 clean Review 1 under old statistics"] = timed(lambda: swept(connection, now, None))
 
 
 @pytest.mark.timing

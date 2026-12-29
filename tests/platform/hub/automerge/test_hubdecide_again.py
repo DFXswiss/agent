@@ -208,13 +208,13 @@ def test_a_window_reads_past_pull_requests_that_are_not_the_hubs(
     windows: list[hubdecide.FinishedWindow] = []
     hubdecide._FINISHED_AFTER["pulls"] = (repo, NUMBER - 1)  # a window right before the pull request
     with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
-        found = hubdecide._candidates(connection, checkpoints.outbox.hub.clock(), None, {}, windows)
+        found = hubdecide._candidates(connection, checkpoints.outbox.hub.clock(), None, examined={}, windows=windows)
     assert [pull for _key, _built, pull in found] == [(repo, NUMBER)]
     assert windows == [("pulls", [(repo, NUMBER)], {(repo, NUMBER)})]
     hubdecide._advance_finished(windows, {(repo, NUMBER)})
     assert hubdecide._FINISHED_AFTER["pulls"] == (repo, NUMBER)  # a full window: the next one begins after it
     with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
-        assert hubdecide._candidates(connection, checkpoints.outbox.hub.clock(), None, {}, windows[:0]) == []
+        assert hubdecide._candidates(connection, checkpoints.outbox.hub.clock(), None, windows=windows[:0]) == []
     hubdecide._advance_finished([("pulls", [], set())], set())
     assert "pulls" not in hubdecide._FINISHED_AFTER  # a short window ends the round
 

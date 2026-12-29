@@ -1897,12 +1897,7 @@ def decide(
     # no tell to the session: its report is no hand-over and keeps the notice like the hub's own pass
     delivers = scope.device is not None and not report.unopened
     tell = _handed_tell(decision, tell, reported=delivers, task_open=link.task_open)
-    if delivers and tell is not None and tell["event"] == WAITING_EVENT and tell["reason"] not in READ_REASONS:
-        # what the task was told, so the same head and reason is told only once (`State.told_key`); a reason without
-        # facts is told once per change of the reason instead (`_facts`). Only a device that opens the link hands the
-        # tell to the session: a report of `unopened` and the hub's own pass mark nothing told, so the notice comes
-        # with the next report that delivers it (Review 2 of #4109)
-        decision.state = replace(cast(State, decision.state), told_key=told_key_of(tell["head_key"], tell["reason"]))
+    if _mark_told(decision, tell, delivers=delivers):
         link = replace(link, state=decision.state)
     stamp = _write(connection, key, before, decision.state, now)
     # a wait for the hand-over is remembered with what it rests on (`_settled`); a stamp of a write this transaction
@@ -1933,6 +1928,17 @@ def decide(
 
 UNTOLD_EVENTS = frozenset({MERGED, STOPPED, "refused"})
 """The outcomes whose notice the hub keeps when it takes them in its own pass (`State.untold`, `_handed_tell`)."""
+
+
+def _mark_told(decision: Decision, tell: dict[str, Any] | None, *, delivers: bool) -> bool:
+    """Mark a waiting tell as told (`State.told_key`), so the same head and reason is told only once; a reason without
+    facts is told once per change of the reason instead (`_facts`). Only a report whose device opens the link hands the
+    tell to the session (`delivers`): a report of `unopened` and the hub's own pass mark nothing told, so the notice
+    comes with the next report that delivers it (Review 2 of #4109, finding A). Whether the state changed."""
+    if not delivers or tell is None or tell["event"] != WAITING_EVENT or tell["reason"] in READ_REASONS:
+        return False
+    decision.state = replace(cast(State, decision.state), told_key=told_key_of(tell["head_key"], tell["reason"]))
+    return True
 
 
 def _handed_tell(
