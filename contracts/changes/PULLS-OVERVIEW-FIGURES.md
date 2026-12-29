@@ -33,22 +33,23 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 
 - `pulls[].state`: `draft`, `conflict`, `red`, `review_defects`, `review_missing`, `waiting`, `ready`, in this order of precedence, which is also the order of `sort=state`.
   `review` is gone: `review_defects` says that Review 1 or Review 2 found defects at the head, `review_missing` that none did and one is missing.
+  A superseded pull request is never `ready`: with everything else done it is `waiting` with the blocker `superseded`.
 - `pulls[].blockers`: the same words as before, now stored.
 - `pulls[].next`: `session`, `person`, `author`, `merge`, `ci`, `hub` or `release`; the hub derives it together with `state` and `work`, so the three cannot contradict each other.
   - `session` (new): the responsible task has the work, for example a missing review, defects, red checks or a conflict.
   - `person`: only a person can go on: the owner's merge, or a finished pull request that waits for a person.
   - `author`: no task is responsible, so the author has it.
-  - `merge`: it is ready, or its merge is queued or runs.
-  - `ci`: checks run, or GitHub computes the merge state.
+  - `merge`: its merge is due, queued or runs, or it is ready and nobody has a step.
+  - `ci`: `work` waits for the checks or for GitHub's merge state; also of a pull request without a task, where `work` was `idle` before.
   - `hub` (new): the hub has the step itself, for example the auto-fix of a conflict or its next look at a new head.
   - `release`: an agent merges it into `staging`, a person into `main`.
-  - It is the same for every reader and names no session, task or person.
+  - It is the same for every reader, also where `work` is `hidden`, and names no session, task, person or workgroup.
 - `pulls[].age` (new): `24h`, `3d`, `7d` or null, the age class.
 - `total`: integer or null.
   It is the stored figure with exactly the filters of the request, and null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, and while no repository of the setting has a current count, as before the first pass ended.
   A page without a total goes on by `more` and `next`.
 - `uncounted`: integer, stored; before the first pass ended, the number of repositories of the setting.
-- `counted_at` (new): time or null, when the hub last checked the figures against its rows; null until a pass worked out every pull request.
+- `counted_at` (new): time or null, when the hub last checked the figures against its rows after it worked out every pull request of the organization; null until it did.
 
 A total is stored for each scope, each age (none, `24h`, `3d`, `7d`; `day` and `week` read those of `24h` and `7d`) and each kind, alone or with one of `state`, `next`, `repo` and `person=none`.
 
@@ -77,12 +78,13 @@ Each figure is the `total` of `open-all` with the same scope, age and kind and t
 - `gaps` (new): integer, the slots without one.
 - `absent` (new): integer, those of the gaps that are older than the figures by age; 0 without an age.
 - `stale` (new): boolean, the newest snapshot is older than two slots.
-- `points` end at the newest slot the hub settled, so a slot whose snapshot is still to come is no gap.
+- `points` end at the newest slot the hub settled, so a slot whose snapshot is still to come is no gap; a slot without one counts as a gap from 60 seconds after its end on.
 - For up to about a minute after the deploy the job has settled no window yet: `points` is empty and `first_at` null, as without a snapshot.
 - `person`, `age`, `age_since`, `first_at`, `latest_at` stay.
 
 ## Clients
 
-- The web client of this change reads the new states and actors and a null `total`; it shows no new figure and sends no `wg` yet, so a chosen person is counted in the default workgroup.
-- The page itself is rebuilt on these fields, with `wg`, by pull requests of its own.
+- The web client of this change reads the new states and actors and a null `total`; it shows no new figure.
+- With a chosen person it sends `wg`, the workgroup of the page's address, in all four reads, and its links to the lists carry it; an address without `wg` means the default workgroup, in the client as in the hub, and is sent without it.
+- The page itself is rebuilt on these fields by pull requests of its own.
 - A page open during the deploy may show a read error in its list until it is loaded again, because the words of `state` and `next` changed; the hub refuses the former state `review` of a kept address, and the list then shows a failed read until the filter is reset.

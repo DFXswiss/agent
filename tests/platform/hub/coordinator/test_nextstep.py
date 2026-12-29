@@ -5,6 +5,7 @@ of a task's work to its pull requests. The statements are checked with the route
 
 from __future__ import annotations
 
+import itertools
 import json
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -92,30 +93,181 @@ def test_the_states_blockers_and_actors_of_a_row_are_those_of_the_contract() -> 
 @pytest.mark.parametrize(
     ("found", "values", "actor"),
     [
-        (Next("idle", "release_merge"), {"release": True, "state": "ready"}, "release"),
-        (Next("owner", "merge", "owner"), {"state": "ready"}, "person"),
-        (Next("idle", "person_wait"), {"state": "ready"}, "person"),
+        (Next("idle", "release_merge"), {"release": True, "ready": True}, "release"),
+        (Next("owner", "merge", "owner"), {"ready": True}, "person"),
+        (Next("idle", "person_wait"), {"ready": True}, "person"),
         (Next("idle", "person_asked"), {}, "person"),
-        (Next("idle", "not_led"), {"state": "ready"}, "merge"),
-        (Next("waiting", "merge_pending", "hub"), {"state": "waiting", "running": True}, "merge"),
-        (Next("running", "fix_review", "session", SUB), {"state": "review_defects"}, "session"),
+        (Next("idle", "not_led"), {"ready": True}, "merge"),
+        (Next("waiting", "merge_pending", "hub"), {}, "merge"),
+        (Next("running", "fix_review", "session", SUB), {}, "session"),
+        # a session still works on a ready one: the row names it, not the merge
+        (Next("running", "work", "session", SUB), {"ready": True}, "session"),
         (Next("running", "review_1", "review", REVIEW), {}, "session"),
         (Next("running", "work", "test_run", OP), {}, "session"),
-        (Next("waiting", "checks_pending", "checks"), {"state": "waiting"}, "ci"),
-        (Next("waiting", "merge_unknown", "github"), {}, "ci"),
-        (Next("idle", "no_task"), {"state": "waiting", "running": True, "task": False}, "ci"),
+        (Next("waiting", "checks_pending", "checks"), {}, "ci"),
+        (Next("waiting", "merge_unknown", "github"), {"task": False}, "ci"),
         (Next("ordered", "fix_review", "hub"), {}, "hub"),
-        (Next("idle", "not_led"), {"state": "review_defects"}, "session"),
-        (Next("idle", "no_task"), {"state": "review_defects", "task": False}, "author"),
+        (Next("idle", "not_led"), {}, "session"),
+        (Next("idle", "no_task"), {"task": False}, "author"),
         # the responsible task is closed, so no open task works on it
-        (Next("idle", "no_task"), {"state": "review_defects"}, "author"),
+        (Next("idle", "no_task"), {}, "author"),
     ],
     ids=lambda value: value if isinstance(value, str) else None,
 )
 def test_who_acts_next_is_read_off_the_next_step(found: Next, values: dict[str, Any], actor: str) -> None:
-    asked = {"state": "review_missing", "release": False, "running": False, "task": True, **values}
+    asked = {"ready": False, "release": False, "task": True, **values}
     assert nextstep.actor(found.json(NOW), **asked) == actor
     assert actor in facts.NEXT
+
+
+def test_what_the_hub_reads_by_itself_is_awaited_and_no_rest() -> None:
+    """Both reviews hold and the checks run, or GitHub computes the merge state. Red before: without a leading machine,
+    without a task and before the machine's first decision `work` was `idle` beside the next actor `ci` (Review 1 of
+    #4386)."""
+    for awaits, step in (("checks", "checks_pending"), ("github", "merge_unknown")):
+        for pull, kept in (
+            (Pull(HEAD, task=False), None),
+            (Pull(HEAD, leads=False), None),
+            (Pull(HEAD), None),
+            (Pull(HEAD), state("start")),
+            (Pull(HEAD), state("observe", ago(minutes=5), wait_reason="silent")),
+            (Pull(HEAD), {**state("handed_back", ago(minutes=5)), "head": None}),
+        ):
+            found = derive(replace(pull, awaits=awaits), kept, None, NOW)
+            assert shown(found) == ("waiting", step, awaits, None, None)
+            assert nextstep.actor(found.json(NOW), ready=False, release=False, task=pull.task) == "ci"
+            assert derive(pull, kept, None, NOW).kind == "idle"
+    # what is missing stays named: checks nobody started, a job nobody works on, a finished head's wait for a person
+    held = state("checks", ago(minutes=5), wait_reason="checks_held")
+    assert derive(Pull(HEAD, awaits="checks"), held, None, NOW).step == "checks_held"
+    resting = derive(Pull(HEAD, awaits="checks"), job("fix_review", ago(minutes=20)), None, NOW)
+    assert (resting.kind, resting.step) == ("idle", "fix_review")
+    waits = Pull(HEAD, leads=False, held=True, finished=True, awaits="github")
+    assert derive(waits, None, None, NOW).step == "person_wait"
+
+
+def test_the_finish_of_the_machine_holds_only_while_the_head_is_finished() -> None:
+    """The machine called the head finished, and since then its base moved into a conflict, a check turned red or runs
+    again: neither the person nor the merge is next."""
+    for reason in ("person_wait", "person_merge", "merge_pending", None):
+        kept = state("done", ago(minutes=5), wait_reason=reason)
+        for held in (True, False):
+            found = derive(Pull(HEAD, held=held, broken=True), kept, None, NOW)
+            assert shown(found) == ("waiting", "head_unread", "hub", None, None)
+            again = derive(Pull(HEAD, held=held, awaits="checks"), kept, None, NOW)
+            assert shown(again) == ("waiting", "checks_pending", "checks", None, None)
+
+
+REVIEW_BLOCKERS = {"review1_missing", "review1_defects", "review2_missing", "review2_defects"}
+WORK_MISSING = {"conflict", "checks_red"} | REVIEW_BLOCKERS
+
+
+def every_head() -> list[facts.Facts]:
+    """Every combination of the stored facts of an open pull request, its class and `merge_ready` by the rules of their
+    derivation (`agent_hub.pulls.derive`)."""
+    both, results = (False, True), (None, "no_defect", "defects")
+    merge_states = (("clean", True), ("clean", False), (None, False), ("conflict", True))
+    checks = ("success", "failure", "pending", "none")
+    axes: tuple[Any, ...] = (both, merge_states, checks, results, results, both, both)
+    found = []
+    for draft, (mergeable, current), ci, one, two, release, superseded in itertools.product(*axes):
+        clean = (mergeable, current, ci, one, two) == ("clean", True, "success", "no_defect", "no_defect")
+        item = {"draft": draft, "mergeable": mergeable, "mergeable_current": current, "ci": ci, "release": release}
+        item |= {"review1_result": one, "review1_on_head": one is not None}
+        item |= {"review2_result": two, "review2_on_head": two is not None}
+        item |= {"class": "release" if release else "superseded" if superseded else "other"}
+        item |= {"merge_ready": clean and not draft}
+        found.append(facts.facts_of((MAIN, MAIN, MAIN, 7, NOW, NOW, release, None, None, None, item)))
+    return found
+
+
+def test_the_state_the_blockers_and_what_a_head_waits_for_agree_for_every_head() -> None:
+    names = {
+        "draft": {"draft"},
+        "conflict": {"conflict"},
+        "red": {"checks_red"},
+        "review_defects": {"review1_defects", "review2_defects"},
+        "review_missing": {"review1_missing", "review2_missing"},
+    }
+    heads = every_head()
+    assert {head.state for head in heads} == set(facts.STATES)
+    for head in heads:
+        blockers = set(head.blockers)
+        checks = {name for name in blockers if name.startswith("checks_")}
+        assert head.broken == bool(blockers & WORK_MISSING), head
+        assert (head.awaits == "checks") == (not head.broken and checks == {"checks_running"}), head
+        assert (head.awaits == "github") == (not head.broken and not checks and "merge_state" in blockers), head
+        assert head.finished == (not head.broken and not checks), head
+        if head.ready:
+            assert (blockers - {"release"}, head.finished, head.awaits) == (set(), True, None), head
+        elif head.state == "waiting":
+            assert not head.broken, head
+            assert blockers - {"release"}, head
+        else:
+            assert blockers & names[head.state], head
+
+
+def agree(head: facts.Facts, work: dict[str, Any], actor: str, task: bool, *, led: bool) -> None:
+    """No two of `state`, `blockers`, `next` and `work` of a row contradict each other."""
+    kind, step, by = work["kind"], work["step"], work["by"] and work["by"]["kind"]
+    said = (head.state, head.blockers, actor, work)
+    assert (by is None) == (kind == "idle"), said
+    if head.release:
+        assert actor == "release", said
+        return
+    person = kind == "owner" or step in nextstep.BY_PERSON
+    merge = step in nextstep.MERGING
+    nobody = "merge" if head.ready else "session" if task and step != "no_task" else "author"
+    named = {None: nobody, "hub": "hub", "checks": "ci", "github": "ci"}.get(by, "session")
+    assert actor == ("person" if person else "merge" if merge else named), said
+    if step == "person_wait":  # only a finished head waits for a person
+        assert not head.broken, said
+        assert "checks_running" not in head.blockers, said
+    if head.awaits is not None and kind == "idle":  # the hub reads the result itself, so the row names what else rests
+        assert step not in nextstep._NOBODY, said
+    if by in ("checks", "github") and not led:  # the machine may wait for a run no stored fact of the head names
+        assert head.awaits == by, said
+        assert ("checks_running" if by == "checks" else "merge_state") in head.blockers, said
+
+
+def test_no_row_contradicts_itself_without_a_leading_machine() -> None:
+    """Every head with every state the hub keeps of a pull request the machine does not lead: a task or none, a wait
+    for a person, a decision on the merge, a merge request and running work. A decision that merges it exists only for
+    a head without a conflict and without a red check, the ones no merge passes over."""
+    lives, asks = (None, LIVE), (None, Request(True, NOW, None), Request(False, NOW, None))
+    for head in every_head():
+        decided = not {"conflict", "checks_red"} & set(head.blockers)
+        verdicts: tuple[str | None, ...] = (None, "merge", "person") if decided else (None,)
+        states = itertools.product((False, True), (False, True), (False, True), verdicts, lives, asks)
+        for task, owned, held, verdict, live, request in states:
+            pull = Pull(HEAD, release=head.release, ready=head.ready, task=task, leads=False, held=held)
+            pull = replace(pull, verdict=verdict, request=request, changed=ago(minutes=5))
+            pull = replace(pull, finished=head.finished, broken=head.broken, awaits=head.awaits)
+            work = derive(pull, None, live, NOW).json(NOW)
+            actor = nextstep.actor(work, ready=head.ready, release=head.release, task=owned)
+            agree(head, work, actor, owned, led=False)
+
+
+def test_no_row_contradicts_itself_where_the_machine_leads() -> None:
+    """Every step of the machine with every reason of its waits, its jobs before and after their delivery and its
+    reader's reasons, before and after their time ran out, with a wait for a person and with running work, for one head
+    of each kind the derivation tells apart (`Pull.ready`, `finished`, `broken`, `awaits`, `release`)."""
+    kinds = {(h.ready, h.finished, h.broken, h.awaits, h.release): h for h in every_head()}
+    kept: list[dict[str, Any] | None] = [None, *(state("start", start_reason=reason) for reason in reads.READ_REASONS)]
+    for since in (ago(minutes=5), ago(days=2)):
+        for step, reason in itertools.product(machine.STEPS, (None, "new_wait", *machine.WAITS)):
+            kept.append(state(step, since, wait_reason=reason))
+        kept += [job(kind, since) for kind in machine.KINDS if kind in machine.STEP_OF]
+        kept += [state(step, since, order=order(kind, since)) for kind, step in machine.STEP_OF.items()]
+    kept += [{**state("done", ago(minutes=5)), "head": OTHER_HEAD}]
+    for head, value, held, live in itertools.product(kinds.values(), kept, (False, True), (None, LIVE)):
+        pull = Pull(HEAD, release=head.release, ready=head.ready, held=held)
+        pull = replace(pull, finished=head.finished, broken=head.broken, awaits=head.awaits)
+        work = derive(pull, value, live, NOW).json(NOW)
+        actor = nextstep.actor(work, ready=head.ready, release=head.release, task=True)
+        agree(head, work, actor, True, led=True)
+        if value is not None and value["step"] == machine.DONE and head.broken:
+            assert actor not in ("person", "merge"), (head.blockers, value, work)
 
 
 def test_every_word_of_the_machine_and_of_the_reader_is_a_step() -> None:

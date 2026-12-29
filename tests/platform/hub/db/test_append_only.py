@@ -148,8 +148,8 @@ def _insert(connection: psycopg.Connection[Any], table: str) -> None:
     if table == "core_pull_open_point":
         slot = _row("core_pull_open_slot")
         connection.execute(
-            "INSERT INTO hub.core_pull_open_slot (org_id, slot, state, aged) VALUES (%s, %s, %s, %s)",
-            [slot[column] for column in ("org_id", "slot", "state", "aged")],
+            "INSERT INTO hub.core_pull_open_slot (org_id, slot, state, state_aged) VALUES (%s, %s, %s, %s)",
+            [slot[column] for column in ("org_id", "slot", "state", "state_aged")],
         )
         row |= {"org_id": slot["org_id"], "slot": slot["slot"]}
     connection.execute(

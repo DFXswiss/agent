@@ -14,6 +14,7 @@
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
+import { setPerson } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The kinds of list: the feature pull requests and the release pull requests (the stored fact `release`). */
@@ -161,6 +162,8 @@ export interface OpenAllQuery {
   readonly state?: string;
   /** A user ID, `NO_TASK`, or absent. */
   readonly person?: string | null;
+  /** The workgroup the person's pull requests are of (null or absent: the default one); it goes only with a person. */
+  readonly wg?: string | null;
   readonly age?: string;
   readonly sort?: string;
 }
@@ -275,7 +278,8 @@ export function openAllQuery(query: OpenAllQuery, after: string | null, limit: n
     const value = query[name];
     if (value !== undefined && value !== '') found.set(name, value);
   }
-  if (query.person !== undefined && query.person !== null && query.person !== '') found.set('person', query.person);
+  if (query.person !== undefined && query.person !== '')
+    setPerson(found, query.person, query.person === NO_TASK ? null : (query.wg ?? null));
   if (query.sort !== undefined && query.sort !== '' && query.sort !== SORTS[0]) found.set('sort', query.sort);
   if (limit !== null) found.set('limit', String(limit));
   if (after !== null) found.set('after', after);

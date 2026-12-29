@@ -71,8 +71,13 @@ The list showed a pull request with defects of Review 1 as one that waits for a 
   Under [ADR-3398](3398-the-hub-leads-every-open-pull-request-of-a-task.md) that wait holds only Ready and the merge, so the stored step itself was wrong and not only its display.
 - Repair: without a leading machine the step is `person_wait` only for a finished head: no conflict, green checks, and both reviews without a defect at it.
   Any other head shows that nothing works on it.
+  Where the machine leads, its step `done` counts only while the head still is finished: with a conflict, a red check or a review that no longer holds the row waits for the hub's next look at it.
+- Where nothing of the work is missing and only the checks run, or GitHub computes the merge state, the step is a wait for these also without a leading machine, and never `idle`: the hub reads their result by itself.
 - `next` came from a derivation of its own in the request.
   Now `nextstep.actor` derives it from the same answer `work` holds, and the job stores both in one transaction ([ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) section 13), so the two cannot contradict each other.
+  Both are read from one snapshot of the database, and a test goes through every combination of facts and steps.
+- Rule 7 hides `work` from a caller who does not read a workgroup it names; `next` stays visible to every member of the organization.
+  It is one word of seven, says only who has the step, and names no session, task, person or workgroup; the figures per next actor count it for every reader alike.
 - `next` has two more words: `session`, when the responsible task has the work, and `hub`, when the hub itself has the step.
 - Missing reviews and reviews with defects are two states, `review_missing` and `review_defects`.
 - Not changed here: the hub orders no session for a pull request it does not lead while a wait for a person is open ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md), rule 1 of its guard).

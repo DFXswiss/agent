@@ -584,7 +584,7 @@ CORE_RECORDS = {
     ),
     # ADR-1516 section 13 (migration `20261229140500_pull_figures`): which repositories of the setting have a current
     # read, the figures of the page and what its chart shows, per workgroup and person; numbers and fixed words only
-    "core_pull_counted": ("org_id", "repos", "uncounted", "counted_at"),
+    "core_pull_counted": ("org_id", "repos", "size", "uncounted", "known", "settled_at", "counted_at"),
     "core_pull_figure": (
         "id",
         "org_id",
@@ -597,7 +597,7 @@ CORE_RECORDS = {
         "value",
         "stored_at",
     ),
-    "core_pull_open_slot": ("org_id", "slot", "state", "aged"),
+    "core_pull_open_slot": ("org_id", "slot", "state", "state_aged"),
     "core_pull_open_point": (
         "id",
         "org_id",

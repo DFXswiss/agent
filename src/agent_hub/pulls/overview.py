@@ -10,8 +10,9 @@
   row of `hub.row_history`), in the chain at once while the global audit lock is free, else committed to wait for its
   place (`agent_hub.audit.readwait.record`, ADR-1191 V51). The caller sends the frame `pulls` after the commit; the
   job `pulls.sync_overview` writes the reader's list within a second (`agent_hub.pulls.sync.sync_overview`), so the
-  save waits neither for the audit lock nor for the lock of that list. The rows and figures of the reads below follow
-  with the next pass of `coordinator.next_steps`, which sends the frame `pulls` again.
+  save waits neither for the audit lock nor for the lock of that list. The first save also stores the setting as the
+  reads below answer it before the first pass (`shown.first`); their rows and figures follow with the next pass of
+  `coordinator.next_steps`, which sends the frame `pulls` again.
 
 The two reads below answer stored rows and figures only (ADR-1516 section 13, KONZEPT E-101): the job
 `coordinator.next_steps` works them out and stores them (`agent_hub.pulls.shown`), and no request counts, adds up or
@@ -160,6 +161,7 @@ def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], 
     row = connection.execute(_LOCKED, (org_id,)).fetchone()
     if row is None and connection.execute(_FIRST, (org_id, wanted, user, now)).fetchone() is not None:
         before: list[str] | None = None  # the organization's first setting, written by this save
+        shown.first(connection, org_id, wanted)
     else:
         if row is None:  # another first save of the organization committed meanwhile: its row, locked now
             row = connection.execute(_LOCKED, (org_id,)).fetchone()
@@ -235,7 +237,7 @@ def counts(
     split = {kind: _split(figures, kind) for kind in (shown.ALL, *shown.KINDS)} if counted.known else None
     return {
         "repos": repos if limit is None else repos[:limit],
-        **({} if limit is None else {"repos_total": len(repos)}),
+        **({} if limit is None else {"repos_total": counted.size}),
         "total": None if split is None else split[shown.ALL]["open"],
         "uncounted": counted.uncounted,
         "figures": split,

@@ -52,19 +52,30 @@ function count(value: unknown): OpenCount {
   return { repo: value.repo, open: value.open };
 }
 
+/** Sets the person a read counts for and the workgroup their figures are of (`wg`, null: the default workgroup, which
+ *  the hub takes without one). The workgroup goes only with a person: without one the figures are those of every open
+ *  pull request, linked to a task or not (ADR-1516 section 13). */
+export function setPerson(query: URLSearchParams, person: string | null, wg: string | null): void {
+  if (person === null) return;
+  query.set('person', person);
+  if (wg !== null) query.set('wg', wg);
+}
+
 /** The open pull requests of the setting's repositories (module comment); with `person` (a user ID) only those whose
- *  responsible task, in a workgroup the reader reads, is that person's (ADR-1516 section 6); with `age` (`24h`, `3d`,
- *  `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with `limit` only the first
- *  repositories of the setting, while both figures stay those of all of them (ADR-1516 section 12). */
+ *  responsible task, in the workgroup `wg` (null: the default one), is that person's (ADR-1516 sections 6 and 13); with
+ *  `age` (`24h`, `3d`, `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with
+ *  `limit` only the first repositories of the setting, while both figures stay those of all of them (ADR-1516 section
+ *  12). */
 export async function loadOpenCounts(
   context: TasksContext,
   org: string,
   person: string | null = null,
   age: string | null = null,
   limit: number | null = null,
+  wg: string | null = null,
 ): Promise<OpenCounts> {
   const params = new URLSearchParams();
-  if (person !== null) params.set('person', person);
+  setPerson(params, person, wg);
   if (age !== null) params.set('age', age);
   if (limit !== null) params.set('limit', String(limit));
   const query = params.size === 0 ? '' : `?${params.toString()}`;
@@ -141,7 +152,8 @@ function openPull(value: unknown): OpenPull {
 }
 
 /** One page of the open pull requests of `repo` (`owner/name`), after the pull request number `after` (null: the
- *  first page). An entry the setting does not name is `not_found` of the hub. */
+ *  first page); `person`, `wg` and `age` as `loadOpenCounts`. An entry the setting does not name is `not_found` of the
+ *  hub. */
 export async function loadOpenList(
   context: TasksContext,
   org: string,
@@ -149,10 +161,11 @@ export async function loadOpenList(
   after: number | null,
   person: string | null = null,
   age: string | null = null,
+  wg: string | null = null,
 ): Promise<OpenList> {
   const query = new URLSearchParams({ repo });
   if (after !== null) query.set('after', String(after));
-  if (person !== null) query.set('person', person);
+  setPerson(query, person, wg);
   if (age !== null) query.set('age', age);
   const body = await context.client.request('GET', `${path(org)}/pulls/open-list?${query.toString()}`);
   if (

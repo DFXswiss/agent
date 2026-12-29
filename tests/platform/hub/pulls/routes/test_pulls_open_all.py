@@ -18,7 +18,7 @@ from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.coordinator import store as coordinated
 from agent_hub.crypto.encoding import format_time
 from agent_hub.features import Switches
-from agent_hub.pulls import every, frames, shown
+from agent_hub.pulls import every, frames, history, shown
 from agent_hub.tasks import people
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -455,6 +455,129 @@ def test_a_review_with_defects_is_no_wait_for_a_person(desk: Desk, seed: Seed) -
     assert found == ("review_defects", "session", "idle", "not_led", ["review1_defects", "review2_missing"])
     assert change(**R1_OK) == ("review_missing", "session", "idle", "not_led", ["review2_missing"])
     assert change(**R2_OK) == ("waiting", "person", "idle", "person_wait", [])
+    # the checks run again: the row waits for them and not for the person
+    assert change(ci="pending") == ("waiting", "ci", "waiting", "checks_pending", ["checks_running"])
+
+
+def test_the_facts_and_the_step_of_a_row_are_of_one_snapshot(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A push committed between the two reads of a page (Review 1 of #4386). Red before: the row held the state of the
+    old head and the step of the new one, a finished head beside a machine that has not decided it yet."""
+    world = work_world(desk, seed)
+    finished = {"step": "done", "repo": "example-org/app", "number": 8, "head": SHA_A, "wait_reason": "merge_pending"}
+    seed.run(
+        "UPDATE hub.task_mode SET driver_state = %(state)s WHERE task_id = %(task)s",
+        {"state": json.dumps(finished), "task": world["led"]},
+    )
+    ready = {"ci": "success", "merge_ready": True, **CLEAN, **R1_OK, **R2_OK}
+    seed.run(f"UPDATE hub.core_pull SET {', '.join(f'{name} = %({name})s' for name in ready)} WHERE number = 8", ready)
+    real = nextstep.read
+    pushed: list[bool] = []
+
+    def push_between(connection: Any, pulls: Any, now: Any) -> Any:
+        if not pushed:
+            pushed.append(True)
+            seed.run(
+                "UPDATE hub.core_pull SET head_sha = %(head)s, ci = 'pending', merge_ready = false,"
+                " review1_on_head = false, review2_on_head = false WHERE number = 8",
+                {"head": SHA_B},
+            )
+        return real(connection, pulls, now)
+
+    def row() -> tuple[str, str, str]:
+        [found] = [item for item in read(desk)["pulls"] if item["number"] == 8]
+        return found["state"], found["next"], found["work"]["step"]
+
+    monkeypatch.setattr(nextstep, "read", push_between)
+    store(desk)
+    assert row() == ("ready", "merge", "merge_pending")
+    store(desk)
+    assert row() == ("review_missing", "hub", "head_unread")
+
+
+def test_a_hub_that_waited_for_another_one_writes_no_older_facts_over_newer_ones(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two hubs of a deployment: this one's snapshot is older than what the other one stored meanwhile. PostgreSQL
+    refuses its write, and it reads again; the lock comes before every read of the page."""
+    work_world(desk, seed)
+    real, lock = shown.facts, shown.lock
+    order: list[str] = []
+
+    def locked(connection: Any, orgs: Any) -> None:
+        order.append("lock")
+        lock(connection, orgs)
+
+    def overtaken(connection: Any, pulls: Any, *, records: bool) -> Any:
+        order.append("facts")
+        found = real(connection, pulls, records=records)
+        if order.count("facts") == 1:  # the other hub read a newer state of number 4 and stored it
+            seed.run("UPDATE hub.core_pull SET draft = true WHERE number = 4", {})
+            seed.run(
+                "UPDATE hub.core_pull_shown SET state = 'draft', rank = 1, blockers = '{draft}' WHERE number = 4", {}
+            )
+        return found
+
+    # what this hub read before is a change too: without the refusal it would replace the newer row
+    seed.run("UPDATE hub.core_pull SET ci = 'failure' WHERE number = 4", {})
+    monkeypatch.setattr(shown, "lock", locked)
+    monkeypatch.setattr(shown, "facts", overtaken)
+    store(desk)
+    assert order == ["lock", "facts", "lock", "facts", "lock"]  # the page twice, then the end of the pass
+    [row] = [item for item in read(desk)["pulls"] if item["number"] == 4]
+    assert (row["state"], "checks_red" in row["blockers"]) == ("draft", True)
+    assert read(desk, state="draft")["total"] == 1
+
+
+def test_a_writer_that_is_overtaken_every_time_leaves_its_page_to_the_next_pass(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work_world(desk, seed, counted=False)
+    asked: list[int] = []
+
+    def overtaken(_connection: Any, pulls: Any, **_named: Any) -> Any:
+        asked.append(len(pulls))
+        raise psycopg.errors.SerializationFailure("invented")
+
+    monkeypatch.setattr(shown, "facts", overtaken)
+    assert (store(desk), asked) == (0, [8] * nextstore.ATTEMPTS)
+
+
+def test_a_row_that_cannot_be_worked_out_concerns_its_own_organization_alone(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two organizations, one with a row that fails in every pass (Review 1 of #4386). Red before: `counted_at` stood
+    still for both, and after a minute every snapshot of both charts was partial."""
+    other = seed.id()
+    for org, name in ((seed.org, "example-org/app"), (other, "example-org/other")):
+        repo = seed.repo(name, org=org, read_at=seed.now, reconciled_at=seed.now)
+        for number in (1, 2):
+            seed.pull(repo, number, org_id=org)
+        seed.insert(
+            "core_pull_overview",
+            {"org_id": org, "repos": [name], "set_by": str(desk.scene.admin.id), "set_at": seed.now},
+        )
+    assert store(desk) == 4
+    [(broken,)] = desk.fleet.rows("SELECT id FROM hub.core_pull WHERE org_id = %s AND number = 2", other)
+    real = nextstep.read
+
+    def read_but_one(connection: Any, pulls: Any, now: Any) -> Any:
+        if broken in pulls:
+            raise ValueError("invented")
+        return real(connection, pulls, now)
+
+    monkeypatch.setattr(nextstep, "read", read_but_one)
+    desk.hub.clock.advance(120)
+    store(desk)
+    now = desk.hub.clock()
+    times = {
+        str(org): (counted, settled)
+        for org, counted, settled in desk.fleet.rows("SELECT org_id, counted_at, settled_at FROM hub.core_pull_counted")
+    }
+    assert times == {seed.org: (now, now), other: (seed.now, now)}
+    assert history.run_job(desk.hub.app.state.hub) == 2
+    assert desk.fleet.rows("SELECT DISTINCT complete, total FROM hub.core_pull_open_snapshot") == [(True, 2)]
 
 
 def test_the_page_shows_what_the_job_stored_and_works_out_nothing(
@@ -767,6 +890,8 @@ def test_a_pull_request_that_waits_for_a_person_says_so_until_a_person_ends_it(d
     world = work_world(desk, seed)
     person_waits.wait(desk.fleet, number=8)
     assert works(desk)[8]["step"] == "not_seen"
+    ready = {"ci": "success", "merge_ready": True, **CLEAN, **R1_OK, **R2_OK}
+    seed.run(f"UPDATE hub.core_pull SET {', '.join(f'{name} = %({name})s' for name in ready)} WHERE number = 8", ready)
     since, ended = seed.now - timedelta(minutes=20), seed.now - timedelta(minutes=2)
     state = {"step": "done", "repo": "example-org/app", "number": 8, "head": SHA_A, "since": format_time(since)}
     seed.run(
@@ -831,6 +956,27 @@ def test_the_reads_answer_exactly_what_the_database_holds(desk: Desk, seed: Seed
     assert ([item["number"] for item in listed["pulls"]], listed["open"]) == ([5, 3, 1], 42)
     store(desk)
     assert (read(desk), desk.scene.reader.browser.get(counts).json()) == before
+    # how many repositories the setting has and whether its totals are known are stored as well. Red before: the request
+    # counted the names and compared two numbers (Review 1 of #4386)
+    seed.run("UPDATE hub.core_pull_counted SET size = 41", {})
+    short = desk.scene.reader.browser.get(counts, params={"limit": "1"}).json()
+    assert (len(short["repos"]), short["repos_total"], short["total"]) == (1, 41, 8)
+    seed.run("UPDATE hub.core_pull_counted SET known = false", {})
+    unknown = desk.scene.reader.browser.get(counts).json()
+    assert (unknown["total"], unknown["figures"], read(desk)["total"]) == (None, None, None)
+
+
+def test_the_state_before_the_first_pass_is_stored_with_the_setting(desk: Desk, seed: Seed) -> None:
+    """KONZEPT E-101: the first save writes that no repository is counted yet. Red before: the request counted the names
+    of the setting."""
+    put(desk, ["example-org/app", "example-org/lib"], counted=False)
+    kept = "SELECT size, uncounted, known, settled_at, counted_at FROM hub.core_pull_counted"
+    assert desk.fleet.rows(kept) == [(2, 2, False, None, None)]
+    counts = f"/v1/orgs/{desk.scene.org}/pulls/open-counts?limit=1"
+    answer = desk.scene.reader.browser.get(counts).json()
+    assert (answer["repos"], answer["repos_total"]) == ([{"repo": "example-org/app", "open": None}], 2)
+    seed.run("UPDATE hub.core_pull_counted SET uncounted = 1", {})
+    assert (read(desk)["uncounted"], desk.scene.reader.browser.get(counts).json()["uncounted"]) == (1, 1)
 
 
 def test_the_age_class_and_the_currency_change_with_the_job_and_not_with_the_request(desk: Desk, seed: Seed) -> None:

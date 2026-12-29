@@ -411,6 +411,7 @@ def test_the_volume_seed_writes_the_setting_within_its_bound(desk: Desk, count: 
     seeder.pull_overview(SimpleNamespace(id=str(desk.scene.org)), founder, count)
     rows = desk.fleet.rows("SELECT cardinality(repos) FROM hub.core_pull_overview WHERE org_id = %s", desk.scene.org)
     assert rows == ([] if stored is None else [(stored,)])
+    nextstore.run_job(desk.hub.app.state.hub)  # the seed writes past the route, so the job stores the setting's state
     answer = get(desk, counts_path(desk))
     assert (len(answer["repos"]), answer["total"], answer["uncounted"]) == (stored or 0, None, stored or 0)
     if stored:

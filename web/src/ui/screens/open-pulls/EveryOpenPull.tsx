@@ -11,7 +11,8 @@
 // - The filters are the hub's and stand in the address, so a link and a reload show the same view: the repository of
 //   the setting (`orepo`), the state (`ostate`), the age (`oage`) and, while no person is chosen at the top of the
 //   page, the pull requests without a responsible task (`otask=none`); the order (`osort`): newest, oldest, last change
-//   or state. The responsible person of the filter at the top of the page is the lists' `person`. While the feature
+//   or state. The responsible person of the filter at the top of the page is the lists' `person`, asked for in
+//   the workgroup of the address (`wg`). While the feature
 //   `pulls_age_filter` is on, the age filter at the top is the lists' `age` (`24h`, `3d`, `7d`) and the bar shows no
 //   age of its own (ADR-1516 section 11): one age filter for the whole page.
 // - Each row: the repository and number as the link to the pull request on GitHub (a link the person follows; the page
@@ -58,8 +59,8 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { personName } from '../../names/names';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { useNamedChoices } from './filters';
-import { TASK_KEY } from './onePage';
+import { useNamedChoices, useWgChoice } from './filters';
+import { TASK_KEY, WG_KEY } from './onePage';
 import { useOrgRead } from './OpenPullsScreen';
 
 /** The keys of the address of the list's filters and order (module comment); on the list page the order has the key of
@@ -106,16 +107,19 @@ type OrderedQuery = OpenAllQuery & { readonly sort: string };
 
 /** The query of the hub the address names for `kind`, with the person of the filter at the top of the page. `top` is the
  *  age filter at the top while the feature `pulls_age_filter` is on (`{ age }`, null for "All"; ADR-1516 section 11):
- *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own. */
+ *  then the list's age is the page's and its own (`oage`) counts for nothing; without `top` the list keeps its own.
+ *  `wg` is the workgroup of the address the person's pull requests are of (null: the default one). */
 export function queryOf(
   values: Readonly<Record<string, string>>,
   sort: string,
   person: string | null,
   kind: OpenKind,
   top?: { readonly age: string | null },
+  wg: string | null = null,
 ): OrderedQuery {
   return {
     kind,
+    wg,
     repo: values[EVERY_KEYS.repo] ?? '',
     state: values[EVERY_KEYS.state] ?? '',
     age: top === undefined ? (values[EVERY_KEYS.age] ?? '') : (top.age ?? ''),
@@ -181,8 +185,9 @@ export function EveryOpenPull({
   const [sortValue, setSort] = useQueryParam(EVERY_KEYS.sort);
   const sort = SORTS.find((found) => found === sortValue) ?? SORTS[0];
   const filters = useEveryFilters(org, person, top === undefined);
+  const wg = useWgChoice();
   const preview = (kind: OpenKind) => (
-    <Preview org={org} query={queryOf(values, sort, person, kind, top)} values={values} ready={ready} />
+    <Preview org={org} query={queryOf(values, sort, person, kind, top, wg)} values={values} ready={ready} />
   );
   return (
     <section
@@ -306,6 +311,7 @@ function Preview({
             [SORT_KEY]: query.sort === SORTS[0] ? null : query.sort,
             [PERSON_KEY]: named.person,
             [AGE_KEY]: named.age,
+            [WG_KEY]: named.wg,
           }}
           testId={`${testId}.overview`}
         >

@@ -3,17 +3,20 @@
     ["org_id", "uuid"],
     ["slot", "timestamp with time zone"],
     ["state", "text"],
-    ["aged", "boolean"]
+    ["state_aged", "text"]
   ],
   "primary_key": ["org_id", "slot"],
-  "closed": [["state", ["complete", "partial", "missing"]]],
+  "closed": [
+    ["state", ["complete", "partial", "missing"]],
+    ["state_aged", ["complete", "partial", "missing", "absent"]]
+  ],
   "writer": ["SELECT", "INSERT"],
   "append_only": true,
   "append_only_sample": {
     "org_id": {"uuid": "new"},
     "slot": {"time": "now"},
     "state": "complete",
-    "aged": true
+    "state_aged": "complete"
   },
   "notes": {
     "columns": [

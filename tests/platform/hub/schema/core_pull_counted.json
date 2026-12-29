@@ -2,15 +2,19 @@
   "columns": [
     ["org_id", "uuid"],
     ["repos", "jsonb"],
+    ["size", "integer"],
     ["uncounted", "integer"],
+    ["known", "boolean"],
+    ["settled_at", "timestamp with time zone"],
     ["counted_at", "timestamp with time zone"]
   ],
   "primary_key": ["org_id"],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
     "columns": [
-      "which repositories of an organization's overview setting have a current read, and when the hub last checked the",
-      "figures of the open pull requests (ADR-1516 section 13, migration 20261229140500_pull_figures)"
+      "which repositories of an organization's overview setting have a current read, how many they are, whether the",
+      "totals are known, and when the hub last checked the figures of the open pull requests (ADR-1516 section 13,",
+      "migration 20261229140500_pull_figures)"
     ]
   }
 }

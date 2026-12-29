@@ -32,7 +32,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { openPullsPath, usePersonFilter, useOrgRead } from './OpenPullsScreen';
 import { AgeFilter } from './age';
-import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
+import { useAgeChoice, useNamedChoices, usePersonChoice, useWgChoice } from './filters';
 
 /** The key of the address that holds how many pages of 50 are loaded. */
 export const PAGES_KEY = 'pages';
@@ -64,13 +64,14 @@ async function readPages(
   pages: number,
   person: string | null,
   age: string | null,
+  wg: string | null,
   held: OpenList | null,
 ): Promise<OpenList> {
-  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person, age));
+  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person, age, wg));
   const pulls = [...answer.pulls];
   const first = Math.max(1, Math.ceil(pulls.length / OPEN_LIST_PAGE));
   for (let page = first; page < pages && answer.next !== null; page += 1) {
-    answer = await loadOpenList(tasks, org, repo, answer.next, person, age);
+    answer = await loadOpenList(tasks, org, repo, answer.next, person, age, wg);
     if (answer.open === null) return { ...answer, pulls: [] };
     pulls.push(...answer.pulls);
   }
@@ -137,6 +138,9 @@ export function RepoPullsScreen() {
   // the age of the filter at the top of the one page goes with the link here and stays the filter of this page
   // (ADR-1516 section 11): the hub counts and lists only the pull requests older than it
   const { age } = useAgeChoice();
+  // the workgroup the link named: the list of a person is the one of their tasks in it
+  const chosenWg = useWgChoice();
+  const wg = person === null ? null : chosenWg;
   // the way back names both choices, "All" as well: the one page has defaults, this page has none
   const named = useNamedChoices();
   const [pagesValue, setPages] = useQueryParam(PAGES_KEY);
@@ -146,12 +150,13 @@ export function RepoPullsScreen() {
   const whole = sortValue === 'oldest' || sortValue === 'updated';
   const pages = whole ? MAX_PAGES : pagesOf(pagesValue);
   const load = useCallback(
-    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, age, held),
-    [org, repo, pages, person, age],
+    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, age, wg, held),
+    [org, repo, pages, person, age, wg],
   );
   // the read is the repository's and the person's: a further page keeps the rows on screen (a focus that waits at the
   // end goes on to the first new row, any other stays) and is read alone; the newest `load` names the pages
-  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}\n${age ?? ''}`, ready ? load : null, (held) => {
+  const key = `${repo}\n${person ?? ''}\n${age ?? ''}\n${wg ?? ''}`;
+  const read = useOrgRead<OpenList>(org, key, ready ? load : null, (held) => {
     return held.next !== null && held.pulls.length < pages * OPEN_LIST_PAGE;
   });
   const { reload, further } = read;
@@ -191,7 +196,7 @@ export function RepoPullsScreen() {
   return (
     <FullListPage<Row>
       title={t('repos.open.repo.title', { repo })}
-      back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.back') }}
+      back={{ to: openPullsPath(org, named.person, named.age, named.wg), label: t('repos.open.back') }}
       listId="open-pulls.repo"
       items={items}
       getKey={(item) => String(item.number)}

@@ -49,6 +49,12 @@ describe('the query of one page', () => {
     ).toBe('kind=release&repo=Example-Org%2FApp&state=ready&age=week&person=none&sort=state&after=after-id');
     expect(openAllQuery({ kind: 'feature', person: '' }, null).toString()).toBe('');
   });
+
+  it('names the workgroup only with a person', () => {
+    const search = (person: string | null) => openAllQuery({ kind: 'feature', person, wg: 'w' }, null).toString();
+    expect(search('p')).toBe('person=p&wg=w');
+    expect([search(null), search(''), search('none')]).toEqual(['', '', 'person=none']);
+  });
 });
 
 describe('the answer of the hub', () => {

@@ -2,9 +2,11 @@
 section 13, KONZEPT E-101): the facts of each row, the state of the overview setting and every figure.
 
 The job `coordinator.next_steps` (`agent_hub.coordinator.nextstore`) writes all of it. Per page of pull requests it
-reads their facts (`facts`), works out the next step (`agent_hub.coordinator.nextstep`) and stores both in one
-transaction (`store`), so `state`, `blockers`, `next`, the age class and the field `work` always come from the same
-moment. At the end of its pass it settles each organization (`settle`). The reads of `agent_hub.pulls.overview`,
+reads their facts (`facts`), works out the next step (`agent_hub.coordinator.nextstep`) and stores both (`store`) in one
+transaction of `REPEATABLE READ` that takes the organization's lock first. So `state`, `blockers`, `next`, the age class
+and the field `work` come from one snapshot of the database, and facts older than the stored ones never replace them:
+where another writer changed a row since the snapshot, PostgreSQL refuses the write and the job reads again. At the end
+of its pass it settles each organization (`settle`). The reads of `agent_hub.pulls.overview`,
 `agent_hub.pulls.every` and `agent_hub.pulls.history` select, sort and answer these rows and work out nothing.
 
 - `hub.core_pull_shown`, one row per open pull request: `state`, the first of `STATES` that holds; `blockers`, every
@@ -14,7 +16,10 @@ moment. At the end of its pass it settles each organization (`settle`). The read
   `counted` says that it is open, of a repository of the setting, and that the read of that repository is current
   (`SETTING`).
 - `hub.core_pull_counted`, one row per organization with a setting: its repositories in order, each with whether its
-  read is current, and `counted_at`, when a complete pass last checked the figures against the rows.
+  read is current, how many they are (`size`), how many of them have no current read (`uncounted`), and whether the
+  hub counts at least one, so that its totals are known (`known`). `settled_at` is when a pass last checked the figures
+  against the rows, and `counted_at` when one did that also worked out every pull request of the organization. The first
+  save of a setting writes the row (`first`), so a request never works one out.
 - `hub.core_pull_figure`: how many counted rows a scope, an age and a kind hold, in all and per state, next actor,
   repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
   that writes its rows, one such transaction at a time (`lock`), so a list and its total are the same fact in every
@@ -43,8 +48,9 @@ Connection = psycopg.Connection[Any]
 STATES = ("draft", "conflict", "red", "review_defects", "review_missing", "waiting", "ready")
 """The states of a row, in their order of precedence, which is also the order of `sort=state`: GitHub's draft, GitHub's
 merge state `conflict`, the CI of the head failed, Review 1 or Review 2 found defects at the head, none did and one is
-missing there, both hold and the checks or GitHub's merge state are not through yet, and the stored `merge_ready`. No
-author is waived Review 2, as no merge waives it (ADR-1153)."""
+missing there, both hold and something else is awaited (the checks, GitHub's merge state, or the end of a superseded
+one), and the stored `merge_ready` of one that is not superseded. No author is waived Review 2, as no merge waives it
+(ADR-1153)."""
 READY = "ready"
 BLOCKERS = (
     "draft",
@@ -121,7 +127,7 @@ def state_of(item: Mapping[str, Any]) -> str:
         return "conflict"
     if item["ci"] == "failure":
         return "red"
-    if item["merge_ready"]:
+    if item["merge_ready"] and item["class"] != "superseded":
         return READY
     if "defects" in reviews:
         return "review_defects"
@@ -138,11 +144,10 @@ def blockers_of(item: Mapping[str, Any]) -> list[str]:
     elif item["mergeable"] is None or not item["mergeable_current"]:
         found.append("merge_state")
     found += {"failure": ["checks_red"], "pending": ["checks_running"], "none": ["checks_none"]}.get(item["ci"], [])
-    if state_of(item) != READY:
-        for run in (1, 2):
-            review = _review(item, run)
-            if review is not None:
-                found.append(f"review{run}_{review}")
+    for run in (1, 2):
+        review = _review(item, run)
+        if review is not None and state_of(item) != READY:
+            found.append(f"review{run}_{review}")
     if item["class"] == "superseded":
         found.append("superseded")
     if item["release"]:
@@ -166,22 +171,31 @@ class Facts:
     person: UUID | None
     state: str
     blockers: tuple[str, ...]
-    running: bool
-    """The checks of the head still run, or they passed and only GitHub's merge state for the current head and base is
-    not computed yet: nobody acts."""
+    broken: bool
+    """Work on the head is missing: a conflict, a red check, or a review that is missing or found defects."""
+    awaits: str | None
+    """Nothing of the work is missing and only a result is: `CHECKS` while the checks of the head run, `GITHUB` when
+    they passed and GitHub has not computed the merge state for the current head and base yet. None otherwise."""
     finished: bool
-    """Nothing of the work is missing: no conflict, the CI of the head passed, and both reviews hold on it. It may still
-    be a draft. Only such a head can wait for a person (ADR-3398)."""
+    """Nothing of the work is missing and the CI of the head passed. It may still be a draft. Only such a head can wait
+    for a person (ADR-3398)."""
 
     @property
     def ready(self) -> bool:
         return self.state == READY
 
 
-def _facts(row: Sequence[Any]) -> Facts:
+CHECKS, GITHUB = "checks", "github"
+"""What a head can still wait for once nothing of the work is missing (`Facts.awaits`)."""
+
+
+def facts_of(row: Sequence[Any]) -> Facts:
+    """The facts of a row of `FACTS`."""
     ident, org, repo, number, created, changed, release, task, wg, person, item = row
     unknown = item["mergeable"] is None or not item["mergeable_current"]
     held = _review(item, 1) is None and _review(item, 2) is None
+    broken = item["mergeable"] == "conflict" or item["ci"] == "failure" or not held
+    awaits = {"pending": CHECKS, "success": GITHUB if unknown else None}.get(item["ci"])
     return Facts(
         id=ident,
         org=org,
@@ -195,15 +209,16 @@ def _facts(row: Sequence[Any]) -> Facts:
         person=person,
         state=state_of(item),
         blockers=tuple(blockers_of(item)),
-        running=item["ci"] == "pending" or (item["ci"] == "success" and unknown),
-        finished=item["mergeable"] != "conflict" and item["ci"] == "success" and held,
+        broken=broken,
+        awaits=None if broken else awaits,
+        finished=not broken and item["ci"] == "success",
     )
 
 
 def facts(connection: Connection, pulls: Sequence[UUID], *, records: bool) -> dict[UUID, Facts]:
     """The open ones among `pulls` by their ID. `records` is the switch `records_decide` (`review_source.params`)."""
     rows = connection.execute(FACTS, {"ids": list(pulls), **review_source.params(records)}).fetchall()
-    return {row[0]: _facts(row) for row in rows}
+    return {row[0]: facts_of(row) for row in rows}
 
 
 LOCK: LiteralString = (
@@ -213,8 +228,9 @@ LOCK: LiteralString = (
 
 def lock(connection: Connection, orgs: Iterable[UUID]) -> None:
     """Hold the rows and figures of the organizations until the transaction ends: two hubs of a deployment write them
-    one after the other. Only the writers of this module take it, each before its first row, so no request waits for it
-    and two writers never wait for each other in a circle."""
+    one after the other. Only the writers of this module take it, each before it reads, so no request waits for it and
+    two writers never wait for each other in a circle. A writer that waited has the snapshot of before its wait; what
+    the other one wrote meanwhile it cannot write over (`REPEATABLE READ`, a serialization failure)."""
     for org in sorted(set(orgs)):
         connection.execute(LOCK, (org,))
 
@@ -374,16 +390,27 @@ IN: LiteralString = (
     " AND p.state = 'open' AND p.repo_id = ANY(%(current)s::uuid[])"
 )
 COUNTED: LiteralString = (
-    "INSERT INTO hub.core_pull_counted AS c (org_id, repos, uncounted, counted_at)"
-    " VALUES (%(org)s, %(repos)s, %(uncounted)s, %(at)s) ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos,"
-    " uncounted = EXCLUDED.uncounted, counted_at = coalesce(EXCLUDED.counted_at, c.counted_at)"
+    "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, known, settled_at, counted_at)"
+    " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(known)s, %(now)s, %(at)s) ON CONFLICT (org_id) DO UPDATE"
+    " SET repos = EXCLUDED.repos, size = EXCLUDED.size, uncounted = EXCLUDED.uncounted, known = EXCLUDED.known,"
+    " settled_at = EXCLUDED.settled_at, counted_at = coalesce(EXCLUDED.counted_at, c.counted_at)"
 )
+FIRST: LiteralString = (
+    "INSERT INTO hub.core_pull_counted (org_id, repos, size, uncounted, known)"
+    " VALUES (%(org)s, %(repos)s, %(size)s, %(size)s, false) ON CONFLICT (org_id) DO NOTHING"
+)
+
+
+def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> None:
+    """The stored state of an organization's first setting until the first pass settled it: no repository is counted."""
+    repos = [{"name": name, "id": None, "current": False} for name in names]
+    connection.execute(FIRST, {"org": org_id, "repos": Jsonb(repos), "size": len(repos)})
 
 
 def settle(connection: Connection, org_id: UUID, now: datetime, *, checked: bool) -> bool:
     """Store which repositories of the setting have a current read, which rows count, and the figures; True when any of
-    it changed. `checked`: every row of the pass was worked out, so `counted_at` moves to `now`."""
-    lock(connection, [org_id])
+    it changed. `checked`: every row of the organization was worked out in the pass, so `counted_at` moves to `now`;
+    `settled_at` always does. The caller holds `lock`."""
     asked = {"org": org_id, "now": now, "stale": STALE_SECONDS}
     repos = [
         {"name": name, "id": _text(repo), "current": current}
@@ -393,8 +420,14 @@ def settle(connection: Connection, org_id: UUID, now: datetime, *, checked: bool
     current = [repo["id"] for repo in repos if repo["current"]]
     moved = [connection.execute(flip, {**asked, "current": current}).rowcount for flip in (OUT, IN)]
     changed = refigure(connection, org_id, now)
-    values = {"repos": Jsonb(repos), "uncounted": len(repos) - len(current), "at": now if checked else None}
-    connection.execute(COUNTED, {"org": org_id, **values})
+    values = {
+        "repos": Jsonb(repos),
+        "size": len(repos),
+        "uncounted": len(repos) - len(current),
+        "known": bool(current),
+        "at": now if checked else None,
+    }
+    connection.execute(COUNTED, {**asked, **values})
     return before is None or before[0] != repos or any(moved) or changed > 0
 
 
@@ -439,13 +472,12 @@ class Counted:
 
     repos: tuple[Mapping[str, Any], ...]
     """Each repository in the setting's order: `name`, `id` of its listed row or None, `current`."""
+    size: int
     uncounted: int
+    known: bool
+    """The hub counts at least one repository, so a figure without a row is a real 0."""
+    settled_at: datetime | None
     counted_at: datetime | None
-
-    @property
-    def known(self) -> bool:
-        """The hub counted at least one repository, so a figure without a row is a real 0."""
-        return self.uncounted < len(self.repos)
 
     def named(self, name: str) -> Mapping[str, Any] | None:
         """The repository `name` (`owner/name` in lower case), None when the setting does not name it."""
@@ -453,19 +485,15 @@ class Counted:
 
 
 def counted(connection: Connection, org_id: UUID) -> Counted:
-    """The stored state of the setting. Before the end of the first pass no repository of it is counted; `counted_at`
-    stays null until a pass worked out every pull request, so one that cannot be worked out hides no other."""
+    """The stored state of the setting, that of an empty one without a row. Before the end of the first pass no
+    repository of it is counted (`first`); `counted_at` stays null until a pass worked out every pull request, so one
+    that cannot be worked out hides no other."""
     row = connection.execute(
-        "SELECT o.repos, c.repos, c.uncounted, c.counted_at FROM hub.core_pull_overview o"
-        " LEFT JOIN hub.core_pull_counted c ON c.org_id = o.org_id WHERE o.org_id = %s",
+        "SELECT c.repos, c.size, c.uncounted, c.known, c.settled_at, c.counted_at FROM hub.core_pull_counted c"
+        " WHERE c.org_id = %s",
         (org_id,),
     ).fetchone()
-    if row is None:
-        return Counted((), 0, None)
-    names, repos, uncounted, at = row
-    if repos is None:
-        return Counted(tuple({"name": name, "id": None, "current": False} for name in names), len(names), None)
-    return Counted(tuple(repos), uncounted, at)
+    return Counted((), 0, 0, False, None, None) if row is None else Counted(tuple(row[0]), *row[1:])
 
 
 def read_figures(connection: Connection, org_id: UUID, scope: Scope, older: str) -> dict[tuple[str, str, str], int]:

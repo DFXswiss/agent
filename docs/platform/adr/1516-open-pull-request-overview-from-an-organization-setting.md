@@ -329,7 +329,8 @@ What is stored (migration `20261229140500_pull_figures`):
 
 - `hub.core_pull_shown`, one row per open pull request: its state, blockers, next actor, age class, kind, responsible task with workgroup and person, and whether it counts.
   It counts while it is open, of a repository of the setting, and the read of that repository is current (section 3).
-- `hub.core_pull_counted`, one row per organization: the repositories of the setting, whether each read is current, how many are not, and when the hub last checked the figures against the rows.
+- `hub.core_pull_counted`, one row per organization: the repositories of the setting, whether each read is current, how many they are and how many have no current read, whether the totals are known, and when the hub last checked the figures against the rows.
+  The first save of a setting writes it with no repository counted, so no request works out a state of "not counted yet".
 - `hub.core_pull_figure`: the figures of a scope, an age and a kind: open, per state, per next actor, per repository, and without a responsible task.
 - `hub.core_pull_open_slot`, `hub.core_pull_open_point` and `hub.core_pull_open_window`: the chart's slots, its points per scope, and what the page says beside its line.
 
@@ -351,8 +352,11 @@ The job `coordinator.next_steps` writes the rows and figures every five seconds:
 - For each page of 50 pull requests it reads the facts, derives the next step and stores the step, the facts and the figures in one transaction.
   So the next actor and the step of [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) come from one derivation.
 - At the end of a pass it settles each organization: which reads are current, which rows count, and every figure counted again from the rows.
-- An advisory lock per organization lets two hubs of a deployment write one after the other; no request takes it.
-- A pull request that cannot be worked out keeps its last row and hides no other; `counted_at` then stays where it was, so the age of the last complete check is visible.
+- Each of these transactions reads one snapshot of the database (`REPEATABLE READ`), so the facts of one head never stand beside the step of another.
+- An advisory lock per organization, taken before the first read, lets two hubs of a deployment write one after the other; no request takes it.
+  A hub that waited for it has an older snapshot; PostgreSQL then refuses to write over what the other one stored meanwhile, and the page is read again.
+- A pull request that cannot be worked out keeps its last row and hides no other; `counted_at` of its organization then stays where it was, so the age of the last complete check is visible.
+  The other organizations' moves on, and no snapshot of the chart becomes partial for it: that one needs the figures checked against the rows, which each pass does.
 
 The state "review" is split in two: `review_defects` when Review 1 or Review 2 found defects at the head, `review_missing` when none did and one is missing.
 The two need different work, so one figure for both led nobody anywhere.
@@ -360,8 +364,8 @@ The two need different work, so one figure for both led nobody anywhere.
 The chart:
 
 - A snapshot copies the stored figures of its moment and is complete only while every read is current and the figures were checked within the last minute.
-- The job `pulls.open_history` settles each slot once, as complete, partial or missing, and stores its points per scope.
-  A slot whose snapshot is still to come is no gap.
+- The job `pulls.open_history` settles each slot once, as complete, partial or missing, and as the age filter shows it, and stores its points per scope.
+  A slot whose snapshot is still to come is no gap: one without a snapshot is settled as missing only 60 seconds after its end, because another hub of the deployment may still commit the snapshot it took, and a settled slot never changes.
 - The number of slots, of slots with a count and of gaps, the sign that the newest snapshot is old, and what the points count are stored or taken from the stored scope.
 - A person's points follow the workgroup of the scope; the sum over several workgroups of section 8 is gone.
 
@@ -372,6 +376,7 @@ What follows from it:
 - A change of the setting shows after the next pass, at most about five seconds later.
 - A figure that fell to nothing stays stored as 0, and a figure without a row is 0.
 - All six tables are derived (class `3c` of the data model) and in no export; a restored hub fills them again.
+  Until its first pass, some seconds, its reads answer as without a setting.
 - When [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) is built, its reach becomes one more scope of these figures; until then the scopes are those above.
 
 There is no feature switch.

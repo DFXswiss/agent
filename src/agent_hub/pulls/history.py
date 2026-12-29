@@ -15,12 +15,14 @@ the activation on and never rebuilt from the past. The job `pulls.open_history` 
   state, and a later change of a task's person never rewrites a point. The person is a user; a row from before migration
   `20261229140500_pull_figures` may name one of the user's agents. The pull requests without a responsible task are
   `unattributed`. A row is `complete` when the setting names a repository, the hub held a current count of every one and
-  checked the figures within `FRESH_SECONDS`; else it is partial.
+  checked the figures against the rows within `FRESH_SECONDS`; else it is partial. One pull request the hub cannot work
+  out makes no slot partial: it keeps its last row, which the figures count.
 - `settle`: what the chart shows, for a request to answer as it is stored (ADR-1516 section 13, KONZEPT E-101): each
-  slot up to the newest settled one as `complete`, `partial` or `missing` (`hub.core_pull_open_slot`), the points of a
-  complete slot per scope (`hub.core_pull_open_point`: the setting, each workgroup, each person in it), and per window
-  of `DAYS` and age what the chart says beside its line (`hub.core_pull_open_window`): its slots, those with a count,
-  its gaps, those older than the figures by age, and whether the newest snapshot is older than `STALE_SLOTS` slots.
+  slot up to the newest settled one as `complete`, `partial` or `missing`, and as the age filter shows it, which has no
+  figures of an older snapshot (`absent`; `hub.core_pull_open_slot`), the points of a complete slot per scope
+  (`hub.core_pull_open_point`: the setting, each workgroup, each person in it), and per window of `DAYS` and age what
+  the chart says beside its line (`hub.core_pull_open_window`): its slots, those with a count, its gaps, those older
+  than the figures by age, and whether the newest snapshot is older than `STALE_SLOTS` slots.
 
 `history(connection, org, scope, days, older)` is `GET /v1/orgs/{org}/pulls/open-history` (a member): one point per
 slot of the stored window: `complete` with its count, `partial` (some count was missing) or `missing` (the hub took no
@@ -65,7 +67,10 @@ LAST_TRY_SECONDS = 3 * PASS_SECONDS
 """A slot whose counts are not all current is written as partial only in its last minutes: until then a later pass of
 the same slot may still find every count current and write a complete row."""
 FRESH_SECONDS = 60.0
-"""The oldest check of the figures (`shown.Counted.counted_at`) a complete snapshot copies."""
+"""The oldest check of the figures (`shown.Counted.settled_at`) a complete snapshot copies."""
+GRACE = timedelta(seconds=60)
+"""How long after its end a slot without a snapshot is left open (`settle`): another hub of the deployment may still
+commit the one it took at the end of the slot, and a settled slot never changes."""
 STALE_SLOTS = 2
 DAYS = (1, 7, 30)
 """The windows of the chart, in days; 30 is the page's default."""
@@ -104,7 +109,7 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     counted = shown.counted(connection, org_id)
     if taken is not None or not counted.repos:
         return False
-    checked = counted.counted_at is not None and counted.counted_at >= now - timedelta(seconds=FRESH_SECONDS)
+    checked = counted.settled_at is not None and counted.settled_at >= now - timedelta(seconds=FRESH_SECONDS)
     complete = checked and counted.uncounted == 0
     if not complete and now < slot + timedelta(seconds=SLOT_SECONDS - LAST_TRY_SECONDS):
         return False  # a count may come back within the slot: a partial row only from its last passes
@@ -151,9 +156,10 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
 
 _RANGE: LiteralString = " WHERE s.org_id = %(org)s AND s.slot >= %(begin)s AND s.slot <= %(end)s"
 SLOTS: LiteralString = (
-    "INSERT INTO hub.core_pull_open_slot (org_id, slot, state, aged)"
+    "INSERT INTO hub.core_pull_open_slot (org_id, slot, state, state_aged)"
     " SELECT %(org)s, g.slot, CASE WHEN s.id IS NULL THEN 'missing' WHEN s.complete THEN 'complete' ELSE 'partial' END,"
-    " s.older_24h IS NOT NULL"
+    " CASE WHEN s.id IS NULL THEN 'missing' WHEN NOT s.complete THEN 'partial'"
+    " WHEN s.older_24h IS NULL THEN 'absent' ELSE 'complete' END"
     " FROM generate_series(%(begin)s::timestamptz, %(end)s::timestamptz, make_interval(secs => %(step)s)) AS g(slot)"
     " LEFT JOIN hub.core_pull_open_snapshot s ON s.org_id = %(org)s AND s.slot = g.slot"
     " ON CONFLICT (org_id, slot) DO NOTHING"
@@ -182,11 +188,15 @@ SCOPED: LiteralString = (
 """The points of the slots from `begin` to `end`: of the setting, and of each workgroup and each person in it."""
 ENDS: LiteralString = (
     "SELECT (SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot LIMIT 1),"
-    " (SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1),"
     " (SELECT s.at FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1),"
     " (SELECT s.slot FROM hub.core_pull_open_slot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1)"
 )
-"""The first and the newest snapshot of the organization and its newest settled slot, by the ends of the indexes."""
+"""The slot of the first snapshot of the organization, the time of its newest one and its newest settled slot, by the
+ends of the indexes."""
+TAKEN: LiteralString = (
+    "SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %s AND s.slot > %s ORDER BY s.slot LIMIT 3"
+)
+"""The slots with a snapshot after the given one; at most the one still in its `GRACE` and the present one follow it."""
 WINDOW: LiteralString = (
     "INSERT INTO hub.core_pull_open_window AS w (org_id, days, age, first_at, latest_at, begins, ends, slots, complete,"
     " gaps, absent, stale, age_since) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -201,14 +211,18 @@ WINDOW: LiteralString = (
 
 def settle(connection: Connection, org_id: UUID, now: datetime) -> bool:
     """Settle at most `SETTLED` more slots of the organization and, once none is left, its windows; True while slots
-    are left. A slot is settled by its snapshot, or as `missing` once it is over without one."""
+    are left. A slot is settled by its snapshot, or as `missing` once it is over for `GRACE` without one, and never
+    before the slots before it."""
     ends = connection.execute(ENDS, {"org": org_id}).fetchone()
     assert ends is not None  # a select of scalar subqueries always answers one row
-    first, newest, latest_at, settled = ends
+    first, latest_at, settled = ends
     if first is None:
         return False
     begin = first if settled is None else settled + SLOT
-    last = max(newest, slot_of(now) - SLOT)
+    last = max(slot_of(now - GRACE) - SLOT, begin - SLOT)
+    for (taken,) in connection.execute(TAKEN, (org_id, last)).fetchall():
+        if taken == last + SLOT:
+            last = taken
     if begin <= last:
         end = min(last, begin + (SETTLED - 1) * SLOT)
         for statement in (SLOTS, WHOLE, SCOPED):
@@ -216,11 +230,15 @@ def settle(connection: Connection, org_id: UUID, now: datetime) -> bool:
         if end < last:
             return True
     rows = connection.execute(
-        "SELECT s.slot, s.state = 'complete', s.aged FROM hub.core_pull_open_slot s" + _RANGE + " ORDER BY s.slot",
+        "SELECT s.slot, s.state = 'complete', s.state_aged = 'complete' FROM hub.core_pull_open_slot s"
+        + _RANGE
+        + " ORDER BY s.slot",
         {"org": org_id, "begin": last - timedelta(days=max(DAYS)) + SLOT, "end": last},
     ).fetchall()
     since = connection.execute(
-        "SELECT s.slot FROM hub.core_pull_open_slot s WHERE s.org_id = %s AND s.aged ORDER BY s.slot LIMIT 1", (org_id,)
+        "SELECT s.slot FROM hub.core_pull_open_slot s WHERE s.org_id = %s AND s.state_aged = 'complete'"
+        " ORDER BY s.slot LIMIT 1",
+        (org_id,),
     ).fetchone()
     stale = latest_at < now - STALE_SLOTS * SLOT
     for days in DAYS:
@@ -272,14 +290,12 @@ _NOTHING: tuple[Any, ...] = (None, None, None, None, 0, 0, 0, 0, False, None)
 """The window of an organization without a snapshot."""
 
 
-def _points(rows: Sequence[Sequence[Any]], older: str | None) -> list[dict[str, Any]]:
-    """The points `{at, open, state}` of the stored slots."""
-    answer: list[dict[str, Any]] = []
-    for slot, state, aged, count in rows:
-        drawn = state == "complete" and (older is None or aged)
-        shown_state = "absent" if state == "complete" and not drawn else state
-        answer.append({"at": format_time(slot), "open": (count or 0) if drawn else None, "state": shown_state})
-    return answer
+def _points(rows: Sequence[Sequence[Any]]) -> list[dict[str, Any]]:
+    """The points `{at, open, state}` of the stored slots; a complete one without a stored count is 0."""
+    return [
+        {"at": format_time(slot), "open": (count or 0) if state == "complete" else None, "state": state}
+        for slot, state, count in rows
+    ]
 
 
 def history(
@@ -297,8 +313,9 @@ def history(
     first, latest, begins, ends, slots, complete, gaps, absent, stale, since = window or _NOTHING
     rows: list[Any] = []
     if window is not None:
+        state: LiteralString = "s.state" if older is None else "s.state_aged"
         query: LiteralString = (
-            "SELECT s.slot, s.state, s.aged, p." + _COLUMNS[older or shown.ALL] + " FROM hub.core_pull_open_slot s"
+            "SELECT s.slot, " + state + ", p." + _COLUMNS[older or shown.ALL] + " FROM hub.core_pull_open_slot s"
             " LEFT JOIN hub.core_pull_open_point p ON p.org_id = %(org)s AND p.slot = s.slot"
             " AND p.slot >= %(begin)s AND p.slot <= %(end)s" + scope.where("p") + _RANGE + " ORDER BY s.slot"
         )
@@ -318,7 +335,7 @@ def history(
         "gaps": gaps,
         "absent": absent,
         "stale": stale,
-        "points": _points(rows, older),
+        "points": _points(rows),
         **({} if older is None else {"age": older, "age_since": overview.time_of(since)}),
     }
 

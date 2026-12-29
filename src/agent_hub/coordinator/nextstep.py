@@ -19,11 +19,14 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
    session has not begun its turn within `DELIVERY_BOUND` after the delivery;
 5. `waiting`: the machine waits for a named event (`_wait`), also for the end of work that it counts for the pull
    request though it cannot tie it to one, or ties it to another: that work may be for the delivered job (`Around`);
-6. `idle`: none of these holds, so nothing works on it, or its finished head waits for a person
+6. `waiting` for the checks or for GitHub: nothing else is known to happen, nothing of the work is missing, and the
+   checks of the head run or GitHub computes its merge state (`Pull.awaits`) - also where the machine does not lead it;
+7. `idle`: none of these holds, so nothing works on it, or its finished head waits for a person
    (`agent_hub.personwaits`), which holds none of the jobs before (ADR-3398). The step says what is missing. An order
    or a wait whose time ran out is `idle` as well, never shown as if it still held.
 
-`actor` reads who acts next off that answer, the field `next` of the row (ADR-1516 section 13).
+`actor` reads who acts next off that answer, the field `next` of the row (ADR-1516 section 13), and off nothing that
+could say something else.
 
 `hidden` stands for a pull request whose task or merge request lies in a workgroup the caller does not read. What a
 caller reads depends on that alone, so each pull request has two answers (`Shown`): the full one, and the one for a
@@ -236,6 +239,11 @@ class Pull:
     """It waits for a person by the hub's row (`agent_hub.personwaits`)."""
     finished: bool = False
     """Nothing of the work is missing on its head (`agent_hub.pulls.shown.Facts.finished`)."""
+    broken: bool = False
+    """Work is missing on its head, so no state of the machine that calls it finished holds any more
+    (`agent_hub.pulls.shown.Facts.broken`)."""
+    awaits: str | None = None
+    """`CHECKS` or `GITHUB` where only their result is missing (`agent_hub.pulls.shown.Facts.awaits`)."""
     changed: datetime | None = None
     """The newest change of the pull request the reader saw: since when the hub's decision holds."""
 
@@ -474,7 +482,7 @@ def _rerun(kept: Kept) -> Next:
 
 
 def _wait(kept: Kept, main: Session | None, around: Around) -> Next:
-    """The wait the machine names for a head without an order on its way and without work (module docstring, 5, 6)."""
+    """The wait the machine names for a head without an order on its way and without work (module docstring, 5, 7)."""
     # a wait for a person that ended since the machine's last pass is no reason any more (`Pull.held`)
     reason = None if kept.reason == machine.PERSON_WAIT else kept.reason
     if reason == machine.RERUN_PENDING:
@@ -582,7 +590,8 @@ def _merging(pull: Pull) -> Next | None:
 def _unled(pull: Pull) -> Next | None:
     """What a pull request the machine does not lead lacks, None for one it leads. Its wait for a person holds only a
     finished head, as it does where the machine leads (ADR-3398): with a defect, a missing review or a red check it is
-    the work that is missing, not the person (defect 8 of ADR-1516 section 13)."""
+    the work that is missing, not the person (defect 8 of ADR-1516 section 13), and while checks run it waits for
+    them."""
     if pull.release and pull.verdict == "person":
         return Next(IDLE, RELEASE_MERGE)
     if pull.task and pull.leads:
@@ -591,7 +600,44 @@ def _unled(pull: Pull) -> Next | None:
         return Next(WAITING, machine.MERGE_PENDING, HUB, None, pull.changed, _after(pull.changed, machine.HUB_WAIT))
     if pull.held and pull.finished:
         return Next(IDLE, machine.PERSON_WAIT)
-    return Next(IDLE, NOT_LED if pull.task else NO_TASK)
+    return _awaited(pull, Next(IDLE, NOT_LED if pull.task else NO_TASK))
+
+
+_NOBODY = frozenset(
+    {
+        NO_TASK,
+        NOT_LED,
+        NOT_SEEN,
+        machine.HAND_BACK,
+        machine.NO_CHANGE_YET,
+        machine.SILENT,
+        machine.TURN_OPEN,
+        "not_tied",
+        "not_core",
+    }
+)
+"""The steps that only say that nothing is known to happen. Every other idle step names what is missing: a job, a
+person, or checks nobody started."""
+
+
+def _awaited(pull: Pull, found: Next) -> Next:
+    """`found`, or the wait for the checks or for GitHub where it only says that nothing is known to happen though their
+    result is all that is missing (`Pull.awaits`): the hub reads that result by itself, so the pull request does not
+    rest."""
+    if pull.awaits is None or found.kind != IDLE or found.step not in _NOBODY:
+        return found
+    return Next(WAITING, machine.CHECKS_PENDING if pull.awaits == CHECKS else machine.MERGE_UNKNOWN, pull.awaits)
+
+
+def _done(pull: Pull, kept: Kept) -> Next | None:
+    """The machine calls the head finished, and no job is on its way; None where its own wait says what happens next.
+    With work missing meanwhile, for example a conflict of a moved base, its decision is outdated until its next pass,
+    and checks that run again are awaited first. A wait for a person holds only Ready and the merge (ADR-3398)."""
+    if pull.broken:
+        return Next(WAITING, HEAD_UNREAD, HUB)
+    if pull.awaits == CHECKS:
+        return Next(WAITING, machine.CHECKS_PENDING, CHECKS)
+    return Next(IDLE, machine.PERSON_WAIT, since=kept.since) if pull.held else None
 
 
 def _undecided(kept: Kept, current: bool) -> Next | None:
@@ -627,15 +673,15 @@ def derive(
         return found
     if kept is not None and (current or kept.step == machine.HANDED_BACK):  # a hand-back keeps no head
         found = _ordered(kept, given, main, now)
-        if found is None and pull.held and kept.step == machine.DONE:  # it holds only Ready and the merge (ADR-3398)
-            found = Next(IDLE, machine.PERSON_WAIT, since=kept.since)
+        if found is None and kept.step == machine.DONE:
+            found = _done(pull, kept)
     if kept is None:
-        return found or Next(IDLE, NOT_SEEN)
+        return _awaited(pull, found or Next(IDLE, NOT_SEEN))
     found = found or _undecided(kept, current)
     if found is not None:
-        return found
+        return _awaited(pull, found)
     waits = _wait(kept, main, around)
-    return replace(waits, until=None) if kept.endless else waits
+    return _awaited(pull, replace(waits, until=None) if kept.endless else waits)
 
 
 BY_PERSON = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.PERSON_MERGE})
@@ -644,32 +690,30 @@ MERGING = frozenset({MERGE, MERGE_QUEUED, machine.MERGE_PENDING, machine.READY_P
 """The steps of the merge itself, and the Ready before it."""
 
 
-def actor(work: Json, *, state: str, release: bool, running: bool, task: bool) -> str:
+def actor(work: Json, *, ready: bool, release: bool, task: bool) -> str:
     """Who acts next, one of `agent_hub.pulls.shown.NEXT`: read off the full field `work` of the pull request, so the
-    two never contradict each other, with the facts `work` does not say - its `state`, whether it is a release pull
-    request, whether only checks or GitHub are awaited (`running`) and whether a task is responsible. The first that
-    holds:
+    two never contradict each other. Only where `work` names nobody it takes facts `work` does not say: whether the
+    pull request is `ready` and whether a task is responsible. The first that holds:
 
     1. `release`: a release pull request, merged by an agent into `staging` and by a person into `main`;
     2. `person`: the owner's merge, or a step only a person ends (`BY_PERSON`);
-    3. `merge`: it is ready, or its merge is queued, runs or is due (`MERGING`);
+    3. `merge`: its merge is queued, runs or is due (`MERGING`);
     4. `session`: a session, a review, an operation or a test run has the step;
-    5. `ci`: its checks or GitHub have it, also for a `waiting` one nobody works on;
+    5. `ci`: its checks or GitHub have it;
     6. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head;
-    7. nobody does: `session`, the responsible task has the work, or `author` where no open task is responsible."""
+    7. nobody has it: `merge` of a ready one, `session` where the responsible task has the work, else `author`."""
     step, by = work["step"], None if work["by"] is None else work["by"]["kind"]
     if release:
         return "release"
     if work["kind"] == OWNER or step in BY_PERSON:
         return "person"
-    if state == "ready" or step in MERGING:
+    if step in MERGING:
         return "merge"
-    if by in (SESSION, REVIEW, OPERATION, TEST_RUN):
-        return "session"
-    if by in (CHECKS, GITHUB) or (state == "waiting" and running):
-        return "ci"
-    nobody = "session" if task and step != NO_TASK else "author"
-    return "hub" if by == HUB else nobody
+    if by is not None:
+        return {CHECKS: "ci", GITHUB: "ci", HUB: "hub"}.get(by, "session")
+    if ready:
+        return "merge"
+    return "session" if task and step != NO_TASK else "author"
 
 
 # ---------------------------------------------------------------------------------------------------- the statements
@@ -1014,14 +1058,14 @@ class Shown:
     """The answer for a caller who does not read each of `wgs`: `hidden`, but for a merge that lies with the owner."""
 
 
-def _pull(row: Sequence[Any], ready: bool, finished: bool) -> Pull:
-    """The pull request of a row of `_LEADS`."""
+def _pull(row: Sequence[Any], facts: Facts) -> Pull:
+    """The pull request of a row of `_LEADS` with its stored facts."""
     _id, _repo, _number, head, base, release, task, _wg, leads, hub, changed, held, verdict, codes, *request = row
     return Pull(
         head=str(head),
         base=str(base),
         release=bool(release),
-        ready=ready,
+        ready=facts.ready,
         task=task is not None,
         leads=bool(leads),
         hub=bool(hub),
@@ -1029,7 +1073,9 @@ def _pull(row: Sequence[Any], ready: bool, finished: bool) -> Pull:
         codes=frozenset(codes or ()),
         request=None if request[1] is None else Request(request[1], request[2], request[3]),
         held=bool(held),
-        finished=finished,
+        finished=facts.finished,
+        broken=facts.broken,
+        awaits=facts.awaits,
         changed=changed,
     )
 
@@ -1042,7 +1088,7 @@ def _shown(wgs: set[UUID], pull: Pull, work: Next, now: datetime) -> Shown:
 
 def read(connection: Connection, pulls: Mapping[UUID, Facts], now: datetime) -> dict[UUID, Shown]:
     """What happens next on each of the pull requests (module docstring), by its ID: `pulls` names each with its stored
-    facts, of which this takes whether the list shows it `ready` and whether its head is `finished`."""
+    facts, read in the same snapshot."""
     if not pulls:
         return {}
     rows = connection.execute(_LEADS, {"ids": list(pulls), "roles": list(store.WRITING_ROLES)}).fetchall()
@@ -1054,7 +1100,7 @@ def read(connection: Connection, pulls: Mapping[UUID, Facts], now: datetime) -> 
     found: dict[UUID, Shown] = {}
     for row in rows:
         ident, repo, number, task_id, state = row[0], row[1], row[2], row[6], kept.get(row[0])
-        pull = _pull(row, pulls[ident].ready, pulls[ident].finished)
+        pull = _pull(row, pulls[ident])
         live, given, main, around = None, None, None, NOTHING
         if task_id is not None:
             task, works = tasks[task_id], lives[task_id]

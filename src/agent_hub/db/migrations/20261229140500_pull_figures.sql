@@ -12,8 +12,10 @@
 -- request that ended keeps its last row, no longer counted.
 --
 -- `core_pull_counted`: one row per organization with a setting. `repos`: its repositories in order, each with its name,
--- the ID of its listed row and whether its read is current; `counted_at`: when the hub last checked the rows and the
--- figures against each other, null until the first complete pass.
+-- the ID of its listed row and whether its read is current; `size`: how many they are; `uncounted`: how many of them
+-- have no current read; `known`: at least one has, so the totals are known. `settled_at`: when a pass last checked the
+-- rows and the figures against each other; `counted_at`: when one did that worked out every pull request of the
+-- organization; both null until the first one.
 --
 -- `core_pull_figure`: the figures over the counted rows. Scope: the whole setting (`wg_id` null), a workgroup, or a
 -- workgroup and a person; `age` (`all`, or longer than `24h`, `3d`, `7d`); `kind` (`all`, `feature`, `release`); `name`
@@ -21,11 +23,13 @@
 -- without a row is 0.
 --
 -- `core_pull_open_slot`, `core_pull_open_point`: the history as the chart draws it. A slot of 30 minutes is `complete`,
--- `partial` or `missing`, also one the hub took no snapshot of; `aged` says that it has the figures by age. A complete
--- slot has one point per scope with an open pull request; the person is a user, never an agent. Both are append-only
+-- `partial` or `missing`, also one the hub took no snapshot of; `state_aged` is the same for the figures by age, `absent`
+-- for a complete slot from before them. A complete slot has one point per scope with an open pull request; the person is a user, never an agent. Both are append-only
 -- (E-66). `core_pull_open_window`: what the chart says of a window of days and an age, replaced when it changes.
 --
--- Back-fill: none here. The first pass of each job fills its tables from the stored rows, the history from the snapshots
+-- Back-fill: `core_pull_counted` gets one row per stored setting (at most one per organization), no repository of it
+-- counted yet, so the reads name the setting at once. The first pass of each job fills the rest from the stored rows, the
+-- history from the snapshots
 -- of `20261219191842_core_pull_open_history` a day per transaction, within a minute after the start; until then the
 -- reads name no total and an empty history. The previous hub code runs on this schema unchanged, and the snapshots it
 -- takes meanwhile are settled by the next pass of this one.
@@ -57,9 +61,18 @@ CREATE INDEX core_pull_shown_counted ON hub.core_pull_shown (org_id, created_at 
 CREATE TABLE hub.core_pull_counted (
   org_id     uuid    PRIMARY KEY,
   repos      jsonb   NOT NULL,
-  uncounted  integer NOT NULL CHECK (uncounted >= 0),
+  size       integer NOT NULL CHECK (size >= 0),
+  uncounted  integer NOT NULL CHECK (uncounted BETWEEN 0 AND size),
+  known      boolean NOT NULL,
+  settled_at timestamptz,
   counted_at timestamptz
 );
+INSERT INTO hub.core_pull_counted (org_id, repos, size, uncounted, known)
+  SELECT o.org_id,
+    coalesce((SELECT jsonb_agg(jsonb_build_object('name', s.name, 'id', NULL, 'current', false) ORDER BY s.position)
+      FROM unnest(o.repos) WITH ORDINALITY AS s(name, position)), '[]'::jsonb),
+    cardinality(o.repos), cardinality(o.repos), false
+  FROM hub.core_pull_overview o;
 
 CREATE TABLE hub.core_pull_figure (
   id        bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -77,12 +90,12 @@ CREATE TABLE hub.core_pull_figure (
 );
 
 CREATE TABLE hub.core_pull_open_slot (
-  org_id uuid        NOT NULL,
-  slot   timestamptz NOT NULL,
-  state  text        NOT NULL CHECK (state IN ('complete', 'partial', 'missing')),
-  aged   boolean     NOT NULL,
+  org_id     uuid        NOT NULL,
+  slot       timestamptz NOT NULL,
+  state      text        NOT NULL CHECK (state IN ('complete', 'partial', 'missing')),
+  state_aged text        NOT NULL CHECK (state_aged IN ('complete', 'partial', 'missing', 'absent')),
   PRIMARY KEY (org_id, slot),
-  CHECK (NOT aged OR state = 'complete')
+  CHECK (state_aged = state OR (state = 'complete' AND state_aged = 'absent'))
 );
 
 CREATE TABLE hub.core_pull_open_point (

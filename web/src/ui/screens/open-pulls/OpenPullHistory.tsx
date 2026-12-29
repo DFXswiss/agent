@@ -3,8 +3,8 @@
 // table counts, from the hub's own snapshots (`GET /v1/orgs/{org}/pulls/open-history`, `core/repos/openHistory.ts`).
 //
 // - Everyone, or with a chosen person (the responsible-person filter of the page, `filters.ts`: on the one page the
-//   reader's own pull requests by default) the hub's figures of that person, within the workgroups the reader reads. The
-//   page attributes nothing itself: no GitHub author and no person of today.
+//   reader's own pull requests by default) the hub's figures of that person in the workgroup of the address (`wg`, else
+//   the default one). The page attributes nothing itself: no GitHub author and no person of today.
 // - The window is 24 hours, 7 or 30 days (`?history=`, default 30 days), with the monitoring's range switch.
 // - The shared chart of the monitoring (`ui/charts/Chart`): a time axis, a localized tooltip of date and count, below
 //   the wide breakpoint the drawing across the card with its value and time range (ADR-3670), the theme's colours in light and dark, and "Data table" as the accessible alternative. A
@@ -41,7 +41,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useUnits } from '../monitoring/units';
 import { namedPerson } from '../../../core/pulls/filters';
-import { useAgeChoice, usePersonChoice } from './filters';
+import { useAgeChoice, usePersonChoice, useWgChoice } from './filters';
 
 /** The key of the window in the address. */
 export const HISTORY_KEY = 'history';
@@ -75,7 +75,8 @@ interface HistoryRead {
   readonly reload: () => void;
 }
 
-/** The history of `org` for the window and the person, one read at a time; an older answer is dropped. */
+/** The history of `org` for the window and the person (in the workgroup of the address), one read at a time; an older
+ *  answer is dropped. */
 export function useOpenHistory(
   org: string,
   days: HistoryDays,
@@ -83,7 +84,9 @@ export function useOpenHistory(
   age: string | null = null,
 ): HistoryRead {
   const { app } = useAppEnv();
-  const key = `${org} ${days} ${person ?? ''} ${age ?? ''}`;
+  const chosen = useWgChoice();
+  const wg = person === null ? null : chosen;
+  const key = `${org} ${days} ${person ?? ''} ${age ?? ''} ${wg ?? ''}`;
   const [state, setState] = useState<{
     readonly key: string;
     readonly answer: OpenHistory | null;
@@ -95,7 +98,7 @@ export function useOpenHistory(
   const read = useCallback(() => {
     seq.current += 1;
     const mine = seq.current;
-    loadOpenHistory(app.tasks, org, days, person, age).then(
+    loadOpenHistory(app.tasks, org, days, person, age, wg).then(
       (answer) => {
         if (alive.current && seq.current === mine) setState({ key, answer, readAt: Date.now(), error: null });
       },
@@ -104,7 +107,7 @@ export function useOpenHistory(
           setState({ key, answer: null, readAt: null, error: sendErrorCode(failure) });
       },
     );
-  }, [app, org, days, person, age, key]);
+  }, [app, org, days, person, age, wg, key]);
   useEffect(() => {
     alive.current = true;
     read();

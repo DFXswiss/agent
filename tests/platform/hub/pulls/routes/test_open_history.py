@@ -206,6 +206,11 @@ def test_open_close_and_reopen_move_the_stock_and_a_gap_stays_a_gap(desk: Desk) 
     next_slot(desk, 2)
     read_all(desk, scene.app, scene.docs)
     assert run(desk) == 1  # 5 open
+    # some seconds after its end the missing slot is still open: another hub may commit the snapshot it took in it, and
+    # a settled slot never changes. Red before: it was settled as missing at once (Review 1 of #4386)
+    assert values(get(desk, "?days=1")) == [(4, "complete"), (3, "complete"), (5, "complete")]
+    desk.hub.clock.advance(history.GRACE.total_seconds())
+    assert run(desk) == 0
     answer = get(desk, "?days=1")
     assert values(answer) == [(4, "complete"), (3, "complete"), (5, "complete"), (None, "missing"), (5, "complete")]
     assert [answer[name] for name in ("slots", "complete", "gaps", "absent", "stale")] == [5, 4, 1, 0, False]
@@ -214,6 +219,19 @@ def test_open_close_and_reopen_move_the_stock_and_a_gap_stays_a_gap(desk: Desk) 
     assert all(b - a == timedelta(seconds=SLOT) for a, b in itertools.pairwise(times))
     # the newest complete snapshot is the page's total at the same database state
     assert answer["points"][-1]["open"] == counts(desk)["total"]
+
+
+def test_a_snapshot_another_hub_commits_after_the_end_of_its_slot_is_drawn(desk: Desk) -> None:
+    """The other hub took it in the last seconds of the slot and committed it after this one's pass in the next slot.
+    Red before: this one had settled the slot as missing, for ever (Review 1 of #4386)."""
+    scene = scene_of(desk)
+    assert run(desk) == 1
+    next_slot(desk, 2)
+    read_all(desk, scene.app, scene.docs)
+    assert run(desk) == 1
+    older_snapshot(desk, scene, 1)
+    assert run(desk) == 0
+    assert values(get(desk, "?days=1")) == [(4, "complete"), (9, "complete"), (4, "complete")]
 
 
 def test_a_missing_count_is_no_point_and_is_written_partial_only_at_the_end_of_its_slot(desk: Desk) -> None:
@@ -346,6 +364,7 @@ def older_snapshot(desk: Desk, scene: Any, slots: int, *people: tuple[str, int])
 def test_the_snapshots_from_before_the_stored_points_are_settled_by_the_first_pass(desk: Desk) -> None:
     """More than one transaction's slots; a row that names an agent counts for its user, beside the user's own."""
     scene = scene_of(desk)
+    desk.hub.clock.advance(history.GRACE.total_seconds())  # the slot before is over for good
     older_snapshot(desk, scene, 60, (scene.reader, 2), (agent_of(desk, scene, scene.reader), 1), (scene.writer, 4))
     assert history.SETTLED < 60
     assert run(desk) == 1
@@ -386,6 +405,19 @@ def test_the_read_answers_exactly_the_stored_points_and_window(desk: Desk) -> No
     assert answer["latest_at"] == format_time(at)
 
 
+def test_the_read_answers_the_stored_state_of_a_slot_for_an_age(desk: Desk) -> None:
+    """KONZEPT E-101: a slot whose stored state for the age filter alone says `absent` is answered as such. Red before:
+    the request worked that state out of two others (Review 1 of #4386)."""
+    scene = scene_of(desk)
+    assert run(desk) == 1
+    before = history.slot_of(now(desk)) - timedelta(seconds=SLOT)
+    stored = {"org_id": scene.seed.org, "slot": before, "state": "complete", "state_aged": "absent"}
+    scene.seed.insert("core_pull_open_slot", stored)
+    scene.seed.run("UPDATE hub.core_pull_open_window SET begins = %(at)s", {"at": before})
+    assert values(get(desk, "?days=1&age=24h"))[0] == (None, "absent")
+    assert values(get(desk, "?days=1"))[0] == (0, "complete")
+
+
 def test_a_failing_organization_leaves_the_others_snapshots(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     scene_of(desk)
     # another organization with a setting, first in the job's order, whose snapshot fails
@@ -414,7 +446,7 @@ def test_the_window_is_bounded_and_starts_at_the_first_snapshot(desk: Desk) -> N
     assert run(desk) == 1
     assert get(desk)["stale"] is False
     # two days without a snapshot: the job settles each slot that is over as missing and says that the line stands
-    desk.hub.clock.advance(2 * 86400)
+    desk.hub.clock.advance(2 * 86400 + history.GRACE.total_seconds())
     assert job(desk) == 0
     # read as the route reads it: the browser sign-in of the scene ended within these two days
     with desk.hub.pool.connection() as connection:
@@ -431,6 +463,7 @@ def test_the_window_is_bounded_and_starts_at_the_first_snapshot(desk: Desk) -> N
 
 def test_the_longest_window_holds_at_most_1440_points(desk: Desk) -> None:
     scene = scene_of(desk)
+    desk.hub.clock.advance(history.GRACE.total_seconds())
     older_snapshot(desk, scene, 31 * 48)
     assert run(desk) == 1
     answer = get(desk, "?days=30")

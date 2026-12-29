@@ -370,7 +370,7 @@
   "reader.not_configured": "The hub has no GitHub App to read with: this is the hub's last read.",
   "intro": "The open pull requests linked to tasks of this workgroup – what needs you comes first.",
   "one.repos.title": "Open pull requests on GitHub per repository",
-  "one.repos.info": "Every pull request GitHub lists as open in the repositories of this organization's overview setting: drafts, release pull requests, every author and base, also those no task is linked to. The chosen person counts only the pull requests whose responsible task is theirs.",
+  "one.repos.info": "Every pull request GitHub lists as open in the repositories of this organization's overview setting: drafts, release pull requests, every author and base, also those no task is linked to. The chosen person counts only the pull requests whose responsible task in the chosen workgroup is theirs.",
   "one.repos.total": "Open on GitHub, repositories of the setting",
   "one.wg.title": "Pull requests linked to tasks of {wg}",
   "one.wg.info": "The figures and the lists below, and the numbers per person below the chart, count only the open pull requests linked to a task of this workgroup, as the hub keeps them. Choose another workgroup with the tabs below this heading.",
