@@ -453,12 +453,14 @@ def test_an_older_hub_serves_the_own_login_of_the_second_provider_by_its_kind() 
         assert sublist.fetch(account, RECORD) is None
 
 
-def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind() -> None:
+@pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
+def test_a_record_is_stored_by_its_id_and_the_own_primary_login_by_its_kind(kind: str) -> None:
     put = {"record": login(), "expected_version": 3}
-    account = at({("PUT", BY_ID): {"version": 4}, ("PUT", sublist.SECOND_PATH): {"version": 5}})
+    path = ("PUT", f"/v1/me/credentials/{kind}")
+    account = at({("PUT", BY_ID): {"version": 4}, path: {"version": 5}})
     assert sublist.store(account, RECORD, put) == {"version": 4}
-    assert sublist.store(account, RECORD, put, own_second=True) == {"version": 5}
-    assert (account.calls, account.bodies) == ([("PUT", BY_ID), ("PUT", sublist.SECOND_PATH)], [put, put])
+    assert sublist.store(account, RECORD, put, own_kind=kind) == {"version": 5}
+    assert (account.calls, account.bodies) == ([("PUT", BY_ID), path], [put, put])
 
 
 class Older(Account):
@@ -476,10 +478,10 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
     said = {**put, "same_login": True}
     path = ("PUT", sublist.SECOND_PATH)
     account = at({path: {"version": 4}})
-    assert sublist.store(account, RECORD, put, own_second=True, same_login=True) == {"version": 4}
+    assert sublist.store(account, RECORD, put, own_kind=PROGRAM_KIND, same_login=True) == {"version": 4}
     assert account.bodies == [said]
     older = cast(Any, Older({path: {"version": 4}}))
-    assert sublist.store(older, RECORD, put, own_second=True, same_login=True) == {"version": 4}
+    assert sublist.store(older, RECORD, put, own_kind=PROGRAM_KIND, same_login=True) == {"version": 4}
     assert older.bodies == [said, put]
     # by its ID the same, for either provider; an older hub loses the newest field first, never the signature with it
     signed = {**put, "expected_sig": "a-b_c"}
@@ -497,7 +499,7 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
     for error in (refused("version_conflict"), refused("request_invalid", {"pointers": ["/record/header/id"]})):
         account = at({path: error})
         with pytest.raises(PlatformError):
-            sublist.store(account, RECORD, put, own_second=True, same_login=True)
+            sublist.store(account, RECORD, put, own_kind=PROGRAM_KIND, same_login=True)
         assert account.bodies == [said]
 
 

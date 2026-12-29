@@ -1,26 +1,24 @@
 """The platform's own login of a subscription with a mailbox, alike for both agent programs (05-runner.md section
-11.7; 2026-12-01:
-"Abos mit hinterlegtem Postfach erneuert sie automatisch").
+11.7; 2026-12-01: "Abos mit hinterlegtem Postfach erneuert sie automatisch").
 
-The device that measures the owner (`quota.further.FurtherPoller`; `quota.program_renewal.ProgramRenewer` for the
-second program's records, the primary one too) logs a subscription in again by itself,
-without a request and without a person, when it is not measurable or will not be soon (`quota.need`) and the platform
-can sign in: the record holds its own mailbox (KOR-73, ADR-100 section 1), else the owner holds the single mailbox of
-section 11.3. `login(context, item)` runs the full login of section 11.6 (`SUBSCRIPTION_LOGIN_ARGV`, `--email` with
-the address the record or the mailbox names) and drives the provider's pages with the mailbox automation
-(`login.automation`) in the login's own sandbox, as an `automatic` `claude.login` would. A record of the second program
-runs that program's login (`program_login.ProgramLogin`) and has it confirmed (`automation.confirm`), as an `automatic`
-`program.login` would:
+The device that measures the owner (`quota.subscription.SubscriptionPoller` for the first program's primary record,
+`quota.further.FurtherPoller` for its further ones, `quota.program_renewal.ProgramRenewer` for every record of the
+second program) logs a subscription in again by itself, without a request and without a person, when it is not
+measurable or will not be soon (`quota.need`) and the platform can sign in: the record holds its own mailbox (KOR-73,
+ADR-100 section 1), else the owner holds the single mailbox of section 11.3. `login(context, item)` runs the full login
+of section 11.6 (`SUBSCRIPTION_LOGIN_ARGV`, `--email` with the address the record or the mailbox names) and drives the
+provider's pages with the mailbox automation (`login.automation`) in the login's own sandbox, as an `automatic`
+`claude.login` would. A record of the second program runs that program's login (`program_login.ProgramLogin`) and has
+it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
 
 - the code goes to the program at once; the login it stored is written as the record's next version
-  (`credentials.subscriptions.store_login` without a request: the measuring device may write the record, ADR-092
-  section 2; `program_records.store_login` for the second program) - name, note, use and mailbox stay, `relogin` goes;
-  a login for which the program reports no address
-  or another address than the one the login signed in with is not written (`token_invalid`, `full_login.read_login`,
-  `ProgramLogin.finish`), and neither is one of another account than the record's former login
-  (`program_account.other_account`, compared with the record as it stands when the login is stored); the address is
-  sealed beside the record in the same request (`credentials.addresses`, ADR-1892 section 6e), but for a primary
-  record, whose stored address the hub keeps;
+  (`credentials.program_records.store_login` without a request, for both programs and for a primary record as for a
+  further one: the measuring device may write the record, ADR-092 section 2) - name, note, use and mailbox stay,
+  `relogin` goes; a login for which the program reports no address or another address than the one the login signed in
+  with is not written (`token_invalid`, `full_login.read_login`, `ProgramLogin.finish`), and neither is one of another
+  account than the record's former login (`program_account.other_account`, compared with the record as it stands when
+  the login is stored); the address is sealed beside the record in the same request (`credentials.addresses`, ADR-1892
+  section 6e);
 - the write is bound to the record's ID and to the version and signature the login began with
   (`subscriptions.check_started`, compared once more by the hub, `cache.send_expecting`): a record logged out, deleted -
   also one created again under its ID - or changed meanwhile stays as it is (`store_refused`), and the next round judges
@@ -40,7 +38,7 @@ token, code, URL, address or password. The temporary directory and the sandbox a
 from __future__ import annotations
 
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
 from pathlib import Path
 from typing import Any
@@ -163,6 +161,12 @@ async def _drive(
             _line(context, f"sandbox_close_failed id={item.id} error={type(error).__name__}")
 
 
+async def _store(context: Any, item: Subscription, fields: Mapping[str, object]) -> None:
+    """The login as the record's next version, whichever program it is of and whether the record is the primary one."""
+    how: dict[str, Any] = {"kind": item.kind, "same_account": True, "started": item.state}
+    await program_records.store_login(context, item.owner, item.id, fields, None, **how)
+
+
 async def _first(context: Any, item: Subscription, job: Job, plan: Plan) -> None:
     """The login of a record of the first program, stored as its next version."""
     opts, config = options(context), context.config
@@ -174,9 +178,7 @@ async def _first(context: Any, item: Subscription, job: Job, plan: Plan) -> None
         done = await session.finish_full(code, opts, plan.email)
         fields = done.body()
         try:
-            await subscriptions.store_login(
-                context, item.owner, item.id, fields, None, same_account=True, started=item.state
-            )
+            await _store(context, item, fields)
         finally:
             fields.clear()
     finally:
@@ -194,9 +196,7 @@ async def _second(context: Any, item: Subscription, job: Job, plan: Plan) -> Non
         await _drive(context, item, job, confirm, url=url, plan=plan, workdir=login.workdir)
         fields = await login.finish(opts.token_wait, time.time(), plan.email)
         try:
-            await program_records.store_login(
-                context, item.owner, item.id, fields, None, same_account=True, started=item.state
-            )
+            await _store(context, item, fields)
         finally:
             fields.clear()
     finally:

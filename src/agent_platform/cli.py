@@ -219,7 +219,7 @@ def _subscription_row(account: Account, record: subscriptions.OwnRecord) -> dict
     """An own subscription of any registered kind in `status`: what it is, its login (`creds.subscription_summary`) and
     whom it serves; what a record that does not open holds is null."""
     header, body, listed = record.header or {}, record.body or {}, record.row or {}
-    login = subscription_summary(body)
+    login = subscription_summary(record.kind, body)
     row = {
         "id": record.id,
         "kind": record.kind,

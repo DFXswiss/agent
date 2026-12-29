@@ -38,7 +38,8 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   measures the owner, `login.unattended`); a concurrent write (`version_conflict`) is retried up to
   `cache.PUT_ATTEMPTS` times, but never by the platform's own login: that one is written only over the version it
   began with (`check_started`). A new record of an organization names it as its use (`new_fields`). The primary record
-  is never written here (`refused primary`): it keeps the form of the endpoints from before. A login is only written
+  is never written here (`refused primary`): the platform's own login of one goes to its own endpoint
+  (`program_records.store_login`, for both programs). A login is only written
   with its account's address (ADR-1892 section 6e, `addresses`): in the body's `email`, and in `address` and
   `addresses` of the same request; without one nothing is written.
 - `reseal(context, found)`: a further subscription under an older epoch than the newest one this device holds is
@@ -119,6 +120,19 @@ def kept_fields(kind: str, previous: Mapping[str, object], fields: Mapping[str, 
     if kind == PROGRAM_KIND and address is not None and same:
         kept["email"] = address  # also the one only the former token named
     return kept
+
+
+WORDS = frozenset({"name", "note"})
+
+
+def own_permission(owner: str, kept: Mapping[str, object], fields: Mapping[str, object]) -> dict[str, object]:
+    """The use a login with `fields` seals into the owner's primary record beside what it `kept` of the former body:
+    the one that names the owner, when the login brings the record's first name or note, since a named record of the
+    first program without a use serves nobody (`model.operator.serves_owner`). A record that had a name, a note or a
+    use keeps what it says: a login never lets one that is measured only serve the own sessions."""
+    if {*WORDS, "use"} & set(kept) or "use" in fields or not WORDS & set(fields):
+        return {}
+    return {"use": {"pool": False, "orgs": [owner]}}
 
 
 OTHER_ACCOUNT = "other_account"

@@ -118,15 +118,45 @@ def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) ->
     assert found.record == SEALED
     opened(monkeypatch, {"key": "OWNKEY"})
     assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
-    # a body of a further subscription is no own access; a body without its secret does not open
-    opened(monkeypatch, {"token": "T", "use": {"pool": True, "orgs": []}})
-    assert run(make(context), own, SUBSCRIPTION) == orders.ABSENT
+    # a mailbox beside the login changes nothing; a body without its secret does not open
+    opened(monkeypatch, {"token": "T", "mailbox": {}})
+    assert run(make(context), own, SUBSCRIPTION).value == "T"
     opened(monkeypatch, {"other": 1})
     assert run(make(context), own, SUBSCRIPTION) == orders.UNREADABLE
     opened(monkeypatch, cache.CredentialUnavailable("missing"))
     assert run(make(context), own, SUBSCRIPTION) == orders.ABSENT
     opened(monkeypatch, cache.CredentialUnavailable("key_missing"))
     assert run(make(context), own, SUBSCRIPTION) == orders.UNREADABLE
+
+
+@both_programs
+def test_the_owners_own_record_with_a_sealed_use_for_others_gives_no_token(
+    context: Any, monkeypatch: pytest.MonkeyPatch, injection: families.Injection, account: dict[str, str]
+) -> None:
+    """The hub orders the record as the owner's own; its sealed use decides, for either program."""
+    own = listed({"seq": 1, "kind": "subscription", "source": "own"})
+    others: tuple[Any, ...] = ({"pool": False, "orgs": []}, {"pool": False, "orgs": [ORG]}, {"pool": True, "orgs": []})
+    malformed: tuple[Any, ...] = ("all", None, {"pool": False, "orgs": [OWNER, OWNER]}, {"orgs": [OWNER]})
+    for use in (*others, *malformed):
+        opened(monkeypatch, {"token": "T", "use": use, **account})
+        assert run(make(context), own, injection) == orders.SEALED_USE
+    opened(monkeypatch, {"token": "T", "use": {"pool": False, "orgs": [ORG, OWNER]}, **account})
+    assert run(make(context), own, injection).value == "T"
+
+
+@both_programs
+def test_the_owners_own_record_with_a_name_or_a_note(
+    context: Any, monkeypatch: pytest.MonkeyPatch, injection: families.Injection, account: dict[str, str]
+) -> None:
+    """The owner's sealed permission lets a named record serve the own sessions, for either program. Without a use one
+    of the first program is a further one its owner only measures; one of the second program serves as before."""
+    own = listed({"seq": 1, "kind": "subscription", "source": "own"})
+    for words in ({"name": "Mine"}, {"note": "n"}):
+        opened(monkeypatch, {"token": "T", **words, "use": {"pool": False, "orgs": [OWNER]}, **account})
+        assert run(make(context), own, injection).value == "T"
+        opened(monkeypatch, {"token": "T", **words, **account})
+        found = run(make(context), own, injection)
+        assert (found == orders.SEALED_USE) if injection is SUBSCRIPTION else (found.value == "T")
 
 
 def shared_record(

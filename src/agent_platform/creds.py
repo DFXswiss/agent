@@ -62,11 +62,14 @@
 - `claude login` and `program login` log the owner's primary record of the first and of the second agent program in;
   every other subscription of either program, and every option, is `subscriptions add | login`
   (`agent_platform.subscriptions`), whose `login --request` also follows the two.
-- `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
-  the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
-  subscription record itself. The device is one that can run the login (the purpose `subscription_login`, as the web
-  chooses it; `devicereq.serving_device`): a device whose login program is missing is never chosen, and without
-  another one the answer is `no_device` with `login_cli_missing`.
+- `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in the
+  user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
+  subscription record itself, with the name, note, use and mailbox the record holds. The device is one that runs the
+  login with the options (the purpose `subscription_parallel`; `devicereq.serving_device`) and keeps those fields
+  (`devicereq.OWN_WORDS`; an older runner drops them, `device_outdated`): a device whose login program is missing is
+  never chosen, and without another one the answer is `no_device` with `login_cli_missing`. `--mode automatic` signs in
+  through the record's own mailbox, else the user's, with `--email` or that mailbox's address, and a check for humans
+  waits for a person.
 - `program login [--org <org>]`: the second agent program's subscription login (`program.login {kind:
   "openai_subscription"}`, the owner decision of 2026-12-14), to a device that runs it with the options (the purpose
   `program_parallel`, as the web chooses it; without one `no_device`, with the reasons of `claude login`): the
@@ -88,7 +91,7 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_platform import githubapp, identities, orgkas
+from agent_platform import githubapp, identities, orgkas, subaddresses
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -110,10 +113,11 @@ from agent_platform.devicereq import (
     GITHUB_OAUTH_APP,
     GITHUB_SIGN_IN,
     LOGIN_KINDS,
+    OWN_WORDS,
     PROGRAM_LOGIN,
     PROGRAM_PARALLEL,
     REQUEST,
-    SUBSCRIPTION_LOGIN,
+    SUBSCRIPTION_PARALLEL,
     choose_device,
     finish,
     org_serving_device,
@@ -140,10 +144,13 @@ GH_HOST = "github.com"
 GH_TIMEOUT_S = 30
 
 
-def subscription_summary(body: dict[str, Any]) -> dict[str, Any]:
-    """What `credentials list` and `status` show of a subscription of any registered kind: the address of its account,
-    the kind of its login and the expiry of its token, null for what the record does not hold."""
-    return {"email": body.get("email"), "origin": body.get("kind"), "expires_at": body.get("expires_at")}
+def subscription_summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:
+    """What `credentials list` and `status` show of a subscription of any registered kind, as the web does: the address
+    its login names (`subaddresses.body_address`), the kind of that login and the expiry of its token, null for what the
+    record does not hold. A token that does not say where it comes from is a pasted one."""
+    pasted = "pasted_token" if "token" in body and "relogin" not in body else None
+    email = subaddresses.body_address(kind, body)
+    return {"email": email, "origin": body.get("kind", pasted), "expires_at": body.get("expires_at")}
 
 
 def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911 - one return per kind
@@ -160,7 +167,7 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
             "wgs": list(body.get("use", {"wgs": []})["wgs"]),
         }
     if kind in BY_KIND:
-        return subscription_summary(body)
+        return subscription_summary(kind, body)
     if kind == "mailbox":
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":
@@ -630,13 +637,17 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
             if not 1 <= len(code) <= 512 or not all("!" <= char <= "~" for char in code):
                 raise PlatformError("invalid_argument")
             # the code of an organization's login names the organization as its root did (ADR-1892, `resume`)
-            body = {"code": code} if org is None else {"code": code, "owner": org}
+            answer = {"code": code} if org is None else {"code": code, "owner": org}
             target = (prepared["device"], prepared["keys"])
-            prepared = submit(account, target, "claude.login", body, prepared["id"], org=org)
-        return ended(account, prepared, wait(account, prepared, args.wait, frozenset({"done", "failed"})), org)
+            prepared = submit(account, target, "claude.login", answer, prepared["id"], org=org)
+        found = wait(account, prepared, args.wait, frozenset({"verify", "done", "failed"}))
+        return _login_step(account, prepared, found, org)
     if args.code:
         raise PlatformError("invalid_argument")
-    body = {"mode": args.mode}
+    body: dict[str, Any] = {"mode": args.mode}
+    if args.mode == "automatic":
+        # as `program login`: a check for humans waits for a person instead of ending the login
+        body["extended"] = True
     if args.email is not None:
         if not is_email(args.email):
             raise PlatformError("invalid_argument", reason="email")
@@ -645,13 +656,14 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
         # nothing names the account of the token this login makes, and none is stored without its address
         # (ADR-1892 section 6e); the automatic login signs in with an address it knows
         raise PlatformError("invalid_argument", reason="email_required")
-    # only a device whose login program is there (`subscription_login`, as the web chooses it), never any device
-    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_LOGIN, assign=True)
+    # only a device whose login program is there and whose runner keeps the stored record's name, note, use and mailbox:
+    # an older one takes the options too (`SUBSCRIPTION_PARALLEL`), but stores the login without them
+    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_PARALLEL, assign=True, feature=OWN_WORDS)
     prepared = submit(account, (device, keys), "claude.login", body)
-    found = wait(account, prepared, args.wait, frozenset({"authorize", "done", "failed"}))
+    found = wait(account, prepared, args.wait, frozenset({"authorize", "verify", "done", "failed"}))
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], "authorize the Claude login at")
-    return finish(prepared, found)
+    return _login_step(account, prepared, found, None)
 
 
 PROGRAM_KIND = "openai_subscription"
@@ -692,10 +704,10 @@ def program_login(account: Account, args: Any, context: Context) -> dict[str, An
         raise PlatformError("hub_refused", reason="multi_agent_off")
     prepared = resume(account, args.request, (PROGRAM_LOGIN,), org=org)
     found = wait(account, prepared, args.wait, frozenset({"verify", "done", "failed"}))
-    return _program_step(account, prepared, found, prepared["org"])
+    return _login_step(account, prepared, found, prepared["org"])
 
 
-def _program_step(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
+def _login_step(account: Account, prepared: dict[str, Any], found: dict[str, Any], org: str | None) -> dict[str, Any]:
     """`ended`; a check for humans is shown by the number of its picture and with the command that answers it, as
     `subscriptions login` shows it."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it builds on modules that import this one
@@ -745,8 +757,7 @@ def run_program_login(
     (`PROGRAM_PARALLEL`): the runner of another one stores the login without a mailbox the record holds, also one stored
     after anything this client could read. The manual one sends nothing but the kind and the owner; the automatic one
     names its `mode` and `extended`, so a check for humans waits for a person instead of ending it, and the address to
-    sign in with (`email`, default: the mailbox's). `claude login --mode automatic` stays without `extended`: it goes to
-    every device, and an older one refuses it."""
+    sign in with (`email`, default: the mailbox's), as `claude login --mode automatic` does."""
     if email is not None and (mode != "automatic" or not is_email(email)):
         # the manual login names its account itself: an address would be ignored
         raise PlatformError("invalid_argument", reason="email")
@@ -767,7 +778,7 @@ def run_program_login(
     found = wait(account, prepared, seconds, frozenset({"authorize", "verify", "done", "failed"}))
     if found["step"] == "authorize":
         show_in_browser(context.environ, found["url"], confirm_text(found))
-    return _program_step(account, prepared, found, org)
+    return _login_step(account, prepared, found, org)
 
 
 # --- commands ---

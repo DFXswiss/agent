@@ -143,6 +143,7 @@ Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, p
   The same device may ask again at once: it wrote no answer into its store, so nobody holds one.
   A device whose request ended without a new login - a refusal, another answer, a broken connection - or was not made gives its claim back (`returned: true`), and the next elected device may ask at once.
   The return names the claim (`claim_id`, a new one with every claim, which a write that moves the claim on leaves as it is): a return that arrives after the same device claimed again would otherwise end the newer claim while its request is under way.
+  The ID carries the time of its claim, and the return counts only while the row has that time, so a claim that a hub of an earlier release granted again, after a set-back, does not end with the former ID that release leaves in the row.
   Bounds considered: no takeover at all leaves a login dead with its device; 15 minutes loses the renewal of every device that is offline for longer; 24 hours is the wait this decision uses after a refused renewal as well (`renewal.REFUSED_AGAIN_S`).
   Without a claim the provider is not asked, and nothing is reported of the login.
   Towards a hub without claims the runner reads its state anew right before the request and renews only while that answer names it.

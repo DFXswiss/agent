@@ -3710,6 +3710,11 @@ Otherwise the runner provisions the direct form:
   The owner's `openai_api_key` (`{key}`) and `openai_subscription` (`{token, refresh_token, account_id,
   expires_at, kind: "oauth_login"}`) are owner records under `CK`, opened like `anthropic_api_key` and
   `claude_subscription` (`model.provision.CREDENTIAL_KINDS` per family, `model.ordered._program_own`).
+  A subscription record of either program whose body holds a `use` serves the owner's own sessions only when that use names the owner, on the direct path and at the relay; a null or malformed one names nobody.
+  Without a `use` it serves them, but not a `claude_subscription` with a name or a note: that is a further one whose owner has not chosen its use, which is measured only.
+  An `openai_subscription` with a name or a note and without a `use` still serves them, because such primary records are in use.
+  Otherwise the order `own` is refused with `sealed_use` and no token leaves the device (`model.operator.serves_owner`); a mailbox changes nothing.
+  The clients and the login on the device seal the `use` that names the owner with the first name or note of a primary record of either program.
   The organization's subscription of the family (ADR-1882 as amended on 2026-12-21 and 2026-12-23, an order `shared`
   with the record's ID) is opened on the direct path by a device that holds the organization's credential key, like the
   organization's first-program subscriptions (`model.ordered._program_org`): only exactly the ordered record ID, with
@@ -4308,9 +4313,10 @@ from the usage endpoint's answer (`quota/need.py`):
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
-  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary
-  Claude record, `address_unknown` and `login_incomplete`: its owner logs it in).
-  A ChatGPT record is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown` and
+  `login_incomplete`: its owner logs it in).
+  Every record of either provider is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
+  Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary Claude record is `manual`.
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes
@@ -4794,8 +4800,8 @@ fill; a new ID creates it), `name`, `note` and, for `automatic`, `email` (the ad
 mailbox's).
 With `subscription_id` step 5 reads the current record (`GET /v1/device/subscriptions/{id}`), keeps its
 `name`, `note` and `use` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
-/v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the primary record is never written this way
-(`upstream_error`).
+/v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the ID of the owner's primary record logs that one
+in too, stored with `PUT /v1/device/credentials/{owner}/{kind}` (ADR-1882 as amended on 2026-12-29).
 A malformed field ends `upstream_error` before the program starts.
 The runner announces the
 feature `subscriptions`, so clients send these fields only to such a device - but only while its login program
@@ -4851,7 +4857,7 @@ KOR-73, ADR-100.
 It serves `program.login` as well (§10.2b, ADR-1882 as amended on 2026-12-27); "Second program" below names what its pages need besides.
 Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 
-- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the further subscription's record, else the owner's single
+- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the subscription's record (the primary one's too, also for a login without `subscription_id`), else the owner's single
   `mailbox` credential (`credential_missing` without any).
   Address: the request's `email`, else the record's,
   else the mailbox's own.
@@ -4878,7 +4884,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
   no address or another address ends `token_invalid` and stores nothing.
-  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a `program.login` without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28).
+  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a login of either program without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28 and 2026-12-29).
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
@@ -5304,7 +5310,7 @@ device state no longer lists them, and the reconcile step `monitor` no longer ha
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
 `LOGIN_ARGV`, with `--email <address>` appended when an address is known (the automatic login's, else the one the
-record holds); the primary record keeps the setup-token relay of §11.2.
+record holds), the primary record's ID included; only a login without `subscription_id` keeps the setup-token relay of §11.2.
 Same temporary directory, allow-list
 environment, `BROWSER` capture helper (so the device never opens a browser), PTY and cleanup as §11.2, and:
 
@@ -5337,9 +5343,9 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   `use` (no `relogin`).
   The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 
-### 11.7 The platform's own login of a further subscription (SUB-NEED, 2026-12-01)
+### 11.7 The platform's own login of a subscription (SUB-NEED, 2026-12-01)
 
-The device that measures the owner logs a further subscription in again by itself - without a request and without a
+The device that measures the owner logs a subscription in again by itself - without a request and without a
 person - when it is not measurable or will not be soon (§10.6a) and the platform can sign in: the record's own mailbox
 (KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`).
 It runs the full login of §11.6 with
@@ -5354,7 +5360,9 @@ Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mai
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
 The record's address is the one its token names, else its `email`; a record that holds or held a login and names neither is logged in only with its own mailbox (`mailbox_missing` otherwise), and a login of another account than the record's at the time of the write is not stored (`token_invalid`, ADR-1882 as amended on 2026-12-28).
 The write is bound to the record's ID and the version the login began with: a record logged out, deleted or changed meanwhile stays as it is (`store_refused`).
-A ChatGPT record, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
+A ChatGPT record is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27).
+The primary record of either provider is logged in like a further one; its login is written on `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal, for a Claude record only towards a hub with `subscriptions.primary_renewal` (`quota.subscription`, ADR-1882 as amended on 2026-12-29).
+`quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.

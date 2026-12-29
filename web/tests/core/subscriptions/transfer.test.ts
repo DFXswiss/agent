@@ -73,6 +73,8 @@ describe('a move to an organization', () => {
     ['openai', programBody, true],
   ] as const)('moves a further one of %s both ways with whom it serves', async (provider, login, second) => {
     const w = await filled();
+    // beside a login of the own sessions, else the one that comes back becomes it
+    await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
     const use = { pool: false, orgs: [w.t.org, ELSEWHERE] };
     const own = { pool: false, orgs: [w.t.org] };
     const nobody = { pool: false, orgs: [] };
@@ -112,15 +114,43 @@ describe('a move to an organization', () => {
     expect(w.hub.puts.map((put) => put.body.use)).toEqual([nobody]);
     await moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER });
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['org', nobody]);
+    // the user holds no login of the own sessions, which the one that comes back could become
+    w.hub.rows.delete(MINE);
     await moveBack(w.t.context, w.t.org, provider, FURTHER);
     expect([w.owner(FURTHER), (await w.opened(FURTHER)).use]).toEqual(['me', nobody]);
-    // both moves send it as the mirror
-    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, nobody]);
+    // the way back names none: the hub would make it the login of the own sessions, which its sealed use refuses
+    expect(writes(w).map((call) => (call.body as { use?: unknown }).use)).toEqual([nobody, undefined]);
+    expect(w.hub.rows.get(FURTHER)!.primary).toBe(false);
   });
 
   it.each([
-    ['further', 'claude', SEAT, body],
+    ['claude', SEAT, body, { name: 'Mine' }],
+    ['openai', MINE, programBody, { note: 'for reviews' }],
+  ] as const)('gives a named login of %s back with the permission for the own sessions', async (...one) => {
+    const [provider, id, login, words] = one;
+    const w = await filled();
+    const own = { pool: false, orgs: [w.t.me.id] };
+    const theirs = { pool: false, orgs: [w.t.org] };
+    // one sealed with the permission, and one that has none yet
+    for (const use of [{ use: own }, {}]) {
+      const content = login({ email: 'own@example.com', ...words, ...use });
+      await w.put(id, content, { program: provider === 'openai', own: true, primary: true });
+      await compared(w.t.context, w.t.org, { provider, id });
+      // the permission becomes the organization's use, else the record would serve nobody there
+      const served = provider === 'claude' || 'use' in use ? theirs : undefined;
+      expect([w.owner(id), (await w.opened(id)).use]).toEqual(['org', served]);
+      await moveBack(w.t.context, w.t.org, provider, id);
+      expect(await w.opened(id)).toEqual({ ...content, use: own });
+      // the item names the empty use, so the hub makes it the login of the own sessions again
+      expect((writes(w).at(-1)!.body as { use?: unknown }).use).toEqual({ pool: false, orgs: [] });
+      expect(w.hub.rows.get(id)!.primary).toBe(true);
+    }
+  });
+
+  it.each([
+    ['further', 'claude', FURTHER, body],
     ['further', 'openai', FURTHER, programBody],
+    ['primary', 'claude', SEAT, body],
     ['primary', 'openai', MINE, programBody],
   ] as const)(
     'replaces no %s one of %s created again meanwhile at a hub that does not know the signature, both ways',
@@ -158,14 +188,32 @@ describe('a move to an organization', () => {
     },
   );
 
-  it('moves no primary one of the first provider, which a hub of any age refuses before a write', async () => {
-    for (const older of [false, true]) {
-      const w = await filled({ older });
-      await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
-      const move = moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
-      await expect(move).rejects.toMatchObject({ code: 'request_invalid' });
-      expect([w.owner(SEAT), w.jobs.size, writes(w)]).toEqual(['me', 0, []]);
-    }
+  it.each([
+    { provider: 'claude', id: SEAT, login: body },
+    { provider: 'openai', id: MINE, login: programBody },
+  ] as const)('moves the $provider login of the own sessions, and back', async ({ provider, id, login }) => {
+    const w = await filled();
+    await w.put(id, login({ email: 'own@example.com' }), { program: id === MINE, own: true, primary: true });
+    const before = await w.opened(id);
+    expect(await compared(w.t.context, w.t.org, { provider, id })).toEqual([]);
+    // a further one there: beside the primary one of the second provider, and always of the first
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['org', false]);
+    await moveBack(w.t.context, w.t.org, provider, id);
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['me', true]);
+    expect(await w.opened(id)).toEqual(before);
+    // one that comes back beside a login of the own sessions is a further one
+    await compared(w.t.context, w.t.org, { provider, id });
+    await w.put(FURTHER, login({ email: 'newer@example.com' }), { program: id === MINE, own: true, primary: true });
+    await moveBack(w.t.context, w.t.org, provider, id);
+    expect([w.hub.rows.get(id)!.primary, w.hub.rows.get(FURTHER)!.primary]).toEqual([false, true]);
+  });
+
+  it("leaves the first provider's login of the own sessions at the person when an older hub refuses it", async () => {
+    const w = await filled({ older: true });
+    await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
+    const move = moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT });
+    await expect(move).rejects.toMatchObject({ code: 'request_invalid' });
+    expect([w.owner(SEAT), w.jobs.size, writes(w)]).toEqual(['me', 0, []]);
   });
 
   it.each([
@@ -341,16 +389,31 @@ describe('a move to an organization', () => {
     },
   );
 
-  it('starts nothing for a login renewed in the next minutes', async () => {
-    const w = await filled();
-    const mine = (extra: Record<string, unknown>) =>
-      w.put(MINE, programBody(extra), { program: true, own: true, primary: true });
-    for (const ms of [RENEW_BEFORE_MS + MOVE_MARGIN_MS, 0, -1000]) {
-      await mine({ email: 'mine@example.com', expires_at: w.at(ms) });
-      await expect(moveToOrg(w.t.context, w.t.org, PROGRAM)).rejects.toMatchObject({ code: 'renewal_due' });
-    }
-    expect([starts(w), w.owner(MINE)]).toEqual([[], 'me']);
-  });
+  it.each([
+    { provider: 'claude', id: SEAT, primary: true },
+    { provider: 'claude', id: SEAT, primary: false },
+    { provider: 'openai', id: MINE, primary: true },
+    { provider: 'openai', id: MINE, primary: false },
+  ] as const)(
+    'starts nothing for a $provider login renewed in the next minutes (primary: $primary)',
+    async ({ provider, id, primary }) => {
+      const w = await filled();
+      const login = { token: 'double-token-not-real', kind: 'oauth_login', email: 'mine@example.com' };
+      const store = (extra: Record<string, unknown>) =>
+        w.put(id, { ...login, ...extra }, { program: id === MINE, own: true, primary });
+      const renewed = { refresh_token: 'double-refresh-not-real' };
+      for (const ms of [RENEW_BEFORE_MS + MOVE_MARGIN_MS, 0, -1000]) {
+        await store({ ...renewed, expires_at: w.at(ms) });
+        const move = moveToOrg(w.t.context, w.t.org, { provider, id });
+        await expect(move).rejects.toMatchObject({ code: 'renewal_due' });
+      }
+      expect([starts(w), w.owner(id)]).toEqual([[], 'me']);
+      // without a refresh token no device renews it, so it moves whatever its expiry is
+      await store({ expires_at: w.at(0) });
+      await moveToOrg(w.t.context, w.t.org, { provider, id });
+      expect(w.owner(id)).toBe('org');
+    },
+  );
 
   it('starts nothing for a record that is gone, does not open or is not the asked one', async () => {
     const w = await manageWorld();

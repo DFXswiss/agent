@@ -695,7 +695,7 @@ class ProgramRenewer(OwnLogins):
         if refusal is None:
             self.relogged.pop(item.id, None)  # the endpoint took the token: the own login it may come from has worked
         else:
-            await self.login_refused(item, now)
+            await self.login_refused(item, now, known.renewed)
         await self._guarded(Step(item.owner, "need"), now, self._report(item.owner, [item.id], now))
         return renewal.Outcome.SETTLED
 

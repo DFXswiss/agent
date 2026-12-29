@@ -939,6 +939,17 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
   };
   const open = async () => fireEvent.click(await screen.findByTestId(at('connect')));
 
+  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
+    const t = await programWorld();
+    await seed(t, kind, { ...body, ...(own && { mailbox: MAILBOX }) });
+    credentialsPage(t);
+    await screen.findByTestId(`credentials.item.${kind}`);
+    await open();
+    const automatic = await screen.findByTestId(at('mode.automatic'));
+    if (own) expect(automatic).toBeEnabled();
+    else expect(automatic).toBeDisabled();
+  });
+
   it('offers no device that cannot run it, names the cause and starts once one can', async () => {
     const t = await programWorld();
     const d = device(t);
@@ -1205,9 +1216,9 @@ describe('the code of a login', () => {
 });
 
 describe('the login of the ChatGPT subscription', () => {
-  it.each([true, false])('counts the mailbox of its own record for the automatic login (%s)', async (own) => {
+  it('is offered only a device that keeps the mailbox of its own record', async () => {
     const t = await programWorld();
-    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, ...(own && { mailbox: MAILBOX }) });
+    await seed(t, 'openai_subscription', { ...PROGRAM_LOGIN, mailbox: MAILBOX });
     // a device that would store the login without a mailbox the record holds, or gets meanwhile, is not offered
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_ONLY)] }));
     credentialsPage(t);
@@ -1217,9 +1228,7 @@ describe('the login of the ChatGPT subscription', () => {
     expect(failed).toHaveAttribute('data-code', 'device_outdated');
     t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, PROGRAM_KEEPS)] }));
     fireEvent.click(screen.getByTestId('openai-login.devices.retry'));
-    const automatic = await screen.findByTestId('openai-login.mode.automatic');
-    if (own) expect(automatic).toBeEnabled();
-    else expect(automatic).toBeDisabled();
+    expect(await screen.findByTestId('openai-login.mode.automatic')).toBeEnabled();
   });
 
   it('is not shown while multi_agent is off', async () => {

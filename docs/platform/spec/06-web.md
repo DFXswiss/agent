@@ -5247,7 +5247,7 @@ Its actions are one group: one primary button "Log in now" where a login is need
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
 group, below a divider and in red.
 The line of the subscription of the person's own sessions, of either provider, has the link "Model access" to the page where it is logged in.
-Of the Claude one the use alone is changed here, so its link reads "Log in now" and opens the login at once when a login is needed; the ChatGPT one has its actions on its line as well.
+It has the actions of every other subscription on its line as well (ADR-1882 as amended on 2026-12-29).
 "Remove" asks for confirmation as before.
 Every form opens below the line and works
 as before; while one is open the actions are away.
@@ -5361,7 +5361,8 @@ German addresses the person as "du" and says "Session".
   new subscription and of the agent tool's login), never one whose login program is missing (it announced
   `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
   when a device of the user announced it.
-- **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
+- **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential, or the own
+  mailbox of the subscription's record, for either provider; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
@@ -5531,6 +5532,7 @@ No subscription of either agent program is stored without the e-mail address of 
 - Every request of the client that creates, uploads or moves a record carries the address sealed for its owner (`address`) and for the organizations whose members may see it (`addresses`, `core/credentials/address.ts`): the owning organization or the ones it is released to, and every further organization of the user whose key the browser holds.
   A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
+- The first name or note of the person's own login of the first provider is refused (`own_words_device_outdated`) while a device of the person did not announce `subscriptions.own_words`; an older runner would take it for a further subscription (ADR-1882 as amended on 2026-12-29).
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
 - The client writes no record before its login is complete, and the device stores the record with the address the account itself has, never one somebody typed.
   The one exception is the setup-token login of the own first subscription: it names no account, so the device stores the address entered for it.
@@ -5584,7 +5586,7 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - The actions are the same for both programs: "Log in now" or "Log in again", "Mailbox", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Use" is there for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
-- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of either provider, and the own primary one of the second provider.
+- "Move to an organization" is an action on the card of every own subscription, the one of the own sessions included, on this page alone (rule E-61).
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
   A move that ended half-way goes on with the same job when the button is pressed again.

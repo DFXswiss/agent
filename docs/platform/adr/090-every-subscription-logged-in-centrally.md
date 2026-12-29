@@ -10,6 +10,7 @@ Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): §2 holds for them and `program.login` as well.
 Amended by [ADR-538](538-a-runner-is-only-hardware.md) section 5a (2026-12-27, pull request #3401): §3 and §5 - the pool consists of shared subscriptions only; the token files ended and are no subscriptions any more.
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-28, section "Built: every subscription of a person takes a use (2026-12-28)"): §1 - the owner chooses the use of the primary record like that of every other one, and the record loses its mark with that choice.
+Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-29, section "The primary record of the first program is one like the second's (2026-12-29)"): §1 - the primary record has a name, a note and an own mailbox like every other one, and the clients open every body of its contract.
 
 - [KONZEPT](../KONZEPT.md): [E-30](../KONZEPT.md#e-30), [E-31](../KONZEPT.md#e-31), [E-07](../KONZEPT.md#e-07), [E-04](../KONZEPT.md#e-04)
 - Deviates from DESIGN.md: no
@@ -48,7 +49,7 @@ Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md
   before (`/v1/me/credentials/claude_subscription`, `/v1/device/credentials/{owner}/claude_subscription`, the
   rotation, the web client, the agent tool's `claude connect` and `claude login`) address it only, and its body keeps
   the old form (`token`, `email`, `kind`, `expires_at`), because the deployed web client opens it, refuses any other
-  form and would then block a rotation of the user's `CK`.
+  form and would then block a rotation of the user's `CK` (until 2026-12-29; since then every form of its contract).
   It serves the owner's **own sessions** exactly as before
   (05-runner §10.1) until its owner chooses a use for it, which ends its mark (amended on 2026-12-28); it has no name or note (the overview shows it as "own sessions"
   with its address).

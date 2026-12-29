@@ -26,9 +26,10 @@ import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, TRY_AUDIT_LOCK
-from agent_hub.credentials import eligibility, notices, records
+from agent_hub.credentials import claims, eligibility, notices, records
 from agent_hub.credentials import routes as credential_routes
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import OWN_WORDS
 from agent_hub.models import occasions
 from agent_hub.orgs import logs
 from agent_hub.requests import store as request_store
@@ -309,9 +310,21 @@ def _job(studio: Studio, person: Any, direction: str, record_id: str, filter_tex
     return job
 
 
-def _item(studio: Studio, person: Any, job: str, record: Json, expected: int) -> Any:
+NOBODY: Json = {"pool": False, "orgs": []}
+"""The use a client names for a record without one that comes back to a person."""
+
+
+def _item(studio: Studio, person: Any, job: str, record: Json, expected: int, *, use: Json | None = None) -> Any:
     url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record['header']['id']}"
-    return person.browser.put(url, json={"record": record, "expected_version": expected})
+    body: Json = {"record": record, "expected_version": expected}
+    return person.browser.put(url, json=body if use is None else {**body, "use": use})
+
+
+def _own_words(studio: Studio) -> None:
+    """Every device announced `subscriptions.own_words`: a login that comes back may be the one of the own sessions."""
+    studio.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features)", OWN_WORDS, OWN_WORDS
+    )
 
 
 def _owner(studio: Studio, record_id: str) -> list[tuple[Any, ...]]:
@@ -355,9 +368,10 @@ def test_the_person_moves_the_own_login_to_the_organization_without_a_new_login_
     read = desk.client(studio.scene.other_device).get(f"/v1/device/credentials/{studio.org}/{KIND}")
     assert (read.status_code, read.json()) == (200, {"record": moved})
     # the way back: the same record under the person's own key again
+    _own_words(studio)
     back = _job(studio, admin, "to_user", record_id, f"back={job}")
     returned = studio.desk.record(admin, KIND, record_id=record_id, version=3, body=PROGRAM_LOGIN)
-    assert _item(studio, admin, back, returned, 2).json() == {"state": "done", "version": 3}
+    assert _item(studio, admin, back, returned, 2, use=NOBODY).json() == {"state": "done", "version": 3}
     assert _owner(studio, record_id) == [(admin.id, "user", True, 3)]
     assert admin.browser.get(f"/v1/orgs/{studio.org}/subscriptions").json()["program_records"] == []
 
@@ -1509,7 +1523,8 @@ def test_items_of_both_directions_take_the_owners_in_one_order(desk: Any) -> Non
 
 
 IN_USE = (409, {"error": "conflict", "detail": {"reason": "in_use"}})
-"""The answer to an item of a login whose former owner has an open login request (`orgowned.LOGIN_OPEN`)."""
+"""The answer to an item of a login whose former owner has an open login request (`orgowned.LOGIN_OPEN`) or a device a
+renewal it may still write (`claims.outstanding`)."""
 ITEM_DONE = "UPDATE hub.subscription_transfer_item SET state = 'done' WHERE transfer_id = %s AND credential_id = %s"
 """The item's update to done as the previous hub code writes it, past `orgowned._mark_done`."""
 
@@ -1589,6 +1604,201 @@ def test_an_open_login_request_of_the_organization_holds_the_way_back(desk: Any)
     assert _item(studio, second, back, returned, 3).json() == {"state": "done", "version": 4}
     assert _store(studio, _record(studio, scene.device), 0, request_id=request_id).status_code == 403
     assert studio.rows("SELECT id::text, owner_kind FROM hub.credential WHERE kind = %s", KIND) == [(record_id, "user")]
+
+
+def _asked(studio: Studio, person: Any, kind: str, record_id: str | None = None) -> str:
+    """A login request of either program: the organization's, naming its record `record_id`, or without one the
+    person's own; the request's ID."""
+    desk, device = studio.desk, studio.scene.device
+    if record_id is None:
+        if kind == KIND:
+            return _request(desk, person, device, "program.login", body=LOGIN_BODY)
+        return _request(desk, person, device, "claude.login")
+    if kind == KIND:
+        return _login(studio, person)
+    body = {"mode": "automatic", "subscription_id": record_id}
+    envelope = desk.request(person, device, "claude.login", body=body)
+    sent = person.browser.post("/v1/device-requests", json={"envelope": envelope, "org_id": studio.org})
+    assert sent.status_code == 200, sent.text
+    return str(envelope["header"]["id"])
+
+
+def _sealed(studio: Studio, author: Any, kind: str, record_id: str, version: int) -> Json:
+    """A version of the organization's record of `kind`."""
+    return studio.desk.record(
+        studio.org_actor,
+        kind,
+        version=version,
+        epoch=1,
+        author=author,
+        key=studio.org_key(1),
+        body=PROGRAM_LOGIN,
+        record_id=record_id,
+    )
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_the_login_of_the_own_sessions_moves_and_comes_back_for_either_program(desk: Any, kind: str) -> None:
+    """ADR-1882 as amended on 2026-12-29: the person's primary record of either program moves to the organization by the
+    same steps. An open login request of the former owner holds it up (`in_use`) in both directions, for the first
+    program by the hub (`orgowned._login_open`), for the second by the trigger `LOGIN_OPEN`; once it expired, the move
+    goes through. At the organization it is a primary record of the second program alone (`ORG_PRIMARY_KINDS`); back at
+    the person it is the login of the own sessions again."""
+    studio = Studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    program_device(desk, studio.scene.device)
+    own = desk.record(second, kind, body=PROGRAM_LOGIN)
+    record_id, mine = str(own["header"]["id"]), f"/v1/me/credentials/{kind}"
+    assert second.browser.put(mine, json={"record": own, "expected_version": 0}).status_code == 200
+    assert _owner(studio, record_id) == [(second.id, "user", True, 1)]
+    _asked(studio, second, kind)
+    job, moved = _job(studio, second, "to_org", record_id), _sealed(studio, second, kind, record_id, 2)
+    held = _item(studio, second, job, moved, 1)
+    assert (held.status_code, held.json()) == IN_USE
+    assert _owner(studio, record_id) == [(second.id, "user", True, 1)]
+    assert _expire(studio, second) == 1
+    assert _item(studio, second, job, moved, 1).json() == {"state": "done", "version": 2}
+    assert _owner(studio, record_id) == [(studio.org, "org", kind == KIND, 2)]
+    assert second.browser.get(mine).status_code == 404
+    _asked(studio, second, kind, record_id)
+    back = _job(studio, second, "to_user", record_id, f"back={job}")
+    returned = desk.record(second, kind, record_id=record_id, version=3, body=PROGRAM_LOGIN)
+    _own_words(studio)
+    held = _item(studio, second, back, returned, 2, use=NOBODY)
+    assert (held.status_code, held.json()) == IN_USE
+    assert _expire(studio, second) == 1
+    assert _item(studio, second, back, returned, 2, use=NOBODY).json() == {"state": "done", "version": 3}
+    assert _owner(studio, record_id) == [(second.id, "user", True, 3)]
+    assert second.browser.get(mine).json() == {"record": returned}
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_claimed_renewal_holds_the_move_up_in_both_directions(desk: Any, kind: str) -> None:
+    """A device that claimed a renewal may hold the only new refresh token, also hours before the expiry (a renewal
+    after a `401`), and could store it nowhere after the move: the item waits (`in_use`) while that claim allows a write
+    (`claims.outstanding`), for either program, to the organization and back. It moves once the device gave the claim
+    back, or once the claim is too old for a write; the claim of an earlier login holds nothing up."""
+    studio = Studio(desk)
+    admin, device = studio.scene.admin, studio.scene.device
+    _first_key(studio)
+    own = desk.record(admin, kind, body=PROGRAM_LOGIN)
+    record_id = str(own["header"]["id"])
+    stored = admin.browser.put(f"/v1/me/credentials/{kind}", json={"record": own, "expected_version": 0})
+    assert stored.status_code == 200, stored.text
+
+    def claimed(by: Any, version: int) -> UUID:
+        with storing(studio.hub.pool) as connection:
+            now = studio.hub.clock()
+            claim = claims.take(connection, record=UUID(record_id), device=UUID(by.id), version=version, now=now)
+        assert claim is not None
+        return claim
+
+    claim = claimed(device, 1)
+    job, moved = _job(studio, admin, "to_org", record_id), _sealed(studio, admin, kind, record_id, 2)
+    held = _item(studio, admin, job, moved, 1)
+    assert (held.status_code, held.json()) == IN_USE
+    assert _owner(studio, record_id) == [(admin.id, "user", True, 1)]
+    with storing(studio.hub.pool) as connection:
+        claims.give_back(connection, owner=UUID(admin.id), record=UUID(record_id), device=UUID(device.id), claim=claim)
+    assert _item(studio, admin, job, moved, 1).json() == {"state": "done", "version": 2}
+    # the way back: the claim of the login before it does not count, the one of the stored login does
+    studio.execute("UPDATE hub.renewal_claim SET claimed_at = %s", studio.hub.clock())
+    claims_of = "SELECT version FROM hub.renewal_claim WHERE credential_id = %s"
+    assert studio.rows(claims_of, record_id) == [(1,)]
+    back = _job(studio, admin, "to_user", record_id, f"back={job}")
+    returned = desk.record(admin, kind, record_id=record_id, version=3, body=PROGRAM_LOGIN)
+    claimed(device, 2)
+    held = _item(studio, admin, back, returned, 2, use=NOBODY)
+    assert (held.status_code, held.json()) == IN_USE
+    assert _owner(studio, record_id) == [(studio.org, "org", kind == KIND, 2)]
+    studio.execute("UPDATE hub.renewal_claim SET claimed_at = %s", studio.hub.clock() - claims.FINISH)
+    assert _item(studio, admin, back, returned, 2, use=NOBODY).json() == {"state": "done", "version": 3}
+    assert _owner(studio, record_id)[0][:2] == (admin.id, "user")
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_claim_of_an_earlier_login_holds_no_move_up(desk: Any, kind: str) -> None:
+    """A login of the person ends every claim of the login before it: the record moves at once."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    mine, first = f"/v1/me/credentials/{kind}", desk.record(admin, kind, body=PROGRAM_LOGIN)
+    record_id = str(first["header"]["id"])
+    assert admin.browser.put(mine, json={"record": first, "expected_version": 0}).status_code == 200
+    with storing(studio.hub.pool) as connection:
+        record, device, now = UUID(record_id), UUID(studio.scene.device.id), studio.hub.clock()
+        assert claims.take(connection, record=record, device=device, version=1, now=now) is not None
+    login = desk.record(admin, kind, record_id=record_id, version=2, body=PROGRAM_LOGIN)
+    assert admin.browser.put(mine, json={"record": login, "expected_version": 1}).status_code == 200
+    job = _job(studio, admin, "to_org", record_id)
+    done = _item(studio, admin, job, _sealed(studio, admin, kind, record_id, 3), 2)
+    assert done.json() == {"state": "done", "version": 3}, done.text
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_login_comes_back_as_a_further_one_while_a_device_of_the_person_is_older(desk: Any, kind: str) -> None:
+    """The hub cannot read whether the sealed body holds a name or a note, with which a runner without
+    `subscriptions.own_words` takes a primary record for a further one: in doubt it stays a further one, for either
+    program, and no other record becomes the login of the own sessions."""
+    studio = Studio(desk)
+    second = studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    own = desk.record(second, kind, body=PROGRAM_LOGIN)
+    record_id, mine = str(own["header"]["id"]), f"/v1/me/credentials/{kind}"
+    assert second.browser.put(mine, json={"record": own, "expected_version": 0}).status_code == 200
+    job = _job(studio, second, "to_org", record_id)
+    assert _item(studio, second, job, _sealed(studio, second, kind, record_id, 2), 1).status_code == 200
+    _own_words(studio)
+    studio.execute(
+        "UPDATE hub.device SET features = array_remove(features, %s) WHERE id = %s", OWN_WORDS, studio.scene.device.id
+    )
+    back = _job(studio, second, "to_user", record_id, f"back={job}")
+    returned = desk.record(second, kind, record_id=record_id, version=3, body=PROGRAM_LOGIN)
+    assert _item(studio, second, back, returned, 2, use=NOBODY).json() == {"state": "done", "version": 3}
+    assert _owner(studio, record_id) == [(second.id, "user", False, 3)]
+    assert second.browser.get(mine).status_code == 404
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_login_request_of_someone_else_holds_no_move_up(desk: Any, kind: str) -> None:
+    """The guard reads the requests of the former owner alone: an open login of another person, and one of the
+    organization while a person's record moves there, leave the move as it is."""
+    studio = Studio(desk)
+    admin, second = studio.scene.admin, studio.promote(studio.scene.writer)
+    _first_key(studio, second)
+    program_device(desk, studio.scene.device)
+    own = desk.record(admin, kind, body=PROGRAM_LOGIN)
+    record_id = str(own["header"]["id"])
+    stored = admin.browser.put(f"/v1/me/credentials/{kind}", json={"record": own, "expected_version": 0})
+    assert stored.status_code == 200, stored.text
+    _asked(studio, second, kind)
+    _asked(studio, admin, kind, uuid7())
+    job = _job(studio, admin, "to_org", record_id)
+    moved = _item(studio, admin, job, _sealed(studio, admin, kind, record_id, 2), 1)
+    assert moved.json() == {"state": "done", "version": 2}, moved.text
+
+
+@pytest.mark.parametrize("kind", ["claude_subscription", KIND])
+def test_a_login_that_comes_back_beside_a_newer_one_is_a_further_one(desk: Any, kind: str) -> None:
+    """The person logged the own sessions in again while the former login served the organization: that newer record
+    stays the one of the own sessions, and the one that comes back is a further record, for either program."""
+    studio = Studio(desk)
+    admin = studio.scene.admin
+    _first_key(studio)
+    mine = f"/v1/me/credentials/{kind}"
+    first, newer = (desk.record(admin, kind, body=PROGRAM_LOGIN) for _ in range(2))
+    record_id, newer_id = str(first["header"]["id"]), str(newer["header"]["id"])
+    assert admin.browser.put(mine, json={"record": first, "expected_version": 0}).status_code == 200
+    job = _job(studio, admin, "to_org", record_id)
+    assert _item(studio, admin, job, _sealed(studio, admin, kind, record_id, 2), 1).status_code == 200
+    assert admin.browser.put(mine, json={"record": newer, "expected_version": 0}).status_code == 200
+    back = _job(studio, admin, "to_user", record_id, f"back={job}")
+    returned = desk.record(admin, kind, record_id=record_id, version=3, body=PROGRAM_LOGIN)
+    assert _item(studio, admin, back, returned, 2, use=NOBODY).json() == {"state": "done", "version": 3}
+    assert _owner(studio, record_id) == [(admin.id, "user", False, 3)]
+    assert _owner(studio, newer_id) == [(admin.id, "user", True, 1)]
+    assert admin.browser.get(mine).json() == {"record": newer}
 
 
 OTHER_RECORD = (400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}})
