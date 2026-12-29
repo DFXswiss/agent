@@ -186,9 +186,9 @@ LAST_CORE: list[tuple[Core, float]] = []
 CORE_FRESH_S = 300.0
 """How long the pipeline takes the list of this process without reading it again for a write (`core_known`)."""
 CORE_WAIT_S = 2.0
-"""How long a write waits for the hub's list (`core_known`): a hub that hangs delays the answer of a write by no more."""
+"""How long a write waits for the hub's list (`core_known`): a hung hub delays the answer of a write by no more."""
 CORE_PAUSE_S = 60.0
-"""How long after a failed read of the list no write asks again (`core_known`), so a hung hub delays one write a minute."""
+"""How long after a failed read of the list no write asks again (`core_known`): one delayed write a minute."""
 CORE_FAILED: list[float] = []
 """The monotonic time of the last failed read of `core_known` in this process (at most one)."""
 WRITTEN = frozenset({"github.push", "github.rebase", "github.create_branch"})

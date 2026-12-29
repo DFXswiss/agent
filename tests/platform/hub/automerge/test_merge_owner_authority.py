@@ -172,7 +172,7 @@ def test_a_push_through_the_platform_counts_before_any_involvement_row(
     owners_pull(checkpoints, proved=proved)
     branch, sha = head_of(checkpoints)
     _task, session = checkpoints.outbox.session()
-    body = {
+    body: dict[str, Any] = {
         "the head": {"repo": OTHER, "branch": branch, "head_sha": sha, "before_sha": None, "boundaries": []},
         "the branch": {"repo": OTHER, "branch": branch, "head_sha": "e" * 40, "before_sha": None, "boundaries": []},
         "elsewhere": {},

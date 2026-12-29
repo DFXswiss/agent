@@ -407,15 +407,14 @@ AHEAD_MAX = 250
 """The commits GitHub's compare lists at most; a head further ahead of the default branch names no boundaries."""
 
 
-async def boundaries(
-    github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]
-) -> list[str] | None:
+async def boundaries(github: GitHubClient, repo: str, sha: str, mine: set[str] | frozenset[str]) -> list[str] | None:
     """The boundary commits of the head `sha` (ADR-695, addendum of 2026-12-29; `agent_hub.automerge.heads`): of the
     commits reachable from `sha` over all parents and not contained in the repository's default branch as GitHub has
     it (its compare from that branch), those not made by the task (`mine`) that the head reaches through commits of the
     task alone, sorted. The hub proves the head when each of them is itself a proven head of a merge owner's task, so
     whatever the branch carries besides the default branch is the task's own work or proven work. None - no proof -
-    when GitHub does not answer, the head is more than `AHEAD_MAX` commits ahead, or more than `BOUNDARIES_MAX` remain."""
+    when GitHub does not answer, the head is more than `AHEAD_MAX` commits ahead, or more than `BOUNDARIES_MAX`
+    remain."""
     try:
         default = member(ops.obj((await github.request("GET", f"/repos/{repo}")).data), "default_branch")
         if not isinstance(default, str) or not default:
@@ -426,7 +425,11 @@ async def boundaries(
     data = ops.obj(answer.data)
     listed_commits = data.get("commits")
     total = data.get("total_commits")
-    if not isinstance(listed_commits, list) or not isinstance(total, int) or total > min(len(listed_commits), AHEAD_MAX):
+    if (
+        not isinstance(listed_commits, list)
+        or not isinstance(total, int)
+        or total > min(len(listed_commits), AHEAD_MAX)
+    ):
         return None
     ahead: dict[str, list[str]] = {}
     for item in listed_commits:
