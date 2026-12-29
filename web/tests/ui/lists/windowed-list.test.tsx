@@ -975,6 +975,22 @@ describe('reading position', () => {
       newer.update({ items: [head!, ...make(90, 1), ...make(80, 1), ...rest], ...props });
       expect(scroll).toBe(59);
       newer.unmount();
+      // the same when the new row was just drawn: its own top did not move with the line below it
+      const drawn = joined();
+      late = 100;
+      drawn.update({ items: [head!, ...make(90, 1), ...make(80, 1), ...rest], ...props });
+      expect(scroll).toBe(59);
+      drawn.unmount();
+      // a row above both was just drawn: t91, which is held from now on, stood 5 px below the edge before that
+      scroll = 5;
+      late = 64;
+      const both = mount({ items: make(0, 4), ...props });
+      both.update({ items: [head!, ...make(90, 2), ...rest], ...props });
+      expect(scroll).toBe(69);
+      late = 100;
+      both.update({ items: [head!, ...make(90, 2), ...make(80, 1), ...rest], ...props });
+      expect(scroll).toBe(105);
+      both.unmount();
       // the new row is drawn right before further ones come in, and no size was reported yet
       const between = joined(25);
       late = 10;

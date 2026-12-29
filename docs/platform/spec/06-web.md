@@ -2891,7 +2891,7 @@ the look of Claude Code started locally.
   A new row has an estimated height until the browser draws it: the list goes on holding that line until the new rows
   have their real height, unless the person scrolls or opens something meanwhile.
   What comes in below a loaded line that stays (an answer above a prompt written during its turn, the line of a finished
-  turn) is no older line and changes nothing about which line is held.
+  turn) is no older line: the loaded line above it stays, also when a line below it was just being held.
   In full screen the status line says "esc to exit full screen" /
   "esc beendet Vollbild" instead of "esc to interrupt".
   It follows a new main session after a resume or failover and
