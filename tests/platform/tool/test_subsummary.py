@@ -663,7 +663,7 @@ def test_a_held_key_the_hub_would_not_send_is_still_named_safely() -> None:
 
 def test_only_the_login_command_of_the_listed_entry_is_taken() -> None:
     """`next` of a held subscription is the login command of its entry only: another command of the entry (a
-    `duplicate` one's removal) or an entry without one gives none; a record the tool did not list is named like an
+    removal) or an entry without one gives none; a record the tool did not list is named like an
     unlisted record."""
     key = "0193002d-0000-7000-8000-0000000000c1"
     item: dict[str, Any] = {"key": key, "source": "record", "provider": "claude", "verdict": "verified"}

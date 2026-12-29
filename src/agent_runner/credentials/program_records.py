@@ -14,7 +14,8 @@ that record:
   else the reason why it does not open - `invalid` also when the hub refuses a read or cannot be reached, so an order is
   refused `unreadable` and the hub decides again. Never another record.
 - `person(context, owner, record_id)`: the opened body of a person's further record another person's session may be
-  ordered on, from the cache or read once by its ID; the caller checks the release and the sealed use
+  ordered on, from the cache or read once by its ID, never a login this device knows a newer one of
+  (`subscriptions.present`); the caller checks the release and the sealed use
   (`model.ordered`, `relay.resolver`). Never a primary record, never one of another owner than `owner`.
 - `held(conn, owner, kind, record_id)`: this device caches that record for that owner - a local read only.
 - `sync(context, owner, desired)`: the owner's further records follow the hub's list (`subscriptions.sync_owner`) on its
@@ -29,7 +30,8 @@ that record:
   hub yet, notes the owner for the next round (`cache.unread`), since the read of the primary record clears the same
   notice.
   A record whose own read fails after the list cleared the notice is read again as well: this device remembers the
-  owner (`cache.unread`) until a round read everything.
+  owner (`cache.unread`) until a round read everything. The notice itself makes the lists read every record once
+  (`subscriptions.noticed`, which its two callers mark); a round for an owner of `cache.unread` reads only what is left.
 - `reread_regularly(context, org)`: the same list without a notice, on every device that holds the organization's key
   (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
   before the device read it. The primary record is read only when the list names another ID or version of it than this
@@ -178,13 +180,10 @@ async def person(context: Any, owner: str, record_id: str) -> tuple[int, dict[st
     """`(version, body)` of the further record `record_id` of the person `owner` (module docstring); else
     `CredentialUnavailable`: `missing` when the hub does not know it or it is no such record, `invalid` when it does not
     open or the hub gave none."""
-    async with session(context.pool) as conn:
-        found = await subscriptions.cached(conn, record_id, KIND)
-    if found is None:
-        try:
-            found = await subscriptions.fetch(context, record_id, KIND)
-        except (RecordRefused, HubRefusal, HubTransportError):
-            raise CredentialUnavailable("invalid") from None
+    try:
+        found = await subscriptions.present(context, record_id, KIND)
+    except (RecordRefused, HubRefusal, HubTransportError):
+        raise CredentialUnavailable("invalid") from None
     if found is None or found.owner != owner or found.primary:
         raise CredentialUnavailable("missing")
     async with subscriptions.opened(context, found) as body:
@@ -194,7 +193,9 @@ async def person(context: Any, owner: str, record_id: str) -> tuple[int, dict[st
 async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
     async with session(context.pool) as conn:
         cached = await subscriptions.cached(conn, record_id, kind)
-    if cached is not None and cached.owner == org:
+        # a copy the organization's own one or a login that left is newer than gives way to the reads below
+        behind = cached is not None and await cache.superseded(conn, cached.record)
+    if cached is not None and cached.owner == org and not behind:
         return await _further(context, cached)
     failed = CredentialUnavailable("invalid")
     try:
@@ -238,24 +239,28 @@ async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIter
 
 async def _present(conn: AsyncConnection[Any], owner: str, kind: str, record_id: str) -> Mapping[str, Any] | None:
     """The newest login of the owner's record `record_id` this device holds, under the owner or by the ID
-    (`subscriptions.newer`); None without one. One this device knows a newer login of (`cache.outlived`) is none: only
-    one of the two caches may have seen that one, and it may have left it again."""
+    (`subscriptions.newer`); None without one. One this device knows a newer login of (`cache.superseded`) is none:
+    only one of the two caches may have seen that one, and it may have left it again."""
     own, copy = await cache.cached(conn, owner, kind), await subscriptions.cached(conn, record_id, kind)
-    if own is not None and (_id(own[1]) != record_id or await cache.outlived(conn, own[1])):
+    if own is not None and (_id(own[1]) != record_id or await cache.superseded(conn, own[1])):
         own = None
-    if copy is not None and (copy.owner != owner or await cache.outlived(conn, copy.record)):
+    if copy is not None and (copy.owner != owner or await cache.superseded(conn, copy.record)):
         copy = None
     if own is None or (copy is not None and subscriptions.newer(copy, *own)):
         return None if copy is None else copy.record
     return own[1]
 
 
-async def _previous(context: Any, owner: str, kind: str, record: Mapping[str, Any], *, former: bool) -> dict[str, Any]:
-    """The opened body whose words a login over the hub's `record` keeps. This device refused a `former` one, as a
-    rollback for example: a login that kept its words would sign a release its owner withdrew anew. So the words come
-    from the login of the same record this device holds (`_present`), and none are kept without one
-    (`CredentialUnavailable`). The refused one may be the owner's last word all the same, signed by a slower clock, so
-    only the use both logins name is kept."""
+async def _previous(
+    context: Any, owner: str, kind: str, record: Mapping[str, Any], *, former: bool, primary: bool
+) -> dict[str, Any]:
+    """The opened body whose words a login over the hub's `record` keeps. A `former` one (`cache.replaceable`) is no
+    word of the owner any more: a login that kept its words would sign a release its owner withdrew anew. So the words
+    come from the login of the same record this device holds (`_present`), and none are kept without one
+    (`CredentialUnavailable`). The former one may be the owner's last word all the same, signed by a slower clock, so
+    only the use both logins name is kept. Below the version of the login this device holds no release is kept at all,
+    only the permission for the owner's own sessions both name (`cache.own_use`). Where only one of the two names no
+    use, that one says what it allows without it as the owner's `primary` record or a further one (`cache.allowed`)."""
     if not former:
         return await cache.open_record(context, owner, kind, record)
     async with session(context.pool) as conn:
@@ -263,23 +268,15 @@ async def _previous(context: Any, owner: str, kind: str, record: Mapping[str, An
     if present is None:
         raise CredentialUnavailable("missing")
     refused = await cache.open_record(context, owner, kind, record)
-    use = refused.get("use")
+    named = "use" in refused  # a null use denies the own sessions, an absent one does not
+    use = cache.allowed(owner, kind, refused, primary=primary)
     refused.clear()
     previous = await cache.open_record(context, owner, kind, present)
-    if use is not None or "use" in previous:
-        previous["use"] = _common_use(previous.get("use"), use)
+    if named or "use" in previous:
+        both = cache.common_use(cache.allowed(owner, kind, previous, primary=primary), use)
+        lower = record["header"]["version"] < present["header"]["version"]
+        previous["use"] = cache.own_use(owner, both) if lower else both
     return previous
-
-
-def _common_use(first: object, second: object) -> dict[str, object]:
-    """What both sealed uses release; nothing where one of the two is missing or out of the form of its contract, which
-    releases nothing by itself either (`operator.in_form`)."""
-    from agent_runner.model import operator  # noqa: PLC0415 - it imports the credentials
-
-    if not operator.in_form(first) or not operator.in_form(second):
-        return {"pool": False, "orgs": []}
-    one, other = cast(Mapping[str, Any], first), cast(Mapping[str, Any], second)
-    return {"pool": one["pool"] and other["pool"], "orgs": [org for org in one["orgs"] if org in other["orgs"]]}
 
 
 async def _store_primary(
@@ -311,7 +308,7 @@ async def _store_primary(
             version, current = int(record["header"]["version"]), str(record["header"]["id"])
             sig = cache.signature(record)
             try:
-                previous = await _previous(context, owner, kind, record, former=former)
+                previous = await _previous(context, owner, kind, record, former=former, primary=True)
             except CredentialUnavailable:
                 if same_account:
                     raise CredentialUnavailable("invalid") from None

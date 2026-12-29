@@ -979,7 +979,9 @@ class ProgramRenewer(OwnLogins):
             if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
-            if not renewal.follows(base, item.base_version, now_body, version):
+            async with store_session(self.context.pool) as conn:
+                reset = await cache.generation_ended(conn, item.base_record)
+            if not renewal.follows(base, item.base_version, now_body, version, reset=reset):
                 await _drop(self.context, item, "newer_login")
                 return None
             merged = {name: value for name, value in now_body.items() if name != "relogin"}

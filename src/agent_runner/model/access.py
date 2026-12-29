@@ -179,14 +179,23 @@ class Stamp:
     login: str | None = field(default=None, compare=False, repr=False)
     """The digest of the token of a released record of a further program's family (`ordered._program_resolved`): the
     record may be removed and stored again with another login at the same version (`unchanged`). None: not known."""
+    signature: str | None = field(default=None, compare=False, repr=False)
+    """The signature of the owner's own record the provisioning was opened from (`Opened`), for every program's family:
+    a login stored again under its ID at the same version has another one (`unchanged`, `gateways.owner_target`). None:
+    not known."""
 
 
 def unchanged(known: Stamp | None, stamp: Stamp) -> bool:
     """The gateway that holds `known` needs no delivery of `stamp`: the same provisioning, and not known to be of
-    another login (`Stamp.login`)."""
+    another login (`Stamp.login`, `Stamp.signature`)."""
     if known is None or known != stamp:
         return False
-    return known.login is None or stamp.login is None or known.login == stamp.login
+    return same_login(known.login, stamp.login) and same_login(known.signature, stamp.signature)
+
+
+def same_login(one: str | None, other: str | None) -> bool:
+    """Two digests or two signatures of the same record and version are not known to be of different logins."""
+    return one is None or other is None or one == other
 
 
 @dataclass
@@ -341,13 +350,15 @@ def own_body(env: Any, desired: Desired, kind: str, opened: Opened, family: str 
 @dataclass(frozen=True, repr=False)
 class Opened:
     """An owner's credential as it opened on this device: the secret, the record version (`owner_opened`), for an
-    `openai_subscription` the login's account (`provision.owner_account`) and the ID of the record it opened from
-    (`source`, `cache.opened_header`), which the stamp names (`Stamp.record`)."""
+    `openai_subscription` the login's account (`provision.owner_account`), the ID of the record it opened from
+    (`source`, `cache.opened_copy`), which the stamp names (`Stamp.record`), and the signature of that very record
+    (`Stamp.signature`)."""
 
     secret: str
     version: int
     account: str | None = None
     source: str | None = None
+    signature: str | None = None
 
     def __repr__(self) -> str:
         return f"Opened(version={self.version!r}, secret=<redacted>)"
@@ -376,22 +387,24 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     context = env.context
     try:
         if _by_record(credential_kind):
-            # the header of the very record the body was opened from (`cache.opened_header`, as
-            # `ordered._program_org`): a fetch that replaces the cached record meanwhile never lends its ID or version
-            async with cache.opened_header(context, owner, credential_kind) as (header, body):
+            # the very record the body was opened from (`cache.opened_copy`): a fetch that replaces the cached record
+            # meanwhile never lends its ID, version or signature
+            async with cache.opened_copy(context, owner, credential_kind) as (copy, body):
                 served = operator.serves_owner(owner, credential_kind, body)
                 secret = provision.owner_secret(credential_kind, body) if served else None
                 account = provision.owner_account(credential_kind, body)
-                source, version = str(header["id"]), int(header["version"])
+                source, version = str(copy["header"]["id"]), int(copy["header"]["version"])
+                sig = cache.signature(copy)
         else:
             async with store_session(context.pool) as conn:
                 before = await cache.cached(conn, owner, credential_kind)
-            # the ID of the very record the body was opened from (`cache.opened_header`), kept apart from the version
-            async with cache.opened_header(context, owner, credential_kind) as (header, body):
+            # ID and signature of the very record the body was opened from (`cache.opened_copy`), kept apart from the
+            # version
+            async with cache.opened_copy(context, owner, credential_kind) as (copy, body):
                 served = operator.serves_owner(owner, credential_kind, body)
                 secret = provision.owner_secret(credential_kind, body) if served else None
                 account = provision.owner_account(credential_kind, body)
-                source = str(header["id"])
+                source, sig = str(copy["header"]["id"]), cache.signature(copy)
             async with store_session(context.pool) as conn:
                 found = await cache.cached(conn, owner, credential_kind)
             # the cached version before and after the opening: a new version stored meanwhile is no known version
@@ -412,7 +425,7 @@ async def _opened(env: Any, owner: str, credential_kind: str) -> Opened | str:
     if secret is None:
         _line(env, f"credential_unusable owner={owner} kind={credential_kind} reason=body")
         return UNUSABLE
-    return Opened(secret, version, account, source)
+    return Opened(secret, version, account, source, sig)
 
 
 def record_of(found: tuple[int, dict[str, Any]] | None) -> str | None:
