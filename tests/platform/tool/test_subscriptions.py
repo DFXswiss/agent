@@ -169,7 +169,8 @@ def test_only_devices_that_announced_subscriptions_are_used(tool: Tool, hub: Hub
 
 
 def test_list_marks_an_own_subscription_of_an_organization_account(tool: Tool, hub: HubFake, account: User) -> None:
-    """HOT-39 (ADR-081 section 8): the hub's `duplicate` is shown with the command that removes the copy."""
+    """HOT-39 (ADR-081 section 8): the hub's `duplicate` is shown, without a removal as the next step: the own login
+    still serves on a device that cannot open the organization's (`agent_hub.subscriptions.opening`)."""
     primary = sealed(hub, account, body())
     hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
     further = add(hub, account.id, sealed(hub, account, body(name="Team")), reading(10.0))
@@ -177,7 +178,7 @@ def test_list_marks_an_own_subscription_of_an_organization_account(tool: Tool, h
     entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
     own = entries[primary["header"]["id"]]
     assert (own["duplicate"], own["status"], own["name"]) == (True, "logged_in", "own sessions")
-    assert own["next"] == f"agent-platform subscriptions remove --id {primary['header']['id']}"
+    assert "next" not in own
     assert "duplicate" not in entries[further]
 
 
@@ -947,6 +948,23 @@ def test_the_own_login_of_the_second_provider_is_managed_by_its_id(
     assert (account.id, PROGRAM_KIND) not in hub.credentials
     again = tool.run("subscriptions", "remove", "--id", rid)[1]
     assert (again["status"], "revoke_at" in again) == ("removed", False)
+
+
+def test_the_logout_of_the_own_login_keeps_its_address_for_every_organization(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub takes it by its kind and ends the addresses stored before; the organizations beyond the ones a single
+    request names get theirs right after it."""
+    monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
+    for name in ("Acme", "Beta"):
+        team(tool, name)
+    rid = second(hub, account, GPT)
+    assert tool.run("subscriptions", "logout", "--id", rid)[1]["status"] == "not_logged_in"
+    found = state_of(hub)
+    [first] = [item["org_id"] for item in found.kind_puts[-1]["addresses"]]
+    assert [len(put["addresses"]) for put in found.address_puts] == [1, 1]
+    members = {org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
+    assert (len(members), found.sealed[rid]) == (3, members - {first})
 
 
 @pytest.mark.parametrize("form", onelist.FORMS)

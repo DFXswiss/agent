@@ -256,22 +256,28 @@ async def _store_primary(
         other = False
         try:
             record = await cache.fetch(context, owner, kind)
-            if record is None:
-                version, current, sig = 0, uuid7(), None
-            else:
-                version, current = int(record["header"]["version"]), str(record["header"]["id"])
-                sig = cache.signature(record)
+        except RecordRefused:
+            if same_account:
+                raise CredentialUnavailable("invalid") from None  # whose login it is stays unknown
+            record = await cache.current_record(context, owner, kind)
+        if record is None:
+            version, current, sig = 0, uuid7(), None
+        else:
+            version, current = int(record["header"]["version"]), str(record["header"]["id"])
+            sig = cache.signature(record)
+            try:
                 previous = await cache.open_record(context, owner, kind, record)
+            except CredentialUnavailable:
+                if same_account:
+                    raise CredentialUnavailable("invalid") from None
+                # it does not verify or open here: the login replaces exactly this one, as before. A record that took
+                # its place meanwhile has another signature, so the hub refuses the write and its words stay
+            else:
                 try:
                     kept = subscriptions.kept_fields(kind, previous, fields)
                     other = same_account and program_account.other_account(previous, fields)
                 finally:
                     previous.clear()
-        except (CredentialUnavailable, RecordRefused):
-            if same_account:
-                raise CredentialUnavailable("invalid") from None  # whose login it is stays unknown
-            # it does not verify or open here: the login replaces it, as before (`cache.current_slot`)
-            version, current, sig = await cache.current_slot(context, owner, kind)
         subscriptions.check_started(started, (version, sig))
         if other:
             raise CredentialUnavailable("refused", subscriptions.OTHER_ACCOUNT)
@@ -281,8 +287,10 @@ async def _store_primary(
 
     if request_id is not None:
         return await cache.put(context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot)
+    first = cache.ReadFirst()
     for _attempt in range(cache.PUT_ATTEMPTS):
         version, current, sig, body = await slot()
+        first.hold(version, current)
         body = await addresses.named(context, kind, body)
         record = await cache.seal(context, owner, kind, current, version=version, body=body)
         sealed = await addresses.sealed(context, record, str(body["email"]), body)

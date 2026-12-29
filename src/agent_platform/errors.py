@@ -66,8 +66,9 @@ NEXT: dict[str, str] = {
         "The account of this login (this computer's Claude Code, or the token you pasted) is already a subscription of "
         "one of your organizations, so it is not stored as an own subscription (it would spend the same quota twice "
         "and first). Nothing to do: the organization's subscription serves your sessions. An own subscription needs "
-        "another account; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is removed "
-        "with `agent-platform subscriptions remove --id <id>`."
+        "another account. An older copy is marked `duplicate` in `agent-platform subscriptions list`: it still serves "
+        "where a device cannot open the organization's, so remove it with `agent-platform subscriptions remove --id "
+        "<id>` only when every device your sessions run on opens that one."
     ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "
@@ -854,6 +855,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub must be updated first: before that it removes your login of this provider without checking which "
         "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
         "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
+    ),
+    ("hub_refused", "signature_hub_outdated"): (
+        "The hub must be updated first: before that it cannot tell a subscription that was removed and created again "
+        "under the same ID from the one this command read, so the write could replace the login of another account; "
+        "this write changed nothing. Run the command again once the platform is updated."
+    ),
+    ("hub_refused", "addresses_incomplete"): (
+        "The change is stored, but the address of the subscription did not reach all of your organizations: run "
+        "`agent-platform subscriptions addresses`, which stores the ones still due."
     ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "

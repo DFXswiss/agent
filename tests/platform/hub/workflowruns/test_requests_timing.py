@@ -17,7 +17,8 @@ The estate is `support.Estate` with
   mirror's state looks through; `LATE` of the taken ones and all waiting ones arrived within the time a start looks
   back, every 30th a push of `AGENT` to the branch a start names with a body of 20 kB, all of which that start reads;
 - `RUNS_OUTSIDE` runs of a repository the hub does not coordinate, among `REACHED` ones its installation reaches and
-  the mirror names, and `GAPS` deliveries the ledger knows the hub missed, all older than the runs a cut list shows;
+  the mirror names, and `GAPS` deliveries the ledger knows the hub missed, all older than the runs a cut list shows, of
+  the one webhook the hub expects, beside `FORMER` ones it does not expect any more;
 - `REQUESTS` ended requests of the organization, every fourth on develop, and `RECENT` refused ones on develop within
   the last two hours, which the slot's read must pass over;
 - `REQUESTS` ended requests outside the list, in their own table.
@@ -55,12 +56,13 @@ from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.merging.support import HEAD, repo_id
 from tests.platform.hub.quiet import quiet
 
-from .support import AGENT, APP, FORK, GITHUB, IDS, LEAD, OUTSIDE, SUITE, Estate
+from .support import AGENT, APP, FORK, GITHUB, HOOK, IDS, LEAD, OUTSIDE, SUITE, Estate
 
 RUNS, STALE, FORKS, OTHERS, REQUESTS, RECENT = 300_000, 5_000, 5_000, 100_000, 100_000, 500
 REASONS, REPOSITORIES, PULLS, LINKS, TAKEN, WAITING = 20_000, 2_000, 10_000, 50, 50_000, target.AHEAD - 1
 LATE = 2_250
 RUNS_OUTSIDE, REACHED, GAPS = 100_000, 2_000, 100_000
+FORMER = 2_000
 PULL = 7
 """The pull request a start names, on the branch `feature`."""
 CALLS = 100
@@ -166,10 +168,12 @@ SELECT CASE WHEN n = 0 THEN %(outside)s ELSE 700000 + n END, 'dfxswiss', 70, 'df
   CASE WHEN n = 0 THEN '{OUTSIDE}' ELSE 'dfxswiss/reached-' || lpad(n::text, 5, '0') END, false, false, false,
   'develop', sha256('a'), 1, %(now)s, %(now)s, 'delivery' FROM generate_series(0, %(reached)s) n;
 INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at, compared_at, first_floor)
-SELECT 'app:1', 'app', %(now)s, %(now)s, %(now)s + interval '1 day', %(now)s - interval '90 days';
+SELECT CASE WHEN n = 0 THEN '{HOOK}' ELSE 'app:former-' || n END, 'app', %(now)s, %(now)s,
+  %(now)s + CASE WHEN n = 0 THEN interval '1 day' ELSE interval '-60 days' END, %(now)s - interval '90 days'
+  FROM generate_series(0, {FORMER}) n;
 INSERT INTO hub.gh_delivery_gap (hook, delivery_id, event, http_status, reason, delivered_at, listed_at,
   repository_id)
-SELECT 'app:1', 'gap-' || n, CASE WHEN n %% 2 = 0 THEN 'workflow_run' ELSE 'check_run' END, 500, 'failed',
+SELECT '{HOOK}', 'gap-' || n, CASE WHEN n %% 2 = 0 THEN 'workflow_run' ELSE 'check_run' END, 500, 'failed',
   %(now)s - interval '1 day' - n * interval '1 minute', %(now)s,
   CASE WHEN n %% 5 = 0 THEN NULL WHEN n %% 5 < 3 THEN %(outside)s ELSE %(agent)s END
   FROM generate_series(1, %(gaps)s) n;
@@ -208,6 +212,7 @@ SEEDED = (
     "hub.github_delivery_raw",
     "hub.gh_repo",
     "hub.gh_delivery_gap",
+    "hub.gh_hook_health",
 )
 
 
@@ -347,6 +352,8 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
     pushes = {"since": read[0] - target.GRACE, "look": target.LOOK, "name": AGENT, "ref": "refs/heads/feature"}
     pushes["bytes"] = target.PUSH_BYTES
     beyond = {"org": estate.org, "repo": OUTSIDE, "owner": "dfxswiss", "github": IDS[OUTSIDE], "run": 5_000_040}
+    # the webhook compared a moment ago, one compared long ago and one without a row
+    listed = {"github": IDS[OUTSIDE], "compared": now, "hooks": [HOOK, "app:former-7", "app:never"]}
     settle = {"now": now, "before": now - jobs.STUCK, "limit": jobs.LIMIT, "rerun": "rerun"}
     page = {"after": jobs.FIRST[0], "last": jobs.FIRST[1], "open": now - store.OPEN_FOR, "limit": jobs.LIMIT}
     return {
@@ -375,8 +382,8 @@ def statements(estate: Estate, owner: psycopg.Connection[Any], now: datetime) ->
         "NEWEST_OF_BRANCH": (store.NEWEST_OF_BRANCH, {**of, "limit": store.SHOWN + 1}),
         "REACHED": (outside.REACHED, beyond),
         "RUN outside": (outside.RUN, beyond),
-        "WHOLE": (outside.WHOLE, {"github": IDS[OUTSIDE], "since": now - timedelta(hours=1), "compared": now}),
-        "WHOLE, ever": (outside.WHOLE, {"github": IDS[OUTSIDE], "since": outside.EVER, "compared": now}),
+        "WHOLE": (outside.WHOLE, {**listed, "since": now - timedelta(hours=1)}),
+        "WHOLE, ever": (outside.WHOLE, {**listed, "since": outside.EVER}),
         "REPEATED": (store.REPEATED, {"org": estate.org, "user": estate.scene.admin.id, "key": "volume-77"}),
         "ONE": (store.ONE, {"id": queued, "org": estate.org}),
         "QUEUED": (jobs.QUEUED, {**page, "orgs": [], "repos": []}),

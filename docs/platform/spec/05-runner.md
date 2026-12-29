@@ -3727,7 +3727,8 @@ Otherwise the runner provisions the direct form:
   record of the same owner at the same version - a login moved away and another one moved in, or a new login after a
   deletion, before this device renewed - is a new provisioning, never the one the gateway holds.
   The cache takes a verified record of another ID in the place of the cached one of the kind, also at a lower version,
-  for the kinds a transfer moves (`credentials.cache.fetch`, `cache.ORG_KINDS`; a missed `404` between them), and the
+  for a subscription of either kind and a GitHub connection (`credentials.cache.gives_way`; a missed `404` between
+  them), and the
   device's reads and writes of one record at the hub run one after the other under one lock (`cache._fetch_lock`), so
   a late answer never brings the former record back and a purge never deletes a record cached after its read.
   A change of the holder (another owner, another record or another entry of the organization's pool - also the first
@@ -4117,8 +4118,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   When its owner chooses its use while a renewal waits or is under way, the record is no primary one any more: the row moves to the table of the records by ID and is written there, for both programs, only over the login it was made of (`quota.renewal`, step 8).
   When another record took its place while a renewal waits, also one with a lower version, the row goes only once the owner's list no longer names the old record; the new one is then cached, measured and renewed.
   The marks of the owner's list decide which record is the primary one, for both programs alike: a marked record takes the place of the cached one also while that is still listed, as a further one, and whether or not a renewal of it waits.
-  Without a waiting renewal the new record takes the old one's place with the next list of its owner that names it and no longer the old one, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
-  Where the device holds a primary record twice, under its owner and by its ID, the same list brings both copies to the login the hub holds, whichever was behind and also at the same version (`_outdated`, `_later`).
+  Without a waiting renewal the new record takes the old one's place as soon as the device reads it, after a change notice, for a renewal or with the next list of its owner, on every device and for every kind of login, also a setup token or one the provider refused to renew (`credentials/subscriptions.py`).
+  Where the device holds a primary record twice, under its owner and by its ID, the list of its owner brings both copies to the login the hub holds, whichever was behind and also at the same version (`_outdated`, `_later`).
   Neither request nor answer is logged.
   The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the

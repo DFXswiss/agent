@@ -44,12 +44,14 @@ WAITING = "SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND
 
 
 @EVERY_LOGIN
+@pytest.mark.parametrize("version", [2, 1], ids=["next-version", "created-again"])
 @pytest.mark.parametrize("answer", ["401", "windows"])
 def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_stored(
-    store_dsn: str, kind: str, owner: str, answer: str
+    store_dsn: str, kind: str, owner: str, answer: str, version: int
 ) -> None:
     """The owner logs in again after the login was compared with the cache and before its item is in the outbox: the
-    device caches the new login only after the transaction of the item, and reads it at the next tick."""
+    device caches the new login only after the transaction of the item, and reads it at the next tick - also one that
+    was removed and stored again under the ID and the version of the reported one."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         stores = SyncRuntime.enqueue
@@ -58,7 +60,7 @@ def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_store
 
         async def storing(sync: SyncRuntime, conn: Any, item_kind: str, item: Mapping[str, object]) -> int:
             if item_kind == "quota" and not caching:
-                scene.store_login(login_of(kind, "new"), 2)
+                scene.store_login(login_of(kind, "new"), version)
                 caching.append(asyncio.create_task(scene.notice()))
                 while not caching[0].done() and not await scene.env.rows(WAITING):
                     await asyncio.sleep(0.01)
@@ -75,7 +77,8 @@ def test_no_login_takes_the_place_of_the_reported_one_before_the_report_is_store
         first = (await quota_items(scene.env))[0]
         assert ("windows" in first, "need" in first) == (answer == "windows", answer == "401")
         async with session(scene.env.pool) as conn:
-            assert await subscriptions.stands(conn, owner, (scene.id, 2, scene.hub.served[scene.id].record["sig"]))
+            newest = scene.hub.served[scene.id].record["sig"]
+            assert await subscriptions.stands(conn, owner, (scene.id, version, newest))
         await scene.tick(NOW + 1)
         assert provider.reads == ["access-0", "access-new"]
 
@@ -180,7 +183,7 @@ def test_a_failure_that_ended_before_its_report_is_stored_is_not_sent(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str, why: str
 ) -> None:
     """The report is due, and before it is stored this device reads another login of the record."""
-    stores = unopened.store_session
+    stores = session
 
     async def body(scene: Scene, _provider: Provider) -> None:
         context, desired = scene.env.context, {"subscriptions": {"api": scene.api, "renewal_claims": True}}

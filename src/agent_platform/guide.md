@@ -345,8 +345,8 @@ the command is refused before the page opens (`email_required`).
 is already an organization's subscription).
 `subscription_duplicate_account` (either program): the account is already a subscription of one of your user's organizations; nothing
 was stored and nothing needs to be done – do not sync it again.
-`subscriptions list` marks an older copy `duplicate`;
-remove it with `subscriptions remove --id <id>`.
+`subscriptions list` marks an older copy `duplicate`.
+It still serves your user's sessions on a device that cannot open the organization's subscription, so remove it with `subscriptions remove --id <id>` only when every device their sessions run on opens that one.
 `claude_account_unreadable`: the account behind the login could not be read, so nothing was stored; try again later.
 `login_unnamed`: neither the provider nor Claude Code names the e-mail address of the login, so nothing was stored; sign
 Claude Code in again, then repeat the command.
@@ -2880,7 +2880,9 @@ An older hub names no need: there such a subscription is `login_needed` with `si
 No status is `not_readable`.
 For the primary one only a missing address gives a login command as `next`: log it in with
 `claude login --email <address>`, the one of ChatGPT with `program login`.
-A primary one marked `duplicate` gets as `next` the command that removes it.
+A primary one marked `duplicate` is of an account one of your user's organizations holds as well.
+A session skips it only on a device that opens the organization's subscription for that session's organization, and runs on it everywhere else.
+So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
 Rule E-62
@@ -2914,8 +2916,8 @@ The dry run names this in each entry, and the answer lists in `left_out` what st
 either agent program, and `--back --id <subscription>` brings one back that you moved there, also from the web.
 One of an account the organization already holds is refused before anything moves (`same_account`; the dry run names the
 organization's in `same_account_as`), for both agent programs and with `--program` too.
-`use_not_taken` in an entry of `moved`: the subscription moved, but this hub is older and did not take whom it serves,
-so its list may show another use; check it with `subscriptions list` and set it again once the hub is updated.
+`signature_hub_outdated` on a change or a move of a subscription: this hub is older and could not tell a subscription
+that was created again under the same ID, so that write changed nothing; run the command again once the hub is updated.
 `subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login
 whose renewal is due is not moved (`renewal_due` names when); one that became due during the move keeps its job

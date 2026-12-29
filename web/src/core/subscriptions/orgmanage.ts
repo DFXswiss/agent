@@ -255,7 +255,8 @@ export const COMPARISONS = 3;
 /** Takes the compared login back: removes the record it created, logs out one that existed. Only while the record and the
  *  one it was compared with (`seen.compared`) are in their compared states, at this organization: false when one of them
  *  changed, moved or went meanwhile, and nothing is done. A hub that cannot remove one state alone (`older`) logs the
- *  new record out instead; for one that compares no other record it is read once more right before. */
+ *  new record out instead, or refuses that too (`signature_hub_outdated`), which the check then says; for one that
+ *  compares no other record it is read once more right before. */
 async function takenBack(
   context: RequestsContext,
   org: string,

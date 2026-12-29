@@ -1583,7 +1583,7 @@ def test_a_refusal_under_the_owner_ends_with_a_later_answer_by_the_records_id(st
     run(store_dsn, kind, ALICE, body)
 
 
-@pytest.mark.parametrize("kind", SUBSCRIPTION_KINDS)
+@pytest.mark.parametrize("kind", sorted(SUBSCRIPTION_KINDS))
 @pytest.mark.parametrize("later", ["verified", "refused"])
 def test_the_order_in_which_two_fetches_began_decides_not_the_one_in_which_they_ended(kind: str, later: str) -> None:
     """The fetch under the owner began first and ends last, after the one by the record's ID found another login."""
