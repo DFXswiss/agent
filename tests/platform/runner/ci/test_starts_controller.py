@@ -1316,8 +1316,8 @@ def test_a_check_that_ran_on_a_head_that_came_back_counts_with_its_new_end(tmp_p
 @pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
 @pytest.mark.parametrize(
     "asked",
-    [start(THIRD, checks=("lint",)), start(THIRD), rerun(THIRD)],
-    ids=["named", "every heavy check", "rerun"],
+    [start(THIRD, checks=("lint",)), start(THIRD)],
+    ids=["named", "every heavy check"],
 )
 def test_a_start_whose_confirmation_was_lost_is_fulfilled_by_the_check_that_begins_meanwhile(
     tmp_path: Path, asked: dict[str, Any], restart: bool
@@ -1348,6 +1348,50 @@ def test_a_start_whose_confirmation_was_lost_is_fulfilled_by_the_check_that_begi
     assert not control.pending
 
 
+@pytest.mark.parametrize("ours", [False, True], ids=["another controller's", "this controller's"])
+def test_an_unconfirmed_rerun_never_changes_the_key_of_a_check(tmp_path: Path, ours: bool) -> None:
+    """Review 2 of #4325: after a restart the light check waits under its first key, whose failure the runner keeps, and
+    the answer to the rerun's end is lost. The check joins that end; it runs again only if this controller took it."""
+    link, github = _first_end(tmp_path)
+    control, _link, _github, clock, _logs = _controller(tmp_path)
+    control.link, control.github = link, github
+    first = set(_lint_keys(link))
+    link.fits = dict(NO_ROOM)
+    _ticks(control, clock, 1)
+    link.hub.starts[OTHER] = rerun()
+    if ours:
+        link.lose = 1
+    else:
+        link.fail["start_end"] = [LinkDown("x")]
+    _ticks(control, clock, 1)
+    assert control.start_intents[OTHER].end == "taken"
+    if not ours:
+        link.hub.ended[OTHER] = ("taken", None, "device-b")
+    link.fits = {}
+    for _ in range(2):
+        _tick(control, poll=False)
+        clock[0] += 10.0
+    assert set(_lint_keys(link)) == first
+    _ticks(control, clock, 5)
+    assert not control.start_intents
+    assert len(set(_lint_keys(link)) - first) == int(ours)
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
+def test_a_rerun_knows_the_heavy_run_from_before_the_pull_request_was_closed(tmp_path: Path, restart: bool) -> None:
+    control, link, github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
+    github.open = []
+    _ticks(control, clock, 2)
+    github.open = [Pull(7, SHA, "develop")]
+    if restart:
+        control, _link, _github, clock, _logs = _controller(tmp_path)
+        control.link, control.github = link, github
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 5)
+    assert link.hub.ended[OTHER][0] == "taken"
+    assert len(set(_lint_keys(link))) == 2
+
+
 @pytest.mark.parametrize(
     ("before", "names", "served", "after"),
     [
@@ -1360,6 +1404,9 @@ def test_a_start_whose_confirmation_was_lost_is_fulfilled_by_the_check_that_begi
         ({"lint", "-lint"}, ("!lint",), ("lint",), {"lint", "!lint", "-lint"}),
         ({"unit"}, ("lint",), ("lint",), {"unit", "lint", "-lint"}),
         ({"lint"}, ("lint",), ("lint",), {"lint"}),
+        ({"lint"}, ("!lint",), ("lint",), {"lint"}),
+        ({"lint"}, ("!lint", "!unit"), ("lint",), {"lint", "!unit"}),
+        ({ALL_HEAVY}, ("!lint",), ("lint",), {ALL_HEAVY}),
         ({"unit"}, ("unit",), ("lint",), {"unit"}),
     ],
 )

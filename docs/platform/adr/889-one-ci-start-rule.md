@@ -455,6 +455,7 @@ Until now a check that failed or passed never ran again on its head: only an `er
    A check whose start got no answer waits in the same way, because the runner may have run it to its end already; the ledger keeps that, so a restart of the controller changes nothing.
    When a run of the check begins before the order is judged, because the hub's retry schedule queues it again or because it was queued and now starts, that run is the one the order waited for, and no other follows.
    The same holds for a start of the hub whose end the hub has not confirmed yet, because its answer was lost.
+   Such a start never changes the key of the run, because another controller may have taken it: a run that may join an earlier end which the start runs again fulfils nothing, and the start counts once it is confirmed.
    When the runner refuses that run, nothing began, so the order stays open.
    A newer order of the check asks for it anew; one without names does so only for the checks of its kind.
    Only when the base's definition changes before the order is judged does the order still start the check under the new one.
@@ -464,4 +465,5 @@ Until now a check that failed or passed never ran again on its head: only an `er
     A check goes on there under the key of its last run, so a later success never turns back into an earlier failure.
     A new order of a check that ended red there, or was still open when the head or definition was left, runs it under a key none of them used, instead of showing the old failure again.
     That holds also when the check already waits there for room and the order comes later.
+    A rerun knows such an earlier run too, so it is not refused for a heavy check after the pull request was closed and reopened.
     A check that passed keeps its end, as in point 7, and a light one that ended `failure` as well.
