@@ -186,6 +186,15 @@ class MergeRuleRequest(BaseModel):
         return value
 
 
+class MergeOwnerRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/merge-owners`: one person, and whether the hub merges their finished pull requests at
+    once (`agent_hub.automerge.owners`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    person_id: Uuid7
+    merges: bool
+
+
 class LinkRequest(BaseModel):
     """Body of `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`."""
 

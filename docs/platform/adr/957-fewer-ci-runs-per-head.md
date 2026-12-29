@@ -8,7 +8,7 @@ By the owner's correction of ADR-1921 the merge queue of develop is not applied,
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
 Amended by the addendum "Every head of develop gets its light result" below: the commit status `light checks of develop` shows whether the light run of a head of `develop` ended.
-Amended by the addendum "A newer head of develop cancels the light runs of older heads" below (an owner decision), which supersedes the concurrency group per head of the addendum before it.
+Amended by the addendum "A newer head of develop cancels the light runs of older heads" below (a decision of the owner), which supersedes the concurrency group per head of the addendum before it.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -371,7 +371,7 @@ In English: "are outdated heads not cancelled fully automatically? is that not a
 
 ### Context
 
-On the day of that decision about 100 merges into `develop` within two hours each queued light runs of their own.
+On the day of the decision about 100 merges into `develop` within two hours each queued light runs of their own.
 At 21:57 local time 174 runs were queued and 15 ran; at 22:31 222 were queued.
 From 21:30 to 22:57 not one run of `develop` finished, so the exception that was to give every head a result gave none to any head.
 The runs of older heads were cancelled by hand from 22:40 on.
@@ -406,7 +406,7 @@ The exception never helped the release either: the release pull request `develop
 - A re-run or a start by hand on `develop` is in the same group and cancels the run in progress.
   So only the run of the newest head is re-run: the re-run of an older head would cancel the run of the newest one, whose own re-run then renews its result.
 - GitHub compares group names without case, so a run on a branch named `Develop` would cancel the runs of `develop`, as for `staging` and `main`; [ADR-902](902-no-ci-before-review-1.md) forbids such names.
-- A light run saves mypy's cache only after its checks passed ([ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)), so a cancelled run of `develop` saves none, and later runs read the last one saved.
+- A light run saves mypy's cache only after its checks passed ([ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)), so a run of `develop` cancelled before that saves none, and later runs read the last one saved.
 
 ### Options considered
 

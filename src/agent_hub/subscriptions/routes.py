@@ -76,7 +76,9 @@ for (`claude_subscription` without one) up to the time it read (it shows every r
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed further
 subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
-the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4).
+the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A new version of an organization's
+subscription by a browser or by a device's login continues the hosted orchestrators of its members that wait for an
+access (`agent_hub.sessions.model_retry.after_org_credential`, ADR-079); a device's renewal or re-seal continues none.
 """
 
 from __future__ import annotations
@@ -99,7 +101,7 @@ from agent_hub.central.store import measuring
 from agent_hub.credentials import claims, notices, orgkas, records, renewal
 from agent_hub.credentials.eligibility import holds, is_org, writes_for
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
-from agent_hub.credentials.routes import Signature, sig_bytes, user_author
+from agent_hub.credentials.routes import Signature, bind_scheduler, sig_bytes, user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
 from agent_hub.db import snapshot
 from agent_hub.db.pool import single
@@ -123,6 +125,7 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import SUBSCRIPTION_LOGINS, authorizes_write, bind_record, bound_record, login_record
+from agent_hub.sessions import model_retry
 from agent_hub.sessions.effects import Effects
 from agent_hub.subscriptions import (
     accounts,
@@ -208,6 +211,9 @@ class PutBody(BaseModel):
     anew, so it ends the addresses of every organization `addresses` leaves out."""
     addresses: Addresses | None = None
     """The same address for organizations: the owning one of a new record and every one `use` newly names."""
+    same_login: Literal[True] | None = None
+    """The login is the one of the stored version, only the owner's words or the use changed: the claims of a renewal go
+    along (`agent_hub.credentials.claims`). Refused with a new record and with `address`, which names an account."""
 
 
 def _compared(record_id: str, version: int, sig: str) -> records.Compared:
@@ -236,6 +242,8 @@ class ClaimBody(BaseModel):
     subscription_id: Uuid
     version: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     returned: Literal[True] | None = None
+    claim_id: Uuid | None = None
+    """The claim a return ends; without `returned` it says nothing."""
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -1022,8 +1030,11 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
     effects = Effects()
     if body.org_id is not None and not enabled:
         raise HubError("request_invalid", detail={"pointers": ["/org_id"]})
+    if body.same_login is not None and (body.expected_version == 0 or body.address is not None):
+        raise HubError("params_invalid")
     kind = _written_kind(context, body.record)
     create = kind == KIND or _creates_program(context)
+    bind_scheduler(context)
     other = body.compared
 
     def work(connection: Any) -> tuple[records.Change, list[Notification], UUID]:
@@ -1044,6 +1055,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             expected_sig=sig_bytes(body.expected_sig),
             compared=None if other is None else _compared(other.id, other.version, other.sig),
         )
+        if body.same_login is not None and change.stored:
+            claims.carry(connection, [record_id])
         used = addresses.newly_used(connection, record_id, user, body.use.orgs) if body.use is not None else []
         # a repeat of the stored bytes changes no address, but it may release the record to further organizations
         if change.stored or used:
@@ -1064,6 +1077,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
+        if owner.kind == records.ORG and change.stored:
+            model_retry.after_org_credential(connection, owner.id, kind, now, effects)
         return change, account, owner.id
 
     change, account, owner_id = await _in_transaction(context, work)
@@ -1293,6 +1308,7 @@ async def put_device_subscription(
     owner_id, enabled, root = UUID(body.owner_id), _org_on(context), context.config.platform_root_key
     kind, effects = _written_kind(context, body.record), Effects()
     program = kind in PROGRAM_KINDS
+    bind_scheduler(context)
 
     def admitted(connection: Any, found: records.Identity | None) -> bool:
         """The write is one of the module docstring: without a request a re-seal or a renewal, else the login the
@@ -1386,6 +1402,8 @@ async def put_device_subscription(
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
+        if org and body.request_id is not None and change.stored:
+            model_retry.after_org_credential(connection, owner_id, kind, now, effects)
         return change
 
     change = await _in_transaction(context, work)
@@ -1400,8 +1418,9 @@ async def put_device_subscription(
 async def post_renewal_claim(context: Context, principal: ActiveDevice, body: ClaimBody) -> dict[str, Any]:
     """The device claims the renewal of a stored subscription login, primary or further, of either program, before it
     asks the provider (`agent_hub.credentials.claims`). `claimed` false: it is not the elected device, the record is
-    gone or has another version, or another device holds the claim; the device then asks the provider for nothing. With
-    `returned` it gives its claim back instead: its request ended without a new login."""
+    gone or has another version, or another device holds the claim; the device then asks the provider for nothing. A
+    granted claim has a `claim_id`. With `returned` the device gives the claim of that ID back instead: its request
+    ended without a new login."""
     device, owner, now = device_id(principal), UUID(body.owner_id), context.clock()
     record, root = UUID(body.subscription_id), context.config.platform_root_key
     window, kinds = context.config.device_online_seconds, polling.subscription_kinds(context.config.features)
@@ -1413,7 +1432,8 @@ async def post_renewal_claim(context: Context, principal: ActiveDevice, body: Cl
             raise HubError("forbidden")
         records.lock_owner(connection, owner, records.ORG if is_org(connection, owner) else records.USER)
         if body.returned:
-            claims.give_back(connection, record=record, device=device)
+            claim = None if body.claim_id is None else UUID(body.claim_id)
+            claims.give_back(connection, owner=owner, record=record, device=device, claim=claim)
             return {"claimed": False}
         found = records.load_subscription(connection, record)
         elected = polling.polls_for(
@@ -1421,10 +1441,10 @@ async def post_renewal_claim(context: Context, principal: ActiveDevice, body: Cl
         )
         if not elected or found is None or found.owner.id != owner or found.kind not in kinds:
             return {"claimed": False}
-        claimed = found.version == body.version and claims.take(
-            connection, record=record, device=device, version=body.version, now=now
-        )
-        return {"claimed": claimed}
+        if found.version != body.version:
+            return {"claimed": False}
+        taken = claims.take(connection, record=record, device=device, version=body.version, now=now)
+        return {"claimed": False} if taken is None else {"claimed": True, "claim_id": str(taken)}
 
     return await _in_transaction(context, work)
 

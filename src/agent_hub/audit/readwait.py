@@ -37,24 +37,25 @@ A chained first row is the very row the read would have appended at once (`at` t
 and detail); a chained repeat row is the row the sweeper would have appended, with `first_seq` in place of
 `first_wait`; only their place in the chain is later, after rows of writers that committed meanwhile.
 
-Five write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
+Six write routes take the same way for their own audit row (migrations `20261221090500_audit_wait_writes`, ADR-1191
 V51, `20261221113000_audit_wait_head_read`, ADR-1778 section 9, `20261226234000_org_unique_name`, ADR-2813,
-`20261227044500_audit_wait_installation`, ADR-1191 V52, and `20261227090552_core_merge_rule`, ADR-1153):
-`org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`, `github.head_read_installation` of
-`PUT /v1/github-identities/{id}/head-read-installation`, `github.installation` of
-`PUT /v1/github-identities/{id}/installation`, `org.unique_name` of `PUT /v1/orgs/{org}/unique-name` and
-`org.merge_rule` of `PUT /v1/orgs/{org}/merge-rules`: the actions of `ORDERED`, each written with `record` in the
-route's own transaction - appended at once while the lock is free, else stored here, committed with the change it
-records. Such a row is stored, never appended at once, while a row of the same action and organization still waits
-here, so rows the route's own row lock orders reach the chain in that order (the passes append in `id` order). That
-lock decides what is ordered: the overview's lock is the organization's setting row and the unique name's the row of
-the organization's current name, so the saves of one organization are in the order of their commits; the merge rules'
-lock is the row of one repository and base, so the saves of one rule are, and those of two rules only by when each took
-its place; the lock of both installation routes is one company record's `hub.github_app` row, so the writes of one
-record are, while writes of two different records (two App identities of one organization) are ordered only by when each
-took its place, which for two writes at the same instant may differ from their commit order. Each row carries its own
-record as its target, so none is lost or attributed to another. The route then declares its audit deferred
-(`agent_hub.audit.recorder.deferred`), so the write log adds no row of its own.
+`20261227044500_audit_wait_installation`, ADR-1191 V52, `20261227090552_core_merge_rule`, ADR-1153, and
+`20261228161500_org_merge_owner`, ADR-695): `org.pull_overview` of `PUT /v1/orgs/{org}/pull-overview`,
+`github.head_read_installation` of `PUT /v1/github-identities/{id}/head-read-installation`, `github.installation` of
+`PUT /v1/github-identities/{id}/installation`, `org.unique_name` of `PUT /v1/orgs/{org}/unique-name`,
+`org.merge_rule` of `PUT /v1/orgs/{org}/merge-rules` and `org.merge_owner` of `PUT /v1/orgs/{org}/merge-owners`
+(locked by the row of one person, or by the organization's lock of a first save): the actions of `ORDERED`, each
+written with `record` in the route's own transaction - appended at once while the lock is free, else stored here,
+committed with the change it records. Such a row is stored, never appended at once, while a row of the same action and
+organization still waits here, so rows the route's own row lock orders reach the chain in that order (the passes
+append in `id` order). That lock decides what is ordered: the overview's lock is the organization's setting row and
+the unique name's the row of the organization's current name, so the saves of one organization are in the order of
+their commits; the merge rules' lock is the row of one repository and base, so the saves of one rule are, and those of
+two rules only by when each took its place; the lock of both installation routes is one company record's
+`hub.github_app` row, so the writes of one record are, while writes of two different records (two App identities of one
+organization) are ordered only by when each took its place, which for two writes at the same instant may differ from
+their commit order. Each row carries its own record as its target, so none is lost or attributed to another. The route
+then declares its audit deferred (`agent_hub.audit.recorder.deferred`), so the write log adds no row of its own.
 
 The write log's first row of a key (`request.write` of an unchanged save, `request.refused` of a refused one) of the
 same routes takes the way of a read's first row (`deferrable_write`): exactly the method and route template of one of
@@ -166,6 +167,7 @@ ORDERED = (
     "github.installation",
     "org.unique_name",
     "org.merge_rule",
+    "org.merge_owner",
 )
 """The actions of the write routes that write their row with `record` (module docstring)."""
 WRITE_LOG = ("request.write", "request.refused")
@@ -181,6 +183,9 @@ UNIQUE_NAME_ROUTE = ("PUT", "/v1/orgs/{org}/unique-name")
 """The route of `org.unique_name` (ADR-2813), which takes the same way as `ROUTE`."""
 MERGE_RULE_ROUTE = ("PUT", "/v1/orgs/{org}/merge-rules")
 """The route of `org.merge_rule` (ADR-1153, amendment of 2026-12-26, migration `20261227090552_core_merge_rule`), which
+takes the same way as `ROUTE`."""
+MERGE_OWNER_ROUTE = ("PUT", "/v1/orgs/{org}/merge-owners")
+"""The route of `org.merge_owner` (ADR-695, addendum of 2026-12-28, migration `20261228161500_org_merge_owner`), which
 takes the same way as `ROUTE`."""
 TARGETED = ("device.launcher_order", "pr.release_approval")
 """The actions whose rows are written with `record_targeted`, ordered per target (module docstring, ML-03; of the
@@ -239,6 +244,7 @@ ROUTES = (
     INSTALLATION_ROUTE,
     UNIQUE_NAME_ROUTE,
     MERGE_RULE_ROUTE,
+    MERGE_OWNER_ROUTE,
     *LAUNCHER_ROUTES,
     *CI_PLACEMENT_ROUTES,
     *WORK_PLACEMENT_ROUTES,

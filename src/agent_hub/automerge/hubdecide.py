@@ -64,6 +64,13 @@ Now the hub also decides a link whose pull request may be finished by its own re
   `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision, and takes it
   without waiting: while another transaction holds it the pass ends and the next one goes on (`AuditHeld`).
 - **Audit**: the rows `pr.auto_merge` of such a decision name the actor `hub`, no device and no session.
+- **Without a link** (the owner's decision of 2026-12-28, `agent_hub.automerge.unlinked`): after the links, each pass
+  also takes the finished pull requests of a person whose pull requests the hub merges at once that no link auto-merge
+  would take decides and whose head needs a request (`_UNLINKED_PULLS`, and while the switch `hub_self_merge` is on
+  `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), and decides them with the same facts and conditions in the
+  organization's default workgroup (`unlinked.head_asked`); what that path decided without an order on the same build
+  is left out before the limit (`unlinked.LEFT`). Each of those statements reads a window after its cursor, in the
+  order of the keys, which never passes a pull request of that path the pass did not go through (`_UNLINKED_AFTER`).
 """
 
 from __future__ import annotations
@@ -74,13 +81,13 @@ import time
 from collections.abc import Collection
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, try_audit_lock
-from agent_hub.automerge import admins, hubfacts, metrics, selfmerge, store
+from agent_hub.automerge import hubfacts, metrics, owners, selfmerge, store, unlinked
 from agent_hub.jobs import wake
 from agent_hub.merging import policy as merging_policy
 from agent_hub.merging.requests import EXECUTE_JOB
@@ -141,9 +148,10 @@ _ORDERED = (
     "EXISTS (SELECT 1 FROM hub.auto_merge_order ao WHERE ao.ended_at IS NULL AND ao.repo = p.full_name"
     " AND ao.base = p.base)"
 )
-BY_ADMIN = "(" + admins.CORE + " OR " + _ORDERED + ")"
-"""The hub may merge the pull request by itself: it comes from an admin, or an admin's merge order is open for its
-repository and base (whether that order covers it, the decision says: `orders.COVERING`)."""
+BY_ADMIN = "(" + owners.ADMIN_OR_OWNER + " OR " + _ORDERED + ")"
+"""The hub may merge the pull request by itself: it comes from an admin or from a person whose pull requests it merges
+at once (`agent_hub.automerge.owners`), or an admin's merge order is open for its repository and base (whether that
+order covers it, the decision says: `orders.COVERING`)."""
 _TRIED_PULL = (
     "(p.repo_id, p.number, f.built_at) IN (SELECT * FROM unnest(%(tried_repos)s::uuid[], %(tried_numbers)s::int[],"
     " %(tried_builts)s::timestamptz[]) t(repo, number, built))"
@@ -186,7 +194,7 @@ _REVIEWED_ONCE = (
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
     " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated{pulls}"
     f" ORDER BY left_alone, f.built_at DESC, p.repo_id, p.number LIMIT {ASKED_LIMIT}) p"
-    f" WHERE {admins.CORE} OR (p.pulls = 'all' AND {_ORDERED})"
+    f" WHERE {owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND {_ORDERED})"
     " ORDER BY p.left_alone, p.built_at DESC, p.repo_id, p.number LIMIT %(limit)s"
 )
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
@@ -200,6 +208,78 @@ planner from joining the other way round): as a plain join it walked the fresh f
 at `ASKED_LIMIT` hits, and read all fresh ones whenever fewer pull requests qualify (#3304). `+ interval '0'` keeps the
 index on `built_at` out of that read: while the statistics are older than the facts, the planner takes hardly any for
 fresh and read all fresh ones by it for every single pull request (#3323)."""
+UNLINKED_ASKED_LIMIT = 25
+"""The most pull requests one statement of `agent_hub.automerge.unlinked` reads and asks whose they are (`_UNLINKED_*`,
+its window): the next ones after the statement's cursor in the order of their keys (`_UNLINKED_AFTER`). Read from all
+fresh finished pull requests at once, newest build first (about 9,000 in `test_merge_owners_timing.py`), a call with a
+cold cache took 115.7 ms in the measuring run of #3829, and 101.6 ms when only the `ASKED_LIMIT` newest were asked. A
+window of 200 took up to 136 ms on the first call of a new connection with every cache empty, about 50 ms of it the
+connection's own catalog reads, the rest growing with the window (`agent_hub.automerge.unlinked.WHOSE` reads the links,
+tasks and memberships of each pull request); with 50 one statement took up to 80 ms and the three of `_unlinked` 106 ms
+together, so it is 25. Written into the statement as a number (`{window}`), so a plan PostgreSQL keeps for the prepared
+statement knows it as well."""
+_UNLINKED_WINDOW = (
+    " AND (p.repo_id, p.number) > (%(after_repo)s::uuid, %(after_number)s::int) AND " + unlinked.LEFT_OUT + "{pulls}"
+    " ORDER BY p.repo_id, p.number LIMIT {window}) p ORDER BY p.repo_id, p.number"
+)
+NO_JIT: LiteralString = (
+    "SELECT pg_catalog.set_config('jit', 'off', true),"
+    " pg_catalog.set_config('plan_cache_mode', 'force_custom_plan', true)"
+)
+"""The statements of `_unlinked` run without JIT compilation and with a plan of their own values on every call, local to
+the caller's transaction (one statement, so psycopg may prepare it). Their estimate of a window with a question per pull
+request can pass `jit_above_cost`, and compiling costs more than the read of a window takes (as
+`agent_hub.models.access.NO_JIT` and `agent_hub.monitoring.capacity._no_jit` found for theirs). And a connection that
+prepared them (psycopg's `prepare_threshold`) built a generic plan on their eleventh call: that one call took up to
+79 ms in the measuring run of #3829, every other one of the same connection 2 to 16 ms (as
+`agent_hub.monitoring.rollup.OWN_PLANS` keeps its own plans)."""
+_UNLINKED_FACTS = (
+    " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
+    " WHERE f.repo_id = p.repo_id AND f.number = p.number"
+    " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at + interval '0' >= %(fresh)s"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at) OFFSET 0) f"
+)
+_UNLINKED_PULLS = (
+    "SELECT p.repo_id, p.number, p.built_at, " + unlinked.WHOSE + " FROM ("
+    "SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name, p.head_sha FROM hub.core_pull p"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    + _UNLINKED_FACTS
+    + " WHERE p.state = 'open' AND NOT p.draft AND "
+    + hubfacts.FINISHED
+    + " AND r.unlisted_at IS NULL AND r.coordinated"
+    + _UNLINKED_WINDOW
+)
+_UNLINKED_DRAFTS = _UNLINKED_PULLS.replace("p.state = 'open' AND NOT p.draft", "p.state = 'open' AND p.draft", 1)
+_UNLINKED_REVIEWED = (
+    "SELECT p.repo_id, p.number, p.built_at, " + unlinked.WHOSE + " FROM ("
+    "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls, p.head_sha FROM hub.core_pull p"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
+    + _UNLINKED_FACTS
+    + " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
+    " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
+    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated" + _UNLINKED_WINDOW
+)
+"""The same three selections for the pull requests of a person whose pull requests the hub merges at once that no link
+auto-merge would take decides, and whose head needs a request (`unlinked.WHOSE`), decided by
+`agent_hub.automerge.unlinked`. Each reads a window: the next `UNLINKED_ASKED_LIMIT` pull requests after its cursor
+(`after_*`) in the order of their keys, through the partial index of its condition (`core_pull_finished`,
+`core_pull_finished_draft`, `core_pull_review1_clean`), the facts of each by their key (`OFFSET 0`, `+ interval '0'`
+as in `_REVIEWED_ONCE`), without those left alone on the same build (`unlinked.LEFT_OUT`), and answers for each whether
+it is one of this path. So no statement reads more than its window, however many pull requests are finished;
+`_UNLINKED_AFTER` says why none is hidden behind the others. Written out in full rather than from `_FINISHED_PULLS` and
+`_REVIEWED_ONCE`, so the link path's parameters (`_TRIED_PULL`) never reach this path."""
+_UNLINKED_START = (UUID(int=0), 0)
+"""The cursor before every key: a window from the start."""
+_UNLINKED_AFTER: dict[str, tuple[UUID, int]] = {}
+"""The cursor of each statement of `_unlinked` in this process: the key after which its next window begins. A sweep's
+window is answered in full, so the cursor moves on past every pull request of it (`_advance`) but never past one that is
+this path's and that the pass did not go through (`unlinked.decide`, its `seen`, at most `unlinked.PER_PASS` per pass):
+that one heads the next window. A window shorter than `UNLINKED_ASKED_LIMIT` ends the round, and the next one begins at
+the start (`_UNLINKED_START`). So within one round, at most the number of finished pull requests divided by the window
+plus one sweeps, every finished pull request is asked whether it is this path's, and every one that is gets a decision;
+a facts build that names one decides it at once (`decide_finished` with `pulls`). Memory only, read and changed under
+`_TRIED_LOCK`; a restart begins at the start."""
 _ENDED_ATTEMPT = (
     "(s.state = 'merging' AND s.handed = s.attempt AND EXISTS (SELECT 1 FROM hub.merge_request m"
     " WHERE m.wg_id = s.wg_id AND m.actor_kind = 'hub' AND m.origin IN ('auto_merge', 'merge_order')"
@@ -374,6 +454,8 @@ def again(*, wg: UUID | str | None = None, repo: UUID | None = None, every: bool
                 of_repo = repo is not None and pull is not None and pull[0] == repo
                 if of_repo or (wanted is not None and key[0] == wanted):
                     del TRIED[key]
+    # the pull requests of `unlinked` are decided in the organization's default workgroup, whichever `wg` is named
+    unlinked.forget(repo if wg is None and not every else None)
     wake(JOB)
 
 
@@ -417,6 +499,60 @@ def _candidates(
     return [
         ((str(wg), int(epoch), str(tag)), built, (repo, int(number))) for wg, epoch, tag, built, repo, number in rows
     ][:DECIDE_PER_PASS]
+
+
+Window = tuple[str, list[tuple[UUID, int]], set[tuple[UUID, int]]]
+"""One statement's window of a sweep: the statement's name, the keys it read in their order and those of this path."""
+
+
+def _unlinked(
+    connection: Connection, now: datetime, pulls: Collection[tuple[UUID, int]] | None
+) -> tuple[list[tuple[UUID, int]], list[Window]]:
+    """The pull requests of `agent_hub.automerge.unlinked` (`_UNLINKED_PULLS`, and while the switch `hub_self_merge` is
+    on `_UNLINKED_DRAFTS` and `_UNLINKED_REVIEWED`), the newest build first, and the windows read (none with `pulls`).
+    With `pulls` only those, else each statement's window after its cursor (`_UNLINKED_AFTER`) without those left alone
+    on the same build (`unlinked.LEFT`). In the caller's transaction, without JIT compilation and with plans of their
+    own values (`NO_JIT`)."""
+    params: dict[str, Any] = {"fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S)}
+    params.update(unlinked.left_alone(now if pulls is None else None))
+    connection.execute(NO_JIT)
+    if pulls is not None:
+        wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
+        params["repos"] = [repo for repo, _number in wanted]
+        params["numbers"] = [number for _repo, number in wanted]
+    named = "" if pulls is None else _PULLS
+    statements = {"pulls": _UNLINKED_PULLS}
+    if selfmerge.on():
+        statements |= {"drafts": _UNLINKED_DRAFTS, "reviewed": _UNLINKED_REVIEWED}
+    found: list[tuple[UUID, int, datetime]] = []
+    windows: list[Window] = []
+    for name, statement in statements.items():
+        with _TRIED_LOCK:
+            after = _UNLINKED_AFTER.get(name, _UNLINKED_START) if pulls is None else _UNLINKED_START
+        text = statement.replace("{pulls}", named).replace("{window}", str(UNLINKED_ASKED_LIMIT))
+        rows = connection.execute(text, {**params, "after_repo": after[0], "after_number": after[1]}).fetchall()
+        ours = {(repo, int(number)) for repo, number, _built, whose in rows if whose is True}
+        found += [(repo, int(number), built) for repo, number, built, whose in rows if whose is True]
+        if pulls is None:
+            windows.append((name, [(repo, int(number)) for repo, number, _built, _whose in rows], ours))
+    found.sort(key=lambda row: row[2], reverse=True)
+    return [(repo, number) for repo, number, _built in found], windows
+
+
+def _advance(windows: list[Window], seen: Collection[tuple[UUID, int]]) -> None:
+    """Move each statement's cursor after a sweep (`_UNLINKED_AFTER`): to the key before the first pull request of this
+    path the pass did not go through (`seen`), else to the end of a full window, else, after a short one, back to the
+    start for the next round."""
+    with _TRIED_LOCK:
+        for name, keys, ours in windows:
+            waiting = next((index for index, key in enumerate(keys) if key in ours and key not in seen), None)
+            if waiting is not None:
+                if waiting:
+                    _UNLINKED_AFTER[name] = keys[waiting - 1]
+            elif len(keys) >= UNLINKED_ASKED_LIMIT:
+                _UNLINKED_AFTER[name] = keys[-1]
+            else:
+                _UNLINKED_AFTER.pop(name, None)
 
 
 def _dropped(key: Key, answer: dict[str, Any], events: list[str]) -> None:
@@ -533,6 +669,11 @@ def decide_finished(
             continue
         _forget(key)
         handed += 1
+    with transaction(pool) as connection:
+        owned, windows = _unlinked(connection, now, pulls)
+    seen: list[tuple[UUID, int]] = []
+    handed += unlinked.decide(pool, now, owned, seen)
+    _advance(windows, seen)
     if handed:
         wake(EXECUTE_JOB)
         LOG.info("automerge.hub_decide handed=%d", handed)

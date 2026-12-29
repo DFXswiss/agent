@@ -266,8 +266,9 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     (`reach.subscriptions`; the released ones of the operator's pool too - the grant of the pool alone is none), the
     person's own API key of that program, or DFX access while the organization has credit. While the
     feature `multi_agent` is off the person's access setting decides, as for every task then. An own subscription its
-    provider refused or that needs a login is none, by the rule of the access walk. It says nothing of a limit that is
-    used up right now, and nothing of one device: that the access decision answers at the start."""
+    provider refused or that needs a login is none, by the rule of the access walk, and without the person's setting to
+    cross no DFX access takes its place (`reach.paid_barred`). It says nothing of a limit that is used up right now,
+    and nothing of one device: that the access decision answers at the start."""
     admin_on = config.features.enabled(ADMIN_PRIVATE_ACCESSES)
     if config.features.enabled(MULTI_AGENT):
         pinned, _model = defaults.within(connection, wg, user, config.platform_root_key, None, admin_on=admin_on)
@@ -281,6 +282,8 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
     elif walk.kind == combinations.API_KEY:
         kind = reach.OWN_API_KEY if walk.program is None else walk.program.credential_kind
         return connection.execute(OWN_KEY, (user, kind)).fetchone() is not None
+    if walk.kind == reach.AUTO and reach.paid_barred(connection, user, walk):
+        return False
     return walk.kind in (reach.AUTO, combinations.PLATFORM) and not credit.exhausted(connection, org, now)
 
 

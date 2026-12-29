@@ -40,6 +40,9 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   with the setting `on`, the working mode `auto_merge` or a class; an admin's merge order that covers the link lifts it.
   Its light checks are started and its red checks told as for any other, and its task is told once per head when nothing
   else holds it (`conditions.author_alone`).
+- **An owner's at once** (the owner's decision of 2026-12-28, `agent_hub.automerge.owners`): a pull request of a person
+  the organization names for it needs no class and no admin, and a protected path holds it no more; every other
+  condition, a link set `off`, a draft hold, the two holds, a link's conditions and the freeze hold it as any other.
 - **Every finished pull request** (switch `hub_self_merge`, `agent_hub.automerge.selfmerge`): while it is on no link
   needs a class (`Conditions.self_merge`), the class stays in the audit as information, and a draft is marked ready at
   once, also while a session still works; the hub's own pass keeps that Ready as well (`agent_hub.automerge.hubdecide`).
@@ -208,7 +211,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import personwaits
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit, held_within, hold
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, reads, review_columns, selfmerge
+from agent_hub.automerge import admins, holds, hubfacts, mergerules, orders, owners, reads, review_columns, selfmerge
 from agent_hub.automerge.conditions import (
     HAND_OVER,
     NOT_ADMIN,
@@ -1432,10 +1435,18 @@ def _writable(link: Link, memo: Prefetched) -> bool:
 
 
 _HELD = (
-    "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %s"
-    " AND state IN ('queued', 'running') AND (repo, number) IN (SELECT * FROM unnest(%s::text[], %s::int[]))"
+    "SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
+    " AND state IN ('queued', 'running')"
+    " AND (repo, number) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[]))"
+    " UNION ALL SELECT repo, number, wg_id, idempotency_key FROM hub.merge_request WHERE org_id = %(org)s"
+    " AND origin = 'owner' AND (state IN ('merged', 'cancelled') OR reason = ANY(%(lasting)s::text[]))"
+    " AND (repo, number, head_sha) IN (SELECT * FROM unnest(%(repos)s::text[], %(numbers)s::int[], %(heads)s::text[]))"
 )
-"""The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`)."""
+"""The live requests (`merge_request_live`) of an organization on the pull requests of one report (`_held`), and the
+hub's request of an owner's pull request that no task linked (`agent_hub.automerge.unlinked`) of exactly the head the
+report has that merged, was cancelled or was refused for exactly the head (`HEAD_REFUSALS`, by
+`merge_request_owner_head`): then a link that appears later orders nothing for that head; a refusal that passes holds
+no link."""
 
 
 def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, memo: Prefetched) -> bool:
@@ -1445,9 +1456,16 @@ def _held(connection: Connection, link: Link, found: hubfacts.Kept, key: str, me
     live = memo.held.get(link.org_id)
     if live is None:
         reported = (*memo.kept.values(), found)
-        pulls = sorted({(kept.repo.lower(), kept.number) for kept in reported if kept.in_scope})
+        pulls = sorted({(kept.repo.lower(), kept.number, kept.head_sha) for kept in reported if kept.in_scope})
         rows = connection.execute(
-            _HELD, (link.org_id, [repo for repo, _number in pulls], [number for _repo, number in pulls])
+            _HELD,
+            {
+                "org": link.org_id,
+                "repos": [repo for repo, _number, _head in pulls],
+                "numbers": [number for _repo, number, _head in pulls],
+                "heads": [head for _repo, _number, head in pulls],
+                "lasting": sorted(HEAD_REFUSALS),
+            },
         ).fetchall()
         live = {}
         for repo, number, wg, held_key in rows:
@@ -1671,8 +1689,8 @@ SETTLED: dict[Key, tuple[Any, ...]] = {}
 """The links of this process whose last decision was a wait of `HAND_OVER` (`_settle`), with what that decision rested
 on: the state row's `updated_at` and reason, the build time of the kept facts, the head, the person's merge order,
 whether the link is decided by its class, the two holds of `agent_hub.automerge.holds`, whether the pull request comes
-from an admin and the setting of the merge (`agent_hub.automerge.mergerules`). Memory only, no statement (ADR-1191); a
-miss decides the link in full."""
+from an admin or an owner (`agent_hub.automerge.owners`) and the setting of the merge
+(`agent_hub.automerge.mergerules`). Memory only, no statement (ADR-1191); a miss decides the link in full."""
 SETTLED_MAX = 20_000
 """The memory bound of the hub process for the remembered waits of `_settled` (`tests/platform/fixed_limits.json`:
 `rate`, the protection of one process): at the bound the memory is emptied, and its links are decided in full again at
@@ -1685,7 +1703,17 @@ def _mark(link: Link, found: hubfacts.Kept) -> tuple[Any, ...]:
     # these change without a new build: a label, an earlier pull request that is merged, closed or reopened, a role and
     # the setting of the merge
     from_admin, follows = found.facts.get(admins.FROM_ADMIN) is True, found.facts.get(mergerules.KEY)
-    return (found.built_at, head, link.merge_order, link.by_class, from_admin, *holds.held(found.facts), follows)
+    from_owner = found.facts.get(owners.FROM_OWNER) is True
+    return (
+        found.built_at,
+        head,
+        link.merge_order,
+        link.by_class,
+        from_admin,
+        from_owner,
+        *holds.held(found.facts),
+        follows,
+    )
 
 
 def _settle(key: Key, state: State | None, stamp: datetime | None, link: Link, found: hubfacts.Kept | None) -> None:

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "An older runner stores the login the platform made itself without its sealed address, so claims of other devices carry over, and it keeps a renewal claim when the hub is replaced during the round."}
