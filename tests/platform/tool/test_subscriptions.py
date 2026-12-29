@@ -1011,6 +1011,23 @@ def test_the_logout_of_the_own_login_keeps_its_address_for_every_organization(
     assert (len(members), found.sealed[rid]) == (3, members - {first})
 
 
+def test_a_logout_whose_address_misses_an_organization_still_says_where_the_login_is_revoked(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #4258: the member key of one organization is not here. The logout is stored and that organization is
+    named, and the answer keeps what the owner needs to end the login at its provider."""
+    acme = team(tool, "Acme")
+    rid = second(hub, account, GPT)
+    key = subaddresses.Opener.key
+    monkeypatch.setattr(
+        subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+    )
+    code, out = tool.run("subscriptions", "logout", "--id", rid)
+    assert (code, out["reason"], out["cause"], out["orgs"]) == (1, "addresses_incomplete", "no_key", [acme])
+    assert (out["status"], out["revoke_at"]) == ("not_logged_in", subscriptions.PROGRAM_REVOKE_AT)
+    assert _held(hub, account) == {"relogin": "logged_out", "email": "gpt@example.com"}
+
+
 @pytest.mark.parametrize("form", onelist.FORMS)
 def test_the_own_login_of_the_second_provider_is_logged_in_again_by_its_id(
     tool: Tool, hub: HubFake, account: User, form: str
@@ -1426,6 +1443,32 @@ def test_the_mirrored_use_counts_only_for_the_record_that_was_opened(  # noqa: P
     assert code == 0, listed
     [row] = listed["subscriptions"]
     assert row["use"] == ({"pool": False, "orgs": []} if replaced else serving)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_mark_that_ends_before_the_record_is_opened_names_neither_its_use_nor_its_name(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Review 1 of #4258: the list names the primary record, then its owner chooses its use, which ends the mark, and
+    only then it is opened. The row shows what was opened, never the own sessions of the row read before."""
+    record_id, serving, found = uuid7(), {"pool": True, "orgs": []}, state_of(hub)
+    primary = sealed(hub, account, login_of(kind, name="Team"), kind=kind, record_id=record_id)
+    chosen = login_of(kind, name="Team", use=serving)
+    later = sealed(hub, account, chosen, kind=kind, record_id=record_id, version=2)
+    hub.credentials[(account.id, kind)] = {"record": primary, "version": 1}
+    fetch = subscriptions.fetch
+
+    def fetched(*args: Any) -> Any:
+        if hub.credentials.pop((account.id, kind), None) is not None:
+            found.records[record_id] = {"owner_id": account.id, "record": later}
+        return fetch(*args)
+
+    monkeypatch.setattr(subscriptions, "fetch", fetched)
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    [row] = listed["subscriptions"]
+    assert (row["id"], row["primary"], row["name"], row["use"]) == (record_id, False, "Team", serving)
+    assert "record_name" not in row
 
 
 @pytest.mark.parametrize("kind", KINDS)

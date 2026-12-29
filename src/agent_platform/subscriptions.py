@@ -825,15 +825,16 @@ def _entry(
     versions: dict[str, tuple[int, str]] | None = None,
 ) -> dict[str, Any] | None:
     """One own record of `list`; `versions` receives the version of its verified header and its signature (`sig`)
-    when it opened and its body passes `contract_body`."""
+    when it opened and its body passes `contract_body`. Whether it is the primary one, which decides its use and its
+    name, is what the hub answers with the opened record: the row was read before, and the mark may have ended since."""
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
-    second = meta["kind"] == PROGRAM_KIND
+    second, primary = meta["kind"] == PROGRAM_KIND, answer.get("primary") is True
     entry: dict[str, Any] = {
         "id": meta["id"],
         "provider": meta["provider"],
-        "primary": meta["primary"],
+        "primary": primary,
         **_reading(meta),
     }
     try:
@@ -853,27 +854,27 @@ def _entry(
     if status == UNCHECKED:
         entry["code"] = meta[sublist.UNREAD]
     use = body.get("use")
-    if use is None and not meta["primary"]:  # the mirror counts only for the record that was opened
+    if use is None and not primary:  # the mirror counts only for the record that was opened
         use = _mirrored_use(account, meta, sublist.seen(answer.get("record")))
     entry.update(
-        name=PRIMARY_NAME if meta["primary"] else body.get("name"),
+        name=PRIMARY_NAME if primary else body.get("name"),
         note=body.get("note"),
         email=subaddresses.program_address(body) if second else body["email"],
         status=status,
-        use="own_sessions" if meta["primary"] else shown_use(account, use or {"pool": False, "orgs": []}),
+        use="own_sessions" if primary else shown_use(account, use or {"pool": False, "orgs": []}),
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
         plan=_plan(meta["kind"], body),
         mailbox=body["mailbox"]["email"] if "mailbox" in body else None,
     )
-    if meta["primary"] and isinstance(body.get("name"), str):
+    if primary and isinstance(body.get("name"), str):
         # the primary record's own name (as on the page)
         entry["record_name"] = body["name"]
     if second:
         # the address is the stored one because the login's token cannot be decoded: said beside it, never silent
         entry.update(subaddresses.fallback_field(subaddresses.address_fallback(body)))
     # the first provider's primary login is `claude login`; every other one is logged in by its ID
-    if status not in ("logged_in", "renewing", UNCHECKED) and (second or not meta["primary"]):
+    if status not in ("logged_in", "renewing", UNCHECKED) and (second or not primary):
         entry["next"] = subsummary.login_command(meta["id"])
     if meta.get("duplicate") is True:
         # HOT-39: the account is already a subscription of one of the user's organizations; the selection skips it
@@ -2032,7 +2033,13 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
             body["email"] = email
         revoke_at[0] = PROGRAM_REVOKE_AT
 
-    result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
+    try:
+        result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
+    except PlatformError as error:
+        if error.fields.get("reason") == subaddresses.INCOMPLETE:
+            # the logout is stored: where its login is revoked is said all the same
+            error.fields.update(status="not_logged_in", revoke_at=revoke_at[0], **fallback)
+        raise
     return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0], **fallback}
 
 

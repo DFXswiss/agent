@@ -1175,6 +1175,33 @@ def test_the_primary_record_reaches_every_organization_beyond_one_request(
         assert (code, document["stored"]) == (0, True)
 
 
+@pytest.mark.parametrize("primary", [True, False])
+def test_an_organization_whose_member_key_is_missing_is_named_after_the_login(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, profile: Profile, primary: bool
+) -> None:
+    """Review 1 of #4258: with two organizations the write names the one whose key is here and ends the address stored
+    for the other. The login is stored, and the command says which organization lacks the address and why."""
+    reached, missing = MANY[0], MANY[-1]
+    monkeypatch.setattr(subaddresses, "own_orgs", lambda _account: [reached, missing])
+    monkeypatch.setattr(subaddresses, "_epoch", lambda _account, _org: 1)
+    keys = {reached: bytes(range(32))}
+    monkeypatch.setattr(subaddresses.Opener, "key", lambda _opener, org, _epoch: keys.get(org))
+    held = None if primary else _nameless(hub, account)
+    profile.answer = _profile_of(ACCOUNT)
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", "connect")
+    assert (code, document["error"], document["reason"]) == (1, "hub_refused", "addresses_incomplete")
+    assert (document["cause"], document["orgs"]) == ("no_key", [missing])
+    assert "subscriptions addresses" in document["next"]
+    assert state_of(hub).address_puts == []
+    [put] = state_of(hub).kind_puts if held is None else state_of(hub).puts
+    assert ([item["org_id"] for item in put["addresses"]], "address" in put) == ([reached], True)
+    if held is None:
+        assert stored_body(hub, account)["token"] == TOKEN
+    else:
+        assert (stored(hub, account, held)["email"], state_of(hub).sealed[held]) == (ADDRESS, {reached})
+
+
 @pytest.mark.parametrize("unknown", ["address", "key"])
 def test_sync_makes_no_second_record_while_an_own_one_names_no_account(
     tool: Tool, hub: HubFake, account: User, unknown: str

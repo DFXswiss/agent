@@ -640,10 +640,12 @@ def test_a_refused_address_stops_the_change_before_it_and_not_the_write_it_follo
     named: dict[str, Any] = {"address": own, "addresses": [{"org_id": OTHER_ORG}]}
     subaddresses.store_beyond(account, REC, (4, SIG), email, named)
     assert [(body["version"], len(body["addresses"])) for _path, body in puts(account)] == [(3, 1), (4, 1)]
-    # a write without the owner's address ended none, and one below the limit named every organization
+    # a write without the owner's address ended none
     subaddresses.store_beyond(account, REC, (4, SIG), email, {"addresses": named["addresses"]})
-    subaddresses.store_beyond(account, REC, (4, SIG), email, {"address": own})
     assert len(puts(account)) == 2
+    # one that ended them and named no organization leaves out every one
+    subaddresses.store_beyond(account, REC, (4, SIG), email, {"address": own})
+    assert len(puts(account)) == 3
     account.stale.clear()
     account.answers["/v1/me/subscriptions"] = {"own_addresses": [entry(REC, sealed=[], due=[ORG], version=4)]}
     account.refusals[f"/v1/subscriptions/{REC}/addresses"] = PlatformError("hub_refused", hub_error="forbidden")
@@ -681,6 +683,32 @@ def test_what_a_write_could_not_name_is_compared_with_the_record_the_hub_holds(
             subaddresses.store_beyond(account, REC, (4, SIG), "own@example.com", named)
         assert refused.value.fields == {"reason": "addresses_incomplete", "cause": cause, "orgs": [ORG]}
     assert len(puts(account)) == (1 if cause == "version_conflict" else 0)
+
+
+@pytest.mark.parametrize("cause", ["no_key", "log_chain", None])
+@pytest.mark.parametrize("due", [True, False])
+def test_an_organization_left_out_below_the_limit_is_compared_as_well(cause: str | None, due: bool) -> None:
+    """Review 1 of #4258: far below `MAX_WRITE` a write leaves out an organization whose member key is not here or whose
+    log cannot be read, although it ended that one's stored address. It is named while the hub names it due; a write
+    that named every organization asks the hub nothing."""
+    entries = [entry(REC, sealed=[], due=[OTHER_ORG] if due else [], version=4)]
+    account = Account({"/v1/me/subscriptions": {"own_addresses": entries}})
+    if cause != "no_key":
+        account.members.add(OTHER_ORG)
+    if cause == "log_chain":
+        account.unlogged[OTHER_ORG] = LogUnverifiable("hub_refused", reason=cause)
+    email = "own@example.com"
+    named = subaddresses.address_fields(account, WRITE, email, further=subaddresses.own_orgs(account))
+    left_out = [] if cause is None else [OTHER_ORG]
+    assert [item["org_id"] for item in named["addresses"]] == [org for org in (ORG, OTHER_ORG) if org not in left_out]
+    if cause is not None and due:
+        with pytest.raises(PlatformError) as refused:
+            subaddresses.store_beyond(account, REC, (4, SIG), email, named)
+        assert refused.value.fields == {"reason": "addresses_incomplete", "cause": cause, "orgs": left_out}
+    else:
+        subaddresses.store_beyond(account, REC, (4, SIG), email, named)
+    asked = [] if cause is None else [("GET", "/v1/me/subscriptions")]
+    assert [call[:2] for call in account.calls] == asked
 
 
 @pytest.mark.parametrize("due", ["owner", "org", "both", "nothing"])

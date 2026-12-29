@@ -15,7 +15,8 @@ Without an address nothing is sent (`email_required`), nor without the current m
 (`address_key_missing`). The hub refuses such a write as well (`address_required`, `explain_required`). A change of a
 stored record - name, note, mailbox, use, logout - keeps its account and with it the stored addresses, and brings only
 those of the organizations it is newly released to. A write that brings `address` ends every address stored before and
-names at most `MAX_WRITE` organizations: the others follow right after it (`store_beyond`). Before a record is replaced
+names at most `MAX_WRITE` organizations: the others follow right after it, and one that did not get the address is never
+left out silently while the hub names it due (`store_beyond`). Before a record is replaced
 no stored address is written over: a login of the account the hub already keeps an address of only adds the missing ones
 (`store_missing`), and the address of any other one goes with the write that stores the login.
 
@@ -647,17 +648,19 @@ def store_sealed(
 
 def store_beyond(account: Any, record_id: str, opened: tuple[int, str], email: object, named: dict[str, Any]) -> None:
     """Stores the address of a record that was just written (`opened`: its new version and signature) for the caller's
-    organizations the write itself could not name: a write that brings `address` ends every address stored before and
-    names at most `MAX_WRITE` (`named`: its fields). An organization that did not get it - a refused request, also for a
-    record another write replaced since, a member key that is not here, a log that cannot be read - is compared with
-    what the hub names due of the record by then (`_still_due`): what is due is `addresses_incomplete` with the `cause`
-    and these organizations (`orgs`), and its next step stores them; a record that is gone, or whose later write stored
-    them, is complete."""
-    sent = named.get("addresses", [])
-    if "address" not in named or len(sent) < MAX_WRITE:
+    organizations the write itself did not name: a write that brings `address` ends every address stored before, names
+    at most `MAX_WRITE` and leaves out each one whose member key is not here or whose log cannot be read (`named`: its
+    fields). An organization that did not get it - for one of these reasons or by a refused request, also for a record
+    another write replaced since - is compared with what the hub names due of the record by then (`_still_due`): what
+    is due is `addresses_incomplete` with the `cause` and these organizations (`orgs`), and its next step stores them;
+    a record that is gone, or whose later write stored them, is complete. A write that named every organization asks the
+    hub nothing more."""
+    if "address" not in named:
         return
-    done = {item["org_id"] for item in sent}
+    done = {item["org_id"] for item in named.get("addresses", [])}
     rest = [org for org in own_orgs(account) if org not in done]
+    if not rest:
+        return
     items, unread = _sealed(account, Opener(account), record_id, str(email), rest)
     stored, refused = _put(account, record_id, opened, items, None) if items else ({}, None)
     done.update(stored.get("orgs", []))

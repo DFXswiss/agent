@@ -1053,6 +1053,8 @@ The write itself then names no address, since one that does ends every stored ad
 Another address goes with the write of the login itself, so a refused login leaves every stored address as it was.
 That write, a write by the kind and a move back to a person bring the address, so the tool stores it for the organizations beyond the first 50 right after it.
 What the hub still names due of the record then, whatever kept it from the organization, is `addresses_incomplete` with those organizations; `agent-platform subscriptions addresses` stores them.
+This holds below 50 organizations as well, for one whose member key is missing or whose log cannot be read (amendment of 2026-12-29, from Review 1 of #4258).
+A move back of several subscriptions names the organizations and the cause for each of them, and the items that failed.
 A record whose body names no address is known by the one the hub keeps beside it, and only while it is the record the hub kept that one for.
 The list names a version and no signature, so the tool reads the list after the record and the record once more after the list, and compares again from the start when the signature changed.
 Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.

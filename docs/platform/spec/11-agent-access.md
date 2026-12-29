@@ -696,8 +696,10 @@ commands and options as `agent-platform <group> --help` lists them):
     `sync` writes an unchanged token for that by the rule above; when that write gets no verified address, the answer `unchanged` still names the record, whom it serves and `next`.
     A write by the kind, one that brings another address and a move back to a person bring the first 50 themselves, and the others follow right after it.
     An organization that did not get it then - a refused request, also after a rename or a re-seal in between, a missing member key, a log that cannot be read - is compared with what the hub names due of the record.
+    This holds for every number of organizations; a write that named every one asks nothing more.
     What is still due is `hub_refused` with `addresses_incomplete`, the organizations in `orgs` and why in `cause` (`no_key` for a missing key); a record that is gone, or whose later write stored them, is complete.
-    A move back of several subscriptions moves the others first and then names the ones concerned in `addresses_incomplete`.
+    The change is stored all the same: a `logout` that ends this way still names `status` and `revoke_at`.
+    A move back moves the other subscriptions first and then names in `addresses_incomplete` each one concerned with its `id`, `orgs` and `cause`, and in `failed` the items that ended failed with their reason.
     When the user left an organization or its epoch was raised just before a record is replaced, organizations and keys are read again and the addresses sent once more.
     Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
     A hub that does not know `expected_sig` stores nothing over a stored record (`hub_refused` with `signature_hub_outdated`), by its ID as by its kind, and so for every change of a subscription (`rename`, `note`, `use`, `mailbox`, `logout`): the hub must be updated first.
@@ -1130,6 +1132,7 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry; the subscription logins of every provider, a finding only while none of them can be used), last transition, with `reason` and `next` from fixed lists;
     the logins are judged over every own record, listed or not: one with a valid login that serves a session (as the one of the own sessions or by its use) leaves no finding, a login whose record is only measured is `claude_unused` or `openai_unused`, whose `next` is `subscriptions use` and whose `subscription_ids` name the records, also those the list leaves out;
     here, in `status` and in `subscriptions list` the use the hub mirrors of a record that seals none counts only when the list, read again after the record was opened, still names it and the record has the same signature after that;
+    whether a record is the primary one, which decides the use and the name shown, is likewise what the hub answers with the opened record, never the list row read before;
     a running task is `session_start_stuck` while its newest session has waited more than ten minutes in its start,
     and `prompt_undelivered` while its queue (`GET /v1/tasks/{task}/queue`) holds a prompt for a session that runs no turn (`idle`, `suspended` or `resuming`, by the row's `session_id` among the task's sessions)
     that the hub marks `undelivered` for the reason `not_taken` or `session_paused`,

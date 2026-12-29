@@ -713,7 +713,7 @@ def test_a_refused_address_does_not_stop_a_move_back(
 ) -> None:
     """Review 1 of #4243: the other subscriptions move first, then the refusal names the one whose address is still due
     and the command that stores it. A failure that stops the job names it as well."""
-    _beyond(account, monkeypatch)
+    other = _beyond(account, monkeypatch)
     first, second = sorted([account.own("a@example.com"), account.own("b@example.com")])
     moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
     call = account.hub.call
@@ -729,16 +729,68 @@ def test_a_refused_address_does_not_stop_a_move_back(
     with pytest.raises(PlatformError) as refused:
         orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
     fields = refused.value.fields
-    assert fields["addresses_incomplete"] == [first]
+    assert fields["addresses_incomplete"] == [{"id": first, "orgs": [other], "cause": "forbidden"}]
+    assert not {"orgs", "cause", "failed"} & set(fields)
     assert _own_ids(account) == ({first} if stopped else {first, second})
     assert [rid for rid, _body in account.hub.address_puts] == ([] if stopped else [second])
     if stopped:
         assert (fields["hub_error"], "reason" in fields) == ("unavailable", False)
     else:
-        assert (fields["reason"], fields["cause"]) == ("addresses_incomplete", "forbidden")
+        assert fields["reason"] == "addresses_incomplete"
         assert "subscriptions addresses" in str(refused.value.to_json()["next"])
     states = [item["state"] for item in account.hub.jobs[str(fields["transfer_id"])]["items"]]
     assert states == ["done", "pending" if stopped else "done"]
+
+
+@pytest.mark.parametrize("ending", ["refused", "stopped", "job-unread"])
+def test_a_move_back_names_every_incomplete_record_with_its_cause_and_the_failed_items(
+    account: Account, monkeypatch: pytest.MonkeyPatch, ending: str
+) -> None:
+    """Review 1 of #4258: two records miss an address for different causes, and a third was deleted and created again
+    for another account. The refusal names each with its own cause and the failed item with its reason, also when
+    another failure ends the job or the job cannot be read again."""
+    other = _beyond(account, monkeypatch)
+    _with_key(account)
+    hub = account.hub
+    forbidden, stale, gone, last = sorted(account.own(f"{name}@example.com") for name in "abcd")
+    moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
+    fields = new_header(id=gone, owner=account.org, kind=KIND, version=3, epoch=1, author=account.actor, ts=TS)
+    use = {"pool": False, "orgs": [account.org]}
+    login = {"email": "other@example.com", "kind": "oauth_login", "name": "Other", "token": "other", "use": use}
+    again = seal_credential(account.ok[1], fields, body_json(login), account.signer.sig)
+    causes = {forbidden: "forbidden", stale: "version_conflict"}
+    write, call = hub._item, hub.call
+
+    def replaced(path: str, body: Json) -> Json:
+        if path.endswith(gone) and "record" in body:
+            hub.records[gone] = again
+            raise PlatformError("hub_refused", hub_error="version_conflict")
+        return write(path, body)
+
+    def refusing(method: str, path: str, body: Any = None) -> Json:
+        for record_id, cause in causes.items():
+            if path == f"/v1/subscriptions/{record_id}/addresses":
+                raise PlatformError("hub_refused", hub_error=cause)
+        failed = [item for job in hub.jobs.values() for item in job["items"] if item["state"] == "failed"]
+        if ending == "job-unread" and method == "GET" and "/subscription-transfers/" in path and failed:
+            raise PlatformError("hub_unreachable")
+        return call(method, path, body)
+
+    monkeypatch.setattr(hub, "_item", replaced)
+    monkeypatch.setattr(hub, "call", refusing)
+    hub.fail_item = last if ending == "stopped" else None
+    back = SimpleNamespace(org=account.org, domain=None, dry_run=False, job=moved["transfer"]["id"], back=True)
+    with pytest.raises(PlatformError) as refused:
+        orgsubs.transfer(account, back, None)  # type: ignore[arg-type]
+    named = refused.value.fields
+    assert named["addresses_incomplete"] == [
+        {"id": record_id, "orgs": [other], "cause": cause} for record_id, cause in causes.items()
+    ]
+    assert named["failed"] == [{"id": gone, "provider": None, "state": "failed", "reason": "subscription_replaced"}]
+    assert not {"orgs", "cause"} & set(named)
+    assert named.get("reason") == (None if ending == "stopped" else "addresses_incomplete")
+    assert (hub.records[gone], hub.owners[gone]) == (again, account.org)
+    assert _own_ids(account) == {forbidden, stale, *([] if ending == "stopped" else [last])}
 
 
 def test_a_move_back_stores_the_address_for_every_organization_of_the_person(

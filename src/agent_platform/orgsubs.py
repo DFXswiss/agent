@@ -882,7 +882,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
                 continue
             subscriptions.explain(error)
             raise
-        if target is not None:  # the person's organizations beyond the ones a single write names
+        if target is not None:  # the person's organizations this write did not name
             subaddresses.store_beyond(account, record_id, (version + 1, str(record["sig"])), email, named)
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
@@ -1047,8 +1047,8 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     """Move every pending item of the job, one request each; the job's status afterwards. Every entry of `items` names
     its `provider` as `moved` does (`_stored`), null when an older hub sends none. A record that moved but whose address
     did not reach every organization of the person (`subaddresses.INCOMPLETE`) does not stop the others: the refusal is
-    raised once every item had its turn. It, and any other one that ends the loop before, names these records in
-    `addresses_incomplete`."""
+    raised once every item had its turn. It, and any other one that ends the loop before, names these records and the
+    items that failed (`_unfinished`)."""
     view = _job(account, org, job)
     direction = view["transfer"].get("direction")
     target = None if direction == "to_org" else account.user_id
@@ -1058,25 +1058,40 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
         if isinstance(item, dict) and item.get("state") == "pending"
     ]
     moved: list[dict[str, Any]] = []
-    due: list[str] = []
-    refused: PlatformError | None = None
+    due: list[dict[str, Any]] = []
     for record_id in pending:
         try:
             moved.append(_move(account, org, job, record_id, target))
         except PlatformError as error:
             if error.fields.get("reason") == subaddresses.INCOMPLETE:
-                due.append(record_id)
-                refused = refused or error
+                due.append({"id": record_id, "orgs": error.fields["orgs"], "cause": error.fields["cause"]})
                 continue
-            if due:
-                error.fields[subaddresses.INCOMPLETE] = due
+            error.fields.update(_unfinished(account, org, job, moved, due))
             raise
-    if refused is not None:
-        refused.fields[subaddresses.INCOMPLETE] = due
-        raise refused
+    if due:
+        named = _unfinished(account, org, job, moved, due)
+        raise PlatformError("hub_refused", reason=subaddresses.INCOMPLETE, **named)
     final = _job(account, org, job)
     items = [{"provider": None, **item} if isinstance(item, dict) else item for item in final["items"]]
     return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
+
+
+def _unfinished(
+    account: Account, org: str, job: str, moved: list[dict[str, Any]], due: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """What a refusal of `_resume` says beside its reason, each field only with an entry: in `addresses_incomplete`
+    every record that moved while its address is still due, with its own `orgs` and `cause`, and in `failed` the items
+    that ended failed, as `moved` names them. The hub's stored reason counts (`_stored`); when the job cannot be read
+    now, the one this command met, since the refusal itself must not be lost."""
+    named: dict[str, Any] = {subaddresses.INCOMPLETE: due} if due else {}
+    failed = [entry for entry in moved if entry.get("state") == "failed"]
+    if failed:
+        try:
+            items = _job(account, org, job)["items"]
+        except PlatformError:
+            items = []
+        named["failed"] = _stored(failed, items)
+    return named
 
 
 def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:
