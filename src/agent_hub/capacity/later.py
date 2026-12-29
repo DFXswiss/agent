@@ -65,7 +65,9 @@ elsewhere on the ticket (`ENDS_SQL`) and keeps the answer in memory (`Found`). T
 delivers the kept answer and closes the ticket. It does so only while
 the ticket is as the worker left it (`retry_at` is the time of that judgement, which every later judgement, refusal or
 placement replaces) and for `starts.RETRY`, as long as every judgement of a ticket stands; an older one is made anew,
-since the devices may have changed. A hub that restarted has none and judges again. A run that used up its attempts
+since the devices may have changed. The end of an unstarted placement such a judgement withdrew (`work.withdraw`) is not
+taken back: else the next poll found that placement alive and waited for it, and its target could still start the VM of
+a start that ended. A hub that restarted has none and judges again. A run that used up its attempts
 needs no judgement: they never come back, so `left` ends its ticket itself, after it settled an attempt whose lease ran
 out, as the poll without the lock does.
 
@@ -183,9 +185,12 @@ STILL_REFUSED_SQL = (
 )
 """The ticket is as `left` wrote the refusal: no later poll was judged since."""
 ENDED_SQL = (
-    "SELECT reason, room_elsewhere FROM hub.work_start"
-    " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s"
+    "SELECT w.reason, w.room_elsewhere, w.seq, w.memory_mib, w.disk_mib, EXISTS (SELECT 1 FROM hub.work_placement p"
+    f" WHERE p.work_start = w.seq AND p.state = 'cancelled' AND p.reason = '{work.WITHDRAWN}' AND p.ended_at = %s)"
+    " FROM hub.work_start w WHERE w.session_id = %s AND w.ticket = %s AND w.caller = %s AND w.kind = %s"
 )
+"""What a final judgement wrote on the ticket, read before it is taken back, and whether it withdrew the ticket's
+unstarted placement (`agent_hub.workplace.store.withdraw`; one probe of `work_placement_ticket`)."""
 ENDS_SQL = (
     "UPDATE hub.work_start SET retry_at = %s, reason = COALESCE(%s, reason),"
     " room_elsewhere = COALESCE(%s, room_elsewhere),"
@@ -197,6 +202,11 @@ elsewhere, and the time the backstop counts from. That stays only when the judge
 (`starts.BOUNDED`; `reason` in the `CASE` is still that one, as the rollback restored it), else the wait began with
 this judgement, as `starts._rollout` counts it: a hub that lost the kept answer never ends the start for a wait that
 was none."""
+WITHDRAWN_SQL = (
+    "UPDATE hub.work_start SET target = NULL, granted_at = NULL, memory_mib = %s, disk_mib = %s"
+    " WHERE seq = %s AND closed_at IS NULL"
+)
+"""A ticket whose placement a final judgement withdrew names no target any more and has its caller's size again."""
 VOID_SQL = "UPDATE hub.work_start SET target = NULL, granted_at = NULL WHERE seq = %s"
 """A lapsed grant is void once its ticket was judged, as on the judged path."""
 
@@ -495,10 +505,17 @@ def judge(
             leave=False,
         )
         if answer["state"] == starts.IMPOSSIBLE:
-            ended.append(db.execute(ENDED_SQL, key).fetchone() or (None, None))
+            row = db.execute(ENDED_SQL, (now, *key)).fetchone()
+            assert row is not None  # its row was there (`starts.there`), and `hub.work_start` keeps its rows
+            ended.append(row)
             raise psycopg.Rollback(judgement)
     if ended:
-        db.execute(ENDS_SQL, (now, *ended[0], sorted(starts.BOUNDED), now, *key))
+        reason, elsewhere, seq, memory, disk_need, withdrew = ended[0]
+        db.execute(ENDS_SQL, (now, reason, elsewhere, sorted(starts.BOUNDED), now, *key))
+        if withdrew:
+            # the end of the placement stays (module docstring), under the ticket's row, which `ENDS_SQL` just took
+            db.execute(WITHDRAWN_SQL, (memory, disk_need, seq))
+            work.withdraw(db, seq, now)
         return Found(now, now, answer)
     return Found(now, now + starts.RETRY, answer) if HELD_BACK in answer else None
 

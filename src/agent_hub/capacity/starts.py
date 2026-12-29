@@ -211,7 +211,7 @@ docstring "Several grants per device"), its reported RAM does not cover the star
 not fit now (`disk`), the task's release to another device was asked (`moving`), or the device refused its grant
 physically (`refused`). A ticket not judged yet has none. The answer `waiting` of a judgement of the kinds `work` and
 `ci` names it with the figures of the caller's device in the added field `held_back` (ML-16, `agent_hub.capacity.held`);
-a poll answered before its retry time carries none, and the runner keeps the last one it got."""
+the hub's worker judges after an answer, so the polls after that judgement carry it (`agent_hub.capacity.later`)."""
 WAIT = "wait"
 """The reason of the answer `impossible` when the backstop ended a wait (`BACKSTOP`); `disk` when no device can ever
 hold the size."""
@@ -1569,7 +1569,7 @@ def _unoffered_placed(
 
 class _Judge(Exception):
     """The ticket must be judged after all (its retry time passed and its task is not held): `_unjudged` rolls its
-    savepoint back, so the request holds no row again before it takes the placement lock."""
+    savepoint back, and the request leaves the judgement to the worker (`agent_hub.capacity.later`)."""
 
 
 def _unjudged(  # noqa: PLR0911 - a new, closed, placed, due and held ticket answer apart
@@ -1710,8 +1710,7 @@ def _unjudged_run(  # noqa: PLR0911 - a new, due, ended, answered and held ticke
     ticket carries that one's attempt (`_carried`), a ticket before its retry time its wait: none of them grants or
     places, as the report and the cancel of an attempt write its rows without that lock. A new ticket, and every other
     open one whose retry time has passed, go to the judged path (`_dispatch_run` under the lock); one that became due
-    after the unlocked read is handed over the same way, after the savepoint is rolled back, so the request takes the
-    placement lock while it holds no row. While another transaction holds the ticket's row (a report, a judgement) its
+    after the unlocked read is handed over the same way, after the savepoint is rolled back. While another transaction holds the ticket's row (a report, a judgement) its
     attempt is answered as an unlocked read finds it, under the task's and the session's rows and only to a request of
     the ticket's own operation, cores, model access and vault items (`same`); `Ended` when the session is over then, the
     attempt is over and waits to be settled (`runplace.overdue`), or one of those two rows is held as well and the

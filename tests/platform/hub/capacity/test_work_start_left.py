@@ -11,6 +11,7 @@ import pytest
 
 from agent_hub.capacity import later, starts
 from agent_hub.scheduler import occupancy
+from agent_hub.workplace import store as work
 from tests.platform.hub.capacity.test_moves import Moves
 from tests.platform.hub.capacity.test_work_start import waits
 from tests.platform.hub.capacity.test_work_start_disk import M6_WITH_POOL, MINI_FULL, rollout
@@ -25,6 +26,7 @@ from tests.platform.hub.capacity.test_work_start_later import (
     scene,
     start,
 )
+from tests.platform.hub.capacity.test_work_start_placed import report
 
 __all__ = ["scene"]
 
@@ -118,6 +120,37 @@ def test_the_next_poll_tells_every_other_end_of_a_judgement(  # noqa: PLR0917 - 
     assert by_the_worker(judging, 1), judging
     if state == starts.IMPOSSIBLE:
         assert found.row("closed_at IS NOT NULL") == (True,)
+
+
+@pytest.mark.parametrize("state", ["placed", "accepted"])
+def test_a_start_that_ends_impossible_keeps_the_end_of_the_placement_it_had(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """The hub no longer places the start (`work_vm_anywhere` went off) and no device can ever hold it: its judgement
+    withdraws the placement that has not started and answers `impossible`. Red before: the worker took both back, so
+    every later poll waited for that placement, and its target could still start the VM."""
+    found = start(scene, "placed")
+    scene.desk.online(scene.short, NEVER)
+    found.post()
+    later.wait()
+    answer = found.post().json()
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    placement = answer["placement_id"]
+    if state == "accepted":
+        assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
+    own = found.row("memory_mib")[0]
+    scene.desk.execute("UPDATE hub.work_start SET memory_mib = memory_mib + 1024")  # the size of another class
+    monkeypatch.setattr("agent_hub.workplace.store.anywhere", lambda *_: False)
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    scene.desk.online(scene.short, NEVER)
+    scene.desk.online(scene.room, NEVER)
+    assert later.POLL_AFTER in found.post().json()
+    later.wait()
+    assert scene.desk.rows("SELECT state, reason FROM hub.work_placement") == [("cancelled", work.WITHDRAWN)]
+    assert found.row("target, granted_at, memory_mib, closed_at") == (None, None, own, None)
+    assert report(scene, scene.room, placement, "started").json() == {"state": "cancelled"}
+    assert found.post().json()["state"] == starts.IMPOSSIBLE
+    assert found.row("closed_at IS NOT NULL") == (True,)
 
 
 @pytest.mark.parametrize("kind", ["work", "placed"])
