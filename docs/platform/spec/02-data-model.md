@@ -1948,6 +1948,14 @@ The backup exports none of them: a restored hub projects its audit again.
     The migration names the creator of every organization that is not private while that person is an active admin; those rows have no `set_by` and no audit row.
     Never deleted (rule E-66), every update kept in `row_history`.
     `merge_request.origin` gains `owner`: the hub's own order of such a pull request of a core repository without a link to a task, once per head and again only after a refusal whose reason passes, at most three per head, each with the key of its attempt (partial index `merge_request_owner_head` on (`org_id`, `repo`, `number`, `head_sha`) WHERE `origin` = 'owner')
+    `merge_request.owner_exempt` boolean NOT NULL DEFAULT false (hub migration `20261229120000_owner_head_writes`): the request's last assessment lifted such a person's exemption, so the executor asks that person's authority again right before the write and at each look in GitHub's merge queue (ADR-695 addendum of 2026-12-29, `merging.executor._owner_gone`)
+- Table: `core_head_write`
+  - Columns: PK `operation_id`, `org_id`, `task_id`, `repo_id` → `core_repo` NULL, `branch` text NULL (1 to 255 bytes), `head_sha` text NULL (40 or 64 hex), `open` boolean, `at` timestamptz; `repo_id`, `branch` and `head_sha` are all set or all NULL, and NULL exactly when `open`
+  - Indexes: (`repo_id`, `branch`, `at`) INCLUDE (`task_id`) WHERE NOT `open`, (`repo_id`, `head_sha`) INCLUDE (`task_id`) WHERE NOT `open`, (`org_id`, `at`) INCLUDE (`task_id`) WHERE `open`
+  - Notes: the head a succeeded `github.push` or `github.rebase` of a session published (ADR-695 addendum of 2026-12-29, hub migration `20261229120000_owner_head_writes`, `agent_hub.automerge.heads`): the listed core repository, branch and head its `succeeded` transition named (`written`), or `open` when it named none, so the hub cannot know which pull request the write changed.
+    A merge owner's exemption (`owners.HEAD_FREE`) does not hold while a task of anybody else wrote the pull request's branch or head, or such a write of the organization is still open.
+    A row with a head is never changed; an open row is deleted once the operation's involvement row attributes the write (`contexts.involvement.register`), kept in `row_history`.
+    `repo_id` and `branch` are plain text as in the involvement rows of a core repository (ADR-1137 section 6)
 - Table: `step_confirmation`
   - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL,
     `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3819) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);

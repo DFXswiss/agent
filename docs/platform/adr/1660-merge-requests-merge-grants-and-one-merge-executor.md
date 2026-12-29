@@ -125,6 +125,8 @@ What existed before this decision:
     `task_closed` when the workgroup has no link of the pull request that auto-merge would still take (owned by an open task, without an outcome, not ended; a task that only read the pull request owns none), `no_merge_account` when the workgroup has no merge account.
     `link_conditions` when a link of the pull request has conditions of its own (approvals, named checks, a quiet time).
     The executor does not judge those conditions: auto-merge decides such a link of an open task at every report;
+  - for a request of the origin `owner`, a merge owner's pull request without a link (ADR-695 addendum of 2026-12-29), the same probes: `link_opened` when a link of any workgroup that auto-merge would take is open again (that link decides then), `no_merge_account` when the organization's default workgroup has no merge account, `link_conditions` when a link of the pull request has conditions of its own;
+  - `owner_changed` puts a request back to `queued` without an attempt when its assessment lifted a merge owner's exemption and that person's authority no longer holds the pull request right before the write or at a look in GitHub's merge queue (ADR-695 addendum of 2026-12-29); its next claim assesses the head again under the rules of everybody else;
   - `pull_unknown` when the hub's reader no longer holds the pull request linked to the workgroup;
   - `not_open` or `base_mismatch` when the pull request closed, merged by someone else or changed its base;
   - `stale_head` when the pull request's head in the hub's reader is no longer the pinned head;

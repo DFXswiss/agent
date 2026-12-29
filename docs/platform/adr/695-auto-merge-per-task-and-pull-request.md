@@ -843,6 +843,40 @@ Reads: index probes on the rows of one pull request in the statements that decid
 Data: hub migration `20261228161500_org_merge_owner`; its seed takes the creator of each organization that is not private while that person is an active admin of it (a private organization and a creator who is no longer an active admin are skipped), and its rows have no `set_by` and no audit row.
 There is no new feature switch, since the owner asked for none; there is no web page in this order, the routes and the agent tool carry the setting.
 
+## Addendum of 2026-12-29: the exemption holds only for the owner's own heads and live authority
+
+Review 2 of #3829 found three ways in which the exemption of the addendum of 2026-12-28 could reach a merge that is not the owner's.
+The exemption itself stays as decided: `protected_path`, `not_admin` and `not_eligible` fall away for such a person's pull request, and every other condition of the merge stays.
+It never reaches anybody else and never drops a condition.
+Where the hub cannot decide a case, it falls back to the rules that hold for everybody else, with the reason those rules name, and decides again by itself as soon as it can know.
+
+**Heads written by somebody else** (`agent_hub.automerge.heads`, `owners.HEAD_FREE`, table `hub.core_head_write`).
+A device registers the pull request of a push or rebase only once it found it, and that of another task only after two days (`RESOLVE_WINDOW` of the runner).
+Until then a member's push to the owner's branch still counted as the owner's.
+So a device now ties every succeeded push and rebase to its repository, branch and head with the operation's `succeeded` transition (`written`, 03-api.md), and the hub keeps it in the same transaction as the operation's end.
+A head of a listed core repository of the core organization gets a row with the repository, branch and head; any other repository, and a rebase that moved nothing, gets none (`{}`).
+A transition without `written` - a runner from before, or one that has not read the hub's list of core repositories yet - gets an `open` row: the hub cannot know which pull request the write changed.
+An open row ends when the operation's involvement row attributes the write; the hub then decides the waiting pull requests again at once (`hubdecide.again`).
+The exemption holds only while no task of anybody else published a head on the pull request's branch since two days before it was opened, nor its current head, and no such write of the organization from that time on is still open.
+More than `owners.OPEN_MAX` (20) tasks with open writes in that window are more than one statement asks one by one within 100 ms, so the exemption does not hold then either.
+An open write of a runner from before whose push named no pull request stays open; it holds only pull requests opened up to two days after it, and only under the rules of everybody else.
+A push directly on GitHub, outside the platform, still writes no row, as the addendum of 2026-12-28 says.
+
+**Without a link** (`unlinked`, `merging.requests.owner_hold`).
+A link's own conditions - required approvals, a quiet time, named checks - survive its task.
+The path without a link judges none of them, so they hold the pull request with the reason `link_conditions`, at the decision and at the executor's last check, as for a merge the orchestration handed over (`COORDINATOR_HOLD`).
+The executor also asks for the merge account of the organization's default workgroup and for a link that is open again: such a link takes precedence, and the request ends `link_opened`, so the link's own decision follows with its conditions.
+
+**Live authority** (`merging.executor._owner_gone`, `owners.holds`, column `hub.merge_request.owner_exempt`).
+An assessment that lifted the exemption (`Assessment.owned`) is written only while the person's authority still holds the pull request right before the write: a merge owner whose row ended, who is no admin any more, or whose head somebody else wrote, holds it no longer.
+The request keeps that it rests on the exemption, so each look at it in GitHub's merge queue asks again and takes it out of the queue when the authority ended.
+Then it goes back to `queued` without an attempt, with the reason `owner_changed`, and its next claim assesses the head again under the rules of everybody else.
+This holds for every origin whose assessment lifted the exemption: auto-merge, a merge order, the path without a link and the records outside the core repositories.
+
+Reads: three ranges of partial indexes that carry the task, each distinct task by its keys, inside the statements that decide already; one probe of the request's key and one of the pull request's keys in the executor's checks (ADR-1191, `test_merge_owners_timing.py`).
+Data: hub migration `20261229120000_owner_head_writes`, additive: the table `hub.core_head_write` and the column `hub.merge_request.owner_exempt` with the default false.
+There is no new feature switch; the owner asked for none.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →

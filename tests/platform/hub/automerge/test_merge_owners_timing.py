@@ -12,7 +12,10 @@ requests of the hub's own pass on 1,000 heads:
 - `unlinked.ROW` of one pull request;
 - `owners.CORE` and `owners.ADMIN_OR_OWNER` where they sit: `holds.FACTS` in `hubfacts._KEPT_MANY`, `mergerules.FACT`
   and `ADMIN_OR_OWNER` in `reads._ROWS` (a report of 100 links) and the question of `prflow.ready._by_admin`;
-- the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back).
+- the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
+- with `PUSHES` published heads on the branch of every finished pull request and the open writes of `owners.OPEN_MAX`
+  tasks (`HEADS`, ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_FREE` in them, and by themselves
+  `owners.holds`, `merging.requests.owner_hold`, `heads.published` and `heads.attributed` (`heads_of`).
 
 The maximum, 99th percentile and median are printed only as an aid for reports; every call is asserted below 100 ms
 and every hub statement of the test is held to 100 ms by `tests/platform/hub/statement_budget.py`."""
@@ -26,7 +29,10 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, owners, reads, selfmerge, unlinked
+from agent_hub.automerge import heads, hubdecide, hubfacts, owners, reads, selfmerge, unlinked
+from agent_hub.crypto.ids import uuid7
+from agent_hub.merging import requests as merge_requests
+from agent_hub.outbox import bodies
 from agent_hub.prflow import ready as prflow_ready
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
 from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED, SEEDED, role, timed
@@ -64,7 +70,32 @@ WHERE p.org_id = %(org)s AND p.number %% 4 = 0 AND p.number <= 80
 """
 """The merge owners, their accounts, the mirror's rows and the ended requests of the hub's own pass (module
 docstring)."""
-OWNED_TABLES = ("hub.org_merge_owner", "hub.org_member", "hub.github_account", "hub.gh_pull", "hub.merge_request")
+PUSHES = 10
+"""The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
+HEADS = f"""
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, open, at)
+SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id
+  AND ct.number = p.number ORDER BY ct.at LIMIT 1), p.repo_id, COALESCE(p.head, 'feature-' || p.number),
+  CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END, false,
+  %(now)s - make_interval(mins => a)
+FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, open, at)
+SELECT {V7}, %(org)s, t.task_id, true, %(now)s - make_interval(secs => a)
+FROM (SELECT DISTINCT task_id FROM hub.core_pull_task WHERE org_id = %(org)s ORDER BY task_id
+  LIMIT {owners.OPEN_MAX}) t
+CROSS JOIN generate_series(1, 100) a
+"""
+"""The heads the owners' tasks published (ADR-695, addendum of 2026-12-29): `PUSHES` on the branch of every finished
+pull request, one of them its head, and 100 open writes of each of `owners.OPEN_MAX` tasks within the window, the most
+`owners.HEAD_FREE` asks one by one (each distinct task once)."""
+OWNED_TABLES = (
+    "hub.org_merge_owner",
+    "hub.org_member",
+    "hub.github_account",
+    "hub.gh_pull",
+    "hub.merge_request",
+    "hub.core_head_write",
+)
 
 
 def links(owner: psycopg.Connection[Any], org: str, count: int) -> list[tuple[str, int, str]]:
@@ -98,6 +129,55 @@ def selections(hub: Any, now: Any, name: str, measured: dict[str, list[float]], 
             measured[f"{name}, hub_self_merge {on}"] = timed(lambda c=connection: hubdecide._unlinked(c, now, None))
 
 
+def heads_of(
+    owner: psycopg.Connection[Any],
+    connection: psycopg.Connection[Any],
+    org: UUID,
+    scene_: Any,
+    one: tuple[UUID, int, Any],
+    now: Any,
+    measured: dict[str, list[float]],
+) -> None:
+    """The statements of the addendum of 2026-12-29 by themselves: the live question of the executor
+    (`owners.holds`), the probes of a request without a link (`requests.owner_hold`), and the writes of a published
+    head, of an open write and of its attribution, each in a transaction that is rolled back."""
+    [(name,)] = owner.execute("SELECT full_name FROM hub.core_repo WHERE id = %s", (one[0],)).fetchall()
+    keys: dict[str, Any] = {"org": org, "repo": str(name), "number": int(one[1])}
+    assert isinstance(owners.holds(connection, **keys), bool)
+    measured["owners.holds (executor._owner_gone)"] = timed(lambda: owners.holds(connection, **keys))
+    wg = UUID(str(scene_.wg))
+    measured["requests.owner_hold"] = timed(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
+    [(task,)] = owner.execute(
+        "SELECT task_id FROM hub.core_head_write WHERE org_id = %s AND open LIMIT 1", (org,)
+    ).fetchall()
+    head = bodies.WrittenHead(repo=str(name), branch="feature-new", head_sha="d" * 40)
+
+    def published(given: bool) -> None:
+        with connection.transaction(force_rollback=True):
+            heads.published(
+                connection,
+                operation=UUID(uuid7()),
+                org=org,
+                task=task,
+                kind="github.push",
+                written=head if given else None,
+                given=given,
+                at=now,
+            )
+
+    measured["heads.published, a head rolled back"] = timed(lambda: published(True))
+    measured["heads.published, an open write rolled back"] = timed(lambda: published(False))
+    [(ended,)] = owner.execute(
+        "SELECT operation_id FROM hub.core_head_write WHERE org_id = %s AND open LIMIT 1", (org,)
+    ).fetchall()
+
+    def attributed() -> None:
+        with connection.transaction(force_rollback=True):
+            assert heads.attributed(connection, ended)
+
+    measured["heads.attributed, rolled back"] = timed(attributed)
+
+
 @pytest.mark.timing
 def test_the_statements_of_the_merge_owners_stay_below_100_ms(
     checkpoints: Checkpoints,
@@ -112,7 +192,7 @@ def test_the_statements_of_the_merge_owners_stay_below_100_ms(
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
     role(owner, scene_, "admin")  # the seed's tasks belong to one person, a merge owner below
-    for statement in OWNED.split(";"):
+    for statement in (*OWNED.split(";"), *HEADS.split(";")):
         if statement.strip():
             owner.execute(statement, values)
     quiet(migrated_db, *SEEDED, *OWNED_TABLES)
@@ -164,6 +244,7 @@ def test_the_statements_of_the_merge_owners_stay_below_100_ms(
                 owners.put(connection, org_id, UUID(str(scene_.admin.id)), person, now=now)
 
         measured["owners.put, an end rolled back"] = timed(saved)
+        heads_of(owner, connection, org_id, scene_, one, now, measured)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {

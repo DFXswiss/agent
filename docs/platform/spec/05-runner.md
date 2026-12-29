@@ -2935,6 +2935,11 @@ Deltas of different subscriptions are not merged.
   due again, and the device sets no default (ADR-820 §4, §5).
   The hub is released before the runners (ADR-027, additive), so an older hub only delays the registrations until its
   release.
+  The head of a write (ADR-695 addendum of 2026-12-29): a push or rebase does not wait for its pull request to be tied
+  to its head; its `succeeded` transition names `written` (`involvement.written`, `operations.pipeline`): the
+  repository, branch and head for a listed core repository of the core organization of the hub's newest list in this
+  process (`LAST_CORE`), `{}` for any other repository or an up-to-date rebase, and nothing while the process has read
+  no list yet, which leaves the write open at the hub until its involvement row attributes it.
   A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff
