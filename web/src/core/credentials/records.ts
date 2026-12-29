@@ -20,7 +20,7 @@
 // - `openRecord`: owner = the user, kind as asked, author the user, a device the verified logs entitle to the user's
 //   `CK` or the user's active, not revoked agent (ADR-082 section 9.5; a caller may widen this, `AuthorKeys`), signature, `CK` of the record's epoch, and a body exactly as
 //   `contracts/credentials/<kind>.json` allows it (`params_invalid` otherwise); a subscription also with any mailbox of
-//   its own and with fields of a later version (`readableBody`), which a change never drops (`NOT_WRITTEN_WHOLE`).
+//   its own and with fields of a later version (`readableBody`), which a change never drops (`wholeRefusal`).
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
 //   the stored version, only over the record that was read first (`ReadFirst`): another one in its place is
@@ -63,6 +63,7 @@ import {
   hasSignature,
   type Held,
   heldOf,
+  NEWER_RECORD,
   NOT_WRITTEN_WHOLE,
   signedAt,
   SUBSCRIPTION_REPLACED,
@@ -616,6 +617,21 @@ export function readableBody(kind: CredentialKind, body: unknown): body is Recor
   return validBody(kind, login) && (mailbox === undefined || isMailboxBody(mailbox));
 }
 
+/** Why a change of the opened `body` of a subscription (`readableBody`) is not written, null for one of the contract,
+ *  which this client writes back whole: `NOT_WRITTEN_WHOLE` when its own mailbox alone holds more, so the change can be
+ *  made once that mailbox is removed, else `NEWER_RECORD`. */
+export function wholeRefusal(kind: CredentialKind, body: Readonly<Record<string, unknown>>): string | null {
+  const { mailbox: _mailbox, ...login } = body;
+  if (validBody(kind, body)) return null;
+  return validBody(kind, login) ? NOT_WRITTEN_WHOLE : NEWER_RECORD;
+}
+
+/** Whether a device can sign in with the own mailbox of an opened subscription: every device reads it with its password
+ *  (`mailbox_fields` of `agent_runner.login.automation`), none with the provider's sign-in (`oauth`). Without one the
+ *  login of the subscription is by link and code. */
+export const mailboxSignsIn = (mailbox: unknown): boolean =>
+  isRecord(mailbox) && typeof mailbox.imap_password === 'string';
+
 /** Where the login of a subscription comes from: what its record says, a login a device made (`oauth_login`), or
  *  `pasted_token` for a record that says nothing. */
 export type LoginOrigin = SubscriptionOrigin | NonNullable<ProgramSubscriptionBody['kind']> | 'pasted_token';
@@ -635,7 +651,7 @@ export type Summary =
       readonly expiresAt: string | null;
       /** Why the login ended whatever its expiry says, null while the record names no such reason. */
       readonly relogin: NonNullable<ProgramSubscriptionBody['relogin']> | null;
-      /** The record holds its own mailbox; absent without one. */
+      /** The record holds an own mailbox a device can sign in with (`mailboxSignsIn`); absent otherwise. */
       readonly mailbox?: true;
       /** No device gives it to its person's own sessions (`leavesOwnOut`); else absent. */
       readonly ownSessions?: false;
@@ -672,7 +688,7 @@ export function summarize(kind: CredentialKind, body: unknown, owner: string | n
       origin: login.kind ?? (relogin === null ? 'pasted_token' : null),
       expiresAt: login.expires_at ?? null,
       relogin,
-      ...(value.mailbox !== undefined && { mailbox: true }),
+      ...(mailboxSignsIn(value.mailbox) && { mailbox: true }),
       ...(owner !== null && leavesOwnOut(kind, value, owner) && { ownSessions: false }),
     };
   }
@@ -965,7 +981,7 @@ const KEPT: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 /** `body` with the words of the stored record it replaces (`KEPT`) and with nothing else: one with a name and no use
  *  may be measured only, so a new token never releases it to the own sessions. A record that does not open is
  *  replaced, as a device's login does it, unless only a missing log keeps it closed: then nothing is stored, so no
- *  word is lost; nor is anything over one that cannot be written back whole (`NOT_WRITTEN_WHOLE`). */
+ *  word is lost; nor is anything over one that cannot be written back whole (`wholeRefusal`). */
 async function withKept(
   context: RequestsContext,
   kind: CredentialKind,
@@ -983,7 +999,8 @@ async function withKept(
     if (openCode(error) === 'author_not_writer' && logsIncomplete(orgs, ids)) throw error;
     return body;
   }
-  if (!validBody(kind, previous)) refuse(NOT_WRITTEN_WHOLE);
+  const refusal = wholeRefusal(kind, previous as Record<string, unknown>);
+  if (refusal !== null) refuse(refusal);
   const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => KEPT.includes(name));
   return { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
 }

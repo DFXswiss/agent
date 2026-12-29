@@ -133,14 +133,15 @@ describe('a move to an organization', () => {
   ] as const)('leaves one of %s that holds more than its contract where it is, both ways', async (provider, login) => {
     const w = await filled();
     const program = provider === 'openai';
-    for (const extra of [...MAILBOX_FORMS.map(({ mailbox }) => ({ mailbox })), ...LATER_FIELDS.map((one) => one.extra)])
+    const wide = [...MAILBOX_FORMS.map(({ mailbox }) => ({ extra: { mailbox }, alone: true })), ...LATER_FIELDS];
+    for (const { extra, alone } of wide)
       for (const own of [true, false]) {
         const content = login({ email: 'further@example.com', ...extra });
         await w.put(FURTHER, content, { program, own });
         const move = own
           ? moveToOrg(w.t.context, w.t.org, { provider, id: FURTHER })
           : moveBack(w.t.context, w.t.org, provider, FURTHER);
-        await expect(move).rejects.toMatchObject({ code: 'not_written_whole' });
+        await expect(move).rejects.toMatchObject({ code: alone ? 'not_written_whole' : 'newer_record' });
         expect([w.owner(FURTHER), await w.opened(FURTHER)]).toEqual([own ? 'me' : 'org', content]);
       }
     expect([w.jobs.size, writes(w)]).toEqual([0, []]);

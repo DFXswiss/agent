@@ -30,7 +30,8 @@
 // - `changeSubscription`: an own subscription of either provider opened, changed and sealed again under the newest own
 //   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
 //   (`mirrorOfUse`); one retry after a concurrent write. Only a body of the contract is written: a change of a record
-//   that holds more is `not_written_whole`, but the removal of its own mailbox where that alone holds it. The user's primary record of either provider is written by
+//   that holds more is `newer_record`, or `not_written_whole` where its own mailbox alone holds it, which can then be
+//   removed here. The user's primary record of either provider is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`) or ended it (`logout`), so neither a new name or note nor a
 //   logout ever counts as a new login.
@@ -79,11 +80,13 @@ import {
   isProgramSubscriptionBody,
   isSubscriptionBody,
   listOwnKeys,
+  mailboxSignsIn,
   namedPart,
   type OwnKey,
   ownKeys,
   readableBody,
   sealingKey,
+  wholeRefusal,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
 import { hasWords, isUseOf, MAX_ORGS, soleUse, type SubscriptionUse } from './use';
@@ -191,7 +194,7 @@ export interface SubscriptionReading {
   readonly windowResetsAt: string | null;
 }
 
-export interface Subscription {
+export interface Subscription extends HeldMailbox {
   readonly id: string;
   /** Null when the hub names a provider this version does not know (`listedProvider`); never of a record that opened. */
   readonly provider: Program | null;
@@ -213,8 +216,6 @@ export interface Subscription {
   readonly reading: SubscriptionReading | null;
   /** Why its newest measurement failed, also beside a reading (`failureOf`). */
   readonly failure: Failure | null;
-  /** The address of the subscription's own mailbox (never its password), null without one. */
-  readonly mailbox: string | null;
   /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
   readonly owned?: OrgOwned;
   /** When the read of the list that brought this record was started (`subscriptions/order.ts`); a copy of the row keeps
@@ -365,12 +366,27 @@ export const kindOfProvider = (provider: Program): typeof KIND | typeof PROGRAM_
 
 /** Whether `body` passes the contract of its provider's records: what this client writes. A stored one is read by
  *  `readableBody`. */
-export const isBodyOf = (provider: Program, body: unknown): body is Record<string, unknown> =>
+const isBodyOf = (provider: Program, body: unknown): body is Record<string, unknown> =>
   provider === 'openai' ? isProgramSubscriptionBody(body) : isSubscriptionRecord(body);
 
-/** The address of the own mailbox an opened body holds, in whatever form (`readableBody`); null without one. */
-export const mailboxAddress = (body: Readonly<Record<string, unknown>>): string | null =>
-  isRecord(body.mailbox) ? textOr(body.mailbox.email) : null;
+/** The own mailbox of a subscription as the pages know it. */
+export interface HeldMailbox {
+  /** The address of the subscription's own mailbox (never its password), in whatever form (`readableBody`); null
+   *  without one. */
+  readonly mailbox: string | null;
+  /** No device can sign in with that mailbox (`mailboxSignsIn`): the login is by link and code, and there is nothing to
+   *  check; absent otherwise. */
+  readonly mailboxShut?: true;
+}
+
+export const heldMailbox = ({ mailbox }: Readonly<Record<string, unknown>>): HeldMailbox => ({
+  mailbox: isRecord(mailbox) ? textOr(mailbox.email) : null,
+  ...(mailbox !== undefined && !mailboxSignsIn(mailbox) && { mailboxShut: true as const }),
+});
+
+/** Whether the login of a subscription signs in with its own mailbox: then it is automatic, whoever starts it. */
+export const logsInByMailbox = ({ mailbox, mailboxShut }: HeldMailbox): boolean =>
+  mailbox !== null && mailboxShut !== true;
 
 /** The address the body of a record names: the second provider's login may name it in its token (`programEmail`). */
 export const emailOf = (provider: Program, body: Readonly<Record<string, unknown>>): string | null =>
@@ -480,7 +496,7 @@ export async function entryFrom(
     email,
     // an organization's subscription serves its own sessions, a primary one the user's own
     use: meta.primary || org !== undefined ? null : use,
-    mailbox: mailboxAddress(body),
+    ...heldMailbox(body),
   };
   return { item, body };
 }
@@ -850,7 +866,8 @@ export interface LoginInput {
   /** KOR-73, a parallel device only: the own mailbox of a new subscription, which makes its login automatic; the
    *  device stores it with the login. */
   readonly mailbox?: Mailbox;
-  /** KOR-73: the stored record holds its own mailbox, so its login is automatic; a parallel device only. */
+  /** KOR-73: the stored record holds an own mailbox a device can sign in with (`logsInByMailbox`), so its login is
+   *  automatic; a parallel device only. */
   readonly ownMailbox?: boolean;
   /** The device can offer the login's screen (`SCREEN`): an automatic login on a parallel device then asks for it. */
   readonly screen?: boolean;
@@ -1163,14 +1180,13 @@ async function checkOwnWords(context: RequestsContext): Promise<void> {
 export const lacksOwnWords = async (context: RequestsContext): Promise<boolean> =>
   (await eligibleDevices(context)).some(({ features }) => features?.includes(OWN_WORDS) !== true);
 
-/** Whether the opened body is one this client can write back whole (`isBodyOf`); false when only its own mailbox is of
- *  another form than the one of the contract. `not_written_whole` for one with fields a later version added, which no
- *  change here can keep. */
+/** Whether the opened body is one this client can write back whole (`wholeRefusal`); false when only its own mailbox is
+ *  of another form than the one of the contract. `newer_record` for one with fields a later version added beside it,
+ *  which no change here can keep. */
 function checkWhole(provider: Program, opened: Readonly<Record<string, unknown>>): boolean {
-  const { mailbox: _mailbox, ...login } = opened;
-  if (isBodyOf(provider, opened)) return true;
-  if (!isBodyOf(provider, login)) refuse(NOT_WRITTEN_WHOLE);
-  return false;
+  const refusal = wholeRefusal(kindOfProvider(provider), opened);
+  if (refusal !== null && refusal !== NOT_WRITTEN_WHOLE) refuse(refusal);
+  return refusal === null;
 }
 
 const compared = (only: Only | undefined): Pick<Only, 'compared'> =>

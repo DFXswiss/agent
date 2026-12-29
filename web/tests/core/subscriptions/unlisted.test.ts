@@ -56,12 +56,17 @@ describe('the login of a subscription no list holds', () => {
   it.each([
     { program: 'claude', kind: 'claude_subscription', login: nameless },
     { program: 'openai', kind: 'openai_subscription', login: programBody },
-  ])('runs from an own mailbox in every form of it ($program)', async ({ program, kind, login }) => {
+  ])('runs from an own mailbox in every form a device signs in to ($program)', async ({ program, kind, login }) => {
     const { t, hub } = await world();
-    for (const { mailbox } of MAILBOX_FORMS) {
+    const w = await manageWorld();
+    for (const { mailbox, signsIn } of MAILBOX_FORMS) {
+      // one without a password is by link and code, and named by its ID, so the record keeps its mailbox
+      const mode = signsIn ? { mode: 'automatic', ownMailbox: true } : { mode: 'manual' };
+      const found = { kind: 'link', name: null, input: { program, subscriptionId: A, stored: true, ...mode } };
       await hub.add(A, login({ mailbox }), { kind });
-      const input = { program, subscriptionId: A, mode: 'automatic', stored: true, ownMailbox: true };
-      expect(await unlistedLogin(t.context, A)).toEqual({ kind: 'link', name: null, input });
+      expect(await unlistedLogin(t.context, A)).toEqual(found);
+      await w.put(A, login({ mailbox }), { program: program === 'openai' });
+      expect(await unlistedLogin(w.t.context, A)).toEqual({ ...found, org: w.t.org });
     }
   });
 

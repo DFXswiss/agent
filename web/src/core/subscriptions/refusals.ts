@@ -7,7 +7,7 @@ import { ADDRESS_KEY_MISSING, ADDRESS_REQUIRED } from '../credentials/address';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError } from '../requests/client';
-import { NOT_WRITTEN_WHOLE, SUBSCRIPTION_REPLACED } from './replaced';
+import { NEWER_RECORD, NOT_WRITTEN_WHOLE, SUBSCRIPTION_REPLACED } from './replaced';
 
 export const REFUSALS = [
   /** The organization already holds a login of the same account, which has one quota. */
@@ -46,9 +46,10 @@ export const REFUSALS = [
   SUBSCRIPTION_REPLACED,
   /** "Only measure" was chosen while another device released the subscription further (`setSubscriptionUse`). */
   'use_changed',
-  /** The stored subscription holds more than this client can write back whole, such as an own mailbox with further
-   *  settings (`readableBody`). */
+  /** The own mailbox of the stored subscription holds more than this client can write back whole (`wholeRefusal`). */
   NOT_WRITTEN_WHOLE,
+  /** The stored subscription holds fields of a newer version beside its mailbox, which no change here can keep. */
+  NEWER_RECORD,
 ] as const;
 export type Refusal = (typeof REFUSALS)[number];
 

@@ -72,9 +72,11 @@ export const continues = (before: Held, now: Held): boolean =>
 /** The refusal of a write whose subscription was replaced since it was read. */
 export const SUBSCRIPTION_REPLACED = 'subscription_replaced';
 
-/** The refusal of a change of a stored subscription that this client can read and not write back whole
- *  (`readableBody` of `credentials/records.ts`): the change would drop what its owner set elsewhere. */
+/** The refusals of a change of a stored subscription that this client can read and not write back whole (`wholeRefusal`
+ *  of `credentials/records.ts`), which would drop what its owner set elsewhere: its own mailbox alone holds more, so the
+ *  owner can remove that one here, or a newer version stored fields beside it, which nothing here can remove. */
 export const NOT_WRITTEN_WHOLE = 'not_written_whole';
+export const NEWER_RECORD = 'newer_record';
 
 /** `subscription_replaced` unless `now` continues `before`. */
 export function checkContinues(before: Held, now: Held): void {

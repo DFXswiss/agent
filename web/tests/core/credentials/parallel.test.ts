@@ -178,7 +178,7 @@ describe('the own mailbox', () => {
 
   it.each(PROGRAMS.flatMap((program) => MAILBOX_FORMS.map((one) => ({ program, ...one }))))(
     'with $form is shown, and only its removal is written ($program)',
-    async ({ program, mailbox }) => {
+    async ({ program, mailbox, signsIn }) => {
       const { t, hub } = await world();
       const { kind } = OF[program];
       const words = { name: 'Own', use: NOBODY };
@@ -186,6 +186,8 @@ describe('the own mailbox', () => {
         await hub.add(A, stored(program, { ...words, mailbox }), { kind, primary });
         const found = await loadSubscriptions(t.context);
         expect(found).toMatchObject([{ status: 'logged_in', code: null, name: 'Own', mailbox: FORMS_ADDRESS }]);
+        // its address is shown either way; a device signs in only to one with a password
+        expect('mailboxShut' in found[0]!).toBe(!signsIn);
         expect(JSON.stringify(found)).not.toMatch(FORMS_SECRETS);
         const [row, writes] = [hub.rows.get(A), hub.puts.length];
         for (const change of changes(t)) await expect(change()).rejects.toMatchObject({ code: 'not_written_whole' });
@@ -209,10 +211,12 @@ describe('the own mailbox', () => {
       expect(await loadSubscriptions(t.context)).toMatchObject([
         { status: 'logged_in', name: 'Own', use: NOBODY, mailbox: alone ? FORMS_ADDRESS : null },
       ]);
-      for (const change of changes(t)) await expect(change()).rejects.toMatchObject({ code: 'not_written_whole' });
+      // only where the own mailbox alone holds more its removal helps, so only there the refusal advises it
+      const code = alone ? 'not_written_whole' : 'newer_record';
+      for (const change of changes(t)) await expect(change()).rejects.toMatchObject({ code });
       const removal = setSubscriptionMailbox(t.context, A, null);
       if (alone) await removal;
-      else await expect(removal).rejects.toMatchObject({ code: 'not_written_whole' });
+      else await expect(removal).rejects.toMatchObject({ code });
       expect(await hub.opened(A)).toEqual(alone ? stored(program, { name: 'Own' }) : content);
     },
   );

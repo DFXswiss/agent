@@ -108,12 +108,13 @@ describe("an organization's subscriptions in an admin's browser", () => {
   it.each(['claude_subscription', 'openai_subscription'])('opens a waiting %s with any own mailbox', async (kind) => {
     const { t, hub, key } = await orgWorld();
     const login = kind === 'claude_subscription' ? { kind: 'setup_token' } : {};
-    for (const { mailbox } of MAILBOX_FORMS) {
+    for (const { mailbox, signsIn } of MAILBOX_FORMS) {
       const body = { token: 'org-token-not-real', email: 'team@example.com', ...login, mailbox };
       hub.rows.set(A, { ...hub.rows.get(A)!, record: await sealed(t, { id: A, owner: t.org, kind, body, key }) });
       const { rows } = await loadOrgSubscriptions(t.context, t.org);
       const row = rows.find((item) => item.key === A);
       expect(row).toMatchObject({ mailbox: FORMS_ADDRESS, token: true, code: null });
+      expect('mailboxShut' in row!).toBe(!signsIn);
       expect(JSON.stringify(row)).not.toMatch(FORMS_SECRETS);
     }
   });

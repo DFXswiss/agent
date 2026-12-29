@@ -777,14 +777,19 @@ describe('putCredential', () => {
 
   it.each(LOGINS)('shows a login with more than the contract, and stores no token over it (%s)', async (kind, body) => {
     const t = await subscriptionWorld(kind);
-    const wide = [...MAILBOX_FORMS.map(({ mailbox }) => ({ mailbox })), ...LATER_FIELDS.map(({ extra }) => extra)];
-    for (const extra of wide) {
+    const wide = [
+      ...MAILBOX_FORMS.map(({ mailbox, signsIn }) => ({ extra: { mailbox }, signsIn, alone: true })),
+      ...LATER_FIELDS.map(({ extra, alone }) => ({ extra, signsIn: 'mailbox' in extra, alone })),
+    ];
+    for (const { extra, signsIn, alone } of wide) {
       const record = await seed(t, kind, { ...body, name: 'Seat', ...extra });
       const [entry] = await loadCredentials(t.context);
       expect(entry).toMatchObject({ kind, status: 'verified', code: null, summary: { email: body.email } });
-      expect(entry!.summary).toMatchObject('mailbox' in extra ? { mailbox: true } : {});
+      // the summary offers the automatic login, which needs a mailbox with a password
+      expect((entry!.summary as { mailbox?: boolean }).mailbox).toBe(signsIn ? true : undefined);
       expect(JSON.stringify(entry)).not.toMatch(FORMS_SECRETS);
-      expect(await codeOf(() => putCredential(t.context, kind, body))).toBe('not_written_whole');
+      const refused = alone ? 'not_written_whole' : 'newer_record';
+      expect(await codeOf(() => putCredential(t.context, kind, body))).toBe(refused);
       expect(t.hub.records.get(kind)!.record).toBe(record);
     }
     expect(t.client.of(`PUT /v1/me/credentials/${kind}`)).toHaveLength(0);

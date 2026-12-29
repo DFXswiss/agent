@@ -19,7 +19,14 @@
 // - `orgWaiting`: those rows, the longest waiting first.
 import { meOrgs } from '../account/session';
 import { isUuid7 } from '../encoding/ids';
-import { emailOf, listedProvider, mailboxAddress, openSubscription, type Program } from '../credentials/subscriptions';
+import {
+  emailOf,
+  type HeldMailbox,
+  heldMailbox,
+  listedProvider,
+  openSubscription,
+  type Program,
+} from '../credentials/subscriptions';
 import { adminLog, orgKeys } from '../credentials/orgkeys';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -56,7 +63,7 @@ export const orgRequests = (state: StoreState): number | null =>
   state.attention.acrossFailed ? null : lastOrgRequests(state);
 
 /** One subscription of an organization as an admin sees it. */
-export interface OrgSubscriptionRow {
+export interface OrgSubscriptionRow extends HeldMailbox {
   readonly key: string;
   readonly org: string;
   /** Its provider (`providerName`), null when the hub names a provider or a kind this version does not know. */
@@ -66,8 +73,6 @@ export interface OrgSubscriptionRow {
   readonly byId: boolean;
   readonly name: string | null;
   readonly email: string | null;
-  /** The address of its own mailbox (never its password), null without one. */
-  readonly mailbox: string | null;
   /** The record holds a token (it is logged in). */
   readonly token: boolean;
   /** The hub's need of the record, null when nothing. */
@@ -170,7 +175,7 @@ export async function loadOrgSubscriptions(context: RequestsContext, org: string
           [opened.name, opened.note, opened.mailbox].some((value) => value !== undefined),
         name: text(opened.name, 64),
         email,
-        mailbox: mailboxAddress(opened),
+        ...heldMailbox(opened),
         token: typeof opened.token === 'string',
         code: null,
       });

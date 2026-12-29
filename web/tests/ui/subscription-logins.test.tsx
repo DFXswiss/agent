@@ -14,7 +14,7 @@ import { setPhase } from '../../src/core/store/slices/session';
 import { blockOrg } from '../../src/core/store/slices/orgs';
 import { actor } from '../core/log/world';
 import type { CredWorld } from '../core/credentials/world';
-import { FORMS_ADDRESS, FORMS_SECRETS, MAILBOX_FORMS } from '../core/credentials/mailbox-forms';
+import { FORMS_ADDRESS, FORMS_SECRETS, LATER_FIELDS, MAILBOX_FORMS } from '../core/credentials/mailbox-forms';
 import { programBody } from '../core/credentials/manage-hub';
 import { A, body, ORG, reading, SubHub, TOKEN, world } from '../core/credentials/sub-hub';
 import { mount } from './chat-world';
@@ -478,6 +478,28 @@ describe('SubscriptionCard', () => {
     await waitFor(() => expect(hub.puts).toHaveLength(1));
     expect(await hub.opened(A)).toEqual(login({ email: 'team@example.com', name: 'Team' }));
     expect(document.body.innerHTML).not.toMatch(FORMS_SECRETS);
+  });
+
+  it.each(
+    [
+      { kind: 'claude_subscription', login: body },
+      { kind: 'openai_subscription', login: programBody },
+    ].flatMap((one) => LATER_FIELDS.map((held) => ({ ...one, ...held }))),
+  )('says of a $kind with a later field in $place why it saves no name', async ({ kind, login, extra, alone }) => {
+    const { hub } = await withCard({ kind }, login({ email: 'team@example.com', name: 'Team', ...extra }));
+    const card = await screen.findByTestId(`subcard.${A}`);
+    choose(card, 'edit');
+    fireEvent.change(within(card).getByTestId('subcard.name'), { target: { value: 'New' } });
+    fireEvent.click(within(card).getByTestId('subcard.save'));
+    const failed = await within(card).findByTestId('subcard.failed');
+    // the removal of the own mailbox is advised only where it is written
+    expect(failed).toHaveAttribute('data-code', alone ? 'not_written_whole' : 'newer_record');
+    if (alone) expect(failed).toHaveTextContent("remove the subscription's own mailbox first");
+    else {
+      expect(failed).toHaveTextContent('a newer version of the platform saved this subscription');
+      expect(failed).not.toHaveTextContent('mailbox');
+    }
+    expect(hub.puts).toEqual([]);
   });
 
   it('names a record from before that has no address by its record ID, also once its login expired', async () => {
