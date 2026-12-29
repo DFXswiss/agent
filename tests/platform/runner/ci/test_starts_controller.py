@@ -802,6 +802,14 @@ def test_the_ledger_keeps_the_intents_that_fit(tmp_path: Path, monkeypatch: pyte
             {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": ["x"], "end": "taken", "member": True},
             StartIntent("a/b", 1, SHA, ("x",), "taken", member=True),
         ),
+        (
+            {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [], "end": "taken", "served": ["x", 1, "?"]},
+            StartIntent("a/b", 1, SHA, (), "taken", served=("x",)),
+        ),
+        (
+            {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [], "end": "taken", "served": "x"},
+            StartIntent("a/b", 1, SHA, (), "taken"),
+        ),
         ({"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [], "end": "refused"}, None),
         (
             {"id": START, "repo": "a/b", "number": 1, "sha": SHA, "names": [ALL_LIGHT]},
@@ -1206,6 +1214,180 @@ def test_a_failure_nobody_saw_before_the_head_was_left_is_not_shown_for_a_new_st
     _ticks(control, clock, 5)
     assert link.hub.ended[THIRD][0] == "taken"
     assert len(set(_lint_keys(link))) == 2
+
+
+NO_ROOM = dict.fromkeys(range(1, 65), False)
+
+
+def _keys_of(link: FakeLink, sha: str) -> list[str]:
+    return [key for key in _lint_keys(link) if f"@{sha}/" in key]
+
+
+def _tick_between(monkeypatch: pytest.MonkeyPatch, control: Controller, link: StartsLink) -> None:
+    """Room comes and one tick runs between two pull requests of the next poll, before it applies a waiting start."""
+    ticked: list[int] = []
+
+    async def between() -> None:
+        if not ticked:
+            link.fits = {}
+            await control.advance()
+        ticked.append(1)
+
+    monkeypatch.setattr(control, "_between", between)
+
+
+@pytest.mark.parametrize("asked", [start(THIRD, checks=("lint",)), rerun(THIRD)], ids=["start", "rerun"])
+def test_a_start_the_runner_refuses_fulfils_no_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: dict[str, Any]
+) -> None:
+    """Review 1 of #4325: no run began, so the start that came before it still runs the check, once."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    github.open = [Pull(8, NEW, "develop"), Pull(7, SHA, "develop")]
+    link.fits = dict(NO_ROOM)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    link.hub.starts[THIRD] = asked
+    link.fail["check"] = [LinkRefused("vm_failed")]
+    _tick_between(monkeypatch, control, link)
+    _ticks(control, clock, 5)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(_lint_keys(link)) == len(set(_lint_keys(link))) == 2  # the refused one and the one that runs
+    assert len(link.keys) == 1
+    assert not control.pending
+
+
+@pytest.mark.parametrize("between", [False, True], ids=["poll first", "tick first"])
+def test_a_start_of_a_check_that_waits_on_a_head_that_came_back_never_joins_the_old_end(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, between: bool
+) -> None:
+    """The light check was cancelled, the head was left and came back, and the check waits for room under its old key
+    when the start comes: it takes the next one."""
+    control, link, github, clock, _logs = _ended(tmp_path, "cancelled", DEFINITION)
+    first = _keys_of(link, SHA)
+    _pushed_away(control, github, clock)
+    github.open = [Pull(8, NEW, "develop"), *github.open]
+    link.fits = dict(NO_ROOM)
+    _ticks(control, clock, 2)
+    assert _keys_of(link, SHA) == first
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    if between:
+        _tick_between(monkeypatch, control, link)
+    _ticks(control, clock, 2)
+    link.fits = {}
+    _ticks(control, clock, 4)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(set(_keys_of(link, SHA))) == len(_keys_of(link, SHA)) == len(first) + 1
+
+
+def test_a_check_that_only_waited_on_a_head_that_came_back_keeps_its_success(tmp_path: Path) -> None:
+    """Failed, run again and passed, left, back without room, left, back: a plain start runs no passed check again."""
+    control, link, github, clock, _logs = _ended(tmp_path, "failed", DEFINITION)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 3)
+    passed = _keys_of(link, SHA)
+    link.finish(link.keys[passed[-1]], "passed")
+    _ticks(control, clock, 2)
+    _pushed_away(control, github, clock)
+    link.fits = dict(NO_ROOM)
+    _ticks(control, clock, 2)
+    _pushed_away(control, github, clock)
+    link.fits = {}
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 5)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert set(_keys_of(link, SHA)) == set(passed)
+
+
+def test_a_check_that_ran_on_a_head_that_came_back_counts_with_its_new_end(tmp_path: Path) -> None:
+    """Passed, left, back: the runner forgot the key, so the check ran afresh under it and was cancelled. After the next
+    return a start runs it again."""
+    control, link, github, clock, _logs = _ended(tmp_path, "passed", DEFINITION)
+    _pushed_away(control, github, clock)
+    link.keys.clear()
+    _ticks(control, clock, 2)
+    link.finish(link.keys[_keys_of(link, SHA)[-1]], "cancelled")
+    _ticks(control, clock, 2)
+    _pushed_away(control, github, clock)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 5)
+    assert len(set(_keys_of(link, SHA))) == 2
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
+@pytest.mark.parametrize(
+    "asked",
+    [start(THIRD, checks=("lint",)), start(THIRD), rerun(THIRD)],
+    ids=["named", "every heavy check", "rerun"],
+)
+def test_a_start_whose_confirmation_was_lost_is_fulfilled_by_the_check_that_begins_meanwhile(
+    tmp_path: Path, asked: dict[str, Any], restart: bool
+) -> None:
+    """The hub took the start, and its answer was lost: the check that waited begins and fails before the end is asked
+    again. That run is the one the start waited for."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    link.fits = dict(NO_ROOM)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    link.hub.starts[THIRD] = asked
+    link.lose = 1
+    _ticks(control, clock, 1)
+    assert control.start_intents[THIRD].end == "taken"
+    link.fits = {}
+    for _ in range(2):
+        _tick(control, poll=False)
+        clock[0] += 10.0
+    assert control.start_intents[THIRD].served == ("lint",)
+    _end_lint(link, "failed")
+    _tick(control, poll=False)
+    if restart:
+        control, _link, _github, clock, _logs = _controller(tmp_path)
+        control.link, control.github = link, github
+    _ticks(control, clock, 5)
+    assert not control.start_intents
+    assert (_lints(link), len(_started(link))) == (1, 1 if asked["checks"] else 2)
+    assert not control.pending
+
+
+@pytest.mark.parametrize(
+    ("before", "names", "served", "after"),
+    [
+        ({ALL_HEAVY, "-lint"}, (ALL_LIGHT,), (), {ALL_HEAVY, "-lint", ALL_LIGHT}),
+        ({ALL_LIGHT, "-unit"}, (), (), {ALL_LIGHT, "-unit", ALL_HEAVY}),
+        ({ALL_HEAVY, "-lint"}, (), (), {ALL_HEAVY}),
+        ({"lint", "!lint", "-lint"}, ("lint",), (), {"lint"}),
+        ({"lint", "-lint"}, ("unit",), (), {"lint", "-lint", "unit"}),
+        ({"gone", "-gone"}, (), (), {ALL_HEAVY}),
+        ({"lint", "-lint"}, ("!lint",), ("lint",), {"lint", "!lint", "-lint"}),
+        ({"unit"}, ("lint",), ("lint",), {"unit", "lint", "-lint"}),
+        ({"lint"}, ("lint",), ("lint",), {"lint"}),
+        ({"unit"}, ("unit",), ("lint",), {"unit"}),
+    ],
+)
+def test_a_new_order_opens_only_the_checks_it_asks_for(
+    tmp_path: Path, before: set[str], names: tuple[str, ...], served: tuple[str, ...], after: set[str]
+) -> None:
+    """`lint` is heavy and `unit` light: an order without names takes the mark of a run only from a check of its kind;
+    a check that began after the start came is fulfilled, unless an order still open came after that run."""
+    control, _link, _github, clock, _logs = _setup(tmp_path, definition=MIXED)
+    _ticks(control, clock, 1)
+    key = (REPO.lower(), 7)
+    control.pending[key] = (SHA, set(before))
+    control._add_pending(key, SHA, names, served)
+    assert control.pending[key] == (SHA, after)
+
+
+def test_a_check_that_fulfilled_an_order_stays_ordered_on_a_draft(tmp_path: Path) -> None:
+    """The ledger holds the fulfilled order, and the check waits again without knowing it: on a draft without the label
+    `ci` it still runs."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    link.fits = dict(NO_ROOM)
+    _ticks(control, clock, 2)
+    control.pending[(REPO.lower(), 7)] = (SHA, {"lint", "-lint"})
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _ticks(control, clock, 1)
+    link.fits = {}
+    _ticks(control, clock, 3)
+    assert [name for _number, _sha, name in _started(link)] == ["lint"]
 
 
 def test_the_ledger_forgets_the_runs_of_a_left_head_and_drops_an_entry_that_does_not_fit(tmp_path: Path) -> None:

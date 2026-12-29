@@ -243,7 +243,9 @@ check's name with the runner's check ID once it started, the link of its statuse
 own status, were ordered by a command or were stopped, `Orphan`), the orphans not decided yet, the cancels the runner
 has not taken, and the manual commands of step 2a (`orders`: the handled ones no complete read of the newest comments
 has left out yet, by comment ID with head and names; `pending`: those not applied yet), and the hub's starts of step
-2b whose end the hub has not confirmed (`starts`, by start ID with head, names and the end asked). A restarted
+2b whose end the hub has not confirmed (`starts`, by start ID with head, names, the end asked and the checks that began
+since, `served`), the queued checks whose start got no answer (`unsure` of a head) and, for `LEFT_KEEP_S`, the last run
+of each check of a head or definition it left (`left`: key, attempt, end and when; `left_runs`). A restarted
 controller reads it at its first poll or tick (`ci.ledger_loaded`): its cancels are sent again, its handled commands
 are never applied again, its pending ones wait for their head again, the end of its starts is asked again, its heads
 become orphans, and each poll decides on the orphans of a
@@ -1200,7 +1202,8 @@ class StartIntent:
     start the hub ordered itself), and the end asked of the hub - `taken`, or `unknown_check` - once the head is
     followed under its definition (None until then). `member`: the hub listed the named start as a member's own; a
     ledger from before the list `automatic` does not say it. `wg`: the workgroup of a member's rerun, whose names all
-    begin with `AGAIN`; None for every other start."""
+    begin with `AGAIN`; None for every other start. `served`: the checks it orders that began since `taken` was asked
+    (`Controller._fulfilled`), so once the hub confirms the end it starts them no second time."""
 
     repo: str
     number: int
@@ -1209,6 +1212,7 @@ class StartIntent:
     end: str | None = None
     member: bool = False
     wg: str | None = None
+    served: tuple[str, ...] = ()
 
     @property
     def unsure(self) -> bool:
@@ -1225,6 +1229,8 @@ class StartIntent:
             found["member"] = True
         if self.wg is not None:
             found["wg"] = self.wg
+        if self.served:
+            found["served"] = list(self.served)
         return found
 
 
@@ -1245,7 +1251,10 @@ def start_intent_of(value: object) -> tuple[str, StartIntent] | None:
         return None
     if any(name.startswith(AGAIN) for name in found[3]) != (wg is not None):
         return None
-    intent = StartIntent(*found, end=end, member=value.get("member") is True, wg=wg)
+    began = value.get("served")
+    names = began if isinstance(began, list) else []
+    served = tuple(name for name in names if isinstance(name, str) and NAME.fullmatch(name))
+    intent = StartIntent(*found, end=end, member=value.get("member") is True, wg=wg, served=served)
     if intent.unsure and intent.end == UNKNOWN_CHECK:
         intent.end = None
     return ident, intent
@@ -2194,10 +2203,36 @@ class Controller:
 
     def _leave_run(self, key: EndedKey, attempt: int, state: str) -> None:
         """Remember a run of a head or definition the controller leaves (`left_runs`); one still open counts as `error`,
-        since the runner may have ended it already."""
+        since the runner may have ended it already. A run under a key it knows never began (`_begin_left` forgets the
+        entry then), so the end known there stays."""
         known = self.left_runs.get(key)
-        if known is None or attempt >= known[0]:
+        if known is None or attempt > known[0]:
             self.left_runs[key] = (attempt, state if state in FINAL else "error", self.wall())
+
+    def _begin_left(self, head: Head, run: Run) -> None:
+        """The check starts, so what is known of its earlier run under this key or an older one is out of date."""
+        key = (head.repository.key, head.number, head.sha, head.version, run.check.name)
+        left = self.left_runs.get(key)
+        if left is not None and left[0] <= run.attempt:
+            del self.left_runs[key]
+
+    def _renew_key(self, head: Head, run: Run, orders: set[str]) -> None:
+        """Give a queued check that `orders` order the next key where its own would join an end the runner may keep: a
+        rerun's first key, and the key of a run from before the head or its definition was left (`left_runs`) when the
+        order runs such an end again - a rerun whatever it was, a plain start an `error` or the `failure` of a heavy
+        check. A check whose start got no answer (`Run.unsure`) keeps its key: the runner may run it, and joins it."""
+        if run.state != "queued" or run.unsure:
+            return
+        check, rerun = run.check, runs_again(run.check, orders)
+        left = self.left_runs.get((head.repository.key, head.number, head.sha, head.version, check.name))
+        if left is None or left[0] < run.attempt:
+            if rerun and not run.attempt:
+                run.attempt = self._next_attempt(head, run)
+            return
+        status = STATUS_OF[left[1]]
+        if rerun or status == "error" or (status == "failure" and check.heavy):
+            run.attempt = self._next_attempt(head, run)
+            self.log(f"ci.check_ordered_again number={head.number} check={check.name}")
 
     def _next_attempt(self, head: Head, run: Run) -> int:
         """The attempt of the next run of the check: later than its last one, also of one from before the head or its
@@ -2346,15 +2381,10 @@ class Controller:
                 else:
                     run.want = (STATUS_OF[state], describe(state, reason, 0, None))
                     self._name_attempts(run)
-        elif runs_again(check, orders):
-            # the ledger names no end of a light check that ended under its first key, but the runner may keep it: the
-            # rerun takes the next key, so it never joins that end
-            run.attempt = self._next_attempt(head, run)
-        elif left is not None:
-            run.attempt, status = left[0], STATUS_OF[left[1]]  # the last run's key: never the end of an earlier one
-            if ordered and (status == "error" or (status == "failure" and check.heavy)):
-                run.attempt = self._next_attempt(head, run)
-                self.log(f"ci.check_ordered_again number={head.number} check={check.name}")
+        else:
+            run.attempt = 0 if left is None else left[0]  # the last run's key: never the end of an earlier one
+            if ordered:
+                self._renew_key(head, run, orders)
         return run
 
     def _save_ledger(self) -> None:
@@ -2663,22 +2693,33 @@ class Controller:
         while len(self.handled) > ORDERS_SEEN_MAX:
             del self.handled[next(iter(self.handled))]
 
-    def _add_pending(self, key: tuple[str, int], sha: str, names: tuple[str, ...]) -> None:
+    def _add_pending(
+        self, key: tuple[str, int], sha: str, names: tuple[str, ...], served: tuple[str, ...] = ()
+    ) -> None:
         """A manual start of `sha` - a comment's command (`_orders`) or a hub's start the hub confirmed taken
         (`_start_end`) - as a pending command: its names (none: every heavy check, `ALL_HEAVY`) join those pending for
         the same head; a pending command of another head is replaced, since a command names exactly one head. A check it
-        names is asked for anew: what a run fulfilled of the older orders (`SERVED`) no longer holds it back."""
+        orders is asked for anew: what a run fulfilled of the older orders (`SERVED`) goes with its mark. An order
+        without names asks only for the checks of its kind, so the mark of any other check stays. A check of `served`
+        began after this start came (`StartIntent.served`), so it is fulfilled from the first, unless an order still
+        open came after that run."""
         found, merged = self.pending.get(key, (sha, set()))
         if found != sha:
             merged = set()
-        new = set(names) or {ALL_HEAVY}
-        for mark in [name for name in merged if name.startswith(SERVED)]:
-            check = mark.removeprefix(SERVED)
-            if new & {ALL_HEAVY, ALL_LIGHT}:
-                merged -= {mark, check, *(before + check for before in MARKS)}  # those are fulfilled
-            elif new & {check, *(before + check for before in MARKS)}:
-                merged -= {mark}
-        self.pending[key] = (sha, merged | new)
+        new, marks = set(names) or {ALL_HEAVY}, set[str]()
+        head = self.heads.get(key)
+        kinds = {} if head is None or head.sha != sha else {check.name: check.heavy for check in head.checks}
+        for check in {name.removeprefix(SERVED) for name in merged if name.startswith(SERVED)} | set(served):
+            mark, own = SERVED + check, {check, *(before + check for before in MARKS)}
+            # a check of a head not followed may be of either kind
+            bare = {ALL_HEAVY if kinds[check] else ALL_LIGHT} if check in kinds else {ALL_HEAVY, ALL_LIGHT}
+            if not new & (own | bare):
+                continue
+            if check not in served:
+                merged = merged - own - {mark}
+            elif not merged & (own | bare):
+                marks.add(mark)
+        self.pending[key] = (sha, merged | new | marks)
 
     def _reconcile(self, repository: Repository, read: Commands) -> bool:
         """Bring the handled commands of the repository in line with a successful read (`_orders`): a complete read
@@ -2928,7 +2969,7 @@ class Controller:
             dropped = "not_open" if current is None else "not_the_head"
             self.log(f"ci.start_dropped number={intent.number} reason={dropped}")
             return
-        self._add_pending((intent.repo, intent.number), intent.sha, intent.names)
+        self._add_pending((intent.repo, intent.number), intent.sha, intent.names, intent.served)
         named = "light" if ALL_LIGHT in intent.names else len(intent.names) or "heavy"
         what = "start" if intent.wg is None else "rerun"
         self.log(f"ci.{what} number={intent.number} checks={named}")
@@ -2959,15 +3000,41 @@ class Controller:
     def _fulfilled(self, head: Head, run: Run) -> None:
         """A run of the check begins - the hub's schedule queued it again (`_again`), or a queued one starts (`_start`):
         it is the one the pending orders of the check waited for, so they never add another one after it (`SERVED`). The
-        orders stay until the next poll, which still applies them when the base's definition changed meanwhile. A rerun
-        never takes the first key, whose end the runner may keep."""
+        orders stay until the next poll, which still applies them when the base's definition changed meanwhile. The
+        same holds for a hub's start whose `taken` the hub has not confirmed yet (`StartIntent.served`). The run takes
+        no key whose end the runner may keep where the orders ask for a new one (`_renew_key`)."""
+        name, asked = run.check.name, set[str]()
         sha, names = self.pending.get((head.repository.key, head.number), ("", set()))
-        if sha != head.sha or SERVED + run.check.name in names or not orders_check(run.check, names):
-            return
-        if runs_again(run.check, names) and not run.attempt:
-            run.attempt = self._next_attempt(head, run)
-        run.ordered = True
-        names.add(SERVED + run.check.name)
+        if sha == head.sha and orders_check(run.check, names):
+            run.ordered = True
+            if SERVED + name not in names:
+                asked |= names
+                names.add(SERVED + name)
+        for intent in self._taken_starts(head):
+            orders = set(intent.names) or {ALL_HEAVY}
+            if name not in intent.served and orders_check(run.check, orders):
+                asked |= orders
+                intent.served = (*intent.served, name)
+        if asked:
+            self._renew_key(head, run, asked)
+
+    def _unfulfilled(self, head: Head, run: Run) -> None:
+        """The runner refused the start of the check, so no run began: what `_fulfilled` marked is open again."""
+        name = run.check.name
+        sha, names = self.pending.get((head.repository.key, head.number), ("", set()))
+        if sha == head.sha:
+            names.discard(SERVED + name)
+        for intent in self._taken_starts(head):
+            intent.served = tuple(other for other in intent.served if other != name)
+
+    def _taken_starts(self, head: Head) -> list[StartIntent]:
+        """The hub's starts of exactly this head whose end `taken` was asked and not confirmed yet."""
+        key = (head.repository.key, head.number, head.sha)
+        return [
+            intent
+            for intent in self.start_intents.values()
+            if intent.end == "taken" and (intent.repo, intent.number, intent.sha) == key
+        ]
 
     async def _end_head(self, head: Head, reason: str, note: str = NEWER_HEAD) -> None:
         """Cancel the checks of a head that is no longer the head of an open pull request, or whose base changed its
@@ -3377,18 +3444,10 @@ class Controller:
                 # (`Run.restored`: a heavy end of an earlier start, which a new command runs again whatever it was;
                 # `red`: without it the hub would show the start `taken` while nothing runs)
                 self._order_again(head, run)
-            if named and run.state not in FINAL:
-                run.ordered = True
-                if (
-                    run.state == "queued"
-                    and run.check_id is None
-                    and not run.attempt
-                    and not run.unsure
-                    and runs_again(run.check, orders)
-                ):
-                    # queued under its first key, perhaps after a restart: the runner may still keep an end of that key.
-                    # One whose start got no answer (`Run.unsure`) keeps the key: the runner may run it, and joins it
-                    run.attempt = self._next_attempt(head, run)
+            if run.state not in FINAL and orders_check(run.check, head.orders):
+                run.ordered = True  # also the run that fulfilled the orders already (`SERVED`): they asked for it
+            if named:
+                self._renew_key(head, run, orders)
         known = {run.check.name for run in head.runs}
         wanted = [
             check
@@ -3784,6 +3843,7 @@ class Controller:
         check = run.check
         if not run.unsure:  # else this call may join a run that began before the order came
             self._fulfilled(head, run)
+        self._begin_left(head, run)
         run.unsure = False
         try:
             answer = await self._call(
@@ -3811,6 +3871,7 @@ class Controller:
         except LinkRefused as refused:
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
+            self._unfulfilled(head, run)  # no run began: its orders still wait for one
             await self._ended(head, run, {"state": "error", "reason": refused.code})
             return None
         self._unwait(run)
