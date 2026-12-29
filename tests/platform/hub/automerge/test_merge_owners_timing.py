@@ -280,8 +280,9 @@ JOIN LATERAL (SELECT task_id, branch FROM hub.core_head_write h WHERE h.repo_id 
   AND h.head_sha = p.head_sha AND h.branch = p.head LIMIT 1) w ON true
 WHERE p.repo_id = %(repo)s AND p.number = %(number)s
 """
-"""A second line of boundaries below the measured pull request's present head, beside its line of `PUSHES` pushes, so
-the proof holds `owners.CHAIN_MAX` heads, the most that proves it: `hub.core_head_chain` follows both."""
+"""A second line of boundaries below the measured pull request's present head, beside its line of `PUSHES` pushes and
+newer than it, so the proof holds `owners.CHAIN_MAX` heads, the most that proves it: `hub.core_head_chain` follows the
+newest row of each head."""
 
 
 def sites(
@@ -295,14 +296,14 @@ def sites(
     measured: dict[str, list[float]],
 ) -> None:
     """Every other statement that asks `owners.HEAD_OWN` (Review 1 of #4172 at 983641ed, finding 3), each by itself on
-    the pull request `one`, whose present head the way back proves over `owners.CHAIN_MAX` less one write (`LONG`), with
+    the pull request `one`, whose present head the way back proves over `owners.CHAIN_MAX` heads (`LONG`), with
     no creating task, so `owners.ADMIN_OR_OWNER` asks the way of each pull request (after `candidates`): the decision's
     row (`evaluation.decide.row_statement`) and the merge policy's (`mergepolicy.engine.row_statement`) under both
     switches each, the facts of the pull request flow (`prflow.facts`), the device's review facts
     (`pulls.device_reviews.BY_NUMBER`, `BY_HEAD`), a page of the replay of the decisions (`evaluation.replay.DECISIONS`)
     and the first statement of the attention's pull requests of 100 tasks (`attention.pulls.lacks_sent`)."""
     repo, number, _built = one
-    owner.execute(LONG, {"repo": repo, "number": number, "chain": owners.CHAIN_MAX - PUSHES, "now": now})
+    owner.execute(LONG, {"repo": repo, "number": number, "chain": owners.CHAIN_MAX, "now": now})
     owner.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %s", (org,))
     quiet(database, "hub.core_head_write", "hub.core_repo")
     [(name, head)] = owner.execute(

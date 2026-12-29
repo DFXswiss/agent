@@ -413,8 +413,9 @@ async def boundaries(github: GitHubClient, repo: str, sha: str, mine: set[str] |
     it (its compare from that branch), those not made by the task (`mine`) that the head reaches through commits of the
     task alone, sorted. The hub proves the head when each of them is itself a proven head of a merge owner's task, so
     whatever the branch carries besides the default branch is the task's own work or proven work. None - no proof -
-    when GitHub does not answer, the head is more than `AHEAD_MAX` commits ahead, or more than `BOUNDARIES_MAX`
-    remain."""
+    when GitHub does not answer, the head is more than `AHEAD_MAX` commits ahead, the head itself is not one of the
+    task's own commits (it would name itself as its boundary, Review 1 of #4172 at 8cfe05ae), or more than
+    `BOUNDARIES_MAX` remain."""
     try:
         default = member(ops.obj((await github.request("GET", f"/repos/{repo}")).data), "default_branch")
         if not isinstance(default, str) or not default:
@@ -437,6 +438,8 @@ async def boundaries(github: GitHubClient, repo: str, sha: str, mine: set[str] |
         if not isinstance(found, str) or not isinstance(parents, list):
             return None
         ahead[found] = [str(member(parent, "sha")) for parent in parents]
+    if sha in ahead and sha not in mine:
+        return None  # a head the task did not make proves nothing, not even itself
     found_bounds: set[str] = set()
     seen: set[str] = set()
     todo = [sha]

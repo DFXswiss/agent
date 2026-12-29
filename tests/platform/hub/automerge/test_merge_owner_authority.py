@@ -233,6 +233,37 @@ def test_a_push_that_names_no_boundaries_proves_nothing(checkpoints: Checkpoints
     assert hub_pass(checkpoints) == 0
 
 
+@pytest.mark.parametrize(
+    ("how", "merged"),
+    [
+        ("the head rests on itself", 0),
+        ("a cycle", 0),
+        ("two heads on one proven head", 1),  # lawful: the proof reaches the same head on two ways
+    ],
+)
+def test_a_head_the_proof_already_rests_on_breaks_it(checkpoints: Checkpoints, ops: Ops, how: str, merged: int) -> None:
+    """Review 1 of #4172 at 8cfe05ae: a row that named its own head as a boundary, or a boundary its own proof already
+    rested on, added nothing to the walk, so a head proved itself and no commit below it was checked; e.g. a member's
+    commit pushed directly on GitHub below the owner's head, pushed by a session whose list of the task's commits
+    lacked the head. Such a row breaks the proof now; two heads resting on the same proven head stay lawful."""
+    owners_pull(checkpoints, proved=False)
+    _branch, sha = head_of(checkpoints)
+    other, below = "c" * 40, "b" * 40
+    if how == "the head rests on itself":
+        wrote(checkpoints, ops, "owner", sha, [sha])
+    elif how == "a cycle":
+        wrote(checkpoints, ops, "owner", FIRST, [sha])
+        wrote(checkpoints, ops, "owner", sha, [FIRST])
+    else:
+        wrote(checkpoints, ops, "owner", below, [])
+        wrote(checkpoints, ops, "owner", FIRST, [below])
+        wrote(checkpoints, ops, "owner", other, [below])
+        wrote(checkpoints, ops, "owner", sha, [FIRST, other])
+    opened_at_the_write(checkpoints)
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
+
+
 @pytest.mark.parametrize("how", ["one push", "a merge of the base", "created, then pushed", "two tasks"])
 def test_the_owners_own_writes_of_a_branch_merge_at_once(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
     """The owner's ordinary pull request: every commit besides the default branch is the task's own (no boundaries),

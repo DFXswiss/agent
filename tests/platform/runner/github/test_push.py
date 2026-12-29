@@ -363,12 +363,12 @@ H, C, M, F, X, B = (letter * 40 for letter in "1234ab")
         ("from another person's branch", {H: [X], X: [C], C: [B]}, {H, X}, [C]),
         ("a merge of the base by the task", {M: [X, B], X: [B]}, {M, X}, []),
         ("a foreign second parent", {M: [X, F], X: [B], F: [B]}, {M, X}, [F]),
-        ("the head itself is foreign", {F: [B]}, set(), [F]),
+        ("the head itself is foreign", {F: [B]}, set(), None),
         ("in the default branch", {}, set(), []),
     ],
 )
 def test_the_boundaries_of_a_head_are_the_commits_where_the_tasks_own_end(
-    case: str, ahead: dict[str, list[str]], mine: set[str], found: list[str]
+    case: str, ahead: dict[str, list[str]], mine: set[str], found: list[str] | None
 ) -> None:
     """Review 1 of #4172 at 526a4942: the proof of a head is about its content; every parent is walked from the head to
     the default branch, the task's own commits are passed over, and what remains is named."""
@@ -376,6 +376,13 @@ def test_the_boundaries_of_a_head_are_the_commits_where_the_tasks_own_end(
     graph = _Graph(ahead)
     assert asyncio.run(push.boundaries(graph, REPO, head, mine)) == found, case  # type: ignore[arg-type]
     assert graph.asked[-1] == f"/repos/{REPO}/compare/develop...{head}"
+
+
+def test_a_head_the_task_did_not_make_names_no_boundaries() -> None:
+    """Review 1 of #4172 at 8cfe05ae: a session pushes its task's commit made on another device while the hub's list of
+    the task's commits cannot be read, so the head is missing from `mine`; it named itself as its boundary, and the
+    hub's proof rested on the head's own row. Now it names none: the head has no proof."""
+    assert asyncio.run(push.boundaries(_Graph({H: [C], C: [B]}), REPO, H, set())) is None  # type: ignore[arg-type]
 
 
 def test_too_many_boundaries_or_too_many_commits_name_none() -> None:

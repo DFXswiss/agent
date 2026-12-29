@@ -129,7 +129,7 @@ def _owner_task(task: LiteralString) -> LiteralString:
 
 CHAIN_MAX = 200
 """The most heads the proof of a head holds (`hub.core_head_chain`, migration `20261229120000_owner_head_writes`): a
-head whose proof needs more has none."""
+head whose proof needs more has none; a head reached on two ways counts twice."""
 HEAD_OWN: LiteralString = (
     "(SELECT COALESCE((SELECT bool_and("
     + _owner_task("h.task_id")

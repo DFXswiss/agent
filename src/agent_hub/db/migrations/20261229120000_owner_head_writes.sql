@@ -11,8 +11,9 @@
 --
 -- `hub.core_head_chain` proves the content of a head: it answers the task of the newest row with boundaries of the
 -- head and, recursively, of each of its boundaries (the newest walk knows the most commits of the task, so the task's
--- next push heals a lost report), or null when the proof breaks: a head or boundary no row with boundaries names, or more than 200
--- heads in the proof. The branch (`ref`) plays no part: a head's content is the same on every branch. A merge owner's
+-- next push heals a lost report), or null when the proof breaks: a head or boundary no row with boundaries names, a
+-- head that rests on itself or on a head its own proof already rests on (a cycle; two heads that rest on the same
+-- proven head are none), or more than 200 heads in the proof, a head reached on two ways counted twice. The branch (`ref`) plays no part: a head's content is the same on every branch. A merge owner's
 -- exemption (`agent_hub.automerge.owners.HEAD_OWN`) holds only while every task it answers is a task of such a person
 -- and no task of anybody else wrote to the branch since the pull request was opened: every commit the branch carries
 -- besides the default branch is then the owner's tasks' own work, whatever the branch's heads were in between. A
@@ -55,20 +56,21 @@ BEGIN
   RETURN (
     WITH RECURSIVE proof (sha) AS (
       SELECT head
-      UNION
+      UNION ALL
       SELECT b.sha FROM proof CROSS JOIN LATERAL (
         SELECT x.boundaries FROM hub.core_head_write x
         WHERE x.repo_id = repo AND x.head_sha = proof.sha AND x.boundaries IS NOT NULL
         ORDER BY x.at DESC, x.operation_id DESC LIMIT 1
       ) n CROSS JOIN LATERAL unnest(n.boundaries) AS b (sha)
-    ), bounded AS MATERIALIZED (
-      SELECT sha FROM proof LIMIT 201
+    ) CYCLE sha SET looped USING way, bounded AS MATERIALIZED (
+      SELECT sha, looped FROM proof LIMIT 201
     ), w AS (
       SELECT DISTINCT ON (x.head_sha) x.task_id, x.head_sha FROM hub.core_head_write x
       WHERE x.repo_id = repo AND x.head_sha IN (SELECT sha FROM bounded) AND x.boundaries IS NOT NULL
       ORDER BY x.head_sha, x.at DESC, x.operation_id DESC
     )
     SELECT CASE WHEN (SELECT count(*) FROM bounded) <= 200
+      AND NOT EXISTS (SELECT 1 FROM bounded WHERE looped)
       AND NOT EXISTS (SELECT 1 FROM bounded WHERE NOT EXISTS (SELECT 1 FROM w WHERE w.head_sha = bounded.sha))
       THEN (SELECT array_agg(DISTINCT w.task_id) FROM w) END
   );
