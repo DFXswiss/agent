@@ -71,11 +71,11 @@ def test_the_shapes_are_cleared_at_their_bound_and_keep_only_first_pages(monkeyp
     first = [f"o/r{index}" for index in range(3)]
     for repo in first:
         hubfacts.learn(repo, NUMBER, PULL, asks(repo))
-    assert hubfacts.SHAPES == {repo: shape(repo) for repo in first}
+    assert {repo: shape(repo) for repo in first} == hubfacts.SHAPES
     hubfacts.learn("o/r1", NUMBER, PULL, asks("o/r1"))  # kept already: nothing is cleared
     assert sorted(hubfacts.SHAPES) == first
     hubfacts.learn("o/new", NUMBER, PULL, asks("o/new"))
-    assert hubfacts.SHAPES == {"o/new": shape("o/new")}
+    assert {"o/new": shape("o/new")} == hubfacts.SHAPES
 
 
 def test_warm_never_asks_a_status_page_after_the_first(monkeypatch: pytest.MonkeyPatch) -> None:

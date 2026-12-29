@@ -436,7 +436,7 @@ State = tuple[str, bool | None]
 
 
 def fact_states(
-    row: Sequence[Any] | None, head_sha: str, green: bool, approvals: int, now: datetime, repo: str | None = None
+    row: Sequence[Any] | None, head_sha: str, green: bool, approvals: int, now: datetime, *, repo: str | None = None
 ) -> tuple[State, ...]:
     """Each constraint on the checks and approvals of exactly the head `head_sha` by itself, on the hub's kept facts
     (a row of `FACTS`; module docstring; `repo` the pull request's repository for `hubfacts.fresh`), in the order it is
@@ -463,7 +463,7 @@ def _facts_refusal(
     row: Sequence[Any] | None, request: Pinned, green: bool, approvals: int, now: datetime
 ) -> str | None:
     """The refusal of the checks and approvals of exactly the pinned head on the hub's kept facts (module docstring)."""
-    return refusal(fact_states(row, request.head_sha, green, approvals, now, request.repo))
+    return refusal(fact_states(row, request.head_sha, green, approvals, now, repo=request.repo))
 
 
 def _hold(

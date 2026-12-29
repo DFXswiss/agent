@@ -2164,8 +2164,10 @@ def evidenced(facts: Mapping[str, Any], repo: str | None = None) -> bool:
     version never does, whatever the repository, and no mark does not where the repository owes one
     (`evidence_owed`)."""
     if EVIDENCE_CHECK in facts:
-        return facts[EVIDENCE_CHECK] == EVIDENCE_VERSION
+        return bool(facts[EVIDENCE_CHECK] == EVIDENCE_VERSION)
     return not evidence_owed(repo)
+
+
 GITHUB_MERGE = "github_merge"
 """The kept fact of GitHub's own two answers on the merge, `{mergeable, state}`: `mergeable` true (no conflict), false
 (a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
