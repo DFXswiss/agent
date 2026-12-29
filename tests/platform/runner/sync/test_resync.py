@@ -419,7 +419,7 @@ def test_a_final_state_whose_answer_was_lost_goes_once_more_without_the_null(
 def test_a_live_state_whose_answer_was_lost_is_followed_by_the_present_one(
     harness: Harness, subscription_kind: str, moved: bool
 ) -> None:
-    """While the session is still there, its reason and time go again: a hub that refused the first one knows neither."""
+    """While the session is there, its reason and time go again: a hub that refused the first one knows neither."""
     sent, known = fields_of(subscription_kind)
 
     async def body() -> None:
