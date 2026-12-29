@@ -4539,6 +4539,7 @@ Follow-up requests
     its `next_before` names how far the search got and the workgroups with the newest rows, some 40 to 50, by this member's own workgroups and rows alone, and the next page goes on there;
     once all are searched the pages go down the rows of these workgroups, and only below them does a new search begin; a right given or withdrawn in between begins it again at the same place;
     all pages of the search a list begins with answer as of its start: a row written after it is left out in every workgroup alike until the list is loaded again;
+    a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
     `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (for an admin the indexes of migration `20261218203702_audit_target_action`, for a member those of `20261228204042_audit_target_ranges`);
     with `target` an admin's request reads at most 250 of the target's newest rows, a member's goes down the target's rows this member may read in bounded steps, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
@@ -4549,11 +4550,12 @@ Follow-up requests
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
   - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): `total=true` with `task`, without `target` and `before` (else `400 request_invalid`, pointer `/total`), also names `total`, the rows of the task the other filters keep, bounded: 201 means more than 200.
     Such a request reads the newest 250 rows of the task, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
-    `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
+    From these rows `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
     For a reader who is no admin only the rows this reader may read count as rows of the task, for the 250 as well: a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
     For a task whose rows name more than 100 workgroups an admin's request goes down the rows in bounded steps instead: `total` is absent while the search is not at its end.
-    The same holds for a member of more than 100 workgroups when the newest 250 rows of the task are not found within the time of a page:
-    the first page is then partial and may hold no row although the task has some, `total` is absent and `next_before` set, and the next pages, asked for without `total`, hold the rest.
+    The same holds for a member of more than 100 workgroups when the newest 250 rows of the task are not found within the time of a page: the request then goes down the rows asked for themselves.
+    When it reaches their end, or more than 200 of them, `total` is named and right, also where the newest 250 rows of the task would not have settled it; with `wg`, whose rows are looked for in one workgroup, one step may be enough.
+    Otherwise the first page is partial and may hold no row although the task has some, `total` is absent and `next_before` set, and the next pages, asked for without `total`, hold the rest.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;

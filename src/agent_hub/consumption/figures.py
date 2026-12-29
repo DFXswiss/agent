@@ -45,6 +45,9 @@ Each session brings its usage, its totals and its reservations: 25 tasks of 200 
 statement, and with an empty page cache 250 sessions still took over 100 ms."""
 TOTALS = 300
 """The most folded totals of one statement of a task read in parts: one row per session and work VM."""
+AT_WORK = 100
+"""The most sessions of one statement that looks for the tasks at work: with an empty page cache the disk decides, and
+one statement over 35,900 sessions once took 132 ms."""
 WALK = 1000
 """The tasks a pass takes of the walk."""
 
@@ -164,12 +167,18 @@ _KEEP_ADDED = (
 )
 """Keep the figures of one task from its added parts, by the same `_FIGURES`."""
 _SESSIONS_OF = "SELECT s.task_id, count(*) FROM hub.session s WHERE s.task_id = ANY(%s) GROUP BY s.task_id"
-_AT_WORK = (
-    "SELECT s.task_id FROM hub.session s WHERE s.ended_at IS NULL"
-    " UNION SELECT s.task_id FROM hub.wg w JOIN hub.session s ON s.wg_id = w.id AND s.ended_at >= %s"
-    " ORDER BY 1"
+_RUNNING = "DECLARE at_work NO SCROLL CURSOR FOR SELECT s.task_id FROM hub.session s WHERE s.ended_at IS NULL"
+_ENDED = (
+    "DECLARE at_work NO SCROLL CURSOR FOR SELECT s.task_id FROM hub.wg w CROSS JOIN LATERAL"
+    " (SELECT s.task_id FROM hub.session s WHERE s.wg_id = w.id AND s.ended_at >= %s OFFSET 0) s"
 )
-"""The tasks whose figures still change, the ended sessions per workgroup on the index `session_wg_ended`."""
+"""The task of each session that runs, and of each that ended since a time, per workgroup on the index
+`session_wg_ended`: a task once per session, because sorting them would read all of them for the first portion."""
+_IN_ORDER = "SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off"
+"""The cursors walk their index row by row: a bitmap or a scan of the table reads all matches, or all sessions, for one
+portion, and the planner chooses them when many sessions match."""
+_NEXT_AT_WORK = f"FETCH {AT_WORK} FROM at_work"
+"""The next `AT_WORK` sessions of one of the two cursors, which ends with its transaction."""
 
 
 def _no_jit(connection: Connection) -> None:
@@ -292,10 +301,18 @@ def refresh(connection: Connection, tasks: Sequence[UUID], now: datetime) -> int
 
 
 def at_work(connection: Connection, now: datetime) -> list[UUID]:
-    """The tasks with a session that has not ended, or ended within `SETTLED`."""
-    with connection.transaction():
-        _no_jit(connection)
-        return [row[0] for row in connection.execute(_AT_WORK, (now - SETTLED,)).fetchall()]
+    """The tasks with a session that has not ended, or ended within `SETTLED`, in the order of their IDs; read in
+    portions of `AT_WORK` sessions. The running ones come first: a session that ends between the two reads is in both,
+    never in none."""
+    found: set[UUID] = set()
+    for declare, values in ((_RUNNING, None), (_ENDED, (now - SETTLED,))):
+        with connection.transaction():
+            _no_jit(connection)
+            connection.execute(_IN_ORDER, prepare=False)
+            connection.execute(declare, values, prepare=False)
+            while some := connection.execute(_NEXT_AT_WORK, prepare=False).fetchall():
+                found.update(row[0] for row in some)
+    return sorted(found)
 
 
 class TaskFigures:

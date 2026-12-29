@@ -62,10 +62,12 @@ def seal(
     signer: Identity | None = None,
     epoch: int = 1,
     key: bytes | None = None,
+    ts: str | None = None,
 ) -> None:
-    """A stored record of `user` (by default written by the user under `CK_1`)."""
+    """A stored record of `user` (by default written by the user under `CK_1`, now)."""
+    signed = ts or now_ms_text()
     header = new_header(
-        id=uuid7(), owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=now_ms_text()
+        id=uuid7(), owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=signed
     )
     record = seal_credential(key or user.cred_keys[1], header, body_json(body), (signer or user.identity).sig)
     hub.credentials[(user.id, kind)] = {"record": record, "version": 1}
@@ -351,6 +353,30 @@ def test_force_rotates_and_reencrypts(tool: Tool, hub: HubFake, account: User, s
     # the tool now writes under the new key
     assert tool.run("credentials", "set-api-key", stdin="sk-new-key")[1]["stored"] is True
     assert hub.credentials[(account.id, "anthropic_api_key")]["record"]["header"]["epoch"] == 2
+
+
+@each_kind()
+def test_the_rotation_signs_no_subscription_before_the_version_it_replaces(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Review 1 of #4265: a subscription of a clock that ran ahead keeps its time; every other kind has the own one."""
+    ahead, past = "2999-01-01T00:00:00.000Z", "2026-01-01T00:00:00.000Z"
+    login = primary_body(subscription_kind)
+
+    def signed(kind: str) -> tuple[int, str]:
+        header = hub.credentials[(account.id, kind)]["record"]["header"]
+        return header["version"], header["ts"]
+
+    seal(hub, account, subscription_kind, login, ts=ahead)
+    seal(hub, account, "mailbox", MAILBOX, ts=ahead)
+    code, rotated = tool.run("credentials", "rotate", "--force")
+    assert (code, rotated["status"], rotated["records"]) == (0, "rotated", 2), rotated
+    assert signed(subscription_kind) == (2, ahead)
+    assert signed("mailbox") <= (2, now_ms_text())
+    # the same with a version of the past: the own time
+    seal(hub, account, subscription_kind, login, epoch=2, key=key_of(hub, account, 2), ts=past)
+    assert tool.run("credentials", "rotate", "--force")[1]["status"] == "rotated"
+    assert (2, past) < signed(subscription_kind) <= (2, now_ms_text())
 
 
 TELEGRAM_BOT = {

@@ -2847,9 +2847,11 @@ One whose login completed and has ended since is never removed: the next login b
 `address_required` is the hub's refusal of a write without it, and `address_key_missing` says that the current member key
 of an organization is not here yet, so its members could not read the address.
 `subscriptions addresses` is needed only when a member key changed and no device of the platform stores the addresses
-again, or after `addresses_incomplete`: the change is stored, `orgs` names the organizations its address did not reach
-and `cause` why (`no_key`: their member key is not here yet, so run it once it is).
-A move back names both for each subscription in `addresses_incomplete`, and in `failed` the ones that did not move.
+again, or after `addresses_incomplete`: the change is stored and the answer names its result as a successful one does.
+Its list `addresses_incomplete` names for each `cause` the subscription (`id`) and the organizations its address did not
+reach (`orgs`; `no_key`: their member key is not here yet, so run it once it is).
+A move back also names in `moved` the subscriptions it moved and in `failed` the ones that did not move.
+`claude watch` counts such a login as stored and says that only addresses are due.
 `subscriptions list` also lists, under `shared`, the
 subscriptions of other owners your user's sessions may use, grouped by organization (`org_id`, `org`) with the
 operator's pool last; each carries `title`, its e-mail address, and `owner_id`: the user
@@ -2926,7 +2928,7 @@ organization's in `same_account_as`), for both agent programs and with `--progra
 `signature_hub_outdated` on a change (`rename`, `note`, `use`, `mailbox`, `logout`, a new login) or a move of any stored
 subscription, your own logins of either provider included: this hub is older and could not tell a subscription that was
 created again under the same ID, so nothing was written; run the command again once the hub is updated.
-`subscription_replaced` on such a change, or as the `reason` of a failed item of a move: another login has the ID by
+`subscription_replaced` on such a change or a new login, or as the `reason` of a failed item of a move: another login has the ID by
 now, so nothing was written to it; look at it before you run the command again.
 `subscriptions transfer --org <org> --program` moves your own ChatGPT subscription login to the
 organization the same way (ADR-1882 as amended on 2026-12-23): one record, so never two copies of the login; a login

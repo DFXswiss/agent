@@ -391,7 +391,9 @@ class ProgramQuotaPoller:
                 self.line(f"program_credential_unusable owner={item.owner} reason={exc.reason} id={item.id}")
                 await self.gave_none(item, outcome.UNOPENED, now)
             state.unopened = told
-            await unopened.failed(self.context, self.desired, owner=item.owner, login=item.login, now=now)
+            await unopened.failed(
+                self.context, self.desired, owner=item.owner, login=item.login, primary=item.primary, now=now
+            )
             return None
         state.unopened = None
         unopened.opened(self.context, item.login)
@@ -517,7 +519,7 @@ class ProgramQuotaPoller:
         if sync is None:
             return False
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if not await subscriptions.stands(conn, item.owner, item.login):
+            if not await subscriptions.stands(conn, item.owner, item.login, primary=item.primary):
                 self.line(f"program_item_dropped owner={item.owner} id={item.id}")
                 return False
             await sync.enqueue(conn, "quota", {**reading, **read_of.copy_of(self.desired, item.record)})
