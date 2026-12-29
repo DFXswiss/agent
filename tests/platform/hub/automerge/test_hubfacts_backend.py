@@ -932,7 +932,8 @@ def test_a_full_comparison_page_with_a_removal_and_a_rename_onto_one_path_proves
 ) -> None:
     """Review 2 of #4277: GitHub's comparison names at most `COMPARE_FILES` entries, so a full page with such a pair may
     lack an entry and still agree with a count of one for the pair (not observed). It does not stand in for the
-    paginated list of the pull request, and it moves a build whose base moved; every other comparison stays as it was."""
+    paginated list of the pull request, and it moves a build whose base moved; every other comparison stays as it
+    was."""
     files = page(entries, remade=remade)
     figures = {"changed_files": entries, "additions": 0, "deletions": 0}
     assert (hubfacts._file_facts(files, figures) is not None) is proves

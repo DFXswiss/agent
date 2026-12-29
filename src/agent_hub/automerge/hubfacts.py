@@ -2474,9 +2474,10 @@ async def _files_moved(
     exactly the judged files, entry by entry; one that does not read, names another number of files than GitHub counts
     (`_file_count`: a type change is one file; a removal with a rename or copy onto the same path one or two,
     `_remade_count`) or more than one page holds (`COMPARE_FILES`) moves the build, and the next build judges the new
-    list; so does a full page with a removal and a rename or copy onto one path (`_full_remade_page`). A list out of form (`_formed_files`) on either side moves it as well, also where both sides name the
-    same one: it proves no file (Review 2 of #4212). The build hands only a list in form (`_judged_files`), so its own
-    answer never moves it again and again.
+    list; so does a full page with a removal and a rename or copy onto one path (`_full_remade_page`). A list out of
+    form (`_formed_files`) on either side moves it as well, also where both sides name the same one: it proves no file
+    (Review 2 of #4212). The build hands only a list in form (`_judged_files`), so its own answer never moves it again
+    and again.
     Only a build whose base the notice's rule selects asks this; any other repository asks nothing more."""
     moved = _obj(again.get("base")).get("sha")
     if files is None or moved == _obj(pull.get("base")).get("sha"):
