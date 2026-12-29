@@ -91,6 +91,22 @@ describe('the open pull requests of one repository', () => {
     expect(screen.queryByTestId('open-pulls.repo.author')).toBeNull();
   });
 
+  it('reads nothing for "Mine" before the signed-in user is known, never everyone\'s pull requests', async () => {
+    const t = await taskWorld();
+    const reads = serve(t, () => ({ open: 1, pulls: [openPull(1)], next: null }));
+    const me = t.store.getState().me.userId;
+    act(() => t.store.update('me', (state) => ({ ...state, userId: null })));
+    mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?person=mine`);
+    expect(await screen.findByTestId('open-pulls.repo')).toBeInTheDocument();
+    await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(reads).toEqual([]);
+    act(() => t.store.update('me', (state) => ({ ...state, userId: me })));
+    await waitFor(() => expect(numbers()).toEqual(['1']));
+    expect(reads).toEqual([null]);
+    const asked = t.client.calls.filter((call) => call.target.includes('/pulls/open-list'));
+    expect(asked.map((call) => new URL(call.target, 'https://hub.example').searchParams.get('person'))).toEqual([me]);
+  });
+
   it('leads with the one page on to the list of every open pull request with the repository as its filter', async () => {
     const t = await taskWorld();
     act(() =>
