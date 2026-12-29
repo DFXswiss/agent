@@ -3044,8 +3044,11 @@ class Controller:
         it orders it again (`_order_again`), also one whose retry decision still waits for the hub's schedule
         (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a handled command is never
         applied again (`_orders`), so a replay does not. A member's rerun runs a check it names again whatever its end
-        was (`runs_again`), and never joins an end the runner kept of the first key."""
+        was (`runs_again`), and never joins an end the runner kept of the first key. Whether a running check it
+        names ended meanwhile is asked first (`_follow`), so no rerun is lost to an end the last tick did not see."""
         for run in head.runs:
+            if run.state == "running" and runs_again(run.check, head.orders):
+                await self._follow(head, run)  # it may have ended since the last tick
             named = orders_check(run.check, head.orders)
             again = run.state in FINAL and (run.restored or runs_again(run.check, head.orders))
             if named and (run.state == "error" or again):

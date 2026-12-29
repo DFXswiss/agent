@@ -28,6 +28,7 @@ from tests.platform.hub.cistart.support import (
     review_row,
     reviewed,
     starts_path,
+    unled,
 )
 from tests.platform.hub.cistart.test_routes_timing import NUMBER, REPO, VOLUME, plans
 from tests.platform.hub.conftest import switched_off
@@ -192,7 +193,7 @@ def test_the_controller_takes_a_start_once(checkpoints: Checkpoints) -> None:
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("ended")
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
     events = [row[3]["event"] for row in audit_rows(desk, store.AUDIT)]
     assert events == ["requested", "taken"]
     assert listed(checkpoints, writer, 48)[1]["starts"][0]["state"] == "taken"
@@ -228,7 +229,7 @@ def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> N
     assert status == 200, made
     older = timedelta(seconds=store.OPEN_FOR_S + 1)  # the start made that long ago, as the hub's clock reads it
     desk.execute("UPDATE hub.ci_start SET created_at = created_at - %s WHERE id = %s", older, made["id"])
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("expired")
     assert listed(checkpoints, writer, 50)[1]["starts"][0]["state"] == "expired"
     assert ask(checkpoints, writer, 50)[0] == 200
@@ -248,7 +249,7 @@ def test_a_start_whose_head_was_pushed_over_reads_not_the_head(checkpoints: Chec
     status, made = ask(checkpoints, writer, 52)
     assert status == 200, made
     set_pull(checkpoints, 52, head_sha="e" * 40)
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
     assert listed(checkpoints, writer, 52)[1]["starts"][0]["state"] == "not_the_head"
     assert desk.rows("SELECT state, reason, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [
@@ -265,7 +266,7 @@ def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoin
     status, made = ask(checkpoints, writer, 53)
     assert status == 200, made
     set_pull(checkpoints, 53, state="closed")
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("not_open")
     assert listed(checkpoints, writer, 53)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state FROM hub.ci_start WHERE id = %s", made["id"]) == [("open",)]
@@ -281,7 +282,7 @@ def test_a_start_of_a_repository_read_only_for_the_overview_reads_not_open(check
     assert status == 200, made
     coordinated, kept = "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", repo_id(checkpoints)
     desk.execute(coordinated, False, kept)
-    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "cut": False})
+    assert device_open(checkpoints) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_open")
     assert listed(checkpoints, writer, 59)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
@@ -307,7 +308,7 @@ def test_a_device_neither_reads_nor_ends_a_start_of_another_workgroup(checkpoint
     assert status == 200, made
     other_workgroup(checkpoints, made["id"])
     for device in (None, checkpoints.scene.other_device):
-        assert device_open(checkpoints, device) == (200, {"starts": [], "automatic": [], "cut": False})
+        assert device_open(checkpoints, device) == (200, {"starts": [], "automatic": [], "reruns": [], "cut": False})
         assert device_end(checkpoints, made["id"], "taken", device=device) == (404, {"error": "not_found"})
     assert desk.rows("SELECT state, device_id FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
     assert [row[3]["event"] for row in audit_rows(desk, store.AUDIT)] == ["requested"]
@@ -602,9 +603,9 @@ def test_a_rerun_is_a_duplicate_only_of_an_open_one_of_the_same_check(checkpoint
 
 def test_a_rerun_needs_write_rights_a_person_and_a_name(checkpoints: Checkpoints) -> None:
     scene = checkpoints.scene
-    task = reviewed(checkpoints, 63)
+    reviewed(checkpoints, 63)
     assert ask(checkpoints, scene.reader, 63, checks=["flow"], rerun=True)[0] == 403
-    session = session_client(checkpoints, task)
+    session = session_client(checkpoints, scene.writer.id)
     assert ask(checkpoints, session, 63, checks=["flow"], rerun=True)[1]["error"] == "mode_needs_instruction"
     assert ask(checkpoints, scene.writer, 63, checks=[], rerun=True)[1]["error"] == "request_invalid"
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.ci_start") == [(0,)]
@@ -613,25 +614,25 @@ def test_a_rerun_needs_write_rights_a_person_and_a_name(checkpoints: Checkpoints
 def test_a_release_runs_again_without_a_linked_task_and_nothing_else_does(checkpoints: Checkpoints) -> None:
     """The case of 2026-12-28: a release pull request no task leads. Its rerun is stored for the member's workgroup,
     which the controller compares with the repository's own; a pull request that is no release stays `not_found`."""
-    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
-    release(checkpoints, 64, "develop", "staging", fork=False, branch=None)
+    writer = checkpoints.scene.writer
+    release(checkpoints, 64, "develop", "staging", fork=None, branch=HEAD)
     pull(checkpoints, 65)
-    desk.execute("DELETE FROM hub.core_pull_task WHERE number IN (64, 65)")
-    assert ask(checkpoints, writer, 64)[0] == 404
-    assert ask(checkpoints, writer, 65, checks=["flow"], rerun=True)[0] == 404
-    status, body = ask(checkpoints, writer, 64, checks=["flow"], rerun=True)
+    unled(checkpoints, 68, like=64)
+    unled(checkpoints, 69, like=65)
+    assert ask(checkpoints, writer, 68)[0] == 404
+    assert ask(checkpoints, writer, 69, checks=["flow"], rerun=True)[0] == 404
+    status, body = ask(checkpoints, writer, 68, checks=["flow"], rerun=True)
     assert (status, body["rerun"]) == (200, True)
 
 
 def test_a_release_another_workgroup_s_task_leads_is_not_run_again(checkpoints: Checkpoints) -> None:
     """Such a release belongs to the workgroups of its tasks: a writer of this workgroup alone runs nothing of it, also
     where the controller has no release rule to compare the workgroup with (`staging` -> `main` of this repository)."""
-    desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
+    writer = checkpoints.scene.writer
     release(checkpoints, 66, "staging", "main", fork=False, branch=None)
     assert ask(checkpoints, writer, 66, checks=["flow"], rerun=True)[0] == 200  # led by a task of this workgroup
-    release(checkpoints, 67, "staging", "main", fork=False, branch=None)
     away, _session = checkpoints.outbox.scene.start_session(wg=str(checkpoints.scene.draft.default_wg))
-    desk.execute("UPDATE hub.core_pull_task SET task_id = %s WHERE number = 67", away)
+    release(checkpoints, 67, "staging", "main", fork=False, branch=None, task=away)
     assert ask(checkpoints, writer, 67, checks=["flow"], rerun=True)[0] == 404
 
 

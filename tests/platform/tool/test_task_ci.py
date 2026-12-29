@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import taskci
+from agent_platform import reader, taskci
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
@@ -138,7 +138,7 @@ def test_a_check_of_another_run_is_left_out_whatever_the_hub_answers(
     write(other, body("coverage", "passed", check_id="ck-0000000000b1"))
     write(other, body("flow", "passed", check_id="ck-0000000000a1"))
 
-    filtered = taskci.newest_events
+    filtered = reader.newest_events
 
     def unfiltered(account: Any, wg: str, query: dict[str, str], count: int, before: int | None) -> Any:
         return filtered(account, wg, {name: query[name] for name in query if name != "ref"}, count, before)
@@ -202,8 +202,8 @@ def test_events_that_do_not_open_are_counted(monkeypatch: pytest.MonkeyPatch) ->
         good,
     ]
     monkeypatch.setattr(taskci, "open_item", lambda *_args, **_kwargs: answers.pop(0))
-    account = SimpleNamespace(keys=lambda _org: {})
-    found, left, locked = taskci._opened(account, "org", "wg", task, list(range(7)))  # type: ignore[arg-type]
+    account: Any = SimpleNamespace(keys=lambda _org: {})
+    found, left, locked = taskci._opened(account, "org", "wg", task, list(range(7)), run=None)
     assert (found, left, locked) == ([good], 5, 1)
 
 
