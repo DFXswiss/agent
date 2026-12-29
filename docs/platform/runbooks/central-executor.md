@@ -286,18 +286,42 @@ Plan a second executor before the first one is the only way.
   back the runner device that holds the row asks the hub again, is told that the owner is not measured centrally
   (`handed: false`) and writes the renewal itself.
 - **Certify an executor again** (new keys under the same device ID, ADR-471): first check that no open hand-over is
-  addressed to it, on the hub host:
+  sealed to its valid certification, on the hub host:
 
   ```sql
-  SELECT count(*) FROM hub.renewal_handover WHERE executor_id = '<device id>' AND (confirmed_at IS NULL OR reopened);
+  SELECT count(*) FILTER (WHERE NOT h.reopened) AS open, count(*) FILTER (WHERE h.reopened) AS opened_again
+    FROM hub.renewal_handover h JOIN hub.device d ON d.id = h.executor_id
+   WHERE h.executor_id = '<device id>' AND h.executor_seq = d.certified_seq AND (h.confirmed_at IS NULL OR h.reopened);
   ```
 
-  Wait until it is 0 (the executor writes and confirms what it holds within a few minutes while it runs), then certify
+  A copy sealed to an older certification is not counted: the executor cannot open it any more, so it never ends by
+  itself.
+  Wait until both are 0 (the executor writes and confirms what it holds within a few minutes while it runs), then certify
   it and store its new central certificate (step 4).
+  `opened_again` stays above 0 while the executor runs a release without `central.renewal_freshness`: update its runner
+  first, because after the new certification nobody can open those copies and the sender may hold none any more.
   Should a copy sealed to its old keys still be open, nothing is
   lost: the hub no longer lists it to the executor, stores the runner device's copy for the new certification next to
   it (`executor_seq`), and tells the runner device `refused` only once the newest copy of every executor is refused -
   but the renewal waits until the runner devices' copies of the platform log show the new certification.
+- **Renewals opened again that wait** (`reopened`, ADR-538 section 7): check them after every update of the executors,
+  and whenever a login is not renewed although its device is online:
+
+  ```sql
+  SELECT h.id, h.subscription_id, h.device_id AS sender, h.executor_id, h.reopened_at,
+         h.executor_seq = d.certified_seq AS can_open,
+         'central.renewal_freshness' = ANY(d.features) AS compares,
+         h.reopened_at + interval '7 days' AS claims_wait_until
+    FROM hub.renewal_handover h JOIN hub.device d ON d.id = h.executor_id
+   WHERE h.reopened ORDER BY h.reopened_at, h.id;
+  ```
+
+  A row with `can_open` and `compares` ends within a few minutes while its executor runs.
+  Without `compares` it waits for the update of the executor's runner; do that before `claims_wait_until`, because until
+  then no device asks the provider with the replaced refresh token.
+  Without `can_open` it ends only with another copy of the same renewal, which the sender hands over while it still
+  holds its own row; when no copy of the renewal can be opened, it is not recovered, and the person signs in again if the
+  login no longer works.
 
 ## 8. What P2 does not move yet
 

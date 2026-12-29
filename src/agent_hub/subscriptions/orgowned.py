@@ -736,7 +736,7 @@ def put_item(
         version=stored.version,
         now=now,
         may_write=lambda device: writes_for(connection, device, source, root_key),
-    ):
+    ) or claims.reopened_waits(connection, record_id, now=now):
         raise HubError("conflict", detail={"reason": "in_use"})  # its device could write nothing after the move
     if records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:
         raise records.program_full(kind)

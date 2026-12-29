@@ -64,15 +64,27 @@ holds a key; it checks the signature with the sender's public key.
   names the generation it ends, and the trigger `renewal_handover_proof` skips one that does not on a row with a
   generation. The hub code of before confirms by sender, record and version alone, so while it runs beside this one or
   after a rollback its late confirmation of one login would end the renewal of the next.
+- **A renewal that ended** (`written`, `gone`, `superseded`) gets no further copy, whoever asks: an executor that was
+  certified or joined since would write a renewal that is settled. `hand_over` answers with its end, also while nobody
+  would get it, and the trigger `renewal_handover_reopened` stores no copy with a generation of it, whichever hub code
+  asks. A request without a generation after a removal of the ID is the one exception: nobody knows which login it
+  means, so its copy is stored as before. `refused` ends no renewal: another executor may still open its copy.
 - **A renewal opened again** (`reopened`, migration `20261229123000_renewal_reopened`): its confirmation may have meant
   another login, so it is open although it holds one, for every function here (`_OPEN`). Its record may hold a later
   renewal of the same refresh token by now, so only an executor that announced `central.renewal_freshness` is listed it
-  or gets a new copy: an older one does not compare and would write the older access token over the newer one. While
-  the owner has executors but none of them did, the answer is `handed` true and not confirmed, and nothing is stored:
-  the row waits, and the sender keeps its own. The confirmation of the executor takes the place of the former one,
+  or gets a new copy: an older one does not compare and would write the older access token over the newer one.
+  `reopened_at` (migration `20261229133000_renewal_reopened_at`) keeps that origin on every copy for good, while
+  `reopened` ends with the confirmation, so the rule holds as well after a copy was refused. While
+  the owner has executors but none of them compares, the answer is `handed` true and not confirmed, and nothing is
+  stored: the row waits, and the sender keeps its own; so it does when there is no executor and the sender itself does
+  not compare. The confirmation of the executor takes the place of the former one,
   which `hub.row_history` keeps. The hub code of before reads `confirmed_at` alone, so to it the row is confirmed: it
   lists it to nobody, and the row is still there for this code. The trigger `renewal_handover_reopened` marks every
-  new copy of such a renewal, whichever hub code stores it.
+  new copy of such a renewal, whichever hub code stores it. While it waits, nobody gets a claim on its record
+  (`agent_hub.credentials.claims.reopened_waits`).
+- **One order of the locks**: a new copy with a generation and a confirmation that ends a renewal first lock its copy
+  with the lowest ID (`_FIRST`, the trigger), then the others by their ID (`_LOCKED`). So a copy is either there for the
+  confirmation or not stored after it, and none of them waits for the other in a circle.
 
 Nothing is ever deleted (E-66): a confirmed hand-over keeps its row; the hub inserts a row, sets its confirmation once
 (once more for a renewal opened again) and gives a row without a kind its kind once, nothing else, and the writer has
@@ -105,7 +117,9 @@ Connection = psycopg.Connection[Any]
 PAGE = 8
 MAX_ITEMS = 8
 REFUSED = "refused"
-OUTCOMES = ("written", "gone", "superseded", REFUSED)
+ENDS = ("written", "gone", "superseded")
+"""The outcomes that end a renewal for every executor."""
+OUTCOMES = (*ENDS, REFUSED)
 OPEN: dict[str, bool | str | None] = {"confirmed": False, "outcome": None}
 NOT_CENTRAL: dict[str, bool | str | None] = {"handed": False, **OPEN}
 _OPEN = "(confirmed_at IS NULL OR reopened)"
@@ -122,6 +136,12 @@ _LOCKED = (
 )
 """The copies of one hand-over a statement changes, locked by their ID: the one order of every statement that changes
 several of them, so a hand-over and a confirmation at the same time wait for each other and never deadlock."""
+_FIRST = (
+    "SELECT 1 FROM hub.renewal_handover WHERE device_id = %s AND subscription_id = %s AND base_version = %s"
+    " AND generation IS NOT DISTINCT FROM %s ORDER BY id LIMIT 1 FOR UPDATE"
+)
+"""The copy of a renewal a confirmation locks first, as the trigger `renewal_handover_reopened` does before a new copy:
+a statement of its own, so the one after it sees the copy it waited for."""
 
 
 def _kind(
@@ -152,9 +172,10 @@ def _recipients(
     """The central executors that take the measurement and are eligible for the owner (a user's `CK`, or an
     organization's key for the subscriptions it owns, ADR-1892: `writes_for`), without the sender; for a record of
     another kind than `records.SUBSCRIPTION`, or of an unknown one, only those that announced
-    `features.PROGRAM_RENEWAL`, and for a `renewal` (sender, record, replaced version, generation) opened again only
-    those that announced `features.RENEWAL_FRESHNESS` (module docstring), the conditions of `listed`. None when it was
-    opened again and there are executors, but none of them did: it waits."""
+    `features.PROGRAM_RENEWAL`, and for a `renewal` (sender, record, replaced version, generation) that was ever opened
+    again only those that announced `features.RENEWAL_FRESHNESS` (module docstring), the conditions of `listed`. None
+    when it was opened again and none of them did, or there are none and the sender, which would write it itself, did
+    not either: it waits."""
     found = [
         executor
         for executor in store.measuring(connection, root_key)
@@ -162,15 +183,17 @@ def _recipients(
     ]
     if kind != records.SUBSCRIPTION:
         found = store.taking(connection, found, features.PROGRAM_RENEWAL)
-    if not found or renewal[3] is None:
+    if renewal[3] is None:
         return found
     reopened = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.renewal_handover WHERE device_id = %s AND subscription_id = %s"
-        " AND base_version = %s AND generation = %s AND reopened)",
+        " AND base_version = %s AND generation = %s AND reopened_at IS NOT NULL)",
         renewal,
     ).fetchone()
     if not cast(tuple[bool], reopened)[0]:
         return found
+    if not found and store.taking(connection, [renewal[0]], features.RENEWAL_FRESHNESS):
+        return []
     return store.taking(connection, found, features.RENEWAL_FRESHNESS) or None
 
 
@@ -227,6 +250,10 @@ def hand_over(
     if found is None or found.owner.id != owner or found.primary:
         recorder.unchanged()
         return dict(NOT_CENTRAL)
+    settled = _told(connection, device, found, base_version, generation)
+    if settled["outcome"] in ENDS:
+        recorder.unchanged()
+        return {"handed": True, **settled}  # no further copy of a renewal that ended
     kind = _kind(connection, device, found, base_version, generation)
     recipients = _recipients(connection, owner, kind, root_key, (device, subscription, base_version, generation))
     if not recipients:
@@ -292,10 +319,18 @@ def hand_over(
         )
     else:
         recorder.unchanged()
-    settled = _settled(connection, device, subscription, base_version, generation)
-    if generation is None and settled["confirmed"] and records.removed(connection, found.owner, subscription):
-        settled = dict(OPEN)  # it may be the end of another login's renewal (module docstring)
-    return {"handed": True, **settled}
+    return {"handed": True, **_told(connection, device, found, base_version, generation)}
+
+
+def _told(
+    connection: Connection, device: UUID, found: records.Identity, base_version: int, generation: str | None
+) -> dict[str, bool | str | None]:
+    """What the sender is told of the end of its renewal (`_settled`): nothing of one without a generation once a record
+    of the ID was removed, because it may be the end of another login's (module docstring)."""
+    settled = _settled(connection, device, found.id, base_version, generation)
+    if generation is None and settled["confirmed"] and records.removed(connection, found.owner, found.id):
+        return dict(OPEN)
+    return settled
 
 
 def _settled(
@@ -331,7 +366,7 @@ def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict
     first, at most `PAGE` (module docstring): a copy sealed to the keys of an older certification of the same device ID
     does not open there and is not listed, and neither is a copy stored with another kind than `records.SUBSCRIPTION`,
     or with none, while the executor does not announce `features.PROGRAM_RENEWAL` (its runner went back to an older
-    release), nor one opened again while it does not announce `features.RENEWAL_FRESHNESS`."""
+    release), nor one that was ever opened again while it does not announce `features.RENEWAL_FRESHNESS`."""
     seq = certified_seq(connection, executor, root_key)
     rows = connection.execute(
         "SELECT h.id, h.device_id, h.subscription_id, h.owner_id, h.base_version, h.sealed, h.sig,"
@@ -340,7 +375,7 @@ def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict
         f" WHERE h.executor_id = %s AND h.executor_seq = %s AND {_OPEN}"
         " AND (h.kind = %s"
         " OR EXISTS (SELECT 1 FROM hub.device d WHERE d.id = h.executor_id AND %s = ANY(d.features)))"
-        " AND (NOT h.reopened"
+        " AND (h.reopened_at IS NULL"
         " OR EXISTS (SELECT 1 FROM hub.device d WHERE d.id = h.executor_id AND %s = ANY(d.features)))"
         " ORDER BY h.created_at, h.id LIMIT %s",
         (executor, seq, records.SUBSCRIPTION, features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS, PAGE),
@@ -382,6 +417,7 @@ def confirm(
             (now, executor, outcome, generation, handover),
         ).rowcount
     else:
+        connection.execute(_FIRST, (sender, subscription, base_version, generation))
         changed = connection.execute(
             _LOCKED.format(rows=f"generation IS NOT DISTINCT FROM %s AND {_OPEN}")
             + "UPDATE hub.renewal_handover h SET confirmed_at = %s, confirmed_by = %s, outcome = %s,"
