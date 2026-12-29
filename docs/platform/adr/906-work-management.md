@@ -2279,12 +2279,9 @@ turns for the web client: ADR-455 §6 and the filters of §5, 06-web.md §5.1a; 
   Off, every range filters the loaded rows as before and takes any calendar day (invariant 11); so does a day range the
   browser keeps.
 - **The sorts are not sent yet.**
-  Invariant 7 makes a sort over a value the hub holds the hub's, and the hub's order of a query part exists (WM-10);
-  no index serves it, so every page reads and sorts every task of the workgroup (about 190 ms at 100,000 tasks in a
-  state of the measurement that #2186 corrected, so an upper bound; hub-call-inventory `V16`), and the order by a time
-  sorts by `date_trunc('milliseconds', …)`, which PostgreSQL cannot index.
-  So the table keeps its sorts (three descending hub orders, the rest over the loaded rows) until a hub package
-  repairs the order; this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
+  Invariant 7 makes a sort over a value the hub holds the hub's, and the hub's order of a query part exists (WM-10).
+  A page of it read and sorted every task of the workgroup until #4177 repaired it (hub-call-inventory `V16`).
+  The table still keeps its sorts (three descending hub orders, the rest over the loaded rows); this is the open part of WM-25 with the group counts (§5a), the new fields' columns, groups,
   history entries and import columns, and the agent tool's list.
 - **No hub call is added or changed**; the ranges were measured through the served hub (hub-call-inventory `V16`):
   eleven kinds of range at 100,000 tasks in a workgroup on develop's indexes, and the list answers within 100 ms in
