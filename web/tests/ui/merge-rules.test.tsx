@@ -24,6 +24,7 @@ const RULE = {
   merge_after: 'review1',
   pulls: 'all',
   repair_ignores: true,
+  verified_rows: false,
   set_by: null,
   set_at: '2026-12-26T12:00:00.000Z',
 };
@@ -96,7 +97,14 @@ describe('the full list of the rules', () => {
     fireEvent.click(field('save'));
     expect(await screen.findByTestId('merge-rules.saved')).toBeInTheDocument();
     expect(saves()).toEqual([
-      { repo: 'example-org/app', base: 'develop', merge_after: 'review1', pulls: 'admins', repair_ignores: false },
+      {
+        repo: 'example-org/app',
+        base: 'develop',
+        merge_after: 'review1',
+        pulls: 'admins',
+        repair_ignores: false,
+        verified_rows: false,
+      },
     ]);
     expect(field('row')).toHaveTextContent('example-org/app');
     expect(field('pulls')).toHaveValue('admins');
@@ -113,7 +121,14 @@ describe('the full list of the rules', () => {
     fireEvent.click(field('save'));
     await waitFor(() =>
       expect(saves()).toEqual([
-        { repo: 'example-org/repo-11', base: 'develop', merge_after: 'both', pulls: 'all', repair_ignores: false },
+        {
+          repo: 'example-org/repo-11',
+          base: 'develop',
+          merge_after: 'both',
+          pulls: 'all',
+          repair_ignores: false,
+          verified_rows: false,
+        },
       ]),
     );
   });
@@ -128,7 +143,14 @@ describe('the full list of the rules', () => {
     fireEvent.click(field('save'));
     await waitFor(() =>
       expect(saves()).toEqual([
-        { repo: 'example-org/agent', base: 'develop', merge_after: 'both', pulls: 'all', repair_ignores: true },
+        {
+          repo: 'example-org/agent',
+          base: 'develop',
+          merge_after: 'both',
+          pulls: 'all',
+          repair_ignores: true,
+          verified_rows: false,
+        },
       ]),
     );
   });
@@ -141,9 +163,37 @@ describe('the full list of the rules', () => {
     fireEvent.click(field('save'));
     expect(await screen.findByTestId('merge-rules.saved')).toBeInTheDocument();
     expect(saves()).toEqual([
-      { repo: 'example-org/agent', base: 'develop', merge_after: 'review1', pulls: 'all', repair_ignores: false },
+      {
+        repo: 'example-org/agent',
+        base: 'develop',
+        merge_after: 'review1',
+        pulls: 'all',
+        repair_ignores: false,
+        verified_rows: false,
+      },
     ]);
     expect(field('row')).toHaveTextContent('No condition');
+  });
+
+  it('saves whether the light checks judge the test rows', async () => {
+    const { saves } = await page();
+    await screen.findByTestId('merge-rules.form');
+    expect(field('rows')).toHaveValue('off');
+    change('rows', 'on');
+    expect(field('ignores')).toHaveValue('on');
+    fireEvent.click(field('save'));
+    expect(await screen.findByTestId('merge-rules.saved')).toBeInTheDocument();
+    expect(saves()).toEqual([
+      {
+        repo: 'example-org/agent',
+        base: 'develop',
+        merge_after: 'review1',
+        pulls: 'all',
+        repair_ignores: true,
+        verified_rows: true,
+      },
+    ]);
+    expect(field('row')).toHaveTextContent('Judged by the light checks');
   });
 
   it('offers the release gate for main alone, for every pull request', async () => {
@@ -155,13 +205,21 @@ describe('the full list of the rules', () => {
     expect(offered()).toEqual(['both', 'release_gate']);
     expect(field('merge')).toHaveValue('both');
     expect(field('ignores')).toBeDisabled();
+    expect(field('rows')).toBeDisabled();
     change('merge', 'release_gate');
     expect(field('pulls')).toHaveValue('all');
     expect(field('pulls')).toBeDisabled();
     fireEvent.click(field('save'));
     expect(await screen.findByTestId('merge-rules.saved')).toBeInTheDocument();
     expect(saves()).toEqual([
-      { repo: 'example-org/agent', base: 'main', merge_after: 'release_gate', pulls: 'all', repair_ignores: false },
+      {
+        repo: 'example-org/agent',
+        base: 'main',
+        merge_after: 'release_gate',
+        pulls: 'all',
+        repair_ignores: false,
+        verified_rows: false,
+      },
     ]);
     expect(field('row')).toHaveTextContent('After the release gate');
   });
@@ -278,6 +336,7 @@ describe('the core read of the rules', () => {
       { rules: [{ ...RULE, pulls: 'nobody' }], total: 1, repos: [] },
       { rules: [{ ...RULE, set_at: null }], total: 1, repos: [] },
       { rules: [{ ...RULE, repair_ignores: 'on' }], total: 1, repos: [] },
+      { rules: [{ ...RULE, verified_rows: 'on' }], total: 1, repos: [] },
     ];
     for (const answer of answers) {
       t.client.on(`GET /v1/orgs/${t.org}/merge-rules`, () => answer);

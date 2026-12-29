@@ -646,7 +646,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/settings/merge-rules`, `…/all`
-  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule, which offers the release gate for `main` alone and the repair of ignored test runs for every other branch (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374).
+  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374; ADR-3478)
+    The form offers the release gate for `main` alone, and the repair of ignored test runs and the verified verdict on the heavy test rows for every other branch.
     Below the first rules the card of the organization's release branches, whose runs a session never re-runs: the names, and for an admin one line that saves the whole list (ADR-3800, amendment of 2026-12-29)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
@@ -1072,7 +1073,9 @@ It shows, in this order, and nothing else:
 
 The period of the filter line holds for every chart and every other figure of the page that depends on a period; none of them has a range switch of its own there.
 The page has no filter by workgroup: the workgroup selector of the composer chooses where a new task goes and stays there.
-On "My subscriptions", the monitoring page and the platform overview the same charts keep their own range switch and their own parameter in the address.
+On other pages the charts keep a range switch of their own.
+"My subscriptions" holds its choice in the page alone: it is not in the address, and the page starts with 24 hours again when it is opened anew.
+The monitoring page keeps the range of each chart in the address (`capacity_range`, `runners_range`, `hours_range`), and so does the platform overview with its own charts (`fleet_range`).
 
 The first tile always stands at its place, also with 0, because the web knows no fact that says whether the reader may approve deploys: the hub decides it per request and workgroup, and somebody who may approve none reads 0.
 A failed read says so below the tile with "Reload" (`home.deploys.failed`), beside the last good number or a dash.
@@ -1088,9 +1091,13 @@ A failed read, also the first one, says so at both places with "Reload" (`home.s
 While work management is off the hub cannot filter the open tasks: the tile is then "My tasks", every own task, and leads to `/o/:org/tasks?org=<org>&mine=1`.
 Both count this organization alone; without `org` the Tasks page lists and counts every organization of the user, so the links name it.
 A failed read of their counters says so once below the tiles (`home.work.failed`).
+When the organization changes, the tiles that count one organization (the deploy requests, the five task states, "Waiting for you" and "My open tasks" or "My tasks") show a dash until the hub answered for the new one, never the number of the one before.
+"Tasks assigned to you" counts every organization and keeps its number then, unless the page first has to load the new organization.
 
 The page's opening summary is the first tile and the five tiles of the organization card, six figures (C14).
 A tile of the card leads to the tasks of this organization with the hub's filter of its state: `/o/:org/tasks/all?org=<org>&work_state=<state>`, for "Finished today" `/o/:org/tasks/all?org=<org>&done_today=1`.
+The rows of that list are the tasks the tile counts.
+The counters of the Tasks page behind "More filters" have a wider scope: for a state the number of tasks is the tile's, but the counters by situation leave the state out (03-api.md section 4.6), and for "Finished today" none of them narrows, so they count every task of the organization.
 A failed read of the card's counters says so below its tiles (`home.org-card.failed`), which then show a dash.
 "Model availability" is a card of its own, not part of the summary.
 The situations of the open tasks (below) are not shown on Home: their one place is the sub-page `/o/:org/situation?show=<tile>`, which Home links once ("Situations"; rule E-61, §12.3b).
@@ -2364,7 +2371,8 @@ a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists).
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
-person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps the last numbers and says so.
+person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group).
+Until the answer for another organization, filter or workgroup is there, and after a failed request, which says so, they show dashes, never the numbers of an earlier read; a read again of the same question keeps its numbers until the new ones are there.
 While the hub answers `counting` instead of figures (KEPT-COUNTS), every place that shows its figures shows dashes or nothing, never an earlier figure and no error, says that the tasks are being counted, and asks again after five seconds (`COUNTING_RETRY_MS`).
 The note is one element (`CountingNote` of `ui/screens/tasks/TaskCounters.tsx`, the text `tasks.dashboard.counting`), quiet and in place, so a figure that arrives replaces it without a jump.
 It stands under the counters of the task overview (`dashboard.counts.counting`), under the summary of the task list of a workgroup (`tasks.summary.counting`), once under Home's tiles "Waiting for you" and "My open tasks" (`home.work.counting`) and under the tiles of an organization's card (`home.org-card.counting`).
@@ -2873,8 +2881,8 @@ the look of Claude Code started locally.
   Where no line begins in view, the line that fills it stays.
   When the line that begins above the view and reaches into it changes itself (the person opens a part of it, or its
   text grows), that line stays instead until the next scroll, so what is opened comes in below the control.
-  The browser's scroll anchoring holds
-  them; for a browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view
+  The browser's own scroll anchoring is off there (`overflow-anchor: none`; Safari before 27 has none), so
+  the client alone holds the lines, the same way in every browser: the windowed list's `ScrollKeeper` holds the first line in view
   when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,
   changed by the same pull request), and `useFollowEnd` notes the first line that begins in view and its place on every
   scroll and scrolls it back when the content changes or changes its size.
@@ -2885,7 +2893,7 @@ the look of Claude Code started locally.
   A new row has an estimated height until the browser draws it: the list goes on holding that line until the new rows
   have their real height, unless the person scrolls or opens something meanwhile.
   What comes in below a loaded line that stays (an answer above a prompt written during its turn, the line of a finished
-  turn) is no older line and changes nothing about which line is held.
+  turn) is no older line: the loaded line above it stays, also when a line below it was just being held.
   In full screen the status line says "esc to exit full screen" /
   "esc beendet Vollbild" instead of "esc to interrupt".
   It follows a new main session after a resume or failover and
@@ -5246,7 +5254,7 @@ A name or note whose save got no answer is written again when it is typed back i
 What a save has to write is decided once, when it is sent, from what its form opened with and the own saves since.
 At its turn it leaves nothing out and reads no row, because the row it was sent from may be gone or show an older record than another one.
 An organization's primary subscription of the second provider logs in without its ID only when it surely has no name, no note and no mailbox: while a save of one of them runs, waits or got no answer, it logs in by its ID.
-Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it; an older device, and any device when the record does not open, keeps none of them.
+Without the ID a device keeps the name, the note and the mailbox of the stored record when it can open it, and none of them when the record does not open; an older device, which keeps none of them, gets no login of a stored record.
 A save with nothing to write closes its form, sends nothing and leaves the messages of what failed before.
 A choice of the form "Use" that an own save may have changed after what the form shows was read is in doubt, until the list the form stands in is read again; a read of another list of the same subscription ends no doubt here.
 In an open form a choice is in doubt as well while another save of it runs or waits, and once that save was stored or got no answer; when that save ends with nothing sent, the form names it no longer.
@@ -5326,7 +5334,7 @@ German addresses the person as "du" and says "Session".
   the code → success shows the subscription e-mail; the token never appears in the UI.
   The device choice offers only
   devices that can run the login (`loginDevices`: `GET /v1/me/devices?purpose=subscription_login`, the choice of a
-  further subscription and of the agent tool's login), never one whose login program is missing (it announced
+  new subscription and of the agent tool's login), never one whose login program is missing (it announced
   `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
   when a device of the user announced it.
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
@@ -5334,7 +5342,7 @@ German addresses the person as "du" and says "Session".
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
   2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`loginDevices`:
-  `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program` and
+  `GET /v1/me/devices?purpose=program_parallel`, a device that announced `login.program`, `login.program_options` and
   `subscriptions.addresses`; when the user's devices can't,
   the section says that a newer release of the device is needed) and sends the device request
   `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
@@ -5465,8 +5473,8 @@ Settings section
 (`core/subscriptions/ownmanage.ts` over `core/credentials/subscriptions.ts`: the one list, each record verified and opened in the browser; never the token) as a card
 with provider, status, address and note, which the full list filters by provider, use and state; "Add a subscription" (name, note, optionally "sign in through my mailbox" with an
 address) and "Log in now"/"Log in again" start `claude.login` with the subscription's ID on the device the hub prefers
-for it (`GET /v1/me/devices?purpose=subscription_login`: online, able to run the login by its announced
-`subscriptions`, rule E-58) – no device choice; without such a device the flow says so and names a missing login
+for it (`GET /v1/me/devices?purpose=subscription_login`, for a stored subscription `purpose=subscription_parallel`:
+online, able to run the login by its announced features, rule E-58) – no device choice; without such a device the flow says so and names a missing login
 program when a device announced `login.cli_missing` (`noDeviceCause`, as "Add several" and the check of a
 subscription's own mailbox do) – and continue as the relay of the credentials section (link in a new
 tab, paste the code); "Name and note", "Use" (only measure, for sessions of the user's organizations, "The shared
@@ -5478,9 +5486,9 @@ offers only "Remove"; one whose author the logs do not name while a log of the u
 log one of them needs, is missing is "Noch nicht geprüft" and offers nothing until it is checked (ADR-091 §1, ADR-082
 §9.14).
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
-A login by hand of a record that holds its own mailbox, or that does not open here, goes only to a device that keeps the mailbox (`can` `program_parallel`), else it is refused with `no_device_available` and nothing is sent.
-The primary login of the credentials section offers and preselects such a device then (`primaryProgramDevices`).
-A record or a key that cannot be read ends the login with that error, never with `no_device_available`.
+Every login of a stored subscription of either provider goes only to a device that keeps its mailbox (`can` `subscription_parallel` or `program_parallel`), else it is refused with `no_device_available` and nothing is sent: what the browser reads of the record may be older than a mailbox another session has just set, or the record may not open here.
+The login of the second provider in the credentials section offers and preselects only such devices as well, also while no record is stored.
+A login the device did not store (`token_invalid`) says that nothing was stored and what to do; only the login of a stored subscription names another confirmed account as the likely reason (`login-check.not-stored`), any other one `login-check.not-stored.new`.
 Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or

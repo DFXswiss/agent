@@ -318,7 +318,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- rule E-66: what the hub deletes or overwrites (agent_hub.storage.history) ---
         "row_history": (
             "record",
-            "E-66: every deleted or overwritten row of a kept table, never deleted; no reader loads it",
+            "E-66: every deleted or overwritten row of a kept table, never deleted; single rows are read by index"
+            " (agent_hub.storage.history)",
         ),
         **{
             f"{table}_removed": (

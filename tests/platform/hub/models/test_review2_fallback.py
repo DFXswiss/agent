@@ -443,10 +443,10 @@ def test_the_device_state_names_the_base_model_inside_the_statement_of_the_fallb
     ran = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", ran)
     assert keys.state(keys.device)["review2_task_models"] == {task: {ASTRA: FABLE}}
-    texts = [item.shape.text for item in ran.snapshot().statements]
+    statements = ran.snapshot().statements  # one record per shape and owner, however often it ran
     live = review2_fallback.OF_TASKS_LIVE.format(flags=", CASE", joins="")  # with the column of the preferred model
-    assert texts.count(timing.shape_of(live).text) == 1
-    assert timing.shape_of(review2_fallback.NO_ACCESS_OF_TASKS).text not in texts
+    assert sum(item.count for item in statements if item.shape.text == timing.shape_of(live).text) == 1
+    assert timing.shape_of(review2_fallback.NO_ACCESS_OF_TASKS).text not in [item.shape.text for item in statements]
 
 
 def test_without_the_preferred_model_in_effect_no_task_is_named(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:

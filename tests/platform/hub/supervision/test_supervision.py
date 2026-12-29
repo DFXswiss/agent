@@ -1075,7 +1075,7 @@ def test_one_answer_holds_at_most_the_list_s_maximum_and_the_rest_follow(
 ) -> None:
     """The wakes take the room the monitor's prompt leaves of `LIST_MAX`, the bound of the contract
     (`contracts/api/device-notices.response.json`); the rest is listed once these are delivered."""
-    assert LIST_MAX == 100
+    assert vars(routes)["LIST_MAX"] == LIST_MAX == 100  # the route's own name, which is lowered below
     for index in range(3):
         _incident(ops, shift=10 * (index + 1))
     _advance(ops, GRACE)

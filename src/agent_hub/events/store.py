@@ -206,9 +206,11 @@ def stored_event(connection: Connection, event_id: str) -> tuple[dict[str, Any],
     return event, str(record[3]), int(record[4])
 
 
-LATE_KINDS = frozenset({"test.run"})
+LATE_KINDS = frozenset({"ci.check", "test.run"})
 """Records a device may still bring for a moved session: the end of a test run it ran there (its log reference, ADR-087
-section 5) is a record of the past, not output beside the successor."""
+section 5) is a record of the past, not output beside the successor. A `ci.check` is no output of the session at all:
+the session only bears the checks the device's CI controller runs, and a repository's fixed session goes on bearing
+those of its release pull requests after the hub moved its work (ADR-691, amendment of 2026-12-29)."""
 
 
 def session_device(connection: Connection, header: Mapping[str, object]) -> str | None:

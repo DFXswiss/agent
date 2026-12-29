@@ -3,29 +3,25 @@ for `$GITHUB_OUTPUT`.
 
 A pull request (`EVENT=pull_request`) tests what its change touches: `affected_tests.plan` of the files that differ
 between the merge base with its target branch (`origin/$BASE_REF`) and the checked-out merge. Every other event (a
-manual run, ADR-854) tests everything. `ci_plan.py platform` writes `targets` (space-separated pytest
-targets), `shards` and `shard_list` (the matrix: the fewest shards that keep each within
-`affected_tests.SHARD_SECONDS` of measured seconds, computed from the committed table on every run, for everything as
-for a selection), `cover` (the changed platform modules whose coverage is gated, as `--include` patterns; empty: the
-whole gate; `none`: nothing to gate), `guest_linux` (`true`/`false`), and the parts of the job `timing` - `timing_parts`
-(the matrix: per part its number and the test files with a test marked `timing` it runs, dealt out by the measured
-seconds of `tests/platform/timing_seconds/` within `affected_tests.TIMING_SECONDS`) and `timing_count`, and the
-parts of the job `realhub` - `realhub_parts` (per part its number and its test files of `tests/platform/tool/realhub`,
-dealt out by the measured seconds of `tests/platform/shard_seconds/` within `affected_tests.REALHUB_SECONDS` for
-two workers; the shards leave those files out) and `realhub_count`. On
-stderr, in the log of `plan`, it names every test file that runs in pieces of its tests in separate shards because it
-alone holds more than `SHARD_SECONDS` (`PYTEST_SHARD_SPLIT`), and a run that needs more than
+manual run, ADR-854) tests everything. `ci_plan.py platform` writes `targets` (space-separated pytest targets), `shards`
+and `shard_list` (the matrix: the fewest shards that keep each within `affected_tests.SHARD_SECONDS` of measured
+seconds, computed from the committed table on every run, for everything as for a selection), `cover` (the changed
+platform modules whose coverage is gated, as `--include` patterns; empty: the whole gate; `none`: nothing to gate),
+`guest_linux` (`true`/`false`), and the parts of the job `realhub` - `realhub_parts` (the matrix: per part its number
+and its test files of `tests/platform/tool/realhub`, dealt out by the measured seconds of
+`tests/platform/shard_seconds/` within `affected_tests.REALHUB_SECONDS` for two workers; the shards leave those files
+out) and `realhub_count`. On stderr, in the log of `plan`, it names every test file that runs in pieces of its tests in
+separate shards because it alone holds more than `SHARD_SECONDS` (`PYTEST_SHARD_SPLIT`), and a run that needs more than
 `affected_tests.MAX_SHARDS` (`affected_tests.budget_notes`). It fails, naming them, when a test file of the run has no
-entry in `tests/platform/shard_seconds/` or a file with a test marked `timing` none in `tests/platform/timing_seconds/`
-(`affected_tests.unmeasured`). The web client runs by the path filter of `platform-web.yml`.
+entry in `tests/platform/shard_seconds/` (`affected_tests.unmeasured`). The web client runs by the path filter of
+`platform-web.yml`.
 
 `STORAGE_COMPARISON` (the input `storage_comparison` of a manual run) names test files, separated by spaces: then
 `platform` plans only these, each in two parts, one per storage of the test database (`COMPARED`), and no shard or guest
-test. A file with a test marked `timing` has two parts of the job `timing` of its own, which run only its tests with
-that mark: its other tests run in no part. The files of `tests/platform/tool/realhub` without such a test together have
-two parts of the job `realhub`, and so have all others together (that job runs the command of a shard with as many
-workers). It fails for a name that is no test file, and for a value of blanks alone: the workflow takes that for a
-comparison (its title, no commit status), so it must not run the whole suite.
+test. The files of `tests/platform/tool/realhub` together have two parts of the job `realhub`, and so have all others
+together (that job runs the command of a shard with as many workers, so a test marked `timing` runs in no part). It
+fails for a name that is no test file, and for a value of blanks alone: the workflow takes that for a comparison (its
+title, no commit status), so it must not run the whole suite.
 
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
 coverage data (`.coverage`) and fails, naming them, when a changed module of `COVER` (the `cover` output) is not in it.
@@ -85,7 +81,6 @@ def outputs(plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> d
     shards = cast(int, plan["shards"])
     existing = [path for path in cast(list[str], plan["cover"]) if (root / path).is_file()]
     cover = "" if full else ",".join(f"*/{path}" for path in existing) or "none"
-    timing = affected_tests.timing_parts(root, cast(list[str], plan["targets"]))
     realhub = affected_tests.realhub_parts(root, cast(list[str], plan["targets"]))
     return {
         "targets": " ".join(cast(list[str], plan["targets"])),
@@ -93,11 +88,6 @@ def outputs(plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> d
         "shard_list": json.dumps(list(range(1, shards + 1))),
         "cover": cover,
         "guest_linux": "true" if plan["guest_linux"] else "false",
-        "timing_count": str(len(timing)),
-        "timing_parts": json.dumps(
-            [{"part": index, "targets": " ".join(files)} for index, files in enumerate(timing, 1)],
-            separators=(",", ":"),
-        ),
         "realhub_count": str(len(realhub)),
         "realhub_parts": json.dumps(
             [{"part": index, "targets": " ".join(files)} for index, files in enumerate(realhub, 1)],
@@ -106,14 +96,11 @@ def outputs(plan: Mapping[str, object], full: bool, root: Path = REPO_ROOT) -> d
     }
 
 
-def comparison(files: Sequence[str], root: Path = REPO_ROOT) -> dict[str, str]:
+def comparison(files: Sequence[str]) -> dict[str, str]:
     """The outputs of a storage comparison of the test files `files` (module docstring)."""
-    tests = affected_tests.TESTS
-    marked = {f"{tests}/{name}" for name in affected_tests.timing_files(root, list(files))}
-    timing = [name for name in files if name in marked]
-    others = [name for name in files if name not in timing]
-    realhub = [name for name in others if name.startswith(f"{tests}/{affected_tests.SHARD_PLUGIN.REALHUB}")]
-    shard = [name for name in others if name not in realhub]
+    served = f"{affected_tests.TESTS}/{affected_tests.SHARD_PLUGIN.REALHUB}"
+    realhub = [name for name in files if name.startswith(served)]
+    shard = [name for name in files if name not in realhub]
 
     def parts(groups: Mapping[str, Sequence[str]]) -> list[dict[str, str]]:
         return [
@@ -123,7 +110,6 @@ def comparison(files: Sequence[str], root: Path = REPO_ROOT) -> dict[str, str]:
             for storage, pgdata in COMPARED.items()
         ]
 
-    timing_parts = parts({str(index): [name] for index, name in enumerate(timing, 1)})
     realhub_parts = parts({"realhub": realhub, "shard": shard})
     return {
         "targets": " ".join(files),
@@ -131,8 +117,6 @@ def comparison(files: Sequence[str], root: Path = REPO_ROOT) -> dict[str, str]:
         "shard_list": "[]",
         "cover": "",
         "guest_linux": "false",
-        "timing_count": str(len(timing_parts)),
-        "timing_parts": json.dumps(timing_parts, separators=(",", ":")),
         "realhub_count": str(len(realhub_parts)),
         "realhub_parts": json.dumps(realhub_parts, separators=(",", ":")),
     }
@@ -151,7 +135,7 @@ def plan_comparison(given: str, root: Path = REPO_ROOT) -> int:
         sys.stderr.write(f"{name!r}: no test file of {tests}\n")
     if unknown:
         return 1
-    for name, value in comparison(files, root).items():
+    for name, value in comparison(files).items():
         print(f"{name}={value}")
     return 0
 

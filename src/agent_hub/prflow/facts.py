@@ -15,10 +15,10 @@ The mapping:
   "The record decides"); the rest of the facts stays as built.
 - `unchanged`: the head adds nothing to its base, from the reader's count of its changed files on the pull request's row
   (`coordinator.store.UNCHANGED`, the condition the coordinator waits by).
-- `heavy_rows_open`: the check of the rows of the heavy runs is red (`checks.LIGHT_ALONE`, ADR-3478). It is no light
-  check, so `light` is judged without it. The same holds for a row the pull request may not ignore
-  (`agent_hub.automerge.ignores`, ADR-3374), whose reasons are `ignores_refused`: `light` is what the light checks said
-  before that verdict (`ignores.LIGHT_KEY`).
+- `heavy_rows_open`: the check of the rows of the heavy runs is red, or a run has no row yet (`checks.ROWS`,
+  `checks.OPEN`, ADR-3478). It is no light check, so `light` is judged without it. The same holds for a row the pull
+  request may not ignore (`agent_hub.automerge.ignores`, ADR-3374), whose reasons are `ignores_refused`: `light` is
+  what the light checks said before that verdict (`ignores.LIGHT_KEY`).
 - `heavy_rows_unjudged`: nobody judged those rows yet, or the build could not read the verdict
   (`agent_hub.automerge.heavyrows`) or the entry of an ignored one. No proof that nothing is missing, so light checks
   that passed are `pending` until it is there, and Ready waits.
@@ -324,7 +324,7 @@ def assessment_of(
         review2=_review(facts.review2),
         review2_after=review2_after,
         light=_light(facts, kept or {}),
-        heavy_rows_open=checks.rows_state(kept or {}) == "failure" or bool(refused),
+        heavy_rows_open=checks.rows_state(kept or {}) in ("failure", checks.OPEN) or bool(refused),
         heavy_rows_unjudged=_unjudged(kept or {}),
         ignores_refused=tuple(sorted({reason for _row, reason in refused})),
         light_read=(kept or {}).get(hubfacts.LIGHT_UNREAD) is not True,

@@ -82,7 +82,8 @@ the next reading, or `unavailable: true`, ends it.
 
 A report of a measurement from before the stored record was created changes nothing at all when there was a record
 before it (`agent_hub.subscriptions.outcomes.of_former`; ADR-1892 section 6d): a reading, a refusal or a failure that
-waited in a device's outbox is about that one. It is acknowledged like an item the hub ignores.
+waited in a device's outbox is about that one. It is acknowledged like an item the hub ignores. `read_copy` names the
+very record the device measured, which decides that whatever the device's clock says.
 
 Either form may carry `need` (2026-12-01, 05-runner.md section 10.6a): what the subscription - the further one, or the
 owner's primary record - needs before it can be measured again. It is kept, or a report without it clears it
@@ -107,6 +108,7 @@ from uuid import UUID
 from agent_hub.central import runs
 from agent_hub.costs import record as cost_record
 from agent_hub.costs.periods import hour_of
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, PushContext, moment, session_facts
 from agent_hub.outbox.bodies import QuotaBody, RunUsageBody, UsageBody
@@ -295,6 +297,20 @@ def _gave_none(item: ItemContext, body: QuotaBody, subscription: UUID | None, fe
     return body.failure is not None
 
 
+def _of_former(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
+    """A report about the record before the stored one (module docstring)."""
+    read = body.read_copy
+    return outcomes.of_former(
+        item.connection,
+        owner=UUID(body.owner_id),
+        kind=kind_of(body.family),
+        record=subscription,
+        at=fetched,
+        read=None if read is None else (UUID(read.id), b64u_decode(read.sig)),
+        account=body.account_ref,
+    )
+
+
 def _counts(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetched: datetime) -> bool:
     """False for a report of a login that never completed which is not about the stored record (module docstring)."""
     if body.need is None or body.need.cause != INCOMPLETE:
@@ -407,7 +423,7 @@ def handle_quota(item: ItemContext, body: QuotaBody) -> None:
     subscription = None if body.subscription_id is None else UUID(body.subscription_id)
     owner, kind = UUID(body.owner_id), kind_of(body.family)
     if (
-        outcomes.of_former(item.connection, owner=owner, kind=kind, record=subscription, at=fetched)
+        _of_former(item, body, subscription, fetched)
         or not _counts(item, body, subscription, fetched)
         or _gave_none(item, body, subscription, fetched)
     ):

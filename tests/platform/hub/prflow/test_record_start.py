@@ -86,7 +86,7 @@ def _facts(owner: psycopg.Connection[Any], scene: Scene, state: str = "current",
         " built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
         {
             "head": OTHER if state == "moved" else HEAD,
-            "facts": json.dumps(facts),
+            "facts": json.dumps({"heavy_rows": "success", **facts}),
             "failure": "moved" if state == "failed" else None,
             "age": "20 minutes" if state == "aged" else "0",
             "behind": "1 day" if state == "changed" else "0",

@@ -496,7 +496,7 @@ Why a platform check of a task failed - the task's tab CI as JSON:
 agent-platform task ci --task <task_id>                   # newest runs, each check's state, exit code, job, check_id
 agent-platform task ci --task <task_id> --log             # and the failure tail of each red check
 agent-platform task ci --task <task_id> --job <check_id>  # one check (or --job <job_id>) with its tail
-agent-platform task ci --task <task_id> --run <run> [--limit 100] [--before <next_before>]
+agent-platform task ci --task <task_id> --run <run> --log # exactly this run, also an old one (the run= of its page)
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
@@ -1508,7 +1508,7 @@ For `main` a rule only adds one: with `--base main --merge-after release_gate` a
 
 ```sh
 agent-platform repo merge-rule list --org <org_id>                   # the rules and the repositories a rule may name
-agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off
+agent-platform repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both   # org admins; --base (develop), --pulls all|admins, --repair-ignores on|off, --verified-rows on|off
 ```
 
 **The release branches** (ADR-3800, amendment of 2026-12-29) are a setting of the organization: a session never re-runs a workflow run on one of them, unless the run belongs to a pull request of its own task.

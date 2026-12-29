@@ -110,7 +110,13 @@ def test_the_decision_takes_the_class_from_the_same_records_as_the_reviews(given
 
 def stored(facts: Facts, **kept_facts: Any) -> dict[str, Any]:
     """`facts` as the build keeps them (`hubfacts.keep`), with the further kept facts `kept_facts`."""
-    data = {**dataclasses.asdict(facts), "head_at": format_time(NOW), "merge_methods": ["squash"], **kept_facts}
+    data = {
+        **dataclasses.asdict(facts),
+        "head_at": format_time(NOW),
+        "merge_methods": ["squash"],
+        "heavy_rows": "success",
+    }
+    data.update(kept_facts)
     for name in ("head_key", "facts_key", "head_sha", "named_checks"):
         data.pop(name)
     return data

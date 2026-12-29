@@ -66,6 +66,7 @@ export async function unlistedLogin(context: RequestsContext, id: string): Promi
     input: {
       program: provider,
       subscriptionId: id,
+      stored: true,
       mode: own ? 'automatic' : 'manual',
       ...(own && { ownMailbox: true }),
       ...(plain && { plain }),
