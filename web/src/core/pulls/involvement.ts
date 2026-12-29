@@ -284,12 +284,22 @@ const unnumbered = (answer: Record<string, unknown>): Record<string, unknown> =>
     .map((row) => ({ ...row, review: undefined })),
 });
 
+/** The row of each task among `rows`: of several the first one, which is that of the newest epochs. */
+export function taskRows(rows: readonly Record<string, unknown>[]): Map<unknown, Record<string, unknown>> {
+  const found = new Map<unknown, Record<string, unknown>>();
+  for (const row of rows) if (!found.has(row.task_id)) found.set(row.task_id, row);
+  return found;
+}
+
 /** The first tasks of the answers of several requests; `unread`: places are left that none of them asked for. Each answer
- *  has an order of its own; the one with the newest epochs leads. A task may stand in several of them, so there is a
- *  total only where every task of each stands on its page and all of them on this one. Else `cut` says that tasks are
- *  missing, and `next` only that an answer has more. */
+ *  has an order of its own; the one with the newest epochs leads, and of a task several of them name its row counts,
+ *  whether it stands there in the list or among those that made the pull request. There is a total only where every task
+ *  of each stands on its page and all of them on this one. Else `cut` says that tasks are missing, and `next` only that
+ *  an answer has more. */
 function joined(pages: readonly TookPart[], unread: boolean): TookPart {
-  const rows = new Map(pages.flatMap(({ tasks }) => tasks.map((row) => [row.task_id, row] as const)));
+  const facts = taskRows(pages.flatMap(({ tasks, madeTasks }) => [...tasks, ...madeTasks]));
+  const newest = (row: Record<string, unknown>) => facts.get(row.task_id)!;
+  const rows = taskRows(pages.flatMap(({ tasks }) => tasks));
   const next = pages.find((page) => page.next !== null)?.next ?? null;
   // an answer asked for no task has no next page: only its total says that it leaves tasks out
   const short = pages.some(({ tasks, total }) => total === null || total > tasks.length);
@@ -297,12 +307,12 @@ function joined(pages: readonly TookPart[], unread: boolean): TookPart {
   const reviews = pages.flatMap(({ firstReviewAt }) => (firstReviewAt === null ? [] : [firstReviewAt]));
   return {
     answers: new Map(pages.flatMap(({ answers }) => [...answers].map(([key, answer]) => [key, unnumbered(answer)]))),
-    tasks: [...rows.values()].slice(0, TASKS_PAGE),
+    tasks: [...rows.values()].slice(0, TASKS_PAGE).map(newest),
     total: cut ? null : rows.size,
     next,
     firstReviewAt: reviews.sort()[0] ?? null,
     made: pages.flatMap((page) => page.made),
-    madeTasks: pages.flatMap((page) => page.madeTasks),
+    madeTasks: pages.flatMap((page) => page.madeTasks).map(newest),
     cut,
   };
 }
@@ -427,7 +437,8 @@ const NOTHING: Involvement = {
 
 /** The row of a task the answers of two places name. Those of one request name the same sessions. Those of two may not:
  *  each holds the oldest sessions and the ones its own entries name, so the sessions of both count, and all else is the
- *  row of the newer epoch. */
+ *  row of the newer epoch. The order is the hub's, never one made here: the sessions of the newer row as it names them,
+ *  then those the older one alone names, as that one does. */
 function joinedTask(newer: Record<string, unknown> | undefined, older: Record<string, unknown>) {
   if (newer === undefined) return older;
   const sessions = listOf(newer.sessions).filter(isRecord);
@@ -435,10 +446,7 @@ function joinedTask(newer: Record<string, unknown> | undefined, older: Record<st
   const further = listOf(older.sessions)
     .filter(isRecord)
     .filter((session) => !known.has(session.session_id));
-  if (further.length === 0) return newer;
-  const begun = (session: Record<string, unknown>) => String(session.created_at);
-  const all = [...sessions, ...further].sort((a, b) => begun(a).localeCompare(begun(b)));
-  return { ...newer, sessions: all };
+  return { ...newer, sessions: [...sessions, ...further] };
 }
 
 /** The tasks of the page of one workgroup's places with what each did (module comment); null: an older hub. */

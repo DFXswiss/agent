@@ -454,11 +454,12 @@ describe('the pages of the tasks', () => {
     t.client.on('POST /v1/me/pr-involvement', () => newer).on(ROUTE, () => older);
     const [task] = (await firstInvolved(t.context, t.org, t.wg, { ref: REF })).tasks;
     expect(task).toMatchObject({ taskId: TASK, state: 'working', sessionsCut: true, unplaced: [] });
+    // in the hub's order: those of the newer answer as it names them, then the one the older answer alone names
     expect(task!.sessions.map((s) => [s.sessionId, s.kind, s.modelLabel, s.roles.length])).toEqual([
       [SESSION, 'main', 'Claude Opus 5.5', 0],
-      [REVIEW_1, 'subagent', 'Claude Opus 5.5', 1],
       [REVIEW_2, 'subagent', 'Claude Opus 5.5', 2],
       [FIXER, 'subagent', 'Claude Opus 5.5', 1],
+      [REVIEW_1, 'subagent', 'Claude Opus 5.5', 1],
     ]);
   });
 

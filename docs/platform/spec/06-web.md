@@ -4053,6 +4053,7 @@ Until the setting names a task no run can start, and the page says so.
   Past that the lookup and the deep link of a pull request read all epochs in several requests, so no link and no task that made it is missed (`readEveryPart`).
   They bring ten tasks in all: each request after the first asks only for what is missing to ten, at last for none (`limit=0`, contracts/changes/LISTS-TOOK-PART-SORT.md).
   An opened row reads them one request after the other, the newest epochs first, each asked only for what is missing to ten tasks (`readFirstPart`).
+  Of a task several answers name, the row of the newest epochs counts; its sessions stand in the hub's order, then those an older answer alone names.
   They name a total only where every task of each answer is known, and otherwise say that some may be missing and lead to the list without a number.
   A list page then leaves the oldest epochs out, says so, names no total and never says that there is no task, because the answers of several requests have no common order.
   The part shows the responsible task (number, title, link; the one that created the pull request, else a device's link,
@@ -4060,8 +4061,8 @@ Until the setting names a task no run can start, and the page says so.
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
   then the first ten tasks of other workgroups that took part, with "Show all {n}" and the hub's total to their list page
   (`…/all?list=tasks&org=&without=<wg>`, `ui/pulls/OthersAll.tsx`), which holds the responsible task as well and reads on
-  while scrolling, the task that took part last first or the other way round (`?sort=oldest`, the hub's order over the
-  whole list); then who worked on it in this workgroup, the first ten of their own list.
+  while scrolling, the task that took part last first or the other way round (`?sort=oldest`, the hub's order over
+  every task it reads for the total, never the browser's over the pages read so far); then who worked on it in this workgroup, the first ten of their own list.
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,

@@ -43,6 +43,7 @@ import {
   placesOf,
   readEveryPart,
   readTookPart,
+  taskRows,
   TASKS_PAGE,
   type TookPart,
 } from './involvement';
@@ -339,10 +340,8 @@ export async function responsibleOf(
       lead = candidate;
     }
   }
-  const rows = new Map(
-    [listed, ...(own === null ? [] : [own])]
-      .flatMap(({ page }) => [...page.tasks, ...page.madeTasks])
-      .map((row) => [row.task_id, row] as const),
+  const rows = taskRows(
+    [...(own === null ? [] : [own]), listed].flatMap(({ page }) => [...page.tasks, ...page.madeTasks]),
   );
   return {
     linked: lead !== null,

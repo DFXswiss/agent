@@ -9,9 +9,11 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
 
 - **Order:** the time a task last took part (its newest involvement row, or its link), newest first, then its ID. A
   task that takes part again between two pages moves to the front: it is missing on the later pages until the list is
-  read again. Every other task keeps its place. `sort=oldest` is the same order the other way round, over the whole
-  list (contracts/changes/LISTS-TOOK-PART-SORT.md): there such a task moves to the end, so it stands once more on a
-  later page. Both orders come from the parts read for the total, so neither needs an index or a statement of its own.
+  read again. Every other task keeps its place. `sort=oldest` is the same order the other way round
+  (contracts/changes/LISTS-TOOK-PART-SORT.md): there such a task moves to the end, so it stands once more on a later
+  page. Both orders come from the parts read for the total, so neither needs an index or a statement of its own, and
+  both hold the tasks of these parts, not only those of a page: of the whole list up to `PARTS_MAX` parts, and past
+  them of the parts that were read, the case in which `total` is null.
   The hub has no order by title or person: it knows both only sealed.
 - **Total:** the tasks of all named places, whatever the page. The parts (a task under one place) are read by one
   probe of `pr_involvement_part (wg_id, epoch, tag, task_id, at)` each, so neither the number of rows a task has nor

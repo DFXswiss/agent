@@ -221,8 +221,8 @@ def test_the_ready_head_stays_only_while_the_same_head_waits_for_github(owner: p
 
 def test_the_number_of_blockers_is_kept_with_every_write_of_a_decision(owner: psycopg.Connection[Any]) -> None:
     """KONZEPT E-101, migration 20261229125830_decision_blockers_total: the row holds the number, also after a write of
-    the previous hub code, which names no number; the fill of the rows of before the migration keeps no version, because
-    `replay` takes the time of a version as the time the hub decided."""
+    the previous hub code, which names no number, and a writer never sets it. The fill of the rows of before the
+    migration: `test_replay.py`."""
     repo = _seed(owner)
 
     def kept(number: int) -> Any:

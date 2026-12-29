@@ -523,6 +523,43 @@ describe('many places', () => {
     }
   });
 
+  it('takes title and person of a task two answers name from the newer epochs, wherever each names it', async () => {
+    const t = await held(PLACES_POSTED + 1);
+    const link = await sealedRow(t, { task: TASK, ref: REF });
+    const { tag } = link;
+    /** The answer for `epoch`: `tasks` on its page and the task that made the pull request beside it. */
+    const page = async (epoch: number, tasks: readonly string[], title: string, assignee_id: string | null) => {
+      const row = async (task: string) => {
+        const named = await meta(t, task, title);
+        return taskRow(t, task, { title: named, assignee_id, opened: [named] });
+      };
+      const pushed = await involved(t, tag, OTHER, 'pushed', epoch);
+      const answered = { link: epoch === 1 ? link : null, involved: [pushed], truncated: false, tasks: [] };
+      return {
+        ...PAGE,
+        places: [{ wg_id: t.wg, org_id: t.org, epoch, tag, answer: answered }],
+        tasks: await Promise.all(tasks.map(row)),
+        total: tasks.length,
+        made_tasks: [await row(TASK)],
+      };
+    };
+    // the task that made it stands in the newer answer beside the page alone, in the older one on the page as well
+    const newer = await page(2, [OTHER], 'Renamed', t.ada.id);
+    const older = await page(1, [TASK, OTHER], 'Before', null);
+    t.client.on('POST /v1/me/pr-involvement', () => newer).on(ROUTE, () => older);
+    const { task, others } = await responsible(t);
+    const shown = [task!, ...others.tasks].map(({ taskId, title, person }) => [taskId, title, person?.rule]);
+    expect(shown).toEqual([
+      [TASK, 'Renamed', 'assignee'],
+      [OTHER, 'Renamed', 'assignee'],
+    ]);
+    // the list itself holds the newer rows, also for the task the newer answer names beside its page
+    const read = (await readPull(t.context, t.org, REF))!.page;
+    const rows = [...read.tasks, ...read.madeTasks];
+    expect([rows.length, new Set(rows.map((row) => row.assignee_id))]).toEqual([4, new Set([t.ada.id])]);
+    expect(read.total).toBe(2);
+  });
+
   it('asks for the other order in the address and in the body, and names none for the first one', async () => {
     const t = await held(PLACES_MAX);
     const POST = 'POST /v1/me/pr-involvement';

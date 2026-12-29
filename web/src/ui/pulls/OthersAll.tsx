@@ -4,10 +4,10 @@
 // with `without=` of all but that one, whose own list (`InvolvedAll.tsx`) names its tasks with what they did.
 //
 // The same rows, read page by page while the reader scrolls: the task that took part last first, or the other way round
-// (`?sort=oldest`). Both orders are the hub's over the whole list, never the browser's over the pages read so far; an
-// order by title or person there is none, for the hub holds both only sealed. The search looks through the pages read,
-// over the number and the title. While the browser holds no key of the organization yet the page says so and reads
-// nothing.
+// (`?sort=oldest`). Both orders are the hub's over every task it reads for the total, never the browser's over the pages
+// read so far; an order by title or person there is none, for the hub holds both only sealed. The search looks through
+// the pages read, over the number and the title. While the browser holds no key of the organization yet the page says so
+// and reads nothing.
 import '../../core/i18n/lazy/pulls';
 import { useMemo } from 'react';
 import { SORT_KEY } from '../../core/calm/query';
