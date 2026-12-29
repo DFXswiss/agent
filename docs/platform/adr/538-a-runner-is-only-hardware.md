@@ -1502,6 +1502,9 @@ path is removed only after every running session moved over by itself.
    The code of before confirms by sender, record and version alone, so during a deployment or after a rollback it could have ended the renewal of the next login.
    A skipped confirmation costs a repeated one, a wrong one costs the login; for the same reason the migration opens again, once, the confirmed rows it cannot assign to one generation.
    An executor that takes a row opened again never writes an older access token over a newer one: when the provider kept the refresh token and the record was renewed again since, the row ends as `superseded` (`renewal.outdated`).
+   An executor of pull request #4294 has no such check, so hub migration `20261229104700_renewal_reopened_ended` ends every row opened again whose record was changed or removed since, with the confirmation it had.
+   Only a row whose generation is the present record's stays open: its renewal was never stored, and its write is checked against that version.
+   What stays: a renewal the hub code from before `20261229090300_renewal_proof` ended wrongly, and whose record was changed otherwise since, is not recovered, as before pull request #4309; where its login no longer works, the person signs in again.
    The trigger also skips the confirmations of the hub code of pull request #4294, which chooses its rows by the generation but does not store the name.
    So after a rollback to that code a hand-over with a generation stays listed although it ended; eight such rows fill an executor's page, and later hand-overs wait until the new hub is back.
    No token is lost meanwhile: the runner device keeps its row until it is told `confirmed`, and the executor's confirmations count again once the new hub runs.

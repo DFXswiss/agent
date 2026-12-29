@@ -3206,6 +3206,9 @@ The backup exports none of them: a restored hub projects its audit again.
     The trigger `renewal_handover_proof` (BEFORE UPDATE, per row) skips an update that confirms a row with a `generation` and does not name exactly that one, so a confirmation of the hub code from before the generations ends no such row, also after a rollback.
     A row without `generation` is confirmed as before.
     The migration opened again, once, every row with a `generation` that was confirmed as `written`, `gone` or `superseded` while another generation of the same sender, record and version had a row, because nothing tells which of them that confirmation meant; `hub.row_history` keeps what those rows held.
+    Hub migration `20261229104700_renewal_reopened_ended` ended those of them again that were still open and whose `generation` was not the one of the present record of the ID, or whose record was gone.
+    Each got its former confirmation back from `hub.row_history`, with its own `generation` as `confirmed_generation`; `hub.row_history` keeps that change as well.
+    So a row opened again stays open only where nothing was written over the record it replaces.
   - Notes: the pending renewals of further subscriptions that runner devices handed to a central executor (ADR-538 §6, step P2; 03-api.md §4.16a, 04-crypto.md §4.15c):
     one row per sender, record, replaced version, executor and certification of the executor with the two sealed records sealed to that executor's device key (ciphertext only) and the sender's signature, so an executor certified again under the same device ID gets a new copy;
     the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every org export carries it completely.
