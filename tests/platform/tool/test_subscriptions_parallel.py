@@ -126,6 +126,35 @@ def test_the_use_of_a_new_subscription_is_sealed_once_its_login_is_done(
     assert "then" not in added
 
 
+@BOTH
+@pytest.mark.parametrize("many", [False, True])
+def test_the_use_of_a_new_subscription_keeps_the_own_sessions_chosen_meanwhile(
+    tool: Tool, hub: HubFake, account: User, program: Program, many: bool
+) -> None:
+    """Between the login and the use another device gives the new record the own sessions: they stay beside the
+    organization, whose address key alone is needed, alike for `add` and `add-many`."""
+    parallel_device(tool, hub, account)
+    acme, done = team(tool, "Acme"), completes(hub, account, kind=program.kind)
+
+    def chosen(request: Json) -> Json:
+        answer, record_id = done(request), request["subscription_id"]
+        content = {**stored(hub, account, record_id), "use": {"pool": False, "orgs": [account.id]}}
+        add(hub, account.id, sealed(hub, account, content, record_id=record_id, kind=program.kind, version=2))
+        return answer
+
+    relay(hub).script[program.request] = [[(chosen, True)]]
+    if many:
+        entries = json.dumps([program.entry(name="Seat", orgs=[acme])])
+        [added] = tool.run("subscriptions", "add-many", "--file", "-", "--wait", "5", stdin=entries)[1]["subscriptions"]
+    else:
+        added = tool.run("subscriptions", "add", *program.flag, "--name", "Seat", "--org", acme, "--wait", "5")[1]
+    assert (added["step"], added["use"]) == ("done", {"pool": False, "own": True, "orgs": [acme]})
+    [record_id] = state_of(hub).records
+    [put] = state_of(hub).puts
+    assert stored(hub, account, record_id)["use"] == put["use"] == {"pool": False, "orgs": sorted([acme, account.id])}
+    assert [item["org_id"] for item in put["addresses"]] == [acme]
+
+
 @pytest.mark.parametrize(
     "argv",
     [
