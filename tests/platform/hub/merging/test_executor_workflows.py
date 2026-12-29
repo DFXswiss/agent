@@ -10,11 +10,13 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor, policy, requests
+from agent_hub.merging.github_writer import SCOPE_REFUSED, WriterError
 from agent_hub.merging.policy import Pinned, Written
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, Engine, Writer, ask, grant, merged_in_facts, pull, repo_id
@@ -469,3 +471,105 @@ def test_the_dequeue_carries_no_fact(checkpoints: Checkpoints) -> None:
     run(checkpoints, engine, writer)
     assert writer.out == [None]  # `pinned` alone: the default, which the writer's dequeue does not read
     assert state(checkpoints, ident)[:2] == ("cancelled", "cancelled")
+
+
+def crashed(checkpoints: Checkpoints, ident: str) -> None:
+    """The hub stopped while it held the request under a claim (`executor._confirmed` never ran to its end): running,
+    with a lease that ran out a second ago."""
+    hub = checkpoints.outbox.hub
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.merge_request SET state = 'running', claim_id = %s, lease_until = %s WHERE id = %s",
+        uuid7(),
+        hub.clock() - timedelta(seconds=1),
+        ident,
+    )
+
+
+def test_a_stop_of_the_hub_while_it_settles_a_wait_keeps_the_wait(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4332 at ac68ad7f, finding 1 (the table of ADR-1660 section 4, rows of a stop and a start): the hub
+    stops while it holds a request that waits after a refusal that may hide a merge, and starts again with nothing in
+    memory. The expiry of the lease keeps the waiting reason and adds no attempt, so the next pass neither reads GitHub
+    nor writes again, and the wait still counts from the refusal (`unconfirmed_at`): it ends `failed` 600 seconds after
+    it, not after the last stop. Red at ac68ad7f: the expiry set `lease_expired` with an attempt, and the next pass read
+    GitHub (`_retried`) and wrote the merge a second time."""
+    ident, _answered = waiting(checkpoints, 120, Engine())
+    for _ in range(2):  # two stops in a row, each followed by a start with a new writer and a new assessor
+        crashed(checkpoints, ident)
+        later(checkpoints, DUE_AGAIN)
+        writer = Counted()
+        run(checkpoints, Engine(), writer)
+        assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+        assert (writer.reads, writer.calls) == ([], [])
+    later(checkpoints, executor.CONFIRM_SECONDS - 3 * DUE_AGAIN)
+    run(checkpoints, Engine(), Counted())
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    later(checkpoints, 2 * DUE_AGAIN)
+    writer = Counted()
+    run(checkpoints, Engine(), writer)
+    assert state(checkpoints, ident) == ("failed", executor.MERGE_UNCONFIRMED, 0)
+    assert (writer.reads, writer.calls) == ([], [])
+
+
+def test_a_refusal_of_a_check_after_an_unclear_write_never_ends_refused(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4332 at ac68ad7f, finding 2, and the scope end of the same class (the table of ADR-1660 section 4,
+    first row): the write timed out, GitHub merged it, and the synchronizer recorded the merge before the retry, whose
+    read of GitHub still says open. The check right before the write finds the pull request `not_open` - its own
+    merge -, and the request waits for the hub's facts and ends `merged` with their commit, without a second write. A
+    retry whose read is refused outside the known scope (`not_found`) waits the same way and ends `failed` after the
+    wait, never `refused`. Red at ac68ad7f: both ended `refused` (`not_open`, `not_found`)."""
+    engine, writer = Engine(), Counted(answer="unclear")
+    ident = queued(checkpoints, 121, engine)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", "unclear", 1)
+    merged_in_facts(checkpoints, 121, commit="e" * 40)  # the synchronizer's facts; GitHub's read says not yet
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1)
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, writer)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 1), "e" * 40)
+    assert (writer.reads, len(writer.calls)) == ([ident], 1)  # the retry's read alone, one write
+    # outside the known scope after an unclear write
+    outside = Counted(answer="unclear")
+    scoped_out = queued(checkpoints, 122, engine)
+    run(checkpoints, engine, outside)
+    assert state(checkpoints, scoped_out) == ("queued", "unclear", 1)
+
+    def refused_scope(request: Pinned) -> str | None:
+        raise WriterError(SCOPE_REFUSED)
+
+    outside.merged_at = refused_scope  # type: ignore[method-assign]
+    later(checkpoints, DUE_AGAIN)
+    run(checkpoints, engine, outside)
+    assert state(checkpoints, scoped_out) == ("queued", executor.MERGE_UNCONFIRMED, 1)
+    later(checkpoints, executor.CONFIRM_SECONDS + DUE_AGAIN)
+    run(checkpoints, engine, outside)
+    assert state(checkpoints, scoped_out) == ("failed", executor.MERGE_UNCONFIRMED, 1)
+    assert len(outside.calls) == 1
+
+
+def test_facts_gone_between_the_claim_and_its_read_keep_the_wait(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4332 at ac68ad7f, finding 3 (the table of ADR-1660 section 4): the hub's facts show the merge, so
+    the request is claimed before its wait ran out; the repository's coordination ends before the claim reads them
+    again. The request waits on rather than ending `failed` early. Then it is claimed on the facts again and the hub
+    stops before the read: after the lease and a start it ends `merged` by the facts, with no read and no write at
+    GitHub. Red at ac68ad7f: the second read found no facts and ended the request `failed` within its first seconds."""
+    engine = Engine()
+    ident, _answered = waiting(checkpoints, 123, engine)
+    merged_in_facts(checkpoints, 123, commit="e" * 40)
+    later(checkpoints, DUE_AGAIN)
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    org = UUID(str(desk.org))
+    claimed = executor._claim(hub.pool, hub.clock(), org, "dfxswiss/agent", "develop")
+    assert claimed is not None
+    assert str(claimed[executor.ID]) == ident
+    desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo_id(checkpoints))
+    writer = Counted()
+    assert executor._run(hub.pool, hub.clock, claimed, engine, writer) == executor.MERGE_UNCONFIRMED
+    assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 0)
+    desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo_id(checkpoints))
+    later(checkpoints, DUE_AGAIN)
+    assert executor._claim(hub.pool, hub.clock(), org, "dfxswiss/agent", "develop") is not None
+    later(checkpoints, executor.LEASE_SECONDS + 1)  # the hub stopped before it read the facts again
+    run(checkpoints, Engine(), writer)
+    assert (state(checkpoints, ident), merge_sha(checkpoints, ident)) == (("merged", None, 0), "e" * 40)
+    assert (writer.reads, writer.calls) == ([], [])

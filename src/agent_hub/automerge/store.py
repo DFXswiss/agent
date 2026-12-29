@@ -1004,10 +1004,15 @@ def _facts(
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
             decision.waiting = named
         return
-    if state.facts_key == facts.facts_key or (state.facts_key == LACKING_FACTS and not renewed):
+    if state.facts_key == facts.facts_key or (
+        state.facts_key == LACKING_FACTS and not renewed and merging_policy.grant_watched()
+    ):
         # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
         # missed a condition (its reason would stay shown although every condition holds now); refused for the missing
-        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow
+        # permission `workflows`: wait for a new head or the grant (`LACKING_FACTS`), whatever facts of the head follow,
+        # but only while the hub watches the grant - a placeholder kept before an upgrade or before the move to the
+        # organization's own installation waits for no watcher, so the facts of the head order it again (Review 2 of
+        # #4332 at ac68ad7f, finding 4)
         decision.state = replace(state, state=WAITING, reason="refused")
         return
     attempt = UUID(uuid7(int(now.timestamp() * 1000)))
