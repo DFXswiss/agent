@@ -11,8 +11,10 @@ state - for sessions of other devices and of this one, by the same path -, and t
    boots. The order says what the VM is for (`scope`, `work_cap.placed_scope`; without it an ordinary work VM, while
    the hub names scopes at all): an ordinary one is held to the hub's cap (`work_max_cpus`) and to the bound of this
    device's work VMs, as on its session's device (`WorkVms.placed_within`), before it is obtained, at every try of its
-   admission, right before its boot and at every resume of its kept disk; the test VM of a `test.run` keeps the cores
-   of the class table (13-work-vm.md sections 12.0b and 12.2d), at most what this device gives a test VM
+   admission and at every resume of its kept disk, and last directly before the command that starts it, first boot
+   and resume alike, with no await between (`WorkVms._boots_within`): from that command on it counts as running, as a
+   VM of the device's own does, and a later cap holds it as one that booted before; the test VM of a `test.run` keeps
+   the cores of the class table (13-work-vm.md sections 12.0b and 12.2d), at most what this device gives a test VM
    (`Settings.largest`). A VM that does not pass is reported `refused` with the reason, a refused resume keeps its disk.
    Its samples name the purpose of that scope from its first row on (`WorkVms.placed_scopes`), after a restart by the
    order the hub lists (`WorkVms.placed_orders`), so a placed test VM counts as a test VM. The order of a hub before
@@ -614,7 +616,8 @@ class PlacedTarget:
     async def _again(self, placement: str, holder: LocalSession, scope: str | None) -> WorkVm:
         """The kept disk of the placement runs again with its task volume open, never without the organization's credit
         and never past the checks of its order's `scope` (`WorkVms.placed_within`: a cap that came while it was stopped
-        refuses the resume, and the disk stays, `carry`); one that is no longer here ends the placement (`DISK_GONE`).
+        refuses the resume, and the disk stays, `carry`), made here and last right before `limactl start`, after the
+        queue and the admission (`WorkVms._boots_within`); one that is no longer here ends the placement (`DISK_GONE`).
         Its samples name the purpose of that scope from the resume on (`WorkVms.placed_scopes`). A VM that runs before
         this attempt started it was not stopped - its stop failed, or a restart found it running -, so its jobs still
         run although its session counts them as lost: it stops first, and while its end is not confirmed the start is

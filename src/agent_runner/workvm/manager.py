@@ -730,9 +730,6 @@ class Waiter:
     """The scope of the VM it starts (`RUN_SCOPE` for the test VM of a `test.run`): its polls name it to the hub
     (`work_cap.start_scope`), and each poll and each placement it takes is held to the hub's cap of that scope again
     (`WorkVms._central_start`); None: a start without one (a login VM, a stopped VM that starts again)."""
-    unscoped: bool = False
-    """The hub refused a poll of its ticket that named the scope and took it without (`ScopeRefused`, a hub before
-    `work_start_scope` while this runner still held a newer device state): its further polls name none."""
 
 
 class NotPlaced(Exception):
@@ -855,9 +852,18 @@ class HubImpossible(OperationFailed):
 
 
 class ScopeRefused(OperationFailed):
-    """The hub refused a work start that named `scope` as `400 request_invalid` (`service.HubLink.start_request`): a
-    hub before `work_start_scope` refuses the unknown field so. The same ticket asks once more without it
-    (`WorkVms._ask_hub`); a refusal of that request ends the start as every other one."""
+    """The hub refused a work start that named `scope` as `400 request_invalid`: a hub before `work_start_scope` refuses
+    the unknown field so. Raised and taken inside `service.HubLink.start_request` alone, which sends that one request
+    once more without the field; no sender sees it."""
+
+
+class _OverCap(Exception):
+    """The last check of a placed VM before its start refused it (`WorkVms._boots_within`): `refusal` is the error its
+    caller gets once the VM that never started is put back."""
+
+    def __init__(self, refusal: OperationFailed) -> None:
+        super().__init__(refusal.code)
+        self.refusal = refusal
 
 
 class NoRoom(OperationFailed):
@@ -2282,16 +2288,20 @@ class WorkVms:
         self.within_cap(scope, cpus)
         self._within_largest(scope, cpus)
 
-    async def _placed_boots(self, vm: WorkVm, placed_as: str | None) -> None:
-        """Right before the boot of a VM the hub placed here, the checks of its order's scope once more
-        (`placed_within`): a cap that came while it waited for its admission or was prepared ends the start before the
-        VM boots, and its row goes as after a start that failed (`_boot`)."""
+    def _boots_within(self, vm: WorkVm) -> None:
+        """The last check of a VM the hub placed here before it starts, its first boot (`_clone_and_start`) and every
+        resume (`_start_stopped`): the checks of its order's scope (`placed_within`, by `placed_scopes`), called with no
+        await between it and the command that starts the VM, so a cap that came during the clone, the queue or the
+        admission is seen. From that command on the VM counts as running, as on the local path: a cap that comes later
+        holds it as one that booted before (`drained`). `_OverCap` with the refusal; nothing for a VM of this device's
+        own (no entry in `placed_scopes`)."""
+        scope = self.placed_scopes.get(vm.id)
+        if scope is None:
+            return
         try:
-            self.placed_within(placed_as, vm.cpus)
-        except OperationFailed:
-            await self._remove(vm, reason="failed")
-            self.allocated.pop(vm.id, None)
-            raise
+            self.placed_within(scope, vm.cpus)
+        except OperationFailed as refused:
+            raise _OverCap(refused) from None
 
     async def check_start(self, session: LocalSession, *, cpus: int, wait: bool = True, scope: str = "task") -> None:
         """The checks before a start whose `obtain` follows: those of `check_new`, but where the hub may place the VM
@@ -2528,6 +2538,7 @@ class WorkVms:
                 implicit=implicit,
                 workvm_id=workvm_id,
                 triggered_by=triggered_by,
+                within=lambda: self.placed_within(placed_as, cpus),
             )
             if pooled is not None:
                 placed(pooled.id)
@@ -2657,7 +2668,6 @@ class WorkVms:
         async with self._handed_over(vm):
             try:
                 if vm.state == "starting":
-                    await self._placed_boots(vm, placed_as)
                     vm = await self._boot(vm, phases)
             except BaseException as error:  # a long wait whose start then failed is reported as well
                 if phases["queue"] > SLOW_QUEUE_SECONDS:
@@ -2796,9 +2806,10 @@ class WorkVms:
             await self._end_poll(waiter, request, send)
 
     def _named(self, waiter: Waiter) -> dict[str, str]:
-        """The field `scope` of a poll of the waiter's ticket while the hub takes it (`work_cap.start_scope`), none once
-        the hub refused it for this ticket (`Waiter.unscoped`)."""
-        return {} if waiter.unscoped else work_cap.start_scope(waiter.scope or "", self.deps.names_scope())
+        """The field `scope` of a request of the waiter's ticket while the device state says the hub takes it
+        (`work_cap.start_scope`), read anew for each request: a hub that refuses it is asked that one request once more
+        without it (`service.HubLink.start_request`), and the next request names it again."""
+        return work_cap.start_scope(waiter.scope or "", self.deps.names_scope())
 
     async def _take_placed(self, waiter: Waiter, answer: Mapping[str, Any], placed: PlacedSource) -> WorkVm | None:
         """Take the placement of the answer `PLACED` (`placed_source.PlacedSource.take`), held to the cap of the
@@ -2861,8 +2872,8 @@ class WorkVms:
         """The hub's answer to one request of the ticket. Its `impossible` ends the start with the hub's sentence, but
         one this device could not take as every end without a VM (`_without_vm`). A hub that takes the request and never
         answers holds such a start no longer than one that cannot be reached (`_hub_time`). A hub that refuses the
-        field `scope` (`ScopeRefused`) is asked the same once more without it, and the ticket names it no more
-        (`Waiter.unscoped`); a refusal of that request ends the start."""
+        field `scope` is asked that one request once more without it by `send` itself
+        (`service.HubLink.start_request`)."""
         limit = asyncio.timeout(self._hub_time(waiter))
         try:
             async with limit:
@@ -2872,12 +2883,6 @@ class WorkVms:
                 raise
             waiter.silent_since = waiter.silent_since or self.deps.now()
             raise NotPlaced from None
-        except ScopeRefused:
-            if "scope" not in body:
-                raise
-            waiter.unscoped = True
-            self.deps.log(f"runner.workvm scope_refused ticket={waiter.ticket}")
-            return await self._ask_hub(waiter, {name: value for name, value in body.items() if name != "scope"}, send)
         except HubImpossible as ended:
             if waiter.elsewhere:
                 raise await self._without_vm(waiter, ended) from None
@@ -3523,6 +3528,7 @@ class WorkVms:
                 asked = await self._asked_start(probe)  # another start: what the failed clone left was deleted
                 probe = await self._clone(lima, replaced)
         lap = _lap(phases, "clone", lap)
+        self._boots_within(probe)  # the last check of a placed VM: no await between it and `limactl start`
         await blocking(lima.start, probe.lima_name, asked=asked)
         lap = _lap(phases, "boot", lap)
         await self._wait_ready(probe)
@@ -3620,6 +3626,10 @@ class WorkVms:
             )
             if running is None:
                 raise LimaError("lima_cut_off", "start")
+        except _OverCap as over:  # the cap of its order's scope came before `limactl start`: nothing booted
+            await self._remove(vm, reason="failed")
+            self.allocated.pop(vm.id, None)
+            raise over.refusal from None
         except (LimaError, WorkVmError) as error:
             self.start_times.failures += 1
             self.deps.log(f"runner.workvm start_failed workvm_id={vm.id} {failure(error)}")
@@ -3648,11 +3658,13 @@ class WorkVms:
         implicit: bool,
         workvm_id: str | None = None,
         triggered_by: str | None = None,
+        within: Callable[[], None] = lambda: None,
     ) -> WorkVm | None:
         """Assign a ready pool entry (a row update) when the cores are the pool's (`POOL_CPUS`); None: none fits or it
         is unhealthy (then the request continues on the cold path). None as well while the pool keeps no entry
         (`pool_target` 0: the hub names no warm reserve VMs, ADR-1824): the VM is cloned on demand, and an entry left
-        from before goes with the next `pool_pass`."""
+        from before goes with the next `pool_pass`. `within`: the last check before the entry, which runs already, is
+        assigned (`placed_within` of a VM the hub placed here), with no await between them."""
         if self.pool_target() == 0 or cpus != POOL_CPUS:
             return None
         disk_gib = self._clone_gib(cpus, await self.deps.base_disk_gib(image))
@@ -3672,6 +3684,7 @@ class WorkVms:
                 disk_gib=disk_gib,
             )
 
+        within()  # a VM the hub placed here: the last check of its order's scope, no await before it is assigned
         try:
             vm = await records.pool_assign(self.deps.db, image, self.deps.settings.sizes[cpus][1], disk_gib, build)
         except RunnerError:
@@ -5131,6 +5144,7 @@ class WorkVms:
         `starting`. `began` names this start: a newer one of the VM is never touched by its cleanup (`_newer_start`)."""
         evidence = self.evidence()
         missing = False
+        over: _OverCap | None = None
         lock = self._lock(vm.id)
         try:
             await lock.acquire()
@@ -5139,24 +5153,19 @@ class WorkVms:
             raise
         try:
             asked = await self._boundary_or_stopped(vm, began)
-            self.came_up.discard(vm.id)  # until this start is ready
-            start = asyncio.ensure_future(blocking(self.deps.lima_for(vm.slot).start, vm.lima_name, asked=asked))
             try:
-                await asyncio.shield(start)  # a cancel leaves `limactl start` running: the put back waits for it
-                await self._wait_ready(vm)
-            except (LimaError, WorkVmError) as error:
-                self.start_times.failures += 1
-                self.deps.log(f"runner.workvm resume_failed workvm_id={vm.id} {failure(error)}")
-                if not asked.over() and await self._keep_stopped(vm, error):
-                    raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
-                missing = error.code == "lima_instance_missing"
-            except BaseException:  # a cancelled caller during the start: the row never stays `starting`
-                await _to_the_end(self._start_cancelled(vm, start))
-                raise
+                self._boots_within(vm)  # the last check of a placed VM: no await between it and `limactl start`
+            except _OverCap as refused:
+                over = refused
             else:
-                return await self._started_again(vm)
+                started, missing = await self._launch_stopped(vm, asked)
+                if started is not None:
+                    return started
         finally:
             lock.release()
+        if over is not None:  # nothing started: the VM is stopped again with its disk, and the refusal is raised
+            await self._stopped_again(vm, stop=False, began=began)
+            raise over.refusal
         try:
             cause = await self._resume_held(vm, evidence, missing=missing)
         except BaseException:  # a cancelled caller (the look can hang): the row never stays `starting`
@@ -5175,6 +5184,27 @@ class WorkVms:
         if self._newer_start(vm, began):  # the guard ended this start and another call started the VM since
             raise OperationFailed("workvm_unavailable", message=NOT_RESUMED)
         return None
+
+    async def _launch_stopped(self, vm: WorkVm, asked: Asked) -> tuple[WorkVm | None, bool]:
+        """`limactl start` of the stopped VM and its ready check, under the VM's lock (`_start_stopped`, right after the
+        last check of a placed VM, with no await between them): the VM `running`, or None with whether its instance was
+        missing. A transient failure keeps it stopped and raises `upstream_error` (`_keep_stopped`), and a cancelled
+        caller puts it back to `stopped` with its disk (`_start_cancelled`) before the cancel is raised."""
+        self.came_up.discard(vm.id)  # until this start is ready
+        start = asyncio.ensure_future(blocking(self.deps.lima_for(vm.slot).start, vm.lima_name, asked=asked))
+        try:
+            await asyncio.shield(start)  # a cancel leaves `limactl start` running: the put back waits for it
+            await self._wait_ready(vm)
+        except (LimaError, WorkVmError) as error:
+            self.start_times.failures += 1
+            self.deps.log(f"runner.workvm resume_failed workvm_id={vm.id} {failure(error)}")
+            if not asked.over() and await self._keep_stopped(vm, error):
+                raise OperationFailed("upstream_error", retryable=True, message=not_started(error)) from None
+            return None, error.code == "lima_instance_missing"
+        except BaseException:  # a cancelled caller during the start: the row never stays `starting`
+            await _to_the_end(self._start_cancelled(vm, start))
+            raise
+        return await self._started_again(vm), False
 
     async def _started_again(self, vm: WorkVm) -> WorkVm:
         """The start of a stopped VM succeeded (`_start_stopped`, under the VM's lock): its row is `running`, without

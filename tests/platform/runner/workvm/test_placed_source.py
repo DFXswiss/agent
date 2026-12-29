@@ -468,15 +468,17 @@ def test_each_poll_names_the_scope_only_while_the_hub_takes_it(world: World, nam
     assert [body.get("scope") for body in polls] == (["task"] * 3 if named else [None] * 3)
 
 
-def older_hub(hub: HubSide, *, refuses_all: bool = False) -> Callable[[Mapping[str, Any]], Coroutine[Any, Any, Any]]:
+def older_hub(
+    hub: HubSide, *, refuses_all: bool = False, rolled_back: Callable[[], bool] = lambda: True
+) -> Callable[[Mapping[str, Any]], Coroutine[Any, Any, Any]]:
     """The work start route of a hub from before `work_start_scope` (a rollback) through the runner's own
-    `service.HubLink`: its validation refuses a body with the unknown field `scope` `400 request_invalid`, every other
-    one goes to `hub`; `refuses_all`: it refuses the one without as well."""
+    `service.HubLink`: while `rolled_back` says so its validation refuses a body with the unknown field `scope`
+    `400 request_invalid`, every other one goes to `hub`; `refuses_all`: it refuses the one without as well."""
 
     class Link(service.HubLink):
         async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
             assert target == "/v1/device/work-start"
-            if "scope" in body or refuses_all:
+            if ("scope" in body and rolled_back()) or refuses_all:
                 hub.asked.append(dict(body))
                 raise HubRefusal(400, "request_invalid")
             found = await hub.start(body)
@@ -485,10 +487,16 @@ def older_hub(hub: HubSide, *, refuses_all: bool = False) -> Callable[[Mapping[s
     return Link(SimpleNamespace()).start_request
 
 
+def scopes(hub: HubSide) -> list[tuple[str, str | None]]:
+    """The action and the scope of every request the hub got, refused ones included."""
+    return [(body["action"], body.get("scope")) for body in hub.asked]
+
+
 def test_a_hub_that_refuses_the_scope_is_asked_once_more_without_it(world: World) -> None:
     """Review 2 of #4367: a runner that still holds the device state of a newer hub names the scope to a hub rolled back
-    to before it, which refuses the field, and the start failed. The same ticket asks again without the scope, once,
-    and names it no more; the start goes on as one of an older runner."""
+    to before it, which refuses the field, and the start failed. Each request of the ticket is sent once more without
+    the scope, and the next one names it again (Review 2 of 1b3c5a18: a ticket that dropped it once named it never
+    again); the start goes on as one of an older runner."""
 
     async def body(vms: WorkVms) -> HubSide:
         hub = HubSide("waiting", "grant")
@@ -500,16 +508,57 @@ def test_a_hub_that_refuses_the_scope_is_asked_once_more_without_it(world: World
         return hub
 
     hub = world.run(body)
-    assert [(body["action"], body.get("scope")) for body in hub.asked] == [
-        ("poll", "task"),
-        ("poll", None),
-        ("poll", None),
-        ("close", None),
-    ]
+    assert scopes(hub) == [("poll", "task"), ("poll", None), ("poll", "task"), ("poll", None), ("close", None)]
     assert len({body["ticket"] for body in hub.asked}) == 1
-    assert [line for line in world.logs if "scope_refused" in line] == [
-        f"runner.workvm scope_refused ticket={hub.asked[0]['ticket']}"
-    ]
+
+
+def test_a_hub_rolled_back_and_upgraded_again_within_a_ticket_gets_the_scope_back(world: World) -> None:
+    """Review 2 of 1b3c5a18: the hub goes back to a version before `work_start_scope` while a ticket waits, and up
+    again. The refused request is sent once without the scope; every request after the upgrade names it again, so the
+    hub can place the start (it places only a start that names its scope)."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", "waiting", "grant")
+        rolled = [True]
+
+        async def upgraded() -> None:
+            rolled[0] = False
+
+        hub.on_poll = {2: upgraded}  # the second request reaches the hub: from then on it takes the field again
+        wire(world, vms, hub)
+        vms.deps.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub, rolled_back=lambda: rolled[0])
+        made = await vms.request(session(), {"cpus": 4})
+        assert made["created"] is True
+        return hub
+
+    hub = world.run(body)
+    assert scopes(hub) == [("poll", "task"), ("poll", None), ("poll", "task"), ("poll", "task"), ("close", None)]
+
+
+def test_the_pass_hears_how_a_placement_stands_through_a_rollback_and_an_upgrade(world: World) -> None:
+    """Review 2 of 1b3c5a18: the polls of a placed VM's ticket (`_standing`) bypassed the fallback, so a hub rolled back
+    refused them and its word on the placement counted as none: a placement that ended went on here. Through the one
+    fallback of `service.HubLink.start_request` the pass hears the hub's word, and names the scope again once the hub
+    takes it."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> tuple[list[str], list[str], HubSide]:
+        hub = HubSide(standing=answer("running"))
+        rolled = [True]
+        placed = wire(world, vms, hub)
+        placed.names_scope = lambda: True
+        vms.deps.start_request = older_hub(hub, rolled_back=lambda: rolled[0])
+        await recorded(vms)
+        first = await placed.settle(vms)
+        rolled[0] = False
+        hub.standing = answer("lost", reason="lease")
+        return first, await placed.settle(vms), hub
+
+    first, then, hub = world.run(body)
+    assert (first, then) == ([], [ID])
+    assert scopes(hub) == [("poll", "task"), ("poll", None), ("poll", "task")]
+    assert rows(world) == [("deleted", "failed", PLACEMENT, False)]
 
 
 def test_a_refusal_of_the_request_without_the_scope_ends_the_start(world: World) -> None:
@@ -534,16 +583,20 @@ def test_a_refusal_of_the_request_without_the_scope_ends_the_start(world: World)
 
 def test_a_refusal_without_the_scope_is_never_asked_again() -> None:
     """A request that named no scope and is refused `400 request_invalid` is no refusal of the scope: it ends the start
-    as every other refusal (`service.HubLink.start_request`)."""
+    as every other refusal. One that named it is sent once more without it, and that refusal counts; no sender sees
+    `ScopeRefused` (`service.HubLink.start_request`)."""
 
-    async def refused(body: Mapping[str, Any]) -> type[Exception]:
+    async def refused(body: Mapping[str, Any]) -> tuple[type[Exception], list[tuple[str, str | None]]]:
         hub = HubSide()
         with pytest.raises(OperationFailed) as caught:
             await older_hub(hub, refuses_all=True)(body)
-        return type(caught.value)
+        return type(caught.value), scopes(hub)
 
-    assert asyncio.run(refused({"action": "poll"})) is OperationFailed
-    assert asyncio.run(refused({"action": "poll", "scope": "task"})) is manager_module.ScopeRefused
+    assert asyncio.run(refused({"action": "poll"})) == (OperationFailed, [("poll", None)])
+    assert asyncio.run(refused({"action": "poll", "scope": "task"})) == (
+        OperationFailed,
+        [("poll", "task"), ("poll", None)],
+    )
 
 
 @pytest.mark.parametrize(
@@ -925,6 +978,25 @@ def test_without_the_hubs_word_a_placed_vm_goes_on(world: World, word: Any) -> N
     ended, hub = world.run(body)
     assert (ended, hub.cancelled) == ([], [])
     assert rows(world) == [("running", None, PLACEMENT, True)]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_the_poll_of_a_placed_ticket_names_its_scope_only_while_the_hub_takes_it(world: World, named: bool) -> None:
+    """Review 1 of #4367: the pass asks the hub for the state of a placed VM's ticket (`_standing`) and names the VM's
+    scope in that poll as in every poll of the start, and only to a hub that names `work_start_scope`."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide(standing=answer("running"))
+        placed = wire(world, vms, hub)
+        placed.names_scope = lambda: named
+        await recorded(vms)
+        return await placed.settle(vms), hub
+
+    ended, hub = world.run(body)
+    assert ended == []
+    assert hub.asked
+    assert {(body["action"], body.get("scope")) for body in hub.asked} == {("poll", "task" if named else None)}
 
 
 def test_a_vm_whose_session_ended_ends_with_it(world: World) -> None:

@@ -348,7 +348,9 @@ class PlacedSource:
     `settle` drops the ones held no more."""
     names_scope: Callable[[], bool] = lambda: False
     """Whether the hub takes the scope of a work start (`work_cap.names_scope`): the poll of a placement's ticket names
-    it then (`_standing`), as the polls of its start did, so the test VM of a `test.run` is asked about as one."""
+    it then (`_standing`), as the polls of its start did, so the test VM of a `test.run` is asked about as one. A hub
+    that refuses the field is asked that poll once more without it by the route itself
+    (`service.HubLink.start_request`), so a rollback never turns the hub's word on a placement into none."""
 
     # -- calls -------------------------------------------------------------------------------------------------
 

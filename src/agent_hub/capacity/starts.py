@@ -1474,6 +1474,53 @@ def _close_unready(
     return later.waits(req)
 
 
+AWAITS_SCOPE_SQL = (
+    "UPDATE hub.work_start SET expires_at = GREATEST(expires_at, %s) WHERE seq = (SELECT seq FROM hub.work_start"
+    " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s AND closed_at IS NULL AND target IS NULL"
+    " FOR UPDATE SKIP LOCKED)"
+)
+"""The open ticket without a grant of a poll that waits for its scope keeps its time (`_awaits_scope`): one statement by
+the ticket's unique key, nothing where the ticket is not there, holds a grant or another transaction holds its row."""
+
+
+def _awaits_scope(db: room.Connection, device: UUID, req: Request, now: datetime, *, task_id: UUID) -> dict[str, Any]:
+    """A poll of the kind `work` that names `unready` and no `scope`, of a caller that takes part in placements
+    (`work.anywhere`): a runner of `KEPT_DISK_VERSION` or newer whose device state did not carry `work_start_scope` for
+    this one request (it was read before the hub came with it, or the hub refused the field and the request was sent
+    once more without it). Such a start is never placed and never judged here, since a placement needs the scope and
+    its own device can start nothing now; it is not closed either: it waits until a poll of the ticket names the scope,
+    bounded by the runner's own queue limit, after which the runner closes it. A ticket the hub placed already is
+    answered as every poll of a placed ticket that places nothing (`work.unjudged`: its placement, renewed); every open
+    one without a grant keeps its time (`AWAITS_SCOPE_SQL`), as every poll renews it; a new one opens no row, so a poll
+    naming the scope opens it. `waiting` otherwise, without `poll_after_ms`: no judgement follows. A caller below the
+    version, or any caller while `work_vm_anywhere` is off, keeps the answer of `_close_unready`."""
+    try:
+        answer = work.unjudged(db, device, req, now, task_id=task_id)
+    except Ended:
+        answer = None  # its placement is settled by the next poll, which names the scope or reads it again
+    db.execute(AWAITS_SCOPE_SQL, (now + LEASE, req.session_id, req.ticket, device, req.kind))
+    return {"state": "waiting"} if answer is None else answer
+
+
+def _unready(
+    db: room.Connection,
+    device: UUID,
+    req: Request,
+    key: tuple[Any, ...],
+    now: datetime,
+    *,
+    task_id: UUID,
+    switches: Switches | None,
+    leave: bool,
+) -> dict[str, Any]:
+    """The answer to a poll that names `unready` and is not placed (`dispatch`): an eligible caller that named no scope
+    this once (stale device state, or a hub that refused the field for this request) waits, unplaced and unjudged, for a
+    poll that names it (`_awaits_scope`); every other one is answered by `_close_unready`."""
+    if req.kind == "work" and req.scope is None and work.anywhere(db, switches, device):
+        return _awaits_scope(db, device, req, now, task_id=task_id)
+    return _close_unready(db, req, key, now, leave=leave)
+
+
 TEST_RUNNING = (
     "SELECT 1 FROM hub.operation WHERE task_id=%s AND session_id=%s AND device_id=%s AND type='test.run'"
     " AND state IN ('accepted','executing') LIMIT 1"
@@ -1858,7 +1905,8 @@ def dispatch(
     # only while it is on.
     # The switch gates only new placements: a ticket placed while it was on is settled on the path of today's answers
     # once it is off (`_unjudged`, `_foreign`, `_close`), and its placement's reports and cancel are served as before.
-    # A start without a scope is one of a runner that names none (`_exempt`): never placed, settled the same way
+    # A start without a scope is one of a runner that names none (`_exempt`): never placed, settled the same way; one
+    # of an eligible caller whose own device is unready waits for a poll that names it (`_awaits_scope`)
     placed = req.kind == "work" and req.scope is not None and work.anywhere(db, switches, device)
     if leave and not placed:
         req = later.refusing(db, device, req)  # a poll never renews a grant whose refusal is still open
@@ -1867,7 +1915,7 @@ def dispatch(
         # no placement lock (module docstring)
         return close_or_leave(db, req, key, now, leave=leave)
     if req.unready is not None and not placed:  # the caller's own device can start no work VM now
-        return _close_unready(db, req, key, now, leave=leave)
+        return _unready(db, device, req, key, now, task_id=task_id, switches=switches, leave=leave)
     if req.kind == "run" and (switches is None or not switches.enabled(PLACED_TEST_RUNS)):
         # the switch `placed_test_runs` is off: no kind `run`, as before ADR-1776; a close above still ends a ticket
         # from before the switch went off

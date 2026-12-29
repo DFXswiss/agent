@@ -219,7 +219,7 @@
   ],
   "$defs": {
     "work_scope": {
-      "description": "ML-18-PLACED-VM-SCOPE: what the work VM is for, the scope the runner's own executors set; run is the test VM of one test.run, which the hub exempts from the one-core rule only while that test.run runs, every other scope an ordinary work VM; the hub keeps it with a placement and names it in the target's order. Sent only while the device state carries work_start_scope. Absent, from any runner version: a start of an older runner, judged as before (only a running test.run of the session exempts it) and never placed on another device",
+      "description": "ML-18-PLACED-VM-SCOPE: what the work VM is for, the scope the runner's own executors set; run is the test VM of one test.run, which the hub exempts from the one-core rule only while that test.run runs, every other scope an ordinary work VM; the hub keeps it with a placement and names it in the target's order. Sent only while the device state carries work_start_scope. Absent, from any runner version: a start of an older runner, judged as before (only a running test.run of the session exempts it) and never placed on another device; a poll with unready of a caller the hub places for waits unjudged and is not closed, until a poll names it. A request a hub refuses for the field is sent once more without it, and the next request names it again",
       "type": "string",
       "enum": [
         "task",

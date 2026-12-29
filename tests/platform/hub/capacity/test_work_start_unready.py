@@ -46,9 +46,10 @@ __all__ = ["scene", "switches"]
 CLOSED = {"state": "closed"}
 
 
-def lacking(scene: Moves, session: str, reason: str = "image", ticket: int = 1) -> Any:
-    """`A`'s poll of the session's ticket that names why `A` can start no work VM now."""
-    body = {**sized(session, ticket, 1), "unready": reason}
+def lacking(scene: Moves, session: str, reason: str = "image", ticket: int = 1, scope: str | None = "task") -> Any:
+    """`A`'s poll of the session's ticket that names why `A` can start no work VM now (`scope` None: it names no scope,
+    as a runner whose device state lacked `work_start_scope` for that request)."""
+    body = {**sized(session, ticket, 1, scope=scope), "unready": reason}
     answer = scene.fleet.client(scene.short).post(PATH, json=body)
     assert answer.status_code == 200, answer.text
     return answer.json()
@@ -142,6 +143,58 @@ def test_a_caller_that_did_not_announce_the_feature_is_only_closed(scene: Moves)
     _, session = scene.task(state="working")
     without_the_feature(scene, scene.short)
     assert lacking(scene, session) == CLOSED
+    assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE session_id = %s", session) == [(0,)]
+
+
+def test_an_unscoped_poll_of_an_eligible_caller_waits_for_its_scope_and_is_never_closed(scene: Moves) -> None:
+    """Review 2 of #4367 at 1b3c5a18: a poll naming `unready` and no `scope` - a runner of `KEPT_DISK_VERSION` whose
+    device state lacked `work_start_scope` for that request - was closed, although `B` could take the start. It waits,
+    unplaced and unjudged, and opens no ticket; the first poll that names the scope places it on `B`."""
+    _, session = scene.task(state="working")
+    busy(scene, scene.room, 3)
+    for _ in range(2):
+        assert lacking(scene, session, scope=None) == {"state": "waiting"}
+    assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE session_id = %s", session) == [(0,)]
+    answer = lacking(scene, session)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    assert placements(scene, session) == [(scene.room.id, "placed", None)]
+
+
+def test_an_unscoped_poll_keeps_a_waiting_ticket_and_answers_a_placed_one(scene: Moves) -> None:
+    """A ticket a poll naming the scope opened waits for `B`, which is full: a poll without the scope neither closes it
+    nor judges it, and renews its time. Once placed on `B`, a poll without the scope answers that placement as every
+    poll of a placed ticket does (`work.unjudged`), and the placement lives on."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.room, FULL)
+    assert waits(lacking(scene, session)) == ("waiting", starts.DISK)
+    expires = scene.desk.rows("SELECT expires_at FROM hub.work_start WHERE session_id = %s", session)
+    scene.desk.hub.clock.advance(5)
+    assert lacking(scene, session, scope=None)["state"] == "waiting"
+    assert ticket_of(scene, session)[2] is False
+    assert scene.desk.rows("SELECT expires_at FROM hub.work_start WHERE session_id = %s", session) > expires
+    later(scene)
+    scene.desk.online(scene.room, ROOMY)
+    scene.desk.online(scene.short, FULL)
+    placed = lacking(scene, session)
+    assert (placed["state"], placed["device_id"]) == ("placed", scene.room.id)
+    again = lacking(scene, session, scope=None)
+    assert (again["state"], again["placement_id"]) == ("placed", placed["placement_id"])
+    assert ticket_of(scene, session)[2] is False
+    assert placements(scene, session) == [(scene.room.id, "placed", None)]
+
+
+@pytest.mark.parametrize("switches", [True], indirect=True)
+def test_an_unscoped_poll_is_closed_where_nothing_is_placed(scene: Moves) -> None:
+    """With `work_vm_anywhere` off nothing waits for a scope: the poll without it is closed as before."""
+    _, session = scene.task(state="working")
+    assert lacking(scene, session, scope=None) == CLOSED
+
+
+def test_an_unscoped_poll_of_a_caller_outside_the_placements_is_closed(scene: Moves) -> None:
+    """A caller without `work.placed` (as one below `KEPT_DISK_VERSION`) keeps today's answer: closed at once."""
+    _, session = scene.task(state="working")
+    without_the_feature(scene, scene.short)
+    assert lacking(scene, session, scope=None) == CLOSED
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE session_id = %s", session) == [(0,)]
 
 

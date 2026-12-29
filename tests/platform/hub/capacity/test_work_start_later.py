@@ -2421,7 +2421,7 @@ def test_a_waiting_poll_is_judged_with_the_scope_of_the_newest_poll(monkeypatch:
     context, device, session = cast(Any, None), uuid.uuid4(), uuid.uuid4()
 
     def asked(action: Any, scope: str | None) -> starts.Request:
-        named = {} if scope is None else {"scope": scope}
+        named: dict[str, Any] = {} if scope is None else {"scope": scope}
         return starts.Request(session_id=session, ticket="0" * 16, cpus=4, kind="work", action=action, **named)
 
     later.queue(context, device, asked("poll", None))

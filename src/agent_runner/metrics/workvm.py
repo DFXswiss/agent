@@ -321,17 +321,20 @@ async def _ended(workvms: Any, at: datetime) -> tuple[WorkvmEntry, ...]:
     )
 
 
-def purpose_of(workvms: Any, row: records.WorkVm, *, ended: bool = False) -> str:
+def purpose_of(workvms: Any, row: records.WorkVm, *, ended: bool = False) -> str | None:
     """The purpose of a work VM's sample (`work_cap.purpose`, ADR-1836 section 4): by its scope, and for a VM the hub
     placed here (`PLACED_SCOPE`) by the scope its order named (`WorkVms.placed_scopes`; after a restart the order of its
-    placement in the hub's list, `WorkVms.placed_orders`), so a placed test VM is sampled `test_run`; one whose order
-    named none is `work`. `ended`: the sample of its end, after which its entry goes."""
+    placement in the hub's list, `WorkVms.placed_orders`), so a placed test VM is sampled `test_run`. A placed VM
+    whose scope neither is known - an order without one, or a VM deleted between two samples whose order the hub
+    lists no more after a restart - claims no purpose: None, and the sample names none (the field is optional), so a
+    test VM is never counted as `work`. `ended`: the sample of its end, after which its entry goes."""
     if row.scope != PLACED_SCOPE:
         return work_cap.purpose(row.scope)
     scopes: dict[str, str] = getattr(workvms, "placed_scopes", {})
     ordered: dict[str, str] = getattr(workvms, "placed_orders", {})
     kept = scopes.pop(row.id, None) if ended else scopes.get(row.id)
-    return work_cap.purpose(kept or ordered.get(row.placement or "", PLACED_SCOPE))
+    known = kept or ordered.get(row.placement or "")
+    return None if known is None else work_cap.purpose(known)
 
 
 def _forget_gone(workvms: Any, rows: list[records.WorkVm]) -> None:

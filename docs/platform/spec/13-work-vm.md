@@ -1660,15 +1660,17 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   and this rule does not touch it or a login VM.
 - The test VM of one `test.run` (scope `run`) is not capped (§12.0b).
 - A VM the hub placed on a device (scope `placed`, §12.2d) keeps what its source said it is for: the source names the
-  scope of its work start (`scope`, while the device state carries `work_start_scope`; once more without it when the
-  hub refuses the field), the placement keeps it, and the order names it.
+  scope of its work start (`scope`, while the device state carries `work_start_scope`; a request the hub refuses for
+  the field is sent once more without it, and the next one names it again), the placement keeps it, and the order
+  names it.
   The device that holds it caps an ordinary one by that scope and lets the test VM of a `test.run` keep its cores.
 - The session's device holds a start of a hub ticket to the cap of its scope before it asks, again before each poll
   and after it recorded a placement whose VM does not run yet; a cap that came while the ticket waited ends the start
   with `vm_size_invalid`, its ticket and the recorded placement, also one whose VM started meanwhile.
 - The hub's admission lifts the cap of `work_vm_one_core_all` only for a start its source names the test VM (`run`), and
   only while the session's `test.run` runs (`agent_hub.capacity.starts._exempt`); a start without `scope`, from any
-  runner version, is judged by the running `test.run` alone, as before, and never placed on another device.
+  runner version, is judged by the running `test.run` alone, as before, and never placed on another device; one whose
+  device is unready, of a runner that takes part in placements, waits unjudged for a poll that names the scope.
 - A `cpus` other than 1 of a work VM is refused with `vm_size_invalid` before any VM is used, by the guest
   (`agent_guest.vmsize`, the input schema `work_vm_cpus`).
 - The call of an older guest that names more is refused by the runner's cap (`params_invalid` of `workvm_exec` and
@@ -1936,10 +1938,14 @@ Example, two parts and their combination:
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
   The order names what the VM is for (`scope`; without it an ordinary work VM, from a hub that sends `work_start_scope`).
-  An ordinary one is held to the cap of §12.0a (`vm_size_invalid`) and to the default limit of work VMs (`limit_exceeded`), as on the session's device (`WorkVms.placed_within`), by its order's own scope: before it is obtained, at every try of the admission, right before the boot and at every resume of its kept disk; a refused resume keeps the disk.
+  An ordinary one is held to the cap of §12.0a (`vm_size_invalid`) and to the default limit of work VMs (`limit_exceeded`), as on the session's device (`WorkVms.placed_within`), by its order's own scope: before it is obtained, at every try of the admission and at every resume of its kept disk; a refused resume keeps the disk.
+  The boundary: the last of these checks is directly before the command that starts the VM - `limactl start` of its first boot and of every resume, the assignment of a running pool entry - with no await between them (`WorkVms._boots_within`).
+  Up to that command a cap that came during the clone, the queue or the admission ends the start: a first boot before the VM starts, its clone deleted, and a resume with the VM stopped and its disk kept.
+  From that command on the VM counts as running, as a VM of the device's own does: a later cap holds it as one that booted before (§12.0a, `drained`), and nothing stops it for the cap.
   The test VM of a `test.run` that the hub places this way (kind `work`, while `placed_test_runs` is off) keeps the cores of the class table, at most what the device gives a test VM (`Settings.largest`, the bound of §12.2 instead of the default limit of work VMs).
   The order of a hub before `work_start_scope` names no scope, and its VM keeps that bound alone.
 - Its samples name the purpose of its order's scope from its first row on, after a restart of the runner by the order the hub lists, so a placed test VM is sampled `test_run` and recorded in `hub.test_vm`.
+  A VM whose scope is known neither way (an order of a hub before `work_start_scope`, or a VM deleted between two samples whose order the hub lists no more after a restart) names no purpose, never `work`.
 - Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.
 - The VM idles, stops and starts again at the next call like the device's own work VMs, by the time of the last call it served; stopped for the device's whole keep time it goes once the hub ended its placement (`ending` with the reason `idle`).
   A stopped VM answers a request for its job list with an empty list and stays stopped, also when the request came during its stop; that request is no use of it.

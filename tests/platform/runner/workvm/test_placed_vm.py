@@ -503,7 +503,8 @@ def test_a_placed_test_vm_named_so_starts_under_the_cap_and_is_sampled_as_one(wo
         vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
         vms.deps.names_scope = lambda: True
         vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
-        boot, booting = vms._boot, []
+        boot = vms._boot
+        booting: list[str | None] = []
 
         async def sampled(vm: records.WorkVm, phases: dict[str, float]) -> records.WorkVm:
             booting.extend(workvm_metrics.purpose_of(vms, row) for row in await records.live(vms.deps.db))
@@ -550,10 +551,37 @@ def test_a_placed_test_vm_is_sampled_as_one_after_a_restart_of_the_runner(world:
     world.run(body)
 
 
+def test_a_placed_test_vm_deleted_before_a_restart_claims_no_purpose_at_its_end(world: World) -> None:
+    """Review 2 of #4367 (to-do 01a2c246-89bd-7522): a placed test VM deleted between two samples and followed by a
+    restart had neither its scope (memory) nor its order (the hub lists the ended placement no more), and its end
+    sample said `work`. It names no purpose then; a placed VM whose scope is known keeps it."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.names_scope = lambda: True
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([{**order(cpus=2), "scope": "run"}])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        target.follow([])
+        await over(target)
+        gone = await records.get(vms.deps.db, vm.id)
+        assert gone is not None
+        assert gone.state == "deleted"
+        vms.placed_scopes.clear()  # the restart: nothing in memory, and no order names the placement any more
+        vms.placed_orders.clear()
+        assert workvm_metrics.purpose_of(vms, gone, ended=True) is None
+        vms.placed_scopes[vm.id] = "run"
+        assert workvm_metrics.purpose_of(vms, gone, ended=True) == "test_run"
+
+    world.run(body)
+
+
 def test_an_ordinary_placed_vm_is_refused_when_the_cap_comes_while_it_is_prepared(world: World) -> None:
     """Review 2 of #4367: the target checked the order's scope only before the admission, whose tries and the boot
     checked the scope `placed` alone. A cap that comes after the VM's row was written ends the start before the VM
-    boots: nothing started, nothing is left."""
+    boots: nothing started, and what the clone made is gone."""
 
     async def body(vms: WorkVms) -> None:
         vms.deps.names_scope = lambda: True
@@ -572,7 +600,37 @@ def test_an_ordinary_placed_vm_is_refused_when_the_cap_comes_while_it_is_prepare
         await over(target)
         assert reports.life() == [("refused", "vm_size_invalid")]
         assert await records.live(vms.deps.db) == []
-        assert "clone" not in {name for name, _ in world.calls}
+        assert "start" not in {name for name, _ in world.calls}
+
+    world.run(body)
+    assert world.instances == {}
+
+
+def test_an_ordinary_placed_vm_is_refused_when_the_cap_comes_during_its_clone(world: World) -> None:
+    """Review 2 of #4367 (to-do 01a2c246-89bd-71a2): the last check of the order's scope came before the asynchronous
+    clone, so a cap that came during it let the VM boot above it. The check is directly before `limactl start`, with no
+    await between: the VM never starts, and the clone and the row go."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.names_scope = lambda: True
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        clone = vms._clone
+
+        async def capped(lima: Any, probe: records.WorkVm) -> records.WorkVm:
+            cloned = await clone(lima, probe)
+            vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+            return cloned
+
+        vms._clone = capped  # type: ignore[method-assign]
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([{**order(cpus=2), "scope": "task"}])
+        await over(target)
+        assert reports.life() == [("refused", "vm_size_invalid")]
+        assert await records.live(vms.deps.db) == []
+        names = [name for name, _ in world.calls]
+        assert "clone" in names
+        assert "start" not in names
 
     world.run(body)
     assert world.instances == {}
@@ -581,7 +639,8 @@ def test_an_ordinary_placed_vm_is_refused_when_the_cap_comes_while_it_is_prepare
 @pytest.mark.parametrize("named", [True, False])
 def test_an_order_without_scope_follows_the_hub_that_sent_it(world: World, named: bool) -> None:
     """An order without `scope`: from a hub that names scopes an ordinary work VM (one core starts); from a hub before
-    them the VM of #4329, held to the bound of the test VMs alone, whose two cores start. Both are sampled `work`."""
+    them the VM of #4329, held to the bound of the test VMs alone, whose two cores start. The first is sampled `work`;
+    the second may be a test VM, so its samples claim no purpose (Review 2 of #4367, to-do 01a2c246-89bd-7522)."""
 
     async def body(vms: WorkVms) -> None:
         vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
@@ -595,7 +654,7 @@ def test_an_order_without_scope_follows_the_hub_that_sent_it(world: World, named
         (vm,) = await records.live(vms.deps.db)
         assert vm.cpus == cpus
         assert vms.placed_scopes == ({vm.id: "task"} if named else {})
-        assert workvm_metrics.purpose_of(vms, vm) == "work"
+        assert workvm_metrics.purpose_of(vms, vm) == ("work" if named else None)
         target.follow([])
         await over(target)
 
