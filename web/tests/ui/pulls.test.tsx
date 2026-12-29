@@ -17,6 +17,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
+import type { LinkQuery } from '../../src/core/pulls/queries';
 import { HUB_CODES } from '../../src/core/pulls/hubState';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import pullsDe from '../../src/core/i18n/lazy/pulls.de.json';
@@ -30,6 +31,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
 import { PULLS_MAX_ROWS } from '../../src/ui/pulls/LinkList';
+import { useLinkQuery } from '../../src/ui/pulls/useLinkQuery';
 import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
@@ -906,6 +908,44 @@ describe('lazy reads', () => {
     expect(item(B)).toHaveAttribute('data-conflict', 'conflict');
     expect(within(item(null)).getByTestId('pulls.unavailable')).toHaveTextContent('cannot be verified');
     expect(within(item(B)).getByTestId('pulls.task')).toHaveTextContent('Loading the task');
+  });
+});
+
+describe('a list the page cannot name yet', () => {
+  /** The list of `query` with its two ways to read. */
+  function Listed({ t, query }: { readonly t: TaskWorld; readonly query: LinkQuery | null }) {
+    const { items, more, reload } = useLinkQuery(t.org, t.wg, query);
+    return (
+      <>
+        <p data-testid="listed">{items.length}</p>
+        <button type="button" onClick={more} data-testid="listed.more" />
+        <button type="button" onClick={reload} data-testid="listed.reload" />
+      </>
+    );
+  }
+
+  it('reads nothing, also when it is asked to, and reads once the page names it', async () => {
+    const t = await taskWorld();
+    base(t, []);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    const route = `GET /v1/workgroups/${t.wg}/pr-links`;
+    t.client.on(route, () => ({ items: [link], next_cursor: null }));
+    const { router } = mount(
+      t,
+      [
+        { path: '/unnamed', element: <Listed t={t} query={null} /> },
+        { path: '/named', element: <Listed t={t} query={{ limit: 10 }} /> },
+      ],
+      '/unnamed',
+    );
+    for (const way of ['listed.more', 'listed.reload']) fireEvent.click(screen.getByTestId(way));
+    expect(screen.getByTestId('listed')).toHaveTextContent('0');
+    await act(() => router.navigate('/named'));
+    await waitFor(() => expect(screen.getByTestId('listed')).toHaveTextContent('1'));
+    // the one read is that of the named list
+    expect(t.client.of(route).map((call) => new URL(call.target, 'https://hub.example').search)).toEqual([
+      '?state=open&limit=10&total=true',
+    ]);
   });
 });
 
@@ -1800,6 +1840,51 @@ describe('Who worked on it (ADR-650)', () => {
     cleanup();
     mount(t, routes, `${at}&org=${t.org}&wg=none`);
     expect(await screen.findByTestId('pulls.involved.all.empty')).toHaveAttribute('data-status', 'ready');
+  });
+
+  it('finds a task by the model of a session, and says when the hub records nobody', async () => {
+    const t = await taskWorld();
+    base(t, []);
+    const { tag } = await sealedRow(t, { task: TASK, ref: A });
+    const at = '2026-12-04T10:03:00.000Z';
+    const session = (session_id: string, parent_session_id: string | null, model_id: string | null) => ({
+      session_id,
+      parent_session_id,
+      depth: parent_session_id === null ? 0 : 1,
+      state: 'idle',
+      model_id,
+      created_at: at,
+      ended_at: null,
+    });
+    const answer = {
+      link: null,
+      involved: [await row(t, tag, TASK, SUB, 'pushed', at), await row(t, tag, OTHER, DEVICE, 'pushed', at)],
+      tasks: [
+        {
+          task_id: TASK,
+          state: 'idle',
+          created_at: at,
+          // the main session without a model of its own, and a subagent with one
+          sessions: [session(SUB, null, null), session(REVIEW, SUB, 'model-x')],
+          sessions_truncated: false,
+        },
+      ],
+    };
+    t.client.on(TOOK_PART, () => tookPart(t, [{ tag, answer }]));
+    const routes = [{ path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> }];
+    const address = `/github/${A.repo}/pull/${A.number}/all?list=involved&org=${t.org}&wg=${t.wg}`;
+    mount(t, routes, address);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(2));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'model-x' } });
+    await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(1));
+    expect(screen.getByTestId('pulls.involved.task')).toHaveAttribute('data-task', TASK);
+    cleanup();
+    // a hub without the route records nothing: it says so instead of "nobody"
+    t.client.on(TOOK_PART, () => {
+      throw new HubError('not_found', 404);
+    });
+    mount(t, routes, address);
+    expect(await screen.findByTestId('pulls.involved.all.empty')).toHaveTextContent('does not record yet');
   });
 
   it('shows the loading state and a failure', async () => {

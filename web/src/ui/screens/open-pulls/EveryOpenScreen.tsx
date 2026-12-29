@@ -143,9 +143,10 @@ export function EveryOpenScreen() {
       loading={loading}
       failed={failed}
       {...(more && {
+        // the list never asks while a page is read (`WindowedList`)
         onLoadMore: () => {
           if (failed) further();
-          else if (!loading) setPaging({ search, pages: pages + 1 });
+          else setPaging({ search, pages: pages + 1 });
         },
       })}
       empty={
