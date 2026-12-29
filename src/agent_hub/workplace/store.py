@@ -99,8 +99,9 @@ call then, and an unstarted one whose source fell silent: `cancelled` with the r
 the same way at once.
 
 **The runner version.** The runner of the caller and of the target must be at least
-`agent_hub.device.runner_version.KEPT_DISK_VERSION`; an older one, which may delete a disk the hub still keeps, and one
-of an unknown version count as without `work.placed` for every new start and for a resume on their device, so the
+`agent_hub.device.runner_version.KEPT_DISK_VERSION`; an older one, which refuses a placed VM above one core while the
+one-core rule is on (also the test VM of a `test.run`, placed with its cores) or may delete a disk the hub still keeps,
+and one of an unknown version count as without `work.placed` for every new start and for a resume on their device, so the
 switch waits for no device's update. A target that falls below it, or whose version is no longer known, keeps what runs
 or is stopped there: its orders still list it, since a disk they do not list is deleted, and its reports count as
 before. What has not started yet does not start on it (`Placement.withheld`), also after it was delivered or accepted:

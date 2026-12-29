@@ -158,8 +158,9 @@ def test_the_defaults_of_decisions_stay_the_former_runner_defaults_below_the_dec
 REPO_ROOT = Path(__file__).resolve().parents[4]
 DECISIONS_RAISE = "ADR-820.json"
 """The raise file of `runner_version.DECISIONS_VERSION` (ADR-820 WP-00)."""
-KEPT_DISK_RAISE = "PR-3683.json"
-"""The raise file of `runner_version.KEPT_DISK_VERSION` (ML-18)."""
+KEPT_DISK_RAISE = "PR-4329.json"
+"""The raise file of `runner_version.KEPT_DISK_VERSION` (ML-18): since #4329 a target takes a placed VM in the hub's
+size, also the test VM of a `test.run` above one core; before it `PR-3683.json`, the disk a target keeps."""
 
 
 def _merge_order() -> list[str] | None:
@@ -204,9 +205,10 @@ def test_the_decisions_version_is_the_number_of_its_raise() -> None:
 
 
 def test_the_kept_disk_version_is_the_number_of_its_raise() -> None:
-    """`KEPT_DISK_VERSION` is the number `PR-3683.json`, merged long ago, has in develop's merge order among the raise
-    files that are present; its kind is `rule`, so `MINIMUM` stays below it and only the placed work VMs ask for it
-    (`agent_hub.workplace.store`)."""
+    """`KEPT_DISK_VERSION` is the number `PR-4329.json` has in merge order: the frozen version plus its place among the
+    raise files develop added, or - while it is not on develop - after them, among this tree's new files by name
+    (`scripts/runner_raises.py`), as for `DECISIONS_VERSION`. Its kind is `rule`, so `MINIMUM` stays below it and only
+    the placed work VMs ask for it (`agent_hub.workplace.store`)."""
     files = runner_version.raise_files()
     assert KEPT_DISK_RAISE in files
     directory = REPO_ROOT / "src" / "agent_hub" / runner_version.RAISES_DIR
@@ -216,11 +218,18 @@ def test_the_kept_disk_version_is_the_number_of_its_raise() -> None:
     if order is None:
         return
     merged = [name for name in order if name in files]
+    if KEPT_DISK_RAISE not in merged:
+        merged += sorted(name for name in files if name not in merged)
     assert runner_version.FROZEN_VERSION + merged.index(KEPT_DISK_RAISE) + 1 == runner_version.KEPT_DISK_VERSION
 
 
-@pytest.mark.parametrize(("version", "takes_part"), [(None, False), (140, False), (141, True), (142, True)])
+@pytest.mark.parametrize(
+    ("version", "takes_part"),
+    [(None, False), (140, False), (141, False), (177, False), (178, True), (179, True)],
+)
 def test_a_runner_takes_part_in_placed_work_vms_from_its_version_on(version: int | None, takes_part: bool) -> None:
+    """From 178 (#4329) on: a runner of 141 to 177 keeps the disks, but its target refuses a placed VM above one core
+    while the one-core rule is on, also the test VM of a `test.run`."""
     assert runner_version.keeps_disks(version) is takes_part
 
 

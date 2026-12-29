@@ -202,12 +202,16 @@ refuses a decision of one device whose runner is older and a platform or kind de
 default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former runner
 defaults (the same test); the pull request that raises `MINIMUM` to it freezes the raise files up to it into `RAISES`
 once every device runs it."""
-KEPT_DISK_VERSION = 141
+KEPT_DISK_VERSION = 178
 """The first runner version that takes part in the work VMs the hub places on another device
-(`agent_hub.workplace.store`): the number of the raise `runner_raises/PR-3683.json` in merge order - the frozen 11, then
-the 130 raise files of develop up to and including it (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). An
-older runner may delete the disk of a stopped VM the hub still keeps. `MINIMUM` stays below it: such a runner gets all
-other work, only no placed work VM (`keeps_disks`)."""
+(`agent_hub.workplace.store`): the number of the raise `runner_raises/PR-4329.json` in merge order - the frozen 11, then
+the 167 raise files of develop up to and including it (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). A
+raise file that reaches develop before it moves it on by one, and the merge of develop that brings that file raises
+this number with it. An older runner takes a placed VM above one core for a session's ordinary work VM and refuses it
+`vm_size_invalid` while the one-core rule is on, also the test VM of a `test.run` the hub places with its cores (#4329);
+one below 141 (`runner_raises/PR-3683.json`) may also delete the disk of a stopped VM the hub still keeps. `MINIMUM`
+stays below it: such a runner gets all other work, only no placed work VM (`keeps_disks`), and its sessions start their
+work VMs on their own device as with the switch `work_vm_anywhere` off."""
 VERSION_MAX = 2**31 - 1
 """The largest version: an `integer` column of PostgreSQL."""
 BELOW_MINIMUM_VERSION = "below_minimum_version"
