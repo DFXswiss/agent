@@ -20,6 +20,7 @@ import {
   removeById,
   sealedRecords,
   writeById,
+  writeSecond,
 } from '../../../src/core/subscriptions/onelist';
 import type { RequestsContext } from '../../../src/core/requests/client';
 import { FakeClient } from '../tasks/world';
@@ -311,6 +312,7 @@ describe('the figures of an older hub', () => {
 
 describe('a write at a hub of any age', () => {
   const PATH = '/v1/x';
+  const [ID, KIND] = ['/v1/subscriptions/p', '/v1/me/credentials/k'];
   const compared = { id: 'o', version: 2, sig: 'z' };
   const put = { record: 'r', expected_version: 1, expected_sig: 's', compared, same_login: true };
   /** A hub that knows the fields of a write but `unknown`. */
@@ -328,8 +330,7 @@ describe('a write at a hub of any age', () => {
   it.each([
     [[], 1, []],
     [['compared'], 2, ['compared']],
-    [['compared', 'expected_sig'], 3, ['compared', 'expected_sig']],
-    [['compared', 'expected_sig', 'same_login'], 4, ['compared', 'expected_sig', 'same_login']],
+    [['compared', 'same_login'], 3, ['compared', 'same_login']],
   ] as const)('leaves out only what the hub does not know (%j)', async (unknown, asks, left) => {
     const { context, sent } = knowing(unknown);
     expect(await putKnown(context, PATH, put)).toBe('stored');
@@ -355,15 +356,19 @@ describe('a write at a hub of any age', () => {
   });
 
   const seen: Only = { version: 1, sig: 's' };
-  const guarded: [string, Only, boolean, number][] = [
-    ['with every field', { ...seen, compared }, true, 3],
-    ['with the signature alone', seen, false, 1],
+  const written = { record: 'r', expected_version: 1 };
+  type Write = (context: RequestsContext) => Promise<void>;
+  const guarded: [string, string, Write, number][] = [
+    ['the ID with every field', ID, (at) => writeById(at, 'p', written, true, { ...seen, compared }), 3],
+    ['the ID with the signature alone', ID, (at) => writeById(at, 'p', written, false, seen), 1],
+    ['the kind for the words', KIND, (at) => writeSecond(at, 'k', written, 's', true), 2],
+    ['the kind for a logout', KIND, (at) => writeSecond(at, 'k', written, 's', false), 1],
   ];
-  it.each(guarded)('by the ID never replaces a record created again meanwhile: %s', async (_what, only, same, asks) => {
+  it.each(guarded)('never replaces a record created again meanwhile: by %s', async (_what, path, write, asks) => {
     // the hub knows none of the fields; after its first refusal the record is another login of the same version
     let held = { version: 1, record: 'opened' };
     const client = new FakeClient();
-    client.on('PUT /v1/subscriptions/p', (body) => {
+    client.on(`PUT ${path}`, (body) => {
       const sent = body as { record: string; expected_version: number };
       if (['expected_sig', 'compared', 'same_login'].some((field) => field in sent)) {
         held = { version: 1, record: 'created again' };
@@ -373,8 +378,7 @@ describe('a write at a hub of any age', () => {
       return {};
     });
     const context = { client } as unknown as RequestsContext;
-    const write = writeById(context, 'p', { record: 'r', expected_version: 1 }, same, only);
-    await expect(write).rejects.toMatchObject({ code: 'signature_hub_outdated' });
+    await expect(write(context)).rejects.toMatchObject({ code: 'signature_hub_outdated' });
     expect(held).toEqual({ version: 1, record: 'created again' });
     expect(client.calls.map((call) => (call.body as { expected_sig?: string }).expected_sig)).toEqual(
       Array(asks).fill('s'),
@@ -385,6 +389,11 @@ describe('a write at a hub of any age', () => {
     const plain = knowing(['compared', 'expected_sig']);
     await putKnown(plain.context, PATH, { record: 'r', expected_version: 1 });
     expect(plain.sent()).toHaveLength(1);
+    // a write that names no signature replaces no stored record: its refusal is the hub's own
+    const first = knowing(['record']);
+    await expect(putKnown(first.context, PATH, { record: 'r', expected_version: 0 })).rejects.toMatchObject({
+      code: 'request_invalid',
+    });
     const errors = [
       new HubError('version_conflict', 409),
       new HubError('request_invalid', 400),

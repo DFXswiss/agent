@@ -436,7 +436,7 @@ describe('putCredential', () => {
   it.each([
     ['claude_subscription', SUBSCRIPTION],
     ['openai_subscription', { token: 'program-token', email: 'program@example.com' }],
-  ] as const)('replaces only the record it read, at an older hub by its version (%s)', async (kind, body) => {
+  ] as const)('replaces only the record it read, at an older hub none (%s)', async (kind, body) => {
     const t = await credWorld();
     const [get, put] = [`GET /v1/me/credentials/${kind}`, `PUT /v1/me/credentials/${kind}`];
     t.client.on(get, () => ({ record: t.hub.records.get(kind)!.record }));
@@ -452,13 +452,21 @@ describe('putCredential', () => {
     expect(await putCredential(t.context, kind, body)).toBe(2);
     const sigs = () => t.client.of(put).map((call) => (call.body as { expected_sig?: string }).expected_sig);
     expect(sigs()).toEqual([first.sig, again!.sig]);
+    // a hub that does not know the field; at its refusal the record is created again once more
     const { sig } = t.hub.records.get(kind)!.record;
-    t.client.on(put, (sent) => {
-      if ('expected_sig' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
-      return t.hub.put(kind, sent as never);
+    let other: Sealed | null = null;
+    t.client.on(put, async (sent) => {
+      if (!('expected_sig' in (sent as object))) return t.hub.put(kind, sent as never);
+      other = await seed(t, kind, body);
+      throw new HubError('request_invalid', 400, { pointers: [''] });
     });
-    expect(await putCredential(t.context, kind, body)).toBe(3);
-    expect(sigs().slice(2)).toEqual([sig, undefined]);
+    expect(await codeOf(() => putCredential(t.context, kind, body))).toBe('signature_hub_outdated');
+    expect(sigs().slice(2)).toEqual([sig]);
+    expect(t.hub.records.get(kind)!.record).toBe(other);
+    // a first login replaces nothing: it names no signature and is stored there
+    t.hub.records.delete(kind);
+    expect(await putCredential(t.context, kind, body)).toBe(1);
+    expect(sigs().slice(3)).toEqual([undefined]);
   });
 
   it('retries once after a version conflict or a stale epoch', async () => {

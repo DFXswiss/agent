@@ -4,8 +4,8 @@
 // (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
 // `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
-// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`;
-// what that one needs (`needs`) it names in the figures alone.
+// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows neither
+// `same_login` nor `expected_sig`; what that one needs (`needs`) it names in the figures alone.
 // Every write is checked for its addresses (`address-rule.ts`), and a record in `unlisted` is in no list yet.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';

@@ -363,11 +363,10 @@ describe('changing a managed subscription', () => {
   });
 
   it.each([
-    [SEAT, false, `/v1/subscriptions/${SEAT}`],
-    [MINE, false, '/v1/me/credentials/openai_subscription'],
-    [MINE, true, '/v1/me/credentials/openai_subscription'],
-  ])('changes the own subscription %s and removes it, at an older hub too (%s)', async (id, older, path) => {
-    const w = await manageWorld({ older });
+    [SEAT, `/v1/subscriptions/${SEAT}`],
+    [MINE, '/v1/me/credentials/openai_subscription'],
+  ])('changes the own subscription %s and removes it', async (id, path) => {
+    const w = await manageWorld();
     await fill(w);
     await labelManaged(w.t.context, { id }, { name: 'Mine' });
     await labelManaged(w.t.context, { id }, { note: 'by hand' });
@@ -381,29 +380,45 @@ describe('changing a managed subscription', () => {
         return [target, same, address !== undefined];
       });
     // the first provider's writes go to `hub.handle`, which the client double does not record; the owner's words are no
-    // new login, which an older hub refuses to hear, and name no address; the logout is none of them and names it
-    // and an older hub is asked again without the signature of the replaced record first
+    // new login and name no address; the logout is none of them and names it
     const said = [path, true, false];
-    const changed = older ? [said, said, [path, undefined, false]] : [said];
-    const out = [path, undefined, true];
-    expect(writes).toEqual(id === SEAT ? [] : [...changed, ...changed, ...changed, ...(older ? [out, out] : [out])]);
+    expect(writes).toEqual(id === SEAT ? [] : [said, said, said, [path, undefined, true]]);
     expect(await w.opened(id)).toEqual(
       id === SEAT
         ? { email: 'seat@example.com', kind: 'setup_token', name: 'Mine' }
         : { email: 'mine@example.com', relogin: 'logged_out', name: 'Mine' },
     );
     expect(w.owner(id)).toBe('me');
-    const removal = removeSubscription(w.t.context, id, id === MINE);
-    if (older) {
-      // it could remove another login than this one: refused, and nothing is removed
-      await expect(removal).rejects.toMatchObject({ code: 'removal_hub_outdated' });
-      expect(w.hub.rows.has(id)).toBe(true);
-      w.hub.rows.delete(id);
-    } else await removal;
+    await removeSubscription(w.t.context, id, id === MINE);
     expect(w.hub.rows.has(id)).toBe(false);
     // one that is gone counts as removed, and no other login goes with it
     const others = w.hub.rows.size;
     await removeSubscription(w.t.context, id, true);
+    expect(w.hub.rows.size).toBe(others);
+  });
+
+  it('neither changes nor removes the own login of the second provider at an older hub', async () => {
+    const w = await manageWorld({ older: true });
+    await fill(w);
+    const { record } = w.hub.rows.get(MINE)!;
+    // that hub compares no signature, so the write could replace a record created again under the same ID
+    const outdated = { code: 'signature_hub_outdated' };
+    await expect(labelManaged(w.t.context, { id: MINE }, { name: 'Mine' })).rejects.toMatchObject(outdated);
+    await expect(logoutManaged(w.t.context, { id: MINE })).rejects.toMatchObject(outdated);
+    const sent = w.t.client.of('PUT /v1/me/credentials/openai_subscription').map((call) => call.body as object);
+    // the words are asked for once more without `same_login`, and no write goes without the signature
+    expect(sent.map((put) => ['same_login' in put, 'expected_sig' in put])).toEqual([
+      [true, true],
+      [false, true],
+      [false, true],
+    ]);
+    // it could remove another login than this one: refused, and nothing is removed
+    await expect(removeSubscription(w.t.context, MINE, true)).rejects.toMatchObject({ code: 'removal_hub_outdated' });
+    expect(w.hub.rows.get(MINE)!.record).toBe(record);
+    // one that is gone there counts as removed, and no other login goes with it
+    w.hub.rows.delete(MINE);
+    const others = w.hub.rows.size;
+    await removeSubscription(w.t.context, MINE, true);
     expect(w.hub.rows.size).toBe(others);
   });
 

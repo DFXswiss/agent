@@ -47,7 +47,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { readStoredAddress } from './addresses';
-import { putOver } from './newer';
+import { putKnown } from './newer';
 import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
@@ -213,7 +213,7 @@ function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
 }
 
 /** Seals the opened record for its new owner and stores it as the job's item, only over the record that was opened
- *  (`putOver`); false when another one is stored. */
+ *  (`putKnown`); false when another one is stored. */
 async function store(context: RequestsContext, move: Move, job: string, login: OpenedLogin): Promise<boolean> {
   const body = { ...servedBy(move, login.body), email: login.email };
   const { epoch, key } = await targetKey(context, move);
@@ -239,7 +239,7 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   // the mirror of the sealed use, as every write of a record sends it
   const use = mirrorOfUse(body, move.direction === 'to_org' ? move.org : undefined);
   try {
-    const answer = await putOver(context, path, { ...item, ...use });
+    const answer = await putKnown(context, path, { ...item, ...use });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
     return true;
   } catch (error) {

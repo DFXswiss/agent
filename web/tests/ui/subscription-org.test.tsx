@@ -1862,9 +1862,10 @@ describe("the actions of the organization's subscriptions", () => {
     expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
     expect(await entries(MINE)).toEqual(MANAGE);
     expect(screen.queryByTestId('submanage.failed')).toBeNull();
+    // that hub compares no signature: the logout is refused, and the login stays as it is
     await act(MINE, 'logout');
-    await waitFor(async () => expect(await w.opened(MINE)).not.toHaveProperty('token'));
-    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Not logged in'));
+    expect(await own.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'signature_hub_outdated');
+    expect(await w.opened(MINE)).toHaveProperty('token');
   });
 
   it('adds the need to the rows a page reads for itself, and names them before', async () => {
