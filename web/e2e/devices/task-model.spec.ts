@@ -9,6 +9,7 @@ import type { Page, Request } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { pick, search } from '../helpers/picker.ts';
 import { freshUser, sendPrompt } from '../helpers/tasks.ts';
+import { PageUser } from '../helpers/user.ts';
 
 const API_KEY = 'api-key-not-real';
 /** The default entry while the hub has `task_handling` on ("Default (settings)" only while it is off). */
@@ -62,10 +63,22 @@ test('the form "New task" lists the models with their reasons and sends the chos
   await expect(option(page, 'claude-opus-5-5')).toHaveText('Claude Opus 5.5 – no access');
   await expect(option(page, 'claude-opus-5-5')).toHaveAttribute('aria-disabled', 'true');
   await expect(option(page, 'claude-opus-4-5')).toContainText('retires 2027-01-22');
-  // the models the provider withholds, with their reasons
+  // the models the provider withholds, with their reasons: exactly the ones of the hub's list, which grows with every
+  // retired model
+  const listed = (await (
+    await PageUser.open(page, user.recoveryCode)
+  ).request('GET', `/v1/orgs/${user.org}/models`)) as {
+    readonly withheld: readonly { readonly model_id: string }[];
+  };
+  const expected = listed.withheld.map((item) => item.model_id).sort();
+  expect(expected.length).toBeGreaterThan(0);
   await select.fill('Not offered by the provider');
   const withheld = page.getByTestId('composer.model.withheld.option');
-  await expect(withheld).toHaveCount(7);
+  await expect
+    .poll(async () =>
+      (await withheld.evaluateAll((items) => items.map((item) => item.getAttribute('data-value')))).sort(),
+    )
+    .toEqual(expected);
   await expect(option(page, 'claude-mythos-5-2')).toHaveText(
     'Not offered by the provider – Claude Mythos 5.2 – only for organizations the provider verified',
   );
