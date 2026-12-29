@@ -32,7 +32,7 @@ from agent_hub.release import approvals, canary, cli, facts, gate, jobs, review,
 from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
 from agent_hub.sessions.taskstate import lock_task
-from agent_hub.subscriptions import accounts
+from agent_hub.subscriptions import opening
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
@@ -410,7 +410,9 @@ def test_a_refused_own_subscription_bars_the_paid_access_until_the_person_may_cr
     assert not there()
     if own == "duplicate":
         asked = None if program == combinations.CLAUDE_CODE else family
-        monkeypatch.setattr(accounts, "own_duplicate", lambda _connection, _owner, of=None, **_opens: of == asked)
+        monkeypatch.setattr(
+            opening, "yields_in", lambda _connection, _owner, of, *_where: opening.Yields(everywhere=of == asked)
+        )
     else:
         crossing(desk)
     assert there()

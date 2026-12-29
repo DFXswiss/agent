@@ -1,6 +1,6 @@
 # ADR-957: Fewer CI runs per head: the release pull requests take the push results, the guard follows only the runs it reads, one canceller run per push
 
-Status: Accepted (2026-12-11); amends [ADR-902](902-no-ci-before-review-1.md) (section 1 points 1, 3 and 4: the light
+Status: Accepted (2026-12-11; the addendum on the light runs of older heads of develop 2026-12-28); amends [ADR-902](902-no-ci-before-review-1.md) (section 1 points 1, 3 and 4: the light
 workflows' release trigger, the cancellers and the guard's `workflow_run`)
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` also runs on the merge queue of develop (`merge_group`), and the canceller leaves out the merge queue's `gh-readonly-queue/**`.
 Amended by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md): `platform-static` also runs on the merge queue of develop (`merge_group`).
@@ -8,7 +8,7 @@ By the owner's correction of ADR-1921 the merge queue of develop is not applied,
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
 Amended by the addendum "Every head of develop gets its light result" below: the commit status `light checks of develop` shows whether the light run of a head of `develop` ended.
-Amended by the addendum "A newer head of develop cancels the light runs of older heads" below (owner decision of 2026-12-28), which supersedes the concurrency group per head of the addendum before it.
+Amended by the addendum "A newer head of develop cancels the light runs of older heads" below (a decision of the owner), which supersedes the concurrency group per head of the addendum before it.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -363,7 +363,7 @@ With one merge a minute that is about seven of the 20 concurrent jobs of the org
 
 ## Addendum: a newer head of develop cancels the light runs of older heads
 
-### Owner decision of 2026-12-28
+### Owner decision
 
 The owner, about the exception of the addendum above: «werden veraltete stände nicht vollautomatisch abgebrochen? ist das nicht eine harte vorgabe von mir?»
 And, after reading its reason: «das macht 0 sinn, warum soll es für develop eine ausnahme geben»
@@ -371,7 +371,7 @@ In English: "are outdated heads not cancelled fully automatically? is that not a
 
 ### Context
 
-On 2026-12-28 about 100 merges into `develop` within two hours each queued light runs of their own.
+On the day of the decision about 100 merges into `develop` within two hours each queued light runs of their own.
 At 21:57 local time 174 runs were queued and 15 ran; at 22:31 222 were queued.
 From 21:30 to 22:57 not one run of `develop` finished, so the exception that was to give every head a result gave none to any head.
 The runs of older heads were cancelled by hand from 22:40 on.

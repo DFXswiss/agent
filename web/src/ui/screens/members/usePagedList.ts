@@ -1,5 +1,5 @@
 // A hub list read page by page (ADR-086 section 2, `core/org/pages.ts`): the first page, the next one on `loadMore`,
-// and – whenever `version` changes (a change, a revocation, the presence poll) – the range loaded so far read again
+// and – whenever `version` changes (a change, a revocation, the presence poll), and on `reload` – the range loaded so far read again
 // from the newest page. A new `read` (another org or workgroup) starts over with one page and shows nothing of the
 // previous list. Answers can arrive out of order (a slow poll after a change): only the newest request's answer is
 // shown, and a page loaded by `loadMore` is dropped when a re-read started meanwhile. The hub's number of the list
@@ -28,6 +28,8 @@ export interface PagedList<T, M = unknown> {
   /** The `version` whose read ended last, answered or failed; undefined before the first one ended. */
   readonly answered: unknown;
   readonly paging: ListPaging;
+  /** Reads the range loaded so far again ("Try again" after a failed read, a change of the caller's own). */
+  readonly reload: () => void;
 }
 
 /** What the last answers of the list `read` hold. */
@@ -53,6 +55,8 @@ export function usePagedList<T, M = unknown>(
   const [loaded, setLoaded] = useState<Loaded<T, M> | null>(null);
   const [loading, setLoading] = useState(false);
   const [answered, setAnswered] = useState<unknown>(undefined);
+  const [turn, setTurn] = useState(0);
+  const reload = useCallback(() => setTurn((value) => value + 1), []);
   // the loaded range in pages, and the list it belongs to
   const range = useRef({ read, pages: 1 });
   const latest = useRef(0);
@@ -97,7 +101,7 @@ export function usePagedList<T, M = unknown>(
         );
       },
     );
-  }, [read, id, version, active]);
+  }, [read, id, version, active, turn]);
   const current = loaded?.read === read ? loaded : null;
   const next = current?.next ?? null;
   // offered only while `next` is set (the end of the windowed list asks)
@@ -138,5 +142,6 @@ export function usePagedList<T, M = unknown>(
     meta: current?.meta ?? null,
     answered,
     paging: { hasMore: next !== null, loading, failed: current?.stopped ?? false, loadMore },
+    reload,
   };
 }

@@ -13,6 +13,20 @@ verified `CK` and signed by the identity as author, `PUT /v1/me/credentials/clau
 `expected_version`. A `login_token` never replaces a `setup_token` record (nor a record the tool cannot read) unless
 `replace`; a `409 version_conflict` is retried once on the re-read record.
 
+A user without a primary record may hold the login all the same: once its owner chose whom a subscription serves it is
+no primary one any more (ADR-1882, amendment of 2026-12-28), and it keeps its ID. So before a record is created the
+user's own ones are opened (`_own_logins`): a login of the same account is written into the record that holds it, by its
+ID and by the same rules, and its name, note, use and mailbox stay (`_into`). The one that holds it is the one of the
+same token, else of the same address - its own or the one the hub keeps beside it -, and of several of that address
+first the one of the same kind of login (`_holding`). A login token whose local address only a record of another kind
+has is `setup_token_kept` before the provider is asked for the account (`_settled`). Only the record in the state that
+was compared is written: when another write reached it meanwhile, the own records are read and compared again from the
+start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`. When none holds the login and the account of
+one of them is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`),
+because nobody asked for a second record; `connect` and `setup-token`, which a person asks for, create one then. A
+record of the same token that names no address gets the login's, sealed for the user and the user's organizations in the
+same write (`subscriptions.change`); `sync` writes for that by the rule of an unchanged token below.
+
 The address (`email`) is the account's the token belongs to: the address the profile endpoint names for the token
 (`account.email`, below); without one, for a login token, the address of the local Claude Code login
 (`oauthAccount.emailAddress` of `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`; only `emailAddress` and
@@ -34,9 +48,10 @@ scope and the usage endpoint refuses it as well: its account is never named, so 
 organization's account is neither refused here nor recognised by a measurement - an accepted residual risk (ADR-081
 section 8). When the hub answers `409
 subscription_duplicate_account` (the account is already a subscription of one of the user's organizations) the result
-is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then stores nothing for that
-token or that account (no profile read, no hub write) until Claude Code is signed in with another account; `service
-install` syncs once first and installs nothing for such an account.
+is `subscription_duplicate_account` and nothing is stored. `watch` reports that once and then sends nothing for that
+token or that account (no profile read, no hub write) until Claude Code is signed in with another account or
+`ASK_AGAIN_S` have passed: the organization may have logged that subscription out since, so the hub is asked again;
+`service install` syncs once first and installs nothing for such an account.
 
 `claude setup-token` runs the local program in a pseudo-terminal (`agent_runner.login.pty`); the program opens the
 browser itself and finishes through its own localhost callback, so the user only approves. The token is read from the
@@ -63,6 +78,7 @@ from typing import Any
 
 import httpx
 
+from agent_platform import subaddresses, sublist
 from agent_platform.account import Account
 from agent_platform.credentials import Guard, is_email, put_record
 from agent_platform.errors import PlatformError
@@ -81,6 +97,8 @@ SETUP_TOKEN = "setup_token"
 _TOKEN_RE = re.compile(r"[!-~]{1,4096}")
 SETUP_TIMEOUT_S = 600.0
 WATCH_INTERVAL_S = 300
+ASK_AGAIN_S = 3600
+"""How long `watch` keeps a refused account from the hub, counted in its rounds, before it asks once more."""
 PROFILE_URL = "https://api.anthropic.com/api/oauth/profile"
 PROFILE_ENV = "AGENT_PLATFORM_ANTHROPIC_PROFILE_URL"
 DUPLICATE = "subscription_duplicate_account"
@@ -256,8 +274,130 @@ def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
     return local.email if named is None or named.account_ref == local.account_ref else None
 
 
-class _Unchanged(Exception):
-    """The same token would be written again without an address (`store`): nothing is written."""
+class _Skipped(Exception):
+    """Nothing is written (`store`), for this `reason`: the same token would be written again without an address
+    (`unchanged`), or an own record whose account is not known may hold the login (`OWN_UNREADABLE`)."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__()
+        self.reason = reason
+
+
+OWN_UNREADABLE = "own_unreadable"
+COMPARISONS = 3
+"""How often `store` compares a login with the own records while the one that holds it changes before the write."""
+
+
+@dataclass(frozen=True)
+class OwnLogin:
+    """An own subscription that is not the primary one: the address its body names (`email`), the address it is known
+    by - that one, else the one the hub keeps beside it (`address`) -, a digest of its token (None: none) and the state
+    it was read in, the only one a login is written over."""
+
+    id: str
+    kind: str
+    email: str | None
+    address: str | None
+    token: str | None
+    seen: sublist.Seen
+
+
+class _Held(Exception):
+    """The own record `login` holds the account of the login to store (`store`)."""
+
+    def __init__(self, login: OwnLogin) -> None:
+        super().__init__()
+        self.login = login
+
+
+def _own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
+    """The user's own records of `kind` but the primary one, and whether the account of every one is known."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    entries: dict[str, dict[str, Any]] = {}
+    rows, _shared = subscriptions.listing(account, entries)
+    keys = account.cred_keys()
+    opener, owner = subaddresses.Opener(account), subaddresses.Owner(str(account.user_id), keys)
+    found: list[OwnLogin] = []
+    known = True
+    for row in rows:
+        if row["kind"] != kind or row["primary"]:
+            continue
+        record_id = str(row["id"])
+        answer = subscriptions.fetch(account, record_id)
+        if answer is None:
+            continue  # removed since the list
+        try:
+            header, body = subscriptions.open_own(account, record_id, answer, keys)
+        except subscriptions.Unverifiable:
+            known = False
+            continue
+        email, token = body["email"], body.get("token")
+        digest = token_digest(token) if isinstance(token, str) else None
+        version = int(str(header["version"]))
+        address = email or subaddresses.stored_address(opener, owner, entries.get(record_id), version)
+        seen = (version, str(answer["record"]["sig"]))
+        found.append(OwnLogin(record_id, str(body["kind"]), email, address, digest, seen))
+        known = known and address is not None
+        (body.pop("mailbox", None) or {}).clear()
+        body.clear()
+    return found, known
+
+
+def _holding(logins: list[OwnLogin], token: str, email: str | None, kind: str) -> OwnLogin | None:
+    """The record that holds this token, else one of the same address: first one of the same `kind` of login, and a
+    full login, which renews itself, only when no other names that address."""
+    same = [item for item in logins if item.token == token_digest(token)]
+    named = [item for item in logins if email and item.address is not None and item.address.lower() == email.lower()]
+    named.sort(key=lambda item: (item.kind != kind, item.kind not in (LOGIN_TOKEN, SETUP_TOKEN)))
+    return next(iter([*same, *named]), None)
+
+
+def _kept(held: OwnLogin, login: Mapping[str, Any], replace: bool) -> dict[str, Any] | None:
+    """The answer when a login token would replace another kind of login, which it does only with `replace`."""
+    if replace or login["kind"] != LOGIN_TOKEN or held.kind == LOGIN_TOKEN:
+        return None
+    return {"stored": False, "reason": "setup_token_kept", "email": held.address}
+
+
+def _settled(
+    logins: list[OwnLogin], login: Mapping[str, Any], *, replace: bool, only_changed: bool
+) -> dict[str, Any] | None:
+    """The answer when the own records settle, before the provider is asked for the account, that nothing is stored:
+    the same token again (as in `_guard`), or a record of another kind of login that is kept."""
+    held = _holding(logins, login["token"], login["email"], login["kind"])
+    if held is None:
+        return None
+    same = only_changed and held.token == token_digest(login["token"])
+    if same and (held.email is not None or login["email"] is None):
+        return {"stored": False, "reason": "unchanged", "email": held.address}
+    return _kept(held, login, replace)
+
+
+def _into(account: Account, held: OwnLogin, login: Mapping[str, Any], *, replace: bool) -> dict[str, Any] | None:
+    """Write `login` into the own record `held` by its ID, with everything its owner set on it (module docstring); None
+    when the record is not in the state it was compared in any more, or gone: nothing is written then."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    kept_login = _kept(held, login, replace)
+    if kept_login is not None:
+        return kept_login
+    # the address as the record names it: the one the hub keeps sealed beside it, which this write leaves; the login's
+    # for a record that names none, sealed with this write (`subscriptions.change`)
+    email = held.email or login["email"]
+
+    def edit(body: dict[str, Any]) -> None:
+        kept = {name: body[name] for name in subscriptions.KEPT if name in body}
+        body.clear()
+        body.update({**login, **kept, "email": email})
+
+    try:
+        stored = subscriptions.change(account, held.id, edit, only=held.seen)
+    except PlatformError as error:
+        if error.code == "not_found" or error.fields.get("hub_error") in ("version_conflict", "not_found"):
+            return None
+        raise
+    return {"stored": True, **stored, "email": email}
 
 
 def _duplicate(token: str, account_ref: str | None) -> PlatformError:
@@ -280,13 +420,25 @@ def store(
     """Write the record with the account behind its token and that account's address (module docstring; `local`: the
     local login a login token was read from, `given`: the address the caller named for a setup token); nothing is
     stored without an address (`login_unnamed`); `subscription_duplicate_account` when the hub refuses the account, or
-    when it is the account of `refused` (then the hub is not asked)."""
-    token = str(body["token"])
+    when it is the account of `refused` (then the hub is not asked). Without a primary record a login one of the user's
+    own records holds goes into that one (`_into`), compared again when that one changed meanwhile."""
+    kind, token = KIND, str(body["token"])
     named: list[str | None] = []
     rules = _guard(replace, only_changed)
     refill = [False]
+    own: list[OwnLogin] = []
+    unknown = [False]
 
     def guard(new: Mapping[str, Any], record: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
+        own.clear()
+        unknown[:] = [False]
+        if record is None:
+            own[:], known = _own_logins(account, kind)
+            unknown[:] = [not known]
+            settled = _settled(own, new, replace=replace, only_changed=only_changed)
+            # the same token is left only when its record names no address and the local login knows one (`_settled`)
+            refill[:] = [only_changed and any(item.token == token_digest(token) for item in own)]
+            return settled
         skipped = rules(new, record, current)
         # the same token passed the guard only to get an address (`_guard`): written only when it gets one
         refill[:] = [skipped is None and only_changed and current is not None and current.get("token") == token]
@@ -302,22 +454,34 @@ def store(
         # a refill writes only with an address and only while the profile names the account: a refused profile would
         # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
         if refill[0] and (email is None or found is None):
-            raise _Unchanged
+            raise _Skipped("unchanged")
         if email is None:  # no subscription is stored without its address (ADR-1892 section 6e)
             raise PlatformError("invalid_argument", reason="login_unnamed")
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
+        holder = _holding(own, token, email, str(body["kind"]))
+        if holder is not None:
+            raise _Held(holder)
+        if only_changed and unknown[0]:  # one of the own records may hold it, and nobody asked for a second one
+            raise _Skipped(OWN_UNREADABLE)
         return {} if ref is None else {"account_ref": ref}
 
-    try:
-        result = put_record(account, KIND, body, guard, fields)
-    except _Unchanged:
-        return {"stored": False, "reason": "unchanged", "email": None}
-    except PlatformError as error:
-        if error.fields.get("hub_error") != DUPLICATE:
-            raise
-        raise _duplicate(token, named[-1]) from None
-    return result if "email" in result else {**result, "email": body["email"]}
+    for _attempt in range(COMPARISONS):
+        try:
+            result = put_record(account, kind, body, guard, fields)
+        except _Skipped as skipped:
+            return {"stored": False, "reason": skipped.reason, "email": None}
+        except _Held as held:
+            written = _into(account, held.login, body, replace=replace)
+            if written is None:
+                continue
+            return written
+        except PlatformError as error:
+            if error.fields.get("hub_error") != DUPLICATE:
+                raise
+            raise _duplicate(token, named[-1]) from None
+        return result if "email" in result else {**result, "email": body["email"]}
+    raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
 def login_body(token: str, expires_ms: int, email: str | None = None) -> dict[str, Any]:
@@ -363,18 +527,19 @@ def watch(
 ) -> dict[str, Any]:
     """`sync` every `interval` seconds, each round after `upkeep` (the browser's jobs, `upkeep.sync`); failures other
     than a lost pairing are reported on stderr (codes only). An account the hub refused as a duplicate is reported
-    once; then that token and that account are no longer sent (module docstring)."""
-    runs = stored = 0
+    once; then that token and that account are sent again only after `ASK_AGAIN_S` (module docstring)."""
+    runs = stored = asked = 0
     refused: Refusal | None = None
     while iterations is None or runs < iterations:
         if runs:
             (sleep or time.sleep)(interval)
         runs += 1
+        known = refused if (runs - asked) * interval < ASK_AGAIN_S else None
         try:
             account = open_account()
             try:
                 upkeep(account)
-                result = connect(account, environ, replace=False, only_changed=True, refused=refused)
+                result = connect(account, environ, replace=False, only_changed=True, refused=known)
             finally:
                 account.close()
             stored += 1 if result["stored"] else 0
@@ -387,11 +552,13 @@ def watch(
                 continue
             found = error.detail["refusal"]
             assert isinstance(found, Refusal)
+            if known is None or found.account_ref != known.account_ref:
+                asked = runs  # the hub refused it in this round
             if refused is None or found.account_ref != refused.account_ref:
                 print(
                     f"agent-platform: claude sync stopped ({DUPLICATE}): the account of this computer's Claude Code is"
                     " already a subscription of one of your organizations; nothing is stored until Claude Code is"
-                    " signed in with another account",
+                    " signed in with another account or the organization no longer uses this one",
                     file=sys.stderr,
                 )
             refused = found

@@ -577,6 +577,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("org_merge_owner", "org_id = %(org)s"),
     # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29)
     TableRule("core_head_write", "org_id = %(org)s"),
+    # the org's release branches (ADR-3800, amendment of 2026-12-29)
+    TableRule("org_release_branches", "org_id = %(org)s"),
     # who a pull request waits for (`agent_hub.personwaits`)
     TableRule("pull_person_wait", "org_id = %(org)s"),
     # the history of the open pull requests of the overview's list, append-only (`agent_hub.pulls.history`)

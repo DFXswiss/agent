@@ -158,11 +158,17 @@ describe('workgroup profiles and merge rules', () => {
   it('shows a failed list and saves the merge rules with the settings', async () => {
     const t = await taskWorld();
     serve(t);
+    let fail = true;
     t.client.on(`GET /v1/workgroups/${t.wg}/agent-profiles`, () => {
-      throw new HubError('unavailable', 503);
+      if (fail) throw new HubError('unavailable', 503);
+      return PROFILES;
     });
     mount(t, routes as never, `/o/${t.org}/w/${t.wg}/settings`);
-    expect(await screen.findByTestId('wg-settings.profiles.error')).toBeVisible();
+    expect(await screen.findByTestId('wg-settings.profiles.failed')).toBeVisible();
+    fail = false;
+    fireEvent.click(screen.getByTestId('wg-settings.profiles.failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('wg-settings.profiles.failed')).toBeNull());
+    expect(screen.getAllByTestId('wg-settings.profile')).toHaveLength(3);
     fireEvent.change(screen.getByTestId('wg-settings.merge.verdicts'), { target: { value: '2' } });
     fireEvent.change(screen.getByTestId('wg-settings.merge.verdicts'), { target: { value: '' } });
     fireEvent.change(screen.getByTestId('wg-settings.merge.verdicts'), { target: { value: '1' } });

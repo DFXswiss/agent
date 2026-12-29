@@ -35,17 +35,24 @@
 //
 // Bounded as a calm page (C3): at most ten blockers of the decision as a plain list, each in words (`blockerWords`:
 // auto-merge's where the code is the same condition, else `records.decision.blocker.<code>`; not the merge requests'
-// `merge.reason.<code>`, which name other codes; an unknown code is named), the others page by page in the same place; at most ten
-// tasks, the rest on the
-// sub-page of every link of the pull request (`…/all`, the shared full list of `PullDeepLinkScreen`), each task with the
-// compact to-do list whose whole list is the task's own sub-page (`TodoList`).
+// `merge.reason.<code>`, which name other codes; an unknown code is named), and "Show all" to the page of all of them
+// (`RecordLists.tsx`); at most ten tasks, the rest on the sub-page of every link of the pull request (`…/all`, the
+// shared full list of `PullDeepLinkScreen`), each task with the compact to-do list whose whole list is the task's own
+// sub-page (`TodoList`).
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/records';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
-import { type DeepLinkHit, deepLinkPath, FINDINGS_LIST, LIST_KEY, RECORDS_LIST } from '../../core/pulls/deeplink';
+import {
+  BLOCKERS_LIST,
+  type DeepLinkHit,
+  deepLinkPath,
+  FINDINGS_LIST,
+  LIST_KEY,
+  RECORDS_LIST,
+} from '../../core/pulls/deeplink';
 import {
   type PullBranches,
   type PullView,
@@ -56,7 +63,6 @@ import {
   type RecordRow,
 } from '../../core/records/api';
 import {
-  blockersFirst,
   blockerWords,
   type Decision,
   type Finding,
@@ -81,7 +87,6 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
-import { PageButtons, usePlacePages } from '../lists/PlacePages';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
@@ -331,7 +336,7 @@ function OrgRecords({
           {t('records.not_kept')}
         </p>
       )}
-      {view !== null && view.decision !== null && <DecisionView decision={view.decision} />}
+      {view !== null && view.decision !== null && <DecisionView org={org} pull={pull} decision={view.decision} />}
       {view !== null && view.hold !== null && <HoldView hold={view.hold} />}
       {view !== null && view.served && <HeadReviews org={org} pull={pull} view={view} />}
       {view !== null && !view.served && (
@@ -346,20 +351,34 @@ function OrgRecords({
   );
 }
 
-/** Blockers of the decision, one line each in words (a code may stand more than once in the stored order). The words
- *  are parts of a sentence, as auto-merge says them after its state, so a line begins with a capital by style. */
-function Blockers({ codes }: { readonly codes: readonly string[] }) {
+/** The first blockers of the decision, one line each in words (a code may stand more than once in the stored order),
+ *  and the way to all of them. The words are parts of a sentence, as auto-merge says them after its state, so a line
+ *  begins with a capital by style. */
+function Blockers({
+  org,
+  pull,
+  codes,
+}: {
+  readonly org: string;
+  readonly pull: PullRef;
+  readonly codes: readonly string[];
+}) {
   const { t } = useI18n();
-  const pages = usePlacePages(codes);
   return (
-    <>
+    <Overview
+      // the hub's answer holds the whole list, so its length is the hub's number
+      total={codes.length}
+      allTo={`${deepLinkPath(pull)}/all`}
+      filters={{ [LIST_KEY]: BLOCKERS_LIST, org }}
+      testId="records.decision.blockers.overview"
+    >
       <ul
         aria-label={t('records.decision.blockers')}
         className="m-0 flex min-w-0 flex-col gap-2 text-sm text-gray-900"
         data-calm-list=""
         data-testid="records.decision.blockers"
       >
-        {pages.shown.map((code, place) => (
+        {codes.slice(0, OVERVIEW_LIMIT).map((code, place) => (
           <li
             key={`${place} ${code}`}
             className="min-w-0 [overflow-wrap:anywhere] first-letter:uppercase"
@@ -371,8 +390,7 @@ function Blockers({ codes }: { readonly codes: readonly string[] }) {
           </li>
         ))}
       </ul>
-      <PageButtons pages={pages} testId="records.decision.blockers" />
-    </>
+    </Overview>
   );
 }
 
@@ -409,7 +427,15 @@ function HoldView({ hold }: { readonly hold: PullHold }) {
 }
 
 /** The stored decision (module comment, point 1). */
-function DecisionView({ decision }: { readonly decision: Decision }) {
+function DecisionView({
+  org,
+  pull,
+  decision,
+}: {
+  readonly org: string;
+  readonly pull: PullRef;
+  readonly decision: Decision;
+}) {
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="records.decision" data-verdict={decision.verdict}>
@@ -436,7 +462,7 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
       {decision.blockers.length > 0 && (
         <>
           <h4 className="m-0 text-sm font-medium text-gray-900">{t('records.decision.blockers')}</h4>
-          <Blockers codes={decision.blockers} />
+          <Blockers org={org} pull={pull} codes={decision.blockers} />
         </>
       )}
     </div>
@@ -708,7 +734,7 @@ function Findings({ org, pull, record }: { readonly org: string; readonly pull: 
             <ResponsiveTable<FindingItem>
               label={t('records.findings.label')}
               columns={columns}
-              rows={blockersFirst(findings).map((finding) => ({ finding }))}
+              rows={findings.map((finding) => ({ finding }))}
               getKey={findingKey}
               rowAttributes={findingAttributes}
               testId="records.findings.list"

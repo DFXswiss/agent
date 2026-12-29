@@ -407,6 +407,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "org_merge_owner": (Kept(ORG, ("org_id", "person_id")),),
         # a platform write whose head the hub did not know, deleted once its involvement row attributes it (ADR-695)
         "core_head_write": (Kept(ORG, ("operation_id",)),),
+        # the org's release branches, overwritten by an admin's change (ADR-3800)
+        "org_release_branches": (Kept(ORG, ("org_id",)),),
         # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
         "pull_person_wait": (Kept(ORG, ("pull_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)

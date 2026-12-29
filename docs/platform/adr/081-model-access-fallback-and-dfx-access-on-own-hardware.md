@@ -441,8 +441,12 @@ The hub never sees a token, so whoever holds one names its account:
   The operator's pool (`pool`) does not count.
   Amended 2026-12-28, for both agent programs: the further record's naming counts only while it belongs to the record's current version (`seen_at` not before the version's time, or the first version).
   A logged-out record keeps its use and its account's name and is measured no more, and the hub does not see the logout in the sealed record, so it had refused every own login of that account for good.
-  A device's renewal keeps the login and carries the naming on.
-  After any other write (a rename, a new login, a rotation, a move) the record counts again with the next measurement at least a minute later, normally within 15 minutes; an own login stored in between is recognised as a duplicate then.
+  A device's renewal, a move between a person and an organization and a rotation of the key keep the login and carry the naming on.
+  After any other write (a rename, a new login) the record counts again with the next measurement of its new version.
+  Until then an own login of the account is stored, and one stored before loses its mark as a duplicate and serves its owner's sessions; both are recognised with that measurement.
+  A reading names the very record it read (`quota.read_copy`, [ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6d), and the hub names the account only while the stored record is that copy, whatever the device's clock says: neither a late reading of the former token nor a clock that is ahead names a logged-out record or a login stored after a removal.
+  The device measures a new version at once, normally within a minute.
+  A reading of an older runner names no copy: it counts from one minute after the write on, normally within 15 minutes.
 - **Refused at upload**: `PUT /v1/me/credentials/claude_subscription` takes the optional `account_ref`; for a duplicate
   the hub answers `409 subscription_duplicate_account` and stores nothing.
   The agent tool reads the profile before every
@@ -450,7 +454,8 @@ The hub never sees a token, so whoever holds one names its account:
   is stored without a reference, any other failure stores nothing (`claude_account_unreadable`).
   `claude watch` reports a refusal once and
   then sends neither that token nor that account again until Claude Code is signed in with another account - no
-  error loop, also under the service's restart policy; `claude service install` syncs once first and installs nothing
+  error loop, also under the service's restart policy.
+  Since 2026-12-28 it asks the hub again about once an hour, because the organization may have logged its subscription out, and reports the same account no second time; `claude service install` syncs once first and installs nothing
   for such an account.
 - **Recognised at the next measurement**: the measuring device reads the profile once per record version after a
   successful reading (`quota.account_ref`, towards a hub with `subscriptions.api >= 3`), for the primary and every

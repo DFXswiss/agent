@@ -228,7 +228,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the full list of the pull requests of the task at a glance (§5.1e, ADR-796)
   - Right: task:read
 - Route: `/o/:org/t/:task/pulls/linked`
-  - Screen: the full list of the pull requests linked to the task (§5.6, ADR-796)
+  - Screen: the full list of the pull requests linked to the task, newest first, the hub's one order (§5.6, ADR-796)
   - Right: task:read
 - Route: `/o/:org/t/:task/ci`
   - Screen: the full list of the runs of the platform's own checks for the task (§5.6a, ADR-796)
@@ -347,7 +347,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: pull requests of a workgroup, a secondary page of the one entry "Pull Requests" (owner decision of 2026-12-19): the summary, the ten that need a person first, "Fix conflicts" (§5.6, KOR-48, calm pages WP-6); `/o/:org/pulls?people=1` of before is replaced by the default workgroup's `/o/:org/w/:wg/pulls?people=1`
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/w/:wg/pulls/all`
-  - Screen: its full list: every open pull request of the workgroup with search, the filters age, responsible person, state and auto-merge and three orders (§5.6)
+  - Screen: its full list: every open pull request of the workgroup with search, the filters age, responsible person, state and auto-merge and three orders (§5.6);
+    with `?list=involved&epoch=&tag=` every task that worked on the link of that epoch and tag, for a link that names no pull request here (ADR-650)
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/w/:wg/pulls/people`
   - Screen: every responsible person of the open pull requests older than 24 hours of the workgroup with the hub's numbers, search and two orders (§5.6, PR-STALE-BY-PERSON)
@@ -646,8 +647,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/settings/merge-rules`, `…/all`
-  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374; ADR-3478)
-    The form offers the release gate for `main` alone, and the repair of ignored test runs and the verified verdict on the heavy test rows for every other branch.
+  - Screen: when the hub merges, per repository and target branch: the first ten stored rules, and the full list (`FullListPage`, list `merge-rules`) with, for an admin, the form that sets one rule (ADR-1153, amendments of 2026-12-26 and 2026-12-27; ADR-3374; ADR-3478; ADR-3826, amendment of 2026-12-28)
+    The form offers the release gate for `main` alone, and the repair of ignored test runs, the verified verdict on the heavy test rows and the hub's judgement of the database change notice for every other branch.
+    Below the first rules the card of the organization's release branches, whose runs a session never re-runs: the names, and for an admin one line that saves the whole list, an empty one only with its own check mark (ADR-3800, amendment of 2026-12-29)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off).
@@ -3226,7 +3228,7 @@ The task list links here
   creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
 - The head is the title, below it one quiet line - the task's number, its workgroup, its pull requests (the first three as links to the tab "Pull requests", where the page holds them,
-  the rest as one counted link "+n"), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
+  the rest as one counted link "+n", "more than" beyond the 10,000 the hub counts), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else.
   The notices of the task (§5.2) and a decision the task waits for (§5.1e) stand between the head and the tabs.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
@@ -3640,8 +3642,8 @@ The list page has the same columns, a search over the session's name, state and 
 A new session appears live in both; the hub's page and number are read again one second later, and after every reconnect.
 One selector delivers the task's sessions and their usage.
 The reachability of the sessions' devices is read once for the list
-(`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
-10 000 is read), not per row.
+(`useDevicePresence`: each shown device once by its ID, `GET /v1/orgs/{org}/devices?device=&limit=1`, ten reads at a
+time), not per row.
 Every row's sheet, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
 in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
@@ -3964,18 +3966,20 @@ Until the setting names a task no run can start, and the page says so.
   records the person's request as the task's `asked` involvement (`POST /v1/workgroups/{wg}/pr-involvement`, ADR-650);
   a refusal of that record never fails the send.
 - **Who worked on it** (ADR-650, `ui/pulls/Involved.tsx`, `core/pulls/involvement.ts`): in every row, on request,
-  every task and session that took part in the pull request (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
-  under every epoch the browser holds, rows and links opened and bound like links): one row per task (at most 100) with
+  the tasks and sessions that took part in the pull request, the ten tasks that took part last
+  (`GET /v1/me/pr-involvement?limit=10` with the tag under every epoch the browser holds, rows and links opened and bound
+  like links) and "Show all {n}" with the hub's total to their list page, which reads on with `before`: one row per task with
   its title (the row's own task as "The linked task", its title stands in the row already) and one line naming each
   session that took part (and every main session) with kind, model and roles with their times - "Review 1", "Review 2"
   per reviewing session, "Pushed after a review" - then a person's entries and how many further sessions of the task
   took no part ("N more sessions of the task took no part").
   Rows and links that do not verify are counted, never
-  shown; a list the hub cut, or more than 100 tasks, says so; a failed read can be repeated.
+  shown; a task whose entries or sessions the hub cut says so; a failed read can be repeated.
+  The number of a review and the time of the first one come from the hub, for a page does not hold every review.
   "Who worked on a pull request?" of the workgroup
   view shows the same for any pasted address, also of a pull request without a link, and says when no task or session
   of this workgroup worked on it (the tool's `pr show` reads every workgroup the person may read), or that the hub does
-  not record it yet (every read answered `404`).
+  not record it yet (the read answered `404`).
 - **Auto-merge** (ADR-695 §10, `ui/pulls/AutoMerge.tsx`, `core/pulls/autoMerge.ts`): a row whose link carries the
   hub's `auto_merge` (`pr_link_auto_merge`; a hub before it sends none, a malformed one refuses the row) shows the line
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
@@ -4037,7 +4041,8 @@ Until the setting names a task no run can start, and the page says so.
   left out): the responsible task (number, title, link; the one that created the pull request, else a device's link,
   else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
-  then the tasks of other workgroups that took part; then who worked on it in this workgroup from the same read.
+  then the tasks of other workgroups that took part; then who worked on it in this workgroup, the first ten of their own
+  list (`limit=10`).
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4138,7 +4143,7 @@ Until the setting names a task no run can start, and the page says so.
   ADR-650:
   `pulls.involved.open`, `pulls.involved` (`pulls.involved.task` with `data-task`, `pulls.involved.own`,
   `pulls.involved.task-link`, `pulls.involved.line`, `pulls.involved.none` with `data-older`, `pulls.involved.overview`,
-  `pulls.involved.rest`, `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
+  `pulls.involved.truncated`, `pulls.involved.unverified`), `pulls.involved.loading`, `pulls.involved.error`,
   `pulls.involved.lookup` (`.input`, `.submit`, `.invalid`), the list page `pulls.involved.all` (`.back`, `.title`, `.rows`, `.empty`, `.failed`, `.retry`);
   the list page of a task's pull requests `task.pulls.page` (`.back`, `.title`, `.rows`).
 
@@ -4162,8 +4167,8 @@ Until the setting names a task no run can start, and the page says so.
   An ended check that names its job (`job_id`) also offers the job's memory and CPU timeline below its row
   (JOB-TIMELINE, 08-monitoring.md §4.1), like the card of a test run (§5.4a): the tab is the check's one place for it.
 - **Source.**
-  The verified, decrypted `ci.check` events of the task (`core/ci/checks.ts`): the newest four pages of the
-  kind for the task (with `ref` = the run for one head) are read when the tab opens, the live channel adds the rest.
+  The runs as the hub lists them, newest first by their ID (`GET /v1/tasks/{task}/ci-runs`, `core/ci/runs.ts`), ten a page with their newest 20 events each; the older events of a run follow from the events route, since a run is known only with the states of all its checks.
+  The verified, decrypted events are what the page shows (`core/ci/checks.ts`); the live channel adds later states, and a run that begins meanwhile has the list read again.
   A
   body that does not follow `body_ci_check` is left out; a later body of a run that names another head is left out.
 - **One head.**
@@ -4171,14 +4176,14 @@ Until the setting names a task no run can start, and the page says so.
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
   `agent/<name>`).
   An unknown run says so.
-  A restarted
-  controller follows a head again under a new run: the list shows the newest run of each head by the same device (a
-  run of another device never replaces one), and an older run reached by its address - its pages are read together
-  with the task's newest - says it was replaced and links to the newest (`ci.run.replaced`, `ci.run.newest`).
+  A restarted controller follows a head again under a new run of the same device (a run of another device never replaces one).
+  The hub cannot tell such runs apart, since the head is sealed, and counts both: so the list shows every run it counts, and the older one says that it was replaced and links to the newest (`ci.run.replaced`, `ci.run.newest`).
+  A run reached by its address reads all of its own events, and the newest event of each run after it to find the one that replaced it: at most the 80 newest runs of the task, beyond them it says nothing of a newer run.
 - **Untrusted content.**
   Repository, check name, commit and codes are checked against the contract's patterns and
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
-- **Volume** (ADR-086): the tab shows the newest ten runs, and "Show all {n}" leads to their list page (§12.3c C3), the windowed list `task.ci` (20 rows per move, at most 100 rendered).
+- **Volume** (ADR-086): the tab reads and shows the newest ten runs, and "Show all {n}" with the hub's number ("Show all, more than 1,000" beyond what it counts) leads to their list page (§12.3c C3), the windowed list `task.ci` (at most 50 rendered).
+  That page reads ten runs at a time by the hub's cursor while scrolling, in the hub's one order, with a search over the runs read so far.
   The checks of one run are at most 20: a run shows its first ten, and "Show all {n}" leads to the list page of its checks.
   The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
   volume gate measures the tab and both list pages (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
@@ -4218,7 +4223,7 @@ Until the setting names a task no run can start, and the page says so.
 - Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
 - While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`).
 - For a person with write access it holds the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps.
-- Below it the newest five starts of the workgroup with their state and the reason of a refused one, and "Show all starts" to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
+- Below it the newest five starts of the workgroup (`limit=5`) with their state and the reason of a refused one, and "Show all starts" to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
 - That sub-page lists every start of the pull request in the workgroup in the shared sub-page shell (list `ci.starts`), 20 a page from the hub while scrolling (`before`), newest or oldest first, searched by state, head and check names; while the switch is off it says that the action is off and reads nothing.
 - Test IDs of the section and its sub-page: `ci.start.section` (`data-wg`), `ci.start.form`, `ci.start.names`, `ci.start.ask`, `ci.start.refusal`, `ci.start.overview` (`.remainder`), `ci.start.list` (`.item`), `ci.start.row`, `ci.start.state` (`data-state`), `ci.starts.all` (`.back`, `.title`, `.rows`), `ci.starts.all.empty`, `ci.starts.off`.
 - The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
@@ -4227,26 +4232,27 @@ Until the setting names a task no run can start, and the page says so.
   The blockers stand under "Still missing" as a plain list, one line each, never in the words of the merge requests (§5.6), whose reasons are other codes.
   A code that is the same condition in auto-merge (`AUTO_MERGE_BLOCKERS`, `core/records/model.ts`) has the words of auto-merge (`pulls.auto-merge.reason.<code>`), every other code (`DECISION_BLOCKERS`) words of its own (`records.decision.blocker.<code>`).
   The hub stores only the code, also when it could not read the fact at GitHub, so the words of `draft_hold`, `guard`, `checks`, `migrations`, `changes_requested`, `pr_text`, `protected_path` and `merge_method` name both cases.
-  `waits_for` and `earlier_open` name what the pull request waits for (ADR-695, addendum of 2026-12-25).
+  `waits_for` and `earlier_open` name what the pull request waits for (ADR-695, addendum of 2026-12-25), `no_change_yet` that its head changes no file (addendum of 2026-12-29).
   A pull request of no admin (`not_admin`) is no blocker of the stored decision, whose verdict is then `person`; the card of its link names the reason.
   A merge owner's pull request (ADR-695, addendum of 2026-12-28) has neither `not_admin` nor `protected_path`; the decision tree names the fact `from_owner` (`merge.tree.found.from_owner`) and a merge request the hub ordered for one without a link the origin `owner` (`merge.origin.owner`).
   The merge owners themselves have no web page yet: they are read and set with `GET`/`PUT /v1/orgs/{org}/merge-owners` and `agent-platform repo merge-owner`.
   The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
-  Ten blockers stand on the page at a time; with more, "Back" and "Next" turn the pages in the same place (`ui/lists/PlacePages.tsx`), because the blockers belong to the decision they stand below and have no page of their own.
+  The first ten blockers stand on the page; with more, "Show all {n}" leads to the page of all of them (`…/all?list=blockers&org=`, `ui/records/RecordLists.tsx`) in the hub's order, with a search over the words.
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   A review the hub carried over to the head says which head was reviewed and why it still counts (`records.review.carried`), and a run without a review says why the review of the earlier head lapsed (`records.review.lapsed`; ADR-2930).
   Then the tasks, then the other records of the head.
   Last "Earlier heads", folded, which reads the newest ten of `…/records` and shows the records of every head but the current one by their clear facts.
-  With more, "Show all" leads to their list page, which hands the answer's `next` back as `before` while scrolling (§12.3c C3).
+  With more, "Show all" leads to their list page, which hands the answer's `next` back as `before` while scrolling (§12.3c C3), newest first, the hub's one order.
+  The list page of the findings of a review has the two orders the hub makes (`order=class`, `order=position`).
   With `task_todos` on, each task that links the pull request shows its compact to-do list, folded behind its count of open to-dos (§5.2b "To-dos": the task's list is the canonical view, here the same list presented with the to-dos this pull request left marked, "Left by this pull request").
   Its "Show all" leads to the task's full list `/o/:org/t/:task/todos`; "Mark done" names this pull request at the head the hub keeps.
   At most ten tasks stand on the page; the others are named by their count with a link to the full list of every link of the pull request (`…/all`, the list `pulls.deeplink`), each with the way to its task.
   With only `task_todos` on, the card is named "To-dos of the linked tasks" and its information says only that.
   While the hub has `pull_records_all_repositories` on as well (`features` of `GET /v1/config`), a pull request of which `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` answers `404` is read as one outside the core repositories (`core/records/api.ts` `readOutside`).
-  The first page of `…/records` then names the hub's row of it in `pull`, whose head and counts the card shows, and the records of that head in `head_records`, whatever page of the history holds them; the card shows them as the reviews and other records of the head, "Earlier heads" reads as above, and there is no stored decision.
+  A page of one entry of `…/records` (`limit=1`) then names the hub's row of it in `pull`, whose head and counts the card shows, and the records of that head in `head_records`, whatever page of the history holds them; the card shows them as the reviews and other records of the head, "Earlier heads" reads as above, and there is no stored decision.
   In its place the card shows why the hub does not merge the head and who can, a person or the hub (`records.hold` with `data-reason` and `data-merged-by`), while `pull.hold` names it.
-  A first page without `pull` reads as a pull request the hub keeps no row of; its reviews (`records.reviews`) carry `data-outside="true"`.
+  An answer without `pull` reads as a pull request the hub keeps no row of; its reviews (`records.reviews`) carry `data-outside="true"`.
   With that switch off such a pull request reads as before.
   An answer without records says "The hub sends no records for this pull request.", a pull request the hub keeps no row of says "The platform keeps no records of this pull request."; the page says nothing an answer does not hold.
   No answer carries a text: the summary of a review is the sealed parameters of its `review.verdict` (`operation.params` of the reviewing session, found by session, task, repository, number, head and run), read from the workgroup's events into the event reader and opened there; one that is not found or does not open is said in words.
@@ -4266,10 +4272,10 @@ Until the setting names a task no run can start, and the page says so.
   While visible the card looks for a newer note every 30 seconds and offers it as one line with "Show"; where no note is shown yet, the first one appears by itself.
 - Test IDs of the notes: `notes.section` (`data-org`), `notes.info`, `notes.org`, `notes.fresh` (`.show`), `notes.list`, `notes.note` (`data-note`, `data-class`, `data-head`), `notes.class`, `notes.head`, `notes.task`, `notes.at`, `notes.loading`, `notes.sealed`, `notes.text`, `notes.whole` (`.text`), `notes.failed`, `notes.retry`.
 - Test IDs of their list page and the link to it: `notes.show-all` (`data-total`), `notes.all` (`.back`, `.title`, `.read` with `data-count`, `.rows` with `.older`, `.newer`, `.retry`), `notes.all.empty`, `notes.all.failed`, `notes.all.retry`, `notes.all.invalid`.
-- Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.back`, `.blockers.range`, `.blockers.next`, `.note`).
+- Test IDs of the records: `records.section` (`data-org`), `records.info`, `records.org`, `records.fresh` (`.show`), `records.loading`, `records.failed`, `records.retry`, `records.not_kept`, `records.unserved`, `records.decision` (`data-verdict`; `.verdict`, `.assessed`, `.blockers`, `.blocker` with `data-reason`, `.blockers.overview` with `.show-all`, `.note`).
 - Test IDs of the reviews: `records.reviews` (`data-head`), `records.reviews.none`, `records.counts`, `records.review` (`data-run`, `data-record`; `.at`, `.models`, `.passes`, `.counts`, `.sealed`, `.summary`, `.summary.text`), `records.findings` (`.list`, `.loading`, `.failed`, `.retry`).
 - Test IDs of the findings and tasks: `records.finding` (`data-class`, `data-position`; `.class`, `.harm`, `.position`, `.todo`), `records.tasks`, `records.tasks.overview` (`.remainder`), `records.task` (`data-task`), `records.task.link`.
-- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all` and `records.findings.all` (`.back`, `.title`, `.rows`).
+- Test IDs of the other records: `records.others` (`.list`, `.none`), `records.record` (`data-kind`, `data-head`; `.kind`, `.head`, `.counts`, `.at`), `records.earlier` (`.list`, `.overview` with `.show-all`, `.loading`, `.failed`, `.retry`), their list pages `records.earlier.all`, `records.findings.all` and `records.decision.blockers.all` (`.back`, `.title`, `.rows`).
 - The reviews of a release (docs/a38.md "Stage 3", `ui/release/ReleaseReviews.tsx`): on the page of an open release pull request `staging` -> `main` the section "Reviews of this release" with the two rows "Release-Review" and "Security-Review".
   The page of every pull request asks each organization of the user for them with `GET /v1/orgs/{org}/release-reviews`, whether a task links the pull request or not: the automation opens a release without a task, and only this answer says that it is one.
   The same answer names the workgroups of the user's live release grants (`start_in`), and the page shows the release approval (`ui/release/ReleaseSection.tsx`, [ADR-1821](../adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 15) once for each of them and for each linked one the user holds a grant in.
@@ -4623,7 +4629,7 @@ Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht da
 `upgrade.without_state` – under "Continue without the state of this VM (what happened there since their last save is
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
-The row reads no more than it shows (`outdated=10`); the list page reads all of them and offers "Switch now" of each VM as well.
+The row reads no more than it shows (`outdated=10`); the list page reads all of them and offers "Switch now" of each VM as well, on its first row that the filters and the search leave.
 
 ### 7.3 Devices (`/o/:org/devices`)
 
@@ -4653,6 +4659,7 @@ The measured values open by themselves only for the warnings of the host beside 
 - List: the page "Devices" shows the ten newest devices as a card table in the hub's order (`GET /v1/orgs/{org}/devices?retired=none&limit=10`) and "Show all {n}" with the hub's total to `/o/:org/devices/all`, the windowed list of every device with a search and, for admins, the filter "State" (`?state=retired`).
   The name of a device opens its detail: the card, and of each opened level – VMs, the sessions of a VM, the work VMs of a session – the first ten entries with one link to the list page `/o/:org/devices/:device/vms` (`?vm=` for one VM), which lists every one.
   The list page reads the hub's pages of the device's VMs (`part=device`) or, with `?vm=`, of the sessions of that VM (`part=vm`) with its cursor, so it also reaches sessions the bounded overview of the organization leaves out.
+  With `?session=` it lists every work VM of that session (`part=session`), by ID; the link below the work VMs of a session leads there, on the page of the sessions of a VM only below a session with more than the 100 its page holds.
   A read that failed for one opened VM stays named until that VM is read or closed; the answer for another VM does not take it away.
   The retired devices are the organization's own ones (`?retired=only&kind=org`), so their number is the number of the list; the page of one device asks for that device alone (`?device=&limit=1`).
   While the log names a platform device, the page also reads the ten newest retired ones among them (`?retired=only&kind=platform&limit=10`), only to leave them out of its list; while the hub has more of them, the list shows only the devices the hub names.
@@ -4747,9 +4754,9 @@ The measured values open by themselves only for the warnings of the host beside 
   no device) – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known.
   An admin's client writes the proposal once as the label of every device without one
-  when it opens this page (no dialog; only after every page of the org's `device.profile` events was read –
+  when it opens the full device list `/o/:org/devices/all` (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in).
-  No other page of the organization starts it, because it reads the whole device list and a page asks the hub only for what it shows (ADR-796); until then every list shows the proposal.
+  No other page of the organization starts it, neither the page "Devices" nor the page of one device, because it reads the whole device list and a page asks the hub only for what it shows (ADR-796); until then every list shows the proposal.
   A label a person
   set is never replaced: a device counts as labelled when any `device.profile` event names it in its unchecked header
   (`ref`), whatever the reader made of it – verified, unverifiable or still pending.
@@ -5126,8 +5133,9 @@ user's further GitHub accounts (`GET /v1/me/github-identities`, every own record
 one; login, source, scopes, signing key yes/no – never the token): "make primary", "reconnect" (`github.connect` with
 `identity_id`), "disconnect", "add another account" (device flow or existing token) and the option "also create a
 signing key" (`signing_key:true`, outcome shown).
-It shows the first ten; "Show all {n}" leads to the list page `/settings/connections/github` (list `settings.github`) with a search and an order.
-Workgroups whose release did not follow a change of the primary account are named ten at a time, page by page in the message itself.
+It asks the hub for the first ten of the user's own (`owner` and `limit=10`) and reads no other record; "Show all {n}", with the hub's total, leads to the list page `/settings/connections/github` (list `settings.github`) with a search and an order.
+The list page reads page by page.
+Workgroups whose release did not follow a change of the primary account are named in a message, the first ten with "Show all {n}" to their list page `/settings/connections/github?list=release-again`; the message stays until the next change of an account or a saved release.
 When a later read fails, the accounts read before stay and the failure stands above them with "Try again".
 The screen **GitHub** of an organization (`/o/:org/github`) lists
 its company accounts by metadata only – no browser opens them (key model KM-35): "Company account of <org> ·
@@ -5138,7 +5146,8 @@ Admins
 see instead how to register one – the agent-tool command `agent-platform github connect --org <org> --app-id <app_id>
 --private-key <file>` and a link to the setup guide (`docs/github-app-company-identity.md` on GitHub) – remove an
 account and set or clear the organization's default.
-The screen shows the first ten; "Show all {n}" leads to the list page `/o/:org/github/all` (list `github.company`) with a search, an order and the same row menu.
+The screen asks the hub for the first ten of the organization's (`owner` and `limit=10`); "Show all {n}", with the hub's total, leads to the list page `/o/:org/github/all` (list `github.company`) with a search, an order and the same row menu.
+The list page reads page by page; the ten are ordered by a column only where they are all.
 One whose newest version a revoked agent wrote (its header's
 author, ADR-082 §9.14) stays listed and says "not verifiable (author_not_writer)": the devices refuse it, so no task,
 workgroup default or organization default offers it (a default it already is can be cleared, and the workgroup
@@ -6121,10 +6130,11 @@ task by its number and, where the caller reads it, its title.
   title - people by their name, tasks by "Task #N" and the responsible person's name, models by their name.
 - **Every person** (`/o/:org/costs/people`): `FullListPage` with the same columns as 4, the period of the
   overview kept in the address, the hub's order.
-- **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type and course (each in a
-  `Disclosure` closed by default as on the overview, C6; `?types=1`, `?course=1`) and the
-  person's first ten tasks, with "Show all {n}" (n = the hub's `totals.tasks`) to `/o/:org/costs/people/:user/tasks`
-  (§12.3c C3), also when the ten are all, because the search and the order stand there (an earlier address with
+- **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, the course open in its card, the
+  split by type (in a `Disclosure` closed by default as on the overview, C6; `?types=1`) and the
+  person's first three tasks as on the overview (with ten the page was higher than C2 allows), with "Show all {n}" (n =
+  the hub's `totals.tasks`) to `/o/:org/costs/people/:user/tasks`
+  (§12.3c C3), also when the three are all, because the search and the order stand there (an earlier address with
   `?sort=` or `#q=` leads there), each linking to the task's tab Consumption when `readable` ("Task #N · not
   readable for you" otherwise, without state, title or link) and naming the task's state as the task list does (its
   words `tasks.state.*` as a `StateLabel`, the states of `TASK_STATES` in `web/src/core/tasks/countdown.ts`; a state
@@ -7773,6 +7783,7 @@ A **list page** is a sub-page whose single purpose is one list.
   - Criterion: A list on a page that shows anything else as well has at most 10 items (the direct items of `ul`, `ol`, `tbody`, `[role=list]`, `[role=rowgroup]` inside `main`), and no more than these are loaded from the Agent API.
     A list with more shows its first ten in the page's main order and one link "Alle {n} anzeigen" / "Show all {n}" with the total to its list page, which keeps the chosen filters.
     While the hub has not delivered the total, the link reads "Show all" without a number; a total the hub bounds is shown as "more than {n}".
+    A list that could not be read says why, with "Try again", and never that it is empty.
 - #: C4
   - Criterion: A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back link to the landing page, a search, a sort, the shared `WindowedList` of §12.4 for its rows (a bounded window that moves and loads while scrolling, without a control for more and without numbered pages) and filters as in C5.
     Its state stands in the address: sort and filters in the query (`?sort=`, one parameter per filter), the search text `q` in the fragment (`#q=…`), because a query reaches the hub on a reload and a search text is usually part of a sealed name or title (ADR-796, open decision D-796-4).
@@ -7895,6 +7906,9 @@ A search in sealed texts goes on by itself while scrolling, in bounded steps, an
 This is the one way for the whole client: there are no numbered pages and no control such as "4 812 more entries – show",
 "Load more", "Load all" or "Search further"; "Jump to the newest" stays, because it leads back and brings no further entries.
 The guard of this rule (`web/tests/scripts/ten-entries.test.ts` over the sources, the volume suite over the shown pages) has no exceptions.
+It also finds a read without a limit on a page that shows anything else as well, and a list paged where it stands.
+Two short tables name what is neither, each with its reason: the reads whose entries no list shows (names, choices of a field), and the lists that belong to the place itself.
+The latter are what a person passes over before an act: it stays in the dialog, ten at a time, and the button waits until every page was opened.
 A page is shown when it arrives – its rows may land anywhere in the list (a chat ordered by time is paged by scope seq;
 rows of one millisecond), so the window is always taken from the rows actually shown, never from an index of the page.
 While a page is read the list says so at its end; a failed read shows its error there with "Try again" (at least
@@ -8051,7 +8065,7 @@ of them (`14-community.md` §4.2).
 - **Workgroup settings, section "Production logs"** (readers of the workgroup; the switch only for admins of the
   organization): whether the workgroup's sessions may query the production logs through the hub and since when,
   whether the platform holds a login at the log store, and the record of the workgroup's log queries newest first -
-  per query its text, start, outcome, number of entries and task, never a log line (`GET /v1/workgroups/{wg}/logs`,
+  per query its text, start, outcome, number of entries and task by its title, never a log line (`GET /v1/workgroups/{wg}/logs`,
   paged with `before`; `PUT /v1/workgroups/{wg}/logs {enabled}`; `web/src/core/wg-settings/productionLogs.ts`).
   The section shows the newest ten and "Show all {n}" with the hub's total to `/o/:org/w/:wg/settings/logs`, which reads on while it is scrolled.
   The

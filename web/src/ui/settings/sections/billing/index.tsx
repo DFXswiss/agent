@@ -28,6 +28,7 @@ import {
 } from '../../../../core/billing/billing';
 import { loadMarketPrices, type MarketPrice, type MarketPrices } from '../../../../core/consumption/prices';
 import { parseTime } from '../../../../core/encoding/time';
+import { COUNTED_MAX } from '../../../../core/org/pages';
 import { TimeLabel } from '../../../calm/TimeLabel';
 import { useNow } from '../../../countdown/useNow';
 import { requestErrorCode } from '../../../../core/requests/client';
@@ -94,7 +95,7 @@ function useCostColumns<T extends Consumption>(): Column<T>[] {
   );
 }
 
-/** Whether the page shows every row of a list of `total` rows (undefined: past the bound of the hub's count). */
+/** Whether the page shows every row of a list of `total` rows (undefined: the hub names no number). */
 const isWhole = (total: number | undefined): boolean => total !== undefined && total <= OVERVIEW_LIMIT;
 
 /** The way from the first rows of a list to its list page, below the table of a card; nothing for a whole list. */
@@ -661,7 +662,8 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
           </Info>
         }
         // the hub's number of the whole list
-        count={total ?? null}
+        // past the bound of the hub's count it is no number of the list: the link below says "more than"
+        count={total !== undefined && total <= COUNTED_MAX ? total : null}
         testId="billing.market.card"
       >
         <p className={PAD}>{t('billing.market.intro')}</p>

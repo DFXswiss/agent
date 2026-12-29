@@ -69,8 +69,10 @@ export function GithubSection() {
     );
   }, [app]);
   useFreshReload(app.store, refresh, SUBSCRIPTIONS_REFRESH_MS);
+  const [changes, setChanges] = useState(0);
   const connected = useCallback(() => {
     setDisconnected(null);
+    setChanges((count) => count + 1);
     load();
     loadIdentities(app.tasks).catch(() => undefined);
   }, [load, app]);
@@ -80,6 +82,7 @@ export function GithubSection() {
     setDisconnectError(null);
     try {
       await disconnectGithub(app.tasks);
+      setChanges((count) => count + 1);
       loadIdentities(app.tasks).catch(() => undefined);
       setDisconnected(revocable ? 'revoked' : 'kept');
       setConfirming(false);
@@ -159,7 +162,7 @@ export function GithubSection() {
           {t('github.disconnect')}
         </button>
       )}
-      <GithubAccounts primaryConnected={connection.status === 'connected'} />
+      <GithubAccounts primaryConnected={connection.status === 'connected'} changes={changes} />
       {confirming && (
         <Dialog
           title={t('github.disconnect.title')}

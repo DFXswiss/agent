@@ -37,8 +37,8 @@ export interface ListPage<T, M = unknown> {
   readonly nextBefore: string | null;
   /** The hub cut its unpaged answer at its cap (only an unpaged answer says so). */
   readonly truncated: boolean;
-  /** The hub's number of the whole list under the filters of the request; null or absent where the answer names none, or
-   *  one past the bound of its count (`pageTotal`). */
+  /** The hub's number of the whole list under the filters of the request; null or absent where the answer names none;
+   *  above `COUNTED_MAX` it says "more than" that (`pageTotal`). */
   readonly total?: number | null | undefined;
   /** What the answer says beside its rows (the prices in force, the span of a sum): the view takes it with them. */
   readonly meta?: M | undefined;
@@ -53,11 +53,11 @@ export interface HubPage {
   readonly body: Readonly<Record<string, unknown>>;
 }
 
-/** The total of a page as `ListPage` carries it: nothing for an answer without one, and for one past the bound of the
- *  hub's count (10 001 means "more than 10 000"), which is no number of the list. */
+/** The total of a page as `ListPage` carries it: nothing for an answer without one. One past the bound of the hub's
+ *  count (10 001) means "more than 10 000", as `Overview` says it; a view that prints a total itself checks the bound. */
 export function pageTotal(body: Readonly<Record<string, unknown>>): { readonly total?: number } {
   const total = countedTotal(body.total);
-  return total !== null && total <= COUNTED_MAX ? { total } : {};
+  return total === null ? {} : { total };
 }
 
 type Client = Pick<SignedClient, 'request'>;

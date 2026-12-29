@@ -1,27 +1,34 @@
 // The user's own GitHub accounts as the settings section "GitHub" (`Accounts.tsx`, the first ten) and their list page
 // (`AccountsScreen.tsx`) show them: `useOwnAccounts` holds the accounts and their changes, `OwnAccountRow` is one of
-// them, `OwnNotices` says what failed, `OwnDialog` asks before one is disconnected.
+// them, `OwnNotices` says what failed (a release that did not follow, with the way to all of its workgroups,
+// `NotMovedAll.tsx`), `OwnDialog` asks before one is disconnected.
 import '../../../../core/i18n/lazy/github';
 import '../../../../core/i18n/lazy/identities';
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { loadGithub } from '../../../../core/github/connection';
 import {
   type CompanyIdentity,
   type GithubIdentity,
+  type ListedIdentity,
+  loadIdentities,
   makePrimary,
+  readIdentityPage,
   removeIdentity,
 } from '../../../../core/github/identities';
 import { ReleaseNotMoved } from '../../../../core/github/release';
+import { PREVIEW } from '../../../../core/org/pages';
 import { requestErrorCode } from '../../../../core/requests/client';
+import { type GithubNotMoved, setGithubNotMoved } from '../../../../core/store/slices/githubIdentities';
+import { Overview, OverviewList } from '../../../calm/Overview';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
-import { PageButtons, usePlacePages } from '../../../lists/PlacePages';
 import type { RowProps } from '../../../lists/WindowedList';
 import { Dialog } from '../../../screens/members/Dialog';
+import { type PagedList, usePagedList } from '../../../screens/members/usePagedList';
 import { useAppEnv } from '../../../shell/context';
 import { useReleasable, WorkgroupLabel } from '../../ReleaseChoice';
 import { ConnectPanel } from './ConnectPanel';
-import { useDate, useIdentities, useIdentityText } from './identities';
+import { identityKey, useDate, useIdentityText } from './identities';
 import { useReason } from './reason';
 
 export const BUTTON =
@@ -29,13 +36,14 @@ export const BUTTON =
 
 type Open =
   | { readonly kind: 'add' }
-  | { readonly kind: 'reconnect'; readonly id: string }
+  | { readonly kind: 'reconnect'; readonly identity: OwnIdentity }
   | { readonly kind: 'remove'; readonly identity: GithubIdentity }
   | null;
 
-/** An identity of a user: verified or not verifiable, never a company account (`loadIdentities`: those are the
- *  organization's). */
+/** An identity of a user: verified or not verifiable, never a company account (those are the organization's). */
 type OwnIdentity = Exclude<GithubIdentity, CompanyIdentity>;
+
+const NONE: readonly ListedIdentity[] = [];
 
 /** One account with what its row shows and does. */
 export interface OwnItem {
@@ -53,35 +61,47 @@ export interface OwnAccounts {
   /** Whether the accounts were read; they stay when a later read fails (`error`). */
   readonly known: boolean;
   readonly error: string | null;
-  readonly reload: () => void;
+  /** The hub's list of them: its total, its further pages, its reading again. */
+  readonly list: Pick<PagedList<ListedIdentity>, 'total' | 'more' | 'paging' | 'reload'>;
   readonly refresh: () => void;
   readonly items: readonly OwnItem[];
   readonly open: Open;
   readonly setOpen: (open: Open) => void;
   readonly busy: boolean;
   readonly failed: string | null;
-  readonly notMoved: ReleaseNotMoved | null;
+  readonly notMoved: GithubNotMoved | null;
   readonly remove: (identity: GithubIdentity) => void;
 }
 
-export function useOwnAccounts(): OwnAccounts {
+/** The accounts of the user, `limit` a page; read again after a change of its own and when `version` changes. */
+export function useOwnAccounts(limit: number, version: unknown = null): OwnAccounts {
   const { app } = useAppEnv();
-  const { state, error, reload } = useIdentities();
+  const userId = useStore((current) => current.me.userId, app.store);
+  const read = useCallback(
+    (before: string | null) => readIdentityPage(app.tasks, userId!, before, limit),
+    [app, userId, limit],
+  );
+  const list = usePagedList(read, identityKey, version, userId !== null);
   const text = useIdentityText(null);
   const [open, setOpen] = useState<Open>(null);
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   // "make primary" took the release off but could not write it again (`ReleaseNotMoved`): the workgroups to release it
-  // to again, whether the mark moved or not
-  const [notMoved, setNotMoved] = useState<ReleaseNotMoved | null>(null);
-  const userId = useStore((current) => current.me.userId, app.store);
-  // the user's own: every identity but the company accounts (only those are owned by the organization) of this user
-  const own = state.identities.filter(
-    (item): item is OwnIdentity => item.status !== 'company' && item.ownerId === userId,
-  );
+  // to again, whether the mark moved or not; the store keeps them for their list page and the way back from it
+  const notMoved = useStore((state) => state.githubIdentities.notMoved, app.store);
+  const setNotMoved = (value: GithubNotMoved | null) => setGithubNotMoved(app.store, value);
+  // a page of the user holds no company account (only those are owned by an organization)
+  const listed = (list.rows ?? NONE).flatMap(({ identity }) => (identity.status === 'company' ? [] : [identity]));
+  // the account being connected again stays, as it was read, when a later read no longer names it on the pages read:
+  // its row holds the open sign-in
+  const connecting = open?.kind === 'reconnect' ? open.identity : null;
+  const gone = connecting !== null && !listed.some((identity) => identity.id === connecting.id);
+  const own = gone ? [...listed, connecting] : listed;
   const refresh = () => {
     setOpen(null);
-    reload();
+    list.reload();
+    // the choices and the names of the tasks come from the whole list
+    loadIdentities(app.tasks).catch(() => undefined);
     loadGithub(app.tasks).catch(() => undefined);
   };
   const act = async (action: () => Promise<void>) => {
@@ -93,7 +113,7 @@ export function useOwnAccounts(): OwnAccounts {
       refresh();
     } catch (caught) {
       if (caught instanceof ReleaseNotMoved) {
-        setNotMoved(caught);
+        setNotMoved({ wgs: caught.wgs, promoted: caught.promoted });
         refresh();
       } else setFailed(requestErrorCode(caught));
     } finally {
@@ -101,15 +121,15 @@ export function useOwnAccounts(): OwnAccounts {
     }
   };
   return {
-    known: state.status !== 'unknown',
-    error,
-    reload,
+    known: list.rows !== null,
+    error: list.code,
+    list,
     refresh,
     items: own.map((identity) => ({
       identity,
       label: text(identity),
       busy,
-      connecting: open?.kind === 'reconnect' && open.id === identity.id,
+      connecting: identity.id === connecting?.id,
       setOpen,
       promote: () => void act(() => makePrimary(app.tasks, identity.id)),
       refresh,
@@ -121,6 +141,13 @@ export function useOwnAccounts(): OwnAccounts {
     notMoved,
     remove: (identity) => void act(() => removeIdentity(app.tasks, identity.id)),
   };
+}
+
+/** The first ten of `items` for the section: the account being connected again has one of the ten places until its
+ *  sign-in ends, and the last one before it makes way. */
+export function firstOwn(items: readonly OwnItem[]): readonly OwnItem[] {
+  const at = items.findIndex((item) => item.connecting);
+  return at < PREVIEW ? items.slice(0, PREVIEW) : [...items.slice(0, PREVIEW - 1), items[at]!];
 }
 
 export const ownKey = ({ identity }: OwnItem): string => identity.id;
@@ -193,7 +220,7 @@ export function OwnAccountRow({ item }: RowProps<OwnItem>) {
         <button
           type="button"
           className={BUTTON}
-          onClick={() => setOpen({ kind: 'reconnect', id: identity.id })}
+          onClick={() => setOpen({ kind: 'reconnect', identity })}
           data-testid="github.accounts.reconnect"
         >
           {t('identities.reconnect')}
@@ -238,24 +265,46 @@ export function OwnLoadFailed({ code, onRetry }: { readonly code: string; readon
   );
 }
 
-/** The workgroups to release the connection to again: at most 50 (`MAX_GITHUB_WGS`), ten at a time in this place. */
-function NotMoved({ notMoved }: { readonly notMoved: ReleaseNotMoved }) {
+/** The list page of the workgroups to release the connection to again (`AccountsScreen.tsx`). */
+export const NOT_MOVED_LIST = 'release-again';
+
+const wgKey = (wg: string): string => wg;
+const wgAttributes = (wg: string) => ({ 'data-testid': `github.accounts.release-not-moved.${wg}` });
+
+function NotMovedRow({ item: wg }: RowProps<string>) {
   const { t } = useI18n();
   const releasable = useReleasable();
-  const pages = usePlacePages(notMoved.wgs);
+  return (
+    <WorkgroupLabel
+      org={releasable.get(wg)}
+      wg={wg}
+      format={(workgroup, org) => t('github.release.workgroup', { workgroup, org })}
+    />
+  );
+}
+
+/** The first workgroups to release the connection to again (at most 50, `MAX_GITHUB_WGS`), the way to all. */
+function NotMoved({ notMoved }: { readonly notMoved: GithubNotMoved }) {
+  const { t } = useI18n();
   return (
     <div role="alert" data-testid="github.accounts.release-not-moved" data-promoted={notMoved.promoted}>
       <p>{t(notMoved.promoted ? 'identities.release-not-moved' : 'identities.release-not-given-back')}</p>
-      {pages.shown.map((wg) => (
-        <p key={wg} className="pl-4" data-testid={`github.accounts.release-not-moved.${wg}`}>
-          <WorkgroupLabel
-            org={releasable.get(wg)}
-            wg={wg}
-            format={(workgroup, org) => t('github.release.workgroup', { workgroup, org })}
-          />
-        </p>
-      ))}
-      <PageButtons pages={pages} testId="github.accounts.release-not-moved" />
+      <Overview
+        total={notMoved.wgs.length}
+        allTo="/settings/connections/github"
+        filters={{ list: NOT_MOVED_LIST }}
+        testId="github.accounts.release-not-moved.overview"
+      >
+        <OverviewList<string>
+          items={notMoved.wgs}
+          getKey={wgKey}
+          Row={NotMovedRow}
+          rowAttributes={wgAttributes}
+          label={t('identities.release-again.title')}
+          framed={false}
+          testId="github.accounts.release-not-moved.list"
+        />
+      </Overview>
     </div>
   );
 }

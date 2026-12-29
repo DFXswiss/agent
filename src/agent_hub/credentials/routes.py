@@ -367,13 +367,16 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
             accounts.refuse_duplicate(connection, user, body.account_ref, found_kind)
+        records.lock_owner(connection, user)  # the write takes it next as well (`records.put_record`)
+        if subscription:
+            # the owner, the record, then its naming: the order of every write of a record and of a measurement
+            accounts.hold(connection, user, found_kind)
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
             # own subscription (`occasions.new_version`); read before this upload names its account
             same = words_only or accounts.same(connection, user, body.account_ref, found_kind)
         # the time of the write is read once the owner's principal is held: a push that held it meanwhile (a mark, a
         # `429` of the former login) lies before the write, so neither the streak nor the grace counts it as the new
         # login's (`limits._STREAK`, `limits.GRACE`)
-        records.lock_owner(connection, user)  # the write takes it next as well (`records.put_record`)
         now = context.clock()
         # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6); a
         # refused write rolls it back, and a deadlock with an outbox push runs the write once more (`_in_transaction`)
@@ -435,9 +438,9 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
 async def delete_credential(context: Context, principal: CurrentPrincipal, kind: str) -> dict[str, Any]:
     user, found_kind, now = user_id(principal), _kind(context, kind), context.clock()
     owner = records.Author(id=user, kind="user", sig_public=b"")
-    effects = Effects()
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
+        effects = Effects()  # of this attempt only, as in `put_credential`
         _require_orchestrator(connection, principal, found_kind)
         change = records.delete_record(
             connection, owner=owner, kind=found_kind, now=now, root_key=context.config.platform_root_key
@@ -450,9 +453,10 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
         # ADR-818 section 6: sessions on the removed access get the hub's next order (ADR-081 section 4 point 9),
         # right after the answer (`agent_hub.models.pending`)
         pending.credential(connection, effects, user, found_kind, now, removed=True)
-        return change, account
+        return change, account, effects
 
-    change, account = await _in_transaction(context, work)
+    # a push may hold the audit lock and wait for the record this deletion holds (`accounts.NAME`)
+    change, account, effects = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
     effects.flush()

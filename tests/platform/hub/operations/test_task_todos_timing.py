@@ -35,7 +35,7 @@ Not measured here: the append of the audit chain at a production-sized `hub.audi
 for every audited write) and the calls while another writer holds the global audit lock (they wait for it by design:
 `test_task_todos.test_a_persons_write_takes_the_audit_lock_before_the_tasks_row`).
 
-Marked `timing`: CI runs it without the coverage tracer (CONTRIBUTING, "Tests marked `timing`")."""
+Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 

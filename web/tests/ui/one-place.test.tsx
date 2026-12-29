@@ -185,6 +185,8 @@ const VIEWS: Readonly<Record<string, string>> = {
   // ADR-1153 (amendment of 2026-12-26): when the hub merges, on its page of the category "Organization"
   MergeRulesScreen: 'src/ui/screens/merge-rules/routes.tsx',
   MergeRulesAllScreen: 'src/ui/screens/merge-rules/routes.tsx',
+  // ADR-3800 (amendment of 2026-12-29): the release branches of the organization, on the landing page of that page only
+  ReleaseBranchesCard: 'src/ui/screens/merge-rules/MergeRulesScreen.tsx',
   // ADR-1811: the accounts and access of the members (`screens/members/AccessParts.tsx`), on the members page only - the
   // summary above the member card and a person's details in the dialog of its row's menu, no second list
   AccessSummary: 'src/ui/screens/members/MembersScreen.tsx',
@@ -735,6 +737,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/settings/sections/mailboxes/MailboxesScreen.tsx',
     // the way back of the list of the GitHub accounts
     'src/ui/settings/sections/github/AccountsScreen.tsx',
+    // the way back of the list of the workgroups whose release did not follow the primary mark
+    'src/ui/settings/sections/github/NotMovedAll.tsx',
   ],
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
@@ -1010,6 +1014,8 @@ const SUB_PAGES: Readonly<
   '/settings/connections/github': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/github/AccountsScreen.tsx',
+    // with `?list=release-again` the workgroups whose release did not follow the primary mark
+    view: 'src/ui/settings/sections/github/NotMovedAll.tsx',
   },
   '/settings/connections/mailboxes': {
     landing: '/settings/connections',
@@ -1407,8 +1413,9 @@ const SUB_PAGES: Readonly<
   '/o/:org/w/:wg/pulls/all': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsAllScreen.tsx',
-    // the same three addresses while the hub has `pulls_one_page` on
-    view: 'src/ui/screens/pulls/PullsHubLists.tsx',
+    // the same three addresses while the hub has `pulls_one_page` on; with `?list=involved` every task that worked on
+    // the link its epoch and tag name
+    view: ['src/ui/screens/pulls/PullsHubLists.tsx', 'src/ui/pulls/InvolvedAll.tsx'],
   },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
   '/o/:org/w/:wg/pulls/people': {
@@ -1446,7 +1453,8 @@ const SUB_PAGES: Readonly<
   // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten;
   // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module,
   // with `?list=reviews` every organization that keeps the release, each with its reviews, and of one organization every
-  // record of its earlier heads, every finding of one review and every task that worked on it
+  // record of its earlier heads, every finding of one review, every blocker of its stored decision and every task that
+  // worked on it
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',

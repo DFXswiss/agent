@@ -21,7 +21,7 @@ over the whole table as wraps written over months do, not on a few neighbouring 
 Measured: the read as the hub runs it (`pull.Wrapped(...).lowest`, a new reader per pull as `pull_page` makes one), on
 one connection with JIT on as production runs, `EXECUTIONS` times with the hub's defaults (custom plans, then the
 generic one) and with `plan_cache_mode = force_generic_plan`; every single read below 100 ms. The plan with its buffers
-is printed (`pytest -s`). Marked `timing` like the other volume tests of the hub (CI runs it without coverage tracing).
+is printed (`pytest -s`). Marked `timing` like the other volume tests of the hub (it runs only in a measuring run).
 """
 
 from __future__ import annotations

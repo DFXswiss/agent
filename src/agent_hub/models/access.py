@@ -261,10 +261,9 @@ from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
 from agent_hub.subscription_kinds import BY_FAMILY
+from agent_hub.subscriptions import opening, summary
 from agent_hub.subscriptions import shared as shared_rule
-from agent_hub.subscriptions import summary
 from agent_hub.subscriptions import verdict as verdict_rule
-from agent_hub.subscriptions.accounts import own_duplicate
 from agent_hub.subscriptions.sessions import served_one
 from agent_hub.subscriptions.shared import Release, Shared, released_in, walk_kinds
 from agent_hub.subscriptions.store import family_reading, reading_of, readings_of
@@ -1530,11 +1529,6 @@ class Facts:
     and for the notice of an outage) and the kept figures of the urgency rule it read (`urgency.rule.Kept`, once per
     organization and pass). None: facts made without a pass (`_once` gives them one)."""
 
-    def opens(self) -> tuple[str, ...]:
-        """Those of `shared.OPENS` the runner of the device announced (`takes_further`, `takes_lent`)."""
-        held = {PROGRAM_RECORDS: self.takes_further, PROGRAM_PERSONAL: self.takes_lent}
-        return tuple(feature for feature in shared_rule.OPENS if held[feature])
-
 
 LOGS_READ = (
     "EXISTS (SELECT 1 FROM hub.log_query q WHERE q.task_id = s.task_id AND (q.outcome = 'ok' OR q.outcome IS NULL))"
@@ -1647,7 +1641,7 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     keys = [str(unknown)]
     connection.execute(SESSION, (*SESSION_FEATURES, unknown)).fetchone()
     shared_rule.admin_orgs(connection, unknown, unknown, on=True, device=unknown)
-    own_duplicate(connection, unknown)
+    opening.substitutes(connection, unknown, None, lambda: None)
     kinds = sorted(shared_rule.KINDS)  # the parameters `candidate_rows.read` sends, each in the same type
     listed = {"org": unknown, "org_text": str(unknown), "platform": False, "key_id": "-", "kinds": kinds}
     connection.execute(candidate_rows.READ, listed, binary=True).fetchall()
@@ -2873,7 +2867,8 @@ def _walked(
     runs: Sequence[Any] | None,
 ) -> Order:
     """The order the walk of the session's steps gives (module docstring), the same for both agent programs, the
-    rule of a duplicate account included: it is asked for the kind the walk reads (`accounts.own_duplicate`). A
+    rule of a duplicate account included: an own login gives way only where the session's device opens a verified
+    record of the same account that serves in its place (`agent_hub.subscriptions.opening`). A
     hosted orchestrator whose family production logs bar goes through the walk, which leaves every step out
     (`Outcome.logs`)."""
     program = _program(facts)
@@ -2882,13 +2877,18 @@ def _walked(
     else:
         kept = {} if facts.verified is None or facts.verified.shared is None else facts.verified.shared
         family = None if program is None else program.family
-        # an owner's duplicate account is read once per pass of `decide_again` (no decision names an account)
-        # and the features of the device that open the records it may be a duplicate of
-        opens = facts.opens()
-        duplicate = _kept(
+        # an owner's duplicate account is read once per pass of `decide_again` (no decision names an account), and only
+        # for one whether the session's device opens a record that serves in its place
+        platform = facts.platform
+        others = _kept(
             kept,
-            ("duplicate", facts.owner, family, opens),
-            lambda: own_duplicate(connection, facts.owner, family, opens=opens),
+            ("substitutes", facts.owner, family, platform is not None),
+            lambda: opening.substitutes(connection, facts.owner, family, lambda: platform),
+        )
+        duplicate = bool(others) and _kept(
+            kept,
+            ("duplicate", facts.device, others),
+            lambda: bool(opening.opened_on(connection, [facts.device], others)),
         )
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,

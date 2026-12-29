@@ -138,7 +138,7 @@ def test_an_accepted_review_is_the_record_with_its_class(cls: str | None, state:
     switches, first, listed = FIRST_READ[state]
     given = params() if cls is None else params(automerge_class=cls)
     facts = review_records.RecordFacts.model_validate(sent(given, CLASS_HUB))
-    rows = {first: listed, review_records.PULL_HELD: (HEAD, True), store.REVIEW_RECORDED: None}
+    rows = {first: listed, review_records.PULL_HELD: (HEAD, True, False), store.REVIEW_RECORDED: None}
     answers, connection = connected(rows)
     decision = review_records.decide(
         connection, TYPE, facts, switches=switches, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW

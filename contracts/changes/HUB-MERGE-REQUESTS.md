@@ -95,6 +95,9 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
   - While it waits or fails: `lease_expired`, `enqueued` (it waits in its base's merge queue), `owner_changed`, `writer_unavailable` (the credential provider gave no GitHub token, so nothing was written), `read_failed` (GitHub gave no answer whether it merged), `unclear`, `github_refused`, `attempts_exhausted`; a request waits without a reason while the hub has no writer (ADR-1660 section 7).
     `owner_changed`: a merge owner's exemption its assessment lifted no longer holds, so the request goes back to `queued` and is assessed again (ADR-695, addendum of 2026-12-29).
     It also fails with `workflows_permission_missing`: GitHub refused a merge that changes or may change a workflow file for the missing permission `workflows`, or the installation does not grant it for good for a head whose facts name a workflow change (ADR-1759 section 3).
+    That request stays ended.
+    Once the organization grants `workflows`, a new request follows by itself only for a request auto-merge ordered (origin `auto_merge` or `merge_order`) whose link is still a candidate and not stopped, while the hub's shared provider serves the organization.
+    A request a person made (origin `api`) has to be made again; the merge coordinator (origin `coordinator`) asks once per head, so only a new head brings a new request.
   - `facts_pending`: the hub has no fresh facts of the head yet, so the request waits without an attempt and is assessed again once the facts of its head are fresh.
     It ends at once when its head, base, state or authority changed, and after 30 minutes without facts it ends `assessment_failed` with the blocker `facts_pending`.
 - The live request's ID in the detail of `409 conflict` with the reason `duplicate`: ADR-1660 sends none (the error detail has no such key), so the clients point to the workgroup's list of requests.

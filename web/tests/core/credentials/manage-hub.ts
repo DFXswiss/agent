@@ -297,6 +297,9 @@ export async function manageWorld(options: ManageOptions = {}) {
       filter: string;
       subscriptions: string[];
     };
+    // a primary record of the first provider never moves (`orgowned.movable`)
+    if (subscriptions.map((item) => hub.rows.get(item)).some((row) => row?.primary === true && !isProgram(row)))
+      throw new HubError('request_invalid', 400, { pointers: ['/subscriptions'] });
     for (const job of jobs.values())
       if (subscriptions.some((item) => job.items.get(item) === 'pending'))
         throw new HubError('conflict', 409, { reason: 'duplicate', transfer_id: job.id });

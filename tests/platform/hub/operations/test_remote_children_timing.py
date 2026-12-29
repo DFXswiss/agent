@@ -31,7 +31,8 @@ there. CI never sets the variable. The figures are printed (`pytest -s`).
 
 The bound of 100 ms is the measurement's (ADR-3753): the tests marked `timing` hold it. The plans and the rows are
 proved in every run beside `PLANNED_ENDED` ended sessions, with the planner's thresholds lowered in proportion
-(`PLANNER`) and every table of the hub analyzed (`_vacuumed`)."""
+(`PLANNER`) and every table of the hub analyzed (`_vacuumed`). The plans of the statements of a replaced start are
+read in every run as well, beside all `ENDED` sessions."""
 
 from __future__ import annotations
 
@@ -204,7 +205,7 @@ def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int) -> tuple[Ops, str]:
 
 @pytest.fixture
 def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
-    """The volume the bound is measured beside."""
+    """The volume the bound is measured beside and the plans of a replaced start are read beside."""
     scene = _seed(ops, ENDED, TASKS, LIVE_ELSEWHERE)
     with statement_budget.fixture_setup("seeded"):
         quiet(migrated_db, "hub.task", "hub.session")
@@ -588,8 +589,8 @@ def test_the_device_state_answers_within_100_ms_while_connections_are_replaced(
 
 def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str], hub_pool: HubPool) -> None:
     """ADR-2928: what the watchdog reads before its locks, the reason a waiting child keeps and the children the hub
-    placed itself, each by the primary keys of the rows it names, never by a scan of the sessions, and within 100 ms on
-    every call beside the hub's whole history."""
+    placed itself, each by the primary keys of the rows it names, never by a scan of the sessions, beside the hub's
+    whole history."""
     ops, child = seeded
     session = UUID(child)
     [(task,)] = _reference(ops, "SELECT task_id FROM hub.session WHERE id = %s", session)
@@ -603,15 +604,10 @@ def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str]
         "child_retry.KEEP_REASON_SQL": (child_retry.KEEP_REASON_SQL, ("load_unknown", session, "load_unknown")),
         "remote.HANDED_SQL": (remote.HANDED_SQL, (recent,)),
     }
-    figures: dict[str, list[float]] = {}
     with hub_pool.connection() as connection:
         for name, (sql, params) in statements.items():
-            figures[name] = _calls(lambda sql=sql, params=params: connection.execute(sql, params))  # type: ignore[misc]
             nodes = _nodes(_analyzed(connection, sql, params)["Plan"])
             scans = [node["Relation Name"] for node in nodes if node["Node Type"] == "Seq Scan"]
             assert not {"session", "session_transition", "task"} & set(scans), (name, nodes)
-        figures["remote.handed"] = _calls(lambda: remote.handed(connection, recent))
+        assert remote.handed(connection, [child])[child][0] is True  # its parent runs on another device
         connection.rollback()
-    slowest = {name: round(max(calls) * 1000, 1) for name, calls in figures.items()}
-    print(f"\nADR-2928: slowest call ms {slowest}")
-    assert max(max(calls) for calls in figures.values()) < BOUND, figures

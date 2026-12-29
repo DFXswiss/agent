@@ -33,7 +33,8 @@
   "indexes": [
     "(org_id, repo, number, created_at DESC, id DESC)",
     "(wg_id, created_at DESC, id DESC) WHERE (state = ANY (ARRAY['merged'::text, 'refused'::text, 'cancelled'::text, 'failed'::text]))",
-    "(person_act) WHERE ((person_act IS NOT NULL) AND (state = 'queued'::text))"
+    "(person_act) WHERE ((person_act IS NOT NULL) AND (state = 'queued'::text))",
+    "(wg_id, idempotency_key) WHERE ((actor_kind = 'hub'::text) AND (state = 'refused'::text) AND (reason = 'workflows_permission_missing'::text))"
   ],
   "plaintext_allowed": [
     "repo"
@@ -48,7 +49,8 @@
     "indexes": [
       "the newest request of a pull request (migration 20261224120100_merge_tree_indexes)",
       "the ended requests of a workgroup in the order of the list (migration 20261227134100_merge_list_ended)",
-      "the waiting merges of persons' own accounts (migration 20261228123000_person_acts)"
+      "the waiting merges of persons' own accounts (migration 20261228123000_person_acts)",
+      "the hub's refusals for the missing permission workflows (migration 20261228225500_auto_merge_state_refused)"
     ],
     "writer": [
       "ended, never deleted (E-66, migration 20261218170000_merge_requests)"

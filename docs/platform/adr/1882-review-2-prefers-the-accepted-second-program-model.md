@@ -153,7 +153,7 @@ family like `claude` (`agent_hub.agents.combinations.LOG_PROVIDERS`).
 ### Decision
 
 1. **`no_device` means that no other device of the workgroup could ever start the reviewer.**
-   A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
+   A device could when it is active and assigned, announces the program's runtime, `capacity.move` and what the reviewer's access needs, opens that access (`Combination.devices`), and passes the scheduler's conditions that do not depend on the moment (`agent_hub.scheduler.load.other_structural`, asked by `agent_hub.operations.placement.other_mover`).
    The parent's device does not count ("the reviewer never starts on its parent's device").
    A reviewer that already waits may be placed there all the same once that runner announced `subagent.beside` ([ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md)): it starts the child from its entry of the device state, which names its program.
 2. **Closed for new sessions, offline, updating and full are states of the moment and no reason to fall back.**
@@ -545,6 +545,8 @@ It supersedes the sentence "one record per organization, not a list" of the amen
    The preferred model stays while one record is usable; the reason is `quota` when none is and at least one is used up, and `credential` when every one needs a login.
    A record the hub's verdict does not verify, for example because its writer is no admin of the organization any more, counts as not held (`review_child._verified`, amended on 2026-12-27).
    When only a further record is usable, the reviewer is placed only on a device that announced the feature (`Combination.needs`, `placement.device_for`); where no other device that announced it could ever start the reviewer, the reason is `no_device`.
+   Whatever record is usable, a new child goes only to a device that opens one of them (`Combination.devices`, `opening.serving`): by the key of the record's owner, that feature and, for a record of the operator's pool alone, a platform device.
+   Its next attempt and the sweep ask for these devices anew; while no device holds the key yet, the feature and the kind of the device decide alone.
    The next attempt of a reviewer a device refused for lack of capacity is judged again at that moment by the same rule (`child_retry.usable`), for an organization with one record too.
    When no access is usable it falls back at once with that reason, `quota` or `credential`; when only a further record is and no other device that opens it could ever start the attempt, with `no_device`.
    So a used-up primary record beside a free further one that no device of the organization opens gives `quota`, as at the request.
@@ -972,11 +974,10 @@ Two people with one subscription each could therefore not lend it, while a secon
    As with every edit of which the hub cannot tell whether the login stayed, the claim ends with this write; only when the hub elects another device before the renewal is written, that device may ask the provider after 15 minutes, and the owner may have to log in again.
 5. A write of the primary record without `use` stays `403 forbidden` there, and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
    After the change they find no record, and a login through them stores a new one.
-   The sync service of the agent tool is such a login: where it runs, it stores the local login of the first program as a new record for the own sessions.
+   The sync service of the agent tool was such a login until the section "Built: the login of the computer finds its record by its ID": where it ran, it stored the local login of the first program as a new record for the own sessions.
 6. Beside point 4 no runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
-The login of the sync service does not find its record by its ID yet.
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
 ### Built: the clients name the own sessions in a use (2026-12-28)
@@ -1038,6 +1039,20 @@ A person's own login of the second provider was in the figures alone, with the s
    A false statement keeps limits and addresses of the writer's own subscription only, and a login by a device or a write without the field has the effects of before.
    Chosen over a digest of the account as `account_ref`, because a digest recognises an upload that names its account and never a record a device's login stored.
    A write with `same_login` that names no account leaves the account the last upload named, so the next upload of that account is still the same login (`accounts.login_kept`, #3378).
+
+### Built: the login of the computer finds its record by its ID (2026-12-28)
+
+The agent tool opens the person's own records before it creates one from the login of this computer, and writes into the one of the same token, else of the same address.
+The name, the note, the use and the mailbox stay.
+`connect`, `sync` and `watch` replace a login that is no login token only with `--replace`, as in the primary record; `setup-token`, which a person asks for, replaces the login of the record it finds without it.
+It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
+A record of the same token that names no address gets the login's, sealed for the person and the person's organizations in the same write, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
+A record whose body names no address is known by the one the hub keeps beside it.
+Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.
+A login token whose local address only a login of another kind has ends as `setup_token_kept` before the provider is asked, so the watching tool sends no request for it in every round.
+When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record; `claude connect` and `claude setup-token` create one.
+A login stored by the record's ID continues the person's tasks that failed for want of an access, as one stored by its kind does ([ADR-079](079-no-approval-as-precondition.md) section 4).
+The write only marks the person, and the hub continues right after the answer those tasks the record serves by its use (`model_retry.after_own_record`); a write that says the login stayed (`same_login`) continues none.
 
 ### Built: the need of every login
 
@@ -1120,9 +1135,11 @@ The order supersedes every older sentence that states a difference; this section
    For the second program it is the hex SHA-256 of `openai-account:`, the account ID, `:` and the lower-case address: the members of a team share the account ID, each with a quota of their own.
    Both stand in the login itself, so it costs no request at the provider.
    The comparison of the clients stays for the earlier message and for a login that names no account or address.
-   An own login of an account that an organization of its owner holds is skipped for both programs by the access decision, the model picker and the request of a Review 2 reviewer (`accounts.own_duplicate`).
-   A record of the second program counts there only where a device opens it: an organization's primary login always, its further ones with `model.program_records`, a person's released one with `model.program_personal`.
-   Elsewhere the own login would be skipped for a record that serves nobody.
+   An own login of an account that an organization of its owner holds is skipped for both programs only for another record that serves in its place (`agent_hub.subscriptions.opening`): one the hub's verdict verifies, on a device that opens it.
+   A device opens it when it holds the credential key of the record's owner and its runner takes the kind of record: every one of the first program and an organization's primary login always, its further ones with `model.program_records`, a person's released one with `model.program_personal`.
+   The access decision, the choice of a program and the placement ask it per device (`yields_on`).
+   The model picker and the request of a Review 2 reviewer know no device, so the own login is gone there only when every device of the organization that opens it opens the other record as well (`yields_in`).
+   Elsewhere the own login would be skipped for a record that serves nobody there, and its owner's session would have no access.
 6. **A move carries the use.**
    The item of a transfer names the mirror of the sealed use (`use`).
    An older client names none: the mirror moves with the record to an organization, and a record of either program that comes back to a person loses it, because the hub cannot tell whether the body still holds that use; the person names it again.

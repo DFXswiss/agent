@@ -2,15 +2,20 @@
 // for the pull request heads of this task - per head (one run) the repository, number and commit, and per check its
 // name, state (waiting for Review 1, queued, running, passed, failed, timed out, cancelled, error, superseded), start,
 // duration, exit code and test counts, and "Open log" once it ended for a log stored before 2026-12-12 (`ui/logs/LogView`:
-// text only, one page at a time) or "Full log not kept by the hub" since then (ADR-080 addendum), with the memory and CPU timeline of its job (JOB-TIMELINE, `JobMemoryButton`: the check's one place for it, opened in the row below the check's row across the whole table, ADR-3757). The tab shows the ten newest runs and of each its first ten checks; "Show all {n}" leads to the list pages of the runs and of
-// the checks of one run (at most 20, the limit of `.agent/ci.json`; `ui/screens/task/CiScreen.tsx`), which share the parts of this file. `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
+// text only, one page at a time) or "Full log not kept by the hub" since then (ADR-080 addendum), with the memory and
+// CPU timeline of its job (JOB-TIMELINE, `JobMemoryButton`: the check's one place for it, opened in the row below the
+// check's row across the whole table, ADR-3757). The tab shows the ten newest runs as the hub lists them
+// (`core/ci/runs.ts`; a run that a later one of the same head replaced says so) and of each its first ten checks; "Show
+// all {n}" with the hub's number leads to the list page of the runs, and to the one of the checks of one run (at most
+// 20, the limit of `.agent/ci.json`; `ui/screens/task/CiScreen.tsx`), which share the parts of this file.
+// `?tab=ci&run=<run>` shows one run alone: the stable address the CI controller gives the head's aggregated
 // commit status (`CiConfig.page`). Everything shown comes from verified, decrypted `ci.check` events checked against
 // the contract (`core/ci/checks`); React renders it as text, so nothing from a pull request becomes markup or a link.
 // The live channel adds new states while the tab is open; a log exists only after its check ended. A red check shows
 // its failure tail, the last 8 KiB of its output with secrets masked (ADR-080 clarification of 2026-12-16), as text.
 import { Card } from '../../calm/Card';
 import '../../../core/i18n/lazy/ci';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import {
   CI_OPEN,
@@ -18,13 +23,15 @@ import {
   type CiRun,
   type CiState,
   ciFailed,
-  pullCiChecks,
+  ciRuns,
   runParam,
   runState,
-  selectCiRuns,
+  selectCiEntries,
 } from '../../../core/ci/checks';
+import { keepCiEvents, listedRun, readCiRun, readCiRuns, RUNS_COUNTED } from '../../../core/ci/runs';
 import { parseTime } from '../../../core/encoding/time';
 import { requestErrorCode } from '../../../core/requests/client';
+import type { EventEntry } from '../../../core/store/slices/events';
 import { useSummaryText } from '../../chat-items/test.run';
 import { useSeconds } from '../../countdown/parts';
 import { useStore } from '../../hooks/useStore';
@@ -36,6 +43,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { OpenLog } from '../../logs/LogView';
 import type { TaskTabProps } from '../../registries/task-tabs';
 import { LoadError } from '../../screens/errors/pages';
+import { usePagedList } from '../../screens/members/usePagedList';
 import { JobMemoryButton, JobMemoryPanel } from '../../screens/monitoring/JobMemory';
 import { useAppEnv } from '../../shell/context';
 import type { RingKind } from '../../calm/ring';
@@ -264,7 +272,7 @@ function RunView({ run, org, tab, single }: RunItem & { readonly single: boolean
           </Link>
         )}
       </div>
-      {single && run.replaced_by !== null && (
+      {run.replaced_by !== null && (
         <p className="px-4 pb-4 text-sm text-gray-900" data-testid="ci.run.replaced">
           {t('ci.run.replaced')}{' '}
           <Link
@@ -302,31 +310,72 @@ export function RunRow({ item }: RowProps<RunItem>) {
 /** The list page of the runs of a task; the one of the checks of a run stands below it. */
 const ciPath = (org: string, task: string): string => `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}/ci`;
 
-/** The runs of a task, newest first, read when the view opens (with `run` also the pages of that run). */
-export function useCiRuns(orgId: string, taskId: string, run: string | null) {
+/** The workgroup of the task and its checks in the store, which keeps them while the view shows them. */
+function useLiveChecks(taskId: string) {
   const { app } = useAppEnv();
   const wg = useStore((state) => state.tasks.tasks[taskId]?.wg_id, app.store);
+  useEffect(() => (wg === undefined ? undefined : keepCiEvents(app.store, wg, taskId)), [app, wg, taskId]);
+  const select = useMemo(() => selectCiEntries(wg ?? '', taskId), [wg, taskId]);
+  return { app, wg, live: useStore(select, app.store) };
+}
+
+/** The runs of a task as the hub lists them, newest first, ten a page, with the number of them all. The live channel
+ *  adds new states to the runs shown; a run that begins meanwhile has the pages read so far read again. */
+export function useCiRuns(orgId: string, taskId: string) {
+  const { app, wg, live } = useLiveChecks(taskId);
+  // the newest run the live channel named that the pages did not hold
+  const [begun, setBegun] = useState('');
+  const read = useCallback(
+    (before: string | null) => readCiRuns(app.tasks, orgId, wg ?? '', taskId, before),
+    [app, orgId, wg, taskId],
+  );
+  const list = usePagedList(read, listedRun, begun, wg !== undefined);
+  const { rows, code } = list;
+  const known = useMemo(
+    () => ciRuns(rows?.flatMap((row) => row.entries) ?? [], live, wg ?? '', taskId),
+    [rows, live, wg, taskId],
+  );
+  const newest = known[0]?.run ?? '';
+  if (rows !== null && newest > (rows[0]?.run ?? '') && newest !== begun) setBegun(newest);
+  const runs = useMemo(() => {
+    const byId = new Map(known.map((run) => [run.run, run]));
+    return (rows ?? []).flatMap(({ run }) => byId.get(run) ?? []);
+  }, [rows, known]);
+  const status = code !== null && !list.paging.failed ? 'failed' : rows === null ? 'loading' : 'ready';
+  const load: Load = { status, code };
+  return { load, runs, total: list.total, paging: list.paging, again: list.reload };
+}
+
+/** One run of a task by its ID, null while nobody knows it; `id` null: the address names none. */
+export function useCiRun(orgId: string, taskId: string, id: string | null) {
+  const { app, wg, live } = useLiveChecks(taskId);
   const [attempt, setAttempt] = useState(0);
-  // the outcome of the pull of `key`; another key (task, run, attempt) is loading until its pull ends
-  const key = `${wg ?? ''} ${run ?? ''} ${attempt}`;
-  const [loaded, setLoaded] = useState<Load & { readonly key: string }>({ key: '', status: 'loading', code: null });
+  // the outcome of the read of `key`; another key (task, run, attempt) is loading until its read ends
+  const key = `${wg ?? ''} ${id ?? ''} ${attempt}`;
+  const [loaded, setLoaded] = useState<Load & { readonly key: string; readonly held: readonly EventEntry[] }>({
+    key: '',
+    status: 'loading',
+    code: null,
+    held: [],
+  });
   useEffect(() => {
-    if (wg === undefined) return undefined;
-    let live = true;
-    pullCiChecks(app.tasks, orgId, wg, taskId, run ?? undefined).then(
-      () => live && setLoaded({ key, status: 'ready', code: null }),
-      (failure: unknown) => live && setLoaded({ key, status: 'failed', code: requestErrorCode(failure) }),
+    if (wg === undefined || id === null) return undefined;
+    let shown = true;
+    readCiRun(app.tasks, orgId, wg, taskId, id).then(
+      (held) => shown && setLoaded({ key, status: 'ready', code: null, held }),
+      (failure: unknown) => shown && setLoaded({ key, status: 'failed', code: requestErrorCode(failure), held: [] }),
     );
     return () => {
-      live = false;
+      shown = false;
     };
-  }, [app, orgId, wg, taskId, run, key]);
-  const load: Load = loaded.key === key ? loaded : { status: 'loading', code: null };
-  const select = useMemo(() => selectCiRuns(wg ?? '', taskId), [wg, taskId]);
-  const runs = useStore(select, app.store);
-  // the list shows the newest run of each head; an older one stays reachable by its address
-  const current = useMemo(() => runs.filter((found) => found.replaced_by === null), [runs]);
-  return { load, runs, current, again: () => setAttempt((count) => count + 1) };
+  }, [app, orgId, wg, taskId, id, key]);
+  const current = loaded.key === key ? loaded : null;
+  const load: Load = current ?? { status: id === null ? 'ready' : 'loading', code: null };
+  const run = useMemo(
+    () => ciRuns(current?.held ?? [], live, wg ?? '', taskId).find((found) => found.run === id) ?? null,
+    [current, live, wg, taskId, id],
+  );
+  return { load, run, again: () => setAttempt((count) => count + 1) };
 }
 
 /** What stands in place of the runs: their failed read with "Try again", that they load, or `none`. */
@@ -357,39 +406,78 @@ export function CiNothing({
   );
 }
 
-export function CiTab({ orgId, taskId }: TaskTabProps) {
+/** The frame of the tab. */
+function TabFrame({ status, children }: { readonly status: Load['status']; readonly children: ReactNode }) {
   const { t } = useI18n();
-  const location = useLocation();
-  const run = runParam(location.search);
-  const { load, runs, current, again } = useCiRuns(orgId, taskId, run);
-  const shown = run === null ? current : runs.filter((found) => found.run === run);
-  const items = shown.map((found): RunItem => ({ run: found, org: orgId, tab: location.pathname }));
   return (
     <section
       className="flex min-w-0 flex-col gap-6"
       aria-label={t('ci.title')}
       data-testid="task.ci"
-      data-status={load.status}
+      data-status={status}
     >
-      {run !== null && (
-        <Link
-          to={{ pathname: location.pathname, search: '?tab=ci' }}
-          className={`${LINK} self-start text-sm`}
-          data-testid="ci.all"
+      {children}
+    </section>
+  );
+}
+
+/** The ten newest runs with the hub's number of them all. */
+function NewestRuns({ orgId, taskId, tab }: { readonly orgId: string; readonly taskId: string; readonly tab: string }) {
+  const { t } = useI18n();
+  const { load, runs, total, paging, again } = useCiRuns(orgId, taskId);
+  const items = runs.map((run): RunItem => ({ run, org: orgId, tab }));
+  return (
+    <TabFrame status={load.status}>
+      {items.length > 0 && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
+      {items.length === 0 ? (
+        <CiNothing load={load} again={again} none={t('ci.empty')} />
+      ) : (
+        <Overview
+          total={total}
+          bound={RUNS_COUNTED}
+          more={paging.hasMore}
+          allTo={ciPath(orgId, taskId)}
+          testId="ci.runs.overview"
         >
-          {t('ci.run.all')}
-        </Link>
-      )}
-      {shown.length > 0 && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
-      {shown.length === 0 && (
-        <CiNothing load={load} again={again} none={t(run === null ? 'ci.empty' : 'ci.run.missing')} />
-      )}
-      {run !== null && items.length > 0 && <RunView {...items[0]!} single />}
-      {run === null && items.length > 0 && (
-        <Overview total={current.length} allTo={ciPath(orgId, taskId)} testId="ci.runs.overview">
           <OverviewList items={items} getKey={runKey} Row={RunRow} label={t('ci.title')} testId="ci.runs" />
         </Overview>
       )}
-    </section>
+    </TabFrame>
   );
+}
+
+/** One run alone, the address the CI controller gives (module comment). */
+function OneRun({
+  orgId,
+  taskId,
+  tab,
+  id,
+}: {
+  readonly orgId: string;
+  readonly taskId: string;
+  readonly tab: string;
+  readonly id: string;
+}) {
+  const { t } = useI18n();
+  const { load, run, again } = useCiRun(orgId, taskId, id);
+  return (
+    <TabFrame status={load.status}>
+      <Link to={{ pathname: tab, search: '?tab=ci' }} className={`${LINK} self-start text-sm`} data-testid="ci.all">
+        {t('ci.run.all')}
+      </Link>
+      {run !== null && load.status === 'failed' && <LoadError code={load.code!} testId="ci.failed" retry={again} />}
+      {run === null ? (
+        <CiNothing load={load} again={again} none={t('ci.run.missing')} />
+      ) : (
+        <RunView run={run} org={orgId} tab={tab} single />
+      )}
+    </TabFrame>
+  );
+}
+
+export function CiTab({ orgId, taskId }: TaskTabProps) {
+  const { pathname, search } = useLocation();
+  const id = runParam(search);
+  if (id !== null) return <OneRun key={id} orgId={orgId} taskId={taskId} tab={pathname} id={id} />;
+  return <NewestRuns orgId={orgId} taskId={taskId} tab={pathname} />;
 }

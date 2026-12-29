@@ -1,7 +1,7 @@
 """ADR-1191 section 6 for ADR-1316 P5 (`agent_hub.automerge.reads`): the report of `CANDIDATES` links of
 `POST /v1/device/pr-watch` costs less than `PER_LINK_SECONDS` per link (the median) at a volume like production's. The
 volume, the measured link and the measurement are those of `tests/platform/hub/automerge/reasons_timing.py` (its
-module docstring); each route is measured on its own seed. Marked `timing`: CI runs it without coverage tracing
+module docstring); each route is measured on its own seed. Marked `timing`: it runs only in a measuring run
 (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
