@@ -1287,7 +1287,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_figure": (
             "3c",
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
-            " reservation_counter rows, computed by the job consumption.task_figures (20261229023000_task_figures)",
+            " reservation_counter rows, computed by the job consumption.task_figures (20261229034940_task_figures)",
         ),
         "session_figure_delta": (
             "3c",

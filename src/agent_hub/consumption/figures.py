@@ -1,4 +1,4 @@
-"""The kept consumption figures of each task (ADR-477 section 4, ADR-1191; migration `20261229023000_task_figures`).
+"""The kept consumption figures of each task (ADR-477 section 4, ADR-1191; migration `20261229034940_task_figures`).
 
 `hub.task_figure` holds one row per task with the figures a task list can be ordered by (`ORDERS`), so a page of such a
 list is read from an index of its workgroup and no request adds them up. The trigger of `hub.task` gives a new task its

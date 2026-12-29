@@ -21,7 +21,7 @@
   "writer": ["SELECT", "UPDATE"],
   "notes": {
     "columns": [
-      "one row per task with the figures a task list is ordered by (ADR-477, migration 20261229023000_task_figures)"
+      "one row per task with the figures a task list is ordered by (ADR-477, migration 20261229034940_task_figures)"
     ],
     "indexes": [
       "one per order of the task list; a figure never measured is null and orders as -1"

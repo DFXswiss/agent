@@ -1,4 +1,4 @@
--- 20261229023000_task_figures: the consumption figures of each task in one row, in the orders a task list has
+-- 20261229034940_task_figures: the consumption figures of each task in one row, in the orders a task list has
 -- requires: 0070_task_consumption
 --
 -- `GET /v1/workgroups/{{wg}}/tasks?order=tokens|value|core_time|memory_peak|runtime|equivalent` (ADR-477 section 4)

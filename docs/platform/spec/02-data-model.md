@@ -434,7 +434,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: `id` bigint identity PK, `session_id`, and the ten figures of `session_figure` as the changes not folded yet; index `session_figure_delta_session` (`session_id`).
   - Inserted only by the trigger functions `hub.session_figure_session`, `hub.session_figure_usage`, `hub.session_figure_charge` and `hub.session_figure_operation` (owner's rights, enabled always), and only by a statement that changes a figure; a usage counter that moves to another session takes its figures with it (#3000).
   - Writer gets `SELECT` only; the fold deletes the rows (retention by the job), no export carries them.
-- Table: `task_figure` ([ADR-477](../adr/477-what-every-task-has-consumed.md) section 4, #4196, hub migration `20261229023000_task_figures`)
+- Table: `task_figure` ([ADR-477](../adr/477-what-every-task-has-consumed.md) section 4, #4196, hub migration `20261229034940_task_figures`)
   - Columns: `task_id` uuid PK (FK `task`, deleted with it), `wg_id`, and as bigint `tokens`, `value_micro_usd`, `core_ms`, `memory_peak_bytes`, `runtime_ms`, `equivalent_micro_usd`; `core_ms` and `memory_peak_bytes` are NULL while never measured.
   - Six indexes, one per order of the task list: `wg_id`, the figure descending (one never measured as -1), `task_id` descending.
   - A task gets its row from the trigger `task_figure_task` of `task` (enabled always).
