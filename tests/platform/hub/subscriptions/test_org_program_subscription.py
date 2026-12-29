@@ -2075,6 +2075,8 @@ def test_two_writers_of_the_organization_never_deadlock_on_its_row(desk: Any, mo
     arrived, release = threading.Barrier(2, timeout=10), threading.Event()
     calls, deadlocks, answers = [0], [], []
     winner: list[int] = []
+    # one record of the client, sealed anew by each write: another ID would be refused before the version is compared
+    record_id = uuid7()
     guard, lock_owner = threading.Lock(), records.lock_owner
 
     def at_barrier(connection: Any, owner: UUID, owner_kind: str = records.USER) -> None:
@@ -2096,7 +2098,8 @@ def test_two_writers_of_the_organization_never_deadlock_on_its_row(desk: Any, mo
             release.wait(10)  # held until the other write is seen waiting
 
     def write() -> None:
-        answers.append(_store(studio, _record(studio, scene.device), 0, request_id=request_id))
+        record = _record(studio, scene.device, record_id=record_id)
+        answers.append(_store(studio, record, 0, request_id=request_id))
 
     monkeypatch.setattr(records, "lock_owner", at_barrier)
     writers = [threading.Thread(target=write) for _ in range(2)]
@@ -2635,7 +2638,7 @@ def test_a_login_without_a_subscription_knows_the_primary_record_and_a_way_back_
     stored = _store(studio, first, 0, request_id=_login(studio, admin))
     assert stored.status_code == 200, stored.text
     other = _store(studio, _record(studio, studio.scene.device), 0, request_id=_login(studio, admin))
-    assert other.status_code == 409, other.text
+    assert (other.status_code, other.json()) == OTHER_RECORD
     held = "SELECT id::text, is_primary FROM hub.credential WHERE owner_id = %s AND kind = %s"
     assert studio.rows(held, studio.org, KIND) == [(first["header"]["id"], True)]
     further = _further_program(studio)
