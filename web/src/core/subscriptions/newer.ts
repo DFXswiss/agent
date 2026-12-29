@@ -5,7 +5,7 @@ import type { RequestsContext } from '../requests/client';
 
 /** Whether a hub does not know a field of the request: it names the object that holds the field, here the whole body
  *  (`''`), and nothing else, never the field's name. */
-const unknownField = (error: unknown): boolean =>
+export const unknownField = (error: unknown): boolean =>
   error instanceof HubError &&
   error.code === 'request_invalid' &&
   isRecord(error.detail) &&

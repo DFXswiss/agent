@@ -238,14 +238,24 @@ def store(
     account: Account, record_id: str, put: dict[str, Any], *, own_second: bool = False, same_login: bool = False
 ) -> dict[str, Any]:
     """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind.
-    There the hub takes every new version for a new login unless the write says `same_login` (only the owner's words
-    changed). `put_known` carries what an older hub does not know."""
+    The hub cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's
+    words or the use changed. `put_known` carries what an older hub does not know."""
     path = SECOND_PATH if own_second else f"/v1/subscriptions/{segment(record_id)}"
-    return put_known(account, path, {**put, "same_login": True} if own_second and same_login else put)
+    said = {**put, "same_login": True} if same_login and "address" not in put else put
+    return put_known(account, path, said, NEWER if own_second else NEWER_BY_ID)
 
 
 NEWER = ("compared", "expected_sig", "same_login")
 """The fields of a write an older hub may not know, the newest one first."""
+NEWER_BY_ID = ("same_login", "compared", "expected_sig")
+"""The same of a write by the record's ID, which takes `same_login` last (PR-4098): a hub that knows the others keeps
+comparing by them."""
+
+
+def unknown_field(error: PlatformError) -> bool:
+    """Whether a hub does not know a field of the request: it points at the object that holds the field, here the whole
+    body (`""`), and at nothing else."""
+    return _hub_error(error) == "request_invalid" and error.detail.get("pointers") == [""]
 
 
 def put_known(account: Account, path: str, put: dict[str, Any], newer: tuple[str, ...] = NEWER) -> dict[str, Any]:
@@ -257,7 +267,7 @@ def put_known(account: Account, path: str, put: dict[str, Any], newer: tuple[str
         try:
             return account.call("PUT", path, put)
         except PlatformError as error:
-            if _hub_error(error) != "request_invalid" or error.detail.get("pointers") != [""]:
+            if not unknown_field(error):
                 raise
         put = {field: value for field, value in put.items() if field != name}
     return account.call("PUT", path, put)

@@ -19,6 +19,7 @@
 import { useEffect, useMemo } from 'react';
 import { pullLabel } from '../../../core/pulls/address';
 import { AGE_FILTERS, AUTO_FILTERS, byAge, matchesFilters, needRank, STATE_FILTERS } from '../../../core/pulls/order';
+import { INVOLVED_LIST, LIST_KEY } from '../../../core/pulls/deeplink';
 import { matchesPerson, readPeople, selectLinkPeople } from '../../../core/pulls/person';
 import { featureOn, PULLS_STALE_BY_PERSON, pullsOnePageOn } from '../../../core/work/features';
 import { idOf } from '../../../core/pulls/state';
@@ -27,6 +28,7 @@ import type { FilterDef } from '../../calm/FilterBar';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { InvolvedOfLink } from '../../pulls/InvolvedAll';
 import { type LinkEntry, LinkError, linkKey, LinkRow, LinkState, PULLS_MAX_ROWS, useLinks } from '../../pulls/LinkList';
 import { PullHead } from '../../pulls/PullRow';
 import { useAppEnv } from '../../shell/context';
@@ -39,11 +41,29 @@ import { Levels, type PullsScope, ScopeGate, useLocked } from './parts';
 import { HubAll } from './PullsHubLists';
 
 /** The list as the hub orders, filters and counts it while the feature `pulls_one_page` is on (`HubAll`, ADR-1516
- *  section 12), else the page of before. */
+ *  section 12), else the page of before; with `?list=involved` every task that worked on the link `epoch` and `tag`
+ *  name, which has no page of a pull request (`InvolvedOfLink`). */
 export function PullsAllScreen() {
   const { app } = useAppEnv();
+  const { t } = useI18n();
+  const [list] = useQueryParam(LIST_KEY);
   const List = useStore(pullsOnePageOn, app.store) ? HubAll : All;
-  return <ScopeGate>{(scope) => <List key={scope.wg} scope={scope} />}</ScopeGate>;
+  return (
+    <ScopeGate>
+      {(scope) =>
+        list === INVOLVED_LIST ? (
+          <InvolvedOfLink
+            key={scope.wg}
+            org={scope.org}
+            wg={scope.wg}
+            back={{ to: scope.path(scope.wg), label: t('pulls.all.back') }}
+          />
+        ) : (
+          <List key={scope.wg} scope={scope} />
+        )
+      }
+    </ScopeGate>
+  );
 }
 
 /** What the search matches: the pull request's address (a link without details has none). */

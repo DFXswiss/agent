@@ -111,12 +111,11 @@ test('route:/platform/fleet/:device', async ({ volume }, info) => {
     primary: (current) => current.getByTestId('calm.filter.search'),
     also: ['list:platform.fleet.vms'],
   });
-  // the organizations the device serves, or the sentence that it serves none
+  // the organizations of the device that serves some (`fleet_device_orgs` of the data set): the volume org's own
   await openView(volume, info, {
     id: 'route:/platform/fleet/:device/orgs',
-    path: `${path}/orgs`,
-    ready: (current) =>
-      current.getByTestId('platform-fleet.org-row').first().or(current.getByTestId('platform-fleet.orgs.none')),
+    path: `/platform/fleet/${volume.data.device}/orgs`,
+    ready: (current) => current.getByTestId('platform-fleet.org-row').first(),
     primary: (current) => current.getByTestId('calm.filter.search'),
     also: ['list:platform.fleet.orgs'],
   });

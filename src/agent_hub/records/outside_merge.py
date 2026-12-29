@@ -64,7 +64,10 @@ the one merge executor carries it out.
 **Whose pull request** (the owner's decision of 2026-12-26, `agent_hub.automerge.admins`): the hub asks for the merge
 only of a pull request an admin's task created (`admins.OUTSIDE`); every other one is kept `held:not_admin` for a
 person, since no merge order reaches outside the core repositories. Such a pull request leaves draft only by the Ready
-check H3e on a session's request (`agent_hub.records.outside_ready`), never by the hub's own decision.
+check H3e on a session's request (`agent_hub.records.outside_ready`), never by the hub's own decision. A pull request of
+a person whose pull requests the hub merges at once (the owner's decision of 2026-12-28, `owners.OUTSIDE`, fact
+`from_owner`) is no longer held for a protected path or as `not_admin`; a fork still is (`LEFT_TO_A_PERSON`, decision D3
+of ADR-695).
 
 Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.automerge.selfmerge` nor
 `Conditions.self_merge` and answers the conditions without it (`SELF_MERGE`); the to-do of #2558 replaces that with the
@@ -91,7 +94,7 @@ from psycopg.types.json import Jsonb
 from agent_hub import github_access, personwaits
 from agent_hub.attention.pulls import only_a_person
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.automerge import admins, holds, hubfacts
+from agent_hub.automerge import admins, holds, hubfacts, owners
 from agent_hub.automerge.conditions import CHECKS, Conditions, Facts
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
@@ -174,8 +177,12 @@ BUILD_DUE: LiteralString = (
     " AND (p.merge_built_at IS NULL OR p.merge_built_at < p.updated_at OR (p.merge_built_at < %(stale)s"
     " AND NOT (p.merge_head IS NOT DISTINCT FROM p.head_sha AND ((p.merge_failure IS NULL"
     " AND p.merge_asked IS NOT DISTINCT FROM p.head_sha AND " + LIVE + ")"
-    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:person', 'held:stage',"
-    " 'held:asked')"
+    " OR COALESCE(p.merge_failure, '') IN ('held:release_base', 'held:stage', 'held:asked')"
+    " OR (COALESCE(p.merge_failure, '') = 'held:person' AND NOT ("
+    + owners.NAMED_SINCE
+    + " AND "
+    + owners.OUTSIDE
+    + "))"
     " OR (COALESCE(p.merge_failure, '') = 'held:waits_for' AND " + personwaits.WAITS + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:earlier_open' AND " + holds.OUTSIDE + ")"
     " OR (COALESCE(p.merge_failure, '') = 'held:not_admin' AND NOT " + admins.OUTSIDE + ")))))"
@@ -191,7 +198,11 @@ rebuilt for its age, only once the row changed (the review findings of #2558 and
 request (`held:earlier_open`) is rebuilt for its age once that one is no longer open (`holds.OUTSIDE`), one held for a
 person (`held:waits_for`) once a person ended the wait (`agent_hub.personwaits`), and one of no
 admin (`held:not_admin`) once its person is an admin (`admins.OUTSIDE`), so a long wait spends none of the hour's
-builds."""
+builds. A build held for a person (`held:person`) is rebuilt for its age once, when its pull request comes from a person
+whose pull requests the hub merges at once (`owners.OUTSIDE`) and that person was named after the build
+(`owners.NAMED_SINCE`): for such a person a protected path no longer waits for one (the owner's decision of 2026-12-28,
+`agent_hub.automerge.owners`). A build held after the naming (a fork, a base outside the list) stays with a person, so
+it is not rebuilt for its age again."""
 HELD_FOR_GOOD = ("held:release_base", "held:person", "held:stage", "held:asked")
 """The holds of a build `BUILD_DUE` rebuilds only once the row changed: none changes while the head and the read stay
 (the base of the build, the verdict `person` of a head in no class, the stage of the profile the build's trusted state
@@ -220,14 +231,26 @@ ROW: LiteralString = (
     + admins.OUTSIDE
     + ", "
     + personwaits.WAITS
-    + ", p.merge_asked FROM hub.pull_record_pull p"
-    " WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
+    + ", p.merge_asked, "
+    + owners.OUTSIDE
+    + " FROM hub.pull_record_pull p WHERE p.org_id = %s AND p.repo = %s AND p.number = %s"
 )
 """The row of a pull request (`pull_record_pull_key`) with its build, the hub's read and the merge blockers of its
 Review 1 and Review 2 that decide for its head (`outside.BLOCKERS_1`; null without a record), and
 whether an earlier pull request its text names is open (`holds.OUTSIDE`), whether it comes from an admin
-(`admins.OUTSIDE`), whether it waits for a person (`personwaits.WAITS`) and the head the merge
-executor was asked for."""
+(`admins.OUTSIDE`), whether it waits for a person (`personwaits.WAITS`), the head the merge
+executor was asked for and whether it comes from a person whose pull requests the hub merges at once
+(`owners.OUTSIDE`, `OWNED`)."""
+OWNED = 17
+"""The index of `owners.OUTSIDE` in a row of `ROW`."""
+
+
+def _owned(row: Any) -> bool:
+    """The row of `ROW` names a pull request of a person whose pull requests the hub merges at once; a shorter row (of
+    a caller that reads no such column) names none."""
+    return len(row) > OWNED and row[OWNED] is True
+
+
 CANDIDATES: LiteralString = (
     "SELECT id FROM hub.pull_record_pull WHERE merge_head IS NOT NULL AND merge_failure IS NULL AND state = 'open'"
     " AND merge_built_at >= %(fresh)s AND merge_head = head_sha AND merge_asked IS DISTINCT FROM head_sha"
@@ -308,6 +331,7 @@ def facts_of(row: Any, now: datetime) -> Facts | None:
         waits_for=row[15] is True,
         earlier_open=row[13] is True,
         from_admin=row[14] is True,
+        from_owner=_owned(row),
     )
 
 
@@ -365,26 +389,29 @@ def named(codes: tuple[str, ...]) -> str:
 def _left_to_a_person(row: Any, repo: str) -> bool:
     """Whether the hub never merges the head of the `ROW` row by itself, whatever else is open: a release base of the
     build or of the newest read, a head the hub asked for before, a pull request the assessment never lets the hub merge
-    unattended (no admin's, in no class, a pair of branches off the profile's path) and one of `BY_A_PERSON`. The build
-    is judged as of its own time, so its age says nothing; without its facts only the first two and the admin count. A
-    file of the profile that did not read decides no pair of branches and no allowed base yet, but a head of a fork and
-    a protected path stay with a person whatever it says."""
+    unattended (no admin's or owner's, in no class, a pair of branches off the profile's path) and one of `BY_A_PERSON`.
+    The build is judged as of its own time, so its age says nothing; without its facts only the first two and the admin
+    or owner count. A file of the profile that did not read decides no pair of branches and no allowed base yet, but a
+    head of a fork, and a protected path of a pull request of no owner (`owners`), stay with a person whatever it
+    says."""
     read = row[10] if isinstance(row[10], Mapping) else {}
     if row[16] == row[1] or released(str(row[3] or "")) or released(str(read.get("base_ref") or "")):
         return True
     fresh = (*row[:5], None, row[6], row[6], *row[8:])
+    owned = _owned(row)
     try:
         facts = None if row[6] is None else facts_of(fresh, row[6])
         if facts is None:
-            return row[14] is not True
+            return row[14] is not True and not owned
         found, codes = judged(fresh, repo, row[6])
     except (
         Exception
     ):  # the build of another version of the hub may fail in any way to read here: the page still answers
         LOG.warning("records.outside_merge facts of row=%s do not read", row[8], exc_info=True)
-        return row[14] is not True
+        return row[14] is not True and not owned
     if any(rule.code == "stage" and rule.outcome == "unknown" for rule in found.rules):
-        return row[14] is not True or facts.fork or facts.protected
+        # a fork stays with a person for everybody, a protected path only for a pull request of no owner
+        return (row[14] is not True and not owned) or facts.fork or (facts.protected and not owned)
     return found.authorization != "unattended" or not merge_contract.BY_A_PERSON.isdisjoint(codes)
 
 
@@ -404,7 +431,7 @@ def merger_of(connection: Any, org: UUID, pull: store.Outside) -> str | None:
 
 def _withheld(found: merge_contract.Assessment) -> str:
     """The reason of an assessment without a failing rule that does not let the hub merge (`engine.withheld`)."""
-    own = found.stage != "feature" or found.provenance.get("from_admin") is True
+    own = found.stage != "feature" or any(found.provenance.get(name) is True for name in merge_engine.AUTHORS)
     return merge_engine.withheld(found.verdict, own)
 
 

@@ -966,6 +966,12 @@ The platform never writes an allowed-signers list: the line of a retired approva
     With one of the parameters a page instead (§1 Pagination), `state` `live` or `ended`, `cut` false, and on the first page `total`, bounded: 10001 means more than 10000.
     Only an admin appoints and ends one, never a session (`403 mode_needs_instruction`); the person is an active member (`400 request_invalid` at `/person_id`); the same live manager again and ending an ended one change nothing.
     Ending one takes the right at once and ends no grant the manager set; audit `org.merge_manager` and `org.merge_manager_end {person_id}`; read audit `read.org.merge_managers`
+- Endpoint: `GET /v1/orgs/{org}/merge-owners` / `PUT /v1/orgs/{org}/merge-owners` **(ADR-695 addendum of 2026-12-28, contracts/changes/ORG-MERGE-OWNERS.md)**
+  - Right: org:member / org:admin
+  - Request → Response: `?limit=` (optional, 1-100) → `{owners:[{person_id, merges, counts, set_by, set_at}], total}` / `{person_id, merges}` → the same answer: the persons whose finished pull requests the hub merges at once, without the holds `not_admin`, `not_eligible` and `protected_path` (`hub.org_merge_owner`); the current ones first, at most 100.
+    `counts` is true while the row is not ended and its person is an active admin of the organization; only such a row counts.
+    Only an admin names or ends one, never a session (`403 mode_needs_instruction`); `merges` true names only an active admin (`400 params_invalid` at `/person_id`); the same value again changes nothing.
+    A change sends the frame `pulls`; audit `org.merge_owner {person_id, before_merges, merges}`; read audit `read.org.merge_owners`
 - Endpoint: `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` **(contracts/changes/HUB-MERGE-REQUESTS.md, only while the switch `merge_requests` is on)**
   - Right: wg:read
   - Request → Response: → `{repo, number, head_sha, base, state, stage, judged, assessed_at, done, points}`: every condition of the hub's merge of the pull request at its current head as a tree of at most three levels with at most ten entries each.
@@ -1926,6 +1932,10 @@ for the Claude subscriptions the releases of the one rule (`shared.released_in`;
 platform device), for the second the organization's records of the pinned kind while their use names it
 (`shared.org_held`), the primary one on every device and a further one only on a device whose runner
 opens further records (`model.program_records`, ADR-1882).
+A released record counts only while the hub's verdict verifies it (`agent_hub.subscriptions.verdict`), judged as the access decision on that device judges it: with the verified platform state on a platform device, without it on every other one.
+A model a person chose is asked of the catalog as the decision asks for it: an access kind that does not allow it opens nothing for the session, and an own access of that kind bars the organizations' records all the same.
+A session bound to a provider family walks that family alone.
+The catalog names no model of the second program and bars none of its accesses.
 The order in which the access decision walks the records plays no part.
 While the owner has an own access of the walk - an own subscription that may serve, for `auto` also the own API key - the organizations' records count only where the session may cross (the setting `fallback_own_to_dfx` or the task's consent), as in the access decision (ADR-818 section 2).
 For a session of an admin's private organization (ADR-1907 section 2, #2397, `reach.subscriptions` with `private`), while the
@@ -3658,7 +3668,8 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
     deleting the record sets `removed_at` and clears `claimed` of the row - the hub never deletes the row (E-66), the credential row itself goes by the existing delete; `author` = the user or the user's own-identity agent (its key, certificate checked under the user's identity; ADR-082 §9.5);
     `account_ref` only for `claude_subscription` and `openai_subscription` (else `400 params_invalid`): the account behind the sealed token, `409 subscription_duplicate_account` and nothing stored when it is already a subscription of the same kind of one of the caller's organizations (HOT-39, ADR-081 §8);
     `address` and `addresses` only for the two subscription kinds (ADR-1892 §6e, as for `PUT /v1/subscriptions/{id}`): `address` is required (not with `same_login`), else `400 request_invalid` at `/address` with `detail.reason` `address_required`, and `addresses` for the owning organization of an organization's record;
-    `same_login` (PR-3381, only `true`) only for a new version of an `openai_subscription` (else `400 params_invalid`): the owner's client says that only the owner's words changed, so the write ends no used-up mark and no block, keeps the stored addresses, names none itself and decides no access again; such a write without `account_ref` leaves the account the last upload named;
+    `same_login` (PR-3381, only `true`) only for a new version of a `claude_subscription` or `openai_subscription` (else `400 params_invalid`): only the owner's words changed, says the owner's client, so the write ends no used-up mark and no block, keeps the stored addresses, names none itself and decides no access again;
+    such a write without `account_ref` leaves the account the last upload named;
     without it every new version is a new login, except an upload that names the account of the stored one;
     kind `kas` while both switches `org_kas` and `org_subscriptions` are on: `403 forbidden` with `detail.reason` `org_owned` (the KAS login is the organization's, `PUT /v1/orgs/{org}/kas`; a stored own record stays readable, deletable and rotated, ADR-418 as amended on 2026-12-23)
 - Endpoint: `DELETE /v1/me/credentials/{kind}`
@@ -3931,6 +3942,7 @@ Read log `read.subscription.limits` |
 `address` (the account's address sealed under the owner's credential key, 04-crypto.md §4.4d) is required for a new record, and `addresses` for the owning organization of a new one and every organization `use` newly names (ADR-1892 §6e): a missing one is `400 request_invalid` at `/address` or `/addresses` with `detail.reason` `address_required`, and nothing is stored;
 the optional `expected_sig` is the signature of the stored record the caller opened: another record of the same version, and none at all, is `409 version_conflict` like another version;
 the optional `compared` `{id,version,sig}` names the other record of the same owner the caller compared this one with (one account, one record, ADR-1882): when it is another one by now, or gone, the write is `409 version_conflict` with `detail.compared`, its ID, judged under the same lock;
+the optional `same_login` (only `true`, `400 params_invalid` with `expected_version` 0 or `address`) says that the login stayed, so a claim on its renewal goes along;
 a person's primary record is written here with its `use` alone, else `403 forbidden` (`PUT /v1/me/credentials/{kind}` takes it): the record is no primary one any more from then on, its reading and its used-up limits stay with it, and no other record becomes one (ADR-1882 as amended on 2026-12-28);
 `expected_sig` is compared before that, and a repeat of the stored bytes seals no use and is `409 version_conflict` while the record has its mark; in both cases nothing is stored and the record keeps its mark;
 a renewal of the login on a device never holds the write back, the device writes it by the ID (05-runner.md §10.6); at most 200 records per user of each agent program, the primary one included (`size_exceeded`; 40 until 2026-12-04).
@@ -4143,6 +4155,8 @@ over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/c
 attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
 when its process ended before (the job `scheduler.reschedule`).
+A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}` with a request, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
+The task row of such an orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);
 a record that shows an open question or approval (`needs_decision/question`, `needs_decision/approval`) does not hold back `task.failed` (ADR-076 addendum 2026-12-14);
@@ -4360,7 +4374,7 @@ device_not_assigned` for any other device), which stores the login as the organi
 under that key (`PUT /v1/device/credentials/{org}/openai_subscription` with the `request_id`).
 The sealed body may name `subscription_id`, `name` and `note` (ADR-1882 as amended on 2026-12-24); `slot` is then that ID, and without it the login is the owner's primary record's.
 The slot is a stored `openai_subscription` record of the owner, the sender's own or the organization's, or the ID of a new further one - for an organization while the switch `org_program_subscriptions` is on -, never that of a removed one; any other is `400 request_invalid` (`/slot`), a new one beyond the 200 of its program `size_exceeded` (`second_program_full`).
-The hub stores such a login only for a device that announced `model.program_records`, for a person's further one `model.program_personal` (`409 peer_outdated` with `detail.devices` otherwise), because an older runner would write it into the primary record.
+The hub stores a login with a `slot` only for a device that announced `model.program_records`, for a person's one, also the primary one, `model.program_personal` (`409 peer_outdated` with `detail.devices` otherwise), because an older runner would write it into the primary record or refuse it; the login without a `slot` still goes to that device.
 The device stores a further one with `PUT /v1/device/subscriptions/{id}`, the primary one as above; the request is bound to its record, so it creates one once; no login creates a removed record again.
 
 A `github.release_review {text, signature, key}` (ADR-1821 section 7) is the GitHub approval of a release of
@@ -6451,10 +6465,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The claim ends with that write, and with every write that may store another login (ADR-092 §2).
 - Endpoint: `POST /v1/device/renewal-claims`
   - Right: device eligible for the owner's CK (else `403 forbidden`)
-  - Request → Response: `{owner_id,subscription_id,version,returned?}` → `{claimed}`: the device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider (ADR-092 §2, `agent_hub.credentials.claims`).
+  - Request → Response: `{owner_id,subscription_id,version,returned?,claim_id?}` → `{claimed,claim_id?}`: the device claims the renewal of a stored subscription login of either agent program, primary or further, right before it asks the provider (ADR-092 §2, `agent_hub.credentials.claims`).
     `claimed: true` only for the device `quota_poll_owners` names, on exactly the stored version, while no other device holds a claim of the last 15 minutes on the record, nor one of the last 24 hours on the login it still holds; the same device may claim again.
     `claimed: false` changes nothing, and the device asks the provider for nothing.
-    `returned: true` gives the device's claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.
+    A granted claim has a `claim_id` of its own.
+    `returned: true` with that `claim_id` gives exactly that claim back, because its request brought no new login or was not made: `claimed: false`, the next elected device may claim at once, and the device may no longer write by that claim.
+    A return that arrives after the device claimed again changes nothing; one without `claim_id`, of an older runner, ends the claim the device holds.
     Audit: the generic row of the request
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed
@@ -7378,7 +7394,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     `subscription_unknown` (the constant true, only to a hub with `subscriptions.usage_unknown`): a subscription the runner cannot name may have served them; the hub keeps the access kind `unknown`
   - Effect: `usage_counter` += delta; token charge (`12-billing.md` §4)
 - `item_kind`: `quota`
-  - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8)
+  - Body: `{owner_id,windows:[{window,used_percent,resets_at,severity}],fetched_at,account_ref?}` (`account_ref`: the account behind the measured token, only to a hub with `subscriptions.api >= 3`, with `family` `>= 11`; HOT-39, ADR-081 §8; with `read_copy` it is named only while the stored record is that copy)
     or `{owner_id,unavailable:true,fetched_at}` (the usage endpoint refused the token, KOR-05); either form may carry `need:{cause,blocker}` (only to a hub with `subscriptions.api >= 4`;
     SUB-NEED, 05-runner.md §10.6a): kept in `subscription_need` for the record (the further subscription, else the owner's primary record), a new `blocker` notifies the owner (`subscription.attention`), a report without it that is not older clears it; with `subscription_id` (KOR-69, only to a hub whose state carries `subscriptions.api`) the reading of that further subscription
     or, with `subscriptions.outcomes`, `{owner_id,failure,fetched_at}` with the optional `subscription_id` and `family` (ADR-1892 §6d): the measurement gave no reading, `failure` one of `rate_limited`, `unreachable`, `provider_error`, `invalid_answer`, `no_windows`, `unopened`, `no_login`; kept in `subscription_failure` until the next reading, and nothing else changes

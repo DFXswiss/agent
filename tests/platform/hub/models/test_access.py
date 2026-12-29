@@ -22,14 +22,14 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
-from agent_hub.device.features import MODEL_ACCESS_ORDER, PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import AGENT_CODEX, MODEL_ACCESS_ORDER, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.entries import entry_hash
 from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models.access import FILE, FREE, MISSING, OPERATOR, SHARED, UNUSABLE, USED_UP, Order, Settings, Step
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import settings
 from agent_hub.subscription_kinds import BY_KIND, SUBSCRIPTIONS
-from agent_hub.subscriptions import summary
+from agent_hub.subscriptions import opening, summary
 from agent_hub.subscriptions.shared import OPENS, usable_by, walk_kinds
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
@@ -1024,18 +1024,21 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     assert _candidates(keys, session)[fable_full]["reason"] == "used_up"
     # nothing is eligible: the session waits for the earliest release - the end of the deferral of the deferred one
     assert waits == Order("subscription", SHARED, deferred, T0 + limits.DEFER, False)
-    # ... or, with a deferral that ends later, on the used-up subscription with the earliest release
+    # ... or, with a deferral that ends later, on the used-up subscription with the earliest release; it looks again
+    # before it, at the next try of the one used up for a time nobody knows (`Step.again`) - the time it waited for
+    # already, which stands (`recheck`)
     keys.execute("UPDATE hub.access_limit SET until = %s WHERE access_key = %s", LATER, deferred)
     waits = _decide(keys, session, T0)
     assert _candidates(keys, session)[deferred]["until"] == format_time(LATER)
-    assert waits == Order("subscription", SHARED, fable_full, soon, False)
-    assert _current(keys, session)[4] == {"until": format_time(soon), "dfx_choice": False}
+    again = T0 + limits.DEFER
+    assert waits == Order("subscription", SHARED, fable_full, again, False)
+    assert _current(keys, session)[4] == {"until": format_time(again), "dfx_choice": False}
     # no known release at all: the session waits on the used-up one until the time of the next try - never no access
     # for a subscription that is only used up (2026-12-14)
     _settings(keys, "subscription")
     used = [full, fable_full, refusing, refused, throttled, login, blocked, deferred, exhausted]
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", used)
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, unknown, T0 + limits.PROBE, False)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, unknown, again, False)
     # no subscription that serves the session at all: no access
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", unknown)
     assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)
@@ -1308,16 +1311,20 @@ def _account(keys: Keys, *records: str) -> None:
 
 def _own_login(keys: Keys, kind: str, *opens: str) -> tuple[str, str]:
     """The writer's own subscription of `kind` and a session pinned to its program, on a device that announced `opens`
-    of the features for the second program's other logins (`shared.OPENS`): `(session, record)`. The caller unbinds the
-    settings."""
+    of the features for the second program's other logins (`shared.OPENS`): `(session, record)`. It is the only device
+    of the organization that runs sessions, as the model picker asks them all. The caller unbinds the settings."""
     settings.bind(keys.hub.config)
     writer, entry = keys.bill.scene.writer.id, BY_KIND[kind]
     keys.execute(
         "UPDATE hub.device SET features = array(SELECT f FROM unnest(features) f WHERE f <> ALL(%s::text[]))"
         " || %s::text[] WHERE id = %s",
-        list(OPENS),
-        list(opens),
+        [*OPENS, AGENT_CODEX],
+        [*opens, AGENT_CODEX],
         keys.device.id,
+    )
+    keys.execute(
+        "UPDATE hub.wg_device SET unassigned_seq = assigned_seq + 1 WHERE device_id = %s AND unassigned_seq IS NULL",
+        keys.issuer.id,
     )
     _record(keys, writer, kind)
     session = _session(keys)
@@ -1411,6 +1418,30 @@ def test_a_duplicate_of_a_persons_released_subscription_serves_from_it(
         serves = opens or subscription_kind in walk_kinds()  # those every device opens
         own_stays = Order("subscription", "own"), {True}
         assert found == ((Order("subscription", SHARED, lent), {False}) if serves else own_stays)
+    finally:
+        settings.unbind()
+
+
+@each_kind()
+def test_a_duplicate_stays_while_no_device_opens_the_credentials_of_the_releasing_member(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """Review 2 of #3707: the released record of the same account is verified and the device announced the feature, but
+    it holds no key of the member who released it, so the walk refuses that record there. The own login stays then, in
+    the decision and in the picker: skipped before, its owner's session had no access at all."""
+    try:
+        session, own = _own_login(keys, subscription_kind, PROGRAM_PERSONAL)
+        writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+        lent = _further(keys, reader, 20, kind=subscription_kind)
+        _account(keys, own, lent)
+        family = None if subscription_kind in walk_kinds() else BY_KIND[subscription_kind].family
+        keys.execute("UPDATE hub.org_member SET consented = false WHERE principal_id = %s", reader)
+        with keys.hub.pool.connection() as connection:
+            found = opening.substitutes(connection, UUID(writer), family, lambda: None)
+            assert [item.owner for item in found] == [reader]
+            assert opening.yields_on(connection, UUID(writer), family, [keys.device.id], lambda: None) == frozenset()
+        assert _decide(keys, session, T0) == Order("subscription", "own")
+        assert _own_offered(keys, subscription_kind) == {True}
     finally:
         settings.unbind()
 

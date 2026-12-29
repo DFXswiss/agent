@@ -269,17 +269,28 @@ export async function readById(context: RequestsContext, id: string, second: boo
   }
 }
 
+/** The fields of a write by the record's ID an older hub may not know, the newest one first: `same_login` came last there
+ *  (PR-4098), so a hub that knows the others keeps comparing by them. */
+const NEWER_BY_ID: readonly string[] = ['same_login', 'compared', 'expected_sig'];
+
 /** Writes a new version of a subscription by its ID, only over the record `only` names (its signature, and the other
  *  record it was compared with): a record deleted and created again has the same ID and may have the same version. A hub
- *  from before compares the version alone (`putKnown`). */
+ *  from before compares the version alone (`putKnown`). `sameLogin`: only the owner's words or the use changed, which
+ *  the hub cannot see in the sealed record. */
 export async function writeById(
   context: RequestsContext,
   id: string,
   body: Readonly<Record<string, unknown>>,
+  sameLogin: boolean,
   { sig, compared }: Only,
 ): Promise<void> {
-  const put = { ...body, expected_sig: sig, ...(compared !== undefined && { compared }) };
-  await putKnown(context, `/v1/subscriptions/${encodeURIComponent(id)}`, put);
+  const put = {
+    ...body,
+    expected_sig: sig,
+    ...(compared !== undefined && { compared }),
+    ...(sameLogin && { same_login: true }),
+  };
+  await putKnown(context, `/v1/subscriptions/${encodeURIComponent(id)}`, put, NEWER_BY_ID);
 }
 
 /** Writes a new version of the user's own login of the second provider by its `kind`, the one route the hub takes it on,

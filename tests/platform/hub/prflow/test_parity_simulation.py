@@ -50,7 +50,7 @@ from agent_hub.coordinator import light
 from agent_hub.prflow import facts, parity, parity_store, parity_waits, plan, routes
 from agent_hub.prflow.events import View
 from agent_hub.prflow.parity import Change, History, Intent, Review, Run
-from agent_hub.prflow.parity_waits import Drive, Row, Standing
+from agent_hub.prflow.parity_waits import Drive, Link, Row, Standing
 from agent_hub.prflow.runs import CLOCKS, RED
 from tests.platform.hub.automerge.test_conditions import PASSING
 
@@ -689,7 +689,7 @@ class Coordinated(World):
 
     def drive(self) -> Drive:
         heads = {self.head, *self.left}
-        return Drive.of(self.rows_kept, 7, heads, ((7, AT - timedelta(hours=1), None),))
+        return Drive.of(self.rows_kept, 7, heads, (Link(7, AT - timedelta(hours=1)),))
 
     # --- the starts GitHub refuses, and the runs without an event
     def write(self, place: int, key: str) -> None:

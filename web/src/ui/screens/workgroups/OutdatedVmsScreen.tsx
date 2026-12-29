@@ -2,11 +2,13 @@
 // section 7.2, ADR-093): a row per hold of each VM (one row for a VM nothing holds), per paused session that moves along
 // and per session that continues without the state of the old VM. `?vm=` and `?kind=` choose one VM and one of these
 // kinds, as the row of the workgroup and the confirmation of "Switch now" link them. The hub serves the switch status
-// with the devices of the workgroup, whole. The first row of each VM the filter shows offers "Switch now" (`VmSwitchDialog.tsx`), as the
-// row of the workgroup does for the first ten VMs; the hub refuses members without administration rights.
+// with the devices of the workgroup, whole. The first row of each VM that the filters and the search leave offers "Switch
+// now" (`VmSwitchDialog.tsx`) unless the VM switches already, as the row of the workgroup does for the first ten VMs; the
+// hub refuses members without administration rights.
 import '../../../core/i18n/lazy/workgroups';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useParams } from 'react-router-dom';
+import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { requestErrorCode } from '../../../core/requests/client';
 import { loadWorkgroupDevices } from '../../../core/tasks/placement';
 import {
@@ -35,11 +37,25 @@ type Listed = { readonly vm: OutdatedVm; readonly key: string } & (
   | { readonly kind: 'without'; readonly item: WithoutState }
 );
 
-/** `onSwitch`: "Switch now" of the VM, on the first of its rows the chosen kind shows, unless it switches already. */
+/** `onSwitch`: "Switch now" of the VM, on the first of its rows the page shows, unless it switches already. */
 type Entry = Listed & { readonly onSwitch: ((vm: OutdatedVm) => void) | null };
 
-/** The rows of the VMs in the order of the hub; `kind`: the one the filter shows, '' for every one. */
-function entriesOf(vms: readonly OutdatedVm[], kind: string, choose: (vm: OutdatedVm) => void): readonly Entry[] {
+/** What the search matches: the VM and the session of the row. */
+const textOf = (row: Listed): string =>
+  [
+    row.vm.vm_id,
+    row.kind === 'held' ? (row.hold?.session_id ?? '') : '',
+    row.kind === 'moves' ? row.session : '',
+    row.kind === 'without' ? row.item.session_id : '',
+  ].join(' ');
+
+/** The rows of the VMs in the order of the hub; `shows`: whether the page shows a row with its filter and its search,
+ *  the first such row of a VM offers "Switch now". */
+function entriesOf(
+  vms: readonly OutdatedVm[],
+  shows: (row: Listed) => boolean,
+  choose: (vm: OutdatedVm) => void,
+): readonly Entry[] {
   return vms.flatMap((vm): Entry[] => {
     const { holds, sessions, without_state: without } = vm.upgrade;
     const key = (of: VmKind, id: string) => `${vm.device_id}.${vm.vm_id}.${of}.${id}`;
@@ -63,7 +79,7 @@ function entriesOf(vms: readonly OutdatedVm[], kind: string, choose: (vm: Outdat
         key: key('without', item.session_id),
       })),
     ];
-    const first = vm.upgrade.status === 'switching' ? -1 : listed.findIndex((row) => kind === '' || row.kind === kind);
+    const first = vm.upgrade.status === 'switching' ? -1 : listed.findIndex(shows);
     return listed.map((row, index): Entry => ({ ...row, onSwitch: index === first ? choose : null }));
   });
 }
@@ -121,7 +137,7 @@ function EntryRow({ item: entry }: RowProps<Entry>) {
 export function OutdatedVmsScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [read, setRead] = useState<{
     readonly wg: string;
     readonly vms: readonly OutdatedVm[] | null;
@@ -152,18 +168,12 @@ export function OutdatedVmsScreen() {
   const found = read?.wg === wg ? read : null;
   const vms = found?.vms ?? null;
   const [kind] = useQueryParam(KIND_KEY);
-  const items = useMemo(() => entriesOf(vms ?? [], kind, (vm) => setChosen({ vm, address })), [vms, kind, address]);
+  const [query] = useQueryParam(SEARCH_KEY);
+  const items = useMemo(() => {
+    const shows = (row: Listed) => (kind === '' || row.kind === kind) && searchMatches(textOf(row), query, locale);
+    return entriesOf(vms ?? [], shows, (vm) => setChosen({ vm, address }));
+  }, [vms, kind, query, locale, address]);
   const view = { answer: vms, error: found?.code ?? null, reload: () => setVersion((n) => n + 1) };
-  const text = useCallback(
-    (entry: Entry) =>
-      [
-        entry.vm.vm_id,
-        entry.kind === 'held' ? (entry.hold?.session_id ?? '') : '',
-        entry.kind === 'moves' ? entry.session : '',
-        entry.kind === 'without' ? entry.item.session_id : '',
-      ].join(' '),
-    [],
-  );
   const filters = useMemo(
     (): readonly FilterDef[] => [
       {
@@ -191,7 +201,7 @@ export function OutdatedVmsScreen() {
         getKey={entryKey}
         Row={EntryRow}
         rowAttributes={attributesOf}
-        text={text}
+        text={textOf}
         ready={vms !== null}
         intro={<StaleFailure read={view} {...READ} />}
         empty={

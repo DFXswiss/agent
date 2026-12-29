@@ -21,9 +21,10 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   file list shows only their sum, so a workflow file changed and taken back may still be refused. Only when GitHub
   refuses a write with `WRITE` and names the missing permission `workflows` (`workflows_refusal`: the merge call's
   refusal and the enqueue's error alike) does the writer write exactly once more, with `WORKFLOWS`, at the same pinned
-  head. A lasting refusal of that token, or GitHub's second refusal naming `workflows`, is `policy.WORKFLOWS_REFUSED`; a
-  passing refusal of the token is `unclear`, nothing written. An unclear first answer (a timeout, a `5xx`, the rate
-  limit) and a refusal for another reason never lead to it.
+  head. The token of that write is asked where it is sent, also again after a `401`; a lasting refusal of it there, or
+  GitHub's second refusal naming `workflows`, is `policy.WORKFLOWS_REFUSED`; a passing refusal of the token is
+  `unclear`, nothing written. Only GitHub's own text (`message` as a string) is read for those words. An unclear
+  first answer (a timeout, a `5xx`, the rate limit) and a refusal for another reason never lead to it.
 - **The merge.** `PUT /repos/{repo}/pulls/{number}/merge` with `sha` the pinned head and the assessment's method:
   GitHub merges only that head (`409` for a moved head), so the hub never merges what it did not assess. `200` with a
   merge commit is `merged`; a refusal (`403`, `404`, `405`, `409`, `422`) is `refused` with `http_<status>`, one that
@@ -34,14 +35,15 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   nothing was written, and the executor puts the request back without an attempt.
 - **A base with a merge queue** (ADR-1471): GitHub refuses the direct merge (`405` naming the merge queue); the writer
   then enqueues the pull request with its pinned head (GraphQL `enqueuePullRequest`, `expectedHeadOid`), which is
-  `enqueued`; an error of the mutation is `enqueued` too when GitHub's own read then shows the pull request in the
-  queue (`queued`), and `refused` (`queue_refused`) when it shows it is not there; an error that names the missing
-  permission `workflows` leads to the one write more of `_again` after an enqueue with `WRITE` and is
-  `policy.WORKFLOWS_REFUSED` after one with `WORKFLOWS`. Once the mutation was sent, an answer
-  that did not come (a timeout, a `5xx`, the rate limit, a read that failed) is `enqueued` with the code `unclear`:
-  GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether the pull request
-  waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
-  enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
+  `enqueued`; an error that names the missing permission `workflows` is GitHub's definite refusal, classed with no
+  read: the one write more of `_again` after an enqueue with `WRITE`, `policy.WORKFLOWS_REFUSED` after one with
+  `WORKFLOWS`. Any other error of the mutation is `enqueued` too when GitHub's one read then shows the pull request in
+  the queue (`queued`), and `refused` (`queue_refused`) when it shows it is not there, so a merge reads the pull request
+  at most twice. A token the source refuses for the mutation means it was not sent (`TokenRefused`). Once the mutation
+  was sent, an answer that did not come (a timeout, a `5xx`, the rate limit, a read that failed) is `enqueued` with the
+  code `unclear`: GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether
+  the pull request waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that
+  before it ends an enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
   else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
 
@@ -96,9 +98,13 @@ WORKFLOWS_TOKEN_REFUSALS = frozenset({"token_permission_missing", "token_not_gra
 organization's own installation answers too (`github_access.InstallationTokens`). Never `scope_refused`, which the
 latter also answers to a `5xx`, a rate limit or a malformed answer. For `WORKFLOWS` such a refusal decides only when a
 token of `WRITE` is given (`AppWriter._granted`): then the permission `workflows` is the one missing (`_chosen`)."""
-_WORKFLOWS_WORDS = re.compile(r"without\s+`?workflows?`?\s+permission", re.IGNORECASE)
+_WORKFLOWS_WORDS = re.compile(
+    r"\brefusing to allow a GitHub App to create or update workflow\b[^\n]*?\bwithout `?workflows`? permission\b",
+    re.IGNORECASE,
+)
 """GitHub's words of a refusal for the missing permission `workflows`, in REST and GraphQL alike: "refusing to allow a
-GitHub App to create or update workflow `.github/workflows/<name>` without `workflows` permission"."""
+GitHub App to create or update workflow `.github/workflows/<name>` without `workflows` permission". Both parts with word
+boundaries on one line, so neither another wording nor a word that only begins like them (`permissions`) counts."""
 BASE_MOVED = "base branch was modified"
 """The words of GitHub's refusal of a merge whose base moved meanwhile: a second try may pass, so it is unclear."""
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -135,6 +141,12 @@ class WriterError(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+class TokenRefused(WriterError):
+    """The token source gave no token for a call (`token_<code>`): the call was not sent, so nothing of it reached
+    GitHub. Kept apart from a failed or lost answer, so the one write more (`AppWriter._again`) and the enqueue
+    (`AppWriter._send`) never take a refused token for an answer GitHub may hold."""
 
 
 class AppWriter:
@@ -209,7 +221,7 @@ class AppWriter:
                 return str(token), identity
             token = self._tokens.token(request.repo, scope, org=request.org)
         except TokenUnavailable as refused:
-            raise WriterError(f"token_{refused.code}") from None
+            raise TokenRefused(f"token_{refused.code}") from None
         return token, getattr(self._tokens, "meter_identity", None)
 
     def _granted(self, request: Pinned, scope: Mapping[str, str]) -> bool:
@@ -385,7 +397,16 @@ class AppWriter:
         scope = self._chosen(request)  # a token not given raises before anything is written
         if isinstance(scope, Written):
             return scope
-        return self._put(request, method, scope)
+        try:
+            return self._put(request, method, scope)
+        except TokenRefused as refused:
+            # `WORKFLOWS` refused for good where the write is sent (after a `401`): nothing was sent, and the rule of
+            # `_chosen` decides as it would have before the write; any other refusal stays unwritten
+            if scope is WORKFLOWS and refused.code in WORKFLOWS_TOKEN_REFUSALS:
+                decided = self._chosen(request)
+                if isinstance(decided, Written):
+                    return decided
+            raise
 
     def _put(self, request: Pinned, method: str, scope: Mapping[str, str]) -> Written:
         """The merge call of the pinned head with a token of `scope` (module docstring, "The merge")."""
@@ -404,15 +425,16 @@ class AppWriter:
     def _again(self, request: Pinned, write: Callable[[Mapping[str, str]], Written]) -> Written:
         """The one write more with `WORKFLOWS` after GitHub refused the write with `WRITE` for the missing permission
         `workflows` (module docstring): `write` once with that token at the same pinned head, which never leads to a
-        further one; `policy.WORKFLOWS_REFUSED` when the source refuses that token for good, `unclear` with its code for
-        a passing refusal - nothing written either way."""
+        further one. The token is asked exactly where the write is sent (`_call`, also its second ask after a `401`),
+        never in a check before it: when the source refuses it there (`TokenRefused`, the write was not sent) it is
+        `policy.WORKFLOWS_REFUSED` for a refusal for good (`WORKFLOWS_TOKEN_REFUSALS`; the first write's token of
+        `WRITE` was given) and `unclear` with its code for a passing one - nothing written either way."""
         try:
-            self._token(request, WORKFLOWS)
-        except WriterError as refused:
+            return write(WORKFLOWS)
+        except TokenRefused as refused:
             if refused.code in WORKFLOWS_TOKEN_REFUSALS:
                 return Written("refused", code=WORKFLOWS_REFUSED)
             return Written("unclear", code=refused.code)
-        return write(WORKFLOWS)
 
     def _chosen(self, request: Pinned) -> Mapping[str, str] | Written:
         """The permissions the merge and its enqueue are written with, by the three states of `Pinned.workflows`
@@ -442,7 +464,8 @@ class AppWriter:
             sha = _json_or_empty(answer).get("sha")
             ok = isinstance(sha, str) and SHA.fullmatch(sha) is not None
             return Written("merged", merge_sha=str(sha)) if ok else Written("unclear", code="invalid_answer")
-        message = str(_json_or_empty(answer).get("message", ""))
+        found = _json_or_empty(answer).get("message")
+        message = found if isinstance(found, str) else ""  # only GitHub's own text, never a nested object made text
         if status == 405 and QUEUE in message.lower():
             return self._enqueue(request, scope)
         if status == 403 and _rate_limited(answer):
@@ -471,23 +494,40 @@ class AppWriter:
 
     def _send(self, request: Pinned, ident: str, scope: Mapping[str, str]) -> Written:
         """The enqueue mutation of a pull request that is not in the queue yet (`_enqueue`), with the permissions of
-        the merge call it follows (`_chosen`); an error naming `workflows` of an enqueue with `WRITE` leads to the one
-        write more (`_again`)."""
-        errors: object = None
+        the merge call it follows (`_chosen`). A token the source refuses raises `TokenRefused`: the mutation was not
+        sent. An error naming `workflows` is GitHub's definite refusal and is classed at once, with no read: the one
+        write more (`_again`) after an enqueue with `WRITE`, `policy.WORKFLOWS_REFUSED` after one with `WORKFLOWS`.
+        Only another error leaves the queue membership open; one read of the pull request settles it as before (at most
+        two reads per merge: `_enqueue`'s and this one), and a read that fails is `enqueued` with `unclear`, which the
+        executor's look at enqueued requests settles (`executor._look`)."""
         try:
             done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha}, request, scope)
-            errors = done.get("errors")
-            again = self._pull(request) if errors else (ident, "sent")
+        except TokenRefused:
+            raise  # not sent: no answer GitHub may hold
         except WriterError:
             return Written("enqueued", code="unclear")  # sent: GitHub may hold it (module docstring)
+        errors = done.get("errors")
+        if not errors:
+            return Written("enqueued")
+        if isinstance(errors, list) and any(
+            isinstance(item, dict) and workflows_refusal(item.get("message")) for item in errors
+        ):
+            if scope is WRITE:
+                return self._again(request, lambda wider: self._send(request, ident, wider))
+            return Written("refused", code=WORKFLOWS_REFUSED)
+        return self._settled(request)
+
+    def _settled(self, request: Pinned) -> Written:
+        """The one read after an enqueue error that names no permission (`_send`): `enqueued` when GitHub shows the pull
+        request in the queue, `refused` (`queue_refused`) when it shows it is not there, `enqueued` with `unclear` when
+        the read fails, which the executor's look at enqueued requests settles."""
+        try:
+            again = self._pull(request)
+        except WriterError:
+            return Written("enqueued", code="unclear")
         if again is not None and again[1] is not None:
             return Written("enqueued")
-        named = isinstance(errors, list) and any(
-            isinstance(item, dict) and workflows_refusal(item.get("message")) for item in errors
-        )
-        if named and scope is WRITE:
-            return self._again(request, lambda wider: self._send(request, ident, wider))
-        return Written("refused", code=WORKFLOWS_REFUSED if named else "queue_refused")
+        return Written("refused", code="queue_refused")
 
 
 def workflows_refusal(message: object) -> bool:

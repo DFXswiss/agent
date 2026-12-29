@@ -32,6 +32,7 @@ from agent_hub.release import approvals, canary, cli, facts, gate, jobs, review,
 from agent_hub.release.text import MAX_VALIDITY
 from agent_hub.scheduler import load, reach
 from agent_hub.sessions.taskstate import lock_task
+from agent_hub.subscriptions import opening
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.lock_waits import until_waiting
@@ -43,6 +44,7 @@ from tests.platform.hub.release.support import NUMBER, path, scene_release, sign
 from tests.platform.hub.release.test_release_facts import RenewingTokens, Tokens, reader
 from tests.platform.hub.scheduler.test_reach import (
     by_default,
+    crossing,
     features,
     needs_login,
     own_record,
@@ -51,6 +53,9 @@ from tests.platform.hub.scheduler.test_reach import (
 )
 from tests.platform.hub.scheduler.test_reach_pool import granting, pooled
 from tests.platform.hub.tasks.support import Desk, audit_rows
+
+pytestmark = pytest.mark.usefixtures("unsigned_records")
+"""The records of these tests are inserted by SQL, without a signature."""
 
 RUNNING = cli.EXIT_RUNNING
 Shell = Callable[..., tuple[int, str]]
@@ -376,6 +381,41 @@ def test_without_the_agent_programs_the_persons_setting_decides(
     assert there()
     _setting(desk, "api_key")
     assert not there()
+
+
+@BOTH
+@pytest.mark.parametrize("own", ["login", "duplicate"])
+def test_a_refused_own_subscription_bars_the_paid_access_until_the_person_may_cross(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, *, program: str, family: str, own: str
+) -> None:
+    """The rule of the access walk while the setting `auto` walks to its end: an own subscription that needs a login is
+    no access, and DFX access takes its place only with the person's setting to cross. One whose account is a
+    subscription of an organization of the person is none they have, so it bars nothing."""
+    desk, writer = checkpoints.outbox.desk, checkpoints.outbox.desk.scene.writer.id
+    kind = RECORDS[program, "subscription"]
+    found = combinations.find(program, family, "subscription")
+    walk = reach.Walk(reach.AUTO, None if program == combinations.CLAUDE_CODE else found)
+    monkeypatch.setattr(credit, "exhausted", lambda *_arguments: False)
+    monkeypatch.setattr(reach, "walked", lambda *_arguments: walk)
+    config = dataclasses.replace(desk.hub.config, features=Switches("local", frozenset(FEATURES) - {MULTI_AGENT}))
+
+    def there() -> bool:
+        with desk.hub.pool.connection() as connection:
+            now, org, wg = desk.hub.clock(), UUID(str(desk.org)), UUID(str(desk.wg))
+            return canary.access(connection, config, UUID(writer), org=org, wg=wg, now=now)
+
+    assert there()
+    own_record(desk, writer, kind)
+    needs_login(desk, kind)
+    assert not there()
+    if own == "duplicate":
+        asked = None if program == combinations.CLAUDE_CODE else family
+        monkeypatch.setattr(
+            opening, "yields_in", lambda _connection, _owner, of, *_where: opening.Yields(everywhere=of == asked)
+        )
+    else:
+        crossing(desk)
+    assert there()
 
 
 def test_the_page_learns_which_request_has_its_canary(checkpoints: Checkpoints) -> None:

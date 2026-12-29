@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 from collections import Counter
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, get_args
@@ -31,12 +32,14 @@ from psycopg_pool import ConnectionPool
 from agent_hub import features
 from agent_hub.analysis import reads
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.coordinator import hubleads
+from agent_hub.coordinator import hubleads, machine
+from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.ghmirror import ci
 from agent_hub.mergepolicy import inputs
 from agent_hub.prflow import jobs, parity, parity_led, parity_store, parity_waits, plan, routes, store
 from tests.platform.hub.conftest import FixedClock, HubDatabase
+from tests.platform.hub.prflow import test_parity_whose as whose
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
 OWN = "invented-org/invented-core"
@@ -239,13 +242,31 @@ class Scene:
         named = json.dumps({"after_pulls": [number for number, _ in enumerate(ended, 8)]})
         self.owner.execute("UPDATE hub.core_pull_facts SET facts = facts || %s::jsonb WHERE number = 7", (named,))
 
-    def linked(self, number: int = 7) -> None:
+    def linked(self, number: int = 7, at: datetime = AT - timedelta(days=3)) -> None:
         self.owner.execute(
             "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
             " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
-            (uuid7(), self.org, self.repo, number, self.task, uuid7(), AT - timedelta(days=3)),
+            (uuid7(), self.org, self.repo, number, self.task, uuid7(), at),
         )
         self.owner.execute("UPDATE hub.core_pull SET responsible_task = %s", (self.task,))
+
+    def elsewhere(self, number: int, at: datetime = AT - timedelta(days=3)) -> None:
+        """A pull request of the task at the head in another repository, linked to the task `at`."""
+        own, self.repo = self.repo, UUID(str(uuid7()))
+        self.owner.execute(
+            "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds,"
+            " private) VALUES (%s, %s, 'invented-org/invented-other', 71, now(), 'ok', 60, false)",
+            (self.repo, self.org),
+        )
+        self.owner.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+            " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s,"
+            " %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, %s, %s, 'draft', true, false,"
+            " false, %s, 'reconcile')",
+            (uuid7(), self.org, self.repo, number, A, AT - timedelta(days=3), AT, AT),
+        )
+        self.linked(number, at)
+        self.repo = own
 
     def job(self, kind: str | None, at: datetime, head: str = A, step: str | None = None, **more: str | int) -> None:
         """A row of the coordinator of the pull request's task, with a job of a head or of its step alone."""
@@ -284,12 +305,17 @@ class Scene:
             "INSERT INTO hub.task_transition (task_id, seq, state, at) VALUES (%s, 1, 'closed', %s)", (self.task, at)
         )
 
-    def other_task(self, mode: str) -> None:
+    def other_task(self, mode: str, number: int = 7) -> None:
         """Another task with that working mode is responsible for the pull request."""
         other = UUID(str(uuid7()))
+        self.owner.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'idle', %s, %s, %s)",
+            (other, self.org, self.wg, uuid7(), AT, AT, AT),
+        )
         with self.database.admin(autocommit=False) as admin, admin.transaction():
             admin.execute("SET LOCAL session_replication_role = replica")
-            admin.execute("UPDATE hub.core_pull SET responsible_task = %s", (other,))
+            admin.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE number = %s", (other, number))
             admin.execute(
                 "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, wg_id)"
                 " VALUES (%s, %s, 1, 'on', %s, 'web', %s, %s)",
@@ -297,8 +323,20 @@ class Scene:
             )
             admin.execute(
                 "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
-                " VALUES (%s, %s, %s, 7, %s, %s, 'created', 'operation', %s)",
-                (uuid7(), self.org, self.repo, other, uuid7(), AT + timedelta(minutes=5)),
+                " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', %s)",
+                (uuid7(), self.org, self.repo, number, other, uuid7(), AT + timedelta(minutes=5)),
+            )
+
+    def handed(self, *numbers: int) -> None:
+        """The task is in the mode and keeps a hand-back of each of these pull requests alone."""
+        back = replace(machine.State(), step=machine.HANDED_BACK, repo=self.name)
+        kept = {coordinator.hand_key(1, f"{n:032x}"): replace(back, number=n).json(AT) for n in numbers}
+        with self.database.admin(autocommit=False) as admin, admin.transaction():
+            admin.execute("SET LOCAL session_replication_role = replica")
+            admin.execute(
+                "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, wg_id,"
+                " driver_state) VALUES (%s, 'coordinator', 1, 'on', %s, 'web', %s, %s, %s)",
+                (self.task, uuid7(), AT, self.wg, json.dumps({**machine.State().json(AT), "others": kept})),
             )
 
     def audited(
@@ -2572,6 +2610,103 @@ def test_the_job_of_a_head_two_pull_requests_of_the_task_had_answers_one_of_them
 
 
 @pytest.mark.parametrize(
+    ("handed", "closed", "rival", "drives"),
+    [
+        ((), (), (), 9),
+        ((9,), (), (), 8),
+        ((7, 9), (), (), 8),
+        ((8, 9), (), (), 7),
+        ((7, 8, 9), (), (), None),
+        ((), (9,), (), 9),  # a closed one stays the newest one
+        ((9,), (7, 8), (), 8),
+        ((), (), (9,), 8),  # another task drives it while it is open
+        ((), (9,), (9,), 9),
+    ],
+)
+def test_the_coordinator_itself_drives_the_one_the_reference_names(  # noqa: PLR0917 - its cases and fixtures
+    handed: tuple[int, ...],
+    closed: tuple[int, ...],
+    rival: tuple[int, ...],
+    drives: int | None,
+    scene: Callable[[str], Scene],
+    hub_pool: Pool,
+) -> None:
+    """Rules 2 to 4 of `test_parity_whose`, asked of the coordinator's own statements: its newest one, and every open
+    one it drives."""
+    found = scene(OWN)
+    for number in (7, 8, 9):
+        ended = number in closed
+        found.pull(number, state="closed" if ended else "open", closed_at=AT if ended else None)
+        found.linked(number)
+    found.handed(*handed)
+    for number in rival:
+        found.other_task("coordinator", number)
+    with hub_pool.connection() as connection:
+        newest = connection.execute(coordinator._PULL, (found.task,)).fetchone()
+        others = [row[2] for row in connection.execute(coordinator._OPEN, (found.task,)).fetchall()]
+    assert (None if newest is None else newest[2]) == drives
+    assert others == [n for n in (9, 8, 7) if n not in {*handed, *closed} and (n not in rival)]
+    pulls = [
+        whose.Pull(str(n), n, (), rival=-60.0 if n in rival else None, ended=0.0 if n in closed else None)
+        for n in (7, 8, 9)
+    ]
+    left = frozenset(pull for pull in pulls if pull.number in handed)
+    ways = [whose._newest(way - left) for way in whose._ways(pulls, 1.0)]
+    assert drives in {pull.number for way in ways for pull in way} or (drives is None and not any(ways))
+    assert len(ways) == 1 + len(rival)
+
+
+def test_the_close_of_a_pull_request_that_was_handed_back_is_told_without_its_number(
+    scene: Callable[[str], Scene], hub_pool: Pool
+) -> None:
+    """Review 1 at 1e01107a, rule 5 of `test_parity_whose`: the coordinator lets go of the hand-back with one pass, and
+    with the next one the pull request is the task's newest one again."""
+    found = scene(OWN)
+    for number in (7, 8):
+        ended = number == 8
+        found.pull(number, state="merged" if ended else "open", closed_at=AT if ended else None)
+        found.linked(number)
+    found.handed(8)
+    said = []
+    for minute in (1, 2, 3):
+        with hub_pool.connection() as connection, connection.transaction():
+            coordinator.step(connection, found.task, _at(minute), None)
+        rows = found.owner.execute(
+            "SELECT detail ->> 'step', detail ->> 'number' FROM hub.audit WHERE action = 'task.mode_driver' AND at = %s"
+            " ORDER BY seq",
+            (_at(minute),),
+        )
+        said.append([tuple(row) for row in rows.fetchall()])
+    assert (machine.CLOSED, None) not in said[0]
+    assert said[1][0] == (machine.CLOSED, None)
+    assert (machine.CLOSED, None) not in said[2]
+
+
+def test_a_close_without_a_number_is_judged_of_the_one_that_was_closed(
+    scene: Callable[[str], Scene], hub_pool: Pool
+) -> None:
+    """What the job reads of the closes of a task's pull requests (`parity_store.NEWEST_HEADS`): the row of a close is
+    of the merged one, though the task had handed it back, and the open one goes on."""
+    found = scene(OWN)
+    found.pull()
+    found.pull(8, state="merged", closed_at=_at(4), head=B)
+    found.linked()
+    found.linked(8)
+    found.job(None, _at(1), step=machine.HANDED_BACK, number=8)
+    found.job(None, _at(2))
+    found.job(None, _at(5), step=machine.CLOSED)
+    found.change("reopened", _at(-60))
+    with hub_pool.connection() as connection:
+        for number, last in ((7, "observe"), (8, machine.CLOSED)):
+            drive = parity_store._driven(
+                connection, (found.repo, number), found.task, {A if number == 7 else B}, AT, led=parity_waits.ALWAYS
+            )
+            assert drive.stood[-1].step == last
+        rows = connection.execute(parity_store.NEWEST_HEADS, (found.repo, [7, 8], 9)).fetchall()
+    assert {row[0]: row[2:] for row in rows} == {7: (None, _at(-60)), 8: (_at(4), None)}
+
+
+@pytest.mark.parametrize(
     ("other", "expected"),
     [
         (6, ("agree", "matched")),
@@ -2588,25 +2723,33 @@ def test_a_pull_request_of_the_task_in_another_repository_can_be_the_one_a_job_w
     found.pull()
     found.linked()
     found.intent("review_1")
-    own, found.repo = found.repo, UUID(str(uuid7()))
-    found.owner.execute(
-        "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds,"
-        " private) VALUES (%s, %s, 'invented-org/invented-other', 71, now(), 'ok', 60, false)",
-        (found.repo, found.org),
-    )
-    found.owner.execute(
-        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
-        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, %s, %s, 'draft', true, false, false,"
-        " %s, 'reconcile')",
-        (uuid7(), found.org, found.repo, other, A, AT - timedelta(days=3), AT, AT),
-    )
-    found.linked(other)
-    found.repo = own
+    found.elsewhere(other)
     found.job("review_1", _at(5))
     _pass(hub_pool, clock())
     rows = [row for row in found.details() if row["repository"] == OWN]
     assert _cases(rows) == {("review_1", *expected)}
+
+
+@pytest.mark.parametrize("named", [{}, {"number": 7}], ids=["no number", "its number"])
+@pytest.mark.parametrize(("job", "expected"), [(0, "no_coordinator"), (10, "jobs_cut")])
+def test_a_job_from_before_the_link_to_the_task_is_no_job_of_the_pull_request(  # noqa: PLR0917 - as above
+    job: float,
+    expected: str,
+    named: dict[str, Any],
+    scene: Callable[[str], Scene],
+    hub_pool: Pool,
+    clock: FixedClock,
+) -> None:
+    """The task had driven the pull request with the same number and commit in another repository before."""
+    found = scene(OWN)
+    found.pull()
+    found.elsewhere(7, _at(-10))
+    found.linked(7, _at(5))
+    found.job("review_1", _at(job), **named)
+    found.intent("review_1", _at(6))
+    _pass(hub_pool, clock())
+    rows = [row for row in found.details() if row["repository"] == OWN]
+    assert _cases(rows) == {("review_1", "not_judged", expected)}
 
 
 def test_the_rows_of_the_day_are_read_however_many_came_later(

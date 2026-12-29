@@ -56,7 +56,7 @@ from agent_hub.auth.keys import (
     ed25519_verifier,
     session_verifier,
 )
-from agent_hub.automerge import review_columns, selfmerge
+from agent_hub.automerge import hubdecide, review_columns, selfmerge
 from agent_hub.automerge.rules import policy
 from agent_hub.capacity import later as work_starts
 from agent_hub.config import HubConfig, load_config
@@ -71,6 +71,7 @@ from agent_hub.platform import fleet_store
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
 from agent_hub.scheduler import occupancy as scheduler_occupancy
+from agent_hub.scheduler import reach
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
 from tests.platform.hub import io_figures, statement_budget, subscription_addresses
@@ -199,6 +200,16 @@ def echo_of_own_writes() -> Iterator[None]:
 
 
 @pytest.fixture(autouse=True)
+def owners_cursor_at_the_start() -> Iterator[None]:
+    """The cursors of the hub's own pass over the pull requests of its merge owners (`hubdecide._UNLINKED_AFTER`) are
+    memory of the process: every test starts and ends with them at the start, so no window of one test hides a pull
+    request of another."""
+    hubdecide._UNLINKED_AFTER.clear()
+    yield
+    hubdecide._UNLINKED_AFTER.clear()
+
+
+@pytest.fixture(autouse=True)
 def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     """The hub suites check a session's wait against the release it waits for: the offset that spreads the waits of
     the sessions of one account past the release (`agent_hub.models.access.spread`, 2026-12-14) is 0 here. Its own
@@ -286,6 +297,21 @@ def every_write_audited() -> Iterator[None]:
     added = unaudited_since(before)
     if added:
         pytest.fail(f"successful writes left no audit row of their own (ADR-063 section 1): {sorted(added)}")
+
+
+@pytest.fixture
+def unsigned_records(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The subscription records a test inserts by SQL carry no signature, so none verifies: with this fixture the
+    placement (`agent_hub.scheduler.reach`) counts them all the same, for tests of what it does with a record that
+    counts. The hub's verdict is still asked, so a timing test measures it as well. That a record without a verified
+    signature does not count is tested with signed ones (`tests/platform/hub/models/test_session_types.py`)."""
+    verified = reach._verified
+
+    def every(connection: Any, records: Any, walk: Any, platform: Any) -> list[Any]:
+        verified(connection, records, walk, platform)
+        return list(records)
+
+    monkeypatch.setattr(reach, "_verified", every)
 
 
 @pytest.fixture

@@ -1026,6 +1026,110 @@ def test_a_judgement_that_fails_keeps_the_build_for_the_job(
     assert merged(ops) == {"asked": 1}
 
 
+def _merge_owner(ops: Ops, task: str) -> None:
+    """The person who started `task` is a merge owner of the organization (`agent_hub.automerge.owners`), named now by
+    the hub's clock."""
+    ops.desk.execute(
+        "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at)"
+        " SELECT %s, owner_id, owner_id, %s FROM hub.task WHERE id = %s",
+        ops.desk.org,
+        ops.hub.clock(),
+        task,
+    )
+
+
+def _pushed(ops: Ops, *, admin: bool) -> None:
+    """A task of another person, an admin or a member, pushed to the pull request through the same link."""
+    task, person = new_id(), new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', %s, 0)",
+        ops.desk.org,
+        person,
+        "admin" if admin else "member",
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " VALUES (%s, %s, %s, %s, 'working', now(), now(), now())",
+        task,
+        ops.desk.org,
+        ops.scene.wg,
+        person,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT %s, wg_id, epoch, tag, %s, %s, 'pushed', sealed, at, created_at FROM hub.pr_involvement"
+        " WHERE role = 'created' LIMIT 1",
+        new_id(),
+        task,
+        new_id(),
+    )
+
+
+@pytest.mark.parametrize(
+    ("pusher", "outcome"), [(None, "asked"), ("member", "protected_path"), ("admin", "protected_path")]
+)
+def test_an_owners_protected_path_outside_is_asked_until_somebody_else_pushes(
+    ops: Ops, pusher: str | None, outcome: str
+) -> None:
+    """The owner's decision of 2026-12-28 outside the core repositories (`owners.OUTSIDE`): a protected path no longer
+    waits for a person, unless a task of anybody else wrote to the pull request through a link."""
+    task, _session = kept(ops)
+    read(ops, READ)
+    built(ops, guardless(protected=True))
+    _merge_owner(ops, task)
+    if pusher is not None:
+        _pushed(ops, admin=pusher == "admin")
+    assert merged(ops) == {outcome: 1}
+
+
+def test_an_owners_head_held_for_a_person_is_built_again_once_they_are_named(ops: Ops, builder: list[Any]) -> None:
+    """`BUILD_DUE`: a build held for a person (`held:person`, a head in no class) is not rebuilt for its age, and is
+    once its pull request is an owner's, after the naming; held for a person again, it is not rebuilt for its age."""
+    task, _session = kept(ops)
+    read(ops, READ)
+    built(ops, guardless(change_class="none"))
+    assert merged(ops) == {"person": 1}
+    assert marks(ops) == [(None, "held:person")]
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert build(ops) == 0
+    ops.hub.clock.advance(1)
+    _merge_owner(ops, task)
+    assert build(ops) == 1
+    # held for a person once more after the naming (as a fork or a base outside the list keep it): built once is enough
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:person'")
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    assert build(ops) == 0
+
+
+def test_an_owners_fork_stays_with_a_person_and_a_hold_after_the_naming_stays_unbuilt(
+    ops: Ops, builder: list[Any]
+) -> None:
+    """An owner's pull request from a fork is never asked (decision D3). Red before: a build of an owner's pull request
+    held for a person after the owner was named was built again every `MAX_AGE_S` for ever."""
+    task, _session = kept(ops)
+    read(ops, READ)
+    _merge_owner(ops, task)
+    ops.hub.clock.advance(1)
+    built(ops, guardless(fork=True))
+    assert merged(ops) == {"fork": 1}
+    assert asked(ops) == []
+    ops.desk.execute("UPDATE hub.pull_record_pull SET merge_failure = 'held:person'")
+    for _ in range(3):
+        ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+        assert build(ops) == 0
+
+
+def test_who_can_merge_an_owners_held_head_is_the_hub(ops: Ops) -> None:
+    """`_left_to_a_person`: a protected path leaves an owner's head to nobody but the hub once the rest passes."""
+    task, _session = kept(ops, review2=False)
+    read(ops, READ)
+    built(ops, guardless(protected=True))
+    assert merged(ops) == {"review2": 1}
+    assert shown(ops) == ("review2", "person")
+    _merge_owner(ops, task)
+    assert shown(ops) == ("review2", "hub")
+
+
 def _ended(ops: Ops) -> None:
     ops.desk.execute("UPDATE hub.merge_request SET state = 'refused', ended_at = %s", ops.hub.clock())
 

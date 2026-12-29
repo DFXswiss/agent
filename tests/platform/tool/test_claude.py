@@ -492,6 +492,39 @@ def test_watch_reports_a_duplicate_once_and_sends_it_no_more(
     assert hub.account_refs[(account.id, claude.KIND)] == OTHER_REF
 
 
+def test_watch_asks_again_after_a_while(
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    *,
+    profile: Profile,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The organization may have logged the subscription out since the refusal: the hub is asked once per `ASK_AGAIN_S`,
+    and a refusal of the same account is not reported again."""
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        if len(slept) == 4:  # before round 5
+            hub.org_accounts.clear()
+
+    monkeypatch.setattr(claude, "time", SimpleNamespace(time=time.time, sleep=sleep))
+    tool.claude_file(login())
+    profile.answer = _names(ACCOUNT)
+    hub.org_accounts.add(REF)
+    puts = _puts(hub)
+    watch = ("claude", "watch", "--interval", str(claude.ASK_AGAIN_S // 2), "--iterations")
+    assert tool.run(*watch, "4")[1] == {"ok": True, "runs": 4, "stored": 0, "duplicate": True}
+    assert len(puts) == 2  # rounds 1 and 3
+    assert capsys.readouterr().err.count("claude sync stopped (subscription_duplicate_account)") == 1
+    slept.clear()
+    assert tool.run(*watch, "5")[1] == {"ok": True, "runs": 5, "stored": 1}
+    assert len(puts) == 5  # rounds 1, 3 and 5, the last one stored
+    assert hub.account_refs[(account.id, claude.KIND)] == REF
+
+
 def test_service_install_refuses_an_organization_subscription(
     tool: Tool, hub: HubFake, account: User, profile: Profile, loader: list[list[str]]
 ) -> None:

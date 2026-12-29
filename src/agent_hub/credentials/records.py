@@ -1115,8 +1115,8 @@ _NAMED_SINCE = (
     " AND c.owner_id = %s AND c.is_primary AND p.source = 'upload' AND p.seen_at >= c.updated_at"
 )
 """The upload naming of the owner's primary record made since its last version, the only naming
-`agent_hub.subscriptions.accounts.same` reads, kept current by a rotation (`rotate`); the namings of further records,
-which a rotation may leave out, keep their time, so a later reading of them still replaces them."""
+`agent_hub.subscriptions.accounts.same` reads, kept current by a rotation (`rotate`); the namings of the further
+records it seals again go on with `accounts.logins_kept`, and those of the ones it leaves out keep their time."""
 
 
 def rotate(
@@ -1132,6 +1132,8 @@ def rotate(
 ) -> Rotation:
     """Rotate the owner's `CK` and re-encrypt every record atomically (module docstring); `author` signs the records
     and the wraps when it is not the owner (the owner's own-identity agent, ADR-082 section 9.5)."""
+    from agent_hub.subscriptions import accounts  # noqa: PLC0415 - the subscriptions area imports this module
+
     writer = author or owner
     lock_owner(connection, owner.id)
     current = cred_epoch(connection, str(owner.id)) or 0
@@ -1182,6 +1184,7 @@ def rotate(
     # a rotation writes the same login under a new key: a naming made since the record's last version still names its
     # account (`agent_hub.subscriptions.accounts.same`)
     connection.execute(_NAMED_SINCE, (now, owner.id))
+    named = set(accounts.named_now(connection, owner.id)) & {values[-1] for values in updates}
     for values in updates:
         connection.execute(
             "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"
@@ -1198,6 +1201,7 @@ def rotate(
         target_id=str(owner.id),
         detail={"epoch": epoch, "records": len(updates)},
     )
+    accounts.logins_kept(connection, named, now)
     devices = notices.note_change(connection, owner.id, rotated_kinds, now, root_key=root_key)
     return Rotation(devices=tuple(devices), recipients=stored_wraps.recipients)
 

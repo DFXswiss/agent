@@ -19,8 +19,11 @@ export const COVERS = [
   'list:value.subscriptions',
 ];
 
-/** Loaded: a full list shows the hub's answer (its count, or its empty line). */
-const LIST_LOADED = '[data-testid$=".count"], [data-testid$=".empty"], [data-testid="value.subscriptions.none"]';
+/** Loaded: a full list shows the hub's answer (its count, its first row while the hub has a further page and the page
+ *  therefore names no number, or its empty line). */
+const LIST_LOADED =
+  '[data-testid$=".count"], [data-calm-page="full-list"] li[aria-posinset], [data-testid$=".empty"], ' +
+  '[data-testid="value.subscriptions.none"]';
 
 test('route:/o/:org/costs/value', async ({ volume }, info) => {
   await openView(volume, info, {

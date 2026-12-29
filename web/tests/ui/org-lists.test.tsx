@@ -123,8 +123,8 @@ describe('organization lists at volume', () => {
     ]);
     expect(screen.getAllByTestId('members.item.open').map((cell) => cell.textContent)).toEqual(['0 open', '5 open']);
     expect(screen.getAllByTestId('members.item.running').map((cell) => cell.textContent)).toEqual([
-      '0 running',
-      '1 running',
+      '0 running agents',
+      '1 running agents',
     ]);
     // the prototype's order and words: Open tasks, Waiting, Running agents
     const heads = screen.getAllByTestId('members.list.sort');
@@ -149,9 +149,9 @@ describe('organization lists at volume', () => {
     const open = () => screen.getAllByTestId('members.item.open').map((cell) => cell.textContent);
     expect(open()).toEqual(['0 open', '4 open', '7 open']);
     expect(screen.getAllByTestId('members.item.running').map((cell) => cell.textContent)).toEqual([
-      '0 running',
-      '1 running',
-      '3 running',
+      '0 running agents',
+      '1 running agents',
+      '3 running agents',
     ]);
     // a hub without the task states per person counts no waiting tasks: no column "Waiting"
     expect(screen.queryByTestId('members.item.waiting')).toBeNull();

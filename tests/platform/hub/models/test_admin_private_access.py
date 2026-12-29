@@ -2138,8 +2138,8 @@ def _record_reads(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], list
         reads.append((sorted(orgs), found))
         return found
 
-    def served(connection: Any, org: Any, platform: Any, now: Any, key: Any, *, admin: Any) -> Any:
-        found = prepared(connection, org, platform, now, key, admin=admin)
+    def served(connection: Any, org: Any, platform: Any, now: Any, key: Any, *, admin: Any, **kwargs: Any) -> Any:
+        found = prepared(connection, org, platform, now, key, admin=admin, **kwargs)
         reads.append((sorted({str(org), *(str(other) for other in admin)}), list(found.releases)))
         return found
 

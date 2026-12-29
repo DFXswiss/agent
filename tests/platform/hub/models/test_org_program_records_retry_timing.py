@@ -22,6 +22,7 @@ from agent_hub.scheduler import load, reschedule
 from agent_hub.sessions import child_retry
 from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_org_program_records_timing import _load, _own_used_up, _report, free
 from tests.platform.hub.models.test_pinned import CLAUDE_LOGIN, _desk, _obeying, _pooled
 from tests.platform.hub.models.test_review2_fallback_timing import _at_hub
@@ -98,6 +99,8 @@ def test_the_next_attempts_of_refused_reviewers_over_201_program_records_answer_
     _accepted(monkeypatch, accepted=True)
     desk = _desk(keys)
     _pooled(keys)
+    # the writer's setting lets the reviewer cross from the own subscription, so the decision reads every record
+    _settings(keys, own_to_dfx=True)
     _obeying(keys, SUBAGENT_RETRY, CAPACITY_MOVE, RUNTIME, PROGRAM_RECORDS)
     task, session = desk.started(program=CLAUDE_LOGIN)  # a review of its own program is one of a first-program task
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
@@ -158,7 +161,9 @@ def _swept(
         assert {keys.device.id, keys.issuer.id} <= {item.device_id for item in found}
         child = child_retry.waiting(connection, ids[0])
         assert child is not None
-        assert child_retry.needed(connection, child.reviewer, now) == PROGRAM_RECORDS
+        own = child_retry.needed(connection, child.reviewer, now)
+        assert own is not None
+        assert own.needs == PROGRAM_RECORDS
 
         def on() -> None:
             read = child_retry.waiting(connection, ids[0])

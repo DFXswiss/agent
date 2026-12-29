@@ -167,7 +167,6 @@
   "involved.none": "No task or session of this workgroup worked on this pull request.",
   "involved.older": "This hub does not record yet who worked on a pull request.",
   "involved.truncated": "The hub sent only part of the list: more tasks or sessions worked on this pull request.",
-  "involved.rest": "Not shown here: {count} tasks.",
   "involved.all.title": "Tasks and sessions that worked on {name}",
   "involved.all.search": "Search tasks",
   "involved.all.failed": "The tasks that worked on this pull request could not be read.",

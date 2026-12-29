@@ -1407,8 +1407,9 @@ const SUB_PAGES: Readonly<
   '/o/:org/w/:wg/pulls/all': {
     landing: '/o/:org/w/:wg/pulls',
     module: 'src/ui/screens/pulls/PullsAllScreen.tsx',
-    // the same three addresses while the hub has `pulls_one_page` on
-    view: 'src/ui/screens/pulls/PullsHubLists.tsx',
+    // the same three addresses while the hub has `pulls_one_page` on; with `?list=involved` every task that worked on
+    // the link its epoch and tag name
+    view: ['src/ui/screens/pulls/PullsHubLists.tsx', 'src/ui/pulls/InvolvedAll.tsx'],
   },
   // every responsible person of the open pull requests older than 24 hours (PR-STALE-BY-PERSON)
   '/o/:org/w/:wg/pulls/people': {
