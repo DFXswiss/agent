@@ -15,8 +15,9 @@ others, and after an outage of eight seconds for up to seven seconds more. `Open
   borrower that waits. When one waits already as the first connection after a restart opens, a thread reads them on a
   connection of its own beside it (`agent_hub.db.pool.read_beside`), and the pools' last connection waits for the end
   of that one, so the hub never holds more than before.
-- The connections opened before the hub serves, and later those that replace one that reached its age, are warmed. The latter also get the preparation their lane was given (`Lane.prepare`,
-  `agent_hub.device.rehearsal`), so no request does it.
+- The connections opened before the hub serves, and later those that replace one that reached its age, are warmed.
+  The latter also get the preparation their lane was given (`Lane.prepare`, `agent_hub.device.rehearsal`), so no
+  request does it.
 
 The pools stay psycopg_pool's: they decide how many connections there are and ask for each one. They ask through the
 connection class (`ServedConnection.connect`), which waits here for its turn. All of it is the public interface of
