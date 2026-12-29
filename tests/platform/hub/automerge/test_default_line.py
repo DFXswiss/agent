@@ -17,6 +17,8 @@ and any doubt about the order ends the line (ADR-695 addendum of 2026-12-29, Rev
 - Review 1 of #4440 at 6339649d, the liveness invariant: with deliveries in order and correct answers every head of a
   train of pushes counts with the read its own push queues, at the latest with the read of the next push, also with
   pushes 5, 30 or 60 s apart, reads overtaken, missed or delayed; a late copy after a waiting head keeps the line;
+- Review 1 of #4440 at 362b5d17, item 2: after a lost delivery, a reversed pair, a tie or a too new time a train counts
+  again a minute after the doubt (a chain from its head), and a late rewound push with a chain from it stays blocked;
 - findings 2 to 6 of #4414: a new repository's line from the reads, gaps and repeated deliveries, the lock, a switched
   default branch, one index probe per proof."""
 
@@ -518,6 +520,92 @@ def test_every_head_of_a_train_counts_at_the_latest_with_the_read_of_the_next_pu
     )
 
 
+# ------------------------------------------------------------------ Review 1 of #4440 at 362b5d17: after a doubt
+
+
+def troubled_delivery(checkpoints: Checkpoints, how: str, pushes: list[tuple[str, str, int]], every: int) -> None:
+    """Deliver the newest of the train's pushes `pushes` (before, after, GitHub's time), with the doubt `how` at push
+    `TROUBLE`: its delivery lost, held back until after the next push's (`reversed`), with the time of the push before
+    (`tie`), or with the time of a later push to another branch (`too new`)."""
+    before, after, pushed = pushes[-1]
+    at_trouble = len(pushes) == TROUBLE
+    if at_trouble and how in {"lost", "reversed"}:
+        return
+    if at_trouble and how == "tie":
+        pushed = pushes[-2][2]
+    if at_trouble and how == "too new":
+        pushed += every + 7
+    delivered(checkpoints, before=before, after=after, pushed=pushed)
+    if how == "reversed" and len(pushes) == TROUBLE + 1:
+        held_before, held_after, held_pushed = pushes[-2]
+        delivered(checkpoints, before=held_before, after=held_after, pushed=held_pushed)
+
+
+TROUBLE = 20
+"""The push of the train whose delivery brings the doubt (`troubled_delivery`)."""
+
+
+@pytest.mark.parametrize("how", ["lost", "reversed", "tie", "too new"])
+@pytest.mark.parametrize("every", [5, 30])
+def test_a_train_after_a_doubt_counts_again_a_minute_after_the_doubt(
+    checkpoints: Checkpoints, every: int, how: str
+) -> None:
+    """Review 1 of #4440 at 362b5d17, item 2: after a doubt the minute counted from the newest row, so a new line waited
+    for a pause of a minute in the pushes. Now it counts from the doubt: plain pushes chained from the doubt's head wait
+    on a chain, and the first read a minute after the doubt that finds exactly the newest of them begins the line with
+    all of them. A lost delivery, two deliveries in reverse order, a tie of `pushed_at` or a payload with a later push's
+    time amid pushes `every` seconds apart (each with its read two seconds later, a periodic read every minute): the
+    train counts again within a minute and a few pushes of the doubt, and every head after that with its own read."""
+    owners_pull(checkpoints, proved=False)
+    confirmed(checkpoints, BASE)
+    pushes: list[tuple[str, str, int]] = []
+    tip, trouble, doubted, again = BASE, 0, False, 0
+    for number in range(1, TROUBLE + 600 // every + 1):
+        after = format(number, "040x")
+        pushes.append((tip, after, tick(checkpoints, every - 2)))
+        troubled_delivery(checkpoints, how, pushes, every)
+        tip = after
+        if number == TROUBLE:
+            trouble = tick(checkpoints, 0)
+        tick(checkpoints, 2)
+        read_at_once(checkpoints, tip)
+        counts = current(checkpoints)[-1:] == [tip]
+        if number < TROUBLE or again:
+            assert counts, (every, how, number)  # before the doubt, and after the train counts again
+        elif not counts:
+            doubted = True
+        elif doubted:
+            again = tick(checkpoints, 0)
+    assert again, (every, how)
+    print(f"after a doubt ({how}, every {every} s): the train counts again {again - trouble} s after the doubt")
+    assert again - trouble <= 60 + 4 * every + 2, (every, how, again - trouble)
+
+
+def test_a_late_rewound_push_and_a_chain_from_it_never_count_before_a_minute_after_the_doubt(
+    checkpoints: Checkpoints, ops: Ops
+) -> None:
+    """Review 1 of #4440 at 362b5d17, the order that stays blocked: X was pushed and forced away to Z long ago; a late
+    delivery of a push to X (with a skewed time) and a plain chain X->Y follow; a replica's answer up to a minute old
+    still shows Y. Beginning at once would count Y. The chain waits for a read a minute after the doubt, and such a
+    read finds Z (assumption 1), so Y never counts and Z begins the line."""
+    proved_against(checkpoints, ops, BASE)
+    confirmed(checkpoints, A)
+    tick(checkpoints)
+    delivered(checkpoints, before=B, after=X, pushed=tick(checkpoints, 0) + 90)  # late and skewed: starts elsewhere
+    tick(checkpoints, 5)
+    delivered(checkpoints, before=X, after=C, pushed=tick(checkpoints, 0) + 95)  # the plain chain X -> Y
+    for _ in range(10):
+        tick(checkpoints, 5)
+        assert not read_at_once(checkpoints, C)  # an answer up to a minute old
+        assert current(checkpoints) == []
+    tick(checkpoints, 5)
+    assert not read_at_once(checkpoints, NEXT)  # a minute after the doubt: GitHub's branch is at Z
+    assert C not in current(checkpoints)
+    confirmed(checkpoints, NEXT)
+    assert C not in current(checkpoints)
+    assert not proves(checkpoints)
+
+
 # ------------------------------------------------------------------ generated orders
 
 
@@ -585,8 +673,9 @@ class Generated:
         branch.tip = push.after
         self.newest_push = push.pushed
         fate = chance.choices(["now", "late", "twice", "lost"], weights=[5, 2, 1, 1])[0]
-        if fate in {"now", "twice"}:
-            self.deliver(push)
+        if fate in {"now", "twice"}:  # some payloads tie the time of the push before or name a later push's
+            payload = chance.choices([push.pushed, known or push.pushed, push.pushed + 20], weights=[6, 1, 1])[0]
+            self.deliver(Push(push.before, push.after, push.forced, payload))
         if fate in {"late", "twice"}:
             self.late.insert(chance.randrange(len(self.late) + 1), push)
         if fate == "lost":
