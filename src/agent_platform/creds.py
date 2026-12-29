@@ -131,8 +131,8 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
-from agent_platform.subaddresses import shown_address
-from agent_platform.subscriptions import login_form
+from agent_platform.subaddresses import OwnAddresses
+from agent_platform.subscriptions import readable
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -150,12 +150,12 @@ PASTED_TOKEN = "pasted_token"
 `LoginOrigin`)."""
 
 
-def subscription_summary(account: Account, header: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+def subscription_summary(addresses: OwnAddresses, header: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
     """What `credentials list` and `status` show of an opened subscription of any registered kind: the address of its
-    account (`subaddresses.shown_address`), where its login comes from (`PASTED_TOKEN` for a token that does not say
-    it, null for a login without one that does not) and the expiry of its token, null without one."""
+    account (`OwnAddresses.shown`), where its login comes from (`PASTED_TOKEN` for a token that does not say it, null
+    for a login without one that does not) and the expiry of its token, null without one."""
     pasted = PASTED_TOKEN if "token" in body and "relogin" not in body else None
-    named = shown_address(account, header, body)
+    named = addresses.shown(header, body)
     return {**named, "origin": body.get("kind", pasted), "expires_at": body.get("expires_at")}
 
 
@@ -209,18 +209,21 @@ def _author_key(account: Account, author: object) -> bytes:
     return found
 
 
-def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
-    """The summary of a record (module docstring); `Unverifiable` with the code when it does not open."""
+def open_record(account: Account, kind: str, record: object, addresses: OwnAddresses | None = None) -> dict[str, Any]:
+    """The summary of a record (module docstring); `Unverifiable` with the code when it does not open. A command that
+    opens several passes its one `addresses`."""
     version, header, body = opened_body(account, kind, record)
-    shown = subscription_summary(account, header, body) if kind in BY_KIND else summary(kind, body)
+    if kind in BY_KIND:
+        shown = subscription_summary(addresses or OwnAddresses(account), header, body)
+    else:
+        shown = summary(kind, body)
     return {"version": version, "author": header["author"], **shown}
 
 
 def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """`(version, header, body)` of a record of the user, written by the user, the actor or an entitled device
     (`_author_key`); `Unverifiable` with the code when it does not open. A subscription's body is checked against the
-    whole contract of its signed kind (`subscriptions.LoginForm.admits`): a device's login as well as a pasted
-    token."""
+    contract of its signed kind (`subscriptions.readable`): a device's login as well as a pasted token."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or header.get("owner") != account.user_id or header.get("kind") != kind:
         raise Unverifiable("header_invalid")
@@ -233,7 +236,7 @@ def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    if not isinstance(body, dict) or not (login_form(kind).admits(body) if kind in BY_KIND else valid_body(kind, body)):
+    if not isinstance(body, dict) or not (readable(kind, body) if kind in BY_KIND else valid_body(kind, body)):
         raise Unverifiable("params_invalid")
     return int(str(checked["version"])), header, body
 
@@ -251,6 +254,7 @@ def fetch_record(account: Account, kind: str) -> object:
 def credentials_list(account: Account) -> dict[str, Any]:
     entries = []
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
+    addresses = OwnAddresses(account)  # reads the list only for a subscription that names no address
     for item in rows_of(account.call("GET", "/v1/me/credentials"), "credentials"):
         kind = item.get("kind")
         if kind not in KINDS:
@@ -260,7 +264,7 @@ def credentials_list(account: Account) -> dict[str, Any]:
             continue
         listed = {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
         try:
-            entries.append({**listed, "status": "verified", **open_record(account, str(kind), record)})
+            entries.append({**listed, "status": "verified", **open_record(account, str(kind), record, addresses)})
         except Unverifiable as error:
             # the rotation of `CK` as `next` only when a replaced agent of the user wrote it (ADR-082 section 9.14)
             hint = resigner.hint(record) if error.code == "author_not_writer" else {}

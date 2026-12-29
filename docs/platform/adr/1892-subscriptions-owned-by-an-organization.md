@@ -265,7 +265,9 @@ The design of this amendment (the task's decision of 2026-12-23 for #2312, settl
   Each check also decides every fixture of the first program's contract in a direct test, since the opener's lenient check refuses some invalid bodies before the writers see them.
   `use.orgs` names each organization at most once (`uniqueItems`), so neither check admits a record that repeats one: with `email` null it would end a stored address, and an edit of it in the web would drop its use.
   The trace of a write is its rows of `hub.subscription_address` (append-only, with author and time); its audit is the request pipeline's generic row `request.write` (`agent_hub/audit/generic_routes.py`, ADR-063 section 1).
-  The agent tool's other operations keep the lenient `valid_body`, which keeps the fields of a later version.
+  Three readers of the agent tool, `status`, `diagnose` and `credentials list`, check the body against the contract of its signed kind as well (`subscriptions.readable`), but pass over a field that no kind's contract names.
+  So a login with a field a later version added stays readable there in an older tool; a field only another kind's contract names, or a value the own contract does not allow, still makes it unreadable.
+  The agent tool's other operations, `subscriptions list` among them, keep their checks from before: for the first program the lenient `valid_body`, which keeps the fields of a later version, for the second program the exact `valid_program_subscription`, which refuses them.
   A body that does not pass is never written, so it never ends a stored address.
   The hub takes the write under the share locks of the organizations' rows and of the record's row, so a write and a login, an upload or a change of an organization's members or epochs never interleave.
   A writer whose verified record names no address writes the organization with `sealed` null, which ends the stored address with a cleared row; a record that does not verify or open is never written.

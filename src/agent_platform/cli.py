@@ -71,7 +71,7 @@ from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
-from agent_platform.subaddresses import token_address
+from agent_platform.subaddresses import OwnAddresses, token_address
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
 from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
@@ -215,7 +215,7 @@ def cmd_pair(args: argparse.Namespace, context: Context) -> dict[str, Any]:
     return _with_display_name(result, context)
 
 
-def _subscription_row(account: Account, record: subscriptions.OwnRecord) -> dict[str, Any]:
+def _subscription_row(account: Account, record: subscriptions.OwnRecord, addresses: OwnAddresses) -> dict[str, Any]:
     """An own subscription of any registered kind in `status`: what it is, its login (`creds.subscription_summary`) and
     whom it serves; the last two are null for a record that does not open or whose body its kind does not allow
     (`OwnRecord.login`)."""
@@ -229,7 +229,7 @@ def _subscription_row(account: Account, record: subscriptions.OwnRecord) -> dict
         **dict.fromkeys(("token_kind", "expires_at", "email", "use")),
     }
     if body is not None:
-        login = subscription_summary(account, header, body)
+        login = subscription_summary(addresses, header, body)
         row |= {"token_kind": login.pop("origin"), **login, "use": record.shown(account)}
     record.clear()
     return row
@@ -252,8 +252,9 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
         for item in account.call("GET", "/v1/me/credentials").get("credentials", [])
         if isinstance(item, dict) and item.get("kind") not in SUBSCRIPTION_KINDS
     ]
-    own = subscriptions.own_records(account, SUBSCRIPTION_KINDS)
-    credentials += [_subscription_row(account, record) for record in own]
+    stored: dict[str, dict[str, Any]] = {}  # filled by the one read of the list, before the first record
+    own, addresses = subscriptions.own_records(account, SUBSCRIPTION_KINDS, stored), OwnAddresses(account, stored)
+    credentials += [_subscription_row(account, record, addresses) for record in own]
     devices = account.call("GET", "/v1/me/devices").get("devices", [])
     return {
         "hub": account.origin,

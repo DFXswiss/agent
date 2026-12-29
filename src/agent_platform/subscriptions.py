@@ -208,6 +208,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
     MAILBOX_KEYS,
     MAX_ORGS,
+    PROGRAM_SUBSCRIPTION_FIELDS,
     valid_mailbox,
     valid_program_subscription,
     valid_use,
@@ -487,14 +488,31 @@ def contract_body(body: object) -> bool:
     """Exactly what `contracts/credentials/claude_subscription.json` allows, every constraint of it: an object, its
     required fields (`REQUIRED`), no field it does not name and each field as `CONTRACT` checks it (`expires_at` in the
     time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7, each at
-    most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body;
-    every other operation keeps the lenient `valid_body`, which keeps the fields of a later version."""
+    most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body.
+    `status`, `diagnose` and `credentials list` check the same but for a field a later version added (`readable`);
+    every other operation keeps the lenient `valid_body`, which keeps such a field."""
     return (
         isinstance(body, dict)
         and all(name in body for name in REQUIRED)
         and set(body) <= set(CONTRACT)
         and all(CONTRACT[name](value) for name, value in body.items())
     )
+
+
+NAMED_FIELDS = frozenset(CONTRACT) | PROGRAM_SUBSCRIPTION_FIELDS
+"""Every field the contract of any kind names."""
+
+
+def named_part(body: dict[str, Any]) -> dict[str, Any]:
+    """The body without the fields no contract names, those a later version added. One that only the contract of another
+    kind names stays, so the check of the own kind refuses it."""
+    return {name: value for name, value in body.items() if name in NAMED_FIELDS}
+
+
+def readable(kind: str, body: dict[str, Any]) -> bool:
+    """Whether a caller that only shows or judges a login may read this body: its `named_part` is exactly what the
+    contract of the signed `kind` allows, so never the login of another kind."""
+    return login_form(kind).admits(named_part(body))
 
 
 # --- the hub's list and records ---
@@ -621,13 +639,15 @@ def open_own(
     *,
     org: str | None = None,
     kind: str = KIND,
+    added: bool = False,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """The checked header and body of an own subscription record (module docstring), or with `org` of one of that
     organization (ADR-1892), whose signed `kind` and body are of the program the caller expects; `Unverifiable`
     otherwise. Only the re-seal after a rotation (`resign_replaced`) passes
     `resigner`. A record of an organization under an epoch above every one in `keys` is `org_key_missing`
     (`agent_platform.orgsubs`, module docstring), also when its author left (`_left_above`); every other epoch the
-    caller lacks is `epoch_stale`, every other author `author_not_writer`."""
+    caller lacks is `epoch_stale`, every other author `author_not_writer`. With `added` a field a later version added
+    refuses no body (`named_part`): only for a caller that never writes it."""
     owner = account.user_id if org is None else org
     record = answer.get("record")
     header = record.get("header") if isinstance(record, dict) else None
@@ -655,7 +675,7 @@ def open_own(
     except CryptoError as error:
         raise Unverifiable(error.code) from None
     valid = valid_program_subscription if kind == PROGRAM_KIND else valid_body
-    if not isinstance(body, dict) or not valid(body):
+    if not isinstance(body, dict) or not valid(named_part(body) if added else body):
         raise Unverifiable("params_invalid")
     return checked, body
 
@@ -682,8 +702,8 @@ class OwnRecord:
 
     def login(self) -> dict[str, Any] | None:
         """The body for a caller that only shows or judges the login: None also when the contract of the signed kind
-        does not allow it (`LoginForm.admits`), so never the login of another kind."""
-        return self.body if self.body is not None and login_form(self.kind).admits(self.body) else None
+        does not allow it (`readable`), so never the login of another kind."""
+        return self.body if self.body is not None and readable(self.kind, self.body) else None
 
     def clear(self) -> None:
         """Forgets what the record holds."""
@@ -727,12 +747,16 @@ def _mirrored_use(account: Account, row: dict[str, Any], seen: sublist.Seen | No
     return dict(use) if isinstance(use, dict) else None
 
 
-def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]:
+def own_records(
+    account: Account, kinds: Collection[str], stored: dict[str, dict[str, Any]] | None = None
+) -> Iterator[OwnRecord]:
     """Every own record of `kinds`, opened one after the other: those of the list and those only `own_addresses` names,
     because the list leaves out a record before its first measurement and one of an unknown account. Whether a record
     is the primary one says the hub's answer for it, and whom one without a sealed use serves its confirmed mirror
-    (`_mirrored_use`). One removed since the list is passed over; the caller clears the body."""
-    entries: dict[str, dict[str, Any]] = {}
+    (`_mirrored_use`). One removed since the list is passed over; the caller clears the body. `stored` receives the
+    address entries of the list (`listing`) before the first record, for a caller that only shows them; one that
+    decides by an address reads it after the record (`OwnRecord`)."""
+    entries: dict[str, dict[str, Any]] = {} if stored is None else stored
     listed_rows, _shared = listing(account, entries)
     rows = {str(row["id"]): row for row in listed_rows if row["kind"] in kinds}
     found = {record_id: str(row["kind"]) for record_id, row in rows.items()}
@@ -745,7 +769,7 @@ def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]
         header: dict[str, Any] | None = None
         body: dict[str, Any] | None = None
         with contextlib.suppress(Unverifiable):
-            header, body = open_own(account, record_id, answer, keys, kind=kind)
+            header, body = open_own(account, record_id, answer, keys, kind=kind, added=True)
         primary, seen, row = answer.get("primary") is True, sublist.seen(answer.get("record")), rows.get(record_id)
         mirror = None
         if not primary and row is not None and body is not None and "use" not in body:

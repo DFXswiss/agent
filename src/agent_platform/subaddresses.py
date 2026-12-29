@@ -369,15 +369,36 @@ def record_address(account: Any, header: dict[str, Any], body: dict[str, Any], o
     return stored_address(Opener(account), owner, entry, int(str(header["version"])))
 
 
-def shown_address(account: Any, header: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
-    """The address of an opened own record to show, `{email, address_fallback?}`: `record_address`, and why the one the
-    record keeps stands in for that of its token (module docstring). Null when nothing names it, also when the stored
-    one cannot be read now: that costs the address alone, never the record's row."""
-    try:
-        email = record_address(account, header, body, None)
-    except PlatformError:
-        email = None
-    return {"email": email, **fallback_field(address_fallback(body) if source_of(str(header["kind"])).token else None)}
+class OwnAddresses:
+    """The addresses of the caller's opened own records for one command that only shows them. `entries` are the stored
+    ones by record ID when the command has read the list already; without them the first record that names no address
+    reads the list, once for the whole command, also when the hub refuses it."""
+
+    def __init__(self, account: Any, entries: dict[str, dict[str, Any]] | None = None) -> None:
+        self.account = account
+        self.entries = entries
+        self.opener = Opener(account)
+
+    def _stored(self, header: dict[str, Any]) -> str | None:
+        """The stored address of the opened version, None also when it cannot be read now: that costs the address alone,
+        never the record's row."""
+        from agent_platform import sublist  # noqa: PLC0415 - it names the kinds by this module
+
+        try:
+            if self.entries is None:
+                self.entries = {}
+                self.entries = stored_entries(sublist.mine(self.account), "own_addresses")
+            owner = Owner(str(self.account.user_id), self.account.cred_keys())
+        except PlatformError:
+            return None
+        return stored_address(self.opener, owner, self.entries.get(str(header["id"])), int(str(header["version"])))
+
+    def shown(self, header: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+        """`{email, address_fallback?}` of a record: the address it names, else the stored one, null without any, and
+        why the one the record keeps stands in for that of its token (module docstring)."""
+        kind = str(header["kind"])
+        reason = address_fallback(body) if source_of(kind).token else None
+        return {"email": body_address(kind, body) or self._stored(header), **fallback_field(reason)}
 
 
 def unverifiable(entry: dict[str, Any]) -> bool:

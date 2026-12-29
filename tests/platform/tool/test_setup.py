@@ -1561,6 +1561,12 @@ def _bodies(kind: str) -> dict[str, dict[str, Any]]:
     return {path.stem: body_of(kind, path.stem) for path in sorted(folder.glob("*.json"))}
 
 
+def _contract_fields(kind: str) -> set[str]:
+    """Every field the contract of `kind` names, in any of its forms."""
+    schema = json.loads((ROOT / "contracts/credentials" / f"{kind}.json").read_text(encoding="utf-8"))
+    return {name for form in schema.get("anyOf", [schema]) for name in form["properties"]}
+
+
 def _token_naming(email: str) -> str:
     """A JWT, never signed, whose payload names the address."""
     parts = [b'{"alg":"none"}', json.dumps({"email": email}).encode(), b"sig"]
@@ -1575,7 +1581,14 @@ def test_a_body_of_another_kind_is_unreadable_everywhere(
     family = BY_KIND[subscription_kind].family
     [other] = [entry.kind for entry in SUBSCRIPTIONS if entry.kind != subscription_kind]
     own = body_of(subscription_kind)
-    for body in (*_bodies(other).values(), {**own, "token": 5}, {**own, "later": 1}):
+    others = {name: value for body in _bodies(other).values() for name, value in body.items()}
+    foreign = _contract_fields(other) - _contract_fields(subscription_kind)
+    assert foreign
+    assert foreign <= set(others)
+    assert _contract_fields(other) | _contract_fields(subscription_kind) == subscriptions.NAMED_FIELDS
+    mixed = [{**own, name: others[name]} for name in sorted(foreign)]
+    grown = [{**body, "added_later": 1} for body in (*_bodies(other).values(), *mixed)]
+    for body in (*_bodies(other).values(), *mixed, *grown, {**own, "token": 5}):
         _stored(hub, account, subscription_kind, body)
         row, listed = _rows(tool)
         assert (row["token_kind"], row["expires_at"], row["email"]) == (None, None, None), sorted(body)
@@ -1587,8 +1600,11 @@ def test_a_body_of_another_kind_is_unreadable_everywhere(
 def test_every_shape_of_the_contract_stays_readable(
     tool: Tool, hub: HubFake, account: User, subscription_kind: str
 ) -> None:
+    """Also with a field a later version added, which no contract names yet."""
     family = BY_KIND[subscription_kind].family
-    for name, body in _bodies(subscription_kind).items():
+    shapes = _bodies(subscription_kind)
+    grown = {f"{name} grown": {**body, "added_later": {"any": ["value"]}} for name, body in shapes.items()}
+    for name, body in (shapes | grown).items():
         # a token no device renews counts until its expiry: the fixtures' days pass
         content = {**body, "expires_at": "2999-01-01T00:00:00.000Z"} if "expires_at" in body else body
         _stored(hub, account, subscription_kind, content)
@@ -1645,31 +1661,62 @@ def test_a_stored_address_that_stands_in_for_an_unreadable_token_says_so(
         assert (row["email"], row.get("address_fallback")) == ("kept@example.com", fallback)
 
 
+def _nameless(kind: str) -> dict[str, Any]:
+    """A valid body of `kind` that names no address."""
+    return body_of(kind, "basic" if "email" not in body_of(kind, "basic") else "variant-1")
+
+
+def _kept_address(account: User, kind: str, held: str, *, version: int = 1, key: bytes | None = None) -> dict[str, Any]:
+    """The hub's entry of the address it stores for the owner of a record."""
+    text = seal_owner_address(
+        key or account.cred_keys[1], owner_id=account.id, epoch=1, record_id=held, email="hub@example.com"
+    )
+    address = {"address": {"epoch": 1, "sealed": text}, "owner_due": False}
+    return {"id": held, "kind": kind, "version": version, "sealed": [], "due": [], **address}
+
+
 @each_kind()
-@pytest.mark.parametrize("case", ["stored", "of another version", "refused", "not opened"])
+@pytest.mark.parametrize("case", ["stored", "of another version", "not opened"])
 def test_the_address_the_hub_keeps_names_a_login_that_names_none(
     tool: Tool, hub: HubFake, account: User, subscription_kind: str, case: str
 ) -> None:
-    """The address the hub stores is opened and counts only for the version that was opened; a hub that refuses it costs
-    the address alone."""
-    name = "basic" if "email" not in body_of(subscription_kind, "basic") else "variant-1"
-    _stored(hub, account, subscription_kind, body_of(subscription_kind, name))
+    """The address the hub stores is opened and counts only for the version that was opened."""
+    _stored(hub, account, subscription_kind, _nameless(subscription_kind))
     held = hub.credentials[(account.id, subscription_kind)]["record"]["header"]["id"]
-    key = account.cred_keys[1] if case != "not opened" else b"x" * 32
-    text = seal_owner_address(key, owner_id=account.id, epoch=1, record_id=held, email="hub@example.com")
-    entry = {"id": held, "kind": subscription_kind, "version": 1 + (case == "of another version")}
-    address = {"address": {"epoch": 1, "sealed": text}, "owner_due": False}
-    state_of(hub).own_addresses = [{**entry, "sealed": [], "due": [], **address}]
-
-    def opened(body: Any, request: Any) -> None:
-        """`status` reads the list for the records first: only the read of the address, after the record, is refused."""
-        hub.hooks[("GET", "/v1/me/subscriptions")] = lambda body, request: (503, {"error": "unavailable"})
-
-    if case == "refused":
-        hub.hooks[("GET", f"/v1/subscriptions/{held}")] = opened
+    version, key = 1 + (case == "of another version"), b"x" * 32 if case == "not opened" else None
+    state_of(hub).own_addresses = [_kept_address(account, subscription_kind, held, version=version, key=key)]
     shown = "hub@example.com" if case == "stored" else None
     row, listed = _rows(tool)
     assert (row["email"], listed["email"], listed["status"]) == (shown, shown, "verified")
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_stored_addresses_are_read_once_for_a_whole_command(
+    tool: Tool, hub: HubFake, account: User, *, refused: bool
+) -> None:
+    """However many logins of whichever kind name no address. A hub that refuses the list costs `credentials list` the
+    addresses alone, and is not asked again either."""
+    held = []
+    for entry in SUBSCRIPTIONS:
+        _stored(hub, account, entry.kind, _nameless(entry.kind))
+        held.append((entry.kind, hub.credentials[(account.id, entry.kind)]["record"]["header"]["id"]))
+        for _ in range(2):
+            record = sealed(hub, account, _nameless(entry.kind), kind=entry.kind)
+            held.append((entry.kind, add(hub, account.id, record)))
+    state_of(hub).own_addresses = [_kept_address(account, kind, record_id) for kind, record_id in held]
+
+    def reads(*command: str) -> tuple[int, list[Any]]:
+        before = len(hub.requests)
+        rows = tool.run(*command)[1]["credentials"]
+        asked = [item for item in hub.requests[before:] if (item.method, item.path) == ("GET", "/v1/me/subscriptions")]
+        return len(asked), [row["email"] for row in rows]
+
+    if refused:
+        hub.hooks[("GET", "/v1/me/subscriptions")] = lambda body, request: (403, {"error": "forbidden"})
+    else:
+        assert reads("status") == (1, ["hub@example.com"] * len(held))
+    shown = None if refused else "hub@example.com"
+    assert reads("credentials", "list") == (1, [shown] * len(SUBSCRIPTIONS))
 
 
 @each_kind()
