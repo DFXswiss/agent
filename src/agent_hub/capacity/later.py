@@ -93,9 +93,9 @@ unexpectedly, the ticket and what it holds end as when no `close` came at all: b
 running attempt of a run with its operation, its session or its task (`_closed`).
 
 Every wait keeps its end (`starts.BACKSTOP`): a ticket past it that the worker cannot judge all the time is ended by
-`left` itself once the worker had `GRACE` to judge it. While a rollout holds the caller's device closed `left` marks the
-ticket and names `rollout` as a judgement does (`starts._rollout`), so neither the hub nor the runner ends the start for
-the time of the rollout.
+`left` itself once its polls gave the worker `GRACE` to judge it (`_graced`), never by the first poll after a gap. While
+a rollout holds the caller's device closed `left` marks the ticket and names `rollout` as a judgement does
+(`starts._rollout`), so neither the hub nor the runner ends the start for the time of the rollout.
 """
 
 from __future__ import annotations
@@ -135,7 +135,8 @@ held that long."""
 POLL_MS = 2000
 """The runner's usual interval (`agent_runner.workvm.manager.QUEUE_POLL`), for a ticket that was judged and waits."""
 GRACE = timedelta(seconds=10)
-"""How long after `starts.BACKSTOP` a waiting ticket is still left to the worker before `left` ends it unjudged."""
+"""How long the polls of a ticket past `starts.BACKSTOP` still leave it to the worker before `left` ends it unjudged
+(`_graced`)."""
 GIVE_UP_S = 10.0
 """How long after its last request the worker tries an entry (module docstring); within the lease of its ticket
 (`starts.LEASE`), so it never judges a ticket whose runner is gone for longer."""
@@ -180,6 +181,11 @@ REFUSED_SQL = (
     "UPDATE hub.work_start SET target = NULL, granted_at = NULL, expires_at = %s, retry_at = %s, reason = %s,"
     " disk_mib = %s, memory_mib = %s WHERE seq = %s"
 )
+UNPLACED_SQL = (
+    "UPDATE hub.work_start SET target = NULL, granted_at = NULL, expires_at = %s, disk_mib = %s, memory_mib = %s"
+    " WHERE seq = %s"
+)
+"""A ticket whose placement was withdrawn (`starts._foreign`) names no target and has its caller's size again."""
 STILL_REFUSED_SQL = (
     f"{starts.EXISTS_SQL} AND closed_at IS NULL AND target IS NULL AND reason = '{starts.REFUSED}' AND retry_at > %s"
 )
@@ -317,6 +323,8 @@ def _opened(db: room.Connection, req: starts.Request, seq: int, now: datetime) -
     refused = starts.first_access(db, req, seq, now)
     if refused is not None:
         return refused
+    if req.kind == "run":
+        _carried(db, req, seq, now)  # another ticket's expired attempt ends now, not only with the judgement
     rollout, _counted_from = starts._rollout(db, seq, now, now)
     return {**waits(req), **rollout}
 
@@ -356,6 +364,10 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     if placed and live_placement:
         found = work.live(db, seq)
         live_placement = found is not None and work.settle(db, found, now) is not None
+    elif live_placement and not closed:
+        # the hub places the start no more: as in its judgement (`starts._foreign`), but not only once that one comes
+        work.withdraw(db, seq, now)
+        db.execute(UNPLACED_SQL, (lease, disk_need, need, seq))
     if closed or live_placement:
         return waits(req, None)  # its next poll is answered without a judgement, or the worker settles it
     if refusal:
@@ -383,7 +395,8 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         db.execute(VOID_SQL, (seq,))
         return starts._end(db, seq, reason, judged.answer, now)
     rollout, counted_from = starts._rollout(db, seq, since, now)
-    if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP + GRACE:
+    past = reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP
+    if past and _graced(_key(device, req), now):
         source = None if req.kind == "run" or placed else starts.source_capacity(db, device)
         most = None if source is None else source.optional.get(disk.MAX)
         answer = starts.waited(most, disk_need, req.cpus, now - counted_from, reason, source=source)
@@ -391,6 +404,18 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
     db.execute(KEEP_SQL, (lease, seq))
     held_back = None if judged is None else judged.answer.get(HELD_BACK)
     return {**waits(req, reason, held_back, poll_ms=_poll_ms(now, created, retry)), **rollout}
+
+
+def _graced(key: Key, now: datetime) -> bool:
+    """Whether the worker had `GRACE` to judge the ticket `key`, which waits past the backstop: its polls came for that
+    long, none of them further apart than that, and no judgement came of them (`_over`). The first poll after a gap -
+    the runner or the hub was away - begins that time anew: the devices may have room by now."""
+    with _lock:
+        for old in [one for one, (_first, last) in _past.items() if now - last > GRACE]:
+            del _past[old]
+        first, _last = _past.get(key, (now, now))
+        _past[key] = first, now
+    return now - first >= GRACE
 
 
 def _carried(db: room.Connection, req: starts.Request, seq: int, now: datetime) -> bool:
@@ -521,6 +546,7 @@ _lock = threading.Lock()
 _pending: OrderedDict[Key, Entry] = OrderedDict()  # the tickets not judged yet, each once, oldest first
 _waiting: dict[Key, Wait] = {}  # since when each ticket without a judgement waits for it, over all its requests
 _found: dict[Key, Found] = {}  # what the worker's last judgement of a ticket answered, for `starts.LEASE`
+_past: dict[Key, tuple[datetime, datetime]] = {}  # the first and last poll of a ticket past the backstop (`_graced`)
 _refused: dict[Key, Refused] = {}  # the refusals whose grant is not given back yet (module docstring)
 _drain: dict[str, Future[None]] = {}  # "drain": the one drain scheduled or running on the worker
 
@@ -645,6 +671,7 @@ def _over(key: Key) -> None:
     """The ticket waits for no judgement any more; a request that came during the last try begins a new wait."""
     with _lock:
         _waiting.pop(key, None)
+        _past.pop(key, None)
         if key in _pending:
             _waiting[key] = Wait(time.monotonic())
 

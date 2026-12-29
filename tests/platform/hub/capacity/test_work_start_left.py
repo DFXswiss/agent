@@ -24,6 +24,7 @@ from tests.platform.hub.capacity.test_work_start_later import (
     NEVER,
     ROOMY,
     USUAL,
+    held,
     left,
     rivals,
     scene,
@@ -147,9 +148,13 @@ def test_a_start_that_ends_impossible_keeps_the_end_of_the_placement_it_had(
     scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
     scene.desk.online(scene.short, NEVER)
     scene.desk.online(scene.room, NEVER)
-    assert later.POLL_AFTER in found.post().json()
+    withdrawn = "SELECT state, reason FROM hub.work_placement"
+    with held(scene):  # the worker cannot judge yet
+        assert later.POLL_AFTER in found.post().json()
+        assert scene.desk.rows(withdrawn) == [("cancelled", work.WITHDRAWN)]
+        assert found.row("target, granted_at, memory_mib, closed_at") == (None, None, own, None)
     later.wait()
-    assert scene.desk.rows("SELECT state, reason FROM hub.work_placement") == [("cancelled", work.WITHDRAWN)]
+    assert scene.desk.rows(withdrawn) == [("cancelled", work.WITHDRAWN)]
     assert found.row("target, granted_at, memory_mib, closed_at") == (None, None, own, None)
     assert report(scene, scene.room, placement, "started").json() == {"state": "cancelled"}
     assert found.post().json()["state"] == starts.IMPOSSIBLE
@@ -173,10 +178,11 @@ def test_a_run_that_ends_impossible_keeps_the_end_of_the_expired_attempt_of_anot
     if state == "accepted":
         accepted = target.post(REPORT, json={"placement_id": attempt, "event": "accepted"})
         assert accepted.json() == {"state": "accepted", "go": False}
-    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
-    scene.desk.online(scene.short, NEVER)
-    scene.desk.online(scene.room, NEVER)
-    assert other.post().json() == left("run")
+    with held(scene):  # the attempt expires between the request and its judgement
+        assert other.post().json() == left("run")
+        scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+        scene.desk.online(scene.short, NEVER)
+        scene.desk.online(scene.room, NEVER)
     later.wait()
     assert scene.desk.rows("SELECT state, reason FROM hub.run_placement") == [("lost", "device_lost")]
     started = target.post(REPORT, json={"placement_id": attempt, "event": "started", "token": "a" * 32})
@@ -206,17 +212,56 @@ def test_a_run_its_request_ends_settles_the_expired_attempt_of_another_ticket(
     attempt = answer["placement_id"]
     target = scene.fleet.client(scene.short if answer["device_id"] == scene.short.id else scene.room)
     assert target.post(REPORT, json={"placement_id": attempt, "event": "accepted"}).json()["state"] == "accepted"
-    if ends == "attempts":
-        monkeypatch.setattr(runplace, "RUN_ATTEMPTS", 1)
-        after = runplace.ATTEMPT_LEASE
-    else:
-        after = starts.BACKSTOP + later.GRACE
-    scene.desk.hub.clock.advance(int(after.total_seconds()) + 1)
-    assert ended.post().json()["state"] == starts.IMPOSSIBLE
     state = "SELECT state, reason FROM hub.run_placement WHERE id = %s"
-    assert scene.desk.rows(state, attempt) == [("lost", "device_lost")]
+    with held(scene):  # the worker cannot judge meanwhile
+        if ends == "attempts":
+            monkeypatch.setattr(runplace, "RUN_ATTEMPTS", 1)
+            scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+        else:
+            scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+            assert later.POLL_AFTER in ended.post().json()
+            scene.desk.hub.clock.advance(int(later.GRACE.total_seconds()))
+        assert ended.post().json()["state"] == starts.IMPOSSIBLE
+        assert scene.desk.rows(state, attempt) == [("lost", "device_lost")]
+    later.wait()
     started = target.post(REPORT, json={"placement_id": attempt, "event": "started", "token": "a" * 32})
     assert started.json() == {"state": "lost", "go": False}
+
+
+def test_the_first_poll_of_a_run_settles_the_expired_attempt_of_another_ticket(scene: Moves) -> None:
+    """Not only the judgement after it, which a restart of the hub could lose. Red before: the attempt lived on."""
+    carrier, other = rivals(scene)
+    carrier.post()
+    later.wait()
+    assert carrier.post().json()["state"] == "placed"
+    scene.desk.hub.clock.advance(int(runplace.ATTEMPT_LEASE.total_seconds()) + 1)
+    with held(scene):
+        assert other.post().json() == left("run")
+        assert scene.desk.rows("SELECT state, reason FROM hub.run_placement") == [("lost", "device_lost")]
+    later.wait()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("roomy", [True, False])
+def test_a_wait_past_the_backstop_is_judged_first_after_a_gap_of_its_polls(
+    scene: Moves, kind: str, roomy: bool
+) -> None:
+    """The runner or the hub was away longer than the backstop: a device that has room since takes the start, else its
+    judgement ends it. Red before: the first poll ended it for the disk that was short before the gap."""
+    found = start(scene, kind)
+    scene.desk.online(scene.short, MINI_FULL)
+    scene.desk.online(scene.room, MINI_FULL)
+    found.post()
+    later.wait()
+    assert found.row("reason") == (starts.DISK,)
+    scene.desk.hub.clock.advance(int((starts.BACKSTOP + later.GRACE).total_seconds()) + 1)
+    scene.desk.online(scene.short, ROOMY if roomy else MINI_FULL)
+    scene.desk.online(scene.room, ROOMY if roomy else MINI_FULL)
+    assert later.POLL_AFTER in found.post().json()
+    later.wait()
+    answer = found.post().json()
+    assert answer["state"] == (GRANTED[kind] if roomy else starts.IMPOSSIBLE)
+    assert roomy or answer["reason"] == starts.WAIT
 
 
 def test_a_final_answer_nobody_was_told_yet_is_no_close_in_the_history(scene: Moves) -> None:

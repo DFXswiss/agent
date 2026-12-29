@@ -745,7 +745,9 @@ def test_a_wait_judged_for_the_disk_and_ended_unjudged_names_the_figures_reporte
     assert found.row("reason") == ("disk",)
     scene.desk.online(scene.short, {**figures, disk.BASE: 40 * GIB})
     with held(scene):
-        scene.desk.hub.clock.advance(int((starts.BACKSTOP + later.GRACE).total_seconds()))
+        scene.desk.hub.clock.advance(int(starts.BACKSTOP.total_seconds()))
+        assert later.POLL_AFTER in found.post().json()
+        scene.desk.hub.clock.advance(int(later.GRACE.total_seconds()))
         answer = found.post().json()
     assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
     assert " s for 40 GiB of disk" in answer["message"]
@@ -771,11 +773,12 @@ def test_a_wait_during_a_rollout_is_not_ended_although_every_poll_meets_the_held
             answer = found.post().json()
             assert (later.POLL_AFTER in answer, answer.get("rollout")) == (True, True)
         rollout(scene, scene.short, scene.room, closed=False)
-        scene.desk.hub.clock.advance(end - 1)
-        answer = found.post().json()
-        assert later.POLL_AFTER in answer
-        assert "rollout" not in answer
-        scene.desk.hub.clock.advance(1)
+        for seconds in (end - 1, 1):
+            scene.desk.hub.clock.advance(seconds)
+            answer = found.post().json()
+            assert later.POLL_AFTER in answer
+            assert "rollout" not in answer
+        scene.desk.hub.clock.advance(int(later.GRACE.total_seconds()) - 1)
         answer = found.post().json()
         assert (answer["state"], answer["reason"]) == (starts.IMPOSSIBLE, starts.WAIT)
     later.wait()
