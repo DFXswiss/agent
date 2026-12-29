@@ -7391,7 +7391,10 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     Each of the three may name the record the device read, `read_copy:{id,sig}` (only to a hub whose state carries `subscriptions.read_copies`; `id` equals `subscription_id` where that is given), and then this decides, whatever `fetched_at` says.
     Without it an item whose `fetched_at` is before the creation of the stored record is dropped when there was a record before it: one of the same ID, or, without `subscription_id`, a primary one of the owner and the program that was removed, moved to another owner or given a use.
     An item with the `account_ref` of the stored login counts all the same; one with another `account_ref` than the known one of the stored login is dropped up to 120 s after the creation, too.
+    A moved record that was a further one before the move is no such record.
     An item about a record the owner no longer holds, by its ID or as the primary one, changes nothing.
+    An item dropped for any of these reasons ends no limit of the access either and leaves no decision (ADR-818 §6).
+    A report with `unopened` whose `fetched_at` is before the creation of the stored record changes nothing.
     An `unavailable` report of the owner's own subscription ends no limit, but the hub decides again for the sessions that wait on it, since the windows of a former login no longer hold them (ADR-818 §6 amendment 2026-12-17).
 - `item_kind`: `metrics`
   - Body: `{samples:[metric sample]}` (1 to 1000 samples naming at most 256 distinct work VMs, WORKVM-CAP; more is

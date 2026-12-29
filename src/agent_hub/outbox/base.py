@@ -166,6 +166,9 @@ class ItemContext:
     """The central executors that take the measurement (`agent_hub.central.store.measuring`), read once per item by
     the first handler of its chain that needs them (`agent_hub.usage.binding.measuring`); None until then. The usage
     area's and the models area's handler of a `quota` item judge it with the same list (rule E-87: read once)."""
+    dropped: bool = False
+    """The first handler of the item's chain kept nothing of it, for example a measurement of a login that was replaced
+    (`agent_hub.usage.outbox.handle_quota`): the ones after it do nothing either, so this is decided once per item."""
     sessions: dict[str, SessionFacts] = field(default_factory=dict)
     """The session rows the handlers of the item read (`session_facts`), by the session ID of the body: the handlers
     of one `usage` item read the row once (rule E-87, ADR-1191)."""

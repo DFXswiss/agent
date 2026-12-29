@@ -27,7 +27,7 @@ from tests.platform.hub.usage.support import PROGRAMS, Meter, window
 CLAUDE, PROGRAM = "claude_subscription", "openai_subscription"
 
 
-def _record(meter: Meter, owner: Actor, kind: str = CLAUDE, *, primary: bool = False) -> str:
+def _record(meter: Meter, owner: Actor, kind: str = CLAUDE, *, primary: bool = False, further: bool = False) -> str:
     record = new_id()
     meter.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -39,7 +39,7 @@ def _record(meter: Meter, owner: Actor, kind: str = CLAUDE, *, primary: bool = F
         secrets.token_bytes(64),
         meter.hub.clock(),
         meter.hub.clock(),
-        primary or kind == PROGRAM,  # a person's record of the second program is the one of its kind
+        (primary or kind == PROGRAM) and not further,  # without either a second-program record is the primary one
     )
     return record
 
@@ -246,11 +246,35 @@ def test_a_removed_further_record_is_none_a_report_without_an_id_may_be_about(me
     assert _pending(meter, record) == set()
 
 
+@pytest.mark.parametrize("then", ["kept", "removed"])
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_moved_further_record_is_none_a_report_without_an_id_may_be_about(
+    meter: Meter, kind: str, family: str | None, marked: bool, then: str
+) -> None:
+    """Whether its new owner has it as the primary one (`marked`) or removes it later says nothing about this one."""
+    writer = meter.scene.writer
+    further, before = _record(meter, writer, kind, further=True), meter.time()
+    meter.hub.clock.advance(1)
+    meter.execute(
+        "UPDATE hub.credential SET owner_id = %s, is_primary = %s WHERE id = %s", meter.scene.reader.id, marked, further
+    )
+    if then == "removed":
+        meter.execute("DELETE FROM hub.credential WHERE id = %s", further)
+    meter.hub.clock.advance(1)
+    record = _record(meter, writer, kind, primary=True)
+    named = {} if family is None else {"family": family}
+    assert meter.status("quota", _failure(writer, "unreachable", before, **named), meter.low) == ("ok", None)
+    assert _pending(meter, record) == set()
+
+
 @pytest.mark.parametrize("kind", [CLAUDE, PROGRAM])
 def test_the_question_for_the_record_before_reads_no_row_of_a_renewal(
     meter: Meter, owner: psycopg.Connection[Any], kind: str
 ) -> None:
-    """Every renewal keeps a row of its owner; both questions of `of_former` read an index none of them is found in."""
+    """Every renewal keeps a row of its owner; both questions of `of_former` read an index none of them is found in.
+    Without a sort the database takes any index that has the order asked for, as it does by itself among millions of
+    rows: the one by time would lead through every kept version."""
     writer = meter.scene.writer
     owner.execute(
         "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
@@ -261,12 +285,15 @@ def test_the_question_for_the_record_before_reads_no_row_of_a_renewal(
     owner.execute("ANALYZE hub.row_history")
     names = {"owner": writer.id, "kind": kind, "stored": new_id(), "id": new_id(), "sig": "\\x00"}
     asked = {"former": outcomes.FORMER_PRIMARY, "sig": outcomes.KEPT_COPY}
-    with meter.hub.pool.connection() as connection:
-        for index, query in asked.items():
-            plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {query}", names).fetchall())
-            assert f"row_history_credential_{index}" in plan
-            assert "row_history_sel" not in plan
-            assert "Seq Scan on row_history" not in plan
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        for sort in ("on", "off"):
+            connection.execute(f"SET LOCAL enable_sort = {sort}")
+            for index, query in asked.items():
+                plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {query}", names).fetchall())
+                assert f"row_history_credential_{index}" in plan
+                assert "row_history_sel" not in plan
+                assert "row_history_table" not in plan
+                assert "Seq Scan on row_history" not in plan
 
 
 def test_the_reading_ends_a_failure_and_a_later_failure_stands_beside_the_reading(meter: Meter) -> None:

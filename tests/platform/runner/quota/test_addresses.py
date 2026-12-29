@@ -282,10 +282,12 @@ def test_a_marked_record_nobody_names_needs_a_login_until_its_address_is_stored(
 
 
 @pytest.mark.parametrize("silent", [httpx.Response(500), httpx.Response(429), httpx.ConnectError("no route"), None])
-def test_a_new_version_of_a_record_nobody_named_waits_until_the_round_has_an_answer(
-    store_dsn: str, silent: httpx.Response | Exception | None
+@pytest.mark.parametrize("version", [1, 2])
+def test_a_new_login_of_a_record_nobody_named_waits_until_the_round_has_an_answer(
+    store_dsn: str, silent: httpx.Response | Exception | None, version: int
 ) -> None:
-    """`need.waits`: neither the provider (`silent`) nor the hub (None: its list fails) without an answer lets the new
+    """`version` 1: the record was removed and stored again under its ID.
+    `need.waits`: neither the provider (`silent`) nor the hub (None: its list fails) without an answer lets the new
     version send a reading without its need, or keeps another record from being read."""
     answers: list[Profile] = [httpx.Response(403), httpx.Response(403)]
     if silent is not None:
@@ -302,19 +304,19 @@ def test_a_new_version_of_a_record_nobody_named_waits_until_the_round_has_an_ans
 
         await writer.tick(takes, [ALICE], NOW)
         assert (waits(record, 1), need.unnamed(env.context)) == (False, {ALICE: {record: 1}})
-        hub.add(subscription_body(email=None), owner=ALICE, version=2, record_id=record)
+        hub.add(subscription_body(email=None), owner=ALICE, version=version, record_id=record)
         other = hub.add(subscription_body(), owner=ALICE)
         await synced(env)
-        assert (waits(record, 2), waits(other, 1)) == (True, True)  # new here: read after this round
+        assert (waits(record, version), waits(other, 1)) == (version == 2, True)  # new here: read after this round
         listing = routes.listing
         if silent is None:
             routes.listing = lambda _owner: (503, {"error": "unavailable"})  # type: ignore[assignment, method-assign]
         await writer.tick(takes, [ALICE], NOW + 30)
-        assert (waits(record, 2), waits(other, 1)) == (True, False)
-        assert need.unnamed(env.context) == {ALICE: {record: 1}}
+        assert (waits(record, version), waits(other, 1)) == (True, False)
+        assert need.unnamed(env.context) == {ALICE: {record: 1 if version == 2 else 0}}  # never the new login's
         routes.listing = listing  # type: ignore[method-assign]
         await writer.tick(takes, [ALICE], NOW + 60)  # asked again with the next round, not after `POLL_S`
-        assert (waits(record, 2), need.unnamed(env.context)) == (False, {ALICE: {record: 2}})
+        assert (waits(record, version), need.unnamed(env.context)) == (False, {ALICE: {record: version}})
         assert (len(seen), answers) == (2 if silent is None else 3, [])
 
     run(store_dsn, body, answers)
