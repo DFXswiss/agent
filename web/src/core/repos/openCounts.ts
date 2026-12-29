@@ -61,6 +61,31 @@ export function setPerson(query: URLSearchParams, person: string | null, wg: str
   if (wg !== null) query.set('wg', wg);
 }
 
+/** Whether a hub from before #4386 refused the query for a parameter it does not know: it names no pointer for one,
+ *  while each refusal of a value names it. */
+export function unknownParameter(error: unknown): boolean {
+  if (!(error instanceof HubError) || error.code !== 'request_invalid') return false;
+  return !isRecord(error.detail) || error.detail.pointers === undefined;
+}
+
+/** The answer to `target`, which counts for `person` in one workgroup (null: for everybody). A hub from before #4386
+ *  counts a person's pull requests over every workgroup the reader reads: it refuses the query `wg`, and without it its
+ *  answer lacks the field `mark` of the present one. Neither is what the page asked for, so the read fails as for any
+ *  answer in another form and the page shows no wider figure. */
+export async function readFor(
+  context: TasksContext,
+  target: string,
+  person: string | null,
+  mark: 'counted_at' | 'counts',
+): Promise<unknown> {
+  const body = await context.client.request('GET', target).catch((error: unknown) => {
+    if (person !== null && unknownParameter(error)) invalid();
+    throw error;
+  });
+  if (person !== null && isRecord(body) && body[mark] === undefined) invalid();
+  return body;
+}
+
 /** The open pull requests of the setting's repositories (module comment); with `person` (a user ID) only those whose
  *  responsible task, in the workgroup `wg` (null: the default one), is that person's (ADR-1516 sections 6 and 13); with
  *  `age` (`24h`, `3d`, `7d`, the feature `pulls_age_filter`) only those older than it (ADR-1516 section 11); with
@@ -79,7 +104,7 @@ export async function loadOpenCounts(
   if (age !== null) params.set('age', age);
   if (limit !== null) params.set('limit', String(limit));
   const query = params.size === 0 ? '' : `?${params.toString()}`;
-  const body = await context.client.request('GET', `${path(org)}/pulls/open-counts${query}`);
+  const body = await readFor(context, `${path(org)}/pulls/open-counts${query}`, person, 'counted_at');
   if (
     !isRecord(body) ||
     !Array.isArray(body.repos) ||
@@ -167,7 +192,7 @@ export async function loadOpenList(
   if (after !== null) query.set('after', String(after));
   setPerson(query, person, wg);
   if (age !== null) query.set('age', age);
-  const body = await context.client.request('GET', `${path(org)}/pulls/open-list?${query.toString()}`);
+  const body = await readFor(context, `${path(org)}/pulls/open-list?${query.toString()}`, person, 'counted_at');
   if (
     !isRecord(body) ||
     typeof body.repo !== 'string' ||

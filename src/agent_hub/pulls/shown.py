@@ -23,9 +23,9 @@ of its pass it settles each organization (`settle`). The reads of `agent_hub.pul
   repositories with a current read have no row yet. A repository that was not counted before becomes current only once
   every open pull request of it has its row, so a first fill that failed is never shown as a count of the rest; one that
   is counted stays so while a new pull request waits for its first row, and the chart takes no complete snapshot
-  meanwhile. `settled_at` is when a pass last checked the figures against the rows, and `counted_at` when one did that
-  with every pull request of the organization worked out. The first save of a setting writes the row (`first`), so a
-  request never works one out.
+  meanwhile: it compares the counted rows with the open pull requests itself (`agrees`). `settled_at` is when a pass
+  last checked the figures against the rows, and `counted_at` when one did that with every pull request of the
+  organization worked out. The first save of a setting writes the row (`first`), so a request never works one out.
 - `hub.core_pull_figure`: how many counted rows a scope, an age and a kind hold, in all and per state, next actor,
   repository and without a responsible task (`figures`). The figures of an organization are written in the transaction
   that writes its rows, one such transaction at a time (`lock`), so a list and its total are the same fact in every
@@ -438,6 +438,17 @@ UNCOVERED: LiteralString = (
 )
 """The open pull requests without a row, per repository: their page failed, or they came after the pass had listed the
 open ones."""
+LEFT_OUT: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = ANY(%(repos)s::uuid[]) AND p.state = 'open'"
+    " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_shown s WHERE s.pull_id = p.id AND s.org_id = %(org)s AND s.counted))"
+)
+"""Whether an open pull request of the repositories is not counted."""
+TOO_MANY: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_shown s WHERE s.org_id = %(org)s AND s.counted AND NOT EXISTS"
+    " (SELECT 1 FROM hub.core_pull p WHERE p.id = s.pull_id AND p.state = 'open'"
+    " AND p.repo_id = ANY(%(repos)s::uuid[])))"
+)
+"""Whether a counted row is of no open pull request of the repositories."""
 COUNTED: LiteralString = (
     "INSERT INTO hub.core_pull_counted AS c (org_id, repos, size, uncounted, uncovered, known, settled_at, counted_at)"
     " VALUES (%(org)s, %(repos)s, %(size)s, %(uncounted)s, %(uncovered)s, %(known)s, %(now)s, %(at)s)"
@@ -457,19 +468,33 @@ def first(connection: Connection, org_id: UUID, names: Sequence[str]) -> None:
     connection.execute(FIRST, {"org": org_id, "repos": Jsonb(repos), "size": len(repos)})
 
 
+def setting(connection: Connection, org_id: UUID, now: datetime) -> list[tuple[str, UUID | None, bool]]:
+    """The repositories of the setting as it is now: the name, the listed row or None, whether its read is current."""
+    asked = {"org": org_id, "now": now, "stale": STALE_SECONDS}
+    return [(name, repo, fresh) for name, repo, fresh in connection.execute(SETTING, asked).fetchall()]
+
+
+def agrees(connection: Connection, org_id: UUID, repos: Sequence[UUID | None]) -> bool:
+    """The counted rows of the organization are exactly the open pull requests of `repos` in the caller's snapshot of
+    the database. The figures are written with the rows, so they count exactly these then."""
+    asked = {"org": org_id, "repos": list(repos)}
+    differs = (connection.execute(query, asked).fetchone() for query in (LEFT_OUT, TOO_MANY))
+    return not any(row is None or row[0] for row in differs)
+
+
 def settle(connection: Connection, org_id: UUID, now: datetime, *, checked: bool) -> bool:
     """Store which repositories of the setting have a current read, which rows count, and the figures; True when any of
     it changed. `checked`: every row of the organization was worked out in the pass, so `counted_at` moves to `now`,
     unless an open pull request has no row (`UNCOVERED`); `settled_at` always does. The caller holds `lock`."""
-    asked = {"org": org_id, "now": now, "stale": STALE_SECONDS}
-    setting = connection.execute(SETTING, asked).fetchall()
+    asked = {"org": org_id, "now": now}
+    present = setting(connection, org_id, now)
     before = connection.execute("SELECT repos FROM hub.core_pull_counted WHERE org_id = %s", (org_id,)).fetchone()
     held = {repo["id"] for repo in before[0] if repo["current"]} if before is not None else set()
-    read = [repo for _name, repo, fresh in setting if fresh]
+    read = [repo for _name, repo, fresh in present if fresh]
     missing = dict(connection.execute(UNCOVERED, {**asked, "read": read}).fetchall())
     repos = [
         {"name": name, "id": _text(repo), "current": fresh and (repo not in missing or _text(repo) in held)}
-        for name, repo, fresh in setting
+        for name, repo, fresh in present
     ]
     current = [repo["id"] for repo in repos if repo["current"]]
     moved = [connection.execute(flip, {**asked, "current": current}).rowcount for flip in (OUT, IN)]

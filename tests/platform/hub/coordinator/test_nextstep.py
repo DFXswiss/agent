@@ -243,14 +243,14 @@ def agree(head: facts.Facts, work: dict[str, Any], actor: str, task: bool, *, le
     kind, step, by = work["kind"], work["step"], work["by"] and work["by"]["kind"]
     said = (head.state, head.blockers, actor, work)
     assert (by is None) == (kind == "idle"), said
-    if head.release:
-        assert actor == "release", said
-        return
     person = kind == "owner" or step in nextstep.BY_PERSON
     merge = step in nextstep.MERGING
     nobody = "merge" if head.ready else "session" if task and step != "no_task" else "author"
     named = {None: nobody, "hub": "hub", "checks": "ci", "github": "ci"}.get(by, "session")
-    assert actor == ("person" if person else "merge" if merge else named), said
+    assert actor == ("release" if head.release else "person" if person else "merge" if merge else named), said
+    if (kind, step) == ("owner", "merge") or step == "release_merge":  # a superseded one waits for its end, not a merge
+        assert "superseded" not in head.blockers, said
+        assert step == "merge" or head.release, said
     if step == "person_wait":  # only a finished head waits for a person: its checks passed and both reviews hold
         assert head.finished, said
     if head.awaits is not None and kind == "idle":  # the hub reads the result itself, so the row names what else rests
@@ -271,6 +271,22 @@ def outside(pull: Pull, work: Next, actor: str) -> None:
         assert found.outside == found.work, (pull, found)
 
 
+def test_a_superseded_pull_request_waits_for_nobodys_merge() -> None:
+    """The hub's decision names a person, or a release goes into `main`. Red before: `work` was the owner's merge, or
+    the merge of a release, beside the blocker `superseded` (Review 1 of #4386)."""
+    for led in (
+        Pull(HEAD, base="main", release=True, verdict="person"),
+        Pull(HEAD, base="staging", release=True, verdict="person"),
+        Pull(HEAD, verdict="person"),
+        Pull(HEAD, codes=frozenset({"protected_path"})),
+    ):
+        pull = replace(led, leads=False)
+        assert derive(pull, None, None, NOW).step in ("merge", "release_merge")
+        superseded = replace(pull, superseded=True)
+        assert shown(derive(superseded, None, None, NOW)) == ("idle", "not_led", None, None, None)
+        assert nextstep._shown({MAIN}, superseded, derive(superseded, None, None, NOW), NOW).outside["kind"] == "hidden"
+
+
 def test_no_row_contradicts_itself_without_a_leading_machine() -> None:
     """Every head with every state the hub keeps of a pull request the machine does not lead: a task or none, a wait
     for a person, a decision on the merge, a merge request and running work. A decision that merges it exists only for
@@ -283,12 +299,13 @@ def test_no_row_contradicts_itself_without_a_leading_machine() -> None:
         for task, owned, held, verdict, live, request in states:
             pull = Pull(HEAD, release=head.release, ready=head.ready, task=task, leads=False, held=held)
             pull = replace(pull, verdict=verdict, request=request, changed=ago(minutes=5))
-            pull = replace(pull, finished=head.finished, awaits=head.awaits)
-            answer = derive(pull, None, live, NOW)
-            work = answer.json(NOW)
-            actor = nextstep.actor(work, ready=head.ready, release=head.release, task=owned)
-            agree(head, work, actor, owned, led=False)
-            outside(pull, answer, actor)
+            pull = replace(pull, finished=head.finished, awaits=head.awaits, superseded="superseded" in head.blockers)
+            for base in ("develop", nextstep.MAIN) if head.release else ("develop",):
+                answer = derive(replace(pull, base=base), None, live, NOW)
+                work = answer.json(NOW)
+                actor = nextstep.actor(work, ready=head.ready, release=head.release, task=owned)
+                agree(head, work, actor, owned, led=False)
+                outside(replace(pull, base=base), answer, actor)
 
 
 def test_no_row_contradicts_itself_where_the_machine_leads() -> None:
@@ -296,7 +313,7 @@ def test_no_row_contradicts_itself_where_the_machine_leads() -> None:
     reader's reasons, before and after their time ran out, with a wait for a person and with running work, for one head
     of each kind the derivation tells apart (`Pull.ready`, `finished`, `awaits`, `release`), one with work
     missing and one without any check among them."""
-    kinds = {(h.ready, h.finished, h.broken, h.awaits, h.release): h for h in every_head()}
+    kinds = {(h.ready, h.finished, h.broken, h.awaits, h.release, "superseded" in h.blockers): h for h in every_head()}
     assert any(not (h.finished or h.broken or h.awaits) for h in kinds.values())
     kept: list[dict[str, Any] | None] = [None, *(state("start", start_reason=reason) for reason in reads.READ_REASONS)]
     for since in (ago(minutes=5), ago(days=2)):
@@ -307,7 +324,7 @@ def test_no_row_contradicts_itself_where_the_machine_leads() -> None:
     kept += [{**state("done", ago(minutes=5)), "head": OTHER_HEAD}]
     for head, value, held, live in itertools.product(kinds.values(), kept, (False, True), (None, LIVE)):
         pull = Pull(HEAD, release=head.release, ready=head.ready, held=held)
-        pull = replace(pull, finished=head.finished, awaits=head.awaits)
+        pull = replace(pull, finished=head.finished, awaits=head.awaits, superseded="superseded" in head.blockers)
         answer = derive(pull, value, live, NOW)
         work = answer.json(NOW)
         actor = nextstep.actor(work, ready=head.ready, release=head.release, task=True)

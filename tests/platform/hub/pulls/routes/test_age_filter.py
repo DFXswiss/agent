@@ -132,7 +132,7 @@ def test_the_list_of_every_open_pull_request_and_its_total_follow_each_age(desk:
         assert {(row["repo"], row["number"]) for row in found["pulls"]} == expected, choice
         assert found["total"] == len(expected) == read(desk, "open-counts", age=choice)["total"]
         scope = {"age": choice, "wg": world.wg, "person": world.writer}
-        mine = read(desk, "open-all", **scope)
+        mine = read(desk, "open-all", form="2", **scope)
         writers = [number for number in older if number in WRITERS]
         assert sorted(row["number"] for row in mine["pulls"]) == writers, choice
         assert mine["total"] == len(writers) == read(desk, "open-counts", **scope)["total"]

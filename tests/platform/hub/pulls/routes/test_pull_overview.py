@@ -755,7 +755,7 @@ def test_the_counts_filter_by_a_workgroup_and_the_responsible_person_in_it(desk:
     assert counted(desk.scene.admin, **hidden) == ({"example-org/app": 1, "example-org/lib": 0}, 1, 0)
     assert counted(desk.scene.admin, wg=wg, person=writer)[1] == 4
     # for the reader that workgroup is not found, as one that does not exist, on every read that takes it
-    routes: dict[str, Json] = {"open-counts": {}, "open-list": {"repo": "example-org/app"}, "open-all": {}}
+    routes: dict[str, Json] = {"open-counts": {}, "open-list": {"repo": "example-org/app"}, "open-all": {"form": "2"}}
     for route, extra in {**routes, "open-history": {}}.items():
         for unknown in (w["hidden"], seed.id()):
             for more in ({}, {"person": writer}):

@@ -478,7 +478,8 @@ async def get_open_all(
     filter at the top (`every.PAGE_AGES`: `24h`, `3d`, `7d`) while the feature `pulls_age_filter` is on, else the list's
     own (`every.AGES`: `day`, `week`, `month`); a value of the other set is `400 request_invalid` at `/age` (ADR-1516
     section 11). `person=none` is not combined with `wg`: a pull request of a workgroup has a responsible task. Without
-    `form` the answer has the words of a client from before #4386 (`every.FORM`)."""
+    `form` the answer has the words of a client from before #4386, and a query it does not know or the hub stores no
+    total for is `409 client_outdated` (`every.FORM`, `every.Filter`)."""
     ages = every.PAGE_AGES if context.config.features.enabled(features.PULLS_AGE_FILTER) else every.AGES
     group, no_task = _id("wg", wg), person == every.NONE
     wanted = None if no_task else _id("person", person)
@@ -496,6 +497,8 @@ async def get_open_all(
         limit=_limit(limit, every.OPEN_ALL_MAX),
         former=_choice("form", form, (every.FORM,)) is None,
     )
+    if found.former and group is not None:
+        raise HubError("client_outdated")
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         scope = overview.scope(connection, org_id, user, group, wanted)

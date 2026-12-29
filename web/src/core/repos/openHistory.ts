@@ -9,7 +9,7 @@
 import type { ChartData } from '../monitoring/series';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
-import { setPerson } from './openCounts';
+import { readFor, setPerson } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The windows the hub answers, in days; 30 is the default. */
@@ -93,7 +93,7 @@ export async function loadOpenHistory(
   age: string | null = null,
   wg: string | null = null,
 ): Promise<OpenHistory> {
-  const body = await context.client.request('GET', historyTarget(org, days, person, age, wg));
+  const body = await readFor(context, historyTarget(org, days, person, age, wg), person, 'counts');
   if (
     !isRecord(body) ||
     !isCount(body.slot_seconds) ||

@@ -62,13 +62,20 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
   on(`/v1/orgs/${t.org}/pulls/open-counts`, (query) =>
     gate(hub.counts, () => {
       const open = hub.open(query);
-      return { repos: [{ repo: 'example-org/app', open }], repos_total: 1, total: open, uncounted: hub.uncounted };
+      return {
+        repos: [{ repo: 'example-org/app', open }],
+        repos_total: 1,
+        total: open,
+        uncounted: hub.uncounted,
+        counted_at: null,
+      };
     }),
   );
   on(`/v1/orgs/${t.org}/pull-overview`, () => ({ repos: ['example-org/app'], set_at: null }));
   on(`/v1/orgs/${t.org}/pulls/open-all`, (query) => ({
     total: hub.open(query),
     uncounted: 0,
+    counted_at: null,
     pulls: [],
     more: false,
     next: null,
@@ -79,11 +86,13 @@ function serve(t: TaskWorld, values: Partial<Hub> = {}): Hub {
     pulls: [],
     more: false,
     next: null,
+    counted_at: null,
   }));
   on(`/v1/orgs/${t.org}/pulls/open-history`, (query) => ({
     slot_seconds: 1800,
     days: 30,
     person: query.has('person') ? t.me.id : null,
+    counts: {},
     first_at: new Date(START).toISOString(),
     latest_at: new Date(START + 1_800_000).toISOString(),
     points: [0, 1].map((slot) => ({
@@ -543,6 +552,7 @@ describe('the links of the page', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
       total: 11,
       uncounted: 0,
+      counted_at: null,
       pulls: [],
       more: false,
       next: null,

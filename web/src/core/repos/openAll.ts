@@ -12,13 +12,13 @@
 //   of the last page read.
 // - The query `form` asks the hub for the states, actors and totals below; a client from before #4386 sends none and
 //   gets its former words. A hub from before does not know the parameter and refuses it (`400 request_invalid`): the
-//   page is then asked for once more as that hub knows it, and its one state `review` is read as it is.
+//   page is then asked for once more without it, and its one state `review` is read as it is - but only where that hub
+//   means the same pull requests by the query (`formerlyKnown`); else the read fails and no wider list is shown.
 //
 // The client computes nothing of this: the state, the blockers, the person, the total and the order are the hub's.
-import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
-import { setPerson } from './openCounts';
+import { setPerson, unknownParameter } from './openCounts';
 import { OverviewError } from './overview';
 
 /** The kinds of list: the feature pull requests and the release pull requests (the stored fact `release`). */
@@ -295,17 +295,12 @@ export function openAllQuery(query: OpenAllQuery, after: string | null, limit: n
   return found;
 }
 
-/** Whether a hub from before `form` refused the query: it names no pointer for a parameter it does not know, while each
- *  refusal of a value of this route names one. */
-function unknownForm(error: unknown): boolean {
-  if (!(error instanceof HubError) || error.code !== 'request_invalid') return false;
-  return !isRecord(error.detail) || error.detail.pointers === undefined;
-}
-
-/** `query` as a hub from before `form` knows it: no `wg` beside a person, and its one state of a review. */
-function formerQuery(query: OpenAllQuery): OpenAllQuery {
-  const review = query.state === 'review_defects' || query.state === 'review_missing';
-  return { ...query, wg: null, ...(review && { state: REVIEW }) };
+/** Whether a hub from before `form` can answer exactly `query`. It has one state for both states of a review, and lists a
+ *  person's pull requests over every workgroup the reader reads: either would be a wider list under the same filter. */
+function formerlyKnown(query: OpenAllQuery): boolean {
+  const ofPerson = query.person !== undefined && query.person !== null && query.person !== '';
+  if (ofPerson && query.person !== NO_TASK) return false;
+  return query.state !== 'review_defects' && query.state !== 'review_missing';
 }
 
 /** One page of the list after the pull request `after` (null: the first page). */
@@ -320,8 +315,9 @@ export async function loadOpenAll(
   const search = openAllQuery(query, after, limit);
   search.set('form', FORM);
   const body = await context.client.request('GET', `${route}?${search.toString()}`).catch((error: unknown) => {
-    if (!unknownForm(error)) throw error;
-    const former = openAllQuery(formerQuery(query), after, limit).toString();
+    if (!unknownParameter(error)) throw error;
+    if (!formerlyKnown(query)) invalid();
+    const former = openAllQuery(query, after, limit).toString();
     return context.client.request('GET', former === '' ? route : `${route}?${former}`);
   });
   if (

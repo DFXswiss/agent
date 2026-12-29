@@ -51,7 +51,7 @@ export function useWgChoice(): string | null {
   return value === '' ? null : value;
 }
 
-/** The chosen age (module comment):`choice` is '' for "All", `age` the query of the reads (null for "All"). Always
+/** The chosen age (module comment): `choice` is '' for "All", `age` the query of the reads (null for "All"). Always
  *  "All" while the hub has the feature `pulls_age_filter` or the one page `pulls_one_page` off
  *  (`pullsAgeFilterActive`), so every read and every part of the pages stay as before. */
 export function useAgeChoice(): { readonly choice: '' | AgeChoice; readonly age: AgeChoice | null } {

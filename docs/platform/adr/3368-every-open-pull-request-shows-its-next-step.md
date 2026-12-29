@@ -38,7 +38,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    A state stored before that change has no `wait_until` until the coordinator's next pass; until then the field works the end out as before.
 3. The first that holds is shown:
    1. the hub's merge runs or is queued;
-   2. only the owner's merge is missing;
+   2. only the owner's merge is missing, never of a superseded pull request;
    3. an operation, a review, another subagent or the main session works on it;
    4. a job is ordered and on its way;
    5. the machine waits for a named event, or for work that may be for a delivered job though the hub cannot tie it to the pull request or ties it to another one ([ADR-3364](3364-a-job-nobody-works-on-is-ordered-again.md)), or for the end of the turn its undelivered job waits for ([ADR-3486](3486-every-pull-request-of-a-task-is-driven-in-parallel.md));

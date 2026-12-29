@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -266,24 +266,85 @@ def test_a_client_from_before_the_present_words_gets_an_answer_it_can_read(desk:
     assert (nothing["total"], nothing["uncounted"], nothing["pulls"]) == (0, 2, [])
     states_world(seed)
     store(desk)
-    rows = {item["number"]: item for item in former(desk, kind="all")["pulls"]}
+    rows = {item["number"]: item for kind in ("feature", "release") for item in former(desk, kind=kind)["pulls"]}
+    assert sorted(rows) == [1, 2, 3, 4, 5, 6, 7, 8]
     assert {item["state"] for item in rows.values()} == known
     assert {item["next"] for item in rows.values()} <= actors
     assert [number for number, item in rows.items() if item["state"] == "review"] == [4, 7]
     for asked, expected in (
         ({}, 7),
+        ({"kind": "release"}, 1),
         ({"state": "review"}, 2),
-        ({"state": "red", "repo": "example-org/app"}, 1),
-        ({"state": "review", "person": "none"}, 2),
+        ({"state": "red", "age": "24h"}, 1),
+        ({"repo": "example-org/app"}, 7),
+        ({"person": "none"}, 7),
+        ({"person": str(desk.scene.writer.id)}, 0),
         ({"repo": "example-org/unread"}, 0),
     ):
         found = former(desk, status=200, **asked)
         assert (found["total"], len(found["pulls"])) == (expected, expected), asked
-    # a list without a stored total counts all of its rows, not those of the page
-    page = former(desk, person="none", repo="example-org/app", limit="2")
+    page = former(desk, limit="2")
     assert (page["total"], len(page["pulls"]), page["more"]) == (7, 2, True)
-    rest = former(desk, person="none", repo="example-org/app", after=page["next"])
+    rest = former(desk, after=page["next"])
     assert (rest["total"], len(rest["pulls"])) == (7, 5)
+
+
+def test_a_client_from_before_is_refused_what_its_words_cannot_answer_and_nothing_is_counted(
+    desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-101: a number for every total, but the hub stores none for two of these filters together. Red before:
+    the request counted the rows of the list (Review 2 of #4386). The values that client does not know need the present
+    form as well. The same queries with `form` are answered, and no statement of either counts."""
+    states_world(seed)
+    put(desk, ["Example-Org/App", "example-org/unread"])
+    texts: list[str] = []
+    real = every.open_all
+
+    class Recorded:
+        """The connection of the request, which notes the whole text of each statement."""
+
+        def __init__(self, connection: Any) -> None:
+            self.connection = connection
+
+        def execute(self, query: Any, *args: Any, **named: Any) -> Any:
+            texts.append(str(query))
+            return self.connection.execute(query, *args, **named)
+
+    def recorded(connection: Any, *args: Any) -> Json:
+        return real(cast(Any, Recorded(connection)), *args)
+
+    monkeypatch.setattr(every, "open_all", recorded)
+    combined = (
+        {"state": "red", "repo": "example-org/app"},
+        {"state": "review", "person": "none"},
+        {"person": "none", "repo": "example-org/app"},
+        {"person": "none", "repo": "example-org/app", "limit": "2"},
+        {"state": "red", "repo": "example-org/unread"},
+    )
+    unknown = (
+        {"kind": "all"},
+        {"next": "author"},
+        {"state": "review_defects"},
+        {"state": "review_missing"},
+        {"wg": str(desk.scene.wg)},
+        {"wg": str(desk.scene.wg), "person": str(desk.scene.writer.id)},
+    )
+    for asked in (*combined, *unknown):
+        assert former(desk, status=409, **asked) == {"error": "client_outdated"}, asked
+        assert (read(desk, status=200, **asked)["total"] is None) == (asked in combined), asked
+    former(desk)
+    assert any("core_pull_shown" in text for text in texts)
+    assert [text for text in texts if "count(" in text.lower()] == []
+
+
+@pytest.mark.parametrize("switches", [AGE_OFF], ids=["age-off"])
+def test_a_client_from_before_with_the_ages_of_the_list_gets_the_stored_totals_only(desk: Desk, seed: Seed) -> None:
+    """`day` and `week` are ages the hub stores figures of; for `month` it stores none."""
+    states_world(seed)
+    put(desk, ["Example-Org/App"])
+    assert [former(desk, age=age)["total"] for age in ("day", "week")] == [3, 2]
+    assert former(desk, status=409, age="month") == {"error": "client_outdated"}
+    assert read(desk, age="month")["total"] is None
 
 
 def test_a_client_from_before_names_the_person_where_a_session_or_the_hub_acts(desk: Desk, seed: Seed) -> None:

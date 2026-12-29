@@ -53,8 +53,8 @@ const counts = (count: number, target: string) => {
   const total = repos.reduce((sum, repo) => sum + repo.open, 0);
   const limit = queryIn(target).get('limit');
   return limit === null
-    ? { repos, total, uncounted: 0 }
-    : { repos: repos.slice(0, Number(limit)), repos_total: count, total, uncounted: 0 };
+    ? { repos, total, uncounted: 0, counted_at: null }
+    : { repos: repos.slice(0, Number(limit)), repos_total: count, total, uncounted: 0, counted_at: null };
 };
 
 /** The hub's answer without a link of the workgroup. */
@@ -693,6 +693,7 @@ describe('the rest of the one page', () => {
       repos_total: 1,
       total: null,
       uncounted: 1,
+      counted_at: null,
     }));
     mount(s, ROUTES, `/o/${s.org}/pulls`);
     expect(await screen.findByTestId('open-pulls.overview.figure.total')).toHaveTextContent('–');
@@ -706,6 +707,7 @@ describe('the rest of the one page', () => {
       repos_total: 0,
       total: null,
       uncounted: 0,
+      counted_at: null,
     }));
     mount(s, ROUTES, `/o/${s.org}/pulls`);
     expect(await screen.findByTestId('open-pulls.empty')).toBeInTheDocument();

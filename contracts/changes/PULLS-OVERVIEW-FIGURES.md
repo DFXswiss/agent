@@ -24,7 +24,7 @@ There is no new feature switch; `pulls_one_page` and `pulls_age_filter` stay as 
 | `kind` | `open-all` | `feature` (default), `release`, new `all` |
 | `state` | `open-all` | the states below, and the former `review`: `review_defects` and `review_missing` together |
 | `next` (new) | `open-all` | the next actors below |
-| `form` (new) | `open-all` | `2`: the answer below; without it the former words (section "Clients from before") |
+| `form` (new) | `open-all` | `2`: the answer below; without it the former words or a refusal ("Clients from before") |
 
 - `person` without `wg` means the default workgroup of the organization, as the page's address does; a caller who does not read it gets `404 not_found`.
 - `person=none` (`open-all`) is not combined with `wg`: `400 request_invalid` at `/person`.
@@ -84,7 +84,7 @@ Each figure is the `total` of `open-all` with the same scope, age and kind and t
 - `absent` (new): integer, those of the gaps that are older than the figures by age; 0 without an age.
 - `stale` (new): boolean, the newest snapshot is older than two slots.
   Only the job `pulls.open_history` writes it, so while that job itself stands still the last value stays; `latest_at` is the time of the newest snapshot in any case.
-- A snapshot is complete only while every open pull request of the setting's repositories has its stored row; the hub tries again within the slot and else keeps it as partial.
+- A snapshot is complete only while the counted rows are exactly the open pull requests of the setting's repositories at the moment the job takes it; the hub tries again within the slot and else keeps it as partial.
 - `points` end at the newest slot the hub settled, so a slot whose snapshot is still to come is no gap; a slot without one counts as a gap from 60 seconds after its end on.
 - For up to about a minute after the deploy the job has settled no window yet: `points` is empty and `first_at` null, as without a snapshot.
 - `person`, `age`, `age_since`, `first_at`, `latest_at` stay.
@@ -96,12 +96,18 @@ It sends no `form`, so `open-all` answers it in its own words:
 
 - `state` is `review` for `review_defects` and `review_missing`.
 - `next` is `person` for `session` and `hub`, or `author` where the caller sees no responsible person.
-- `total` is always a number: where the hub stores none it counts the stored rows of the list in the request, and it is 0 while no repository has a current count, as before.
-  This is the one place where a request counts; no client that sends `form=2` reaches it.
+- `total` is always a number, the stored one; it is 0 while no repository, or not the one asked for, has a current count, as before.
+  No request counts: filters without a stored total (more than one of `state`, `repo` and `person=none`, or `age=month`) are `409 client_outdated`.
+- What only the present form knows is `409 client_outdated` without `form` as well: `next`, `wg`, `kind=all`, `state=review_defects` and `state=review_missing`.
+- That page then shows the failed read with the hub's text, which asks to load the page again; its other lists go on.
+- A `person` means the person in the default workgroup there, too; before, it was the sum over the workgroups the caller reads.
 
 `age` and `counted_at` are in both answers; that client ignores them.
 A hub from before answers `form` with `400 request_invalid` without a pointer.
-The web client then asks once more without `form` and without `wg`, with `state=review` for either state of a review, and reads that hub's `review` as it is.
+The web client then asks once more without `form`, and reads that hub's `review` as it is, but only where that hub means the same pull requests by the query.
+It does not for a chosen person, whom that hub sums over the workgroups the caller reads, nor for `review_defects` or `review_missing`, which it does not know apart.
+Those reads fail like any answer in another form, and the page says that they are not available.
+The other three reads do the same for a chosen person: that hub refuses their `wg`, and without `wg` its answer lacks `counted_at` (`open-counts`, `open-list`) or `counts` (`open-history`).
 
 ## Clients
 

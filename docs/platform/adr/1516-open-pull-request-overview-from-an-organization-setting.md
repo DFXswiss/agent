@@ -233,7 +233,8 @@ Amended 2026-12-26: on the page each of the two lists has at most ten entries, a
 - The feature pull requests and the release pull requests (the stored fact `release`: the head branch is `develop` or `staging`) are two lists with a total each; the release list stands below the feature list under its own heading, and every release pull request says that a person merges it.
 - Each row names the repository and number with the link to the pull request on GitHub, the title, the author, the responsible task and person or "no task", the age, the last change, the state, what blocks it and who acts next.
   Since [ADR-3368](3368-every-open-pull-request-shows-its-next-step.md) it also names the next step, who has it, since when and until when, or that nothing works on it.
-- The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), checks red (the CI of the head failed), ready (the stored `merge_ready` of ADR-1137 section 5), review missing (Review 1 or Review 2 missing on the head or with defects) and waiting (both reviews hold, the checks of the head or GitHub's merge state are not through yet).
+- The state is the first that holds, in this order of precedence: draft, conflict (GitHub's merge state), red (the CI of the head failed), review_defects, review_missing, waiting (both reviews hold, the checks of the head or GitHub's merge state are not through yet) and ready (the stored `merge_ready` of ADR-1137 section 5).
+  Section 13 brought this order and split the former state "review missing" in two; it replaces the order this section had, where ready stood before the reviews.
 - No author is waived Review 2 for waiting or ready, as no merge waives it (ADR-1153; the one-review waiver of `one_review_authors` held here until #2451).
 - What blocks it is every stored fact that keeps it from its merge, not only the first: draft, conflict, a merge state GitHub has not computed for the head, checks red, running or missing, each review missing or with defects, "superseded" and, for a release pull request, the person's merge.
 - Who acts next is the responsible person, else the author for a pull request without a responsible task the reader reads, also for a waiting one without any check; "the checks run" for a waiting one whose checks still run, or whose checks passed while GitHub computes its merge state; "merge" for a ready one; "a person merges" for a release pull request.
@@ -367,13 +368,19 @@ The two need different work, so one figure for both led nobody anywhere.
 
 A page that was open during the deployment runs a client that knows neither the two states nor the new next actors nor a total of null, and refuses the whole list for one of them.
 So the present client asks for the present words with `form=2`, as this repository does with a field an older side does not know (contracts/changes/PR-3378.md); without it the hub answers in the former words.
-Where the former form needs a total the hub does not store, the request counts the stored rows of the list: the one exception to the rule above, for a client that is gone with the next load of its page.
+A former client expects a number for every total, and no request counts one, not for it either.
+So without `form` the hub answers only the filters whose total it stores, and refuses every other set of filters, and every value only the present form knows, with `409 client_outdated`: that page shows a failed read until it is loaded again.
+The other way round, the present client asks a hub from before only for what that hub means the same by; a person's figures of one workgroup and either state of a review it cannot answer, and the read fails instead of showing a wider list.
 The filter `state=review` of a kept address stays and means both states, with a stored figure.
 
 The chart:
 
 - A snapshot copies the stored figures of its moment and is complete only while every read is current, every open pull request has a row and the figures were checked within the last minute.
+  That check is of an earlier moment, so the job also compares in its own snapshot of the database: every open pull request of the setting as it is now is counted, and every counted row is of one.
+  A pull request that opened or closed and a setting that changed since the check therefore never leave a wrong complete count.
   Else the job tries again until the last three minutes of the slot, and keeps a partial one then.
+- An advisory lock per organization, a different one from that of the figures, lets two hubs of a deployment write the history one after the other.
+  Each transaction takes it first and none waits for it: a hub that finds it taken leaves the organization to a later pass.
 - The job `pulls.open_history` settles each slot once, as complete, partial or missing, and as the age filter shows it, and stores its points per scope.
   A slot whose snapshot is still to come is no gap: one without a snapshot is settled as missing only 60 seconds after its end, because another hub of the deployment may still commit the snapshot it took, and a settled slot never changes.
 - The number of slots, of slots with a count and of gaps, the sign that the newest snapshot is old, and what the points count are stored or taken from the stored scope.

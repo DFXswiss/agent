@@ -14,10 +14,13 @@ the activation on and never rebuilt from the past. The job `pulls.open_history` 
   (`hub.core_pull_figure`, `agent_hub.pulls.shown`), so a complete row equals the page's total at the same database
   state, and a later change of a task's person never rewrites a point. The person is a user; a row from before migration
   `20261229140500_pull_figures` may name one of the user's agents. The pull requests without a responsible task are
-  `unattributed`. A row is `complete` when the setting names a repository, the hub held a current count of every one,
-  no open pull request of theirs was still without its first row (`shown.Counted.uncovered`) and the figures were
-  checked against the rows within `FRESH_SECONDS`; else it is partial. One pull request the hub cannot work out again
-  makes no slot partial: it keeps its last row, which the figures count.
+  `unattributed`. A row is `complete` when the hub held a current count of every repository of the setting, the figures
+  were checked against the rows within `FRESH_SECONDS`, and - asked of the snapshot's own database state, not of the
+  stored check - the rows the figures count are exactly the open pull requests of the setting as it is now
+  (`shown.agrees`). A pull request that opened or closed and a setting that changed since the figures were stored
+  therefore make no complete count: the job looks again until the last minutes of the slot (`LAST_TRY_SECONDS`) and
+  keeps a partial row then. One pull request the hub cannot work out again makes no slot partial: it keeps its last row,
+  which the figures count.
 - `settle`: what the chart shows, for a request to answer as it is stored (ADR-1516 section 13, KONZEPT E-101): each
   slot up to the newest settled one as `complete`, `partial` or `missing`, and as the age filter shows it, which has no
   figures of an older snapshot (`absent`; `hub.core_pull_open_slot`), the points of a complete slot per scope
@@ -25,6 +28,9 @@ the activation on and never rebuilt from the past. The job `pulls.open_history` 
   the chart says beside its line (`hub.core_pull_open_window`): its slots, those with a count, its gaps, those older
   than the figures by age, and whether the newest snapshot is older than `STALE_SLOTS` slots. This job alone writes
   that last one, so it does not tell that the job itself stands still: `latest_at` does.
+
+Two hubs of a deployment run the job at once. Each transaction takes the history of its organization first (`lock`) and
+never waits for the other hub: where that one holds it, the organization is left to a later pass.
 
 `history(connection, org, scope, days, older)` is `GET /v1/orgs/{org}/pulls/open-history` (a member): one point per
 slot of the stored window: `complete` with its count, `partial` (some count was missing) or `missing` (the hub took no
@@ -101,18 +107,39 @@ def slot_of(now: datetime) -> datetime:
     return datetime.fromtimestamp(seconds, UTC)
 
 
+LOCK: LiteralString = (
+    "SELECT pg_catalog.pg_try_advisory_xact_lock(pg_catalog.hashtextextended('core_pull_open_history:' || %s::uuid, 0))"
+)
+
+
+def lock(connection: Connection, org_id: UUID) -> None:
+    """Hold the history of the organization until the transaction ends (module docstring); `shown.Contended` where
+    another hub holds it. Only this job takes it, so no request waits for it, and nobody waits for it here either
+    (ADR-1191: a statement that waits for another transaction has no bound)."""
+    row = connection.execute(LOCK, (org_id,)).fetchone()
+    if row is None or not row[0]:
+        raise shown.Contended(str(org_id))
+
+
 def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     """Write the row of the organization's slot of `now` (module docstring) in the caller's transaction of REPEATABLE
-    READ; False when the slot has its row already or the setting names no repository."""
+    READ, which holds `lock`; False when the slot has its row already, the setting names no repository, or a later pass
+    of the slot may still find a complete count."""
     slot = slot_of(now)
     taken = connection.execute(
         "SELECT 1 FROM hub.core_pull_open_snapshot WHERE org_id = %s AND slot = %s", (org_id, slot)
     ).fetchone()
-    counted = shown.counted(connection, org_id)
-    if taken is not None or not counted.repos:
+    if taken is not None:
         return False
+    counted, setting = shown.counted(connection, org_id), shown.setting(connection, org_id, now)
+    if not setting:
+        return False
+    held = {(repo["name"], repo["id"]) for repo in counted.repos if repo["current"]}
+    uncounted = sum(not fresh or (name, str(repo)) not in held for name, repo, fresh in setting)
     checked = counted.settled_at is not None and counted.settled_at >= now - timedelta(seconds=FRESH_SECONDS)
-    complete = checked and counted.uncounted == 0 and counted.uncovered == 0
+    complete = checked and uncounted == 0 and counted.uncovered == 0
+    if complete:  # the stored check is of an earlier moment: only the rows themselves say what is open in this snapshot
+        complete = shown.agrees(connection, org_id, [repo for _name, repo, _fresh in setting])
     if not complete and now < slot + timedelta(seconds=SLOT_SECONDS - LAST_TRY_SECONDS):
         return False  # a count may come back within the slot: a partial row only from its last passes
     figures: dict[tuple[UUID | None, UUID | None], dict[str, int]] = {}
@@ -125,9 +152,8 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     total, *aged = values(figures.get((None, None), {}))
     persons = [(person, wg, values(found)) for (wg, person), found in figures.items() if person is not None]
     snapshot_id = uuid7(int(now.timestamp() * 1000))
-    # a pass of another hub process that wrote the slot meanwhile makes this insert fail (the unique key, or a
-    # serialization failure of REPEATABLE READ): the transaction rolls back and `run_job` logs it; the slot keeps the
-    # other pass's row
+    # where another hub committed the slot between this transaction's snapshot and its lock, the unique key refuses this
+    # insert at once: `run_job` leaves the organization to its next pass, and the slot keeps the other hub's row
     connection.execute(
         "INSERT INTO hub.core_pull_open_snapshot (id, org_id, slot, at, repos, total, uncounted, complete,"
         " unattributed, older_24h, older_3d, older_7d) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
@@ -136,9 +162,9 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
             org_id,
             slot,
             now,
-            [repo["name"] for repo in counted.repos],
+            [name for name, _repo, _fresh in setting],
             total if counted.known else None,
-            counted.uncounted,
+            uncounted,
             complete,
             total - sum(found[0] for _person, _wg, found in persons) if complete else None,
             *(aged if complete else [None] * len(aged)),
@@ -214,7 +240,7 @@ WINDOW: LiteralString = (
 def settle(connection: Connection, org_id: UUID, now: datetime) -> bool:
     """Settle at most `SETTLED` more slots of the organization and, once none is left, its windows; True while slots
     are left. A slot is settled by its snapshot, or as `missing` once it is over for `GRACE` without one, and never
-    before the slots before it."""
+    before the slots before it. The caller holds `lock`."""
     ends = connection.execute(ENDS, {"org": org_id}).fetchone()
     assert ends is not None  # a select of scalar subqueries always answers one row
     first, latest_at, settled = ends
@@ -258,8 +284,9 @@ def settle(connection: Connection, org_id: UUID, now: datetime) -> bool:
 
 def run_job(context: Any) -> int:
     """One pass of the job `pulls.open_history`: the row of the current slot for every organization with a setting, in
-    a transaction of REPEATABLE READ, then what the chart shows of it; the number of snapshots written. A failure of one
-    organization (its transaction rolls back) is logged and leaves the others' of the pass untouched."""
+    a transaction of REPEATABLE READ, then what the chart shows of it; the number of snapshots written. An organization
+    another hub works on is left to a later pass (`lock`). A failure of one organization (its transaction rolls back) is
+    logged and leaves the others' of the pass untouched."""
     with transaction(context.pool) as connection:
         orgs = [
             row[0]
@@ -273,11 +300,16 @@ def run_job(context: Any) -> int:
         try:
             with transaction(context.pool) as connection:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-                written += snapshot(connection, org_id, now)
+                lock(connection, org_id)
+                wrote = snapshot(connection, org_id, now)
+            written += wrote
             left = True
             while left:
                 with transaction(context.pool) as connection:
+                    lock(connection, org_id)
                     left = settle(connection, org_id, now)
+        except (shown.Contended, psycopg.errors.UniqueViolation, psycopg.errors.SerializationFailure):
+            continue  # another hub has it or was faster (`snapshot`): the next pass takes it up
         except Exception:
             LOG.exception("open pull request history: the pass of organization %s failed", org_id)
     if written:

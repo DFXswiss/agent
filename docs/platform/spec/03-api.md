@@ -6005,7 +6005,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - `total` is the stored figure with exactly the filters of the request, from the same snapshot as the page.
     It is null where none is stored: with more than one of `state`, `next`, `repo` and `person=none`, with `age=month`, with a `repo` that has no current count, and while no repository of the setting has one.
   - `form=2` asks for the answer described here (contracts/changes/PULLS-OVERVIEW-FIGURES.md).
-    Without it a client from before gets its former words: one state `review` for both states of a review, `person` or `author` for the next actors `session` and `hub`, and a number for every total, counted from the stored rows where no figure is stored.
+    Without it a client from before gets its former words: one state `review` for both states of a review, `person` or `author` for the next actors `session` and `hub`, and the stored number for every total (0 where nothing it asks for is counted).
+    Filters without a stored total, and what that client does not know (`next`, `wg`, `kind=all`, `state` `review_defects` or `review_missing`), are `409 client_outdated` without it; no request counts.
     The filter `state=review` means `review_defects` and `review_missing` with either form.
   - `age` is the largest bound of `24h`, `3d` and `7d` the pull request is open for longer than, null within its first 24 hours.
   - `uncounted` is the number of repositories of the setting without a current read, whose pull requests no row holds.
@@ -6028,6 +6029,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     A slot is settled by its snapshot, or as `missing` from 60 seconds after its end on, never before the slots before it.
   - `counts` (`{wg, person, age}`) names what the points count; `slots`, `complete`, `gaps` (the slots without a count) and `absent` (those of the gaps older than the figures by age) count the points; `stale` is true while the newest snapshot is older than two slots, as the job `pulls.open_history` last wrote it.
   - `state` is `complete` with the count, `partial` (a count of the setting was missing) or `missing` (no snapshot), both with `open` null; the count is the stored point of the setting, the workgroup or the person in it (0 on a complete slot without one).
+  - A snapshot is complete only while the counted rows are exactly the open pull requests of the setting at its moment, else the slot is `partial`.
   - The points come from the hub's snapshots of the job `pulls.open_history` (`agent_hub.pulls.history`), taken from its activation on; no history is rebuilt and nothing is read from GitHub in the request.
   - Query `age` (`24h`, `3d`, `7d`; ADR-1516 section 11, only while the feature `pulls_age_filter` is on, contracts/changes/PULLS-AGE-FILTER.md): each complete point counts the pull requests that were open and older than the age at that slot.
   - With `age` the answer adds `age` and `age_since` (the first slot whose snapshot holds the figures by age, null while none does), and a complete snapshot from before those figures is `state` `absent` with `open` null.

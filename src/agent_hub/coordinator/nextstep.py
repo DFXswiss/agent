@@ -13,6 +13,7 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
 1. `running` or `waiting`: the hub merges it now, or has its merge in the queue;
 2. `owner`: only the owner's merge is missing - the hub's decision for exactly this head and state says so (an author
    who is no admin, a rule of `mergepolicy.contract.BY_A_PERSON`), or a finished release pull request goes into `main`;
+   never of a superseded one (`Pull.superseded`);
    also, after 3 to 5, a finished head the machine says only a person makes Ready or merges (`person_merge`, ADR-3371);
 3. `running`: an operation (a test run first), a review, another subagent or the main session of the task works on it;
 4. `ordered`: the hub ordered a job, and either the device has not confirmed it within `DELIVERY_BOUND` yet, or the
@@ -244,6 +245,8 @@ class Pull:
     """`CHECKS` or `GITHUB` where only their result is missing (`agent_hub.pulls.shown.Facts.awaits`)."""
     changed: datetime | None = None
     """The newest change of the pull request the reader saw: since when the hub's decision holds."""
+    superseded: bool = False
+    """Its title or a label says so (`agent_hub.pulls.shown.BLOCKERS`): it waits for its end, never for a merge."""
 
 
 def _at(value: object) -> datetime | None:
@@ -404,7 +407,9 @@ class Kept:
 
 
 def _owners(pull: Pull) -> bool:
-    """Only the owner's merge is missing (module docstring, 2)."""
+    """Only the owner's merge is missing (module docstring, 2), which a superseded pull request never waits for."""
+    if pull.superseded:
+        return False
     if pull.release:
         return pull.base == MAIN and (pull.ready or pull.verdict == "person")
     return pull.verdict == "person" or (bool(pull.codes) and pull.codes <= BY_A_PERSON)
@@ -596,7 +601,7 @@ def _unled(pull: Pull) -> Next | None:
     finished head, as it does where the machine leads (ADR-3398): with a defect, a missing review or a red check it is
     the work that is missing, not the person (defect 8 of ADR-1516 section 13), and while checks run it waits for
     them."""
-    if pull.release and pull.verdict == "person":
+    if pull.release and pull.verdict == "person" and not pull.superseded:
         return Next(IDLE, RELEASE_MERGE)
     if pull.task and pull.leads:
         return None
@@ -1082,6 +1087,7 @@ def _pull(row: Sequence[Any], facts: Facts) -> Pull:
         finished=facts.finished,
         awaits=facts.awaits,
         changed=changed,
+        superseded="superseded" in facts.blockers,
     )
 
 

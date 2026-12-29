@@ -234,7 +234,7 @@ Pages = tuple[list[dict[str, Any]], int, list[float]]
 
 
 FORMER = {"former": "true"}
-"""Marks a list of `lists` a client from before `form` reads: without a stored total its rows are counted."""
+"""Marks a list of `lists` a client from before `form` reads."""
 
 
 def pages_of(desk: Desk, query: dict[str, str]) -> Pages:
@@ -396,7 +396,7 @@ def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
     queries += [{"limit": "10"}, {"limit": "10", "kind": "release"}]
     queries += [{"limit": "10", **whose} for whose in persons]
     queries += [{"state": state} for state in every.STATES]
-    queries += [{**FORMER, "state": shown.REVIEW}, {**FORMER, "state": shown.REVIEW, "person": "none"}]
+    queries += [{**FORMER, "state": shown.REVIEW}, {**FORMER, "person": "none"}]
     queries += [{"next": actor} for actor in shown.NEXT]
     # the page's age filter at the top (`pulls_age_filter` on, the test hub's state; ADR-1516 section 11): each age
     # alone and with each person and `none`

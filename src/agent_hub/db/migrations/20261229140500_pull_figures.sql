@@ -18,9 +18,8 @@
 -- the ID of its listed row and whether its read is current; `size`: how many they are; `uncounted`: how many of them
 -- have no current read; `uncovered`: how many open pull requests of the others have no row in `core_pull_shown` yet, and
 -- while there is one no snapshot of the chart is complete; `known`: at least one repository is counted, so the totals
--- are known. `settled_at`: when a pass last checked the
--- rows and the figures against each other; `counted_at`: when one did that worked out every pull request of the
--- organization; both null until the first one.
+-- are known. `settled_at`: when a pass last checked the rows and the figures against each other; `counted_at`: when one
+-- did that worked out every pull request of the organization; both null until the first one.
 --
 -- `core_pull_figure`: the figures over the counted rows. Scope: the whole setting (`wg_id` null), a workgroup, or a
 -- workgroup and a person; `age` (`all`, or longer than `24h`, `3d`, `7d`); `kind` (`all`, `feature`, `release`); `name`
@@ -29,15 +28,15 @@
 --
 -- `core_pull_open_slot`, `core_pull_open_point`: the history as the chart draws it. A slot of 30 minutes is `complete`,
 -- `partial` or `missing`, also one the hub took no snapshot of; `state_aged` is the same for the figures by age, `absent`
--- for a complete slot from before them. A complete slot has one point per scope with an open pull request; the person is a user, never an agent. Both are append-only
--- (E-66). `core_pull_open_window`: what the chart says of a window of days and an age, replaced when it changes.
+-- for a complete slot from before them. A complete slot has one point per scope with an open pull request; the person is
+-- a user, never an agent. Both are append-only (E-66). `core_pull_open_window`: what the chart says of a window of days
+-- and an age, replaced when it changes.
 --
 -- Back-fill: `core_pull_counted` gets one row per stored setting (at most one per organization), no repository of it
--- counted yet, so the reads name the setting at once. The first pass of each job fills the rest from the stored rows, the
--- history from the snapshots
--- of `20261219191842_core_pull_open_history` a day per transaction, within a minute after the start; until then the
--- reads name no total and an empty history. The previous hub code runs on this schema unchanged, and the snapshots it
--- takes meanwhile are settled by the next pass of this one.
+-- counted yet, so the reads name the setting at once. The first pass of each job fills the rest from the stored rows,
+-- the history from the snapshots of `20261219191842_core_pull_open_history` a day per transaction, within a minute after
+-- the start; until then the reads name no total and an empty history. The previous hub code runs on this schema
+-- unchanged, and the snapshots it takes meanwhile are settled by the next pass of this one.
 --
 -- IDs, times, counts, fixed words and repository names only.
 

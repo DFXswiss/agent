@@ -21,9 +21,10 @@ KONZEPT E-101) and works out nothing:
 
 `form` (`FORM`) asks for this answer. A request without it comes from a client from before #4386 - a page that was open
 during the deployment - and gets the words that client knows until it is loaded again (`_former`): one state `review`
-for `shown.REVIEWS`, no actor `session` or `hub`, and a number for every total. It is the one place where a list is
-counted in the request, over the stored rows and only where no figure is stored. The filter `state=review` of a kept
-address means both states of `shown.REVIEWS` with either form, with a stored figure of its own.
+for `shown.REVIEWS`, no actor `session` or `hub`, and a number for every total, the stored one. Nothing is counted for
+it: a set of filters the hub stores no figure for, and one that client does not know (`Filter.present`), is
+`409 client_outdated`, whose text asks to load the page again. The filter `state=review` of a kept address means both
+states of `shown.REVIEWS` with either form, with a stored figure of its own.
 
 `total` is the stored figure with exactly the filters of the request, which the hub keeps for a scope, an age and a
 kind, alone or with one of `state`, `next`, `repo` and `person=none`; null for any other set of filters, for a `repo`
@@ -110,6 +111,32 @@ class Filter:
     former: bool = False
     """The answer is for a client that knows the former words only (module docstring)."""
 
+    @property
+    def present(self) -> bool:
+        """It names a value only a client of the present form knows; so does the query `wg`, which the route checks."""
+        return self.kind == shown.ALL or self.state in shown.REVIEWS or self.actor is not None
+
+    def figure(self) -> tuple[str, str] | None:
+        """The name and key of the stored figure with exactly these filters, None where the hub keeps none (module
+        docstring). The key of `repo` is the ID of the repository, not its name here."""
+        chosen = [
+            (name, key)
+            for name, key in (
+                (shown.STATE, self.state),
+                (shown.ACTOR, self.actor),
+                (shown.REPO, self.repo),
+                (shown.NO_TASK, "" if self.no_task else None),
+            )
+            if key is not None
+        ]
+        if len(chosen) > 1 or (self.age is not None and self.older() == shown.ALL):
+            return None
+        return chosen[0] if chosen else (shown.OPEN, "")
+
+    def older(self) -> str:
+        """The age of the stored figures (`shown.AGES`) with the bound of `age`, `shown.ALL` without one."""
+        return next((name for name, hours in age.AGES.items() if hours == HOURS.get(self.age or "")), shown.ALL)
+
 
 def _conditions(found: Filter, scope: shown.Scope) -> LiteralString:
     """The condition on the counted rows of `hub.core_pull_shown` `s` for the filters that are set."""
@@ -191,21 +218,12 @@ def _former(row: Mapping[str, Any]) -> dict[str, Any]:
 
 def _total(connection: Connection, org_id: UUID, found: Filter, scope: shown.Scope, repo: str | None) -> int | None:
     """The stored figure with exactly the filters of `found`, None where the hub keeps none (module docstring)."""
-    older = next((choice for choice, hours in age.AGES.items() if hours == HOURS.get(found.age or "")), shown.ALL)
-    chosen = [
-        (name, key)
-        for name, key in (
-            (shown.STATE, found.state),
-            (shown.ACTOR, found.actor),
-            (shown.REPO, repo),
-            (shown.NO_TASK, "" if found.no_task else None),
-        )
-        if key is not None
-    ]
-    if len(chosen) > 1 or (found.age is not None and older == shown.ALL):
+    figure = found.figure()
+    if figure is None:
         return None
-    name, key = chosen[0] if chosen else (shown.OPEN, "")
-    return shown.read_figures(connection, org_id, scope, older).get((found.kind, name, key), 0)
+    name, key = figure
+    figures = shown.read_figures(connection, org_id, scope, found.older())
+    return figures.get((found.kind, name, str(repo) if name == shown.REPO else key), 0)
 
 
 def open_all(
@@ -213,7 +231,9 @@ def open_all(
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-all` (module docstring) for the caller `user` and the pull requests
     of `scope`; `not_found` for a `repo` the setting does not name, `400 request_invalid` for an `after` that is no pull
-    request of the organization."""
+    request of the organization, `409 client_outdated` for filters the former words cannot answer."""
+    if found.former and (found.present or found.figure() is None):
+        raise HubError("client_outdated")
     if found.after is not None and connection.execute(KNOWN, (found.after, org_id)).fetchone() is None:
         raise HubError("request_invalid", detail={"pointers": ["/after"]})
     counted = shown.counted(connection, org_id)
@@ -242,11 +262,8 @@ def open_all(
         rows = connection.execute(_statement(found, scope), params, prepare=False).fetchall()
         if entry is None or entry["current"]:  # the pull requests of any other repository are `uncounted`
             total = _total(connection, org_id, found, scope, repo)
-        if total is None and found.former:
-            count: LiteralString = "SELECT count(*) FROM hub.core_pull_shown s" + _conditions(found, scope)
-            [(total,)] = connection.execute(count, params, prepare=False).fetchall()
     if total is None and found.former:
-        total = 0  # as before: no repository is counted, and `uncounted` says so
+        total = 0  # as before: nothing of what is asked for is counted, and `uncounted` says so
     names = {one["id"]: one["name"] for one in counted.repos}
     page = [_row(row, names, frozenset(wgs)) for row in rows[:size]]
     if found.former:

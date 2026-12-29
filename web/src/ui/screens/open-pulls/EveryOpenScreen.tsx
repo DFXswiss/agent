@@ -4,7 +4,8 @@
 // repository, the number, the title and the author, the filters and orders of the hub, and every row (`OpenRow`).
 //
 // - The filters are those of the one page and come with its link: the person (`person`) in the workgroup the page shows
-//   (`wg`), the age (`age`), and the list's own (`EVERY_KEYS`). This page has no defaults: a filter the address does not name is "All".
+//   (`wg`), the age (`age`), and the list's own (`EVERY_KEYS`). This page has no defaults: a filter the address does
+//   not name is "All".
 // - The hub filters, orders and counts; the total stands in the introduction. The list reads its next page of 50 while
 //   scrolling, and only that one; every other read of the page (a live frame `pulls`, "Reload", the fallback) reads the
 //   pages asked for again, one after the other (`readOpenAll`), at most `MAX_PAGES`; beyond them the page says that it

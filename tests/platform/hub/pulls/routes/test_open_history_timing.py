@@ -7,23 +7,28 @@ workgroup. Measured, each single one within 100 ms:
 - every request of `GET /v1/orgs/{org}/pulls/open-history` through the hub app (signature, rights, read log,
   statements, encoding): the longest window for everyone and for one person, `CALLS` times each;
 - every statement of the job `pulls.open_history` at that volume (`agent_hub.http.timing`): the first pass, which
-  settles the 30 days of the chart a day per transaction, and one that takes the snapshot of a new slot and settles it.
+  settles the 30 days of the chart a day per transaction, one that takes the snapshot of a new slot and settles it, and
+  both with two jobs at once, as two hubs of a deployment run them: no statement of either waits for the other. The
+  snapshot compares the 45,000 counted rows with the open pull requests of the setting in both directions.
 """
 
 from __future__ import annotations
 
 import statistics
+import threading
 import time
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import httpx
 import psycopg
 import pytest
 
 from agent_hub.http import limits, timing
-from agent_hub.pulls import history
+from agent_hub.pulls import history, shown
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.measured import measured
@@ -87,11 +92,19 @@ def measure(request: Callable[[], httpx.Response]) -> list[float]:
     return durations
 
 
-def job(desk: Desk, monkeypatch: pytest.MonkeyPatch, *, written: int) -> list[float]:
-    """One pass of the job, which writes `written` snapshots: the slowest run of each of its statements."""
+def job(desk: Desk, monkeypatch: pytest.MonkeyPatch, *, written: int, hubs: int = 1) -> list[float]:
+    """One pass of the job in each of `hubs` hubs at once, which write `written` snapshots together: the slowest run of
+    each of its statements."""
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
-    assert timing.owned("job", "pulls.open_history", history.run_job)(desk.hub.app.state.hub) == written
+    met = threading.Barrier(hubs)
+
+    def a_pass() -> int:
+        met.wait(30)
+        return timing.owned("job", "pulls.open_history", history.run_job)(desk.hub.app.state.hub)
+
+    with ThreadPoolExecutor(hubs) as pool:
+        assert sum(run.result() for run in [pool.submit(a_pass) for _ in range(hubs)]) == written
     kept = [one for one in figures.snapshot().statements if one.owner == "job pulls.open_history"]
     for one in sorted(kept, key=lambda one: one.largest, reverse=True)[:5]:
         print(f"  {one.largest * 1000:5.1f} ms of {one.count}: {one.shape.text[:120]!r}")
@@ -114,10 +127,15 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     reader = desk.scene.reader.browser
     assert desk.scene.admin.browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": SETTING}).status_code == 200
     # the first pass finds no checked figures: it takes no snapshot yet and settles the 30 days before
-    statements = {"job, the 30 days before": job(desk, monkeypatch, written=0)}
+    statements = {"two jobs at once, the 30 days before": job(desk, monkeypatch, written=0, hubs=2)}
     counted(owner, migrated_db, org, now)
     quiet(migrated_db, *POINTS)
     statements["job, a new slot"] = job(desk, monkeypatch, written=1)
+    desk.hub.clock.advance(history.SLOT_SECONDS)
+    owner.execute("UPDATE hub.core_repo SET read_at = %s WHERE org_id = %s", (desk.hub.clock(), org))
+    with owner.transaction():
+        shown.settle(owner, UUID(str(org)), desk.hub.clock(), checked=True)
+    statements["two jobs at once, a new slot"] = job(desk, monkeypatch, written=1, hubs=2)
     found = owner.execute(
         "SELECT owner_id FROM hub.task WHERE org_id = %s AND wg_id = %s LIMIT 1", (org, desk.scene.wg)
     ).fetchone()
@@ -131,7 +149,7 @@ def test_the_history_and_every_statement_of_its_job_stay_within_100_ms(
     person_query = f"{base}&wg={desk.scene.wg}&person={person}"
     mine = reader.get(person_query).json()["points"]
     assert len(mine) == slots
-    assert {point["open"] for point in mine[:-1]} == {1125}
+    assert {point["open"] for point in mine[:-2]} == {1125}  # the last two are the slots the job took itself
     durations = {
         "history, everyone": measure(lambda: reader.get(base)),
         "history, one person": measure(lambda: reader.get(person_query)),

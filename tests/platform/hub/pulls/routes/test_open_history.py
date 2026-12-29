@@ -21,6 +21,7 @@ import pytest
 
 from agent_hub.coordinator import nextstep, nextstore
 from agent_hub.crypto.encoding import format_time
+from agent_hub.db.pool import transaction
 from agent_hub.pulls import history, overview, shown
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -328,10 +329,125 @@ def test_a_pull_request_that_came_during_the_pass_makes_no_complete_count_withou
     assert [row[1:] for row in rows(desk)] == [(True, 5, 0, 2)]
 
 
+def setting(desk: Desk, *repos: str) -> None:
+    """The organization's setting, saved while no pass of the job that stores the figures follows."""
+    response = desk.scene.admin.browser.put(f"/v1/orgs/{desk.scene.org}/pull-overview", json={"repos": list(repos)})
+    assert response.status_code == 200, response.text
+
+
+def moved(desk: Desk, scene: Any, change: str) -> int:
+    """`change` after the figures were settled, 4 and complete; the open pull requests of the setting after it."""
+    if change == "opened":
+        scene.seed.pull(scene.app, 6)
+        return 5
+    if change == "closed":
+        set_state(desk, scene.app, 1, "closed")
+        return 3
+    if change == "removed":
+        setting(desk, "example-org/app")
+        return 3
+    if change == "read_failed":
+        desk.fleet.rows("UPDATE hub.core_repo SET read_error = 'forbidden' WHERE id = %s RETURNING id", scene.docs)
+        return 3
+    lib = scene.seed.repo("example-org/lib", read_at=now(desk), reconciled_at=now(desk))
+    scene.seed.pull(lib, 1)
+    names = {"added": ("example-org/app", "example-org/docs"), "replaced": ("example-org/app",)}[change]
+    setting(desk, *names, "example-org/lib")
+    return 5 if change == "added" else 4
+
+
+CHANGES = ("opened", "closed", "added", "removed", "replaced", "read_failed")
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_change_after_the_figures_were_checked_makes_no_complete_count(desk: Desk, change: str) -> None:
+    """The figures were checked seconds ago and are not of this moment any more. Red before: the snapshot believed that
+    check and kept a complete 4 for good (Review 2 of #4386), also where one repository replaced another and the
+    number stayed the same."""
+    scene = scene_of(desk)
+    desk.hub.clock.advance(5)
+    expected = moved(desk, scene, change)
+    assert (job(desk), rows(desk)) == (0, [])
+    assert values(get(desk, "?days=1")) == []
+    # the next pass of the figures and then of this job, in the same slot; a failed read stays without a count
+    whole = change != "read_failed"
+    assert run(desk) == whole
+    assert [(row[1], row[2]) for row in rows(desk)] == ([(True, expected)] if whole else [])
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_a_change_after_the_last_check_of_a_slot_makes_it_partial(desk: Desk, change: str) -> None:
+    scene = scene_of(desk)
+    last_minute(desk)
+    read_all(desk, scene.app, scene.docs)
+    count(desk)
+    moved(desk, scene, change)
+    assert job(desk) == 1
+    assert [(row[1], row[4]) for row in rows(desk)] == [(False, None)]
+    assert persons(desk) == []
+    assert values(get(desk, "?days=1")) == [(None, "partial")]
+
+
+def test_a_setting_that_was_emptied_after_the_check_has_no_snapshot(desk: Desk) -> None:
+    scene_of(desk)
+    setting(desk)
+    last_minute(desk)
+    assert (job(desk), rows(desk)) == (0, [])
+
+
+def test_a_history_another_hub_works_on_is_left_to_a_later_pass(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
+    """The other hub holds it in an open transaction, here on the same thread: a statement that waited for it would wait
+    for ever. Red before: the job waited for the other's snapshot at the unique key of the slot (Review 2 of #4386)."""
+    scene = scene_of(desk)
+    org = UUID(scene.seed.org)
+    with transaction(desk.hub.pool) as other:
+        other.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        history.lock(other, org)
+        assert history.snapshot(other, org, now(desk))
+        assert (job(desk), rows(desk)) == (0, [])
+    # what the other hub committed is settled by the next pass
+    assert job(desk) == 0
+    assert values(get(desk, "?days=1")) == [(4, "complete")]
+    # and so is a snapshot that was committed while this job settled the slots before it
+    next_slot(desk)
+    read_all(desk, scene.app, scene.docs)
+    count(desk)
+    with transaction(desk.hub.pool) as other:
+        history.lock(other, org)
+        assert not history.settle(other, org, now(desk))
+        assert (job(desk), len(rows(desk))) == (0, 1)
+    assert job(desk) == 1
+    assert values(get(desk, "?days=1")) == [(4, "complete")] * 2
+    assert "open pull request history" not in caplog.text
+
+
+def test_a_slot_another_hub_committed_since_the_snapshot_keeps_its_row(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The other hub commits after this one's database snapshot and before its insert, so this one does not see it."""
+    scene = scene_of(desk)
+    lock = history.lock
+    committed: list[bool] = []
+
+    def overtaken(connection: Any, org_id: UUID) -> None:
+        lock(connection, org_id)
+        if not committed:
+            committed.append(True)
+            older_snapshot(desk, scene, 0)
+
+    monkeypatch.setattr(history, "lock", overtaken)
+    assert job(desk) == 0
+    assert [row[1:3] for row in rows(desk)] == [(True, 9)]
+    assert job(desk) == 0
+    assert values(get(desk, "?days=1")) == [(9, "complete")]
+    assert "failed" not in caplog.text
+
+
 def test_figures_nobody_checked_within_a_minute_are_no_complete_count(desk: Desk) -> None:
     """The job that stores the figures stands still: they are the last ones, not those of this slot."""
-    scene_of(desk)
+    scene = scene_of(desk)
     last_minute(desk)
+    read_all(desk, scene.app, scene.docs)
     assert job(desk) == 1
     assert [row[1:] for row in rows(desk)] == [(False, 4, 0, None)]
     assert values(get(desk, "?days=1")) == [(None, "partial")]

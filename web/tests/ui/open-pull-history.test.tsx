@@ -26,7 +26,7 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
 const PERSON = '0193002d-0000-7000-8000-000000000043';
 // the landing page of the one entry "Pull Requests" (ADR-1516 section 5), where the chart stands since #1828
 const PAGES = [{ path: '/o/:org/pulls', element: <OpenPullsScreen /> }];
-const COUNTS = { repos: [{ repo: 'example-org/app', open: 7 }], total: 7, uncounted: 0 };
+const COUNTS = { repos: [{ repo: 'example-org/app', open: 7 }], total: 7, uncounted: 0, counted_at: null };
 
 const slot = (index: number) => new Date(Date.UTC(2026, 11, 19, 10, 0) + index * 1_800_000).toISOString();
 
@@ -35,6 +35,7 @@ function answer(points: readonly (readonly [number, number | null, string])[], e
     slot_seconds: 1800,
     days: 30,
     person: null,
+    counts: {},
     first_at: points.length === 0 ? null : slot(points[0]![0]),
     latest_at: points.length === 0 ? null : slot(points.at(-1)![0]),
     points: points.map(([index, open, state]) => ({ at: slot(index), open, state })),
