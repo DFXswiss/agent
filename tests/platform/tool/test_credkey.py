@@ -65,12 +65,12 @@ def seal(
     epoch: int = 1,
     key: bytes | None = None,
     ts: str | None = None,
+    record_id: str | None = None,
 ) -> None:
     """A stored record of `user` (by default written by the user under `CK_1`, now)."""
     signed = ts or now_ms_text()
-    header = new_header(
-        id=uuid7(), owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=signed
-    )
+    named = record_id or uuid7()
+    header = new_header(id=named, owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=signed)
     record = seal_credential(key or user.cred_keys[1], header, body_json(body), (signer or user.identity).sig)
     hub.credentials[(user.id, kind)] = {"record": record, "version": 1}
 
@@ -742,6 +742,45 @@ def test_without_a_credential_key(tool: Tool, hub: HubFake) -> None:
     pair_user(tool, hub, user)
     assert tool.run("credentials", "rotate")[1]["status"] == "not_owed"
     assert tool.run("credentials", "rotate", "--force")[1]["reason"] == "cred_key_missing"
+
+
+@each_kind()
+def test_a_login_stored_again_during_the_rotation_is_kept(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Deleted and stored again while the rotation runs, a record has the same ID and version and another signature: the
+    hub refuses the first request, and the second one carries the login that is stored now."""
+    seal(hub, account, subscription_kind, primary_body(subscription_kind))
+    first = hub.credentials[(account.id, subscription_kind)]["record"]
+    again = {**primary_body(subscription_kind), "email": "again@example.com"}
+    sent: list[Any] = []
+
+    def stored_again(body: Any, request: Any) -> None:
+        sent.append(body["replaced"])
+        if len(sent) == 1:
+            seal(hub, account, subscription_kind, again, record_id=first["header"]["id"])
+
+    hub.hooks[("POST", "/v1/me/credentials/rotate")] = stored_again
+    assert tool.run("credentials", "rotate", "--force")[1]["epoch"] == 2
+    row = hub.credentials[(account.id, subscription_kind)]
+    assert parse_json(open_credential(key_of(hub, account, 2), row["record"], account.identity.sig_public())) == again
+    assert sent[0] == [{"id": first["header"]["id"], "sig": first["sig"]}]
+    assert [item["id"] for item in sent[1]] == [first["header"]["id"]]
+    assert sent[1][0]["sig"] != first["sig"]
+
+
+def test_a_hub_that_compares_no_signature_still_rotates(tool: Tool, hub: HubFake, account: User) -> None:
+    seal(hub, account, "anthropic_api_key", API_KEY)
+    sent: list[set[str]] = []
+
+    def older(body: Any, request: Any) -> tuple[int, Any] | None:
+        sent.append(set(body))
+        return (400, {"error": "request_invalid", "detail": {"pointers": [""]}}) if "replaced" in body else None
+
+    hub.hooks[("POST", "/v1/me/credentials/rotate")] = older
+    assert tool.run("credentials", "rotate", "--force")[1]["epoch"] == 2
+    known = {"epoch", "wraps", "records"}
+    assert sent == [{*known, "replaced"}, known]
 
 
 def test_version_conflict_is_retried_once(tool: Tool, hub: HubFake, account: User) -> None:

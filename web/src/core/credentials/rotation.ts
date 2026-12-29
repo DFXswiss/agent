@@ -29,6 +29,7 @@ import { deviceKeys, type RequestsContext } from '../requests/client';
 import { noteCredentialRotation } from '../store/slices/credentials';
 import { logsIncomplete, type OrgsState } from '../store/slices/orgs';
 import type { Store } from '../store/store';
+import { unknownField } from '../subscriptions/newer';
 import { signedAt } from '../subscriptions/replaced';
 import { current, type JobContext, type JobRun } from '../jobs/index';
 import { exclusive, verifiedLogs } from '../jobs/credential-rewrap';
@@ -252,6 +253,23 @@ async function meOf(context: RequestsContext): Promise<{ orgs: MemberOrg[]; hold
   return { orgs, holders };
 }
 
+/** The rotation with the signature of every record it replaces: one stored again meanwhile is `version_conflict`. A hub
+ *  that does not know `replaced` is asked once more without it: a lost device must not keep the key until the hub is
+ *  newer, and such a hub compares the versions as before (`_post` of `agent_platform.credkey`). */
+async function postRotation(
+  context: RequestsContext,
+  rotation: Readonly<Record<string, unknown>>,
+  replaced: readonly { id: string; sig: string }[],
+): Promise<void> {
+  const target = '/v1/me/credentials/rotate';
+  try {
+    await context.client.request('POST', target, { body: { ...rotation, replaced } });
+  } catch (error) {
+    if (!unknownField(error)) throw error;
+    await context.client.request('POST', target, { body: rotation });
+  }
+}
+
 /** One check and, when owed, one rotation (module comment); null when nothing was owed. */
 export async function rotateCredentialKey(
   context: RequestsContext,
@@ -291,6 +309,7 @@ export async function rotateCredentialKey(
   // a current epoch only an agent of the user wrapped is the bound only while that agent is judged active: wait
   if (!judged && latest.epoch > userEpoch) return null;
   const opened: Opened[] = [];
+  const replaced: { id: string; sig: string }[] = [];
   const dropped: CredentialKind[] = [];
   const blocked: CredentialKind[] = [];
   for (const item of await listCredentials(context)) {
@@ -309,7 +328,10 @@ export async function rotateCredentialKey(
     }
     try {
       // records under an epoch only a former agent wrapped (not above the own ones) are opened, then re-encrypted
-      opened.push(await openRecord(context, item.kind, record, opening, authors));
+      const read = await openRecord(context, item.kind, record, opening, authors);
+      opened.push(read);
+      // a record that opened has a signature
+      replaced.push({ id: read.header.id as string, sig: (record as { sig: string }).sig });
     } catch {
       blocked.push(item.kind);
     }
@@ -350,7 +372,7 @@ export async function rotateCredentialKey(
     );
   }
   if (!stillCurrent()) return null;
-  await context.client.request('POST', '/v1/me/credentials/rotate', { body: { epoch, wraps, records } });
+  await postRotation(context, { epoch, wraps, records }, replaced);
   for (const loss of losses.values()) handled.add(loss.key);
   try {
     // the further GitHub identities follow at once (module comment); a failure is left to the job `github-rewrap`.

@@ -3729,7 +3729,9 @@ A write by an agent notifies the user as every credential write does, except for
 For the kinds `github` and `claude_subscription` (KOR-69, ADR-090: further Claude subscriptions of a user, reached through `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`) the endpoints `/v1/me/credentials[/{kind}]`, `/v1/device/credentials/{owner}/{kind}` and the rotation address the owner's **primary** record only,
 so clients and runners from before KOR-47 keep working with exactly the account they knew; further accounts and company accounts (owner = an organization) are reached through `/v1/github-identities/{id}` and `/v1/device/github-identities/{id}` (ADR-078).
 After the primary record was deleted the old endpoints answer `404` as after a disconnect.
-| `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[]}` → `{}` (CK rotation, all records re-encrypted atomically; non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
+| `POST /v1/me/credentials/rotate` | user | `{epoch,wraps[],records[],replaced?}` → `{}` (CK rotation, all records re-encrypted atomically;
+`replaced`, `[{id,sig}]`, names the signature of each stored record the caller opened: another one of the same version, or the record under another ID, is `409 version_conflict`;
+non-primary `github` records may be left out and keep their epoch, a current client re-seals them, ADR-078 §1); records and wraps by the user or by the user's own-identity agent (ADR-082 §9.5) |
 | `GET /v1/me/github-identities` | user | `?owner=&before=&limit=` (all optional, below) →
 `{identities:[{id,owner_id,owner_kind,primary,version,epoch,created_at,updated_at,app}],defaults:[{scope,scope_id,identity_id,set_by,set_at}],enablement:[{identity_id,wg_id}],choices:[{wg_id,usable,usable_others?,automatic}]}`: the caller's own `github` records and the company records of every organization the caller is an active member of;
 the defaults of those organizations and of their workgroups the caller reads, without a default naming a company record in a private organization; the workgroups each of those company records is enabled for, among the workgroups the caller reads (every workgroup of an organization the caller administers);
@@ -4543,9 +4545,8 @@ Follow-up requests
     a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
     a request answers as of one moment: a right withdrawn or a row written while it runs shows in none of it;
-    for a member of more than 100 workgroups the search for the newest rows looks into each workgroup and may need more than one request: such a page may hold no row,
-    its `next_before` names how far the search got and the workgroups with the newest rows, as many as fit into it, by this member's own workgroups and rows alone, and the next page goes on there;
-    once a search of several requests is through, the pages go down the rows of these workgroups as far as no other one can have a newer row, and only there does a new search begin; a right given or withdrawn in between begins it again at the same place;
+    for a member of more than 100 workgroups the search for the newest rows may need more than one request: such a page may hold no row, and the next page goes on with the search from its `next_before`;
+    a right given or withdrawn in between begins the search again at the same place;
     all pages of the search a list begins with answer as of its start: a row written after it is left out in every workgroup alike until the list is loaded again;
     a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;

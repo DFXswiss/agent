@@ -1024,6 +1024,38 @@ def test_a_waiting_renewal_is_dropped_once_its_record_was_stored_again(store_dsn
     run(store_dsn, kind, owner, body)
 
 
+@EVERY_LOGIN
+def test_a_waiting_renewal_never_writes_over_a_login_from_before_the_reset(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """The renewal waits for its write, and the record is removed and stored again. Then the hub serves the former
+    login once more, by mistake: the renewal would sign it anew, with every release its owner withdrew. It waits until
+    the hub serves the present login, and ends there."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.append((503, {"error": "unavailable"}))
+        former = scene.hub.served[scene.id].record
+        await scene.tick(NOW)
+        assert (version_of(scene), provider.asked) == (1, 1)
+        of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "new"), version=1, record_id=scene.id, ts=WALL + 10, **of)
+        await scene.notice()
+        scene.hub.served[scene.id].record = former
+        if scene.primary:
+            scene.env.hub.records[(owner, scene.record_kind)] = former
+        await passed(scene, 30, SOON)
+        assert scene.hub.served[scene.id].record == former
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 1)
+        scene.hub.add(login_of(kind, "new"), version=2, record_id=scene.id, ts=WALL + 20, **of)
+        await passed(scene, SOON, 2 * SOON)
+        stored = scene.hub.opened(scene.id, author="alice")  # no device wrote it since
+        assert (version_of(scene), stored["token"]) == (2, "access-new")
+        assert "reason=newer_login" in scene.env.log()
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+
+    run(store_dsn, kind, owner, body)
+
+
 @pytest.mark.parametrize("reset", [True, False])
 def test_after_a_reset_only_the_refresh_token_proves_the_renewed_login(reset: bool) -> None:
     """The mark counts its versions from anew then. The replaced refresh token is the login itself, whose renewal holds

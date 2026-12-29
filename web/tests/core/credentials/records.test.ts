@@ -511,6 +511,19 @@ describe('putCredential', () => {
     expect(sigs().slice(3)).toEqual([undefined]);
   });
 
+  it.each(LOGINS)('expects the version of the record it read, not the one of the list (%s)', async (kind, body) => {
+    const t = await credWorld();
+    await seed(t, kind, body, { version: 4 });
+    const listed = t.hub.list();
+    // stored again after the list was read: a list of version 4, a record of version 1
+    await seed(t, kind, body);
+    t.client.on('GET /v1/me/credentials', () => listed);
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+    t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+    expect(await putCredential(t.context, kind, body)).toBe(2);
+    expect(t.client.of(`PUT /v1/me/credentials/${kind}`)).toHaveLength(1);
+  });
+
   it.each(SUBSCRIPTION_KINDS)('gives the new login no permission the old one lacked (%s)', async (kind) => {
     const t = await credWorld();
     t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));

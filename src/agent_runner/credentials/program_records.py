@@ -166,9 +166,16 @@ async def _known_elsewhere(conn: AsyncConnection[Any], org: str, kind: str, reco
 
 
 async def _primary(context: Any, org: str, kind: str, record_id: str) -> Opened | None:
-    """The organization's primary record when it is `record_id`, None when it is another one."""
-    async with cache.opened_header(context, org, kind) as (header, body):
-        return (header, dict(body)) if header.get("id") == record_id else None
+    """The organization's primary record when it is `record_id`, None when it is another one;
+    `CredentialUnavailable("invalid")` for a login this device knows a newer one of (`cache.superseded`), whose release
+    may be withdrawn."""
+    async with cache.opened_copy(context, org, kind) as (record, body):
+        if _id(record) != record_id:
+            return None
+        async with session(context.pool) as conn:
+            if await cache.superseded(conn, record):
+                raise CredentialUnavailable("invalid")
+        return cast(dict[str, Any], record["header"]), dict(body)
 
 
 async def _further(context: Any, found: subscriptions.Subscription) -> Opened:
@@ -209,7 +216,7 @@ async def _open(context: Any, org: str, kind: str, record_id: str) -> Opened:
             if await _known_elsewhere(conn, org, kind, record_id):
                 raise failed
         found = await subscriptions.fetch(context, record_id, kind)
-        if found is None or found.owner != org:
+        if found is None or found.owner != org or await subscriptions._behind(context, found):
             raise failed
     finally:  # no cycle with its traceback, also when a later read gives the record (`GitHubClient._ask`)
         del failed

@@ -204,7 +204,7 @@ def test_a_record_this_device_wrote_takes_the_place_of_another_cached_one(store_
         env.hub.records[(ALICE, "github")] = make_record(github_body(), version=3)
         await cache.fetch(env.context, ALICE, "github")
         written = make_record(github_body(), version=1, author="rdev")
-        await cache._written(env.context, ALICE, "github", 1, written)
+        await cache._written(env.context, ALICE, "github", 1, written, before=frozenset())
         assert [(row[2], row[3]) for row in await env.cache_rows()] == [(1, written)]
 
     run(store_dsn, body)

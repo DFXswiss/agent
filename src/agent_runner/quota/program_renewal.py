@@ -906,7 +906,9 @@ class ProgramRenewer(OwnLogins):
             try:
                 sealed = await self._resealed(item)
                 try:
-                    stored = await self._write(slot, sealed, item.replaces, renewed=True)
+                    stored = None  # never over a base from before the record was stored again: rebased or kept
+                    if not await renewal.ended(self.context, item.base_record):
+                        stored = await self._write(slot, sealed, item.replaces, renewed=True)
                 except cache.CredentialUnavailable as refused:
                     if refused.code != "epoch_stale":
                         raise
@@ -981,8 +983,7 @@ class ProgramRenewer(OwnLogins):
             if all(now_body.get(name) == new.get(name) for name in renewal.LOGIN_FIELDS):
                 await _drop(self.context, item, renewal.WRITTEN, stands=version)
                 return None
-            async with store_session(self.context.pool) as conn:
-                reset = await cache.generation_ended(conn, item.base_record)
+            reset = await renewal.ended(self.context, item.base_record)
             follows = renewal.follows(base, item.base_version, now_body, version, reset=reset)
             if renewal.outdated(base, new, now_body) or not follows:
                 await _drop(self.context, item, "newer_login")

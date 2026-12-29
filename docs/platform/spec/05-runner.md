@@ -4204,8 +4204,10 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A login signed later at the very version the device holds, or held last, begins a generation as well: every write signs a higher version, so it was stored again, for example from version 1 to 1.
   When the device saw the later one of two logins of the same version first, the earlier one is refused as a rollback in both places, although no start is known (`cache.former`).
   That refusal begins no generation, so the next write of the record has a higher version and passes: a valid login whose author's clock is behind is never refused for good.
+  A generation that began holds without a copy too: while both places are empty, a login signed before its start is refused.
   A login the hub serves once the device held none of the record any more is the present one, also when its author's clock is behind the one that signed the login before it, or names the same millisecond: its readings, failures and needs are sent.
-  Limit: it begins no generation, so the device takes a former version with a higher number when the hub serves that one again.
+  It begins a generation only when it was signed after the login that left and has the same version or a lower one (`Known.left`).
+  Limit: else it begins none, so the device takes a former version with a higher number when the hub serves that one again.
   While one of the two places still holds the former login, the device cannot tell such a login from a rollback, and it counts only from its next version on.
   A refusal and the time it was served are stored in one transaction under the record's lock, before the refusal is raised, so the retention never ends the start in between (`cache.note_served`).
   A refused login moves no start: what was written while it was judged is undone in that transaction (`cache.taken`).
@@ -4214,12 +4216,16 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A record that was never stored again has none, so different clocks refuse nothing there.
   This device signs no version of a record earlier than a login of it that it knows or the start of its generation (`cache.sealer`, `Known.signed_at`), so none it replaced looks like one stored again.
   Version 1 of a record whose login it knows stores a deleted record again: it signs at least one millisecond after the latest login it knows, because an equal time begins no generation at any reader.
-  It raises no other version above the logins it knows: written over a former version the hub serves, such a version would make a newer login look like the former one, for example the one that withdrew a release.
+  A version it writes over a former one the hub serves takes the place of a login with the same or a higher number, so it is signed at least one millisecond after that one as well (`Known.binding`).
+  Every version between the two that the hub serves again is then told as a former one, for example one from before a release was withdrawn.
+  Once the login written over was itself signed after a login that left both places, that one binds no later write (`Known.replaced`).
   No version this device signs releases more than the newest login it knows at that version or above, in either place or gone from one (`cache.narrowed`), whoever writes: a login, a renewal, a mark or a new seal.
   Without a copy of that login only the permission for the owner's own sessions stays.
   Where only one of the two names no use, a primary record that serves its owner without one (`model.operator.serves_owner`) allows the own sessions and nothing else, and any other record allows nothing.
   Such a write begins no generation on this device (`cache._stands_in`): it takes the place of the newer logins in both caches, so it serves and is measured at once, and the newer login is taken again when the hub returns to it at a version above the write.
-  Where the hub was back by exactly one version, the newer login has the version of the write and was signed no later, so once the write's time is later it stays refused until its next version.
+  Only logins the device knew right before the write give way (`cache.before_write`): one that arrived while the write ran may be another device's later one and stays, whatever its clock says; the owner is read again.
+  The last login that gave way stays in mind (`cache.note_gone`).
+  Where the hub was back by exactly one version, the newer login has the version of the write and was signed before it, so it stays refused until its next version.
   Other devices that hold the newer login take the write when it was signed later than that one, else once its version is higher.
   A login a person asks for over a former version of a primary record keeps the words of the login the device holds, and none without one; of the use it keeps only what both name, so it signs no withdrawn release anew (`credentials/program_records.py`, `_previous`).
   A version is a former one when this device refused it as a rollback, or took it although the other place or a login gone from one knows a newer login (`cache.replaceable`, `cache.superseded`).
@@ -4231,14 +4237,17 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A login over a refused version of a further record fails instead, and so does every login no person asked for.
   Over a former version of a further record that was not refused, because only the owner's copy knows the newer login, a login a person asks for keeps words by the same rule (`credentials/subscriptions.py`, `_kept`).
   Whether a record serves anybody but its owner is judged on no login this device knows a newer one of (`subscriptions.present`, `model.operator._shared_entry`): the copy is read anew, and a former one releases nothing.
+  No session of an organization opens such a login either (`credentials/program_records.py`, `_open`).
   The owner's own sessions stay on the copy under the owner, so a valid login whose author's clock is behind never stops them.
   When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
   A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
   The list of an owner names versions alone, so after a change notice of the hub the device reads every listed record of that owner once, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
-  Only a read that may succeed later is repeated, with the next reconcile, and a list without a notice reads changed versions alone.
+  Only a read that may succeed later is repeated, with the next reconcile.
+  A list without a notice reads changed versions, and at the same version only a record whose last answer was refused or whose copy under the owner has another signature than the one by ID (`subscriptions._outdated`).
   The address round and the pollers take the same one of two copies of a record (`subscriptions.one_copy_each`).
   Because the time is compared and the reads of one record run one after the other, an earlier answer of the hub never replaces a newer login; a renewal of the former login that still waits for its write ends as after any newer login (§10.6a).
   The mark `relogin` at the next version proves nothing for such a renewal once the device knows of the reset; the same refresh token still does, since the waiting row is the only copy of the token that replaced it (`quota/renewal.py`, `follows`).
+  A waiting renewal is never written over a login from before the reset that the hub serves once more (`renewal.ended`): it waits until the hub serves the present one.
   When the author's clock was behind the one that signed the former login, the record stays refused until a later write of it.
   When an author's clock was ahead as it signed a former version, a hub that serves this version, set back or on purpose, can put it in the place of a newer login of the record; nothing else on the device tells the two apart.
   A hub can also show a device that holds nothing of the record a former version first, hide a reset from it, or answer `404` and then a former version of a record this device never saw reset.
