@@ -27,6 +27,7 @@ from agent_platform import (
     automerge,
     claude,
     coordinatordefault,
+    creds,
     diagnose,
     grouping,
     handling,

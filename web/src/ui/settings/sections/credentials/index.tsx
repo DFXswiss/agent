@@ -192,12 +192,7 @@ export function CredentialsSection() {
       />
       <OrgKasLogins round={kasRound} now={now} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
-      <ProgramSubscription
-        provider="claude"
-        stored={claude.stored}
-        unused={unused('claude', claude)}
-        onSaved={load}
-      >
+      <ProgramSubscription provider="claude" stored={claude.stored} unused={unused('claude', claude)} onSaved={load}>
         {login('claude', claude)}
       </ProgramSubscription>
       <Mailbox stored={stored('mailbox')} onSaved={load} />

@@ -11,8 +11,8 @@ request, and returns the record ID of the identity it filled:
   `U`'s primary record is read (`_primary_slot`, opened in memory): it is updated when it holds the same
   GitHub account (`user_id`) or cannot be opened (as before KOR-47, a new connection replaces a record that no
   longer verifies); there is none: it is created. The account is read again with every write attempt: another one
-  stored meanwhile, also under the same record ID, is refused and stays (`_Chosen`). These are the legacy path `cache.put` (`PUT
-  /v1/device/credentials/{U}/github`, the hub makes a first record primary).
+  stored meanwhile, also under the same record ID, is refused and stays (`_Chosen`). These are the legacy path
+  `cache.put` (`PUT /v1/device/credentials/{U}/github`, the hub makes a first record primary).
 - else a **new** record with a new UUIDv7 ID: `PUT /v1/device/github-identities/{id}` `{owner_id, record,
   expected_version: 0, request_id}`.
 
@@ -193,8 +193,8 @@ async def _cache(flow: Flow, identity_id: str) -> None:
 
 async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any] | None]:
     """`(version, record ID, signature, carried fields)` of the user's primary record as the hub holds it now: its
-    `user_id`, `signing_key` and `use`, None when this device refused it (`cache.replaceable`) - an older version of the one it
-    holds may name a release the owner withdrew - or it does not open (its version and ID still count, as in
+    `user_id`, `signing_key` and `use`, None when this device refused it (`cache.replaceable`) - an older version of the
+    one it holds may name a release the owner withdrew - or it does not open (its version and ID still count, as in
     `cache.current_slot`); `(0, new ID, None, None)` without one."""
     record, refused = await cache.replaceable(flow.context, flow.user, KIND)
     if record is None:

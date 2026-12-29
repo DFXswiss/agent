@@ -373,7 +373,7 @@ def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noq
 
     def judged(_connection: Any, records: Any, platform: Any, *, kinds: Any) -> dict[UUID, str]:
         assert kinds == (subscription_kind,)
-        found =verdict.VERIFIED if (elsewhere if platform is None else there) else verdict.UNVERIFIABLE
+        found = verdict.VERIFIED if (elsewhere if platform is None else there) else verdict.UNVERIFIABLE
         return {asked: found for asked, _owner in records}
 
     machines = [opening.Machine(names[kind], frozenset(), kind) for kind in kinds]
