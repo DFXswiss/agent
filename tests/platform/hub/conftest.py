@@ -206,14 +206,19 @@ def owners_cursor_at_the_start() -> Iterator[None]:
     """The cursors of the hub's own passes over the finished pull requests (`hubdecide._FINISHED_AFTER`) and over the
     pull requests of its merge owners (`hubdecide._UNLINKED_AFTER`) are memory of the process: every test starts and
     ends with them at the start, so no window of one test hides a pull request of another. The waiting list of the
-    link path (`hubdecide.WAITING`) is such memory too: every test starts and ends with it empty."""
+    link path (`hubdecide.WAITING`) and the marks of pull requests without an entry (`hubdecide._GONE`) are such
+    memory too: every test starts and ends with them empty."""
     hubdecide._FINISHED_AFTER.clear()
     hubdecide._UNLINKED_AFTER.clear()
     hubdecide.WAITING.clear()
+    hubdecide._GONE.clear()
+    hubdecide._GONE_FLOOR[0] = 0
     yield
     hubdecide._FINISHED_AFTER.clear()
     hubdecide._UNLINKED_AFTER.clear()
     hubdecide.WAITING.clear()
+    hubdecide._GONE.clear()
+    hubdecide._GONE_FLOOR[0] = 0
 
 
 @pytest.fixture(autouse=True)
