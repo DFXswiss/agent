@@ -471,7 +471,7 @@ def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db
         sent.clear()
         pool_module.read_beside(connection)
         assert sent == [pool_module.SESSION, *reversed(pool_module.COLD_READS[:-2])]
-    pool =pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
+    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
     try:
         assert pool.opener is not None
         assert pool.opener.cold is pool_module.configure_cold
