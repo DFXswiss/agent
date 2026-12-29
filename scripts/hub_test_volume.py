@@ -112,6 +112,7 @@ from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
 from agent_hub.pulls import derive, lists, overview, skips
 from agent_hub.release import text as release_text
+from agent_hub.sessions import taskstate
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import store as subscription_store
 from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
@@ -148,6 +149,7 @@ COUNTS: dict[str, int] = {
     "community_mutes": 120,
     "pr_links": 1_000,
     "task_links": 1_000,
+    "task_changes": 180,
     "log_queries": 500,
     "shared_subscriptions": 400,
     "subscriptions": 64,
@@ -262,6 +264,8 @@ the detail column shows the newest five and `/o/:org/t/:task/worklogs` all, in m
 `todos`: the to-dos of the small task (pull request records, behind the switch `task_todos`), a person's each, every
 seventh dropped, more than two pages of the hub's list (50), so the card shows ten and `/o/:org/t/:task/todos` all, in
 more than one page; the small task, whose few events let the browser's bounded walk open every text.
+`task_changes`: the changes of the big task's urgency in the audit (`Seeder.task_changes`), more than one page of 100 of
+its history, so `/o/:org/t/:task/history` opens at its head with older entries behind it.
 `timeline_epics`, `timeline_links`: the epics of the first topic with their start and due dates (WM-22), more than the
 timeline shows (ten) and more than one page of its full list `/o/:org/topics/:topic/timeline/all` (100), and the
 `blocks` links between consecutive epics, every fifth one late, so the timeline draws its arrows.
@@ -326,6 +330,8 @@ SECOND = "%Y-%m-%dT%H:%M:%SZ"
 BATCH = 2_000
 """Events per `append_events` transaction."""
 EXPIRES = timedelta(days=20)
+GROUPED_FILES = 11
+"""File changes that follow the one of the newest chat round (`Seeder.grouped_files`): a group of twelve."""
 BIG = 64 * 1024
 """The contract's largest text of a message, tool input or result, whiteboard entry (64 KiB)."""
 REPOSITORIES = 2_000
@@ -814,8 +820,8 @@ class Seeder:
         ]
         self.pr_links(founder, org, tasks[:2], counts["pr_links"], members)
         lap("pr links")
-        self.task_links(founder, org, tasks, counts["task_links"])
-        lap("task links")
+        self.links_and_changes(founder, org, tasks, counts)
+        lap("task links and changes")
         self.log_queries(founder, org, tasks[0], big["session"], counts["log_queries"])
         lap("log queries")
         self.monitors(org, tasks, counts["monitors"])
@@ -1120,18 +1126,7 @@ class Seeder:
                     "",
                 ),
             ]
-            # a second file right after the first: a file group, every tenth round and the newest one, so the first
-            # window of the chat (about ten rounds) holds one whatever the number of kinds per round
-            if index % 10 == 0 or index == per_kind - 1:
-                kinds.insert(
-                    3,
-                    (
-                        "session.file",
-                        {"path": f"repo/group{index}.txt", "op": "edit", "sha256": "1" * 64, "size": 4},
-                        session,
-                        "",
-                    ),
-                )
+            kinds[3:3] = [("session.file", body, session, "") for body in self.grouped_files(index, per_kind)]
             at = format_time(now())
             workvm: list[tuple[str, object, str, str]] = []
             workvm.append(
@@ -1346,6 +1341,17 @@ class Seeder:
         )
         events.extend(org.seal(device, kind, body, task=task, session=session, ref=operation) for kind, body in bodies)
         return operation
+
+    @staticmethod
+    def grouped_files(index: int, per_kind: int) -> list[Json]:
+        """The file changes right after the one of round `index`, which form a file group with it: one in every tenth
+        round, and `GROUPED_FILES` in the newest one of `per_kind`. So the first window of the chat (about ten rounds)
+        holds a group whatever the number of kinds per round, and its newest group has more files than a group lists
+        (ten): its "Show all" leads to `/o/:org/t/:task/sessions/:session/files`."""
+        newest = index == per_kind - 1
+        paths = [f"repo/group{index}.txt"] if newest or index % 10 == 0 else []
+        paths += [f"repo/group{index}/file{number}.txt" for number in range(1, GROUPED_FILES)] if newest else []
+        return [{"path": path, "op": "edit", "sha256": "1" * 64, "size": 4} for path in paths]
 
     @staticmethod
     def round_events(org: Org, device: Actor, task: str, kinds: Sequence[tuple[str, object, str, str]]) -> list[Json]:
@@ -1807,6 +1813,24 @@ class Seeder:
                         "UPDATE hub.pr_link SET assignee_id = %s WHERE wg_id = %s AND epoch = 1 AND tag = %s",
                         (person.id, org.wg, tag),
                     )
+
+    def links_and_changes(self, founder: Actor, org: Org, tasks: Sequence[str], counts: dict[str, int]) -> None:
+        """The links of the big task (`task_links`) and the changes of its history (`task_changes`)."""
+        self.task_links(founder, org, tasks, counts["task_links"])
+        self.task_changes(founder, org, tasks[0], counts["task_changes"])
+
+    def task_changes(self, founder: Actor, org: Org, task: str, count: int) -> None:
+        """`count` changes of the urgency of `task` by the founder, a second apart up to now: the audit rows the hub
+        writes for a change of the fields (`agent_hub.sessions.taskstate.audit`), in turn to "high" and back to
+        "normal". An even `count` ends with the urgency the task has."""
+        first = now() - timedelta(seconds=count)
+        actor = taskstate.Actor("user", UUID(founder.id))
+        row = taskstate.TaskRow(UUID(task), UUID(org.id), UUID(org.wg), UUID(founder.id), "working", None)
+        with self.pool.connection() as connection, connection.transaction(), audit_chain.held(connection):
+            for index in range(count):
+                detail = {"urgency": "normal" if index % 2 else "high"}
+                at = first + timedelta(seconds=index)
+                taskstate.audit(connection, actor, "task.fields", row, at, detail=detail)
 
     def task_links(self, founder: Actor, org: Org, tasks: Sequence[str], count: int) -> None:
         """`count` links of the big task (ADR-455 section 4; the hub's bound is 1 000 per task), "relates to" the next

@@ -1,5 +1,6 @@
 // Shared parts of the GitHub identity views (ADR-078, 06-web.md section 8.1): `useIdentities` loads the user's
-// identities once per sign-in (the `githubIdentities` slice, `core/github/identities.ts`) and offers a reload;
+// identities whenever a view that shows them opens and after a change made here (the `githubIdentities` slice,
+// `core/github/identities.ts`) and offers a reload;
 // `useIdentityText` names an identity – an own account by its login (and display name), a company account that holds a
 // GitHub App as "GitHub App <slug>[bot] of <org> · connected <date>" (ADR-681), any other company account as "Company
 // account of <org> · connected <date>" (company records are sealed to the organization's devices, KM-35) – and

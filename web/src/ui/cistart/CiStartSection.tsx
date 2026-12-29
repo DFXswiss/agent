@@ -10,8 +10,8 @@
 //   and offers no control.
 // - The newest `SHOWN_HERE` starts of the pull request in the workgroup (a calm overview, ADR-796): their state in
 //   words - as the hub reads an open one also `not_the_head`, `not_open` or `expired` - and the reason of a refused one
-//   (the controller's `unknown_check`), read again on "Read again"; "Show all starts" leads to the sub-page of every
-//   start (`CiStartsAll.tsx`) once the hub holds more.
+//   (the controller's `unknown_check`), read again on "Read again" and after a new start; "Show all {n}" with the hub's
+//   number leads to the sub-page of every start (`CiStartsAll.tsx`) once the hub holds more.
 import { useCallback, useEffect, useId, useState } from 'react';
 import {
   type CiStart,
@@ -20,6 +20,7 @@ import {
   listStarts,
   startChecks,
   startErrorReason,
+  type StartsPage,
 } from '../../core/cistart/api';
 import { loadTarget, type MergeTarget } from '../../core/merges/api';
 import { deepLinkPath } from '../../core/pulls/deeplink';
@@ -109,9 +110,7 @@ export function CiStartSection({
   const directory = useDirectory(org, log !== null);
   const writer = log !== null && userId !== null && log.canWriteWg(userId, wg);
   const [target, setTarget] = useState<Load<MergeTarget>>({ kind: 'loading' });
-  const [starts, setStarts] = useState<Load<{ readonly starts: readonly CiStart[]; readonly cut: boolean }>>({
-    kind: 'loading',
-  });
+  const [starts, setStarts] = useState<Load<StartsPage>>({ kind: 'loading' });
   const [names, setNames] = useState('');
   const [busy, setBusy] = useState(false);
   const [refusal, setRefusal] = useState<{ readonly reason: string | null; readonly code: string } | null>(null);
@@ -140,8 +139,14 @@ export function CiStartSection({
       setNames('');
       setStarts((shown) => {
         const before = shown.kind === 'ready' ? shown.value : { starts: [], cut: false };
-        return { kind: 'ready', value: { starts: [made, ...before.starts], cut: before.cut } };
+        const cut = before.cut || before.starts.length >= SHOWN_HERE;
+        return { kind: 'ready', value: { starts: [made, ...before.starts], cut, total: null } };
       });
+      // only the hub knows how many there are now: no number until it says so, and none when this read fails
+      void listStarts(app.tasks, wg, repo, number, SHOWN_HERE).then(
+        (value) => setStarts({ kind: 'ready', value }),
+        () => undefined,
+      );
     } catch (caught) {
       setRefusal({ reason: startErrorReason(caught), code: requestErrorCode(caught) });
       read(); // a moved head or a start of another person: the page shows the hub's state again
@@ -237,9 +242,10 @@ export function CiStartSection({
         ) : (
           <Overview
             testId="ci.start.overview"
-            {...((starts.value.cut || starts.value.starts.length > SHOWN_HERE) && {
-              remainder: { label: t('ci.start.all'), to: startsPath(repo, number, wg) },
-            })}
+            total={starts.value.total}
+            more={starts.value.cut}
+            limit={SHOWN_HERE}
+            allTo={startsPath(repo, number, wg)}
           >
             <OverviewList
               items={starts.value.starts}

@@ -263,8 +263,9 @@ const underWay = (view: View): boolean =>
   view.approval?.state === 'ordered' &&
   (view.approval.mergeRequest === null || isLive(view.approval.mergeRequest));
 
-/** The release of pull request `number` in one workgroup as the page shows it, and what the person may do. */
-export function useReleaseFlow(org: string, wg: string, number: number) {
+/** The release of pull request `number` in one workgroup as the page shows it, and what the person may do; `load`: how
+ *  its overview is read (`useReleaseOverview`). */
+export function useReleaseFlow(org: string, wg: string, number: number, load = loadOverview) {
   const { app, credentials, origin } = useAppEnv();
   // the key the person chose on the page of all their keys: read and offered before the others
   const chosen = useStore((state) => state.approvalKey.chosen, app.store);
@@ -272,7 +273,7 @@ export function useReleaseFlow(org: string, wg: string, number: number) {
   const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const state = useReleaseOverview(wg, number);
+  const state = useReleaseOverview(wg, number, load);
   const { reload } = state;
   const [exception, setException] = useState<Exception | null>(null);
   const reread = useCallback(() => {

@@ -17,7 +17,8 @@
     "(wg_id, epoch, tag, at, id)",
     "(task_id)",
     "(wg_id, epoch, tag, task_id, at) INCLUDE (id, role)",
-    "(wg_id, epoch, tag, at, id) INCLUDE (task_id, session_id) WHERE (role = 'reviewed'::text)"
+    "(wg_id, epoch, tag, at, id) INCLUDE (task_id, session_id) WHERE (role = 'reviewed'::text)",
+    "(wg_id, epoch, tag, at, id) WHERE ((role = ANY (ARRAY['created'::text, 'adopted'::text])) AND (session_id IS NOT NULL))"
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
@@ -30,7 +31,8 @@
     "indexes": [
       "ADR-650, migration 0081_pr_involvement",
       "each task of a pull request once (LISTS-TOOK-PART, migration 20261227055625_pr_involvement_part)",
-      "the reviews of a pull request in their order (LISTS-TOOK-PART, migration 20261229013500_pr_involvement_reviewed)"
+      "the reviews of a pull request in their order (LISTS-TOOK-PART, migration 20261229013500_pr_involvement_reviewed)",
+      "the sessions that made a pull request, in their order (LISTS-TOOK-PART-MADE, migration 20261229033300_pr_involvement_made)"
     ]
   }
 }

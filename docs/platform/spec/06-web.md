@@ -506,7 +506,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the overview of one pull request by the path of its address on GitHub: its links in every organization and workgroup the user reads, who is responsible and who else took part (§5.6b, PR-DEEP-LINK); outside the navigation tree, reached by its address
   - Right: user (every link: wg:read; actions: wg:write)
 - Route: `/github/:owner/:repo/pull/:number/all`
-  - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796)
+  - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796);
+    with `?list=` one other whole list of the page instead:
+    `release` every workgroup of the release approval, `reviews` every organization with the reviews of the release,
+    `involved` (`&org=&wg=`) every task that worked on it in one workgroup, `tasks` (`&org=`, `&without=<wg>`) every task that took part in the organization,
+    `records` (`&org=`) every record of its earlier heads, `findings` (`&org=&record=`) every finding of one review,
+    `blockers` (`&org=`) everything its stored decision still misses, `passed` (`&org=&act=`) everything one act of a person passed over
   - Right: user (every link: wg:read; actions: wg:write)
 - Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
   - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub while scrolling, with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
@@ -4041,13 +4046,20 @@ Until the setting names a task no run can start, and the page says so.
   The workgroup view `/o/:org/w/:wg/pulls` with a workgroup bar (the default workgroup's is linked from the landing page `/o/:org/pulls` of the one entry "Pull Requests", ADR-1516 section 5),
   which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
   task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who
-  is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from one
-  `GET /v1/me/pr-involvement` over every workgroup of the organization the user reads (200 places per request, none
-  left out): the responsible task (number, title, link; the one that created the pull request, else a device's link,
+  is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from two pages of
+  ten tasks of `/v1/me/pr-involvement`, one of this workgroup and one of all others of the organization the user reads.
+  Each names, whatever its tasks, who may answer for the pull request (`made=1`, contracts/changes/LISTS-TOOK-PART-MADE.md).
+  More than 200 key epochs go in the body of the `POST` of the same path, up to 1000, so none of them is missing from a list or its total.
+  Past that the lookup and the deep link of a pull request read all epochs in several requests, so no link and no task that made it is missed (`readEveryPart`).
+  An opened row reads them one request after the other, the newest epochs first, each asked only for what is missing to ten tasks (`readFirstPart`).
+  They name a total only where every task of each answer is known, and otherwise say that some may be missing and lead to the list without a number.
+  A list page then leaves the oldest epochs out, says so, names no total and never says that there is no task, because the answers of several requests have no common order.
+  The part shows the responsible task (number, title, link; the one that created the pull request, else a device's link,
   else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
-  then the tasks of other workgroups that took part; then who worked on it in this workgroup, the first ten of their own
-  list (`limit=10`).
+  then the first ten tasks of other workgroups that took part, with "Show all {n}" and the hub's total to their list page
+  (`…/all?list=tasks&org=&without=<wg>`, `ui/pulls/OthersAll.tsx`), which holds the responsible task as well and reads on
+  while scrolling; then who worked on it in this workgroup, the first ten of their own list.
   A
   person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
   as unknown or as a code; no linked task is said so,
@@ -4179,7 +4191,8 @@ Until the setting names a task no run can start, and the page says so.
   A run shows its state only once every one of its events was read and verified, since a check that is missing may have failed.
   Until then the page says "Being read…" / "Wird gelesen …" in its place (`data-state="reading"`).
   After a failed read, for a run with more events than the page reads, and for one with an event that does not verify or is left out, it says "Could not be read in full" / "Konnte nicht vollständig gelesen werden" (`data-state="unread"`).
-  The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away.
+  An event whose header is missing or names no usable run may belong to any run of the task, so while the page holds one it shows no state of any of them.
+  The same holds for an event the live channel adds: while it is being checked the run is being read, and one that does not verify takes the state away; one that names another kind or task has no effect.
 - **One head.**
   `?tab=ci&run=<run>` (a UUIDv7; anything else is ignored) shows that run alone with "All runs of this
   task"; the CI controller gives this address to every status of the head's checks (`agent/ci` and each
@@ -4210,7 +4223,10 @@ Until the setting names a task no run can start, and the page says so.
 - Address: owner, name and number follow the rules of a pasted address (§5.6, `parsePullAddress`); owner and name are compared without case, the static segments are matched without case, and a trailing slash is accepted.
 - A malformed address (a name GitHub would not allow, a number with a leading zero or beyond the tag's bound) shows "This is not a pull request address" in the frame of the error pages (§12.6) with the way into the app of "not available" and reads nothing.
 - Sign-in: the route needs the unlocked identity (`ui/shell/guard.ts`); a locked or anonymous browser goes to `/login?next=<the address>` and comes back to it after the sign-in or the unlock.
-- Lookup: per organization of the user, independent of the selected one, the one read of `GET /v1/me/pr-involvement` (ADR-930) names the pull request's tag under every held epoch of every workgroup the user reads (`core/pulls/deeplink.ts`).
+- Lookup: per organization of the user, independent of the selected one, one page of `/v1/me/pr-involvement` (ADR-930, LISTS-TOOK-PART-MADE) names the pull request's tag under every held epoch of every workgroup the user reads (`core/pulls/deeplink.ts`); every link stands on it, whatever its tasks.
+  More than 1000 epochs are read in several requests (§5.6).
+  Where tasks are missing, the page says so instead of naming the pull request one nobody took part in.
+- Every read of the pull request itself on this page asks for the first ten blockers of its stored decision (`?blockers=10`); only their list page reads all.
 - An organization whose log is not verified yet is verified first; one that stays unverified, is blocked or whose read fails is counted in one line with "Try again", and the other organizations are still shown.
 - Every link of an answer is opened with the key of its epoch and counts only when its sealed body names exactly this repository and number; a link that does not open, has no body or names another pull request is counted as unverified and never shown.
 - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
@@ -4220,23 +4236,29 @@ Until the setting names a task no run can start, and the page says so.
   While the hub has more, one link with their number leads to their list page `/github/:owner/:repo/pull/:number/merge-history/:org/:wg` (list `merge.history`).
   The hub counts them up to 1,000 (`total` of the audit); above that the link says "Show all, more than 1,000", and it names no number where the hub names none.
   That page reads on while scrolling and stays with the merge it began with, also when a new one starts meanwhile.
-- On the release pull request `staging` -> `main` the card of the release shows at most ten entries of each part - its pull requests, checks, migrations and feature switches (`GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=10`) - and at most the newest ten steps of its rollout.
+- On the release pull request `staging` -> `main` the card of the release shows at most ten entries of each part - its pull requests, checks, migrations and feature switches (`GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=10&conditions=10`) - and at most the newest ten steps of its rollout.
   Each part with more has one link with its total to the list page `/github/:owner/:repo/pull/:number/release/:org/:wg?part=` (list `release.brings`), the steps one to `/github/:owner/:repo/pull/:number/release-steps/:org/:wg` (list `release.steps`).
   Both show the steps in the order of the rollout, because they are numbered and each follows from the one before; the list page offers the newest step first as well (`?sort=newest`).
   Nothing is signed or confirmed on the card: a person signs and confirms only a list they see as a whole.
   The first ten of the thirteen lines of the release text lead to the page of the approval, `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` (list `release.sign`), which shows every line with the approval's button above them.
   Its step `?step=checks` shows every open check with the one button that releases in spite of them and leads back to the text; that confirmation lives in the memory of the page and ends with a new head, a further open check or one that got worse.
   Its steps `?step=required`, `?step=approvals` and `?step=conditions` show every check GitHub requires, every approval given for the request and every open condition the person's own act passes over, whose first ten the card shows.
+  The card reads only those ten conditions, with the number of all as the hub stored it (`own.conditions_total`).
+  The page of the approval reads every one of them once more from the first page of the checks (`part=checks`) where there are more, because the person signs exactly that list; an answer for another head is refused.
+  A list with fewer conditions than its total is never signed or sent: the approval refuses it before it asks for the key.
+  The step `?step=conditions` says "No condition holds this release" only for an open request that nothing locks.
+  Without an act of the person it names the state of the request with the reason that locks it, and without a request it says why there is none and that the conditions are not known.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
 - Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
-- Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
+- Then, per organization that names the pull request, the responsible task and person and the first ten other tasks that took part (`ResponsibleAnswer`, §5.6), with "Show all {n}" to `…/all?list=tasks&org=`.
 - While the hub has `ci_start_action` on (docs/platform/pull-request-records.md, "The comments end"), per workgroup that links the pull request the section "Heavy checks" (`ui/cistart/CiStartSection.tsx`).
 - For a person with write access it holds the form that starts every heavy check or the named checks, light or heavy, of the head the hub keeps.
-- Below it the newest five starts of the workgroup (`limit=5`) with their state and the reason of a refused one, and "Show all starts" to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
+- Below it the newest five starts of the workgroup (`limit=5`) with their state and the reason of a refused one, and "Show all {n}" with the hub's number (`total`) to the sub-page `/github/:owner/:repo/pull/:number/ci-starts/:wg` once the hub holds more.
+  After a new start the section reads the list again; until the hub has answered the link names no number.
 - That sub-page lists every start of the pull request in the workgroup in the shared sub-page shell (list `ci.starts`), 20 a page from the hub while scrolling (`before`), newest or oldest first, searched by state, head and check names; while the switch is off it says that the action is off and reads nothing.
-- Test IDs of the section and its sub-page: `ci.start.section` (`data-wg`), `ci.start.form`, `ci.start.names`, `ci.start.ask`, `ci.start.refusal`, `ci.start.overview` (`.remainder`), `ci.start.list` (`.item`), `ci.start.row`, `ci.start.state` (`data-state`), `ci.starts.all` (`.back`, `.title`, `.rows`), `ci.starts.all.empty`, `ci.starts.off`.
+- Test IDs of the section and its sub-page: `ci.start.section` (`data-wg`), `ci.start.form`, `ci.start.names`, `ci.start.ask`, `ci.start.refusal`, `ci.start.overview` (`.show-all`), `ci.start.list` (`.item`), `ci.start.row`, `ci.start.state` (`data-state`), `ci.starts.all` (`.back`, `.title`, `.rows`), `ci.starts.all.empty`, `ci.starts.off`.
 - The records of the platform ([pull request records](../pull-request-records.md) "The page", `ui/records/PullRecords.tsx`): below the links, one card per organization that links the pull request, only while the hub has `pull_records` or `task_todos` on; with both off nothing of it is rendered or read and the page is as before.
   With `pull_records` on it reads `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` and shows its parts in this order.
   First the stored decision, only when the answer carries one with `on_head` true, with when it was assessed (`assessed_at`, the shared time label) and its blockers; a stored `merge` reads "The pull request's own rules pass", never "can merge".
@@ -4249,7 +4271,7 @@ Until the setting names a task no run can start, and the page says so.
   The merge owners themselves have no web page yet: they are read and set with `GET`/`PUT /v1/orgs/{org}/merge-owners` and `agent-platform repo merge-owner`.
   The words of `release_base` and `release_reviews` also name the case that the hub has no approval rules to judge by.
   `tests/platform/hub/evaluation/test_page_words.py` fails when the hub knows a code without words; an unknown code is named with its code.
-  The first ten blockers stand on the page; with more, "Show all {n}" leads to the page of all of them (`…/all?list=blockers&org=`, `ui/records/RecordLists.tsx`) in the hub's order, with a search over the words.
+  The first ten blockers stand on the page, which asks the hub for no more (`?blockers=10`) and takes their number from it; with more, "Show all {n}" leads to the page of all of them (`…/all?list=blockers&org=`, `ui/records/RecordLists.tsx`) in the hub's order or by the words (`?sort=name`), with a search over them.
   Then the reviews of the current head (run, the model number of each lane, complete passes, counts per class) with the summary and the findings on request (`GET /v1/orgs/{org}/records/{record}/findings`, merge blockers first, each by its position, class, harm and to-do).
   A review the hub carried over to the head says which head was reviewed and why it still counts (`records.review.carried`), and a run without a review says why the review of the earlier head lapsed (`records.review.lapsed`; ADR-2930).
   Then the tasks, then the other records of the head.
@@ -4321,6 +4343,7 @@ Until the setting names a task no run can start, and the page says so.
   Each time it is opened it names the person's connected account to the hub again.
   For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
   It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
+  That no GitHub account of the person is connected is said once for all organizations that know nothing else of the pull request, in one line with the link to the connection (`acts.connect`), and never once per organization.
   While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819), also when it shows several organizations.
   Afterwards it names the pull request to the hub again.
   When that comes to nothing, it says so and links the connection (`acts.connect`).
@@ -4332,6 +4355,8 @@ Until the setting names a task no run can start, and the page says so.
   In the settings section "Confirmations" an act an agent asks for shows whole, with the pull request's ID at GitHub (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.
   The page shows the outcome and, after a lost answer, that the hub's facts will show what came of it.
+  Of what each of the newest acts passed over it reads and shows the first ten (`conditions=10`) with the number of all as the hub stored it (`passed_over_total`).
+  With more, "Show all {n}" leads to the page of all of them (`…/all?list=passed&org=&act=`, `ui/personacts/PassedAll.tsx`), in the hub's order or by the words (`?sort=name`), with a search over them.
   The outcome is the central executor's report of GitHub's answer.
   Only an account the person connected themselves counts: without one, also where an operator installed one for them, the section says so, offers the connection and shows neither a right nor an act (`ui/personacts/useOwnAccount.ts`).
   On the page of the release the same act goes beside the approval with the passkey, before the merge or after one made on GitHub (ADR-1821 section 16), only where the approval with an exception is closed to the person; no release needs it.

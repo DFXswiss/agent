@@ -27,7 +27,8 @@
 //   head, counts, records and findings there only while the hub has `pull_records_all_repositories` on as well.
 // - Per organization that links or names it, the notes of tasks about it (`records/PullNotes.tsx`, ADR-2925): class, head,
 //   the author's task, time and text; without a note nothing is shown.
-// - Per organization that names it, who is responsible and the other tasks that took part (`ResponsibleAnswer`).
+// - Per organization that names it, who is responsible and the first of the other tasks that took part
+//   (`ResponsibleAnswer`), with "Show all {n}" to the sub-page with `?list=tasks` (`OthersAll`).
 // - A pull request no task of a readable workgroup touched, and one the user has no access to, read the same: nothing
 //   tells them apart, so the page never discloses that an inaccessible workgroup knows it.
 // - What could not be searched is said in one line each, in the singular for one: links that did not verify,
@@ -59,6 +60,7 @@ import {
   findPull,
   INVOLVED_LIST,
   LIST_KEY,
+  OTHERS_LIST,
   PASSED_LIST,
   RECORDS_LIST,
 } from '../../../core/pulls/deeplink';
@@ -92,6 +94,7 @@ import { PullRecords } from '../../records/PullRecords';
 import { BlockersAll, FindingsAll, RecordsAll } from '../../records/RecordLists';
 import type { RowProps } from '../../lists/WindowedList';
 import { InvolvedAll } from '../../pulls/InvolvedAll';
+import { OthersAll } from '../../pulls/OthersAll';
 import { PullHead, PullRow } from '../../pulls/PullRow';
 import { ResponsibleAnswer } from '../../pulls/Responsible';
 import { useAppEnv } from '../../shell/context';
@@ -126,7 +129,8 @@ export function PullDeepLinkScreen() {
 
 /** The sub-page of every link, with `?list=release` of every workgroup of the release action, or with `?list=reviews` of
  *  every organization with the reviews of the release (module comment). The lists of one organization: `?list=involved`
- *  every task that worked on it in a workgroup, `?list=records` every record of its earlier heads, `?list=findings`
+ *  every task that worked on it in a workgroup, `?list=tasks` every task that took part whatever its workgroup,
+ *  `?list=records` every record of its earlier heads, `?list=findings`
  *  every finding of one review, `?list=blockers` everything its stored decision still misses and `?list=passed`
  *  everything one act of a person passed over. */
 export function PullDeepLinkAllScreen() {
@@ -135,6 +139,7 @@ export function PullDeepLinkAllScreen() {
   if (ref === null) return <Invalid />;
   if (list === REVIEWS_LIST) return <ReleaseReviewsAll key={pullKey(ref)} pull={ref} />;
   if (list === INVOLVED_LIST) return <InvolvedAll key={pullKey(ref)} pull={ref} />;
+  if (list === OTHERS_LIST) return <OthersAll key={pullKey(ref)} pull={ref} />;
   if (list === RECORDS_LIST) return <RecordsAll key={pullKey(ref)} pull={ref} />;
   if (list === FINDINGS_LIST) return <FindingsAll key={pullKey(ref)} pull={ref} />;
   if (list === BLOCKERS_LIST) return <BlockersAll key={pullKey(ref)} pull={ref} />;
@@ -402,9 +407,9 @@ function Found({
         {tasks.map(({ org, responsible }) => (
           <section key={org} className={CARD_SECTION} data-testid="deeplink.tasks" data-org={org}>
             <OrgName org={org} />
-            {/* every other task that took part is named here, whatever its workgroup; what did not verify is counted
-                once below for the whole page */}
-            <ResponsibleAnswer org={org} wg={null} found={{ ...responsible, unverified: 0 }} />
+            {/* the first of the other tasks that took part, whatever their workgroup; what did not verify is counted once
+                below for the whole page */}
+            <ResponsibleAnswer pull={pull} org={org} wg={null} found={{ ...responsible, unverified: 0 }} />
           </section>
         ))}
         <Notes found={found} onRetry={onRetry} />

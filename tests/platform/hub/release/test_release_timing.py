@@ -386,7 +386,9 @@ def test_the_overview_and_an_exception_stay_below_100_ms(
     assert answer["exception"] == {"reason": None, "checks": []}
     measured = {
         "GET release-overview": _measure(timer, lambda: ok(browser.get(page, params=asked))),
-        "GET release-overview (short)": _measure(timer, lambda: ok(browser.get(page, params={**asked, "limit": "10"}))),
+        "GET release-overview (short)": _measure(
+            timer, lambda: ok(browser.get(page, params={**asked, "limit": "10", "conditions": "10"}))
+        ),
         **{
             f"GET release-overview ({part}, {limit})": _measure(
                 timer, partial(_page_of, browser, page, {**asked, "part": part, "limit": limit})

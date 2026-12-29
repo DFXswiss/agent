@@ -5,9 +5,11 @@
 // - `startChecks`: `POST /v1/workgroups/{wg}/ci-starts {repo, number, head_sha, checks}` for the head the hub keeps,
 //   never another one; the hub checks write rights, the head, the open pull request and its Review 1 again.
 // - `listStarts`: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&limit=&before=`, one page of the starts of the pull
-//   request, newest first; `before` the last start of the page before (`cut`: older ones follow).
+//   request, newest first; `before` the last start of the page before (`cut`: older ones follow); `total` the hub's
+//   number of them all (null from a hub that names none; above `COUNTED_MAX` it says "more than" that).
 // - `startErrorReason`: the reason of a refusal (`409 conflict` with `detail.reason`), else null.
 import { HubError } from '../net/signedFetch';
+import { countedTotal } from '../org/pages';
 import { isRecord } from '../registry';
 import type { TasksContext } from '../tasks/pull';
 
@@ -96,8 +98,16 @@ export async function startChecks(
   return found;
 }
 
-/** At most `limit` starts of the pull request in the workgroup, newest first, older than `before` when given; `cut`
- *  when older ones follow (the next page is before the last start). */
+/** One page of the starts of a pull request in a workgroup, newest first. */
+export interface StartsPage {
+  readonly starts: readonly CiStart[];
+  /** Older ones follow (the next page is before the last start). */
+  readonly cut: boolean;
+  /** The hub's number of the starts of every page (`countedTotal`). */
+  readonly total: number | null;
+}
+
+/** At most `limit` starts of the pull request in the workgroup, older than `before` when given (`StartsPage`). */
 export async function listStarts(
   context: Client,
   wg: string,
@@ -105,14 +115,14 @@ export async function listStarts(
   number: number,
   limit: number,
   before: string | null = null,
-): Promise<{ readonly starts: readonly CiStart[]; readonly cut: boolean }> {
+): Promise<StartsPage> {
   const query = new URLSearchParams({ repo: repo.toLowerCase(), number: String(number), limit: String(limit) });
   if (before !== null) query.set('before', before);
   const answer = await context.client.request('GET', `${starts(wg)}?${query.toString()}`);
   if (!isRecord(answer) || !Array.isArray(answer.starts) || typeof answer.cut !== 'boolean') return invalid();
   const found = answer.starts.map(startOf);
   if (found.some((item) => item === null)) return invalid();
-  return { starts: found as CiStart[], cut: answer.cut };
+  return { starts: found as CiStart[], cut: answer.cut, total: countedTotal(answer.total) };
 }
 
 /** The reason of a refused start: `detail.reason` of `409 conflict`, the code of `403`; else null. */
