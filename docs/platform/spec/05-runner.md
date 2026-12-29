@@ -642,7 +642,8 @@ Steps (each idempotent):
   A transition or report with such a null that was refused with `request_invalid` and without a `state` is followed by one without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
   The same follows one that is answered `replayed`: the answer that got lost may have been that refusal.
   A `stopped` or `failed` goes again as the same body without the null fields and without `resync`, since nothing else would report it again; a hub that had taken it is told the state it has, which changes nothing.
-  For a live session the full current state goes; while a refused transition still names that state, its time, reason and wait stay as reported.
+  The `stopping` of a session cut for a move (`cut`, ADR-631) goes again in the same way.
+  For a live session the full current state goes; while the reported transition still names that state, its time, reason and wait stay as reported.
   Model, access and version are always the present ones of the session and its golden image, never those of the refused transition when the session knows them.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).

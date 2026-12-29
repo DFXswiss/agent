@@ -419,7 +419,7 @@ def test_a_final_state_whose_answer_was_lost_goes_once_more_without_the_null(
 def test_a_live_state_whose_answer_was_lost_is_followed_by_the_present_one(
     harness: Harness, subscription_kind: str, moved: bool
 ) -> None:
-    """The reason of the first one is not repeated: a hub that took it would begin that wait anew."""
+    """While the session is still there, its reason and time go again: a hub that refused the first one knows neither."""
     sent, known = fields_of(subscription_kind)
 
     async def body() -> None:
@@ -433,8 +433,33 @@ def test_a_live_state_whose_answer_was_lost_is_followed_by_the_present_one(
             await env.sync.pusher.drain()
             set_nulls_aside(env)
             (_lost, report) = [item["body"] for item in env.hub.items()]
-            now = {"at": resync.time_text(env.wall()), "vm_id": VM, "resync": True}
-            assert report == {**transition(session_id, "idle" if moved else "suspended"), **known, **now}
+            told = {"at": resync.time_text(env.wall())} if moved else {"reason": "credit_exhausted"}
+            expected = transition(session_id, "idle" if moved else "suspended")
+            assert report == {**expected, **known, **told, "vm_id": VM, "resync": True}
+
+    run(body)
+
+
+@each_kind()
+@pytest.mark.parametrize("named", [False, True], ids=["schema", "state-machine"])
+def test_the_stopping_of_a_cut_session_goes_again_in_its_own_form(
+    harness: Harness, subscription_kind: str, named: bool
+) -> None:
+    """A cut (ADR-631) names its prompt and never a `resync`, which the contract refuses beside it. Refused by the
+    state machine it is not repeated: only a session that is ending refuses it."""
+    sent, known = fields_of(subscription_kind)
+    cut = {"cut": True, "prompt_event_id": uuid(), "vm_id": VM}
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await rolled_back(env)
+            env.hub.hub_state = lambda item: "stopped" if named else None
+            session_id = await on_its_golden(env, subscription_kind, "stopping")
+            await env.enqueue("session_transition", transition(session_id, "stopping", "device_short", **sent, **cut))
+            await env.sync.pusher.drain()
+            set_nulls_aside(env)
+            again = [] if named else [transition(session_id, "stopping", "device_short", **known, **cut)]
+            assert [item["body"] for item in env.hub.items()][1:] == again
 
     run(body)
 

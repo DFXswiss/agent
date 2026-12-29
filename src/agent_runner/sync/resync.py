@@ -21,14 +21,15 @@ with its next device state.
 
 - **a final transition** (`stopped`, `failed`) with a null that was refused for it or is `replayed`: the same body
   without the null and with no `resync`, which every hub takes from every state that has not ended. Any other one:
-  nothing, the hub ended the session itself;
+  nothing, the hub ended the session itself. The `stopping` of a session cut for a move (`cut`, ADR-631) goes the same
+  way while the session still stops: that form carries no `resync`, and the hub needs its prompt;
 - **a full-state report** that was refused or is `replayed` with a null: once more without it. Any other one: nothing
   (no loop: the hub refused the full state itself, for example because it ends the session);
-- **any other transition**: the session's current state from its row, with `resync`. While the refused body still names
-  that state its time, reason and wait stay as reported; otherwise, and after `replayed`, it goes with the device time
-  now and no reason. Model, access, version, conversation and VM are the present ones (`sessions.records.state_body`),
-  never those of the refused body when the session knows them. Nothing for a session unknown or ended here: its final
-  transition is in the outbox already.
+- **any other transition**: the session's current state from its row, with `resync`. While the reported body still names
+  that state its time, reason and wait stay as reported (a hub that has the same wait changes nothing); otherwise it
+  goes with the device time now and no reason. Model, access, version, conversation and VM are the present ones
+  (`sessions.records.state_body`), never those of the refused body when the session knows them. Nothing for a session
+  unknown or ended here: its final transition is in the outbox already.
 
 Null is named only to a hub that takes it (`RESETS`), and never in answer to a transition whose null may be the reason.
 So one transition is followed by at most two reports, the second without a null, and the answers end.
@@ -111,9 +112,11 @@ async def body(
     session = await records.get(conn, session_id)
     if session is None or session.state in FINAL:
         return None
+    if sent.get("cut") is True:
+        return without_nulls(sent) if doubt else None
     now = time_text(wall)
     found = await records.state_body(conn, session, session.state, None, at=now, resets=resets and not doubt)
-    if sent.get("state") == session.state and result.get("status") != REPLAYED:
+    if sent.get("state") == session.state:
         reported = {name: value for name, value in without_nulls(sent).items() if name not in found}
         found |= {**reported, "at": sent.get("at", now), "reason": sent.get("reason")}
     found["resync"] = True
