@@ -321,9 +321,9 @@ def org_header(monkeypatch: pytest.MonkeyPatch, outcome: tuple[str, dict[str, An
         if isinstance(outcome, Exception):
             raise outcome
         record_id, body = outcome
-        yield {"id": record_id}, body
+        yield {"header": {"id": record_id}}, body
 
-    monkeypatch.setattr(cache, "opened_header", fake)
+    monkeypatch.setattr(cache, "opened_copy", fake)
     without_program_records(monkeypatch)
     return asked
 

@@ -55,7 +55,7 @@ SCHEMA = "response-times-check/v1"
 REPOSITORY = "https://github.com/DFXswiss/agent.git"
 COMMIT = re.compile(r"[0-9a-f]{40}")
 GIT_SECONDS = 20
-"""How long all calls of Git for one commit may take together: the release gate has a minute for everything."""
+"""How long all calls of Git for one commit may take together: the release gate waits for them."""
 MESSAGE = 140
 """The longest description GitHub takes for a commit status."""
 MAX_AGE_HOURS = 72

@@ -390,13 +390,22 @@ def _merge(current: Mapping[str, Any], new: Mapping[str, Any]) -> dict[str, Any]
     return merged
 
 
+async def ended(context: Any, record: Mapping[str, Any]) -> bool:
+    """The record was stored again after the login `record` was signed, for the renewals of both programs: a hub that
+    serves that login once more would take the renewal, with a release its owner withdrew since."""
+    async with store_session(context.pool) as conn:
+        return await cache.generation_ended(conn, record)
+
+
 async def flush(context: Any, item: Pending) -> bool:
     """Write the pending renewal (module docstring, step 4); True when no row remains."""
     for _attempt in range(PUT_ATTEMPTS):
         body: dict[str, Any] = {}
         try:
             body = await _body(context, _record(item, base=False))
-            stored = await _write(context, _record(item, base=True), body, renewed=True)
+            stored = None  # a base from before the record was stored again is never written over: rebased or kept
+            if not await ended(context, item.base_record):
+                stored = await _write(context, _record(item, base=True), body, renewed=True)
             if stored is not None:
                 await _end(context, item, WRITTEN)
                 _line(context, f"renewed id={item.id} version={stored}")
@@ -477,8 +486,7 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
             await _end(context, item, WRITTEN, stands=current.version)
             return None
-        async with store_session(context.pool) as conn:
-            reset = await cache.generation_ended(conn, item.base_record)
+        reset = await ended(context, item.base_record)
         if not follows(base, item.base_version, now, current.version, reset=reset):
             await _end(context, item, "newer_login")
             return None

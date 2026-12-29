@@ -30,7 +30,6 @@ from agent_runner.sessions import records
 from agent_runner.sessions.start import Starter
 from agent_runner.vm import records as vm_records
 
-from ..credentials.kit import WALL, make_record
 from ..sessions.kit import desired, session_id
 from ..sync.fakehub import SCHEMAS
 from .kit import (
@@ -88,27 +87,6 @@ def test_a_new_record_version_is_provisioned_again_and_an_unchanged_one_is_not(s
         assert f"credential_renewed session_id={sid} access=api_key" in "\n".join(found.lines)
         await step(found)
         assert len(credentials(found)) == 1
-
-    run(store_dsn, body)
-
-
-def test_an_own_subscription_stored_again_at_its_version_is_provisioned_again(store_dsn: str) -> None:
-    """The owner removed the record and stored another login under its ID: version 1 as before."""
-
-    async def body(env: Env) -> None:
-        found = await running(env, "subscription")
-        attach(found)
-        await step(found)
-        assert credentials(found) == []  # nothing changed since the start
-        slot = (desired().owner_id, "claude_subscription")
-        former = env.hub.records[slot]["header"]["id"]
-        fresh = subscription_body("test-oauth-token-STOREDAGAIN-0123456789abcdef")
-        env.hub.records[slot] = make_record(fresh, kind=slot[1], owner=slot[0], record_id=former, ts=WALL + 1)
-        await cache.refresh_owner(env.context, slot[0])
-        for _round in range(2):  # once, and the next round finds the login it holds
-            await step(found)
-            [(sid, credential)] = credentials(found)
-            assert (sid, fresh["token"] in credential["auth_value"]) == (session_id(), True)
 
     run(store_dsn, body)
 

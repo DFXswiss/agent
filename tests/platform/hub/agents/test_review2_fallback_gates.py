@@ -346,7 +346,7 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
         (False, True, (True, False), {"other"}),
         (True, False, (True, False), {"platform"}),
         (False, False, (True, False), None),
-        # one that verifies on no device the organization has serves no reviewer
+        # one that verifies on no device the organization has, whatever program it runs, serves no reviewer
         (False, True, (True,), None),
         (True, False, (False,), None),
         # without any device it is judged as on one that is no platform device, and no device takes the reviewer
@@ -405,6 +405,57 @@ def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noq
     assert found is not None
     assert (found.program, found.kind, why) == (program, "subscription", None)
     assert found.devices == frozenset(devices)
+
+
+@each_kind()
+@pytest.mark.parametrize("released", ["to the organization", "through the pool"])
+@pytest.mark.parametrize("works", [True, False])
+def test_a_login_that_works_only_where_the_program_does_not_run_is_no_missing_login(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str, *, released: str, works: bool
+) -> None:
+    """The organization's platform device lacks the second program's runtime and its other device has it, while the only
+    login verifies on a platform device alone: the login is there and no device takes the reviewer (`no_device`), never
+    `credential`, which is the reason of a login that verifies nowhere. Every device runs the first program, so its
+    reviewer goes to the platform device. Red before: the login was judged only for the kinds of devices that run the
+    program."""
+    from agent_hub.models import access  # noqa: PLC0415
+    from agent_hub.subscriptions import opening, shared, verdict  # noqa: PLC0415
+
+    org, holder, record, state = UUID(ORG), UUID(int=15), UUID(int=13), object()
+    pooled = released == "through the pool"
+    lent = [shared.Release(record, holder, subscription_kind, (), (ORG,))] if pooled else []
+    program = BY_KIND[subscription_kind].program
+    first = subscription_kind in shared.walk_kinds()
+    other = opening.Machine("other", frozenset({PROGRAM_PERSONAL}), False)
+    platform = opening.Machine("platform", frozenset({PROGRAM_PERSONAL}), True)
+
+    def of_org(_connection: Any, _org: Any, family: str | None) -> list[opening.Machine]:
+        return [other, platform] if family is None else [other]
+
+    def judged(_connection: Any, records: Any, given: Any, **_kinds: Any) -> dict[UUID, str]:
+        found = verdict.VERIFIED if works and given is not None else verdict.UNVERIFIABLE
+        return {asked: found for asked, _owner in records}
+
+    monkeypatch.setattr(review_child, "_platform", lambda _connection: state)
+    monkeypatch.setattr(verdict, "of_records", judged)
+    monkeypatch.setattr(shared, "takes_further", lambda *_: True)  # both devices announced what a released one needs
+    monkeypatch.setattr(shared, "org_further", lambda *_: ())
+    monkeypatch.setattr(shared, "lent", lambda *_args, **_options: lent)
+    monkeypatch.setattr(shared, "released_in", lambda *_args, **_options: lent)
+    monkeypatch.setattr(shared, "startable", lambda _connection, _org, releases: list(releases))
+    monkeypatch.setattr(opening, "of_org", of_org)
+    monkeypatch.setattr(opening, "owners_by_device", lambda _c, asked, owners: {key: set(owners) for key in asked})
+    monkeypatch.setattr(access, "org_record", lambda *_: None if pooled else record)
+    monkeypatch.setattr(access, "has_record", lambda *_: False)
+    connection: Any = object()
+    found, why = review_child._access(
+        connection, program, task=UUID(int=14), owner=UUID(int=12), org=org, model=None, now=None
+    )
+    if works and first:
+        assert found is not None
+        assert (found.devices, why) == (frozenset({"platform"}), None)
+    else:
+        assert (found, why) == (None, "no_device" if works else "credential")
 
 
 @each_kind()

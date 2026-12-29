@@ -27,7 +27,7 @@ The time a job waits for a runner counts toward none of them.
 | --- | ---: |
 | Feature pull request update after Review 1 | 526 |
 | Push to `develop` | 463 |
-| Push to `staging` | 443 |
+| Push to `staging` | 451 |
 | Push to `main` | 273 |
 
 The sum of a pull request update adds the longest measured run of each job, on cold caches where the job uses them.
@@ -36,6 +36,7 @@ They also did not have the check of the subscription kinds ([ADR-3383](platform/
 Counted in full with its estimate it takes the sum over the warning of `check`, but not over the budget.
 With the longest cold run of `web checks and release build` since that job uses the cached environment, the sum stays below the warning too.
 The figure of `web checks and release build` in it comes from a run before that job used the cached environment, and it stays because a shorter measurement lowers a figure only when the job itself changed in kind.
+The figure of `gate` comes from the second attempt of its run, which the gate's former time limit ended before a verdict, so a run that judges to the end can replace it.
 The sum of a push is partly estimated, because its jobs changed after their last measured push run ([ADR-2775](platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 
 ## Seconds per job
@@ -64,7 +65,7 @@ A push to `develop` or `staging` also updates the open release pull request, so 
 | Push to `staging` | `platform-static.yml` | `static` | 5 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `staging` | `auto-release-pr.yaml` | `create-release-pr` | 10 | [51635180184](https://github.com/DFXswiss/agent/actions/runs/51635180184) |
 | Push to `staging` | `platform-release-source.yml` | `source` | 29 | [51637569614](https://github.com/DFXswiss/agent/actions/runs/51637569614) |
-| Push to `staging` | `platform-release-gate.yml` | `gate` | 32 | [51623419108](https://github.com/DFXswiss/agent/actions/runs/51623419108) |
+| Push to `staging` | `platform-release-gate.yml` | `gate` | 40 | [52480487882](https://github.com/DFXswiss/agent/actions/runs/52480487882) |
 | Push to `main` | `platform-pr-check.yml` | `platform tests` | 249 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `main` | `platform-pr-check.yml` | `web checks and release build` | 15 | estimate, [basis](#basis-of-the-estimates) |
 | Push to `main` | `platform-pr-check.yml` | `check` | 4 | [51629369440](https://github.com/DFXswiss/agent/actions/runs/51629369440) |

@@ -93,8 +93,8 @@ def _wrap(keys: Keys, *devices: Any, org: str | None = None) -> None:
 def _holds_key(keys: Keys) -> None:
     """The organization's devices hold its credential key, as for its first-program subscriptions: the scene's device
     (`keys.device`, where the parent and the pinned main sessions run) and the other device (`keys.issuer`), where a
-    review child of the second program runs (ADR-1882, amendment "the reviewer never starts on its parent's device",
-    `test_review_child._main`)."""
+    review child of the second program runs while the parent's runner does not start one beside its parent
+    (`test_review_child._main`)."""
     _wrap(keys, keys.device, keys.issuer)
 
 
@@ -969,8 +969,8 @@ def test_the_review_decision_of_a_registration_is_asked_with_the_tasks_organizat
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`register._review_decision` (check H4b) hands `review_child.decide` the task's organization, whose subscription
-    of the family serves the reviewer as well; another type than `subagent.request` asks nothing, and a call outside a
-    registration (no kept decisions) decides every time."""
+    of the family serves the reviewer as well, and its workgroup, whose devices decide where; another type than
+    `subagent.request` asks nothing, and a call outside a registration (no kept decisions) decides every time."""
     from types import SimpleNamespace  # noqa: PLC0415
 
     from agent_hub.agents import review_child  # noqa: PLC0415

@@ -259,10 +259,10 @@ def store(
 ) -> dict[str, Any]:
     """`PUT /v1/subscriptions/{id}`; the user's own primary login of either provider by its kind (`own_kind`). The hub
     cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's words or
-    the use changed. By the kind, where every other version is a new login, it says `logout` when the login ended; by
-    the ID a logout has no such word. `put_over` leaves out what an older hub does not know, never the signature."""
+    the use changed, and `logout` when the login ended; every other version is a new login to the hub. `put_over` leaves
+    out what an older hub does not know, never the signature."""
     said = {**put, "same_login": True} if same_login and "address" not in put else put
-    if logout and own_kind is not None and not same_login:
+    if logout and not same_login:
         said = {**put, "logout": True}
     if own_kind is not None:
         return put_over(account, f"{CREDENTIALS}/{segment(own_kind)}", said)
@@ -272,9 +272,9 @@ def store(
 NEWER = ("logout", "compared", "same_login")
 """The fields of a write by the record's kind an older hub may not know, the newest one first. `expected_sig` is none of
 them (`put_over`)."""
-NEWER_BY_ID = ("same_login", "compared")
-"""The same of a write by the record's ID, which takes `same_login` last (PR-4098): a hub that knows the others keeps
-comparing by them."""
+NEWER_BY_ID = ("logout", "same_login", "compared")
+"""The same of a write by the record's ID, which took `same_login` after `compared` (PR-4098) and `logout` last
+(SUBSCRIPTION-LOGOUT-BY-ID-SAID): a hub that knows the others keeps comparing by them."""
 SIGNATURE_OUTDATED = "signature_hub_outdated"
 """The reason of a refused write over a stored record at a hub that does not compare its signature (`put_over`)."""
 
