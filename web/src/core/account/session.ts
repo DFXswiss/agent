@@ -492,8 +492,11 @@ export class AppSession {
    * user's last org.
    */
   async installOrg(prepared: Pick<PreparedOrg, 'org' | 'log' | 'keys'>): Promise<void> {
+    const { generation } = this.store;
     if (this.store.getState().me.identity === null) fail('decrypt_failed');
     await keepPin(this.#deps.persist, prepared.org, prepared.log);
+    // signed out while the pin was saved: no log and no key may reach the store of the next user
+    if (this.store.generation !== generation) fail('decrypt_failed');
     ensureOrg(this.store, prepared.org);
     setLog(this.store, prepared.org, prepared.log);
     addKeys(this.store, prepared.org, prepared.keys);
