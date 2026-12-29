@@ -672,7 +672,7 @@ commands and options as `agent-platform <group> --help` lists them):
     Every own subscription of every provider is a row with its `id`, also one the hub does not list yet: `token_kind`, `expires_at`, `email` and `use` (whom it serves; `own_sessions` until its owner chose).
     A subscription's body counts only when the contract of its signed kind allows it, else the four are null, as when the record does not open; `credentials list` names such a record `unverifiable` with `params_invalid`, `diagnose` `<family>_unreadable`.
     A field that no kind's contract names, one a later version added, is passed over by the three commands, also inside `use` and `mailbox`; one of another kind's contract is not (ADR-1892).
-    The own mailbox may be any body of `contracts/credentials/mailbox.json`, for every kind: `subscriptions add-many` stored such ones before.
+    The own mailbox may be any body of `contracts/credentials/mailbox.json`, for every kind: `subscriptions add-many` could store such ones before.
     `subscriptions list`, `subscriptions org` and `subscriptions mailbox --from-kas` read a login by the same rule, and `credentials rotate` opens a primary one by it and seals it again unchanged.
     `email` is the address the login's token names, else the one its record keeps (`address_fallback` when the token cannot be decoded), else the one the hub stores sealed for its owner, null without any; `token_kind`, `origin` in `credentials list`, is `pasted_token` for a login whose record does not say where it comes from.
     `--steps` lists the tasks assigned to the user across all their organizations instead, the most urgent and oldest first (ADR-2911)

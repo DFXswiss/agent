@@ -496,7 +496,8 @@ def contract_body(body: object) -> bool:
     time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7, each at
     most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body.
     The commands that only show a login and the opening of the rotation of `CK` check the same but for a field a later
-    version added (`readable`); every other operation keeps the lenient `valid_body`, which keeps such a field."""
+    version added and for the own mailbox, which may be any body of `contracts/credentials/mailbox.json` (`readable`);
+    every other operation keeps the lenient `valid_body`, which keeps such a field."""
     return (
         isinstance(body, dict)
         and all(name in body for name in REQUIRED)
