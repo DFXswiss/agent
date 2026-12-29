@@ -1058,8 +1058,9 @@ def _program_reads(connection: Connection, scope: Scope, family: str) -> OrgRead
 def _own_reads(connection: Connection, scope: Scope, owner: UUID) -> OrgReads:
     """`_org_reads` of the records `owner` uses for the own sessions besides the marked one (`shared.own_used`), of
     either agent program: judged by exactly what an organization's subscriptions are judged by - the hub's verdict, the
-    limits under the record's ID, its need of a login and its newest reading. One the hub's verdict does not verify is
-    left out: it is an access nobody has, on whatever device."""
+    limits under the record's ID, its need of a login and its newest reading - and needing a login like the marked one
+    once its owner logged out of it. One the hub's verdict does not verify is left out: it is an access nobody has, on
+    whatever device."""
     kind = record_kind("subscription", scope.program)
     held = _own_used(connection, owner, kind, scope.shared)
     return _own_judged(connection, held, kind, scope.platform, scope.now)
@@ -1079,7 +1080,15 @@ def _own_judged(
     keys = [str(record) for record in ids]
     active = limits.active(connection, keys, now)
     verdicts = [summary.VERIFIED] * len(ids)
-    return OrgReads(releases, keys, verdicts, active, needing_login(connection, ids), readings_of(connection, ids))
+    # no device reports a logout, so the hub's own knowledge of it counts here, as for the marked one (`own_refusal`)
+    stale = needing_login(connection, ids) | without_login(connection, ids)
+    return OrgReads(releases, keys, verdicts, active, stale, readings_of(connection, ids))
+
+
+def without_login(connection: Connection, ids: Sequence[UUID]) -> set[str]:
+    """The keys of those of the records `ids` their owner logged out of (`records.with_login`)."""
+    held = with_login(connection, ids)
+    return {str(record) for record in ids if record not in held}
 
 
 def own_serving(

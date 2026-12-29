@@ -75,7 +75,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -335,11 +335,13 @@ def _mine(
 ) -> list[dict[str, Any]]:
     """The records of `kind` the caller uses for the own sessions besides the marked one (`shared.own_used`), as the
     entries of a pool (`_entries`): only those the hub's verdict verifies, and none while no device of `org` runs a
-    session on one (`shared.own_startable`, asked only when there is one)."""
+    session on one (`shared.own_startable`, asked only when there is one). One they logged out of offers nothing, like
+    the marked one."""
     owners = {release.id: release.owner for release in shared_rule.own_used(connection, [user], (kind,))}
     if not owners or not shared_rule.own_startable(connection, org):
         return []
-    return _entries(connection, _verified(connection, owners, platform, kind), now)
+    ids = _verified(connection, owners, platform, kind)
+    return _entries(connection, ids, now, ended=access.without_login(connection, ids))
 
 
 def _own_accesses(marked: bool, refused: bool, mine: list[dict[str, Any]]) -> dict[str, Any]:
@@ -407,19 +409,24 @@ def _verified(
 
 
 def _entries(
-    connection: Connection, ids: Sequence[UUID], now: datetime, unnamed: Mapping[str, str] | None = None
+    connection: Connection,
+    ids: Sequence[UUID],
+    now: datetime,
+    unnamed: Mapping[str, str] | None = None,
+    *,
+    ended: Collection[str] = (),
 ) -> list[dict[str, Any]]:
     """The subscriptions `ids` of an organization's pool, of either agent program, as pool entries with their newest
     reading (`subscription_quota`). One without a reading, or whose reading is unreadable, counts as usable: the hub's
     decision keeps it eligible and ranks it after every one with a figure (`agent_hub.models.access`, ADR-818 section
     4). The limit the hub keeps centrally for one (`agent_hub.models.limits.state`, ADR-818 section 6) is its state:
     `blocked`, `exhausted` until its end, or `deferred`. `unnamed`: by record the second key its limits are kept under
-    as well (`access._program_reads`)."""
+    as well (`access._program_reads`). `ended`: those among them that offer nothing because their owner logged out."""
     also = {} if unnamed is None else unnamed
     rows = connection.execute(SHARED_WITH, {"ids": list(ids)}).fetchall()
     active = limits.active(connection, [*(record for record, _windows, _unreadable in rows), *also.values()], now)
     # a record whose current version needs a login offers nothing, as the decision excludes it (`access.TOKEN`)
-    stale = access.needing_login(connection, ids)
+    stale = access.needing_login(connection, ids) | set(ended)
     found = []
     for record, windows, unreadable in rows:
         limit = limits.state([*active.get(record, []), *active.get(also.get(record, ""), [])])

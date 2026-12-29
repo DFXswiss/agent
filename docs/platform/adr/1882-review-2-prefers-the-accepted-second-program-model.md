@@ -1026,6 +1026,7 @@ A person with several subscriptions could not say that a second one serves the o
    The access decision takes the best of the marked record and the others (`agent_hub.models.access.best_own`): the one the session runs on while it is free, else the one with more free quota, else the one that is free again first.
    Among each other the others are chosen like the subscriptions of an organization, by the same reads and the same rules.
    A record that is blocked or needs a login bars nothing while another one serves, and the order never passes from the own records to an organization's while one of them is only used up, as before.
+   One its owner logged out of needs a login at once, like the marked one, though no device reports it.
 5. The order of such a record has the form every runner knows for a further subscription (`shared` with its ID); its limits, readings and needs are kept by its ID.
    The session shows it as the own subscription, and the hold by urgency does not apply to it.
 6. A runner that opens such a record announces `subscriptions.own`, and only then the hub lists the owner among `orgs` of its row and orders it (`shared.TAKES_OWN`).

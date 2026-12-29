@@ -153,6 +153,36 @@ def test_a_logout_of_any_own_subscription_bars_the_paid_access(keys: Keys, subsc
 
 
 @each_kind()
+@pytest.mark.parametrize("pinned", [True, False])
+def test_a_record_of_the_own_sessions_its_owner_logged_out_of_serves_nobody(
+    keys: Keys, subscription_kind: str, *, pinned: bool
+) -> None:
+    """No device reports a logout. The next record of the own sessions serves, or else the organization's; the model
+    picker and the placement take it for none as well. A login brings it back. A session of the first program without a
+    pin is judged alike: its walk knows of a logout only what the step of the own records says."""
+    session, writer = _login(keys, subscription_kind, marked=False), keys.bill.scene.writer.id
+    if BY_KIND[subscription_kind].family == "claude" and not pinned:
+        keys.execute("DELETE FROM hub.task_combination")
+    out, other = _own(keys, subscription_kind, 0), _own(keys, subscription_kind, 50)
+    pooled = _further(keys, keys.bill.scene.reader.id, 70, kind=subscription_kind)
+
+    def serving() -> set[str]:
+        with keys.hub.pool.connection() as connection:
+            found = access.own_serving(connection, UUID(writer), subscription_kind, platform=None, now=T0)
+            return {str(release.id) for release in found}
+
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, out)
+    keys.execute("UPDATE hub.credential SET ended_version = version WHERE id = %s", out)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, other)
+    assert (serving(), _own_offered(keys, subscription_kind)) == ({other}, {True})
+    keys.execute("UPDATE hub.credential SET ended_version = version WHERE id = %s", other)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, pooled)
+    assert (serving(), _own_offered(keys, subscription_kind)) == (set(), {False})
+    keys.execute("UPDATE hub.credential SET ended_version = NULL WHERE id = %s", out)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, out)
+
+
+@each_kind()
 def test_a_doubled_marked_record_leaves_the_own_sessions_to_the_others(keys: Keys, subscription_kind: str) -> None:
     """The marked record's account already serves an organization (HOT-39), so it is skipped; the other own record
     still comes before the organization's."""
