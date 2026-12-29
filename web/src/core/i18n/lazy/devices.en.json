@@ -115,6 +115,7 @@
   "vms.title": "VMs on {name}",
   "vms.sessions": "Sessions on the VM {vm}",
   "vms.sessions.none": "No session runs on this VM.",
+  "vms.workvms": "Every work VM of one session",
   "vms.failed": "The list could not be read. {reason}",
   "device.not-found": "This device was not found."
 }

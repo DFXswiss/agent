@@ -2215,6 +2215,13 @@ def _github_merge(repo: str, base_ref: str, pull: Mapping[str, Any]) -> dict[str
     }
 
 
+def _without_change(pull: Mapping[str, Any]) -> dict[str, Any]:
+    """The fact `holds.NO_CHANGE_YET` of a pull request that changes no file; nothing for every other one, nor while
+    GitHub has not computed the merge state yet, when it counts 0 as well."""
+    empty = pull.get("changed_files") == 0 and isinstance(pull.get("mergeable"), bool)
+    return {holds.NO_CHANGE_YET: True} if empty else {}
+
+
 def _apps(facts: Mapping[str, Any]) -> frozenset[str]:
     """The Apps whose approval counts: the platform's App for its own release alone (ADR-1821 section 7), never for the
     `staging` of a fork."""
@@ -2346,6 +2353,7 @@ async def build(
         # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
         TEXT_CHECK: TEXT_VERSION,  # what judges `wording` and `summary_both` below
+        **_without_change(pull),
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
@@ -4089,7 +4097,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # the key covers everything kept, the decision takes the fields of `Facts` (a kept value it does not know changes
     # the key, never the decision)
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
-    # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
+    # a hold is part of the key only while it stands: without one the key is that of the same facts before the holds
     # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head, and
     # the summary blocks decide no merge
     keyed = {

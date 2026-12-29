@@ -9,11 +9,12 @@ import { newHeader, sealEvent } from '../../../src/core/crypto/event';
 import { bodyJson } from '../../../src/core/encoding/json';
 import { AGENT, DEVICE, epochKey, USER, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { lookupPull, personOf, PLACES_MAX, resolved } from '../../../src/core/pulls/responsible';
+import { PLACES_MAX } from '../../../src/core/pulls/involvement';
+import { lookupPull, personOf, readPull, resolved, responsibleOf } from '../../../src/core/pulls/responsible';
 import { addKeys, orgEntry, setLog } from '../../../src/core/store/slices/orgs';
 import { type Actor, idOf, TS } from '../log/world';
 import { taskWorld, type TaskWorld } from '../tasks/world';
-import { sealedRow, wgKey } from './rows';
+import { sealedRow, tookPart, wgKey } from './rows';
 
 const REF = { repo: 'Org/App', number: 7 };
 const TASK = '0190f000-0000-7000-8000-000000000001';
@@ -95,12 +96,12 @@ function answer(t: TaskWorld, tag: string, link: unknown, rows: unknown[], tasks
   return asked;
 }
 
-/** The responsible part of the one lookup of REF (`lookupPull`), from a hub with the one read. */
+/** The responsible part of the lookup of REF, from a hub with the route. */
 async function responsible(t: TaskWorld) {
-  return (await lookupPull(t.context, t.org, t.wg, REF)).responsible!;
+  return responsibleOf(t.context, t.org, REF, (await readPull(t.context, t.org, REF))!);
 }
 
-describe('who is responsible (lookupPull)', () => {
+describe('who is responsible (readPull, responsibleOf)', () => {
   it('names the creating task, the person who opened it, and the other tasks, in one read', async () => {
     const t = await taskWorld();
     const link = await sealedRow(t, { task: TASK, ref: REF });
@@ -372,27 +373,39 @@ describe('many places', () => {
     expect(found.linked).toBe(true);
     expect(found.task?.taskId).toBe(TASK);
   });
+});
 
-  it('answers nobody linked from a hub without the one read, and the lookup reads the workgroup tag by tag', async () => {
+describe('the lookup (lookupPull)', () => {
+  it('reads who is responsible over every task and the first page of who worked on it', async () => {
+    const t = await taskWorld();
+    const link = await sealedRow(t, { task: TASK, ref: REF });
+    const page = tookPart(t, [{ tag: link.tag, answer: { link, involved: [] } }], { total: 12, next_before: 'behind' });
+    const limits: (string | null)[] = [];
+    t.client.on('GET /v1/me/pr-involvement', (_body, target) => {
+      limits.push(new URLSearchParams(target.split('?')[1]).get('limit'));
+      return page;
+    });
+    const found = await lookupPull(t.context, t.org, t.wg, REF);
+    expect(found.responsible?.task?.taskId).toBe(TASK);
+    expect(found.involvement).toMatchObject({ total: 12, next: 'behind', tasks: [{ taskId: TASK }] });
+    // the read that decides names no page, the list one of ten
+    expect(new Set(limits)).toEqual(new Set([null, '10']));
+    expect(limits).toHaveLength(2);
+  });
+
+  it('answers nobody responsible from a hub without the route, and passes another failure on', async () => {
     const t = await taskWorld();
     t.client.on('GET /v1/me/pr-involvement', () => {
       throw new HubError('not_found', 404);
     });
-    const link = await sealedRow(t, { task: TASK, ref: REF });
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`, () => ({
-      link,
-      involved: [],
-      truncated: false,
-      tasks: [],
-    }));
     const found = await lookupPull(t.context, t.org, t.wg, REF);
     expect(found.responsible).toBeNull();
-    expect(found.involvement.tasks.map((task) => task.taskId)).toEqual([TASK]);
-    // another failure is passed on
+    expect(found.involvement).toMatchObject({ tasks: [], older: true });
     t.client.on('GET /v1/me/pr-involvement', () => {
       throw new HubError('unavailable', 503);
     });
     await expect(responsible(t)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(lookupPull(t.context, t.org, t.wg, REF)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
 

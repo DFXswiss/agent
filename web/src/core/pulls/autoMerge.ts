@@ -42,6 +42,7 @@ export const AUTO_MERGE_REASONS = [
   'closed',
   'waits_for',
   'earlier_open',
+  'no_change_yet',
   'draft',
   'fork',
   'release_base',
