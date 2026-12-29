@@ -1924,8 +1924,8 @@ Example, two parts and their combination:
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
 - The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`, as every runner does since contracts/changes/ML-18-ANNOUNCED.md.
   While the switch `work_vm_anywhere` is off the hub places none and the list is empty, so nothing else of this section runs.
-- The hub gives a device whose runner is below version 180 or unknown no placed work VM, neither a new one nor a resumed one (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
-  A runner below 180 names no scope of its work start and holds no ordinary placed VM to the cap, one below 179 refuses a placed VM above one core while the one-core rule is on, also the test VM of a `test.run`, and one below 141 may delete a disk the hub still keeps.
+- The hub gives a device whose runner is below version 181 or unknown no placed work VM, neither a new one nor a resumed one (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
+  A runner below 181 names no scope of its work start and holds no ordinary placed VM to the cap, one below 179 refuses a placed VM above one core while the one-core rule is on, also the test VM of a `test.run`, and one below 141 may delete a disk the hub still keeps.
   The sessions of such a device start their work VMs on it as with the switch off.
   A device that falls below it keeps the running and the stopped placements it has: they stay in its list, since a disk the list does not name is deleted, and a stopped one is resumed after the update.
   What has not started yet does not start on it any more, also when the device received or accepted it before.

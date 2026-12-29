@@ -162,7 +162,7 @@ KEPT_DISK_RAISE = "PR-4367.json"
 """The raise file of `runner_version.KEPT_DISK_VERSION` (ML-18): since #4367 a runner names the scope of its work start,
 holds a waiting start to the cap before it takes a placement, and as a target holds an ordinary placed VM to the cap;
 before it `PR-4329.json`, a target takes a placed VM in the hub's size, and `PR-3683.json`, the disk a target keeps."""
-KEPT_DISK_NUMBER = 180
+KEPT_DISK_NUMBER = 181
 """The number of `KEPT_DISK_RAISE` in develop's merge order, the one literal of it in the tests: it holds also where the
 checkout lacks develop's history, and every other test of it uses `runner_version.KEPT_DISK_VERSION`."""
 

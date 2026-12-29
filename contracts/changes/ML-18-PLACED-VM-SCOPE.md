@@ -30,8 +30,8 @@ The hub exempted every start of a session while one of its `test.run` operations
 
 ## Versions
 
-- **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-4367.json`, of the kind `rule`), and `agent_hub.device.runner_version.KEPT_DISK_VERSION` rises from 179 to 180, the number of that raise file in develop's merge order.
-  - A device whose runner is below 180 or unknown gets no placed work VM, new or resumed, and the hub places nothing for its sessions: they start their work VMs on their own device as with the switch `work_vm_anywhere` off, the test VM of a `test.run` with its cores.
+- **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-4367.json`, of the kind `rule`), and `agent_hub.device.runner_version.KEPT_DISK_VERSION` rises from 179 to 181, the number of that raise file in develop's merge order.
+  - A device whose runner is below 181 or unknown gets no placed work VM, new or resumed, and the hub places nothing for its sessions: they start their work VMs on their own device as with the switch `work_vm_anywhere` off, the test VM of a `test.run` with its cores.
   - Where the switch is on (its environments: `src/agent_hub/features.json`), such a device keeps its running and stopped placements until its runner is updated, as contracts/changes/ML-18-END-DECIDED-AT-HUB.md describes.
   - A placement that has not started there yet is withdrawn and judged anew, so its start goes on elsewhere or on the session's own device.
   - A stopped one is resumed only after the update: until then the hub answers its resume `stopped` with `device_outdated`, the call that needed the VM is refused with that reason, and the disk stays.
@@ -45,6 +45,6 @@ The hub exempted every start of a session while one of its `test.run` operations
 - Older hub, new runner as the source: the device state carries no `work_start_scope`, so the runner names no scope, and the older hub judges as before; the runner still holds a waiting start to the cap of its scope again before each poll and before it takes a placement.
 - Older hub, new runner as the target: an order without `scope` from a hub without `work_start_scope` keeps the bound of the test VMs alone, as since #4329, so a test VM that hub places with its cores still starts.
 - Each request names the scope anew from the device state the runner holds at that moment, and the hub keeps no scope with the ticket, so a ticket that waits through a restart of the hub keeps its word.
-- A runner of 180 that still held the device state of an older hub when the new hub answered its poll would name no scope there, and its test VM above the cap would be refused for that start (`impossible`, reason `cap`); with the deploy order above no runner of 180 runs before the new hub.
+- A runner of 181 that still held the device state of an older hub when the new hub answered its poll would name no scope there, and its test VM above the cap would be refused for that start (`impossible`, reason `cap`); with the deploy order above no runner of 181 runs before the new hub.
 - A hub that goes back to a version before this change refuses a request that still names `scope` (`request_invalid`) until the runner has read the device state without `work_start_scope`; this ends at most the start that waits at that moment.
 - No disk is lost: a migration adds only a column that may be NULL, and a stopped placement keeps its disk on every path above.

@@ -575,7 +575,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - the source names the scope of its work start, and the hub lifts the one-core rule only for a start named the test VM while its `test.run` runs (`agent_hub/capacity/starts.py` `_exempt`)
     - the source holds a waiting start to the cap again before each poll and before it takes a placement (`WorkVms._central_start`)
     - the placement keeps the scope (hub migration `20261229121500_work_placement_scope`), and the target holds an ordinary placed VM to the cap and the bound of its work VMs again and samples a placed test VM as `test_run` (`WorkVms.placed_within`, `placed_scopes`)
-    - the hub gives a runner below version 180 or unknown no placed work VM, new or resumed (`KEPT_DISK_VERSION`, the raise files `runner_raises/PR-4367.json` of the kind `rule`)
+    - the hub gives a runner below version 181 or unknown no placed work VM, new or resumed (`KEPT_DISK_VERSION`, the raise files `runner_raises/PR-4367.json` of the kind `rule`)
   - Covered by, vault items and SSH keys stay with the organization's own devices: pull request #3778 (rule E-62, ADR-101 section S1c)
     - the hub places a work VM of a session on an own device only on own devices of that organization (`agent_hub/workplace/store.py` `eligible`)
     - the runner opens no item and forwards no key for a VM on a device its verified membership log does not prove an own one (`WorkVms.credentials_allowed`), with the raise files `runner_raises/PR-3778.json` of the kind `rule` (E-89)
@@ -590,7 +590,7 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - the acceptance run on `dev` with three devices (#2236 names it): no record of it is found, so it is not evidenced and stays left
       - in `dev` the switch went on first, as the means of that run, by the owner's order of 2026-12-26
       - the run was named as the condition for `stg` and `prd`; by the owner's decision of 2026-12-29 the switch went on there without it, with #4319 (`develop` fda60518, after its repair #4329, `develop` b5c565ce), so it is no condition of the switch any more
-      - merged into `develop` or `staging` is not live in production: that takes the release into `main`, its rollout and runners of version 180 or newer (`KEPT_DISK_VERSION`, since #4367)
+      - merged into `develop` or `staging` is not live in production: that takes the release into `main`, its rollout and runners of version 181 or newer (`KEPT_DISK_VERSION`, since #4367)
   - The docstring of `agent_hub.capacity.starts`, the comment of `pinned` in `_admit` and `agent_hub/capacity/stuck.py` name the binding as the state while the switch is off or the feature missing
   - Depends on: ML-01 and ML-19 (its stream, for what is left after the second part); takes up #1894 (the device state's children)
   - Release first: yes, the hub, then the runner; the minimum does not rise (ADR-1932), because the hub places a start elsewhere only between devices that announce the feature, so no older runner gets an order it carries out wrongly
