@@ -721,8 +721,8 @@ class ProgramRenewer(OwnLogins):
 
     def _postponed(self, item: subscriptions.Subscription, now: float) -> bool:
         """The renewal that just failed was not refused by the provider (`renewal.Renewer.waits`): it is tried again,
-        its new login is not written to the hub yet, or a newer login won. False as well for a login that turned out to
-        have no refresh token."""
+        or its new login is not written to the hub yet. False as well for a login that turned out to have no refresh
+        token."""
         slot = Slot(item.owner, None if item.primary else item.id)
         denied = self._waits(slot, now) and self.denied.get(slot.key) == (item.login, self.retry_at[slot.key])
         return not denied and self._renewable(item)

@@ -450,7 +450,7 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
   Each pass of the job first ends the kept reports that count no more, also those an earlier hub kept, since a device tells only once that such a need ended.
   A report about a record whose ID was removed before changes nothing whatever its time, by the history row every removal leaves: a runner that does not read the record again before each report may judge its copy of the one before, also after a restart.
   A login that never completes under such an ID is therefore never removed by the platform; it stays listed as a record without a login until its owner logs it in or removes it.
-- A device that finds such a login in place of the record it judged reads its quota in the same round and reports no missing login for it.
+- A device that finds such a login in place of the record it judged reports no missing login for it and reads its quota once the address round judged it.
   A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s, since each try of a refused record leaves an audit row.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 
