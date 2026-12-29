@@ -1500,9 +1500,7 @@ def test_an_empty_list_that_proves_nothing_yet_purges_no_login(
 
         monkeypatch.setattr(cache, "taken", ending)
         reading: Any = (
-            cache.fetch(env.context, ALICE, kind)
-            if way == "owner"
-            else subscriptions.fetch(env.context, record, kind)
+            cache.fetch(env.context, ALICE, kind) if way == "owner" else subscriptions.fetch(env.context, record, kind)
         )
         if serves:
             with pytest.raises(RecordRefused, match="version_conflict"):
