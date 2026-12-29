@@ -571,6 +571,69 @@ def test_of_two_own_records_of_the_account_one_takes_the_token(  # noqa: PLR0917
     assert (account.id, subscription_kind) not in hub.credentials
 
 
+ANY = "any"
+PRIMARY = "primary"
+SAME_ADDRESS: dict[str, tuple[list[tuple[str, str]], str, object, object]] = {
+    # the further records of one address as (whose login, whose use), the new token, and the record that takes it: where
+    # tokens name their account ID, and where none does. "a" and "b" are account IDs, "opaque" names none.
+    "exact-before-opaque": ([("opaque", "pool"), ("b", "nobody")], "b", 1, PRIMARY),
+    "exact-before-other-account": ([("a", "pool"), ("b", "nobody")], "b", 1, PRIMARY),
+    "exact-and-released": ([("b", "pool"), ("opaque", "nobody")], "b", 0, PRIMARY),
+    "exact-twice": ([("b", "pool"), ("b", "nobody")], "b", 1, PRIMARY),
+    "opaque-pool-or-nobody": ([("opaque", "pool"), ("opaque", "nobody")], "b", PRIMARY, PRIMARY),
+    "opaque-others-or-nobody": ([("opaque", "others"), ("opaque", "nobody")], "b", PRIMARY, PRIMARY),
+    "opaque-own-or-nobody": ([("opaque", "own"), ("opaque", "nobody")], "opaque", PRIMARY, PRIMARY),
+    "opaque-twice-alike": ([("opaque", "nobody"), ("opaque", "nobody")], "b", ANY, ANY),
+    "opaque-pool": ([("opaque", "pool")], "b", PRIMARY, 0),
+    "opaque-others": ([("opaque", "others")], "b", PRIMARY, 0),
+    "opaque-own": ([("opaque", "own")], "b", 0, 0),
+    "opaque-nobody": ([("opaque", "nobody")], "b", 0, 0),
+    "both-opaque-pool": ([("opaque", "pool")], "opaque", 0, 0),
+    "two-accounts": ([("a", "nobody"), ("b", "nobody")], "opaque", PRIMARY, ANY),
+    "account-pool": ([("b", "pool")], "opaque", PRIMARY, 0),
+    "account-nobody": ([("b", "nobody")], "opaque", 0, 0),
+}
+
+
+@each_kind()
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("case", SAME_ADDRESS)
+def test_the_address_alone_gives_a_login_to_nobody_new(  # noqa: PLR0917 - the cases
+    tool: Tool, hub: HubFake, account: User, case: str, turned: bool, subscription_kind: str
+) -> None:
+    """Review 2 of #4309: the exact account comes before the address alone, which decides nothing between records of
+    different accounts or uses, nor for a released record of which one side alone names the account. Then the token
+    becomes the primary login, as without a further record. The order of the list changes nothing."""
+    records, new, naming, nameless = SAME_ADDRESS[case]
+
+    def login_of(whose: str, mark: str) -> dict[str, Any]:
+        login = pasted(subscription_kind, mark, seat=f"test-account-{whose}")
+        return login if whose != "opaque" else {**login, "token": f"opaque-{mark}", "email": "seat@example.com"}
+
+    uses = [json.loads(json.dumps(KEPT_WORDS[use]).replace('"own"', json.dumps(account.id))) for _whose, use in records]
+    bodies = [{**login_of(records[at][0], str(at)), **use} for at, use in enumerate(uses)]
+    order = list(range(len(bodies)))
+    ids = {at: further(hub, account, subscription_kind, bodies[at]) for at in (order[::-1] if turned else order)}
+    login = login_of(new, "new")
+    code, answer = paste(tool, subscription_kind, login["token"])
+    assert (code, answer["stored"]) == (0, True), answer
+    names = program_account.account_of(pasted(subscription_kind)) is not None
+    taker = naming if names else nameless
+    written = [at for at, record_id in ids.items() if version_of(hub, record_id) == 2]
+    if taker == PRIMARY:
+        assert (written, answer["use"]) == ([], "own_sessions")
+        assert primary_of(hub, account, subscription_kind) == login
+        assert answer["subscription_id"] not in ids.values()
+    else:
+        [at] = written
+        assert taker in {ANY, at}
+        assert answer["subscription_id"] == ids[at]
+        assert further_body(hub, account, ids[at]) == {**login, **uses[at]}
+        assert (account.id, subscription_kind) not in hub.credentials
+    for at, record_id in ids.items():
+        assert at in written or further_body(hub, account, record_id) == bodies[at]
+
+
 @each_kind()
 @pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
 @pytest.mark.parametrize("own", [True, False])

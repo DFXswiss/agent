@@ -1500,6 +1500,37 @@ def test_a_setup_token_goes_into_the_own_setup_token_of_its_address(  # noqa: PL
     assert (account.id, claude.KIND) not in hub.credentials
 
 
+@pytest.mark.parametrize("kind", ["login_token", "setup_token"])
+@pytest.mark.parametrize("command", ["connect", "sync", "setup-token"])
+@pytest.mark.parametrize("turned", [False, True])
+def test_two_own_records_of_the_address_with_different_uses_take_no_login(  # noqa: PLR0917
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, command: str, kind: str, turned: bool
+) -> None:
+    """The address alone does not say which of them the login is of, so neither audience gets it: it becomes the primary
+    one, which serves the own sessions, and the next `sync` finds it there."""
+
+    async def token(*_args: object) -> str:
+        return "new-" + "n" * 30
+
+    monkeypatch.setattr(claude, "claude_program", lambda _environ: "claude")
+    monkeypatch.setattr(claude, "_run_setup_token", token)
+    uses = [{"pool": True, "orgs": []}, {"pool": False, "orgs": []}]
+    held = [
+        _own(hub, account, kind=kind, token=f"{at}-" + "k" * 30, use=use)
+        for at, use in enumerate(uses[::-1] if turned else uses)
+    ]
+    tool.claude_keychain(login())
+    named = ("--email", LOCAL_ADDRESS) if command == "setup-token" else ()
+    code, document = tool.run("claude", command, *named)
+    assert (code, document["stored"]) == (0, True), document
+    assert document | _told(_first_id(hub, account)) == document
+    assert stored_body(hub, account)["token"] == ("new-" + "n" * 30 if command == "setup-token" else TOKEN)
+    assert [state_of(hub).records[item]["record"]["header"]["version"] for item in held] == [1, 1]
+    assert state_of(hub).puts == []
+    again = tool.run("claude", "sync")[1]
+    assert again["reason"] == ("setup_token_kept" if command == "setup-token" else "unchanged")
+
+
 @pytest.mark.parametrize("turned", [False, True])
 def test_a_replacing_login_token_leaves_the_full_login(tool: Tool, hub: HubFake, account: User, turned: bool) -> None:
     kinds = ("setup_token", "oauth_login") if turned else ("oauth_login", "setup_token")

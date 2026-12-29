@@ -1051,6 +1051,7 @@ A person's own login of the second provider was in the figures alone, with the s
 ### Built: the login of the computer finds its record by its ID (2026-12-28)
 
 The agent tool opens the person's own records before it creates one from the login of this computer, and writes into the one of the same token, else of the same address.
+Of several of that address with different uses it writes into none (amendment of 2026-12-29, point 5 of "Built: a token entered by hand seals whom it serves").
 The name, the note, the use and the mailbox stay.
 `connect`, `sync` and `watch` replace a login that is no login token only with `--replace`, as in the primary record; `setup-token`, which a person asks for, replaces the login of the record it finds without it.
 It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
@@ -1463,8 +1464,14 @@ The answer also named the subscription, its use and the command that changes it 
    With a use a runner without `subscriptions.own_words` would take the first program's record for a further one, and the own sessions would lose the login there.
 5. **Without a primary record a token goes into the person's own further record of the same account, for both programs.**
    The agent tool writes that record by its ID (`agent_platform.ownlogins`), and the answer names it with whom it serves.
-   It is the one of the same token, else one of the same address and no two different account IDs.
-   Of several, one with the same kind of login comes first, and a full login, which renews itself, comes last.
+   It is the one of the same token, else one of the same address and the same account ID, else one of the same address alone, where a side names no account ID.
+   Of several, one with the same kind of login comes first, and a full login, which renews itself, comes last; among equal ones the one that serves nobody else comes first.
+   *Amended 2026-12-29 (Review 2 of #4309):* the order of the list could give the pool the login of another account of the same address.
+   So the address alone counts only while all the records it finds name the same account ID, or none, and have the same use.
+   Where exactly one side names an account ID, it counts only for a record that serves neither the pool nor an organization.
+   Else no further record is written and the token becomes the primary login, so nobody gets a login their record did not hold.
+   A token without an account ID still goes into the single record of its address that names none either, whomever that one serves.
+   `claude connect`, `claude sync`, `claude watch` and `claude setup-token` compare by the same rule: with several records of different uses they store a primary login, where they wrote into the first of them or kept its setup token.
    Its name, note, use and mailbox stay as they are, and one without a use stays without, because only its owner releases a further record.
    Only the state that was compared is written; when it changed, the records are compared again, three times at most.
    Without such a record the token becomes a new primary one, also when the account of an own record is not known, because a person asked for it.
@@ -1482,6 +1489,7 @@ The answer also named the subscription, its use and the command that changes it 
    A login without an ID finds no primary record then and stores one, which serves them.
 
 What stays different: the first program's token names no account ID, so its address alone decides; the second program's names both.
+So a single released record of the address takes the first program's token, and the second program's only when it names the same account ID, or when neither side names one.
 The web writes the primary record of either program and looks for no further one.
 
 ## What remains before the preferred model applies

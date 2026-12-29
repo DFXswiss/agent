@@ -1939,6 +1939,9 @@ printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family clau
                                              # your user's own subscription of the same account, if there is one: the
                                              # answer names that one, and its `use` stays as it is; when that leaves
                                              # the own sessions out, `next` names the login that serves them first.
+                                             # When only the address matches and it is not clear whose login it is
+                                             # (several with different uses, or a released one of an unknown account),
+                                             # none of them is changed: the token becomes the login of the own sessions.
                                              # `replaced` `oauth_login`: the token took the place of a login that
                                              # renewed itself, which this subscription does not do any more: tell your
                                              # user; a new login on a device renews itself again

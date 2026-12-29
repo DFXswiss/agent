@@ -6,9 +6,14 @@ no primary one any more, and it keeps its ID. So before a record is created the 
 the hub does not list (`own_logins`). A login of the same account is written into the record that holds it, by its ID,
 and its name, note, use and mailbox stay as they are (`into`). An organization's subscription is never among them.
 
-The record that holds it is the one of the same token, else one of the same address and no two different account IDs
-(`holding`; the rule of `subscriptions.continues`): the members of a team share the account ID, each with an address of
-their own. A record whose body names no address is known by the one the hub keeps beside it (`_stored_addresses`). Only
+The record that holds it is the one of the same token, else one of the same address and the same account ID, else one of
+the same address alone (`holding`): the members of a team share the account ID, each with an address of their own. The
+address alone does not say whose login it is when a side names no account ID, so it counts only while every record it
+finds names the same account ID, or none, and serves the same people; and where exactly one side names an account ID,
+only for a record that serves nobody else. Else none of them is written, the login is stored as a primary record, and
+nobody gets a login their record did not hold. A login that names no account ID, as every one of the first provider,
+still goes into the single record of its address, whomever that one serves.
+A record whose body names no address is known by the one the hub keeps beside it (`_stored_addresses`). Only
 the record in the state that was compared is written; when another write reached it meanwhile the caller compares again,
 `COMPARISONS` times at most.
 
@@ -23,7 +28,7 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import replace as replaced
-from typing import Any
+from typing import Any, cast
 
 from agent_platform import subaddresses, sublist
 from agent_platform.account import Account
@@ -127,16 +132,40 @@ def own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
     return found, unknown or any(item.address is None for item in found)
 
 
+def _audience(login: OwnLogin) -> tuple[bool, frozenset[str], bool]:
+    """Whom the record serves: the operator's pool, the organizations, the own sessions."""
+    use = cast(dict[str, Any], login.use)  # only the primary record shows none, and it is not among the own logins
+    return bool(use["pool"]), frozenset(use["orgs"]), use.get("own") is True
+
+
+def _released(login: OwnLogin) -> bool:
+    """Whether sessions of others may run on the record."""
+    pool, orgs, _own = _audience(login)
+    return pool or bool(orgs)
+
+
 def holding(logins: list[OwnLogin], login: Mapping[str, Any], email: str | None) -> OwnLogin | None:
-    """The record that holds the token of `login`, else one of the address `email` whose login names no other account
-    ID: first one of the same kind of login, and a full login, which renews itself, only when no other is of that
-    account."""
+    """The record that holds the token of `login`, else one of the address `email` and of the account ID `login` names,
+    else one of that address alone, where one side or both name no account ID. None when none is, and when the address
+    alone leaves open whose login it is and a write could give it to somebody new (module docstring).
+
+    Of several the one of the same kind of login comes first, a full login, which renews itself, last, and among equal
+    ones the one that serves nobody else, so the order of the list never decides who gets the login."""
     digest, account, kind = token_digest(str(login["token"])), account_of(login), login.get("kind")
-    same = [item for item in logins if item.token == digest]
+    for item in logins:
+        if item.token == digest:
+            return item
     named = [item for item in logins if email and item.address is not None and item.address.lower() == email.lower()]
-    named = [item for item in named if None in (item.account, account) or item.account == account]
-    named.sort(key=lambda item: (item.kind != kind, item.kind == FULL_LOGIN))
-    return next(iter([*same, *named]), None)
+    named.sort(key=lambda item: (item.kind != kind, item.kind == FULL_LOGIN, _released(item)))
+    exact = [item for item in named if account is not None and item.account == account]
+    if exact:
+        return exact[0]
+    alone = [item for item in named if None in (item.account, account)]
+    if len({(item.account, _audience(item)) for item in alone}) != 1:
+        return None  # none, or several that may be of different accounts or serve somebody else
+    found = alone[0]
+    one_side = (found.account is None) != (account is None)
+    return None if one_side and _released(found) else found
 
 
 def into(
