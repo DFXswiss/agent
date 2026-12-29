@@ -3052,13 +3052,25 @@ class Controller:
         without checks, and the last word of another pull request on the same commit while this head's status is
         unchanged. A `failure` that stays for another pull request (`Leftover.stays`), and what is held behind it, goes
         only with a `success`: every other `state` is no result that could count instead, and drops only the head's own
-        last words. Where a `failure` that stayed goes, the statuses it stopped are owed again (`Run.withheld`)."""
+        last words. Where a `failure` that stayed goes, the statuses it stopped are owed again (`Run.withheld`). A
+        `success` of another pull request that is newer than the check's status posted now waits on and follows it:
+        dropped, it would be lost, and the check could stay `pending`."""
         posted = (head.repository.key, head.sha, context)
         there = [item for item in self.leftovers if item.place == posted]
         if state != "success" and any(item.stays not in (None, head.number) for item in there):
             self.leftovers = [item for item in self.leftovers if item.place != posted or item.number != head.number]
             return
-        self.leftovers = [item for item in self.leftovers if item.place != posted]
+        newer: list[Leftover] = []
+        if all(item.stays is None for item in there):
+            orders = [run.order for run in head.runs if run.check.context == context]
+            newer = [
+                item
+                for item in there
+                if item.state == "success"
+                and item.number != head.number
+                and any(order < item.order for order in orders)
+            ]
+        self.leftovers = [item for item in self.leftovers if item.place != posted or item in newer]
         for stayed in [item for item in there if item.stays is not None][:1]:
             for _head, run in self._reporters(stayed, head.number):
                 if run is not None and run.withheld:

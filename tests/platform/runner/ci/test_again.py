@@ -1593,6 +1593,37 @@ def test_an_error_the_waiting_failure_stopped_never_follows_a_newer_success(tmp_
     assert _of(github, SHA, "agent/unit")[-1][0] == "success"
 
 
+def test_a_newer_success_that_waits_is_not_lost_to_an_older_error(tmp_path: Path) -> None:
+    """Review 1 of #4148: GitHub took the `failure` of 9 and the later `pending` of 10, then refuses every status. 10
+    ends in an `error`, 8 passes and gets a newer head. The `success` of 8 waits on, also while 10 posts its older
+    `error`: once 10 closed, it ends the `pending`."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.finish(checks[9], "failed")
+    _tick(control, poll=False)
+    link.pulls[10] = PR_OWNER
+    github.open = [*github.open, Pull(10, SHA, "main")]
+    for _ in range(2):
+        _tick(control)
+    assert _of(github, SHA, "agent/unit")[-1][0] == "pending"
+    [tenth] = [run for run in control.heads[(REPO, 10)].runs if run.check.name == "unit"]
+    github.fail["status"] = ["server_error"] * 100
+    link.finish(str(tenth.check_id), "error", reason="vm_lost", duration_ms=0, summary=None)
+    _tick(control, poll=False)
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    github.open = [Pull(8, NEW, "main") if pull.number == 8 else pull for pull in github.open]
+    _tick(control)
+    assert _waiting(control) == [("success", None)]
+    github.open = github.open[:-1]
+    asyncio.run(control.poll())
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["failure", "success"]
+    assert _of(github, SHA, "agent/unit")[-1][0] == "success"
+
+
 def test_an_older_failure_is_not_repeated_after_a_newer_success_as_the_last_word(tmp_path: Path) -> None:
     """Review 1 of #4148: GitHub took the `failure` of 7 and refused the later `success` of 9. In one poll 8, whose
     check runs, and then 9 get a newer head: 7 is to post its `failure` again, but the `success` goes first and is the
