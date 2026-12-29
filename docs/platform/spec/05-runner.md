@@ -2939,7 +2939,8 @@ Deltas of different subscriptions are not merged.
   to its head; its `succeeded` transition names `written` (`involvement.written`, `operations.pipeline`): the
   repository, branch and head for a listed core repository of the core organization of the hub's newest list in this
   process (`LAST_CORE`), `{}` for any other repository or an up-to-date rebase, and nothing while the process has read
-  no list yet, which leaves the write open at the hub until its involvement row attributes it.
+  no list yet.
+  The hub keeps the head as proof of who wrote it; a head without that proof gets no merge owner's exemption.
   A failing
   hub (an outage, a missing key, a hub without the route) is retried as long as it fails, like the links, at most every
   hour; the waits and the failed attempts are counted apart, each pacing its own backoff

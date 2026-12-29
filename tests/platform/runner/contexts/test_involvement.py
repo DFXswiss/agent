@@ -711,7 +711,7 @@ TIED = {"repo": REPO, "branch": BRANCH}
         ("github.push", ORG, {"repo": "owner/elsewhere", "branch": BRANCH}, {"sha": HEAD}, {}),
         ("github.push", ORG, {"repo": "owner/reached", "branch": BRANCH}, {"sha": HEAD}, {}),
         ("github.push", OTHER_ORG, TIED, {"sha": HEAD}, {}),
-        ("github.push", ORG, {"repo": REPO}, {"sha": HEAD}, None),  # nothing to tie: the hub keeps it open
+        ("github.push", ORG, {"repo": REPO}, {"sha": HEAD}, None),  # nothing to tie: the head gets no proof
         ("github.push", ORG, TIED, {"sha": "not-a-sha"}, None),
         ("github.merge_base", ORG, {"repo": REPO, "number": 544}, {}, None),
     ],
@@ -727,8 +727,8 @@ def test_a_write_names_its_head_for_a_listed_core_repository(
 
 
 def test_without_the_hubs_list_a_write_names_no_head() -> None:
-    """A process that has read no list of the hub yet leaves `written` out, so the hub keeps the write open until its
-    involvement row attributes it."""
+    """A process that has read no list of the hub yet leaves `written` out: the hub keeps no proof of the head, so no
+    merge owner's exemption holds for it."""
     assert involvement.LAST_CORE == []
     assert involvement.written("github.push", ORG, {"repo": REPO, "branch": BRANCH}, {"sha": HEAD}) is None
 

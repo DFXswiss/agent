@@ -2899,7 +2899,6 @@
    "UNLINKED_ASKED_LIMIT": "size"
   },
   "src/agent_hub/automerge/owners.py": {
-   "OPEN_MAX": "size",
    "OWNERS_MAX": "setting"
   },
   "src/agent_hub/automerge/unlinked.py": {
@@ -3643,9 +3642,6 @@
  "sql": {
   "src/agent_hub/prflow/facts.py": {
    "LIMIT 2": "integer"
-  },
-  "src/agent_hub/automerge/owners.py": {
-   "LIMIT 11": "size"
   },
   "src/agent_hub/coordinator/store.py": {
    "LIMIT 20": "answer"

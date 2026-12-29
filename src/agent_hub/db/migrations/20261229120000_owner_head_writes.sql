@@ -1,14 +1,12 @@
 -- 20261229120000_owner_head_writes: the heads the platform's writes published, and the merge requests that used a merge owner's exemption (ADR-695, addendum of 2026-12-29)
 -- requires: 20261228161500_org_merge_owner
 --
--- `hub.core_head_write` keeps, per succeeded `github.push` or `github.rebase` of a session, what the hub knows of the
--- head it published (`agent_hub.automerge.heads`): the listed core repository, the branch and the head the device named
--- with the operation's `succeeded` transition, or - `open` - that the device named nothing (an older runner, or one
--- without the hub's list yet), so the hub cannot know which pull request the write changed. An open row ends with the
--- operation's involvement row (`agent_hub.contexts.involvement.register`), which attributes the write as before; the
--- hub deletes it then. A row with a head is never changed. A merge owner's exemption (`agent_hub.automerge.owners`)
--- does not hold for a pull request whose branch or head a task of anybody else wrote, nor while a write of the
--- organization by a task of anybody else stays open.
+-- `hub.core_head_write` keeps, per succeeded `github.push` or `github.rebase` of a session, the head it published in a
+-- listed core repository (`agent_hub.automerge.heads`): the repository, the branch and the head the device named with
+-- the operation's `succeeded` transition. A row is never changed or deleted. A merge owner's exemption
+-- (`agent_hub.automerge.owners.HEAD_OWN`) holds only for a pull request whose present head such a row of a task of that
+-- person names, and no row of a task of anybody else names its head or, since the pull request was opened, its branch:
+-- the hub's own record proves who wrote the head, the absence of a record proves nothing.
 --
 -- `hub.merge_request.owner_exempt` marks a request whose last assessment lifted a merge owner's exemption: the
 -- executor checks that person's authority again right before the write and at every look at it in GitHub's merge queue
@@ -20,23 +18,16 @@ CREATE TABLE hub.core_head_write (
   operation_id  uuid        PRIMARY KEY,
   org_id        uuid        NOT NULL,
   task_id       uuid        NOT NULL,
-  repo_id       uuid        REFERENCES hub.core_repo (id),
-  branch        text        CHECK (octet_length(branch) BETWEEN 1 AND 255),
-  head_sha      text        CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
-  open          boolean     NOT NULL,
-  at            timestamptz NOT NULL,
-  CHECK ((repo_id IS NULL) = (branch IS NULL) AND (repo_id IS NULL) = (head_sha IS NULL)),
-  CHECK (open = (repo_id IS NULL))
+  repo_id       uuid        NOT NULL REFERENCES hub.core_repo (id),
+  branch        text        NOT NULL CHECK (octet_length(branch) BETWEEN 1 AND 255),
+  head_sha      text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
+  at            timestamptz NOT NULL
 );
 
-CREATE INDEX core_head_write_branch ON hub.core_head_write (repo_id, branch, at) INCLUDE (task_id) WHERE NOT open;
-CREATE INDEX core_head_write_head ON hub.core_head_write (repo_id, head_sha) INCLUDE (task_id) WHERE NOT open;
-CREATE INDEX core_head_write_open ON hub.core_head_write (org_id, at) INCLUDE (task_id) WHERE open;
-
-CREATE TRIGGER core_head_write_history AFTER UPDATE OR DELETE ON hub.core_head_write
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'operation_id', '', '', '');
+CREATE INDEX core_head_write_branch ON hub.core_head_write (repo_id, branch, at) INCLUDE (task_id);
+CREATE INDEX core_head_write_head ON hub.core_head_write (repo_id, head_sha) INCLUDE (task_id);
 
 ALTER TABLE hub.merge_request ADD COLUMN owner_exempt boolean NOT NULL DEFAULT false;
 
 REVOKE ALL ON hub.core_head_write FROM PUBLIC;
-GRANT SELECT, INSERT, DELETE ON hub.core_head_write TO {writer};
+GRANT SELECT, INSERT ON hub.core_head_write TO {writer};

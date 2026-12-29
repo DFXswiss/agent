@@ -14,9 +14,10 @@ operation (`ref` = operation), which the runner sends earlier in the outbox.
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,
 `by_id` = device), the release of the operation's dedupe slot on `failed` and `expired` (02-data-model.md section
-2.5), on `succeeded` of a push or rebase the head it published or an open row (`written`, `agent_hub.automerge.heads`),
-the audit row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the
-operation's stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
+2.5), on `succeeded` of a push or rebase the head it published in a core repository (`written`,
+`agent_hub.automerge.heads`; auto-merge decides that repository's pull requests again after the commit), the audit
+row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the operation's
+stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
 ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), the
 refresh of the
 task's attention record (`agent_hub.attention.store`, ADR-076)
@@ -35,6 +36,7 @@ registration.
 from __future__ import annotations
 
 from datetime import datetime
+from functools import partial
 from typing import Any, cast
 from uuid import UUID
 
@@ -185,17 +187,12 @@ def handle(item: ItemContext, body: OperationTransitionBody) -> None:
     if body.state in RELEASES_SLOT:
         reviews.release_ended(connection, operation, item.now)  # the slot, and the claim (ADR-1145)
     if body.state == "succeeded":
-        # the head a push or rebase published, or that the hub does not know it (`agent_hub.automerge.heads`)
-        heads.published(
-            connection,
-            operation=operation,
-            org=org,
-            task=task,
-            kind=kind,
-            written=body.written,
-            given="written" in body.model_fields_set,
-            at=item.now,
+        # the head a push or rebase published in a core repository (`agent_hub.automerge.heads`)
+        repo = heads.published(
+            connection, operation=operation, org=org, task=task, kind=kind, written=body.written, at=item.now
         )
+        if repo is not None:  # after the commit: a pull request that waited for the proof of its head
+            item.after.append(partial(heads.decide_again, repo))
     append_audit(
         connection,
         AuditRow(

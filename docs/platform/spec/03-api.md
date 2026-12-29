@@ -7407,7 +7407,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
 - `item_kind`: `operation_transition`
   - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,written?,at}`
     `written` (only with `succeeded`, of a `github.push` or `github.rebase`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha}`, the head published on a listed core repository, or `{}` for another repository or a rebase that moved nothing; left out until the runner has read the hub's list of core repositories (`agent_runner.contexts.involvement.written`); never null
-  - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of a push or rebase a row of `core_head_write` (`agent_hub.automerge.heads`): the head, nothing for `{}`, an open row without `written`, which the operation's involvement row ends
+  - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of a push or rebase a row of `core_head_write` (`agent_hub.automerge.heads`) with the head, nothing for `{}` or without `written`; after the commit of a row auto-merge decides the pull requests of its repository again
 - `item_kind`: `usage`
   - Body: `{session_id,delta:{requests,input_tokens,…,cost_micro_usd},cost_basis,context_used_tokens,context_window_tokens,last_provider,model?,access_origin?,at?,triggered_by?,subscription_id?,subscription_unknown?}`
     `subscription_id` (only to a hub with `subscriptions.api >= 2`): the subscription record that served the requests, or null (05-runner.md §6.2).

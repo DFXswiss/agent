@@ -1,10 +1,14 @@
-"""U-HUB-automerge: the merge owner's exemption holds only for heads nobody else wrote and only while the owner's
-authority holds (ADR-695, addendum of 2026-12-29; the three findings of Review 2 of #3829).
+"""U-HUB-automerge: the merge owner's exemption holds only for a present head the hub's own record proves to be the
+owner's and only while the owner's authority holds (ADR-695, addendum of 2026-12-29; the three findings of Review 2 of
+#3829 and the two of Review 1 of #4172).
 
-- **Heads** (`agent_hub.automerge.heads`, `owners.HEAD_FREE`): a push of a task of anybody else, reported through the
-  platform's own path (the device's registration and its `succeeded` transition with `written`), makes the pull
-  request nobody's at once, before any involvement row names it; a write whose transition names no head (a runner from
-  before) holds the exemption until its involvement row attributes it, and the hub then decides again by itself.
+- **Heads** (`agent_hub.automerge.heads`, `owners.HEAD_OWN`): only a push of the owner's task, reported through the
+  platform's own path (the device's registration and its `succeeded` transition with `written`), proves the head; a
+  push of a task of anybody else to the head or the branch makes the pull request nobody's at once, before any
+  involvement row names it; a head no recorded write published - a push that never reported its end, one that ended
+  `failed` or `expired`, one of a runner from before - keeps the rules of everybody else until the owner's next recorded
+  push, which the hub decides again by itself. Outside the core repositories the task whose registered write named the
+  present head must be the owner's (`test_merge_outside_hub.py`).
 - **Without a link** (`unlinked`, `merging.requests.owner_hold`): a link's own conditions that outlived its task hold
   the pull request at the decision and at the executor's last check; a link that is open again takes precedence.
 - **Live authority** (`merging.executor._owner_gone`): an assessment that lifted the exemption is written only while
@@ -24,7 +28,6 @@ from typing import Any
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import owners
 from agent_hub.merging import executor, policy
 from agent_hub.merging.policy import Assessment, Pinned
 from tests.platform.hub.automerge.support import NUMBER
@@ -33,7 +36,6 @@ from tests.platform.hub.automerge.test_hubdecide import hub_pass, requests
 from tests.platform.hub.automerge.test_merge_owners import PROTECTED, creator, fresh_told, held_rows, named, unlink
 from tests.platform.hub.automerge.test_selfmerge import OTHER, fresh_memory, pull_of, recorded, switched
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_involvement import involve
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.merging.support import Engine, Writer
 from tests.platform.hub.operations.support import Ops
@@ -60,10 +62,11 @@ class Owned(Engine):
         return replace(super().assess(request), owned=True)
 
 
-def owners_pull(checkpoints: Checkpoints) -> None:
-    """A finished pull request of the named merge owner that changes a protected path."""
+def owners_pull(checkpoints: Checkpoints, *, proved: bool = True) -> None:
+    """A finished pull request of the named merge owner that changes a protected path; with `proved` a recorded push of
+    the owner's task published its present head (`test_merge_owners.proof`)."""
     switched(checkpoints, facts(**PROTECTED))
-    named(checkpoints, creator(checkpoints))
+    named(checkpoints, creator(checkpoints), proved=proved)
 
 
 def head_of(checkpoints: Checkpoints) -> tuple[str, str]:
@@ -72,34 +75,49 @@ def head_of(checkpoints: Checkpoints) -> tuple[str, str]:
     return str(branch), str(sha)
 
 
-def pushed(ops: Ops, session: str, **step: Any) -> str:
-    """A `github.push` of the session, registered and finished through the device API (`step`: the fields of its
-    `succeeded` transition beyond the result, `written` among them)."""
-    operation, _answer = ops.decide(session, "github.push")
+def registered(checkpoints: Checkpoints, ops: Ops, session: str, who: str) -> str:
+    """A `github.push` of the session, registered through the device API while its task belongs to the scene's writer,
+    who has write access to the workgroup; then the task belongs to `who` (`by`)."""
+    operation, answer = ops.decide(session, "github.push")
+    assert answer["state"] == "accepted", answer
+    by(checkpoints, session, who)
+    return operation
+
+
+def pushed(checkpoints: Checkpoints, ops: Ops, session: str, who: str, **step: Any) -> str:
+    """A `github.push` of the session's task of `who`, registered and finished through the device API (`step`: the
+    fields of its `succeeded` transition beyond the result, `written` among them)."""
+    operation = registered(checkpoints, ops, session, who)
     ops.finish(operation, **step)
     return operation
 
 
 def opened_at_the_write(checkpoints: Checkpoints) -> None:
-    """The scene's pull request was opened when the hub received the write: the hub keeps both by its own clock, which
-    is the test's clock for the write and the database's for the scene's pull request."""
+    """The scene's pull request was opened when the hub received its first write: the hub keeps both by its own clock,
+    which is the test's clock for a write and the database's for the scene's pull request."""
     checkpoints.outbox.desk.execute(
-        "UPDATE hub.core_pull SET created_at = (SELECT max(at) FROM hub.core_head_write)"
+        "UPDATE hub.core_pull SET created_at = (SELECT min(at) FROM hub.core_head_write)"
         " WHERE number = %s AND EXISTS (SELECT 1 FROM hub.core_head_write)",
         NUMBER,
     )
 
 
 def by(checkpoints: Checkpoints, session: str, who: str) -> None:
-    """The session's task belongs to a member (the scene's reader) or to the merge owner."""
+    """The session's task belongs to a member (the scene's reader) or to the merge owner (the scene's writer, an admin
+    whose task created the pull request)."""
     person = checkpoints.scene.reader.id if who == "member" else creator(checkpoints)
     checkpoints.outbox.desk.execute(
         "UPDATE hub.task SET owner_id = %s WHERE id = (SELECT task_id FROM hub.session WHERE id = %s)", person, session
     )
 
 
-def head_rows(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
-    rows = checkpoints.outbox.desk.rows("SELECT open, branch, head_sha FROM hub.core_head_write ORDER BY at")
+def head_rows(checkpoints: Checkpoints, session: str) -> list[tuple[Any, ...]]:
+    """The heads the hub keeps of the session's writes."""
+    rows = checkpoints.outbox.desk.rows(
+        "SELECT branch, head_sha FROM hub.core_head_write"
+        " WHERE task_id = (SELECT task_id FROM hub.session WHERE id = %s) ORDER BY at",
+        session,
+    )
     return [tuple(row) for row in rows]
 
 
@@ -107,20 +125,20 @@ def head_rows(checkpoints: Checkpoints) -> list[tuple[Any, ...]]:
 
 
 @pytest.mark.parametrize(
-    ("who", "written", "merged"),
+    ("who", "written", "proved", "merged"),
     [
-        ("member", "the head", 0),
-        ("member", "the branch", 0),  # another commit of the branch: the head may sit on top of it
-        ("member", "elsewhere", 1),  # `{}`: a repository that is no listed core repository
-        ("owner", "the head", 1),  # the owner's own second task
+        ("owner", "the head", False, 1),  # the owner's ordinary case: its task's push proves the head
+        ("member", "the head", True, 0),
+        ("member", "the branch", True, 0),  # another commit of the branch: the head may sit on top of it
+        ("member", "elsewhere", True, 1),  # `{}`: a repository that is no listed core repository
     ],
 )
 def test_a_push_through_the_platform_counts_before_any_involvement_row(
-    checkpoints: Checkpoints, ops: Ops, who: str, written: str, merged: int
+    checkpoints: Checkpoints, ops: Ops, *, who: str, written: str, proved: bool, merged: int
 ) -> None:
     """Red on the state of #3829: only involvement rows counted, which a device sends for another task's push only after
     `RESOLVE_WINDOW`; until then the member's head still counted as the owner's."""
-    owners_pull(checkpoints)
+    owners_pull(checkpoints, proved=proved)
     branch, sha = head_of(checkpoints)
     _task, session = checkpoints.outbox.session()
     body = {
@@ -128,87 +146,52 @@ def test_a_push_through_the_platform_counts_before_any_involvement_row(
         "the branch": {"repo": OTHER, "branch": branch, "head_sha": "e" * 40},
         "elsewhere": {},
     }[written]
-    pushed(ops, session, written=body)
+    pushed(checkpoints, ops, session, who, written=body)
     opened_at_the_write(checkpoints)
-    by(checkpoints, session, who)
-    assert head_rows(checkpoints) == ([] if written == "elsewhere" else [(False, branch, body["head_sha"])])
+    assert head_rows(checkpoints, session) == ([] if written == "elsewhere" else [(branch, body["head_sha"])])
     assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.core_pull_task WHERE role = 'pushed'") == []
     assert hub_pass(checkpoints) == merged
     assert requests(checkpoints) == merged
 
 
-def test_a_write_that_names_no_head_holds_until_its_involvement_attributes_it(
-    checkpoints: Checkpoints, ops: Ops
+@pytest.mark.parametrize("how", ["never reported", "failed", "expired", "an older runner"])
+def test_a_head_no_recorded_write_published_keeps_everybodys_rules_until_the_owners_next_push(
+    checkpoints: Checkpoints, ops: Ops, how: str
 ) -> None:
-    """A runner from before names no `written`: the hub cannot know which pull request the member's push changed, so the
-    owner's pull request falls back to the rules of everybody else (`protected_path`). The involvement row that then
-    names another pull request ends the open write, and the hub decides again by itself - without a new process."""
-    owners_pull(checkpoints)
+    """Red on 17649965: the exemption held unless a record of somebody else existed, so a push that moved the branch on
+    GitHub but never reported `succeeded` - an offline device, a stalled outbox, an operation that ended `failed` or
+    `expired` - left the new head the owner's. Now a head without a recorded write of the owner's task keeps the rules
+    of everybody else (`protected_path`), also the owner's own push of a runner that names no head; the owner's next
+    recorded push of the head proves it, and the hub decides again at once (`heads.decide_again`), with no person."""
+    owners_pull(checkpoints, proved=False)
     _task, session = checkpoints.outbox.session()
-    operation = pushed(ops, session)
-    opened_at_the_write(checkpoints)
-    by(checkpoints, session, "member")
-    assert head_rows(checkpoints) == [(True, None, None)]
+    operation = registered(checkpoints, ops, session, "owner" if how == "an older runner" else "member")
+    if how in ("failed", "expired"):
+        ops.finish(operation, how)
+    elif how == "an older runner":
+        ops.finish(operation)  # no `written`
+    assert head_rows(checkpoints, session) == []
     assert hub_pass(checkpoints) == 0
-    assert involve(ops, session, operation, "pushed") == (200, {"replayed": False})
-    assert head_rows(checkpoints) == []
-    assert hub_pass(checkpoints) == 1  # decided again at once (`hubdecide.again` of the route)
+    branch, sha = head_of(checkpoints)
+    _owner_task, owners_session = checkpoints.outbox.session()
+    pushed(checkpoints, ops, owners_session, "owner", written={"repo": OTHER, "branch": branch, "head_sha": sha})
+    assert head_rows(checkpoints, owners_session) == [(branch, sha)]
+    assert hub_pass(checkpoints) == 1  # decided again at once, on the same build of its facts
     assert requests(checkpoints) == 1
 
 
-def test_the_owners_own_write_without_a_head_holds_nothing(checkpoints: Checkpoints, ops: Ops) -> None:
+def test_a_write_that_names_no_head_holds_no_other_head(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Red on 17649965: a write whose transition named no head left an open row, which held the exemption of every
+    pull request of the organization opened in its window for ever when its involvement row was skipped
+    (`no_pull_request`, `params`). Now such a write keeps no row: it can only leave its own head unproven, and a head
+    the owner's task proved is merged at once."""
     owners_pull(checkpoints)
     _task, session = checkpoints.outbox.session()
-    pushed(ops, session)
+    pushed(checkpoints, ops, session, "member")  # a runner from before: no `written`, its involvement row skipped
     opened_at_the_write(checkpoints)
-    by(checkpoints, session, "owner")
-    assert head_rows(checkpoints) == [(True, None, None)]
+    assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.core_head_write") == [(1,)]  # the owner's proof
     assert hub_pass(checkpoints) == 1
-
-
-@pytest.mark.parametrize(("before", "merged"), [("1 day", 0), ("3 days", 1)])
-def test_an_open_write_holds_only_pull_requests_opened_within_the_window_after_it(
-    checkpoints: Checkpoints, before: str, merged: int
-) -> None:
-    """An open write counts only for pull requests opened up to `RESOLVE_WINDOW` after it: a device never names a
-    later one for a write."""
-    owners_pull(checkpoints)
-    task, _session = checkpoints.outbox.session()
-    desk = checkpoints.outbox.desk
-    desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", checkpoints.scene.reader.id, task)
-    desk.execute(
-        "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, open, at)"
-        " SELECT gen_random_uuid(), %s, %s, true, created_at - %s::interval FROM hub.core_pull WHERE number = %s",
-        desk.org,
-        task,
-        before,
-        NUMBER,
-    )
-    assert owners.RESOLVE_WINDOW == "interval '2 days'"
-    assert hub_pass(checkpoints) == merged
-
-
-@pytest.mark.parametrize(("count", "merged"), [(owners.OPEN_MAX, 1), (owners.OPEN_MAX + 1, 0)])
-def test_more_open_writes_than_the_hub_asks_hold_the_exemption(
-    checkpoints: Checkpoints, count: int, merged: int
-) -> None:
-    """Open writes of the owner's own task hold nothing, as long as the hub can read each of them within the bound of
-    the statement (`owners.OPEN_MAX`), also many of one task; beyond it, it cannot tell, and the rules of everybody else
-    hold."""
-    owners_pull(checkpoints)
-    desk = checkpoints.outbox.desk
-    assert f"count(*) <= {owners.OPEN_MAX} " in owners.HEAD_FREE
-    assert f" LIMIT {owners.OPEN_MAX + 1}) o)" in owners.HEAD_FREE
-    task, _session = checkpoints.outbox.session()
-    desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", creator(checkpoints), task)
-    for _ in range(count):
-        desk.execute(
-            "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, open, at)"
-            " VALUES (gen_random_uuid(), %s, %s, true, now())",
-            desk.org,
-            task,
-        )
-    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == 1
 
 
 # ------------------------------------------------------------------ without a link (finding 2)
@@ -324,8 +307,8 @@ def revoke(checkpoints: Checkpoints, how: str) -> None:
         desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", checkpoints.scene.reader.id, task)
         repo, _number = pull_of(checkpoints)
         desk.execute(
-            "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, open, at)"
-            " VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, false, now())",
+            "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, at)"
+            " VALUES (gen_random_uuid(), %s, %s, %s, %s, %s, now())",
             desk.org,
             task,
             str(repo),

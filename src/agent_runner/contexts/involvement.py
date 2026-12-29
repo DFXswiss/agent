@@ -67,8 +67,8 @@ rebase that found the branch up to date, a second read) is `skipped` at once.
 head when it succeeds, without waiting for its pull request: the `succeeded` transition of the operation names
 `written` (`written`, `agent_runner.operations.pipeline`) - the repository, branch and head for a listed core
 repository of the core organization of the hub's newest list in this process (`LAST_CORE`), `{}` for any other or an
-up-to-date rebase, and nothing while the process has no list yet, which leaves the write open at the hub until its
-involvement row below attributes it (`agent_hub.automerge.heads`).
+up-to-date rebase, and nothing while the process has no list yet. The hub keeps the head as proof of who wrote it
+(`agent_hub.automerge.heads`); a head without that proof gets no merge owner's exemption.
 
 Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
 older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff (5 s doubling, at most an
@@ -181,8 +181,7 @@ def written(kind: str, org_id: str, params: dict[str, Any], result: dict[str, An
     of 2026-12-29, `agent_hub.automerge.heads`): `{repo, branch, head_sha}` for a listed core repository of the core
     organization (`_core_repo`, as the involvement rows name such a repository in the clear), `{}` for any other
     repository or a rebase that found the branch up to date, None - the field is left out - for another type or while
-    this process has no answer of the hub's list yet (`LAST_CORE`), so the hub keeps the write open until its
-    involvement row attributes it."""
+    this process has no answer of the hub's list yet (`LAST_CORE`): the hub then keeps no proof of the head."""
     if kind not in BRANCHED or not LAST_CORE:
         return None
     core = LAST_CORE[0]
@@ -194,7 +193,7 @@ def written(kind: str, org_id: str, params: dict[str, Any], result: dict[str, An
         repo, head = _text(params.get("repo")), _sha(result.get("sha")) or _sha(params.get("commit_sha"))
     branch = _text(params.get("branch"))
     if repo is None or branch is None or head is None:
-        return None  # nothing the hub could tie: it keeps the write open
+        return None  # nothing the hub could tie: the head gets no proof
     if org_id != core[0] or repo.lower() not in core[1] or repo.lower() in core[3]:
         return {}
     return {"repo": repo, "branch": branch, "head_sha": head}

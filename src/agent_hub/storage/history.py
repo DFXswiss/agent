@@ -405,8 +405,6 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_merge_rule": (Kept(ORG, ("org_id", "repo", "base")),),
         # whose pull requests the hub merges at once, overwritten or ended by an admin's change (ADR-695)
         "org_merge_owner": (Kept(ORG, ("org_id", "person_id")),),
-        # a platform write whose head the hub did not know, deleted once its involvement row attributes it (ADR-695)
-        "core_head_write": (Kept(ORG, ("operation_id",)),),
         # the org's release branches, overwritten by an admin's change (ADR-3800)
         "org_release_branches": (Kept(ORG, ("org_id",)),),
         # who a pull request waits for, ended by a person (`agent_hub.personwaits`)
@@ -1633,6 +1631,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "core_head_write": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
+            " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
+        ),
         "audit_read_wait": (
             "kept",
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"

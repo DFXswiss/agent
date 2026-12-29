@@ -13,16 +13,23 @@ requests of the hub's own pass on 1,000 heads:
 - `owners.CORE` and `owners.ADMIN_OR_OWNER` where they sit: `holds.FACTS` in `hubfacts._KEPT_MANY`, `mergerules.FACT`
   and `ADMIN_OR_OWNER` in `reads._ROWS` (a report of 100 links) and the question of `prflow.ready._by_admin`;
 - the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
-- with `PUSHES` published heads on the branch of every finished pull request and `owners.OPEN_MAX` open writes of as
-  many tasks (`HEADS`, ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_FREE` in them, and by
-  themselves `owners.holds`, `merging.requests.owner_hold`, `heads.published` and `heads.attributed` (`heads_of`).
+- with `PUSHES` published heads on the branch of every finished pull request, one of them its present head (`HEADS`,
+  ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_OWN` in them, and by themselves `owners.holds`,
+  `merging.requests.owner_hold` and `heads.published` (`heads_of`);
+- the hub's own selections of finished pull requests that ask `owners.ADMIN_OR_OWNER`, `hubdecide._FINISHED_PULLS` and
+  with the switch `hub_self_merge` `_REVIEWED_ONCE` under a rule for admins' pull requests, each statement by itself
+  with the parameters of the hub's call `hubdecide._candidates`, also with no creating task, so `owners.HEAD_OWN` is
+  asked of every one (`candidates`).
 
-The maximum, 99th percentile and median are printed only as an aid for reports. The test judges no time (ADR-3753): the
-slowest call of each statement goes to `tests/platform/hub/measured.py` as its piece of work (`WORKS`), and the row
-`WORK <name>` of the response-time list, entered from a measuring run, judges it at 100 ms."""
+Every timed call is measured, none is left out as a warm-up (`every_call`). The maximum, 99th percentile and
+median are printed only as an aid for reports. The test judges no time (ADR-3753): the slowest call of each statement
+goes to `tests/platform/hub/measured.py` as its piece of work (`WORKS`), and the row `WORK <name>` of the response-time
+list, entered from a measuring run, judges it at 100 ms."""
 
 from __future__ import annotations
 
+import time
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -36,7 +43,7 @@ from agent_hub.merging import requests as merge_requests
 from agent_hub.outbox import bodies
 from agent_hub.prflow import ready as prflow_ready
 from tests.platform.hub.autofix.test_autofix_timing import figures
-from tests.platform.hub.automerge.test_hubdecide_timing import FINISHED, SEEDED, role, timed
+from tests.platform.hub.automerge.test_hubdecide_timing import CALLS, FINISHED, SEEDED, role
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.measured import measured as measured_work
@@ -75,20 +82,15 @@ docstring)."""
 PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
 HEADS = f"""
-INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, open, at)
+INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, at)
 SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.repo_id = p.repo_id
   AND ct.number = p.number ORDER BY ct.at LIMIT 1), p.repo_id, COALESCE(p.head, 'feature-' || p.number),
-  CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END, false,
+  CASE WHEN a = 1 THEN p.head_sha ELSE md5(p.id::text || '-' || a) || repeat('0', 8) END,
   %(now)s - make_interval(mins => a)
-FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
-INSERT INTO hub.core_head_write (operation_id, org_id, task_id, open, at)
-SELECT {V7}, %(org)s, t.task_id, true, %(now)s - make_interval(secs => t.n)
-FROM (SELECT task_id, row_number() OVER (ORDER BY task_id) AS n FROM (SELECT DISTINCT task_id
-  FROM hub.core_pull_task WHERE org_id = %(org)s ORDER BY task_id LIMIT {owners.OPEN_MAX}) d) t
+FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0
 """
 """The heads the owners' tasks published (ADR-695, addendum of 2026-12-29): `PUSHES` on the branch of every finished
-pull request, one of them its head, and an open write of each of `owners.OPEN_MAX` tasks within the window, the most
-`owners.HEAD_FREE` asks one by one (each of another task, so each is asked)."""
+pull request, one of them its present head, which proves it to be the owner's (`owners.HEAD_OWN`)."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -110,10 +112,21 @@ WORKS = (
     ("owners.holds", "merge_owners.holds"),
     ("requests.owner_hold", "merge_owners.owner_hold"),
     ("heads.published", "merge_owners.heads_published"),
-    ("heads.attributed", "merge_owners.heads_attributed"),
+    ("hubdecide._FINISHED_PULLS", "merge_owners.finished_pulls"),
+    ("hubdecide._REVIEWED_ONCE", "merge_owners.reviewed_once"),
 )
 """The piece of measured work of each figure (`tests/platform/hub/measured.py`, ADR-3753), by the start of its name: one
 row `WORK <name>` per statement or read, which takes the slowest of its figures (`measured-work.csv`)."""
+
+
+def every_call(call: Callable[..., object]) -> list[float]:
+    """The seconds of `CALLS` calls, each one measured: none is left out as a warm-up."""
+    durations = []
+    for _ in range(CALLS):
+        started = time.perf_counter()
+        call()
+        durations.append(time.perf_counter() - started)
+    return durations
 
 
 def links(owner: psycopg.Connection[Any], org: str, count: int) -> list[tuple[str, int, str]]:
@@ -144,7 +157,9 @@ def selections(hub: Any, now: Any, name: str, measured: dict[str, list[float]], 
         with hub.pool.connection() as connection:
             if found is not None:
                 assert bool(hubdecide._unlinked(connection, now, None)[0]) is found
-            measured[f"{name}, hub_self_merge {on}"] = timed(lambda c=connection: hubdecide._unlinked(c, now, None))
+            measured[f"{name}, hub_self_merge {on}"] = every_call(
+                lambda c=connection: hubdecide._unlinked(c, now, None)
+            )
 
 
 def heads_of(
@@ -158,43 +173,69 @@ def heads_of(
     measured: dict[str, list[float]],
 ) -> None:
     """The statements of the addendum of 2026-12-29 by themselves: the live question of the executor
-    (`owners.holds`), the probes of a request without a link (`requests.owner_hold`), and the writes of a published
-    head, of an open write and of its attribution, each in a transaction that is rolled back."""
+    (`owners.holds`), the probes of a request without a link (`requests.owner_hold`), and the write of a published
+    head in a transaction that is rolled back."""
     [(name,)] = owner.execute("SELECT full_name FROM hub.core_repo WHERE id = %s", (one[0],)).fetchall()
     keys: dict[str, Any] = {"org": org, "repo": str(name), "number": int(one[1])}
     assert isinstance(owners.holds(connection, **keys), bool)
-    measured["owners.holds (executor._owner_gone)"] = timed(lambda: owners.holds(connection, **keys))
+    measured["owners.holds (executor._owner_gone)"] = every_call(lambda: owners.holds(connection, **keys))
     wg = UUID(str(scene_.wg))
-    measured["requests.owner_hold"] = timed(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
-    [(task,)] = owner.execute(
-        "SELECT task_id FROM hub.core_head_write WHERE org_id = %s AND open LIMIT 1", (org,)
-    ).fetchall()
+    measured["requests.owner_hold"] = every_call(lambda: merge_requests.owner_hold(connection, wg=wg, **keys))
+    [(task,)] = owner.execute("SELECT task_id FROM hub.core_head_write WHERE org_id = %s LIMIT 1", (org,)).fetchall()
     head = bodies.WrittenHead(repo=str(name), branch="feature-new", head_sha="d" * 40)
 
-    def published(given: bool) -> None:
+    def published() -> None:
         with connection.transaction(force_rollback=True):
-            heads.published(
-                connection,
-                operation=UUID(uuid7()),
-                org=org,
-                task=task,
-                kind="github.push",
-                written=head if given else None,
-                given=given,
-                at=now,
+            assert heads.published(
+                connection, operation=UUID(uuid7()), org=org, task=task, kind="github.push", written=head, at=now
             )
 
-    measured["heads.published, a head rolled back"] = timed(lambda: published(True))
-    measured["heads.published, an open write rolled back"] = timed(lambda: published(False))
-    [(ended,)] = owner.execute(
-        "SELECT operation_id FROM hub.core_head_write WHERE org_id = %s AND open LIMIT 1", (org,)
-    ).fetchall()
+    measured["heads.published, a head rolled back"] = every_call(published)
 
-    def attributed() -> None:
-        with connection.transaction(force_rollback=True):
-            assert heads.attributed(connection, ended)
 
-    measured["heads.attributed, rolled back"] = timed(attributed)
+def candidates(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: Any,
+    org: str,
+    *,
+    database: HubDatabase,
+    measured: dict[str, list[float]],
+) -> None:
+    """The hub's own selections of finished pull requests, which ask `owners.ADMIN_OR_OWNER` (Review 1 of #4172):
+    `hubdecide._FINISHED_PULLS` and `_REVIEWED_ONCE` under a rule for admins' pull requests of every repository, each
+    statement by itself with the parameters of the hub's call (`hubdecide._candidates`, which runs `_REVIEWED_ONCE` only
+    with the switch `hub_self_merge`). Twice: as the seed's tasks created them (`admins.TASK`), and with no creating
+    task, so the account way asks `owners.HEAD_OWN` of each - the present head the seed's push of the owner's task
+    proves (`HEADS`)."""
+    params: dict[str, Any] = {
+        "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
+        "limit": hubdecide.SCAN_LIMIT,
+        "tried_repos": [],
+        "tried_numbers": [],
+        "tried_builts": [],
+    }
+    owner.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)"
+        " SELECT org_id, lower(full_name), 'develop', 'review1', 'admins', now() FROM hub.core_repo WHERE org_id = %s"
+        " ON CONFLICT (org_id, repo, base) DO NOTHING",
+        (org,),
+    )
+    for case in ("created by the owner's tasks", "no creating task (owners.HEAD_OWN)"):
+        if case.startswith("no creating task"):
+            owner.execute("ALTER TABLE hub.core_pull_task DISABLE TRIGGER USER")
+            owner.execute("UPDATE hub.core_pull_task SET role = 'read' WHERE org_id = %s AND role = 'created'", (org,))
+            owner.execute("ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER")
+        quiet(database, "hub.core_merge_rule", "hub.core_pull_task")
+        statements = (
+            ("hubdecide._FINISHED_PULLS", hubdecide._FINISHED_PULLS),
+            ("hubdecide._REVIEWED_ONCE", hubdecide._REVIEWED_ONCE),
+        )
+        with hub.pool.connection() as connection:
+            for name, statement in statements:
+                sql = statement.replace("{pulls}", "")
+                print("pull requests found", name, case, len(connection.execute(sql, params).fetchall()))
+                measured[f"{name}, {case}"] = every_call(lambda c=connection, s=sql: c.execute(s, params).fetchall())
 
 
 @pytest.mark.timing
@@ -239,31 +280,37 @@ def test_the_statements_of_the_merge_owners_are_measured(
         for name, (repo, number, _built) in (("one pull request", one), ("one with three ended requests", asked)):
             params = {"repo": repo, "number": number}
             assert connection.execute(unlinked.ROW, params).fetchone() is not None
-            measured[f"unlinked.ROW, {name}"] = timed(lambda c=connection, p=params: c.execute(unlinked.ROW, p))
+            measured[f"unlinked.ROW, {name}"] = every_call(lambda c=connection, p=params: c.execute(unlinked.ROW, p))
         keys = links(owner, org, 100)
         assert len(keys) == 100
-        measured["hubfacts.kept_many (holds.FACTS), 100 links"] = timed(
+        measured["hubfacts.kept_many (holds.FACTS), 100 links"] = every_call(
             lambda c=connection: hubfacts.kept_many(c, keys, now)
         )
-        measured["hubfacts.kept_many recorded, 100 links"] = timed(
+        measured["hubfacts.kept_many recorded, 100 links"] = every_call(
             lambda c=connection: hubfacts.kept_many(c, keys, now, records=True)
         )
-        measured["reads.rows (ADMIN_OR_OWNER, mergerules.FACT), 100 links"] = timed(
+        measured["reads.rows (ADMIN_OR_OWNER, mergerules.FACT), 100 links"] = every_call(
             lambda c=connection: reads.rows(c, keys)
         )
         row = (None, one[0], one[1])
-        measured["prflow.ready._by_admin"] = timed(lambda c=connection: prflow_ready._by_admin(c, row))
+        measured["prflow.ready._by_admin"] = every_call(lambda c=connection: prflow_ready._by_admin(c, row))
         org_id = UUID(org)
         assert len(owners.answer(connection, org_id)["owners"]) == owners.OWNERS_MAX
-        measured["owners.answer, 100 persons"] = timed(lambda c=connection: owners.answer(c, org_id))
+        measured["owners.answer, 100 persons"] = every_call(lambda c=connection: owners.answer(c, org_id))
 
         def saved() -> None:
             with connection.transaction(force_rollback=True):
                 person = owners.Owner(UUID(org), False)
                 owners.put(connection, org_id, UUID(str(scene_.admin.id)), person, now=now)
 
-        measured["owners.put, an end rolled back"] = timed(saved)
+        measured["owners.put, an end rolled back"] = every_call(saved)
         heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
+    candidates(owner, hub, now, org, database=migrated_db, measured=measured)
+    report(measured)
+
+
+def report(measured: dict[str, list[float]]) -> None:
+    """The figures of each statement, and its slowest call as its piece of work (`WORKS`)."""
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
         work = next(work for start, work in WORKS if name.startswith(start))

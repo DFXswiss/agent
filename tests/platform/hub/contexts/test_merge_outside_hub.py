@@ -1038,8 +1038,10 @@ def _merge_owner(ops: Ops, task: str) -> None:
     )
 
 
-def _pushed(ops: Ops, *, admin: bool) -> None:
-    """A task of another person, an admin or a member, pushed to the pull request through the same link."""
+def _pushed(ops: Ops, *, admin: bool, linked: bool = True) -> None:
+    """A task of another person, an admin or a member, pushed to the pull request: through the same link, or (not
+    `linked`) only its registered head names it - the row's head and task as `records.outside.note` keeps them from the
+    newest registration, while no involvement row of the task stands under a link of the pull request."""
     task, person = new_id(), new_id()
     ops.desk.execute(
         "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) VALUES (%s, %s, 'user', %s, 0)",
@@ -1055,6 +1057,9 @@ def _pushed(ops: Ops, *, admin: bool) -> None:
         ops.scene.wg,
         person,
     )
+    if not linked:
+        ops.desk.execute("UPDATE hub.pull_record_pull SET task_id = %s", task)
+        return
     ops.desk.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " SELECT %s, wg_id, epoch, tag, %s, %s, 'pushed', sealed, at, created_at FROM hub.pr_involvement"
@@ -1066,19 +1071,28 @@ def _pushed(ops: Ops, *, admin: bool) -> None:
 
 
 @pytest.mark.parametrize(
-    ("pusher", "outcome"), [(None, "asked"), ("member", "protected_path"), ("admin", "protected_path")]
+    ("pusher", "outcome"),
+    [
+        (None, "asked"),  # the owner's ordinary case: the owner's task registered the present head
+        ("member", "protected_path"),
+        ("admin", "protected_path"),
+        ("member's head", "protected_path"),
+        ("admin's head", "protected_path"),
+    ],
 )
 def test_an_owners_protected_path_outside_is_asked_until_somebody_else_pushes(
     ops: Ops, pusher: str | None, outcome: str
 ) -> None:
     """The owner's decision of 2026-12-28 outside the core repositories (`owners.OUTSIDE`): a protected path no longer
-    waits for a person, unless a task of anybody else wrote to the pull request through a link."""
+    waits for a person, unless a task of anybody else wrote to the pull request through a link, or the present head the
+    hub keeps was named by a task of anybody else (red on 17649965: the exemption rested on the links' involvement rows
+    alone, which a device sends for another task's push up to two days late)."""
     task, _session = kept(ops)
     read(ops, READ)
     built(ops, guardless(protected=True))
     _merge_owner(ops, task)
     if pusher is not None:
-        _pushed(ops, admin=pusher == "admin")
+        _pushed(ops, admin=pusher.startswith("admin"), linked=not pusher.endswith("head"))
     assert merged(ops) == {outcome: 1}
 
 

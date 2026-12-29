@@ -3949,7 +3949,7 @@ Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), re
 `records_decide` is on."""
 KEPT_NO_JIT: LiteralString = "SELECT pg_catalog.set_config('jit', 'off', true)"
 """`kept_many` reads without JIT compilation, local to the caller's transaction (as
-`agent_hub.automerge.hubdecide.NO_JIT`): since the probes of `owners.HEAD_FREE` in `holds.FACTS` (ADR-695, addendum of
+`agent_hub.automerge.hubdecide.NO_JIT`): since the probes of `owners.HEAD_OWN` in `holds.FACTS` (ADR-695, addendum of
 2026-12-29) the estimate of a report of 100 links passes `jit_above_cost`, and compiling took 330 to 365 ms of each call
 that PostgreSQL planned with its values, the read itself 44 to 52 ms (the measuring run of #4172)."""
 
