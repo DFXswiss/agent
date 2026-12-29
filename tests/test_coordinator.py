@@ -9,7 +9,6 @@ from __future__ import annotations
 import copy
 import json
 import threading
-from collections import Counter
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -2031,13 +2030,13 @@ LIGHT_ENTRY = {**SHOWN_RUN, "name": "agent/light-checks", "detailsUrl": "https:/
 STATUS = {"__typename": "StatusContext", "context": "test", "startedAt": ENDED, "targetUrl": RUN_URL}
 
 
-def shows(*entries: tuple[str, str], kind: str = "check_run") -> dict:
-    """The displays the hub knows, each by its name and time."""
-    return dict(Counter((kind, name, datetime.fromisoformat(at)) for name, at in entries))
+def shows(*entries: tuple[str, str], ended: str = "failure") -> frozenset:
+    """The displays the hub knows, each by its name and time, all with one conclusion (empty: not ended)."""
+    return frozenset(("check_run", name, ended, datetime.fromisoformat(at)) for name, at in entries)
 
 
 def observe_ci(
-    monkeypatch: pytest.MonkeyPatch, rollup: list, displays: dict | None = None, unknown: str = "", checks: tuple = ()
+    monkeypatch: pytest.MonkeyPatch, rollup: list, displays: frozenset = frozenset(), unknown: str = "", checks: tuple = ()
 ) -> tuple[str, str, int]:
     """Kind and detail of the observed head with a passed build run, and how often the hub was asked."""
     from agent_cli import coordinator_github, git_act
@@ -2047,7 +2046,7 @@ def observe_ci(
 
     def known(*args):
         asked.append(args)
-        return git_act.Known(displays or {}, frozenset(("check_run", name) for name in checks), unknown)
+        return git_act.Known(displays, frozenset(("check_run", *check) for check in checks), unknown)
 
     run = {"id": 9, "path": ".github/workflows/ci.yml", "event": "pull_request", "head_sha": fake.head,
            "status": "completed", "conclusion": "success", "run_attempt": 1}
@@ -2056,18 +2055,20 @@ def observe_ci(
     monkeypatch.setattr(coordinator_github, "_fetch_pr_json", lambda *_args: pr)
     monkeypatch.setattr(coordinator_github, "_paginate_workflow_runs", lambda *_args: [run])
     found = coordinator_github._observe_exact_head_ci(fake, "example/project", 42, fake.head, fields="x")
-    assert all(args == ("example/project", 42, fake.head) for args in asked)
+    assert all(args[:3] == ("example/project", 42, fake.head) for args in asked)
     return found.kind, found.detail, len(asked)
 
 
-@pytest.mark.parametrize(("state", "at"), [(RUNNING, STARTED), (FAILED, ENDED)])
-def test_the_displays_the_hub_names_are_no_checks(monkeypatch: pytest.MonkeyPatch, state: dict, at: str) -> None:
+@pytest.mark.parametrize(("state", "at", "ended"), [(RUNNING, STARTED, ""), (FAILED, ENDED, "failure")])
+def test_the_displays_the_hub_names_are_no_checks(
+    monkeypatch: pytest.MonkeyPatch, state: dict, at: str, ended: str
+) -> None:
     rollup = [BUILD, {**SHOWN_RUN, **state}, {**LIGHT_ENTRY, **state}]
-    known = shows(("test", at), ("agent/light-checks", at))
+    known = shows(("test", at), ("agent/light-checks", at), ended=ended)
     assert observe_ci(monkeypatch, rollup, known) == ("green", "CI green", 1)
-    status = {**STATUS, "context": "agent/light-checks", "state": "PENDING"}  # of a head from before ADR-3794
-    known = shows(("agent/light-checks", ENDED), kind="status")
-    assert observe_ci(monkeypatch, [BUILD, status], known) == ("green", "CI green", 1)
+    # a status, also the light checks' of a head from before ADR-3794: anybody may have posted the newest one
+    status = {**STATUS, "context": "agent/light-checks", "state": "PENDING"}
+    assert observe_ci(monkeypatch, [BUILD, status], known)[0] == "pending"
     assert observe_ci(monkeypatch, [BUILD, {**SHOWN_RUN, **PASSED}]) == ("green", "CI green", 0)
 
 
@@ -2094,11 +2095,9 @@ def test_a_failed_check_of_another_app_with_a_link_to_a_run_is_no_display(monkey
 def test_a_red_check_whose_delivery_is_late_never_hides_behind_displays(
     monkeypatch: pytest.MonkeyPatch, late: dict
 ) -> None:
-    """After two dispatches of one name the hub knows two displays and GitHub lists the newer one alone, beside a red
-    check of that name the hub has not read yet. Red before: two entries and two known displays, so both were left out
-    and the passed build made the head green."""
+    """GitHub lists the display of a name beside a red check of that name the hub has not read yet."""
     rollup = [BUILD, {**SHOWN_RUN, **FAILED}, late]
-    known = shows(("test", "2026-12-29T14:00:00Z"), ("test", ENDED))
+    known = shows(("test", ENDED))
     assert observe_ci(monkeypatch, rollup[:2], known)[0] == "green"
     assert observe_ci(monkeypatch, rollup, known)[:2] == ("failed", "CI failed")
 
@@ -2106,14 +2105,14 @@ def test_a_red_check_whose_delivery_is_late_never_hides_behind_displays(
 def test_a_display_the_hub_knows_at_another_time_still_counts(monkeypatch: pytest.MonkeyPatch) -> None:
     """The run began again, and the hub has only read its first start."""
     rollup = [BUILD, {**SHOWN_RUN, **RUNNING}]
-    assert observe_ci(monkeypatch, rollup, shows(("test", ENDED)))[0] == "pending"
+    assert observe_ci(monkeypatch, rollup, shows(("test", ENDED), ended=""))[0] == "pending"
     without_kind = {key: value for key, value in rollup[1].items() if key != "__typename"}
-    assert observe_ci(monkeypatch, [BUILD, without_kind], shows(("test", STARTED)))[0] == "pending"
+    assert observe_ci(monkeypatch, [BUILD, without_kind], shows(("test", STARTED), ended=""))[0] == "pending"
 
 
 def test_without_the_hub_every_entry_is_a_check_and_the_reason_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
     rollup = [BUILD, {**SHOWN_RUN, **RUNNING}]
-    assert observe_ci(monkeypatch, rollup, {}, "the hub was not asked: no_login")[:2] == (
+    assert observe_ci(monkeypatch, rollup, unknown="the hub was not asked: no_login")[:2] == (
         "pending", "checks pending; displays unknown: the hub was not asked: no_login")
 
 
@@ -2122,11 +2121,16 @@ NO_LOGIN = "the hub was not asked: no_login"
 
 def test_a_passed_display_is_no_evidence_for_green(monkeypatch: pytest.MonkeyPatch) -> None:
     shown = {**SHOWN_RUN, **PASSED}
-    known = shows(("test", ENDED), ("agent/light-checks", ENDED))
+    known = shows(("test", ENDED), ("agent/light-checks", ENDED), ended="success")
     assert observe_ci(monkeypatch, [shown, {**LIGHT_ENTRY, **PASSED}], known)[::2] == ("pending", 1)
     assert observe_ci(monkeypatch, [{**LIGHT_ENTRY, **PASSED}])[0] == "pending"
     scan = {**shown, "name": "scan"}
-    assert observe_ci(monkeypatch, [scan], known, checks=("scan",))[0] == "green"
+    assert observe_ci(monkeypatch, [scan], known, checks=(("scan", "success"),))[0] == "green"
+    # the hub keeps a check of the name that did not pass, so the passed entry may be a display beside it
+    for ended in ("failure", ""):
+        assert observe_ci(monkeypatch, [scan], known, checks=(("scan", ended),))[0] == "pending"
+        both = (("scan", "success"), ("scan", ended))
+        assert observe_ci(monkeypatch, [scan], known, checks=both)[0] == "pending"
     # the hub has not read this entry yet, so it may be a display
     assert observe_ci(monkeypatch, [scan], known)[0] == "pending"
 
@@ -2135,15 +2139,15 @@ def test_a_passed_display_alone_proves_nothing_while_the_hub_is_unknown(monkeypa
     """Red before: without a login, or with `displays` null, the passed display alone made the head green."""
     shown = {**SHOWN_RUN, **PASSED}
     incomplete = f"incomplete rollup/inventory success evidence; displays unknown: {NO_LOGIN}"
-    assert observe_ci(monkeypatch, [shown], {}, NO_LOGIN) == ("pending", incomplete, 1)
+    assert observe_ci(monkeypatch, [shown], unknown=NO_LOGIN) == ("pending", incomplete, 1)
     light = {**STATUS, "context": "agent/light-checks", "state": "SUCCESS"}
-    assert observe_ci(monkeypatch, [shown, light], {}, NO_LOGIN)[0] == "pending"
+    assert observe_ci(monkeypatch, [shown, light], unknown=NO_LOGIN)[0] == "pending"
     # a status another account posted is no display, and a job of a workflow is none: both prove the run
     posted = {**STATUS, "context": "test (workflow_dispatch)", "state": "SUCCESS"}
-    assert observe_ci(monkeypatch, [shown, posted], {}, NO_LOGIN)[0] == "green"
-    assert observe_ci(monkeypatch, [shown, BUILD], {}, NO_LOGIN)[0] == "green"
+    assert observe_ci(monkeypatch, [shown, posted], unknown=NO_LOGIN)[0] == "green"
+    assert observe_ci(monkeypatch, [shown, BUILD], unknown=NO_LOGIN)[0] == "green"
     # and a failure counts as before
-    assert observe_ci(monkeypatch, [shown, {**SHOWN_RUN, "name": "scan", **FAILED}], {}, NO_LOGIN)[0] == "failed"
+    assert observe_ci(monkeypatch, [shown, {**SHOWN_RUN, "name": "scan", **FAILED}], unknown=NO_LOGIN)[0] == "failed"
 
 
 def test_failed_workflow_log_redacts_token_crossing_output_cut() -> None:

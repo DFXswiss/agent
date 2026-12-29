@@ -53,12 +53,25 @@
   "checks": [],
   "reviews": [],
   "displays": {
+    "read_at": "2026-12-14T12:05:00.000Z",
     "entries": [
       {
         "kind": "check_run",
         "name": "due tests",
         "github_id": 12,
-        "at": "2026-12-14T12:00:00.000Z"
+        "status": "completed",
+        "conclusion": "success",
+        "at": "2026-12-14T12:00:00.000Z",
+        "stored_at": "2026-12-14T12:00:01.000Z"
+      },
+      {
+        "kind": "check_run",
+        "name": "agent/light-checks",
+        "github_id": 13,
+        "status": "in_progress",
+        "conclusion": null,
+        "at": "2026-12-14T12:00:00.000Z",
+        "stored_at": "2026-12-14T12:00:01.000Z"
       }
     ]
   },

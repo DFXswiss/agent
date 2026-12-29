@@ -705,7 +705,7 @@
       }
     },
     "displays": {
-      "description": "the entries of the head that only show something and are no checks (ADR-3794 point 4): the check runs of the App app_id that show a dispatched run or the light checks and, on a head from before ADR-3794, the App's commit status agent/light-checks, each with GitHub's ID and its time at (the end of a check run that ended, else its start; the time of a status), by which a client that GitHub's command line gives no ID matches an entry; an entry whose name any other check of the head carries as well is left out. null while the hub's mirror of GitHub cannot say it for the whole head: every entry is then a check. Absent from a hub without the mirror and from an older one",
+      "description": "the check runs of the head that only show something and are no checks (ADR-3794 point 4): those of the App app_id that show a dispatched run or the light checks, of each name only the newest one. GitHub's command line gives a client no ID, so it matches an entry by its name, state (status, conclusion; null while it has not ended) and GitHub's time at of that state (the end of a check run that ended, else its start), and takes one it cannot match for a check. stored_at is when the hub got the delivery that says so, read_at when it answers, both by the hub's clock: a client that read GitHub's list before leaves out what the hub knows only since then. An entry whose name any other check or commit status of the head carries as well, in whatever case, is left out. null while the hub's mirror of GitHub cannot say it for the whole head: every entry is then a check. Absent from a hub without the mirror and from an older one",
       "anyOf": [
         {
           "type": "object",
@@ -713,6 +713,9 @@
             "app_id": {
               "type": "integer",
               "minimum": 1
+            },
+            "read_at": {
+              "$ref": "../common.json#/$defs/time"
             },
             "entries": {
               "type": "array",
@@ -722,8 +725,7 @@
                   "kind": {
                     "type": "string",
                     "enum": [
-                      "check_run",
-                      "status"
+                      "check_run"
                     ]
                   },
                   "name": {
@@ -734,7 +736,25 @@
                     "type": "integer",
                     "minimum": 1
                   },
+                  "status": {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  "conclusion": {
+                    "anyOf": [
+                      {
+                        "type": "string",
+                        "pattern": "^[a-z_]{1,32}$"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
                   "at": {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  "stored_at": {
                     "$ref": "../common.json#/$defs/time"
                   }
                 },
@@ -742,7 +762,10 @@
                   "kind",
                   "name",
                   "github_id",
-                  "at"
+                  "status",
+                  "conclusion",
+                  "at",
+                  "stored_at"
                 ],
                 "additionalProperties": false
               }
@@ -750,6 +773,7 @@
           },
           "required": [
             "app_id",
+            "read_at",
             "entries"
           ],
           "additionalProperties": false

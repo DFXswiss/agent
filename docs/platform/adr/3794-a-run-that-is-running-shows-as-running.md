@@ -68,13 +68,23 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
    Every reader of the checks of a head leaves it out: the facts and rules of auto-merge, the merge executor, the approval gate, the release gate's inputs, the mirror's rollup, the pull reader, the runner's reads, the coordinator, and the Ready checks and the push step of the command line tool.
    They judge the run itself, by what they read before.
-   The push step (`agent run`) and the coordinator take the displays from the hub, which leaves out every name another check it knows carries.
-   What is left is a check the hub does not know yet, since the mirror may be five seconds behind: only GitHub's list shows it.
-   So an entry of that list is a display only when its kind, its name and its time are those of one the hub knows, and no more entries claim it; `gh` prints no ID, and the time is the end of a check run, else its start.
-   Every entry of the list claims a display, a passed one too, so a failed check never takes the place of a passed display.
-   Every other entry counts, so a display whose change the hub has not read yet holds the head for that moment.
-   A passed entry without a workflow proves no run to the coordinator unless the hub keeps its name as a check, also while the hub says nothing; commit statuses other than `agent/light-checks` are no displays and prove it.
+   The push step (`agent run`) and the coordinator take the displays from the hub, which leaves out every name another check or commit status it knows carries, in whatever case.
+   What is left is a check the hub does not know yet, since the mirror may be five seconds behind: only GitHub's list shows it, and `gh` prints neither the App nor the ID of an entry.
+   So whatever is ambiguous is a check, and an entry of that list is a display only when all of this holds:
+   - It is the only entry of its name in the whole list, of any kind, in whatever case and also counting the jobs of workflows.
+     GitHub keeps the check runs of each App in a check suite of its own, so a check of another App stands beside the display and never in its place.
+   - The hub knows a display with its name, its state (not ended, or ended with the same conclusion) and GitHub's time of that state: the end of a check run that ended, else its start.
+     The hub names of each name only the newest display, since GitHub shows no older one.
+   - The hub had stored that display ten seconds before the caller began to read GitHub's list.
+     The caller reads the list first and the hub after it, so a display that came in between is not in the list yet, and a check with its name would stand there alone.
+     The times of a display say nothing about that, because the hub sets them to those of the run.
+
+   Every other entry counts, so a display whose change the hub has not read yet, or read only seconds ago, holds the head for that moment.
+   A commit status is never a display: of a context GitHub shows only the newest status, whoever posted it.
+   So a status `agent/light-checks` that did not pass, from before this decision, holds its old head until the next push.
+   A passed entry without a workflow proves no run to the coordinator unless the hub keeps a check of its name that itself ended so, also while the hub says nothing; commit statuses other than `agent/light-checks` prove it.
    `gh pr checks` lists of one name, workflow and event only the newest entry, so the step judges those without a workflow in `statusCheckRollup`, which drops none.
+   That list is read a moment later: a failure there without a workflow is the one of `statusCheckRollup` only when name, state, link, start and end are the same, and counts otherwise.
    That is one more field of its one `gh pr view`, no further request, and so opens no new way to GitHub beside the gap of E-93 that this step already is.
 5. **No display can carry the name of a verdict.**
    The operation `run.display` (role `coordinator`, metadata at read, checks at write) sends one form of body only and refuses each of these names before anything reaches GitHub:

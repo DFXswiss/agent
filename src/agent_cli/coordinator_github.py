@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -1341,14 +1342,15 @@ def _proves_a_run(check: object, known: git_act.Known) -> bool:
     """Whether a passed entry of the rollup is evidence of its own beside the inventory of the runs.
 
     A display only repeats a run, so an entry that may be one proves nothing (ADR-3794 point 4): a check
-    run without a workflow counts only when the hub keeps its name as a check. The one status that is a
-    display is ``LIGHT_STATUS``.
+    run without a workflow counts only when the hub keeps a check of its name that itself ended so. The
+    one status that may be a display, of an old head, is ``LIGHT_STATUS``.
     """
     if not isinstance(check, dict) or _check_name(check) == LIGHT_STATUS:
         return False
     if check.get("workflowName") or git_act.kind_of(check) == "status":
         return True
-    return ("check_run", _check_name(check)) in known.checks
+    kept = {ended for kind, name, ended in known.checks if (kind, name) == ("check_run", _check_name(check))}
+    return kept == {_rollup_state(check)}
 
 
 def _classify_rollup_and_inventory(
@@ -1360,8 +1362,9 @@ def _classify_rollup_and_inventory(
 ) -> _CiObservation:
     """Classify fetched rollup+inventory facts. Never guesses from log text.
 
-    ``known.displays`` are the entries of the hub that only repeat what the inventory says, by kind, name
-    and time; they are no checks. An entry it does not name is one, whatever its name or link says.
+    ``known.displays`` are the entries of the hub that only repeat what the inventory says; they are no
+    checks. An entry it does not name is one, whatever its name or link says, and so is one that shares its
+    name with another (``git_act.without_displays``).
     """
     rollup = git_act.without_displays(rollup, known.displays)
     pending = False
@@ -1488,6 +1491,7 @@ def _observe_exact_head_ci(
     passed_a38: frozenset[str] = frozenset(),
 ) -> _CiObservation:
     """Shared exact-head CI observation for ``phase_ci`` and Ready-side rechecks."""
+    started = time.monotonic()
     try:
         pr = _fetch_pr_json(runner, target, number, fields)
     except CiObservationTransportError:
@@ -1527,7 +1531,7 @@ def _observe_exact_head_ci(
     proven = any(check.get("workflowName") and _rollup_state(check) in CI_SUCCESS for check in checks)
     # Asked only where a display could change the answer: one that has not passed, or the only one that has.
     if loose and (not proven or any(_rollup_state(check) not in CI_SUCCESS for check in loose)):
-        known = git_act.known_displays(target, number, head)
+        known = git_act.known_displays(target, number, head, started)
     observed = _classify_rollup_and_inventory(
         rollup,
         latest,

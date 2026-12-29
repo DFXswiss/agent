@@ -2,12 +2,15 @@
 
 GitHub's command line lists the checks of a pull request without the App that wrote each, so a client cannot tell a
 display of the hub from a check of another App. `of_head` tells it from the mirror: the check runs of the App
-`dfx-agent` that the rule of `agent_hub.dfx_app.display` names as displays, and the commit status `agent/light-checks`
-of a head from before ADR-3794, which the App's own account posted. Each comes with GitHub's ID and time (the end of a
-check run that ended, else its start; the time of a status): the command line prints no ID, so a client knows an entry
-by its kind, its name and that time, and takes one it cannot match for a check.
+`dfx-agent` that the rule of `agent_hub.dfx_app.display` names as displays, of each name only the newest one, since
+GitHub shows a client no older one. Each comes with GitHub's ID, its state, its conclusion and GitHub's time of it (the
+end of a check run that ended, else its start): the command line prints no ID, so a client knows an entry by these and
+takes one it cannot match for a check. `stored_at` is when the hub got the delivery that says so and `read_at` when it
+answers, both by the hub's clock: from the two a client knows whether GitHub showed the display before the client read
+its list.
 
-A name that any other check of the head carries as well is left out, whoever wrote it: the client sees only names.
+A name that any other check of the head carries as well is left out, whoever wrote it and in whatever case: the client
+sees only names. A commit status is never a display: a context shows only its newest status, whoever posted it.
 
 The answer is None, never an empty list, while the mirror cannot say it for the whole head: it is rebuilt or behind, it
 does not hold the repository, a delivery of the commit is unsettled, or the commit has more than `MAX_ROWS` runs or
@@ -34,10 +37,11 @@ HEAD = (
     " m.id IS NULL OR EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = m.id"
     "   AND s.head_sha = %(sha)s AND s.head_sha IS NOT NULL AND (s.closed_at IS NULL OR s.kind = 'delivery')"
     "   AND (s.owner = m.owner OR s.owner IS NULL)),"
-    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.id, c.app_id, c.app_slug, c.name, c.as_of)), '[]'::jsonb)"
+    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.id, c.app_id, c.app_slug, c.name, c.as_of, c.status,"
+    "   c.conclusion, c.written_at)), '[]'::jsonb)"
     "   FROM (SELECT * FROM hub.gh_check_run x WHERE x.repository_id = m.id AND x.head_sha = %(sha)s"
     "     AND x.owner = m.owner ORDER BY x.id DESC LIMIT %(limit)s) c),"
-    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(t.id, t.creator_login, t.context, t.as_of)), '[]'::jsonb)"
+    " (SELECT COALESCE(jsonb_agg(t.context), '[]'::jsonb)"
     "   FROM (SELECT * FROM hub.gh_status x WHERE x.repository_id = m.id AND x.sha = %(sha)s"
     "     AND x.owner = m.owner ORDER BY x.id DESC LIMIT %(limit)s) t)"
     " FROM hub.gh_position p LEFT JOIN LATERAL (SELECT g.id, g.owner FROM hub.gh_repo g WHERE g.full_name = %(name)s"
@@ -45,7 +49,12 @@ HEAD = (
     " WHERE p.name = 'projector'"
 )
 """Whether the mirror is current and settled for the commit (`ci.POSITION`, `ci.UNHELD`), its check runs
-(`gh_check_run_head`) and its statuses (`gh_status_sha`), all in the one snapshot of the statement."""
+(`gh_check_run_head`) and the names of its statuses (`gh_status_sha`), all in the one snapshot of the statement."""
+
+
+def _key(name: object) -> str:
+    """The name as two entries share it: a client must not take one for the other because of a letter's case."""
+    return str(name).strip().casefold()
 
 
 def of_head(
@@ -60,19 +69,22 @@ def of_head(
     behind = waiting is not None and now - waiting > timedelta(seconds=ci.LAG_SECONDS)
     if stale or unsettled or behind or max(len(runs), len(statuses)) > MAX_ROWS:
         return None
-    app_id, slug = display.app()
-    found = [
-        ("check_run", int(ident), str(name), at, display.shown(app, by, name)) for ident, app, by, name, at in runs
-    ]
-    found += [
-        ("status", int(ident), str(name), at, name == derive.LIGHT_STATUS and str(login).lower() == f"{slug}[bot]")
-        for ident, login, name, at in statuses
-    ]
-    taken = {name for _, _, name, _, shown in found if not shown}
-    taken |= {str(check["name"]) for check in checks if derive.counts_as_check(check["kind"], check["name"])}
+    shown = [run for run in runs if display.shown(run[1], run[2], str(run[3]))]
+    taken = {_key(name) for name in statuses}
+    taken |= {_key(run[3]) for run in runs if not display.shown(run[1], run[2], str(run[3]))}
+    taken |= {_key(check["name"]) for check in checks if derive.counts_as_check(check["kind"], check["name"])}
+    newest = {_key(run[3]): run for run in sorted(shown, key=lambda run: int(run[0]))}
     entries = [
-        {"kind": kind, "name": name, "github_id": ident, "at": format_time(datetime.fromisoformat(at))}
-        for kind, ident, name, at, shown in found
-        if shown and name not in taken
+        {
+            "kind": "check_run",
+            "name": str(name),
+            "github_id": int(ident),
+            "status": str(status),
+            "conclusion": conclusion,
+            "at": format_time(datetime.fromisoformat(at)),
+            "stored_at": format_time(datetime.fromisoformat(stored)),
+        }
+        for key, (ident, _, _, name, at, status, conclusion, stored) in newest.items()
+        if key not in taken
     ]
-    return {"app_id": app_id, "entries": entries}
+    return {"app_id": display.app()[0], "read_at": format_time(now), "entries": entries}

@@ -433,7 +433,7 @@ The one exception in substance is the guard code that the runner imports: sectio
 | X-258 | `.github/workflows/platform-release-source.yml` | source / The head is the branch before the base on the release path | gh CLI | `gh api repos/{repo}/compare/{sha}...{head}?per_page=1` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run of another head | workflow `GITHUB_TOKEN` (note 3); not counted | whether the head replaced it | immutable |
 | X-259 | `.github/workflows/platform-release-source.yml` | source / Show the replaced head as not judged | gh CLI | `gh api -X POST repos/{repo}/statuses/{sha}` | `pull_request` into `staging` or `main`, `workflow_dispatch` | once per run for a replaced head, up to three tries | workflow `GITHUB_TOKEN` (note 3); not counted | posts the status `release source branch` as `pending` | none (write) |
 | X-260 | the eight heavy workflows (note 11) | the first step | gh CLI | `gh api repos/{repo}/pulls?state=open&head={owner}:{branch}` | `workflow_dispatch` by the hub or a person | once per job without a predecessor, up to three tries | workflow `GITHUB_TOKEN` (note 3); not counted | whether the branch is the head of an open pull request (ADR-3794) | current at the start |
-| X-261 | the suites, `platform-pr-check.yml`, `platform-heavy-results-check.yml` (note 11) | the step for an earlier result | gh CLI | `gh api .../commits/{sha}/status`, `gh api -X POST .../statuses/{sha}` | a run or its repeat | ≤ 3 reads per job, ≤ 3 posts per old result | workflow `GITHUB_TOKEN` (note 3); not counted | replaces an earlier result by `pending` (ADR-3794) | current at the start |
+| X-261 | the suites, `platform-pr-check.yml`, `platform-heavy-results-check.yml` (note 11) | the steps for earlier results | gh CLI | `gh api --paginate .../commits/{sha}/status`, `gh api -X POST .../statuses/{sha}` | a run or its repeat | per step ≤ 3 reads, ≤ 3 posts per old result | workflow `GITHUB_TOKEN` (note 3); not counted | opens old results, keeps verdicts | current at the start |
 
 Notes:
 
@@ -456,6 +456,11 @@ Notes:
     The eight heavy workflows of row X-260 are `due-tests.yml`, `heavy-results.yml`, `platform-guest-linux.yml`, `platform-hub-volume.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml` and `test.yml`.
     The suites of row X-261 are those of them that post a commit status: `platform-guest-linux.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml` and `test.yml`.
     `platform-heavy-results-check.yml`, which a person starts, reads the statuses in its judging step, up to three times with every page; its posts are row X-224.
+    Each step of row X-261 tries its read of all pages up to three times, and a job can have more than one such step.
+    In `platform-pr-check.yml` the job `begin` has two of them, one for the results of the light checks and one for `light checks of develop` on `develop`.
+    The job `check` has the same two in a repeat, and there a third read in the step that posts the verdicts on the two lists.
+    That last read replaces nothing: when the part `platform` was not repeated, it finds the verdicts that stand, so the step posts no older one over them, and the job fails when GitHub refuses it three times.
+    A repeat of a dispatch on the head of `develop` without `platform` so makes up to nine tries in `check`, each of every page.
     Only the calls of `heavy-results.yml` and a storage comparison skip its read, and `develop`, `staging` and `main` pass without it outside `due-tests.yml`.
     The artifact and cache actions talk to the Actions services of the run and are no request to the REST or GraphQL API.
 

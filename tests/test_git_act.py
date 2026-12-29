@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import json
-from collections import Counter
+import time
+from collections.abc import Collection
 from datetime import datetime
 
 import pytest
@@ -612,22 +613,36 @@ def test_mergeable_uses_explicit_task_pr_without_git() -> None:
 
 
 RUN_URL = "https://github.com/owner/repo/actions/runs/901"
-AT, LATER = "2026-12-29T15:00:00Z", "2026-12-29T15:04:00Z"
+AT, LATER, UNSET = "2026-12-29T15:00:00Z", "2026-12-29T15:04:00Z", "0001-01-01T00:00:00Z"
 SHOWN = {"name": "due tests", "state": "IN_PROGRESS", "workflow": "", "link": RUN_URL, "at": AT}
-LIGHT = {"name": "agent/light-checks", "state": "QUEUED", "workflow": "", "link": "https://agent.example/pulls/9", "at": AT}
+LIGHT = {**SHOWN, "name": "agent/light-checks", "state": "QUEUED", "link": "https://agent.example/pulls/9"}
 PASSED = {"name": "test", "state": "SUCCESS", "workflow": "ci", "link": RUN_URL + "/job/1", "at": AT}
 
 
+def _state(entry: dict) -> dict:
+    """The state of an entry as ``gh`` gives it in the rollup; a check run that goes has no end."""
+    ended = entry["state"] in {"SUCCESS", "FAILURE", "SKIPPED", "NEUTRAL", "CANCELLED"}
+    return {
+        "status": "COMPLETED" if ended else entry["state"],
+        "conclusion": entry["state"] if ended else "",
+        "startedAt": "2026-12-29T14:59:00Z" if ended else entry["at"],
+        "completedAt": entry["at"] if ended else UNSET,
+    }
+
+
 def _gh_checks(entries: list[dict]) -> list[dict]:
-    """What ``gh pr checks`` lists of ``entries``, oldest first: of a name, workflow and event only the newest one."""
+    """What ``gh pr checks`` lists of ``entries``, oldest first: of a name, workflow and event only the newest one.
+    It gives no time of a commit status."""
     newest = {(entry["name"], entry["workflow"], entry.get("event", "")): entry for entry in entries}
-    return [{key: entry[key] for key in ("name", "state", "workflow", "link")} for entry in newest.values()]
+    return [
+        {key: entry[key] for key in ("name", "state", "workflow", "link")}
+        | {key: UNSET if entry.get("status") else _state(entry)[key] for key in ("startedAt", "completedAt")}
+        for entry in newest.values()
+    ]
 
 
 def _gh_rollup(entries: list[dict]) -> list[dict]:
-    """What ``gh pr view --json statusCheckRollup`` lists of them: every entry, a check run that goes without an end."""
-    ended = {"SUCCESS", "FAILURE", "SKIPPED", "NEUTRAL", "CANCELLED"}
-    unset = "0001-01-01T00:00:00Z"
+    """What ``gh pr view --json statusCheckRollup`` lists of them: every entry."""
     return [
         {
             "__typename": "StatusContext",
@@ -641,36 +656,37 @@ def _gh_rollup(entries: list[dict]) -> list[dict]:
             "__typename": "CheckRun",
             "name": entry["name"],
             "workflowName": entry["workflow"],
-            "status": "COMPLETED" if entry["state"] in ended else entry["state"],
-            "conclusion": entry["state"] if entry["state"] in ended else "",
             "detailsUrl": entry["link"],
-            "startedAt": "2026-12-29T14:59:00Z" if entry["state"] in ended else entry["at"],
-            "completedAt": entry["at"] if entry["state"] in ended else unset,
+            **_state(entry),
         }
         for entry in entries
     ]
 
 
-def _shows(*entries: dict) -> dict:
-    """The displays the hub knows, as check runs of these entries' names and times."""
-    return dict(Counter(("check_run", entry["name"], datetime.fromisoformat(entry["at"])) for entry in entries))
+def _shows(*entries: dict) -> frozenset:
+    """The displays the hub knows: check runs of these entries' names, states and times."""
+    return frozenset(
+        ("check_run", entry["name"], _state(entry)["conclusion"].lower(), datetime.fromisoformat(entry["at"]))
+        for entry in entries
+    )
 
 
 def _measure(
-    monkeypatch: pytest.MonkeyPatch, checks: list[dict], displays: dict, unknown: str = ""
+    monkeypatch: pytest.MonkeyPatch, checks: list[dict], displays: Collection, unknown: str = ""
 ) -> tuple[str, int]:
     """The evidence, or the error, and how often the hub was asked for its displays."""
     asked: list[tuple[str, int, str]] = []
     reads: list[str] = []
 
-    def known(repo: str, number: int, head: str) -> git_act.Known:
+    def known(repo: str, number: int, head: str, started: float) -> git_act.Known:
+        assert 0 <= time.monotonic() - started < 60
         asked.append((repo, number, head))
         return git_act.Known(displays, unknown=unknown)
 
     def runner(argv: list[str]) -> Completed:
         reads.append(" ".join(argv[:3]))
         if argv[:3] == ["gh", "pr", "checks"]:
-            assert argv[-1] == "name,state,workflow,link"
+            assert argv[-1] == "name,state,workflow,link,startedAt,completedAt"
             return Completed(0, json.dumps(_gh_checks(checks)), "")
         assert argv[-1] == VIEW_FIELDS
         view = {"mergeable": "MERGEABLE", "state": "OPEN", "number": 9, "headRefOid": SHA}
@@ -689,9 +705,8 @@ def _measure(
 def test_the_hub_s_displays_are_no_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """A shown run and the state of the light checks repeat what other checks say (ADR-3794 point 4)."""
     ended = {**SHOWN, "state": "FAILURE", "at": LATER}
-    checks = [PASSED, SHOWN, LIGHT, ended]
-    known = _shows(SHOWN, LIGHT, ended)
-    assert _measure(monkeypatch, checks, known) == ("mergeable number=9 checks=ok", 1)
+    for shown in (SHOWN, ended):
+        assert _measure(monkeypatch, [PASSED, shown, LIGHT], _shows(shown, LIGHT)) == ("mergeable number=9 checks=ok", 1)
     assert _measure(monkeypatch, [PASSED], {}) == ("mergeable number=9 checks=ok", 0)
 
 
@@ -708,7 +723,7 @@ def test_the_hub_s_displays_are_no_checks(monkeypatch: pytest.MonkeyPatch) -> No
     ],
 )
 def test_a_check_that_only_looks_like_a_display_still_counts(
-    monkeypatch: pytest.MonkeyPatch, check: dict, known: dict
+    monkeypatch: pytest.MonkeyPatch, check: dict, known: Collection
 ) -> None:
     found, _asked = _measure(monkeypatch, [PASSED, check], known)
     assert found == f"check {check['name']} is {check['state']}"
@@ -718,12 +733,10 @@ def test_one_more_entry_of_a_display_s_name_is_a_check(monkeypatch: pytest.Monke
     """Red before: ``gh pr checks`` lists only the newer one, so the second entry never showed."""
     failed = {**SHOWN, "state": "FAILURE", "at": LATER}
     assert len(_gh_checks([SHOWN, failed])) == 1
-    found, _asked = _measure(monkeypatch, [SHOWN, failed], _shows(SHOWN))
-    assert found == "check due tests is FAILURE"
-    assert _measure(monkeypatch, [SHOWN, failed], _shows(SHOWN, failed)) == ("mergeable number=9 checks=ok", 1)
-    # of one time ``gh`` tells the two apart by nothing, so none of them passes
-    found, _asked = _measure(monkeypatch, [SHOWN, {**failed, "at": AT}], _shows(SHOWN))
-    assert found == "check due tests is IN_PROGRESS"
+    # GitHub lists of the hub's App only the newest entry of a name, so one of two is a check, whatever the hub names
+    for known in (_shows(SHOWN), _shows(failed), _shows(SHOWN, failed)):
+        assert _measure(monkeypatch, [SHOWN, failed], known)[0] == "check due tests is IN_PROGRESS"
+        assert _measure(monkeypatch, [failed, SHOWN], known)[0] == "check due tests is FAILURE"
 
 
 def test_a_red_status_whose_delivery_is_late_never_hides_behind_displays(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -738,12 +751,12 @@ def test_a_red_status_whose_delivery_is_late_never_hides_behind_displays(monkeyp
 @pytest.mark.parametrize("newest", ["the display", "the check"])
 def test_a_red_check_never_takes_the_place_of_a_passed_display(monkeypatch: pytest.MonkeyPatch, newest: str) -> None:
     """A red check of another App has the kind, the name and the end of a passed display, and the hub has not read it
-    yet. Red before: only entries that did not pass claimed a display, so the red one took it."""
+    yet."""
     shown, red = {**SHOWN, "state": "SUCCESS"}, {**SHOWN, "state": "FAILURE", "link": "https://scan.example/1"}
     both = [red, shown] if newest == "the display" else [shown, red]
     assert _measure(monkeypatch, [PASSED, *both], _shows(shown)) == ("check due tests is FAILURE", 1)
-    # two displays the hub knows are no checks, and what passed asks the hub nothing (E-93)
-    assert _measure(monkeypatch, [PASSED, *both], _shows(shown, red)) == ("mergeable number=9 checks=ok", 1)
+    assert _measure(monkeypatch, [PASSED, *both], _shows(shown, red)) == ("check due tests is FAILURE", 1)
+    # what passed asks the hub nothing (E-93)
     assert _measure(monkeypatch, [PASSED, shown], _shows(shown)) == ("mergeable number=9 checks=ok", 0)
 
 

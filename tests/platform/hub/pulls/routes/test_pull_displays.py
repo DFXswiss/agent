@@ -60,6 +60,7 @@ def shown(desk: Desk) -> Any:
     if found is None:
         return None
     assert found["app_id"] == APP[0]
+    assert found["read_at"] == format_time(desk.hub.clock())
     return sorted((entry["kind"], entry["name"], entry["github_id"]) for entry in found["entries"])
 
 
@@ -76,21 +77,30 @@ def test_only_the_app_and_its_naming_rule_make_a_display(desk: Desk, seed: Seed)
     assert shown(desk) == [
         ("check_run", "agent/light-checks", 3),
         ("check_run", "by the slug", 6),
-        ("check_run", "due tests", 1),
-        ("check_run", "due tests", 2),
+        ("check_run", "due tests", 2),  # the newest of its name: GitHub shows no older one
     ]
 
 
-def test_each_display_has_the_time_the_mirror_keeps(desk: Desk, seed: Seed) -> None:
-    """GitHub's end or start of the check run, by which a client without its ID knows it."""
-    run(seed, 1, "due tests", as_of=seed.now - timedelta(minutes=5))
-    status(seed, 2, "agent/light-checks", "dfx-agent[bot]")
+def test_each_display_has_its_state_and_the_times_the_mirror_keeps(desk: Desk, seed: Seed) -> None:
+    """GitHub's state and its end or start, by which a client without its ID knows it, and when the hub got it."""
+    minutes = [seed.now - timedelta(minutes=n) for n in range(6)]
+    run(seed, 1, "due tests", as_of=minutes[5], written_at=minutes[4])
+    run(seed, 2, "test", as_of=minutes[3], written_at=minutes[2], status="in_progress", conclusion=None)
     answer = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/{REPO}/1").json()
-    times = {entry["name"]: entry["at"] for entry in answer["displays"]["entries"]}
-    assert times == {
-        "due tests": format_time(seed.now - timedelta(minutes=5)),
-        "agent/light-checks": format_time(seed.now),
-    }
+    kept = ("name", "status", "conclusion", "at", "stored_at")
+    found = sorted(tuple(entry[key] for key in kept) for entry in answer["displays"]["entries"])
+    assert found == [
+        ("due tests", "completed", "failure", format_time(minutes[5]), format_time(minutes[4])),
+        ("test", "in_progress", None, format_time(minutes[3]), format_time(minutes[2])),
+    ]
+
+
+def test_only_the_newest_display_of_a_name_is_named(desk: Desk, seed: Seed) -> None:
+    """Also when the older one ended later or its delivery came last, and whatever the case of the name."""
+    run(seed, 8, "due tests", status="queued", conclusion=None, as_of=seed.now - timedelta(minutes=9))
+    run(seed, 7, "due tests")
+    run(seed, 6, "Due Tests ")
+    assert shown(desk) == [("check_run", "due tests", 8)]
 
 
 def test_a_name_another_check_carries_is_no_display(desk: Desk, seed: Seed) -> None:
@@ -99,6 +109,10 @@ def test_a_name_another_check_carries_is_no_display(desk: Desk, seed: Seed) -> N
     run(seed, 3, "scan")
     status(seed, 4, "scan", "someone")
     run(seed, 5, "kept")
+    run(seed, 6, "build")
+    run(seed, 7, "Build", OTHER)
+    run(seed, 8, "lint")
+    status(seed, 9, "LINT", "someone")
     assert shown(desk) == [("check_run", "kept", 5)]
 
 
@@ -117,11 +131,10 @@ def test_a_name_only_a_stored_check_carries_is_no_display(desk: Desk, seed: Seed
     assert shown(desk) == [("check_run", "kept", 2)]
 
 
-def test_the_light_status_is_a_display_only_from_the_apps_own_account(desk: Desk, seed: Seed) -> None:
+def test_a_commit_status_is_no_display_whoever_posted_it(desk: Desk, seed: Seed) -> None:
     status(seed, 1, "agent/light-checks", "dfx-agent[bot]")
-    status(seed, 2, "heavy results check", "dfx-agent[bot]")
-    assert shown(desk) == [("status", "agent/light-checks", 1)]
-    status(seed, 3, "agent/light-checks", "someone")
+    assert shown(desk) == []
+    run(seed, 2, "agent/light-checks")  # beside such a status of a head from before ADR-3794
     assert shown(desk) == []
 
 

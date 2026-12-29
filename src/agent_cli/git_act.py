@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
 from datetime import UTC, datetime
@@ -32,32 +33,34 @@ def _fail_detail(completed: Completed, fallback: str) -> str:
     return detail or fallback
 
 
-Display = tuple[str, str, datetime]
-"""What an entry is known by where ``gh`` prints no ID: its kind (``check_run``, ``status``), name and time."""
+Display = tuple[str, str, str, datetime]
+"""What an entry is known by where ``gh`` prints no ID: its kind (``check_run``), its name, its conclusion in small
+letters (empty while it has not ended) and the time of that state (its end, else its start)."""
 
 
 class Known(NamedTuple):
     """What the hub says of the checks of a head (ADR-3794 point 4)."""
 
-    displays: Mapping[Display, int] = {}
-    """How many entries that only show something it knows of each kind, name and time."""
-    checks: Collection[tuple[str, str]] = frozenset()
-    """The kind and the name of the entries it keeps as checks."""
+    displays: Collection[Display] = frozenset()
+    """The entries that only show something, of each name the newest one."""
+    checks: Collection[tuple[str, str, str]] = frozenset()
+    """The kind, the name and the conclusion of the entries it keeps as checks."""
     unknown: str = ""
-    """Why it says nothing."""
+    """Why it says nothing, or not all."""
 
 
-def known_displays(repo: str, number: int, head: str) -> Known:
+def known_displays(repo: str, number: int, head: str, started: float) -> Known:
     """Which entries among the checks of ``head`` only show something (ADR-3794), or why none is known.
 
     ``gh`` names no App with a check, and neither its name nor its link proves one. The hub of agent.dfx.swiss knows the
-    App from GitHub's deliveries, so only what it names is a display; every other entry is a check.
+    App from GitHub's deliveries, so only what it names is a display; every other entry is a check. ``started`` is
+    ``time.monotonic()`` from before the rollup was read: a display the hub knows only since then may be missing there.
     """
     try:
         from agent_platform.displays import read
     except ImportError:
         return Known(unknown="the agent platform's tool is not installed")
-    found = read(repo, number, head)
+    found = read(repo, number, head, started)
     return Known(found.entries, found.checks, found.unknown or "")
 
 
@@ -76,29 +79,47 @@ def kind_of(entry: Mapping[str, object]) -> str:
 
 
 def _display_of(entry: Mapping[str, object]) -> Display | None:
-    """What a display of the hub would be known by if ``entry`` were one: a job of a workflow is none, and neither is an
-    entry without a kind, a name or a time. The time is the one the hub keeps: a check run's end, else its start."""
-    kind = kind_of(entry)
-    name = entry.get("name") if kind == "check_run" else entry.get("context")
-    if kind == "" or not isinstance(name, str) or entry.get("workflowName"):
+    """What a display of the hub would be known by if ``entry`` were one. A job of a workflow is none, a commit status
+    is none, and neither is an entry of which ``gh`` left out a part or gave one that contradicts another."""
+    name, status, conclusion = entry.get("name"), entry.get("status"), entry.get("conclusion")
+    if kind_of(entry) != "check_run" or entry.get("workflowName") != "" or not isinstance(name, str):
         return None
-    ended = kind == "check_run" and str(entry.get("status") or "").upper() == "COMPLETED"
-    at = (_time(entry.get("completedAt")) if ended else None) or _time(entry.get("startedAt"))
-    return None if at is None else (kind, name, at)
+    if not isinstance(status, str) or not status or not isinstance(conclusion, str):
+        return None
+    ended = status.upper() == "COMPLETED"
+    at = _time(entry.get("completedAt" if ended else "startedAt"))
+    return None if at is None or ended != bool(conclusion) else ("check_run", name, conclusion.lower(), at)
 
 
-def without_displays(rollup: Iterable[object], displays: Mapping[Display, int]) -> list[object]:
-    """The entries of ``statusCheckRollup`` but those that are proven displays: kind, name and time are the ones of a
-    display the hub knows, and no more entries claim it than it knows. Everything else stays and counts, also an entry
-    whose delivery the hub has not read yet. ``rollup`` is the whole one: a passed entry left out claims nothing, and a
-    failed check could then take its display."""
+def _names(entry: object) -> set[str]:
+    """The names an entry of the rollup carries, a check run's and a commit status's, in whatever case."""
+    if not isinstance(entry, Mapping):
+        return set()
+    names = (entry.get("name"), entry.get("context"))
+    return {name.strip().casefold() for name in names if isinstance(name, str) and name.strip()}
+
+
+def without_displays(rollup: Iterable[object], displays: Collection[Display]) -> list[object]:
+    """The entries of ``statusCheckRollup`` but those that are proven displays. ``rollup`` is the whole one.
+
+    An entry is left out only when it is the only one of its name, of any kind and also counting the jobs of workflows,
+    and the hub knows a display with its kind, name, state and time. With a second entry of the name all of them count.
+    That one entry of the name is the display rests on this: a check suite holds the check runs of one App for one
+    commit (GitHub's REST guide on checks), so a check of another App never replaces the display in GitHub's list but
+    stands beside it, and ``gh pr view`` reads every page of that list and drops nothing (only ``gh pr checks`` does).
+    A commit status is never left out: of a context GitHub shows the newest one alone, whoever posted it.
+    """
     entries = list(rollup)
-    keys = [_display_of(entry) if isinstance(entry, Mapping) else None for entry in entries]
-    claims = Counter(key for key in keys if key is not None)
+    names = [_names(entry) for entry in entries]
+    if not all(names):  # one without a name may carry any
+        return entries
+    carried = Counter(name for found in names for name in found)
     return [
         entry
-        for entry, key in zip(entries, keys, strict=True)
-        if key is None or claims[key] > displays.get(key, 0)
+        for entry, found in zip(entries, names, strict=True)
+        if any(carried[name] > 1 for name in found)
+        or not isinstance(entry, Mapping)
+        or _display_of(entry) not in displays
     ]
 
 
@@ -192,6 +213,15 @@ def _rollup_state(entry: Mapping[str, object]) -> object:
     return entry.get("state") or entry.get("conclusion") or entry.get("status")
 
 
+def _listed(entry: Mapping[str, object], state: object, link: object) -> tuple[str, ...] | None:
+    """What tells an entry of the rollup from one of ``gh pr checks``: name, state, link, start and end; None when the
+    start or the end is missing, for then nothing says that two of them are one."""
+    started, ended = entry.get("startedAt"), entry.get("completedAt")
+    if not isinstance(started, str) or not isinstance(ended, str):
+        return None
+    return _name(entry), str(state or "").upper(), str(link or ""), started, ended
+
+
 def _unproven(entry: object) -> bool:
     """Whether an entry of the rollup without a workflow did not pass, so that only a known display explains it."""
     if not isinstance(entry, Mapping) or entry.get("workflowName"):
@@ -241,6 +271,7 @@ def measure_mergeable(
             raise GitActError("empty branch name")
         selector = branch
 
+    started = time.monotonic()
     completed = runner(
         [
             "gh", "pr", "view", selector, "--repo", target_repo,
@@ -283,7 +314,10 @@ def measure_mergeable(
         raise GitActError("statusCheckRollup is not a JSON array")
 
     completed = runner(
-        ["gh", "pr", "checks", str(view_number), "--repo", target_repo, "--json", "name,state,workflow,link"]
+        [
+            "gh", "pr", "checks", str(view_number), "--repo", target_repo,
+            "--json", "name,state,workflow,link,startedAt,completedAt",
+        ]
     )
     if completed.returncode != 0:
         raise GitActError(_fail_detail(completed, "gh failed"))
@@ -298,20 +332,21 @@ def measure_mergeable(
         raise GitActError("gh pr checks is not a JSON array")
     # Two entries without a workflow and with one name can come from two Apps, and `gh pr checks` lists only the
     # newer one: the rollup of the head has both. An older run of a workflow stays replaced by its newer one.
-    seen: set[tuple[object, ...]] = set()
+    seen: set[tuple[str, ...] | None] = set()
     for item in rollup:
-        name, check_state = _name(item), _rollup_state(item)
-        if item.get("workflowName"):
-            continue
-        seen.add((name, str(check_state or "").upper(), item.get("detailsUrl") or item.get("targetUrl") or ""))
+        _name(item)  # an entry without a name is an error, whatever else it says
+        if not item.get("workflowName"):
+            seen.add(_listed(item, _rollup_state(item), item.get("detailsUrl") or item.get("targetUrl")))
     for item in checks:
-        name, state = _name(item), str(item.get("state") or "").upper()
-        # an entry the rollup had is judged there, by its kind and time; a newer one is no known display
-        if state != "SUCCESS" and (item.get("workflow") or (name, state, item.get("link") or "") not in seen):
+        name, listed = _name(item), _listed(item, item.get("state"), item.get("link"))
+        # an entry the rollup had is judged there; one it did not have came later, and nothing proves it a display
+        if str(item.get("state") or "").upper() != "SUCCESS" and (
+            item.get("workflow") or listed is None or listed not in seen
+        ):
             raise GitActError(f"check {name} is {item.get('state')}")
-    # the hub is asked only when an entry needs it (E-93); then the whole rollup claims its displays, passed ones too
+    # the hub is asked only when an entry needs it (E-93); then the whole rollup says which names stand alone
     if any(_unproven(item) for item in rollup):
-        known = known_displays(target_repo, view_number, oid)
+        known = known_displays(target_repo, view_number, oid, started)
         for item in filter(_unproven, without_displays(rollup, known.displays)):
             why = f" ({known.unknown})" if known.unknown else ""
             raise GitActError(f"check {_name(item)} is {_rollup_state(item)}{why}")

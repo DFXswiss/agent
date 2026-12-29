@@ -54,17 +54,15 @@
   "reviews": [],
   "displays": {
     "app_id": 6080269,
+    "read_at": "2026-12-14T12:05:00.000Z",
     "entries": [
       {
         "kind": "check_run",
         "name": "due tests",
-        "github_id": 12
-      },
-      {
-        "kind": "status",
-        "name": "agent/light-checks",
-        "github_id": 13,
-        "at": "2026-12-14T12:00:00.000Z"
+        "github_id": 12,
+        "status": "completed",
+        "conclusion": "success",
+        "stored_at": "2026-12-14T12:00:01.000Z"
       }
     ]
   },
