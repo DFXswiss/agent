@@ -66,10 +66,11 @@ workgroup; a registration of an operation that ended before the one the row keep
 new head the merge blockers are those of the review records of that head (each run one probe of
 `pull_record_outside_review`; none unless the head returns to an earlier one)."""
 HELD: LiteralString = (
-    "SELECT id, head_sha, task_id FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
-    " FOR NO KEY UPDATE"
+    "SELECT id, head_sha, task_id, coalesce(facts ->> 'no_change_yet' = 'true' AND facts ->> 'head_sha' = head_sha,"
+    " false) FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
 )
-"""The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`)."""
+"""The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`), and
+whether the hub's read of exactly its head found no changed file (`agent_hub.records.outside_read`)."""
 BY_NUMBER: LiteralString = (
     "SELECT id, number, head_sha FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
 )
@@ -184,7 +185,8 @@ def kept_by_one(
     return [(row[0], row[1], row[2]) for row in rows]
 
 
-def held(connection: Any, org: UUID, full_name: str, number: int) -> tuple[UUID, str, UUID] | None:
-    """The row of the pull request held to the end of the transaction (`HELD`): its ID, head and task; None without."""
+def held(connection: Any, org: UUID, full_name: str, number: int) -> tuple[UUID, str, UUID, bool] | None:
+    """The row of the pull request held to the end of the transaction (`HELD`): its ID, head, task and whether the head
+    changes no file; None without."""
     row = connection.execute(HELD, (org, full_name.lower(), number)).fetchone()
-    return None if row is None else (row[0], row[1], row[2])
+    return None if row is None else (row[0], row[1], row[2], row[3] is True)

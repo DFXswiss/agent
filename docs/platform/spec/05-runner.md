@@ -4145,9 +4145,12 @@ An entry under `models` opens no access: Codex's models are listed there with th
   After a `401` the login is renewed once before the refusal counts (§10.6a).
   After a `429` of a session on such a subscription, a person's own or an organization's, its record is read at once (`quota/after_limit.py`, `key_of`).
 - A record of either program the elected device cannot open is tried again with its rounds (`quota/unopened.py`).
-  A record it refuses while it fetches it (an author it does not know, a signature that does not verify) is never cached; it is fetched again every 900 s, and each refused fetch counts as a failure to open it, also while an older version is cached (`credentials/cache.py`, `refused`).
+  A record it refuses while it fetches it (an author it does not know, a signature that does not verify) is never cached; it is fetched again every 900 s, and each refused fetch counts as a failure to open it, also while a former login is cached (`credentials/cache.py`, `refused`), whatever the versions of the two.
   When it still does not open 300 s after its first failure, the device reports it once per hour towards a hub with `subscriptions.renewal_claims`: `quota {owner_id, subscription_id, unopened: <version>, fetched_at}`, no reading.
-  The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens or has a new version.
+  The hub then elects a candidate that opens it (03-api.md §6.1, ADR-1027); the failures are forgotten when the record opens, has a new version or was stored again, which the signature tells.
+  The signature of a refused record is not proven; it is only compared, so it says whether two answers of the hub are the same record.
+  While the hub's last answer for a record stands refused, the login cached under its ID neither ends those failures by opening nor counts its own.
+  A refused answer stands until the record is fetched again, or until the owner's list no longer names it as one that is read by its ID (`credentials/subscriptions.py`, `_drop_refused`).
   The cause `failure: "unopened"` (`quota/outcome.py`, below) is sent beside it at the first failure: it names no version and moves no duty.
   The hub refuses a reading of either program from a device it did not elect with `403 forbidden` and keeps nothing of it; a report with `unopened` it takes from every eligible device, so all failures of a round count although the first one moves the duty (03-api.md §6.1).
 - A stop of the daemon cancels no renewal under way, of either agent program, for as long as its supervisor waits (7 s from the signal, §1.1): the request to the provider and the storing of its answer go on (`renewal.to_end`), and no request begins while the daemon stops (`claims.allowed`).
@@ -4172,8 +4175,10 @@ An entry under `models` opens no access: Codex's models are listed there with th
   An address the record names is stored whatever became of its login.
   When nothing names an address, nothing is written: the log names the record (`address_unknown id=…`), and a record the hub holds no address of is reported with the need `address_unknown` (§10.6a).
   The provider names no address only when it answers so: `401`/`403` (no right to the profile) or a profile without one; a transport error, `429`, `5xx` or a malformed document is no answer.
-  A record version is measured only after the round that judged it, so a new version of a record nobody names sends no reading without its need.
-  While the hub or the provider gives no answer about such a version it stays unread and is asked about with the next round; every other record is read.
+  A login is measured only after the round that judged it, by its version and its signature, so a new login of a record nobody names sends no reading without its need.
+  Where the device holds a primary record twice at the same version, the round judges the login the readings use.
+  One that is stored again under the same ID and version between that round and the readings waits for the next round, and nothing said of the login before it is reported of it.
+  While the hub or the provider gives no answer about such a login it stays unread and is asked about with the next round; every other record is read.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.
   An epoch the device does not hold is left for the next round; the address, the token and the keys are never logged.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
@@ -4289,7 +4294,7 @@ from the usage endpoint's answer (`quota/need.py`):
   The hub needs a report more than 120 s later than the last write of the record, which the first one seldom is.
   Before every such report the device reads the record from the hub again (`reread`) and reports nothing when that one holds a login, has another version or is not read: a record deleted and stored again has the same ID and version, and the device's copy may be the one before.
   The report carries the time before that read.
-  A login found that way is read in the same round like a new version, and no `no_login` is reported for it.
+  A login found that way is read like a new version, as soon as the address round has judged it (§10.6), and no `no_login` is reported for it.
   A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s; the round of the owner's own record comes earlier for it.
   It names the `version` of the record the device opened, and no other cause does, and its item always names the `subscription_id`, also of a primary record: the hub removes nothing while another version is stored, and it reads the record's age from its own time, never from the device's.
   The version and the judged body are of one cached row, read once: a login stored before the report leaves the older number in it, so the report changes nothing.
@@ -4340,7 +4345,7 @@ A renewal that was given up, or that a central executor ended other than `writte
 The mark of a renewal holds for 24 h, as the one of a refusal: a login first read again later, because another device measured it meanwhile, gets a renewal of its own after a `401`.
 A `401` renews only the version it was for: a login that replaced it, and that the device meets only when it fetches the record for the renewal, is read first.
 An answer that arrives after another record took the place of the login it was for, also at the same version, says nothing about the new login: that one is neither renewed nor reported because of it, and is read at the next tick.
-The same holds when the login is replaced only while the renewal after its `401` is under way, whatever that renewal ends with; only the wait after a `429` holds on for the owner's Claude login.
+The same holds when the login is replaced only while the renewal after its `401` is under way, whatever that renewal ends with, also under the same record ID and version and by a login without a refresh token (`renewal.Outcome.REPLACED`); only the wait after a `429` holds on for the owner's Claude login.
 An item names no version, and towards some hubs no record ID, so the hub counts it for the login it holds: the record and its version are compared once more when a reading or a need is stored for sending, for every login of both programs.
 Once the device has cached a new login under the same record ID, it therefore stores no need of the one before it any more; the marks of a reading go to the record and version that were read.
 The comparison knows only what the device has cached: until it has cached the new login, a need for the old login can still reach the hub, and so can one that was stored before and still waits in the outbox of an offline device.
@@ -4352,7 +4357,7 @@ A failed own login is kept when it ends, not only with the next round; a write t
 Its next try counts from the end of the failed one and is set once, so neither the next round nor a restart moves it.
 The blocker of the platform's last own login and the time of its next try stay through a restart as well.
 One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
-A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached, a newer login that won) reports no need, and what was reported before stays (`renewal.Outcome`); the hub is told only that the reading failed (`failure: "provider_error"`, §10.6).
+A renewal that failed for any other reason (a network error, a timeout, `429`, `5xx`, any other answer, a hub that is not reached) reports no need, and what was reported before stays (`renewal.Outcome`); the hub is told only that the reading failed (`failure: "provider_error"`, §10.6).
 The login is then read and renewed again after 30, 60, 120 and 240 s, and after that with every round of 900 s, never only after 24 h.
 Those early tries come once until a reading settles, so a longer outage starts no second sequence.
 A `403` alone starts no login of the platform itself (§11.7), also where a mailbox exists.
@@ -4734,7 +4739,8 @@ An act an agent asked for reaches it signed by the person like every other one, 
 A `rerun` with `failed_only` runs only the failed jobs again.
 The merge of a release of DFXswiss/agent carries the approval of the release text, which it verifies as `github.release_review` does and which must name exactly this pull request, head and a merge commit; no other act carries one.
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
-It then asks the hub whether it may write and names the account it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
+It then asks the hub whether it may write and names the account and the signature of the record it opened (`POST /v1/device/requests/{id}/person-act`); the hub gives one permission per request and names the act, which must be the one of the body.
+When GitHub named no account for exactly this record yet (`account_unconfirmed`), it asks GitHub once with this token (`GET /user`), hands the answer to the hub as `credential.check` below does, and asks for the permission again.
 While the hub reads a pull request outside the kept repositories anew (`read_awaited`), it asks again every 2 seconds for up to 30 seconds, and then ends the act `act_stale` ([ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
 A draft the hub names to mark ready must be the `node_id` of the body, which only a merge and `ready` carry, and GitHub's answer must name the pull request of the act before it is merged.
 GitHub pins the head of a merge and an approval only: `ready`, `close` and `reopen` take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
@@ -4744,7 +4750,7 @@ It answers `done` with the outcome, which it also posts beside the sealed respon
 
 `credential.check` with the kind `github` (`agent_runner.github.account_check`, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) proves whose GitHub account a person connected.
 Only a central executor carries it out; any other device answers `failed` `forbidden`.
-It opens the person's `github` record, never a GitHub App's record or the operator's account, sends one `GET /user` with that token and hands the number GitHub names to the hub (`POST /v1/device/requests/{id}/github-account`).
+It opens the person's `github` record, never a GitHub App's record or the operator's account, sends one `GET /user` with that token and hands the number GitHub names and the signature of that record to the hub (`POST /v1/device/requests/{id}/github-account`).
 The number the record itself names plays no part.
 It answers `done {valid: true}`, `done {valid: false}` when GitHub refuses the token, and else `failed`; no token, number or login is logged or answered.
 

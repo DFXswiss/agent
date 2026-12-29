@@ -939,11 +939,11 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Request → Response: → `{repo, number, state, draft, base, head, head_sha, node_id, right, acts, release_wg, newest, outside}` / `{act, repo, number, base, head_sha, node_id, method, run_id, workflow, branch, failed_only, passed_over, request, account_id}` → `{act}`: what a person may do on GitHub through their own account, also past the platform's conditions (`agent_hub.personacts.store`).
     The hub reads its own tables only; `404 not_found` for a pull request the organization does not hold and the caller did not name; read audit `read.org.person_acts`.
     `outside` is null for a pull request the hub keeps.
-    For one the caller named (`POST /v1/orgs/{org}/person-pulls`) it is `{outcome, waiting, asked_at, read_at, methods, method}`: `outcome` `read`, `unread` (GitHub did not answer), `unknown` (GitHub shows the platform or this person no such pull request) or null before the first read, `waiting` while a read is due,
-    `methods` the merge methods allowed there and `method` the proposed one, null while they are not known.
+    For one the caller named (`POST /v1/orgs/{org}/person-pulls`) it is `{outcome, waiting, asked_at, read_at, methods, method, ruled}`: `outcome` `read`, `unread` (GitHub did not answer), `unknown` (GitHub shows the platform or this person no such pull request) or null before the first read, `waiting` while a read is due,
+    `methods` the merge methods the repository's settings allow and `method` the proposed one, null while they are not known, and `ruled` those of `methods` a rule of the base excludes, all of them where it requires the merge queue.
     Unless the outcome is `read`, `state`, `draft`, `base`, `head`, `head_sha` and `node_id` are null and `acts` is empty; `right` is then the one of that read.
     Everything of it is stored by the job `personacts.pulls`, the acts included; the request computes none (E-101).
-    While GitHub did not name the caller's account to the central executor (`right.reason` `account_unconfirmed`), nothing is read and the outcome is null for every pull request alike.
+    While GitHub did not name the caller's account to the central executor for the token of their present `github` record (`right.reason` `account_unconfirmed`), nothing is read and the outcome is null for every pull request alike.
     `right` is `{account_id, role, read_at, reason}`: the right GitHub gives the caller's account in the repository as the hub read it at most 15 minutes ago; `role` null with `reason` `account_unknown` (no account named), `account_unconfirmed` (above) or `right_unread` while the hub knows none.
     `acts` names `merge`, `ready`, `approve`, `close` and `reopen`, each with `refusal` and `conditions`.
     `refusal` is what GitHub would refuse too, and nothing lifts it:
@@ -951,6 +951,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `own_pull` (nobody approves their own pull request), `account_unknown`, `right_unread` or `right_missing` (GitHub asks `read` for an approval, `triage` for closing and reopening, `write` for the rest; the author needs no role to mark ready, close and reopen).
     `conditions` (at most 80) are the platform's own codes that hold the act, and `github_blocked` and `github_behind`, which GitHub judges at the write.
     In a repository the hub does not keep these are `draft`, `frozen`, GitHub's two and `github_unread`, when GitHub said no word on its rules.
+    A merge there whose `method` is one of `ruled` also has the condition `method_ruled`; `acts` does not list it, because it depends on the method the person chooses.
     `merge` of a release of DFXswiss/agent has the refusal `release_approval_required`: it goes with `act` of the release approval, in the workgroup `release_wg` (null where the caller may not write in it).
     `newest` are the newest 10 acts on the pull request `{id, act, person_id, head_sha, passed_over, role, created_at, state, outcome, outcome_at}`, `state` `waiting`, `done` or `failed`; an act without an outcome for 16 minutes is `failed` with `act_unanswered`.
     The `POST` also takes `rerun` (`run_id`, with `failed_only` true its failed jobs alone) and `dispatch` (`workflow`, `branch`), which name no pull request; a pull request act pins `base` and `head_sha`, a merge names its `method`, and a merge and `ready` may name `node_id`, which an agent's person then signs; every field that is not of the act is left out or null (`400 request_invalid`).
@@ -1731,6 +1732,7 @@ activity, then task ID, with its own cursor.
 value, core_time, memory_peak, runtime, equivalent}` (integers: tokens, comparison value in micro-USD, CPU core
 milliseconds, memory peak in bytes, session runtime in ms, USD equivalent at market prices in micro-USD; CPU and
 memory null when never measured, ordered after every measured one) and the cursor the figure.
+These figures are the ones the hub keeps (`task_figure`, 02-data-model.md): for a task at work they are up to about 30 s old.
 Both routes take `overview=working|waiting|no_agent`: the open tasks of one of the start page's three groups, read
 from the task's attention record (`agent_hub.attention.derive.OVERVIEW`:
 `working`; `needs_decision`; `blocked` and `done` except `done/closed`); the counts answer `by_overview {working,
@@ -3697,6 +3699,7 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
 - Endpoint: `PUT /v1/me/github-account` **(new, ADR-3726, ADR-3819)**
   - Right: user; a session `403 mode_needs_instruction`
   - Request → Response: `{account_id}` → `{}`: the caller's client names the GitHub account of the caller's own `github` record, which the hub cannot open (`hub.github_account`); the same account again changes nothing.
+    It takes the person's row first, as an order and an approval of the person do, so one waits for the other.
     A name proves nothing: it decides what the page offers, the central executor confirms the account it opened before every write, and GitHub judges the write.
     For a repository the hub does not keep a name alone shows nothing: GitHub has to name the account first (`credential.check` of the kind `github`).
     Another account than the kept one is unconfirmed and unproven again; no audit row of its own beside the write log
@@ -4425,7 +4428,8 @@ Every field that is not of the act is null; `failed_only` is there only as `true
 `POST /v1/device-requests` never takes it (`400 header_invalid`): it comes only as `request` of `POST /v1/orgs/{org}/person-acts` or of `act` of a release approval, sealed to the preferred device of the purpose `person_act`.
 It goes to a valid central executor only, under the rules of `github.release_review` with the feature `github.person_act`, and only a request the person's own identity signed is carried out, never one of an agent or a session.
 For an act an agent asked for, the person's browser signs it with the step confirmation (`request` of `POST /v1/me/step-confirmations/{confirmation_id}/confirm`).
-Before its one write the central executor names the account of the record it opened and asks the hub (`POST /v1/device/requests/{id}/person-act`); it writes only the act the hub names, which must equal the sealed one, and reads nothing at GitHub.
+Before its one write the central executor names the account and the signature of the record it opened and asks the hub (`POST /v1/device/requests/{id}/person-act`); it writes only the act the hub names, which must equal the sealed one, and reads nothing of a repository at GitHub.
+While GitHub named no account for this record, it has GitHub name it first (`POST /v1/device/requests/{id}/github-account`).
 The hub gives one permission per request, so a write whose answer was lost (`act_unclear`) is never repeated.
 The central executor answers once, `done` with the `outcome`, the GitHub `login` and `final`, and posts the same outcome beside the sealed response:
 `done`, `act_not_connected`, `act_no_access` (GitHub gives the account no right), `act_refused` (GitHub refused it, for example for a required check), `act_stale` (the pull request or its conditions moved), `act_invalid` or `act_unclear`.
@@ -6354,7 +6358,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: → task, sessions (tree, states), operations (`id,type,state,error_code,result_event_id`) metadata; the runner also reads the state of each task it still holds rows of without a listed session (ADR-776: `closed`, or `404` for a task of a workgroup the device no longer serves, starts the task's wipe)
 - Endpoint: `GET /v1/device/tasks/{task}/ci` **(CI-LOGS)**
   - Right: device:wg
-  - Request → Response: `?before&limit` → `{events,more,next_before}`: the task's `ci.check` events of its workgroup scope newest first, in the form of the device pull, for the runner of a session that asks `get_task` with `ci` (ADR-080 clarification of 2026-12-16); the device pull never returns `ci.check`;
+  - Request → Response: `?before&ref&limit` → `{events,more,next_before}`: the task's `ci.check` events of its workgroup scope newest first, in the form of the device pull, for the runner of a session that asks `get_task` with `ci` (ADR-080 clarification of 2026-12-16); the device pull never returns `ci.check`;
+    `ref` names one run and answers its events alone (ADR-889);
     a page holds at most 1 MiB of stored event bytes beyond its first event and ends once it has read for 30 ms, `more` true while older events are left (ADR-1191)
 - Endpoint: `GET /v1/device/workgroups/{wg}/usage` **(KOR-53)**
   - Right: device:wg
@@ -6524,15 +6529,18 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     - `approved` and `no_access`: the GitHub account IDs whose newest opinion approves exactly the released commit, those that may push to the repository and those that may not; no audit row of its own
 - Endpoint: `POST /v1/device/requests/{id}/person-act` **(new, ADR-3726)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.person_act` (`403 forbidden` otherwise)
-  - Request → Response: `{account_id}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account of the record it opened, which takes the place of the named one (`hub.github_account.confirmed_at`)
+  - Request → Response: `{account_id, record_sig?}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account and the record it opened; `record_sig` is the signature of that record.
+    An executor from before `record_sig` leaves it out: the account it names takes the place of the named one (`hub.github_account.confirmed_at`), and it gets no permission outside the kept repositories
     - `state` `write`: exactly one write of `act`, recorded in `hub.person_act.written_at` before the answer; `node_id` is the pull request's GraphQL ID while it is a draft that a merge or `ready` marks ready first
     - `state` `ended`: nothing is written any more, for `reason`: `read_awaited` (the read of a pull request outside the kept repositories is older than 30 seconds and is made anew; the executor asks again),
-      `written` (the one permission was given), `replaced`, `conditions_changed`, `account_changed` (another account than the act was ordered for), a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
+      `account_unconfirmed` (GitHub named no account for exactly this record; the executor has it named and asks again),
+      `written` (the one permission was given), `replaced`, `conditions_changed`, `account_changed` (another account than the act was ordered for, or GitHub named another one for this record than the executor does), a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
       For a release also `cancelled`, `expired`, the fact that moved (`stale_head`, `stale_base`, `stale_tree`) or what the merge executor refuses before its own merge (`release_unapproved`, `release_untrusted`, `release_expired`, `release_stale`, `review_facts_missing`)
     - no audit row of its own
 - Endpoint: `POST /v1/device/requests/{id}/github-account` **(new, ADR-3819)**
-  - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `credential.check` (`403 forbidden` otherwise)
-  - Request → Response: `{account_id}` → `{}`: the account GitHub named for the token of the requester's own record; it becomes the person's account and is proven (`hub.github_account.proven_account`), and the audit row `request.write` commits with it.
+  - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `credential.check` or `github.person_act` (`403 forbidden` otherwise)
+  - Request → Response: `{account_id, record_sig}` → `{}`: the account GitHub named for the token of the requester's own record, and the signature of that record; it becomes the person's account and is proven for this record (`hub.github_account.proof_account`, `proof_record`, `proof_sig`), and the audit row `request.write` commits with it.
+    `409 conflict` reason `credential_changed` when that record is not the person's present one any more: nothing changes.
     What the person named within 15 minutes before and was not read for this account shows `outside.waiting` true and is read again by the job `personacts.pulls`
 - Endpoint: `PUT /v1/device/contexts/{object}/chunks/{index}`
   - Right: device:session
@@ -6652,7 +6660,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A ticket that a runner without the field opened is answered when the updated runner goes on with it and names them, and stays without items: a target on another device opens none for it.
     `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
-    It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; a poll before the retry time answers `waiting` without it, and an older runner ignores it.
+    It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; the polls after that judgement carry it (ML-19), and an older runner ignores it.
     Where the judgement found room on another device for a start that may take only its caller's device, the sentence says so (`held.ELSEWHERE`).
     A placed start (ML-18) carries it too: the reason judged over every eligible device of the workgroup, with the caller's figures, each null where the judgement read none of them.
     **PR 3021** (contracts/changes/PR-3021-WORK-START-ROLLOUT.md): the answers `waiting`, `unplaced` and `moving` of a judgement add `rollout: true` while a release request holds the caller's device closed; that time counts toward no bound (13 §2).
@@ -6682,17 +6690,19 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     That answer needs a request that names the ticket's own operation and size, else the refusal of the judged path (kind `run`: `409 id_conflict`, else `400 request_invalid`).
     When the session or its task is over it is no grant or placement but `waiting` (kind `run`: `unplaced`) with `poll_after_ms`, and the hub ends the ticket right after that transaction.
     The `poll` of a run ticket that places nothing - a closed ticket, one with a live attempt, one before its retry time - answers without that lock the same way (`starts._unjudged_run`); a new run ticket and a due one without a live attempt are judged under it.
-    **ML-19** (contracts/changes/ML-19-WORK-START-POLL-AFTER.md): no request waits for that lock, it only tries it (`occupancy.try_alone`); a judgement appends no audit row, so it needs no turn among the writers of the audit chain.
-    A new ticket, a due `poll` and a `refuse` that do not get it, or that meet the task, session or ticket row held by another writer, answer `waiting` (kind `run`: `unplaced`) with `poll_after_ms`: the ticket has its place in the order, and the hub judges it right after the answer (`agent_hub.capacity.later`).
+    **ML-19** (contracts/changes/ML-19-WORK-START-POLL-AFTER.md): no request takes that lock or judges a ticket, since a judgement reads every device of the workgroup; it appends no audit row, so it needs no turn among the writers of the audit chain.
+    A new ticket, a due `poll` and a `refuse` answer `waiting` (kind `run`: `unplaced`) with `poll_after_ms`: the ticket has its place in the order, and the hub judges it right after the answer (`agent_hub.capacity.later`).
     A `refuse` gives its grant back in that answer already, unless another transaction holds the ticket's row: then the hub, or the next `poll` that gets the row, gives it back.
     The hub remembers which grant was refused, so no later `poll` renews it and no newer grant is given back for it (`starts.Request.refuses`); after a restart of the hub the next `poll` renews the grant and the device refuses it again.
     The `refuse` of a start the hub placed (kind `run`, and `work` under ML-18) is taken as a `poll`: only its target refuses it, by its report.
     A first `poll` that cannot write its ticket, because another writer holds the session's row longer than the hub waits for a row, answers the same and leaves no ticket.
     The hub never opens one after the answer (`starts.there`): the next `poll` opens it, and a `close` before that answers `closed` and nothing starts.
     A final answer that judgement found (`impossible`) is delivered by the next poll, also while the lock is held again: within 3 s, and only while the ticket is as the judgement left it, else it is judged anew.
-    A run whose attempts are used up ends without a judgement; an answer `waiting` with `poll_after_ms` may carry the `held_back` of the ticket's last judgement.
+    When that new judgement is final as well, its answer is delivered within 30 s, so a runner that polls less often hears it too.
+    A run whose attempts are used up ends without a judgement; an answer `waiting`, with `poll_after_ms` or before the ticket's retry time, may carry the `held_back` of the ticket's last judgement.
     While a rollout holds the caller's device closed, that answer names `rollout`, also to the first `poll` that opens the ticket, and counts the backstop anew as a judgement does (PR 3021).
-    The time is 250 ms for a new ticket, grows with the age of one that was never judged and is 2,000 ms, the runner's usual interval, once it was judged (`later._poll_ms`): a start that waits for room is asked for as rarely as before.
+    The time is 250 ms at first and grows up to 2,000 ms, the runner's usual interval, the longer the ticket waits for that judgement (`later._poll_ms`); after a `refuse` that gave its grant back it is 2,000 ms.
+    A `poll` before the ticket's retry time names none, so a start that waits for room costs one call more per judgement.
     The runner asks again after that time instead of its usual interval; an older runner ignores the field and asks at its interval.
     A held lock or row is never a `503` here; a `close` needs neither the lock nor the task's and session's rows.
     A `close` whose ticket another transaction judges, reports or opens right now answers `waiting` (kind `run`: `unplaced`) with `poll_after_ms` as well: the hub ends the ticket, with the placement made meanwhile, right after that transaction, and the runner asks nothing more.
@@ -7110,11 +7120,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Audited `pr.auto_fix {pull_id, event, order_id, reason, code}` (actor the device); counted as `agent_auto_fix_total{event}`; while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/device/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
   - Right: device:wg
-  - Request → Response: → `{starts:[{id,repo,number,head_sha,checks,created_at}], automatic:[{id,repo,number,head_sha,created_at}], reruns:[{id,wg_id,repo,number,head_sha,checks,created_at}], cut}`: the open starts of checks of the workgroups the device is assigned to whose head is still the head of the open pull request.
+  - Request → Response: → `{starts:[{id,repo,number,head_sha,checks,created_at}], automatic:[{id,repo,number,head_sha,created_at}], reruns:[{id,wg_id,repo,number,head_sha,checks,created_at}], session_reruns, cut}`: the open starts of checks of the workgroups the device is assigned to whose head is still the head of the open pull request.
     `starts` are those a member asked for and then those the hub ordered itself; `automatic` names the hub's own again by their `id`, each for every light check of the base's definition and no heavy one ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     In `starts` the hub's own carry the names the hub knows those checks by, for a controller from before the list `automatic`; one that reads `automatic` ignores them.
-    `reruns` are the members' starts with `rerun`, in no other list, so a controller from before the list takes none; the controller runs a check again only for the `wg_id` that bears the head's run.
-    The members' and the hub's own come oldest first each, at most 20 entries in the three lists together (one line of the runner's socket): the members' first, the hub's own in the places that are left.
+    `reruns` are the members' starts with `rerun`, in no other list, so a controller from before the list takes none; the controller runs a check again only for the `wg_id` that bears the head's run, and a heavy one only when it ran on the head before.
+    `session_reruns` are the reruns a session asked for (`ci.rerun`), in the form of `reruns` and in no other list, so a controller from before the rule for heavy checks takes none.
+    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the four lists together (one line of the runner's socket): the members' first, the hub's own in the places that are left.
     When more of the hub's own wait than fit, they take turns every five minutes.
     None is older than one hour; the list is for the device's CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/ci-starts/{start}` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
@@ -7975,9 +7986,10 @@ Integers reject booleans.
   - Arguments: `{state?,limit?≤100,before?,workgroup_id?}`
   - Result: tasks of the own workgroup (`workgroup_id` may name only it; another one is `forbidden`, ADR-636) `[{id,title,state,owner_id,created_at,last_activity_at}]`
 - Tool: `get_task`
-  - Arguments: `{task_id,ci?,ci_check?,ci_before?}`
+  - Arguments: `{task_id,ci?,ci_check?,ci_run?,ci_before?}`
   - Result: `{id,title,state,owner_id,created_at,sessions:[{id,state,depth,parent_session_id}],operations:[{id,type,state}],ci?}` – a task of a readable workgroup (the hub's task row names it), any other is `not_found`
   - With one of the `ci` arguments the result also holds `ci`, `{events,next_before,unverified}`: the task's `ci.check` events newest first with the masked failure tail of a red check (`agent_runner.queries.ci`).
+    `ci_run` (the `run` of an entry) reads the events of that run alone, however many newer ones the task has.
 - Tool: `get_task_messages`
   - Arguments: `{task_id,after?,limit?≤200}`
   - Result: chat items `[{seq,kind:"prompt"|"output",author_id,ts,text}]` of a task of a readable workgroup
@@ -8930,6 +8942,14 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: –
   - Window: –
   - Result: `{head_sha,notes:[{id,wg_id,class,head_sha,session_id,task_id,at,text}],next}` – the head the hub keeps and at most 10 notes, newest first; the device reads and opens each `text` from the author's `operation.params` event, null for a note of a workgroup or a task the session does not read or one that does not open
+- Type: `ci.rerun` ([ADR-889](../adr/889-one-ci-start-rule.md), addendum of 2026-12-29)
+  - Params: `{repo,number,head_sha,checks}`; `checks` 1–20 distinct check names of the platform's CI
+  - Formal checks (runner): `repo` and `number` as `github.get_pull_request`, `head_sha` a commit ID; class `write`; the registration carries `ci_rerun` with all four in the clear, without which the hub refuses `params_invalid`; the type is unknown while `ci_start_action` is off
+  - Dedupe fields: –
+  - Window: –
+  - Result: `{id,repo,number,head_sha,checks,state,created_at}` – the hub's answer when it accepted (`ci_start`): the start with `rerun` of `POST /v1/workgroups/{wg}/ci-starts`, stored for the task's owner under the operation's ID and judged by the same rules;
+    else the error `not_found`, `rights_denied` (the owner has no write rights in the workgroup) or `params_invalid` with the reason `not_open`, `not_the_head`, `duplicate` or `not_ended`; a repetition answers the start as it stands and orders nothing, `first_refused` when there is none.
+    `not_ended`: the hub keeps no final result `agent/<name>` of a named check on the head, and a session starts no check for the first time
 - Type: `mail.find` (KOR-74, ADR-099 §4)
   - Params: `{mailbox, from?, subject?, since?, until?, folder?, limit?, body?, id?, wait_seconds?}`
   - Formal checks (runner): `mailbox` the name or ID of a mailbox released to the session's workgroup; `from`/`subject` 1–200 printable ASCII without `"` and `\`; `folder` `inbox`/`spam`/`all` (default); `limit` 1–20 (5); `id` `<folder>:<uid>`; `wait_seconds` 0–300 (0)

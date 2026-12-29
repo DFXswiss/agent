@@ -10,8 +10,9 @@ It judges a pull request of any repository the same way; without `--base` the ba
 branch has to be the working branch of the repository: into any other branch the hub carries no review, nor for a pull
 request whose base branch was ever changed or rewritten, which no clone knows: look at its timeline. The reviewed head
 is the one the review names, never a head a review was carried over to. The script prints one JSON object and exits 0
-when the review stays valid, 1 when it lapses and 2 when an argument does not read. It works in any clone (call it by
-its path from there), needs only Python and Git, and writes nothing.
+when the review stays valid, 1 when it lapses, as at a head that changes no file against its base, and 2 when an
+argument does not read. It works in any clone (call it by its path from there), needs only Python and Git, and writes
+nothing.
 """
 
 from __future__ import annotations
@@ -201,6 +202,8 @@ def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
         if "reason" in found:
             return {**answer, "merge": commit, **found}
         kept |= set(found["kept"])
+    if not changes(git("merge-base", base, head).strip(), head):  # nothing is left of what was reviewed, as in the hub
+        return {**answer, "reason": "own_change", "files": []}
     return {**answer, "valid": True, "proof": "patch" if own is None and not kept else "lists", "kept": sorted(kept)}
 
 

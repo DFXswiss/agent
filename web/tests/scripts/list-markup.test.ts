@@ -655,8 +655,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/personacts/words.tsx': {
     count: 1,
     reason:
-      'what one act passes over, one page of OVERVIEW_LIMIT = 10 after the other in the same place; the button of the ' +
-      'act waits for the last page (`usePlacePages`)',
+      'what one act passes over: the first OVERVIEW_LIMIT = 10, all of them on their list page, or before the act one ' +
+      'page of ten after the other in the same place, whose button waits for the last page (`usePlacePages`)',
   },
   'src/ui/records/PullNotes.tsx': {
     count: 2,

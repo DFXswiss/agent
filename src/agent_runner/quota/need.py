@@ -24,7 +24,8 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     when no login can fill it any more and removes it, while the version the need names, the one this device opened, is
     still the stored one. The hub needs a report clearly later than the last write of the record, so this one is
     repeated every `REPEAT_S` (`told`), and every one rests on the record read from the hub again (`reread`): another
-    login may be stored under the same ID and version, and that one is measured in the same round, as a new version is.
+    login may be stored under the same ID and version, and that one is measured as a new version is, once the address
+    round judged it (`waits`).
     It is reported before every other cause, always by the ID of the record; it goes only to a hub that takes it, like
     `address_unknown`. A record that was written again since is never one. A login that completed and has ended since is
     never one, whatever its age and whoever names its account: its record keeps its name, use and history, and its
@@ -280,11 +281,11 @@ def judge_primary(found: Facts, now: float, *, refused: bool) -> Need | None:
 
 
 UNNAMED, JUDGED = "subscription_unnamed", "subscription_judged"
-Versions = dict[str, dict[str, int]]
-"""Owner -> record ID -> version."""
+States = dict[str, dict[str, subscriptions.State]]
+"""Owner -> record ID -> version and signature: a record removed and stored again has the same ID and version."""
 
 
-def _versions(context: Any, name: str) -> Versions:
+def _states(context: Any, name: str) -> States:
     found = getattr(context, name, None)
     if not isinstance(found, dict):
         found = {}
@@ -292,41 +293,48 @@ def _versions(context: Any, name: str) -> Versions:
     return found
 
 
-def unnamed(context: Any) -> Versions:
+def unnamed(context: Any) -> States:
     """Every record the hub holds no address of and nobody names one for; kept by the address round
     (`quota.addresses`)."""
-    return _versions(context, UNNAMED)
+    return _states(context, UNNAMED)
 
 
-def judged(context: Any) -> Versions:
-    """Every record version the address round has judged, for each owner it ran for (`quota.addresses`)."""
-    return _versions(context, JUDGED)
+def judged(context: Any) -> States:
+    """Every login the address round has judged, for each owner it ran for (`quota.addresses`)."""
+    return _states(context, JUDGED)
 
 
-def waits(context: Any, desired: Mapping[str, Any] | None, record: tuple[str, str, int]) -> bool:
-    """The address round has not judged this version of `record` (owner, ID, version) yet, so its reading waits for the
-    round: sent now it would withdraw a need the version may still have."""
-    owner, record_id, version = record
+def _names(known: Mapping[str, subscriptions.State], login: subscriptions.Login) -> bool:
+    """`known` holds this very login; where one side has no signature the version alone tells it, as in
+    `subscriptions.stands`."""
+    state = known.get(login[0])
+    return state is not None and state[0] == login[1] and (None in (state[1], login[2]) or state[1] == login[2])
+
+
+def waits(context: Any, desired: Mapping[str, Any] | None, owner: str, login: subscriptions.Login) -> bool:
+    """The address round has not judged this `login` of the owner yet, so its reading waits for the round: sent now it
+    would withdraw a need the login may still have. What the round said of a login before it under the same ID and
+    version does not count."""
     known = judged(context).get(owner)
-    return takes_address(desired) and known is not None and known.get(record_id) != version
+    return takes_address(desired) and known is not None and not _names(known, login)
 
 
 def with_address(
     context: Any,
     desired: Mapping[str, Any] | None,
-    record: tuple[str, str, int],
+    owner: str,
+    login: subscriptions.Login,
     wanted: Need | None,
     *,
     found: Facts,
 ) -> Need | None:
-    """The need of `record` (owner, ID, version) with the facts `found`, given what its token needs (`wanted`), towards
-    a hub that takes it (module docstring): `login_incomplete`, else `wanted`, else `address_unknown`."""
+    """The need of the owner's `login` with the facts `found`, given what its token needs (`wanted`), towards a hub
+    that takes it (module docstring): `login_incomplete`, else `wanted`, else `address_unknown`."""
     if not takes_address(desired):
         return wanted
-    owner, record_id, version = record
     if found.empty:
-        return Need(LOGIN_INCOMPLETE, "manual", version)
-    nameless = unnamed(context).get(owner, {}).get(record_id) == version
+        return Need(LOGIN_INCOMPLETE, "manual", login[1])
+    nameless = _names(unnamed(context).get(owner, {}), login)
     return wanted if wanted is not None or not nameless else Need(ADDRESS_UNKNOWN, "manual")
 
 

@@ -1646,7 +1646,7 @@ def test_an_unknown_address_of_an_organizations_record_is_reported_by_its_id(sto
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         primary = hub.add(org_login("a", LATER), owner=ORG_A, kind=KIND, primary=True)
         second = hub.add(org_login("b", LATER), owner=ORG_A, kind=KIND)
-        need.unnamed(env.context)[ORG_A] = {second: 1}
+        need.unnamed(env.context)[ORG_A] = {second: (1, None)}
         found = renewer(env, endpoint)
         await found.tick(BY_ID, NOW)  # a hub that does not take it
         assert dict(await needs(env)) == {primary: None, second: None}
@@ -1667,7 +1667,7 @@ def test_the_missing_address_of_a_persons_login_is_reported_unless_its_token_nee
 ) -> None:
     async def body(env: Env, endpoint: Endpoint) -> None:
         add(env, DEAD if dead else login(LATER))
-        need.unnamed(env.context)[ALICE] = {RECORD_ID: 1}
+        need.unnamed(env.context)[ALICE] = {RECORD_ID: (1, None)}
         found = renewer(env, endpoint)
         await found.tick(desired(ALICE, api=program_records.API), NOW)  # a hub that does not take the address
         await found.tick(addressed(ALICE), NOW + 1)
@@ -1680,7 +1680,7 @@ def test_the_missing_address_of_a_persons_login_is_reported_unless_its_token_nee
 def test_a_refused_login_nobody_names_keeps_its_need_and_its_record(store_dsn: str) -> None:
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         dead = hub.add(DEAD, owner=ORG_A, kind=KIND, primary=True)
-        need.unnamed(env.context)[ORG_A] = {dead: 1}
+        need.unnamed(env.context)[ORG_A] = {dead: (1, None)}
         found = renewer(env, endpoint)
         await found.tick(BY_ID, NOW)
         await found.tick(addressed(ORG_A), NOW + 1)
@@ -1713,7 +1713,7 @@ def test_a_record_of_the_second_program_waits_for_the_address_round_and_counts_a
         found = renewer(env, endpoint)
         await found.tick(addressed(ORG_A), NOW)
         assert await needs(env) == []
-        need.judged(env.context)[ORG_A] = {record: 1}
+        need.judged(env.context)[ORG_A] = {record: (1, None)}
         await found._report(ORG_A, [record], NOW + 1)
         await found._report(ORG_A, [record], NOW + 2)
         assert await needs(env) == [(record, INCOMPLETE)]

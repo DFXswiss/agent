@@ -505,7 +505,7 @@ The `ended` row of `ci.job` in `audit` names the check as `check_id`: pass it to
 Run the failed or aborted checks of a run again on the same head, as "Re-run jobs" does on GitHub, with `task ci-rerun --task <task_id> --run <run>`: `--all` takes every ended check, `--check` only the named ones.
 It needs write rights in the workgroup and the current head of the open pull request, and no Review 1; an agent acting as a session is refused (`mode_needs_instruction`).
 The CI controller takes it on its next poll, and the checks appear under the same run, or under a new run of the head when the controller started anew since: `task ci --task <task_id>` names it.
-A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_before`), newest first and not grouped into runs.
+A session of the task reads the same events with its platform tool `get_task` and `ci: true` (or `ci_check`, `ci_run`, `ci_before`), newest first and not grouped into runs, and starts ended checks of the current head again with its operation `ci.rerun`.
 Who may read the task reads its CI.
 
 `task show` carries the task at a glance in `glance` (null from a hub whose feature `task_glance` is off).
@@ -1417,7 +1417,8 @@ For a repository the hub does not keep, `pr merge`, `pr ready`, `merge target` a
 The first time the central executor asks GitHub whose account your user connected; when that comes to nothing (`account_unconfirmed`), your user connects GitHub anew in the settings.
 There every pull request into `main`, `master` and `staging` is refused (`release_base`); your user does it on github.com.
 The answer is `merged` or `ready` with `own_account`, `passed_over` and `verified`, `blocked` (nothing was ordered), `failed` (GitHub or the executor refused it), `unclear` (look at the pull request before you try again) or `pending`.
-Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`).
+Without `--method` the merge takes the one the hub proposes for the repository; one the repository does not allow is refused with the allowed ones (`allowed_methods`), and one a rule of the branch excludes is a condition your user passes over (`method_ruled`).
+Without an own GitHub account your user connected, every such act is refused before they are asked (`account_unknown`); a connected one whose record this tool cannot open is no such case, and only a re-run needs the record opened (`account_unopened`).
 `workflow-run rerun --own-account` runs a run again the same way, in every repository (the failed jobs; `--all`: every job); the hub knows no run outside the ones it keeps, so GitHub decides.
 An agent acting as a session is refused (`mode_needs_instruction`).
 

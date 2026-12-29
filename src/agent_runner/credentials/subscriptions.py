@@ -12,7 +12,9 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   (`runner.inbound_rejected`, source `credential`, target the record ID); other refusals and transport errors
   propagate.
 - `sync_owner(context, owner)`: `GET /v1/device/subscriptions?owner_id=` lists the owner's records; records the list
-  names in a newer version than cached are fetched, cached ones it no longer names are purged. The list is a hint only
+  names in a newer version than cached are fetched, those whose last answer was refused here (`cache.refused`), and one
+  of the first program the primary cache holds as another login of the same version (`_outdated`); cached ones it no
+  longer names are purged, and so is what is kept of their refused answers (`_drop_refused`). The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
   transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
   read again with the next reconcile (`cache.read_failed`). **The marks of the list decide which record is the owner's
@@ -433,6 +435,24 @@ async def held_at_hub(
     return FURTHER if primary and record_id not in marked else STORED
 
 
+def _drop_refused(context: Any, owner: str, kind: str, listed: Mapping[str, int], by_id: set[str]) -> None:
+    """Forget the refused answers for records read by ID that the owner's list no longer names, or names outside
+    `by_id`: the primary one of the second program, which is read under its owner. Nobody asks by that ID again, so no
+    answer would end the refusal, and it would say of every later login of the record that it is a former one
+    (`quota.unopened`)."""
+    for key, found in list(cache.refused(context).items()):
+        if key == (found.id, kind) and found.id not in by_id and (found.owner == owner or found.id in listed):
+            del cache.refused(context)[key]
+
+
+def _outdated(held: Login | None, version: int, read: Login | None) -> bool:
+    """The listed `version` of a record is not the login `held` here. The list names no signature; the login `read` as
+    the owner's primary one tells that the record was stored again at the same version."""
+    if held is None or held[1] < version:
+        return True
+    return read is not None and read[:2] == held[:2] and read[2] != held[2]
+
+
 async def sync_listed(
     context: Any, owner: str, kind: str, *, proof: bool = False
 ) -> tuple[dict[str, int], frozenset[str]] | None:
@@ -448,9 +468,11 @@ async def sync_listed(
         cache.read_failed(context, owner, exc)
         return None
     async with session(context.pool) as conn:
-        held = {found.id: found.version for found in await cached_of(conn, owner, kind)}
+        held = {found.id: found.login for found in await cached_of(conn, owner, kind)}
+        read = await cache.login_of(conn, owner, kind) if first else None
     if not first and not listed and (held or proof) and not await _served(context, owner, kind):
         return None
+    _drop_refused(context, owner, kind, listed, set(listed) if first else set(listed) - primary)
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
     for record_id, version in sorted(listed.items()):
@@ -458,7 +480,11 @@ async def sync_listed(
             if record_id in held:
                 await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
             continue
-        if held.get(record_id, 0) >= version:
+        # one whose last answer this device refused is asked for again, like an owner's primary record: the cached login
+        # may be a former one of the same version, which the list does not tell. Not for a proof, which only needs the
+        # list and is asked for with every try of a pending renewal
+        refused = not proof and (record_id, kind) in cache.refused(context)
+        if not refused and not _outdated(held.get(record_id), version, read):
             continue
         try:
             await fetch(context, record_id, kind)
