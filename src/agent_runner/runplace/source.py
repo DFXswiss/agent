@@ -66,7 +66,8 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, stream
 from agent_runner.workvm import resultfiles
-from agent_runner.workvm.manager import QUEUE_POLL, poll_after  # asked as every other ticket of the work VM queue
+# asked, and answered when its wait ran out, as every other ticket of the work VM queue
+from agent_runner.workvm.manager import ASK_AGAIN_S, QUEUE_POLL, poll_after
 
 FOLLOW_POLL = 5.0
 """Seconds between two asks while the run is placed elsewhere and runs."""
@@ -345,7 +346,7 @@ class Source:
                     raise OperationFailed(
                         "timeout",
                         retryable=True,
-                        retry_after=60,
+                        retry_after=ASK_AGAIN_S,  # the operation ends at the time the session read (`wait_said`)
                         message=f"No device could take the test run in time ({answer.get('reason')}). {said}",
                     )
                 if answer.get("reason") != PENDING:
@@ -726,7 +727,7 @@ def _impossible(answer: Mapping[str, Any]) -> Unstarted:
     return Unstarted(
         "workvm_unavailable",
         retryable=waited,
-        retry_after=60 if waited else None,
+        retry_after=ASK_AGAIN_S if waited else None,
         message=str(answer.get("message") or "No device can ever hold this VM size.")[:400],
     )
 

@@ -22,6 +22,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import bulkio, sealfile
 from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.operations import pipeline
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace import seal, source, stream
 from agent_runner.runplace.source import Keys, Order, Source
@@ -158,7 +159,10 @@ def test_a_run_nobody_can_take_in_time_fails_retryable_and_closes_its_start(tmp_
     made, logs = make(hub, queue_seconds=5.0)
     with pytest.raises(OperationFailed) as failed:
         go(made, exported(tmp_path))
-    assert (failed.value.code, failed.value.retryable, failed.value.retry_after) == ("timeout", True, 60)
+    assert (failed.value.code, failed.value.retryable) == ("timeout", True)
+    # red before (60): the pipeline repeated the run by itself, so the wait went on past the end the session read
+    assert failed.value.retry_after is not None
+    assert failed.value.retry_after > pipeline.RETRY_AFTER_MAX_S
     assert "(busy)" in str(failed.value.message)
     assert hub.actions()[-1] == "close"
     assert logs == ["runner.runplace close_failed error=HubTransportError"]
@@ -285,8 +289,8 @@ def test_a_start_the_hub_closed_ends_the_run() -> None:
     assert (failed.value.code, failed.value.retryable) == ("upstream_error", True)
 
 
-@pytest.mark.parametrize(("reason", "retryable", "after"), [("wait", True, 60), ("size", False, None)])
-def test_a_size_no_device_can_hold_answers_apart(reason: str, retryable: bool, after: int | None) -> None:
+@pytest.mark.parametrize(("reason", "retryable", "after"), [("wait", True, 61.0), ("size", False, None)])
+def test_a_size_no_device_can_hold_answers_apart(reason: str, retryable: bool, after: float | None) -> None:
     made, _logs = make(Hub([{"state": "impossible", "reason": reason, "message": "x" * 900}]))
     with pytest.raises(OperationFailed) as failed:
         go(made, Path("unused"))
