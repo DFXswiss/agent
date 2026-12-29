@@ -11,7 +11,7 @@ import select
 import threading
 import time
 from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from typing import Any, LiteralString
 
 import psycopg
@@ -197,37 +197,6 @@ WARM_COUNT: LiteralString = "SELECT count(*)" + _WARM_TABLES
 """The number of tables the warm-up plans, read once per connection before its parts (`configure_warm`)."""
 
 
-_COLD_TABLE: LiteralString = "'hub.task'::regclass"
-
-_COLD_INDEXES: LiteralString = f"SELECT indexrelid FROM pg_index WHERE indrelid = {_COLD_TABLE}"
-
-
-COLD_READS: tuple[LiteralString, ...] = tuple(
-    f"SET LOCAL lock_timeout = '{WARM_LOCK_TIMEOUT}'; {read}"
-    for read in (
-        f"SELECT {_COLD_TABLE}",
-        f"SELECT count(indkey) FROM pg_index WHERE indrelid = {_COLD_TABLE}",
-        f"SELECT count(atttypid) FROM pg_attribute WHERE attrelid = {_COLD_TABLE} OR attrelid IN ({_COLD_INDEXES})",
-        f"SELECT (SELECT count(tgtype) FROM pg_trigger WHERE tgrelid = {_COLD_TABLE}),"
-        f" (SELECT count(contype) FROM pg_constraint WHERE conrelid = {_COLD_TABLE}),"
-        f" (SELECT count(adbin) FROM pg_attrdef WHERE adrelid = {_COLD_TABLE})",
-        f"SELECT sum(pg_relation_size(indexrelid)) FROM ({_COLD_INDEXES} ORDER BY indexrelid LIMIT 12) i",
-        f"SELECT sum(pg_relation_size(indexrelid)) FROM ({_COLD_INDEXES} ORDER BY indexrelid OFFSET 12) i",
-        "EXPLAIN SELECT 1 FROM hub.task WHERE id = '00000000-0000-0000-0000-000000000000'",
-        "EXPLAIN SELECT s.task_id, count(*) FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-        " WHERE s.ended_at IS NULL AND s.created_at >= now() GROUP BY s.task_id ORDER BY 1",
-    )
-)
-"""What a connection lent without the warm-up reads first (`configure_cold`), each one simple query, so its
-`lock_timeout` ends with it. The two plans, a lookup and a join with a count, need the system catalogs that nearly every
-statement of the hub needs. `hub.task` has the most indexes and triggers of them, so with an empty page cache its plan
-alone read as much from the disk as the statement it relieves (V16.PR4284 of the hub call inventory). The six reads
-before it take that in parts: the rows of the catalogs, each counted by a column no index holds so that the row is read,
-and the files of the table's indexes, which a plan opens as well. None of them waits for the lock of a table; those of
-the files may wait for the lock of an index. The third scans the whole of `pg_attribute`, which grows with the schema:
-the plans read most of its pages anyway."""
-
-
 def warm_part(offset: int) -> LiteralString:
     """The part of `WARM` that plans the tables `offset` to `offset + WARM_BATCH - 1` in the order of their OIDs."""
     return (
@@ -255,36 +224,6 @@ worker threads, which also return every lent connection, so a wait behind an `AC
 `VACUUM FULL` of `agent-hub storage-reclaim`) would stop the lane. A table whose lock is not granted in time is left
 cold: its first statement on this connection builds its caches as without the warm-up. `lock_timeout` is set for the
 block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
-
-
-def configure_cold(connection: psycopg.Connection[Any], wanted: Callable[[], bool]) -> None:
-    """`configure`, then `COLD_READS`: a connection the served hub lends without the warm-up (`agent_hub.db.opener`).
-    After a restart of the database's machine its first statement otherwise also reads from the disk what every
-    statement needs of the system catalogs (up to 109.2 ms, V16.PR4260 of the hub call inventory). A lock not granted
-    within `WARM_LOCK_TIMEOUT` ends its read alone, as in the warm-up.
-
-    No read begins while `wanted` says that a borrower waits: the connections open one after the other, so each read
-    delays every borrower that waits, and with six requests at once some went over 100 ms (V16.PR4284). The first
-    statement of such a borrower reads the rest of the catalogs itself, on the first connection after a restart beside
-    `read_beside`."""
-    configure(connection)
-    for read in COLD_READS:
-        if wanted():
-            return
-        with suppress(psycopg.errors.LockNotAvailable):
-            _session(connection, read)
-
-
-def read_beside(connection: psycopg.Connection[Any]) -> None:
-    """`COLD_READS` without the two plans, the last one first, on a connection of its own, while a borrower already has
-    the first connection after a restart (`agent_hub.db.opener.Opener._read_beside`). The borrower's statement reads
-    the same pages from the front, so in this order the two meet in the middle (V16.PR4284)."""
-    configure(connection)
-    for read in reversed(COLD_READS):
-        if "EXPLAIN" in read:
-            continue
-        with suppress(psycopg.errors.LockNotAvailable):
-            _session(connection, read)
 
 
 def configure_warm(connection: psycopg.Connection[Any]) -> None:
@@ -479,9 +418,7 @@ def open_served_pool(
     the hub serves (`agent_hub.device.rehearsal.prepare`), and later on each connection that replaces one that reached
     its age, before it is lent (`HubPool.prepare_later`); on a connection without them the next read of the state
     prepares them (`agent_hub.device.routes`)."""
-    opener = Opener(
-        warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure_cold, beside=read_beside
-    )
+    opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure)
     opener.start()
     try:
         pool = _open_lanes(dsn, timeout, opener)

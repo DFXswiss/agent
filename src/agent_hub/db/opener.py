@@ -10,14 +10,10 @@ others, and after an outage of eight seconds for up to seven seconds more. `Open
 - It opens one connection at a time. While the database does not answer it tries again every `RETRY_SECONDS`; then it
   opens the others one after the other, with a pause of `PAUSE_SECONDS` in which the requests get the processor, or
   without one while a borrower waits.
-- A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up. While nobody waits
-  it gets eight small reads of the system catalogs first (`agent_hub.db.pool.configure_cold`), which end at the first
-  borrower that waits. When one waits already as the first connection after a restart opens, a thread reads them on a
-  connection of its own beside it (`agent_hub.db.pool.read_beside`), and the pools' last connection waits for the end
-  of that one, so the hub never holds more than before.
-- The connections opened before the hub serves, and later those that replace one that reached its age, are warmed.
-  The latter also get the preparation their lane was given (`Lane.prepare`, `agent_hub.device.rehearsal`), so no
-  request does it.
+- A connection that replaces a broken one, or that a borrower waits for, is lent without the warm-up: reads of its
+  own before a borrower gets it made whole requests slower (V16.PR4284 of the hub call inventory). The connections
+  opened before the hub serves, and later those that replace one that reached its age, are warmed. The latter also get
+  the preparation their lane was given (`Lane.prepare`, `agent_hub.device.rehearsal`), so no request does it.
 
 The pools stay psycopg_pool's: they decide how many connections there are and ask for each one. They ask through the
 connection class (`ServedConnection.connect`), which waits here for its turn. All of it is the public interface of
@@ -101,22 +97,12 @@ class ServedConnection(TimedConnection):
 
 
 class Opener:
-    """The thread of the module docstring. `warm` and `cold` set up a new connection with and without the warm-up;
-    `cold` also gets a function that says whether a borrower waits. `beside` reads the catalogs on a connection that is
-    closed afterwards (`_read_beside`). The hub calls `serve` once its pools are open and `stop` before it closes
-    them."""
+    """The thread of the module docstring. `warm` and `cold` set up a new connection with and without the warm-up. The
+    hub calls `serve` once its pools are open and `stop` before it closes them."""
 
-    def __init__(
-        self,
-        *,
-        warm: Callable[[Connection], None],
-        cold: Callable[[Connection, Callable[[], bool]], None],
-        beside: Callable[[Connection], None] | None = None,
-    ) -> None:
+    def __init__(self, *, warm: Callable[[Connection], None], cold: Callable[[Connection], None]) -> None:
         self.warm = warm
         self.cold = cold
-        self.beside = beside
-        self._helper: threading.Thread | None = None
         self.lanes: list[Lane] = []
         self.serving = False
         self.stopped = threading.Event()
@@ -159,8 +145,6 @@ class Opener:
         self._notify()
         if self.thread.is_alive():
             self.thread.join(timeout)
-        if self._helper is not None:
-            self._helper.join(timeout)
 
     def _notify(self) -> None:
         with suppress(OSError):  # full: the thread wakes anyway; closed: it has ended
@@ -191,8 +175,6 @@ class Opener:
         now = time.monotonic()
         if lane is None:
             self._watch(None)
-        elif self._full():
-            self._watch(STEP_SECONDS)
         elif now >= self._due or (now >= self._look and lane.waiting):
             self._open(lane)
         elif now < self._look:
@@ -208,50 +190,13 @@ class Opener:
             return asking[0] if asking else None
         return min(asking, key=lambda lane: (-lane.waiting, lane.stat("pool_available")))
 
-    def _wanted(self) -> bool:
-        """Whether a borrower of any lane waits: this one thread opens the connections of all of them."""
-        return any(lane.waiting for lane in self.lanes)
-
-    def _full(self) -> bool:
-        """Whether one more connection beside that of `_read_beside` would exceed what the pools hold together."""
-        if self._helper is None or not self._helper.is_alive():
-            return False
-        most = sum(lane.pool.max_size for lane in self.lanes if lane.pool is not None)
-        return sum(len(lane.connections) for lane in self.lanes) + 1 >= most
-
-    def _read_beside(self, connect: Callable[[], Connection]) -> None:
-        """Run `beside` in a thread on a connection of its own, which `connect` opens and which is closed at the end: a
-        borrower that waits gets the first connection at once, and its first statement finds in the memory of the
-        database what this one has read by then. An error of it costs that gain alone."""
-        beside = self.beside
-        if beside is None or (self._helper is not None and self._helper.is_alive()):
-            return
-
-        def read() -> None:
-            try:
-                connection = connect()
-                try:
-                    beside(connection)
-                finally:
-                    connection.close()
-            except Exception as error:
-                LOG.info("reading the catalogs beside the first connection ended: %s", error)
-
-        self._helper = threading.Thread(target=read, name="agent-hub-catalogs", daemon=True)
-        self._helper.start()
-
     def _open(self, lane: Lane) -> None:
         connect, answer = lane.asked[0]
         cold = self.serving and (lane.broken > 0 or lane.waiting > 0)
         connection: Connection | None = None
         try:
             connection = connect()
-            if cold:
-                if not any(known.connections for known in self.lanes) and self._wanted():
-                    self._read_beside(connect)
-                self.cold(connection, self._wanted)
-            else:
-                self.warm(connection)
+            (self.cold if cold else self.warm)(connection)
             if lane.prepare is not None and not cold:
                 lane.prepare(connection)
         except Exception as error:

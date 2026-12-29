@@ -256,7 +256,7 @@ def test_the_warm_up_passes_a_locked_table_without_waiting(
     with owner.transaction():
         owner.execute("LOCK TABLE hub.principal IN ACCESS EXCLUSIVE MODE")
         begun = time.perf_counter()
-        opener = Opener(warm=pool_module.configure_warm, cold=pool_module.configure_cold)
+        opener = Opener(warm=pool_module.configure_warm, cold=pool_module.configure)
         opener.start()
         pool = pool_module._open(
             parse_connection_string(migrated_db.writer_url),
@@ -427,57 +427,6 @@ def test_the_warm_up_plans_every_hub_table_in_statements_of_its_batch(
     parts = [query for query in sent if query.startswith("DO $warm$")]
     assert tables > pool_module.WARM_BATCH
     assert parts == [pool_module.warm_part(offset) for offset in range(0, tables, pool_module.WARM_BATCH)]
-
-
-def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db: HubDatabase) -> None:
-    """After a restart of the database under a running hub a connection gets `COLD_READS` and no part of the warm-up:
-    statements of their own read the system catalogs, not the borrower's first one (ADR-1191). The connection is idle
-    and has the hub's settings, also when the lock of a table is held: it waits no longer than `WARM_LOCK_TIMEOUT`."""
-    sent: list[str] = []
-
-    class Cursor(psycopg.Cursor[Any]):
-        def execute(self, query: Any, *args: Any, **named: Any) -> Any:
-            sent.append(str(query))
-            return super().execute(query, *args, **named)
-
-    with psycopg.connect(migrated_db.owner_url) as holder:
-        for locked in (False, True):
-            if locked:
-                holder.execute("LOCK TABLE hub.task IN ACCESS EXCLUSIVE MODE")
-            sent.clear()
-            with pytest.MonkeyPatch.context() as patch, psycopg.connect(migrated_db.writer_url) as connection:
-                patch.setattr(pool_module, "TimedCursor", Cursor)
-                pool_module.configure_cold(connection, lambda: False)
-                assert sent == [pool_module.SESSION, *pool_module.COLD_READS]
-                assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
-                assert not connection.autocommit
-                assert connection.execute("SHOW lock_timeout").fetchone() == ("0",)
-                connection.rollback()
-                read_alone = [read for read in pool_module.COLD_READS if "EXPLAIN" not in read]
-                assert len(read_alone) == len(pool_module.COLD_READS) - 2
-                for read in read_alone:  # also while the table is locked: only the two plans need its lock
-                    pool_module._session(connection, read)
-        holder.rollback()
-    with pytest.MonkeyPatch.context() as patch, psycopg.connect(migrated_db.writer_url) as connection:
-        patch.setattr(pool_module, "TimedCursor", Cursor)
-        for before in (0, 2):  # a borrower waits at once, or from the third read on: no read begins any more
-
-            def wanted(most: int = before) -> bool:
-                return len(sent) > most
-
-            sent.clear()
-            pool_module.configure_cold(connection, wanted)
-            assert sent == [pool_module.SESSION, *pool_module.COLD_READS][: before + 1]
-        sent.clear()
-        pool_module.read_beside(connection)
-        assert sent == [pool_module.SESSION, *reversed(pool_module.COLD_READS[:-2])]
-    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
-    try:
-        assert pool.opener is not None
-        assert pool.opener.cold is pool_module.configure_cold
-        assert pool.opener.beside is pool_module.read_beside
-    finally:
-        pool.close()
 
 
 def test_the_warm_up_leaves_a_locked_table_cold_instead_of_waiting(migrated_db: HubDatabase) -> None:
