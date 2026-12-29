@@ -6,6 +6,7 @@ login of this device (keeping name, note and use) and re-sealed under the newest
 from __future__ import annotations
 
 import asyncio
+import functools
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -1136,25 +1137,42 @@ def test_a_record_the_owners_list_no_longer_names_is_gone_under_its_owner_too(
 
 @EVERY_KIND
 @EITHER_CACHE
+@pytest.mark.parametrize("held", [False, True], ids=["new", "held"])
 @pytest.mark.parametrize("stored", [False, True], ids=["read-under-way", "being-stored"])
-def test_a_first_read_that_began_before_a_list_without_the_record_stores_nothing(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, stored: bool
+def test_a_read_that_began_before_a_list_without_the_record_stores_nothing(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, stored: bool, held: bool
 ) -> None:
-    """This device held no copy the list could have removed. The list comes while the answer is on its way, or right
-    when the transaction that stores it ends, unseen by whoever looked for copies."""
+    """The list comes while the answer is on its way, or right when the transaction that stores it ends, unseen by
+    whoever looked for copies. Whether this device `held` the login before or not, nothing stays; the sessions that hold
+    it hear of it, by the listeners of a purge or, for a further record of the first program, by the pool."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
         client, taken = cache._sync(env.context).client, cache.taken
         request = client.request
-        record = hub.add(RELEASED, owner=ALICE, kind=kind, primary=primary)
+        record, hub.state_api = hub.add(RELEASED, owner=ALICE, kind=kind, primary=primary), 9
+        purged: list[tuple[str, str, str | None]] = []
+        syncs: list[asyncio.Task[bool]] = []
+
+        async def told(owner: str, of: str, gone: str | None) -> None:
+            purged.append((owner, of, gone))
+
+        cache.subscribe(env.context, told)
+        read = functools.partial(_read, env, record, kind, primary=primary)
+        if held:
+            assert await read() == 1
 
         async def late(*args: Any, **options: Any) -> Any:
             answer = await request(*args, **options)
             monkeypatch.setattr(client, "request", request)
             hub.served.clear()
             env.hub.records.pop((ALICE, kind), None)
-            assert await subscriptions.sync_owner(env.context, ALICE, kind) is True
+            if held and primary:  # the list waits for the read under way before it asks for the owner again
+                syncs.append(asyncio.create_task(subscriptions.sync_owner(env.context, ALICE, kind)))
+                while not cache._lists(env.context):
+                    await asyncio.sleep(0)
+            else:
+                assert await subscriptions.sync_owner(env.context, ALICE, kind) is True
             return answer
 
         async def ending(*args: Any) -> bool:
@@ -1168,9 +1186,39 @@ def test_a_first_read_that_began_before_a_list_without_the_record_stores_nothing
             monkeypatch.setattr(client, "request", late)
         with pytest.raises(RecordRefused, match="version_conflict"):
             await (cache.fetch(env.context, ALICE, kind) if primary else subscriptions.fetch(env.context, record, kind))
+        await asyncio.gather(*syncs)
         assert ALICE in cache.unread(env.context)
         for own in (True, False):
             assert await _held(env, record, kind, primary=own) is None
+        assert (record in [gone for *_, gone in purged]) is ((held or stored) and (primary or kind != KIND))
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_a_login_stored_while_the_owners_list_is_on_its_way_stays(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The list was made before the login, so it does not name it, and the owner cannot be read right then."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        hub.state_api, record = 9, uuid7()
+        hub.add(RELEASED, owner=ALICE, kind=kind)
+        client = cache._sync(env.context).client
+        request = client.request
+
+        async def late(*args: Any, **options: Any) -> Any:
+            answer = await request(*args, **options)
+            monkeypatch.setattr(client, "request", request)
+            await _take_login(env, hub, record, kind, RELEASED, at=(1, 0, True))
+            env.hub.get_refusals.append((503, {"error": "unavailable"}))
+            return answer
+
+        monkeypatch.setattr(client, "request", late)
+        await subscriptions.sync_owner(env.context, ALICE, kind)
+        assert await _held(env, record, kind, primary=True) == 1
+        assert ALICE in cache.unread(env.context)
 
     run(store_dsn, body)
 

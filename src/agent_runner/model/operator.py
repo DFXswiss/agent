@@ -605,9 +605,10 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str, *,
     """Read one listed shared subscription into the pool; True when it is an entry now. A token that expired is never
     handed out again from the device's copy: the record is fetched from the hub first (a renewal on another device
     whose hint this device missed, HOT-26); while the hub has nothing newer the entry stays out. Neither is one of a
-    login this device knows a newer one of an entry (`_present_login`). An entry whose login is no longer the present
-    one leaves the pool before the record is read again, so a cancelled read leaves no withdrawn token behind. `again`:
-    the second and last read of a record that changed while its author was checked."""
+    login this device knows a newer one of an entry (`_present_login`). An entry whose login this
+    device knows to be no longer the present one leaves the pool before the record is read again. The entry of a login
+    the copy already replaced gives way once that copy is opened, or leaves when the opening fails or is cancelled.
+    `again`: the second and last read of a record that changed while its author was checked."""
     name = SHARED_PREFIX + record_id
     found = await _present_login(context, pool, record_id)
     if found is None or found.owner != owner or found.primary:

@@ -988,6 +988,11 @@ async def fetch(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
         return None
+    if unlisted(context, record, asked):  # the list came while the transaction ended, so its reader saw no copy
+        unread(context).add(owner)
+        await purge(context, owner, kind, record_id=str(record["header"]["id"]))
+        _line(context, f"record_refused owner={owner} kind={kind} code=version_conflict")
+        raise RecordRefused("version_conflict")
     await _stored(context, owner, kind)
     return record
 
@@ -1000,8 +1005,7 @@ async def _fetched(context: Any, owner: str, kind: str, record: dict[str, Any], 
         async with session(context.pool) as conn, conn.transaction():
             take = functools.partial(_take_fetched, context, conn, owner, kind, record)
             stored = await taken(context, conn, record, take, asked)
-        # raised once the transaction is stored, which wrote the record into no cache
-        if not stored or await left_meanwhile(context, record, asked):
+        if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict")
         settled(context, owner, kind)
         answered(context, owner, str(header["id"]), kind, asked)
@@ -1168,31 +1172,12 @@ def listed(context: Any, owner: str, kind: str, ids: Iterable[str]) -> None:
 
 def unlisted(context: Any, record: Mapping[str, Any], asked: Asked) -> bool:
     """A list of the owner that came after the fetch `asked` began does not name the subscription `record`: the answer
-    may be from before its deletion. One stored after the list was made is refused as well and costs one more read."""
+    may be from before its deletion. One stored after the list was made is refused as well and costs one more read.
+    Asked before the answer is cached (`_passed_by`) and once more when it is, outside the lock of the fetch: whoever
+    judged a list that came in between did not see the copy, so the fetch purges it, with the listeners of a purge."""
     header = record["header"]
     order, ids = _lists(context).get((str(header["owner"]), str(header["kind"])), (0, frozenset[str]()))
     return order > asked.order and str(header["id"]) not in ids
-
-
-async def left_meanwhile(context: Any, record: Mapping[str, Any], asked: Asked) -> bool:
-    """Such a list came while the transaction that cached `record` ended (`taken`), so whoever judged the list did not
-    see the copy: it leaves both caches again, and the owner is read with the next reconcile. No listener is called,
-    since nobody was told of this login yet. After the transaction, under the lock of the fetch."""
-    if _generation_id(record) is None or not unlisted(context, record, asked):
-        return False
-    header, sig = record["header"], signature(record)
-    unread(context).add(str(header["owner"]))
-    async with session(context.pool) as conn, conn.transaction():
-        await lock_generation(conn, record)
-        await conn.execute(
-            "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s AND record->>'sig' = %s",
-            (header["owner"], header["kind"], sig),
-        )
-        await conn.execute(
-            "DELETE FROM runner.subscription_cache WHERE id = %s AND record->>'sig' = %s", (header["id"], sig)
-        )
-        await note_gone(conn, record)
-    return True
 
 
 def _verified(context: Any) -> dict[tuple[str, str], int]:

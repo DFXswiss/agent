@@ -348,7 +348,7 @@ async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription 
             found = await _fetched(context, record_id, kind, answer, asked)
     if gone:
         await _after_removal(context, owner, record_id, kind)
-    return await _told(context, found, kind)
+    return await _told(context, found, kind, asked)
 
 
 async def _removed(context: Any, record_id: str, kind: str) -> str | None:
@@ -442,7 +442,7 @@ async def fetch_named(context: Any, record_id: str) -> Subscription | None:
             found = await _fetched(context, record_id, kind, answer, asked)
     for kind, owner in gone.items():
         await _after_removal(context, owner, record_id, kind)
-    return None if found is None else await _told(context, found, kind)
+    return None if found is None else await _told(context, found, kind, asked)
 
 
 def _under_owner(found: Subscription, kind: str) -> bool:
@@ -450,9 +450,18 @@ def _under_owner(found: Subscription, kind: str) -> bool:
     return found.primary and kind != KIND
 
 
-async def _told(context: Any, found: Subscription | None, kind: str) -> Subscription | None:
+async def _told(context: Any, found: Subscription | None, kind: str, asked: cache.Asked) -> Subscription | None:
     """`found`, once the listeners of a stored record heard of a primary one of the second program, as after
-    `cache.fetch`; not under the lock of the fetch."""
+    `cache.fetch`; not under the lock of the fetch. `RecordRefused` for one a list of the owner no longer named while
+    it was stored (`cache.unlisted`): it is purged again."""
+    if found is not None and cache.unlisted(context, found.record, asked):
+        cache.unread(context).add(found.owner)
+        if _under_owner(found, kind):
+            await cache.purge(context, found.owner, kind, record_id=found.id)
+        else:
+            await purge(context, found.id, kind)
+        _line(context, f"record_refused id={found.id} code=version_conflict")
+        raise RecordRefused("version_conflict", primary_of=found.owner if found.primary else None)
     if found is not None and _under_owner(found, kind):
         await cache._stored(context, found.owner, kind)
     return found
@@ -474,7 +483,6 @@ async def _fetched(
             async with session(context.pool) as conn, conn.transaction():
                 take = functools.partial(_take, context, conn, found, kind, asked)
                 stored = await cache.taken(context, conn, found.record, take, asked)
-            stored = stored and not await cache.left_meanwhile(context, found.record, asked)
             if stored and under_owner:
                 cache.settled(context, owner, kind)
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
@@ -660,6 +668,7 @@ async def sync_listed(
     does not serve (`_served`), which is asked when the list would purge a record or is a `proof`."""
     first = kind == KIND
     query = f"{LIST_TARGET}?owner_id={owner}" + ("" if first else f"&kind={kind}")
+    asked = cache.asking(context)
     try:
         answer = await cache._sync(context).client.request("GET", query)
         listed, primary = _listed(owner, answer)
@@ -683,7 +692,10 @@ async def sync_listed(
     for record_id in sorted(set(held) - set(listed)):
         await purge(context, record_id, kind)
     if under is not None and str(under[1]["header"]["id"]) not in listed:
-        await _gone_at_owner(context, str(under[1]["header"]["id"]), kind)  # the same login under its owner
+        if cache.settled_after(context, owner, kind, asked):  # maybe stored after the list was made: the next one tells
+            cache.unread(context).add(owner)
+        else:
+            await _gone_at_owner(context, str(under[1]["header"]["id"]), kind)  # the same login under its owner
     for record_id, version in sorted(listed.items()):
         if not first and record_id in primary:
             if record_id in held:
