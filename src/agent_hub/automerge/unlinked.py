@@ -113,7 +113,7 @@ def head_asked(repo: LiteralString) -> LiteralString:
 
 LEFT_SECONDS = 60.0
 """How long the hub's pass leaves a pull request it decided without asking the executor on the same build of its facts
-(`LEFT`), as `hubdecide.TRIED_SECONDS` leaves a link."""
+(`LEFT`), as `hubdecide.TRIED_SECONDS` lets a pull request with links wait in `hubdecide.WAITING`."""
 LEFT_MAX = 20_000
 """The memory bound of `LEFT`: at the bound it is emptied, which costs only a decision more."""
 LEFT: dict[tuple[UUID, int], tuple[datetime, datetime]] = {}
