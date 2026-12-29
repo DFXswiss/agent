@@ -1317,8 +1317,8 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    The web's own store of a pasted login of the second program, which the person makes for the own sessions, seals it with the name it keeps as well.
    A choice of the use ends that permission together with the mark.
    Without a use a record of the first program with a name or a note is refused: a further one whose owner has not chosen its use looks the same, and no primary one with a name is older than this decision.
+   A refused record is still measured and renewed; its owner chooses its use again, which makes it a further one, and logs in anew for the own sessions.
    One of the second program without a use still serves, because primary ones with a name and without a use are in use; this difference ends when no such record is left.
-   Such a record is still measured and renewed; its owner chooses its use again, which makes it a further one, and logs in anew for the own sessions.
 2. **The agent tool changes it by its ID**: `mailbox`, `rename`, `note`, `logout` and `login` take the primary record of either program.
    The write goes to the endpoint of its kind, and an edit that leaves the login alone says so (`same_login`).
 3. **A login without an ID takes the record's own mailbox and address**, for both programs by one rule, and keeps its name, note, use and mailbox.
