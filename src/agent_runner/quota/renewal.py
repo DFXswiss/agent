@@ -684,7 +684,9 @@ class Renewer:
                 marked = {name: value for name, value in body.items() if name not in ("token", "refresh_token")}
                 marked["relogin"] = RELOGIN
                 try:
-                    stored = await _write(self.context, current, marked)
+                    stored = None  # never over a login from before the record was stored again: read once more
+                    if not await ended(self.context, current.record):
+                        stored = await _write(self.context, current, marked)
                 except CredentialUnavailable as exc:
                     if not (current.primary and exc.code == REPLACED):
                         raise

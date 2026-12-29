@@ -969,6 +969,8 @@ Two people with one subscription each could therefore not lend it, while a secon
    A repeat of the stored bytes seals no use, so it is `409 version_conflict` while the record has its mark.
    The web saves a release only with at least one place chosen; to serve nobody is the choice "only measure".
    The empty use ("only measure") serves nobody.
+   With the preference `auto` an own API key comes before a subscription whose use names organizations alone, and is charged while it is free.
+   The order of [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (own subscription, own API key, the organization's subscriptions) does not change.
 3. The change itself loses nothing: the login stays in the record, the newest reading and the marks of a used-up quota that hold go with it (`agent_hub.subscriptions.store.carry`, `agent_hub.models.limits.carry`).
    A block is not taken over, because every new version of a record ends one.
 4. No renewal on a device holds this write back: a claim is for devices alone ([ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) section 2).
