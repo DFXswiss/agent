@@ -2384,10 +2384,10 @@ async def _files_moved(
     `database_notice.judge`), need nothing more. Else the comparison of the new base's SHA with the head
     (`GET …/compare/{base}...{head}`, kept in `SETTLED` for the pair, so one request per new base and head) must name
     exactly the judged files; one that does not read, names another number of files or more than one page holds
-    (`COMPARE_FILES`) moves the build, and the next build judges the new list. An entry out of form (`_formed`) on either
-    side moves it as well, also where both sides name the same one: it proves no file (Review 2 of #4212). The build
-    hands only a list without such an entry (`_judged_files`), so its own answer never moves it again and again. Only a
-    build whose base the notice's rule selects asks this; any other repository asks nothing more."""
+    (`COMPARE_FILES`) moves the build, and the next build judges the new list. An entry out of form (`_formed`) on
+    either side moves it as well, also where both sides name the same one: it proves no file (Review 2 of #4212). The
+    build hands only a list without such an entry (`_judged_files`), so its own answer never moves it again and again.
+    Only a build whose base the notice's rule selects asks this; any other repository asks nothing more."""
     moved = _obj(again.get("base")).get("sha")
     if files is None or moved == _obj(pull.get("base")).get("sha"):
         return False
@@ -2714,8 +2714,8 @@ _OWED = (
 )
 """The repository `r` owes the mark of the judged evidence (`evidence_owed`): one of the constant names of
 `light.PLATFORM`, in lower case as `platform_runs` compares them, or one a rule of the notice selects now
-(`mergerules.NOTICED`, read once per statement; Review 2 of #4212). Asked only of kept facts without a mark (`_UNMARKED`), so the facts of
-every other repository stay as they are."""
+(`mergerules.NOTICED`, read once per statement; Review 2 of #4212). Asked only of kept facts without a mark
+(`_UNMARKED`), so the facts of every other repository stay as they are."""
 _UNMARKED = (
     f"(f.facts IS NOT NULL AND CASE WHEN jsonb_exists(f.facts, '{EVIDENCE_CHECK}')"
     f" THEN (f.facts ->> '{EVIDENCE_CHECK}') IS DISTINCT FROM '{EVIDENCE_VERSION}' ELSE {_OWED} END)"

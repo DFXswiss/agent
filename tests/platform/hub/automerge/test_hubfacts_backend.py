@@ -995,7 +995,8 @@ def test_a_newer_entry_of_an_unidentified_creator_leaves_the_aggregate_unread(
 def test_an_unidentified_entry_below_the_controllers_newest_one_changes_nothing(rules: JudgedRules) -> None:
     """Only an entry above the controller's newest status is unproven; one below it is older and decides nothing, and
     an entry readably of another account is passed over as before."""
-    foreign, bot = posted("success", login="someone-else", ident=90), posted("success", login="other-app[bot]", ident=85)
+    foreign = posted("success", login="someone-else", ident=90)
+    bot = posted("success", login="other-app[bot]", ident=85)  # a bot's login is a login as well
     listed = [foreign, bot, posted("success", ident=80), unidentified("failure", 70)]
     facts, faults = built_with_faults(listing(finished(), listed))
     assert (facts["checks"], held(facts), faults) == ("success", [], [])

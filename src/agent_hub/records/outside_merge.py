@@ -312,9 +312,9 @@ def _word(blockers: object) -> str:
 
 
 def facts_of(row: Any, now: datetime, repo: str | None = None) -> Facts | None:
-    """The `Facts` of the row's build (module docstring, step 2) of `repo` (None where the caller names none); None while
-    it has no build of its current head without a failure, younger than `hubfacts.MAX_AGE_S` and after the row's last
-    change, or while the build lacks the evidence the current one would judge (`hubfacts.evidenced`, Review 2 of
+    """The `Facts` of the row's build (module docstring, step 2) of `repo` (None where the caller names none); None
+    while it has no build of its current head without a failure, younger than `hubfacts.MAX_AGE_S` and after the row's
+    last change, or while the build lacks the evidence the current one would judge (`hubfacts.evidenced`, Review 2 of
     #4212): a mark of another version never counts. Such a repository takes no rule of the notice (`_build`) and its
     light checks are no platform's, so it owes no mark, and a build of the current hub writes none for it."""
     state, head, built, _base, kept, failure, built_at, updated_at = row[:8]
