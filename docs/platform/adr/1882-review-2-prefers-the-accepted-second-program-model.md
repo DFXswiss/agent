@@ -1049,7 +1049,7 @@ It writes only over the record in the state it compared, as every write since "A
 A record that names no address gets the login's, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
 The tool stores it sealed for the person and all the person's organizations before it replaces the record, in as many requests as that takes, each bound to the version and the signature of the record it read.
 The write itself then names no address, since one that does ends every stored address and names at most 50 organizations; a refused request leaves the record as it was.
-A write by the kind has to bring the address, so the tool stores it for the organizations beyond the first 50 right after it (`addresses_incomplete` when that fails; `agent-platform subscriptions addresses` stores the ones still due).
+A write by the kind and a move back to a person have to bring the address, so the tool stores it for the organizations beyond the first 50 right after it (`addresses_incomplete` when that fails; `agent-platform subscriptions addresses` stores the ones still due).
 A record whose body names no address is known by the one the hub keeps beside it, and only while it is the record the hub kept that one for.
 The list names a version and no signature, so the tool reads the list after the record and the record once more after the list, and compares again from the start when the signature changed.
 Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.

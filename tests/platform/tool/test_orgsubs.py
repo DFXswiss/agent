@@ -17,7 +17,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, ValidationError
 
 from agent_hub.http.handlers import pointers
-from agent_platform import orgsubs, sublist, subscriptions
+from agent_platform import orgsubs, subaddresses, sublist, subscriptions
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import body_json
@@ -99,6 +99,8 @@ class Hub:
         """The user's further records of that kind, which only a hub with the one list names."""
         self.knows_signature = True
         """False: a hub from before `expected_sig`, which refuses that field of an item."""
+        self.address_puts: list[tuple[str, Json]] = []
+        """The addresses stored beside a record on their own (`PUT /v1/subscriptions/{id}/addresses`), by its ID."""
         self.uses: dict[str, Json | None] = {}
         """The `use` the last write of an item named, by record; None for an item without one."""
         self.renewal: Callable[[Json], Json] | None = None
@@ -239,6 +241,9 @@ class Hub:
             return self.jobs[path.rsplit("/", 1)[1]]
         if method == "PUT" and "/items/" in path:
             return self._item(path, body)
+        if method == "PUT" and path.endswith("/addresses"):
+            self.address_puts.append((path.split("/")[3], body))
+            return {"written": len(body["addresses"]), "unchanged": 0}
         if (method, path) == ("GET", "/v1/me/github-identities"):
             identities = [self._identity(rid) for rid in self.company]
             if self.own_identity is not None:
@@ -690,6 +695,26 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.uses == {rid: use if pool else {"pool": False, "orgs": []}}
     assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
+
+
+def test_a_move_back_stores_the_address_for_every_organization_of_the_person(
+    account: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The item names the most organizations one request takes; the person's others follow, bound to the moved record.
+    A move to the organization names that one alone."""
+    other = "0193002d-0000-7000-8000-0000000000d2"
+    monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
+    monkeypatch.setattr(subaddresses, "own_orgs", lambda _account: [account.org, other])
+    monkeypatch.setattr(subaddresses, "_epoch", lambda _account, _org: 1)
+    monkeypatch.setattr(subaddresses.Opener, "key", lambda _opener, _org, _epoch: account.member_key)
+    rid = account.own("seat@example.com")
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    assert account.hub.address_puts == []
+    orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    [(record_id, sent)] = account.hub.address_puts
+    held = account.hub.records[rid]
+    assert (record_id, sent["version"], sent["sig"]) == (rid, held["header"]["version"], held["sig"])
+    assert ([item["org_id"] for item in sent["addresses"]], "address" in sent) == ([other], False)
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])

@@ -405,7 +405,11 @@ pass its contract, is not named: nothing of it is written."""
 
 def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
     """The caller's address entries and the `Read` of each own record, of either provider, opened with its `CK`
-    (`subscriptions.overview` names only a record whose body its contract admits exactly)."""
+    (`subscriptions.overview` names only a record whose body its contract admits exactly). The entry of a record that
+    names no address is read again after the record was opened: the list names a version and no signature, so an earlier
+    entry may keep the address of a record deleted and created again under the ID since. A record that changes after it
+    was opened has another signature, and the hub refuses the write, which names the opened one. A record that is gone
+    by then has no entry."""
     from agent_platform import sublist, subscriptions  # noqa: PLC0415 - both name subscriptions by this module
 
     entries = _entries(sublist.mine(account), "own_addresses")
@@ -419,13 +423,20 @@ def _own_emails(account: Any) -> tuple[list[dict[str, Any]], Opened]:
                 continue
             email = item.get("email") if is_address(item.get("email")) else None
             emails[record_id] = (*versions[record_id], email, item.get("address_fallback"))
+    nameless = {record_id for record_id, read in emails.items() if read[2] is None}
+    if nameless:
+        later = stored_entries(sublist.mine(account), "own_addresses")
+        current = [entry if entry["id"] not in nameless else later.get(entry["id"]) for entry in entries]
+        entries = [entry for entry in current if entry is not None]
     return entries, emails
 
 
 def _org_emails(account: Any, org: str) -> tuple[list[dict[str, Any]], Opened]:
     """The organization's address entries and the `Read` of each of its records, of either provider, all from one answer
     and opened with the organization's credential key (`subscriptions.open_own` checks the signed owner and kind, the
-    author and the body), as the kind its address entry names: a record signed as another kind is not opened. Also of a
+    author and the body), as the kind its address entry names: a record signed as another kind is not opened. The hub
+    reads the records before the addresses, so an address of a later record meets the signature of the opened one, and
+    the hub refuses the write. Also of a
     record the list does not name yet for want of its address (ADR-1892 section 6e). A record that does not open, or
     whose body its contract does not allow exactly, is left out: it is never taken for one without an address."""
     from agent_platform import sublist, subscriptions  # noqa: PLC0415 - both name subscriptions by this module

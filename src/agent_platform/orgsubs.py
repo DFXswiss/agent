@@ -872,6 +872,8 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
                 continue
             subscriptions.explain(error)
             raise
+        if target is not None:  # the person's organizations beyond the ones a single write names
+            subaddresses.store_beyond(account, record_id, (version + 1, str(record["sig"])), email, named)
         return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
 
 
