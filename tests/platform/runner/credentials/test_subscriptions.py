@@ -21,11 +21,11 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs import audit
 from agent_runner.quota.reader import QuotaOptions
 from agent_runner.sessions import service as session_service
-from agent_runner.sync.http import HubRefusal
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from .identity_kit import ORG_A
 from .kit import ALICE, BOB, WALL, Env, Stored, ck, kit_env, make_record, ms, opened_addresses, seal_request
-from .subscription_kit import EVERY_KIND, KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
+from .subscription_kit import EVERY_KIND, KIND, PROGRAM_KIND, Served, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 
@@ -708,7 +708,7 @@ async def _write_over(
     """This device seals `body` over the login the hub holds and stores it, under the owner or by the record's ID."""
     held = hub.served[record].record
     version = int(held["header"]["version"])
-    sealed = await cache.seal(env.context, ALICE, kind, record, version=version, body=body)
+    sealed = await cache.seal(env.context, ALICE, kind, record, version=version, body=body, over=held["sig"])
     if primary:
         stored = await cache.put_renewal(env.context, ALICE, kind, sealed, version, sig=held["sig"])
     else:
@@ -734,17 +734,18 @@ def test_a_login_that_arrives_while_a_write_runs_stays(
 ) -> None:
     """Another device stores version 6 right after this device's write of version 5, with a clock that is behind. The
     other cache reads it before the write is answered: the write takes the place of what this device knew before it, and
-    the owner is read again."""
+    the owner is read again. Until then the written login serves nobody, since the later one may withdraw a release."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
         env.hub.renewers.add(ALICE)
-        record, send = uuid7(), cache.send_expecting
+        record, send, written = uuid7(), cache.send_expecting, list[dict[str, Any]]()
         _offer(hub, record, kind, 4, at=0, primary=primary)
         assert await _read(env, record, kind, primary=primary) == 4
 
         async def answered_late(*args: Any, **options: Any) -> Any:
             answer = await send(*args, **options)
+            written.append(args[1]["record"])
             _offer(hub, record, kind, 6, at=-10, primary=not primary)
             assert await _read(env, record, kind, primary=not primary) == 6
             return answer
@@ -755,6 +756,19 @@ def test_a_login_that_arrives_while_a_write_runs_stays(
         held = [await _held(env, record, kind, primary=read) for read in (primary, not primary)]
         assert held == [5, 6]
         assert ALICE in cache.unread(env.context)
+        present = hub.served[record].record
+        async with env.pool.connection() as conn:
+            assert await cache.superseded(conn, written[-1])
+            assert not await cache.superseded(conn, present)
+        env.hub.records[(ALICE, kind)] = present
+        hub.served[record] = Served(ALICE, primary, present)
+        env.hub.get_refusals.append((503, {"error": "unavailable"}))
+        hub.refusals[record] = 503, {"error": "unavailable"}
+        with pytest.raises((CredentialUnavailable, HubRefusal)):
+            await _serving(env, record, kind, primary=primary)
+        env.hub.get_refusals.clear()
+        hub.refusals.clear()
+        assert await _serving(env, record, kind, primary=primary) == present
 
     run(store_dsn, body)
 
@@ -786,10 +800,114 @@ def test_a_write_over_a_former_version_keeps_the_withdrawal_in_mind(store_dsn: s
         assert await _write_over(env, hub, record, kind, released, primary=primary) == 5
         assert hub.opened(record) == withdrawn
         assert await _held(env, record, kind, primary=not primary) is None
-        again = await cache.seal(env.context, ALICE, kind, record, version=5, body=released)
+        over = hub.served[record].record["sig"]
+        again = await cache.seal(env.context, ALICE, kind, record, version=5, body=released, over=over)
         assert await cache.open_record(env.context, ALICE, kind, again) == released
         assert await then(released, 6, 8, own=primary)
         assert not await then(withdrawn, 7, 10, own=primary)
+
+    run(store_dsn, body)
+
+
+async def _serving(env: Env, record: str, kind: str, *, primary: bool) -> dict[str, Any]:
+    """The sealed record a session would be served by: the owner's one or the one by the ID."""
+    if primary:
+        async with cache.opened_copy(env.context, ALICE, kind) as (found, _body):
+            return found
+    copy = await subscriptions.present(env.context, record, kind)
+    assert copy is not None
+    return dict(copy.record)
+
+
+RELEASED = subscription_body(use={"pool": True, "orgs": [ORG_A, ALICE]})
+WITHDRAWN = subscription_body(use={"pool": False, "orgs": [ALICE]})
+
+
+async def _take_login(
+    env: Env, hub: SubscriptionHub, record: str, kind: str, login: dict[str, Any], *, at: tuple[int, float, bool]
+) -> dict[str, Any]:
+    """The hub serves `login` at `(version, time, primary)` and this device reads it; the sealed record."""
+    version, time, own = at
+    hub.add(login, owner=ALICE, kind=kind, primary=own, version=version, record_id=record, ts=WALL + time)
+    assert await _read(env, record, kind, primary=own) == version
+    return hub.served[record].record
+
+
+@EVERY_KIND
+@EITHER_CACHE
+def test_only_the_very_login_written_over_lifts_a_withdrawal(store_dsn: str, kind: str, primary: bool) -> None:
+    """Version 7 withdrew the release, the hub went back to version 4, and this device wrote version 5 over it. A
+    renewal that still waits was made of another version 5, from before the withdrawal: it signs no release anew, and
+    one of the written version 5 may."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        record = uuid7()
+        waiting = await _take_login(env, hub, record, kind, RELEASED, at=(5, 5, primary))
+        await _take_login(env, hub, record, kind, WITHDRAWN, at=(7, 10, not primary))
+        await (cache.purge(env.context, ALICE, kind) if primary else subscriptions.purge(env.context, record, kind))
+        await _take_login(env, hub, record, kind, RELEASED, at=(4, 4, primary))
+        assert await _write_over(env, hub, record, kind, RELEASED, primary=primary) == 5
+        written = hub.served[record].record
+        for over, use in ((waiting, WITHDRAWN["use"]), (written, RELEASED["use"])):
+            sealed = await cache.seal(env.context, ALICE, kind, record, version=5, body=RELEASED, over=str(over["sig"]))
+            assert (await cache.open_record(env.context, ALICE, kind, sealed))["use"] == use
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
+@pytest.mark.parametrize("learned", ["withdrawal", "reset"])
+@pytest.mark.parametrize("when", ["sealed", "lost-answer"])
+def test_a_write_sealed_before_a_withdrawal_or_a_reset_is_not_sent(
+    store_dsn: str, *, kind: str, primary: bool, learned: str, when: str
+) -> None:
+    """The write was sealed with the release of version 4. Before it is sent, or before it is sent once more after a
+    lost answer, the other cache reads the withdrawal, signed by a clock that is behind, or the record stored again.
+    The hub is back at version 4 then and would take the write: it gets none, and one sealed anew has no release."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        record = uuid7()
+        base = await _take_login(env, hub, record, kind, RELEASED, at=(4, -20, primary))
+        sig = str(base["sig"])
+        sealed = await cache.seal(env.context, ALICE, kind, record, version=4, body=RELEASED, over=sig)
+
+        async def meanwhile(_seconds: float = 0) -> None:
+            version = 7 if learned == "withdrawal" else 1
+            await _take_login(env, hub, record, kind, WITHDRAWN, at=(version, -10, not primary))
+            hub.served[record] = Served(ALICE, primary, base)
+            env.hub.records[(ALICE, kind)] = base
+
+        async def written(record_sealed: dict[str, Any]) -> int | None:
+            if primary:
+                return await cache.put_renewal(env.context, ALICE, kind, record_sealed, 4, sig=sig, words=base)
+            return await subscriptions.put_sealed(
+                env.context, ALICE, record, 4, record_sealed, sig=sig, kind=kind, words=base
+            )
+
+        if when == "sealed":
+            await meanwhile()
+            assert await written(sealed) is None
+        else:
+            sent: list[dict[str, Any]] = []
+
+            async def lost(request: dict[str, Any]) -> dict[str, Any]:
+                sent.append(request)
+                raise HubTransportError("hub_unreachable")
+
+            send = cache.checked(env.context, lost, sealed, sig, base)
+            with pytest.raises(cache._Overtaken):
+                await cache._transient(env.context, lambda: send({}), (0.0,), meanwhile, "write")
+            assert len(sent) == 1
+        assert hub.served[record].record == base
+        if learned == "withdrawal":
+            again = await cache.seal(env.context, ALICE, kind, record, version=4, body=RELEASED, over=sig)
+            assert await written(again) == 5
+            assert hub.opened(record)["use"] == WITHDRAWN["use"]
 
     run(store_dsn, body)
 
@@ -1352,6 +1470,26 @@ def test_a_record_under_an_older_epoch_is_resealed(store_dsn: str) -> None:
         assert f"resealed id={record_id} epoch=2" in env.log()
         broken = found.__class__(found.id, BOB, False, found.version, found.record)
         assert await subscriptions.reseal(env.context, broken) is False
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_no_login_from_before_a_reset_is_sealed_under_the_newest_epoch(store_dsn: str, kind: str) -> None:
+    """The record was stored again without the release, and the hub is back at the former version, which has it."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+        former = await _take_login(env, hub, record, kind, RELEASED, at=(4, -20, False))
+        found = await subscriptions.fetch(env.context, record, kind)
+        assert found is not None
+        await _take_login(env, hub, record, kind, WITHDRAWN, at=(1, -10, False))
+        hub.served[record] = Served(ALICE, False, former)
+        await env.add_ck(epoch=2)
+        env.hub.ck_epoch = 2
+        assert await subscriptions.reseal(env.context, found) is False
+        assert hub.served[record].record == former
 
     run(store_dsn, body)
 

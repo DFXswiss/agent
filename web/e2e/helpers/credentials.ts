@@ -1,7 +1,8 @@
 // WEB-10 calls of the device double (scripts/hub_test_requests.py, scripts/hub_test_metrics.py): answers to device
-// requests (a step may first store the credential the device produces – `github` or `claude_subscription` – as the
-// device, CK-encrypted), subscription quota windows reported by the polling device, and the unassignment of a device
-// by the admin (through the API, as the devices screen would send it) that makes the browser rotate its CK.
+// requests (a step may first store the credential the device produces – `github`, `claude_subscription` or
+// `openai_subscription` – as the device, CK-encrypted), subscription quota windows reported by the polling device, and
+// the unassignment of a device by the admin (through the API, as the devices screen would send it) that makes the
+// browser rotate its CK.
 import { formatTime } from '../../src/core/encoding/time';
 import { buildBatch } from '../../src/core/log/rotation';
 import { epochKey } from '../../src/core/log/state';
@@ -22,7 +23,7 @@ async function post(path: string, body: unknown): Promise<unknown> {
 /** The subscription a login stores. The answer to its code names the login's `subscription_id`: that request is one of
  *  its own and names none. */
 interface StoredSubscription {
-  readonly kind: 'claude_subscription';
+  readonly kind: 'claude_subscription' | 'openai_subscription';
   readonly email: string;
   readonly subscription_id?: string;
 }

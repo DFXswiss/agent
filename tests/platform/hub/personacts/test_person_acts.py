@@ -20,7 +20,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.personacts import offers, rights, store
 from agent_hub.workflowruns import store as runs
-from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, freeze_path, local_client, manage, reviewed, session_client
 from tests.platform.hub.model_credentials.test_store import executor as central_executor
 from tests.platform.hub.model_credentials.test_store import runner
@@ -108,6 +108,48 @@ def test_a_merge_past_the_conditions_is_written_once_and_audited(checkpoints: Ch
     # the reader looks at the pull request anew
     moved = acts.desk.rows("SELECT changed_at FROM hub.core_pull WHERE number = %s", NUMBER)
     assert moved[0][0] >= acts.hub.clock() - timedelta(seconds=1)
+
+
+def test_the_page_holds_the_first_conditions_of_an_act_and_their_stored_number(checkpoints: Checkpoints) -> None:
+    """contracts/changes/LISTS-CONDITIONS.md. Red without the change: the parameter was refused by the contract and the
+    page held every condition."""
+    acts = Acts(checkpoints)
+    held = [f"condition_{number:02d}" for number in range(12)]
+    conditions_of(checkpoints, held)
+    acts.ordered("merge", *held)
+    [whole] = acts.page()[1]["newest"]
+    assert whole["passed_over"] == held
+    assert "passed_over_total" not in whole
+    status, body = acts.page(conditions=10)
+    assert (status, body["newest"]) == (200, [{**whole, "passed_over": held[:10], "passed_over_total": 12}])
+    # what an offered act passes over stays whole: the person confirms exactly that list
+    assert body["acts"][0]["conditions"] == held
+    # the answer that names a pull request is the same page
+    sent = {"repo": REPO, "number": NUMBER}
+    named_again = f"/v1/orgs/{acts.org}/person-pulls"
+    short = error(acts.writer.browser.post(named_again, json={**sent, "conditions": 1}))
+    assert short[1]["newest"] == [{**whole, "passed_over": held[:1], "passed_over_total": 12}]
+    assert error(acts.writer.browser.post(named_again, json=sent))[1]["newest"] == [whole]
+    for value in ("0", "81", "all"):
+        asked = acts.writer.browser.get(acts.path, params={**sent, "conditions": value}, extensions=NOT_CONTRACT)
+        assert (error(asked)[0], error(asked)[1]["error"]) == (400, "request_invalid")
+    for number in (0, 81):
+        refused = acts.writer.browser.post(named_again, json={**sent, "conditions": number}, extensions=NOT_CONTRACT)
+        assert (error(refused)[0], error(refused)[1]["error"]) == (400, "request_invalid")
+
+
+def test_the_number_of_conditions_is_kept_when_an_act_is_stored(checkpoints: Checkpoints) -> None:
+    """KONZEPT E-101, migration 20261229050500_condition_totals: the row holds the number, whatever a writer sends for
+    it, also the previous hub code, which names no number."""
+    acts = Acts(checkpoints)
+    conditions_of(checkpoints, ["checks", "review2"])
+    acts.ordered("merge", "checks", "review2")
+    kept = "SELECT passed_over_total FROM hub.person_act"
+    assert acts.desk.rows(kept) == [(2,)]
+    sent = "UPDATE hub.person_act SET passed_over_total = 9 RETURNING passed_over_total"
+    assert acts.desk.rows(sent) == [(2,)]
+    acts.desk.execute("UPDATE hub.person_act SET passed_over = '{}'")
+    assert acts.desk.rows(kept) == [(0,)]
 
 
 def test_a_failed_act_is_shown_and_audited_as_failed(checkpoints: Checkpoints) -> None:

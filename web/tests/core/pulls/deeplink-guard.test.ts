@@ -42,6 +42,8 @@ describe('the second guard of the lookup', () => {
     t.client.on('GET /v1/me/pr-involvement', () => ({
       places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag, answer: { link, involved: [], tasks: [] } }],
       tasks: [],
+      total: 0,
+      next_before: null,
     }));
     vi.mocked(links.openLink).mockImplementation(async () => sibling(t.wg, link.tag));
     const found = await findPull(t.context, EXAMPLE, [t.org]);

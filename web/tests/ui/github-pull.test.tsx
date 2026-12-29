@@ -11,6 +11,8 @@ import type { PlatformConfig } from '../../src/core/config/check';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../src/core/crypto/context';
+import { newHeader, sealEvent } from '../../src/core/crypto/event';
+import { bodyJson } from '../../src/core/encoding/json';
 import { epochKey, WG } from '../../src/core/log/state';
 import { viewOf } from '../../src/core/monitoring/views';
 import type { PullRef } from '../../src/core/pulls/address';
@@ -26,13 +28,14 @@ import { routes } from '../../src/ui/screens/github-pull/routes';
 import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { limited, releaseOverview } from '../core/deploy/targets-hub';
-import { idOf } from '../core/log/world';
+import { idOf, TS } from '../core/log/world';
 import { metPoints, treeAnswer } from '../core/merges/tree-answers';
 import { actsPage, actsRoute, connectAccount, right } from '../core/personacts/acts-hub';
 import { pullAnswer } from '../core/records/fixtures';
 import { answer } from '../core/release/reviews-hub';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 import type { Responsible, ResponsibleTask } from '../../src/core/pulls/responsible';
 import { ResponsibleAnswer } from '../../src/ui/pulls/Responsible';
 
@@ -84,13 +87,20 @@ async function workgroups(t: TaskWorld, count: number): Promise<string[]> {
 }
 
 /** A link row of `ref` in `wg`, sealed like a device seals it, with the kept state of a clean pull request (read by
- *  the hub just now: the row reads nothing by itself) unless `extra` says otherwise. */
-async function linkIn(t: TaskWorld, wg: string, task: string, ref: PullRef, extra: Record<string, unknown> = {}) {
+ *  the hub just now: the row reads nothing by itself) unless `extra` says otherwise; `epoch` has the key of the first. */
+async function linkIn(
+  t: TaskWorld,
+  wg: string,
+  task: string,
+  ref: PullRef,
+  extra: Record<string, unknown> = {},
+  epoch = 1,
+) {
   const key = t.world.held.get(t.me.id)!.get(epochKey(WG, wg, 1))!;
   const tag = await prLinkTag(await prLinkKey(key), ref.repo, ref.number);
   const sealed = await sealPrLink(await prLinkBodyKey(key), {
     wgId: wg,
-    epoch: 1,
+    epoch,
     tag,
     taskId: task,
     origin: `device:${SESSION}`,
@@ -98,7 +108,7 @@ async function linkIn(t: TaskWorld, wg: string, task: string, ref: PullRef, extr
     number: ref.number,
   });
   return {
-    epoch: 1,
+    epoch,
     tag,
     sealed,
     task_id: task,
@@ -127,6 +137,9 @@ const titled = (t: TaskWorld, wg: string, task: string, text: string, seq: numbe
   body: { title: text },
 });
 
+/** What the hub's page of who took part says beside its places and tasks. */
+const PAGE = { unread: [], total: 0, next_before: null, first_review_at: null };
+
 /** The hub's one read answering the given links at their places. */
 function oneRead(t: TaskWorld, links: readonly (readonly [string, Link])[]) {
   t.client.on('GET /v1/me/pr-involvement', () => ({
@@ -137,13 +150,13 @@ function oneRead(t: TaskWorld, links: readonly (readonly [string, Link])[]) {
       tag: link.tag,
       answer: { link, involved: [], truncated: false, tasks: [] },
     })),
-    tasks: [],
-    unread: [],
+    tasks: links.map(([, link]) => ({ task_id: link.task_id })),
+    ...PAGE,
   }));
 }
 
 describe('the responsible part without a workgroup of the view', () => {
-  /** A responsible answer with twelve other tasks, ten of them shown. */
+  /** A responsible answer with the first ten of the others, `total` in the whole list. */
   const answer = (t: TaskWorld, unverified: number): Responsible => {
     const task = (index: number): ResponsibleTask => ({
       taskId: `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`,
@@ -154,26 +167,200 @@ describe('the responsible part without a workgroup of the view', () => {
       person: null,
       personError: 'task_unread',
     });
-    return { linked: true, task: task(0), others: Array.from({ length: 12 }, (_, i) => task(i + 1)), unverified };
+    const tasks = Array.from({ length: 10 }, (_, i) => task(i + 1));
+    const others = { tasks, total: unverified === 0 ? null : 13, next: 'behind', truncated: unverified === 0 };
+    return { linked: true, task: task(0), others, unverified };
   };
 
-  it('names the further tasks without "other workgroups" and formats the counts in the locale', async () => {
+  it('shows ten of the others and leads to all of them with the total of the hub', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    mount(t, [{ path: '/', element: <ResponsibleAnswer org={t.org} wg={null} found={answer(t, 1234)} /> }], '/');
+    const show = (wg: string | null, unverified: number, locale: 'en' | 'de' = 'en') =>
+      mount(
+        t,
+        [
+          {
+            path: '/',
+            element: <ResponsibleAnswer pull={EXAMPLE} org={t.org} wg={wg} found={answer(t, unverified)} />,
+          },
+        ],
+        '/',
+        locale,
+      );
+    show(null, 1234);
     expect(screen.getAllByTestId('pulls.responsible.other')).toHaveLength(10);
     expect(screen.getByText('Other tasks that took part')).toBeInTheDocument();
-    expect(screen.getByTestId('pulls.responsible.others.more')).toHaveTextContent(
-      'Further tasks that took part: 2. The pull requests of their workgroups show them.',
-    );
+    const all = screen.getByTestId('pulls.responsible.others.overview.show-all');
+    expect(all).toHaveTextContent('Show all 13');
+    expect(all).toHaveAttribute('href', `${PATH}/all?list=tasks&org=${t.org}`);
     expect(screen.getByTestId('pulls.responsible.unverified')).toHaveTextContent('1,234 entries');
+    expect(screen.queryByTestId('pulls.responsible.truncated')).toBeNull();
     cleanup();
-    // a view of a workgroup keeps its words: the tasks of other workgroups (here every task is of the view's, so
-    // another workgroup is named for the view)
-    mount(t, [{ path: '/', element: <ResponsibleAnswer org={t.org} wg="another" found={answer(t, 0)} /> }], '/', 'de');
-    expect(screen.getByTestId('pulls.responsible.others.more')).toHaveTextContent(
-      'Weitere beteiligte Tasks anderer Workgroups: 2.',
+    // a view of a workgroup names the tasks of the others, and no total where the hub names none
+    show('another', 0, 'de');
+    expect(screen.getByText('Beteiligte Tasks anderer Workgroups')).toBeInTheDocument();
+    const rest = screen.getByTestId('pulls.responsible.others.overview.show-all');
+    expect(rest).not.toHaveAttribute('data-total');
+    expect(rest).toHaveAttribute('href', `${PATH}/all?list=tasks&org=${t.org}&without=another`);
+    expect(screen.getByTestId('pulls.responsible.truncated')).toHaveTextContent('Hier fehlen möglicherweise');
+  });
+});
+
+describe('the page of every task that took part', () => {
+  const ALL = `${PATH}/all?list=tasks`;
+  const rows = () => screen.queryAllByTestId('pulls.responsible.other').map((node) => node.dataset.task);
+
+  it('reads on behind the page before, in the order of the hub, with a search', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    const link = await linkIn(t, t.wg, TASK, EXAMPLE);
+    const other = await linkIn(t, t.wg, OTHER, EXAMPLE);
+    const header = newHeader({
+      id: await idOf('the title of the other task'),
+      org: t.org,
+      scope: WG,
+      scope_id: t.wg,
+      epoch: 1,
+      author: t.ada.id,
+      kind: 'task.meta',
+      ts: TS,
+      lh: t.world.log!.head.seq,
+      wg: t.wg,
+      task: OTHER,
+      ref: '',
+    });
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    const event = await sealEvent(key, header, bodyJson({ title: 'Release notes' }), t.ada.identity.sig.privateKey);
+    const title = { scope_seq: 1, received_at: TS, event };
+    const page = (row: Link, extra: Record<string, unknown>) => ({
+      places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: row.tag, answer: { link: row, involved: [], tasks: [] } }],
+      // the first one has no number and no title the browser could read
+      tasks: [
+        row.task_id === TASK ? { task_id: TASK, number: null } : { task_id: OTHER, wg_id: t.wg, number: 42, title },
+      ],
+      ...PAGE,
+      total: 2,
+      ...extra,
+    });
+    t.client.on('GET /v1/me/pr-involvement', (_body, target) =>
+      target.includes('before=behind') ? page(other, {}) : page(link, { next_before: 'behind' }),
     );
+    mount(t, SCREEN, `${ALL}&org=${t.org}`);
+    await waitFor(() => expect(rows()).toEqual([TASK]));
+    readOn('pulls.responsible.all.rows');
+    await waitFor(() => expect(rows()).toEqual([TASK, OTHER]));
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Tasks that took part in DFXswiss/agent#1526');
+    expect(t.client.of('GET /v1/me/pr-involvement').every(({ target }) => !target.includes('made'))).toBe(true);
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#42 release' } });
+    await waitFor(() => expect(rows()).toEqual([OTHER]));
+    cleanup();
+    // without the workgroup whose own list names its tasks: here no other one is left to ask
+    mount(t, SCREEN, `${ALL}&org=${t.org}&without=${t.wg}`);
+    await waitFor(() =>
+      expect(screen.getByTestId('pulls.responsible.all.empty')).toHaveTextContent('No task that took part'),
+    );
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Tasks of other workgroups that took part');
+  });
+
+  it('says no number and never "none" while the oldest of 1,001 epochs is left out, like the list of a workgroup', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    const hold = (count: number) =>
+      addKeys(
+        t.store,
+        t.org,
+        new Map(Array.from({ length: count - 1 }, (_, at) => [epochKey(WG, t.wg, at + 2), key] as const)),
+      );
+    const oldest = await linkIn(t, t.wg, TASK, EXAMPLE);
+    const newer = await linkIn(t, t.wg, OTHER, EXAMPLE, {}, 2);
+    const page = (links: readonly Link[]) => ({
+      places: links.map((link) => ({
+        wg_id: t.wg,
+        org_id: t.org,
+        epoch: link.epoch,
+        tag: link.tag,
+        answer: { link, involved: [], tasks: [] },
+      })),
+      tasks: links.map((link) => ({ task_id: link.task_id })),
+      ...PAGE,
+      total: links.length,
+    });
+    // the hub answers for the epochs it is asked for: the only task of the oldest one stands on no page
+    const POST = 'POST /v1/me/pr-involvement';
+    let links: Link[] = [];
+    t.client.on(POST, (body) =>
+      page(links.filter(({ epoch, tag }) => (body as { at: string[] }).at.includes(`${t.wg}.${epoch}.${tag}`))),
+    );
+    const LISTS = [
+      ['tasks', 'pulls.responsible.all', 'pulls.responsible.other'],
+      ['involved', 'pulls.involved.all', 'pulls.involved.task'],
+    ] as const;
+    const show = (list: string) => mount(t, SCREEN, `${PATH}/all?list=${list}&org=${t.org}&wg=${t.wg}`);
+    // every epoch read: the list says that there is none, and the number of its entries
+    hold(1000);
+    for (const [list, id, row] of LISTS) {
+      links = [];
+      show(list);
+      await waitFor(() => expect(screen.getByTestId(`${id}.empty`)).toHaveAttribute('data-status', 'ready'));
+      expect(screen.queryByTestId('pulls.involved.truncated')).toBeNull();
+      cleanup();
+      links = [oldest];
+      show(list);
+      expect(await screen.findByTestId(row)).toHaveAttribute('data-task', TASK);
+      expect(screen.getByTestId(`${id}.count`)).toHaveTextContent('1 entry');
+      cleanup();
+    }
+    hold(1001);
+    for (const [list, id, row] of LISTS) {
+      links = [oldest];
+      show(list);
+      expect(await screen.findByTestId('pulls.involved.truncated')).toHaveTextContent('may be missing');
+      for (const part of ['empty', 'count', 'none', 'none-loaded'])
+        expect(screen.queryByTestId(`${id}.${part}`), part).toBeNull();
+      cleanup();
+      links = [oldest, newer];
+      show(list);
+      expect(await screen.findByTestId(row)).toHaveAttribute('data-task', OTHER);
+      expect(screen.getByTestId('pulls.involved.truncated')).toBeInTheDocument();
+      expect(screen.queryByTestId(`${id}.count`)).toBeNull();
+      // a search speaks of what is loaded, not of the whole list
+      fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such task' } });
+      expect(await screen.findByTestId(`${id}.none-loaded`)).toHaveTextContent('No entry loaded so far');
+      expect(screen.queryByTestId(`${id}.none`)).toBeNull();
+      cleanup();
+    }
+    expect(t.client.of('GET /v1/me/pr-involvement')).toEqual([]);
+  });
+
+  it('says a failed read with a way to try again, an older hub, a wrong address and a locked organization', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    let code = 'unavailable';
+    t.client.on('GET /v1/me/pr-involvement', () => {
+      throw new HubError(code, code === 'unavailable' ? 503 : 404);
+    });
+    mount(t, SCREEN, `${ALL}&org=${t.org}`);
+    expect(await screen.findByTestId('pulls.responsible.all.failed')).toHaveAttribute('data-code', 'unavailable');
+    code = 'not_found';
+    fireEvent.click(screen.getByTestId('pulls.responsible.all.retry'));
+    await waitFor(() =>
+      expect(screen.getByTestId('pulls.responsible.all.empty')).toHaveTextContent('does not record yet'),
+    );
+    const asked = t.client.of('GET /v1/me/pr-involvement').length;
+    for (const [address, words] of [
+      [`${ALL}&org=nobody`, 'No task that took part'],
+      [`${ALL}&org=${t.org}&without=x`, 'No task that took part'],
+      [`${ALL}&org=${OTHER}`, 'still being unlocked'],
+    ] as const) {
+      cleanup();
+      mount(t, SCREEN, address);
+      expect(await screen.findByTestId('pulls.responsible.all.empty')).toHaveTextContent(words);
+    }
+    expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(asked);
   });
 });
 
@@ -288,15 +475,63 @@ describe('the reviews of a release', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => none);
     t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
     const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right(), node_id: null };
-    t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) =>
-      limited(
-        releaseOverview({ pull: EXAMPLE.number, own }),
-        Number(new URLSearchParams(target.split('?')[1]).get('limit')),
-      ),
-    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      const answered = releaseOverview({ pull: EXAMPLE.number, own });
+      return limited(answered, Number(query.get('limit')), query.get('conditions'));
+    });
     mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
     expect(await screen.findByTestId('release.approve')).toHaveAttribute('data-wg', t.wg);
     expect(screen.getByTestId('acts')).toHaveAttribute('data-org', t.org);
+  });
+
+  it('ask for at most ten of every list: every request of the whole page, not only the one that shows it', async () => {
+    const t = await taskWorld();
+    await connectAccount(t);
+    profile(t);
+    base(t, [t.wg]);
+    const features = { merge_requests: true, pull_records: true, pull_notes: true, task_todos: true };
+    act(() => setConfig(t.store, { features } as unknown as PlatformConfig));
+    oneRead(t, [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]]);
+    const pull = `GET ${pullPath(t.org, EXAMPLE)}`;
+    t.client.on(pull, () => ({ ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' }));
+    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => kept(t));
+    const grants = { grants: [], cut: false, can_manage: false };
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => grants);
+    const conditions = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
+    const own = { act: 'merge', refusal: null, conditions, right: right(), node_id: null };
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
+    const overview = `GET /v1/workgroups/${t.wg}/release-overview`;
+    t.client.on(overview, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      const answered = releaseOverview({ pull: EXAMPLE.number, own });
+      return limited(answered, Number(query.get('limit')), query.get('conditions'));
+    });
+    mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
+    await screen.findByTestId('release.approve');
+    await screen.findByTestId('deeplink.hit');
+    const asked = (route: string) =>
+      t.client.of(route).map(({ target }) => new URLSearchParams(target.split('?')[1] ?? ''));
+    // the records, the merge, the release and the row each read the pull request
+    await waitFor(() => expect(asked(pull).length).toBeGreaterThan(2));
+    await waitFor(() => expect(asked(overview)).not.toHaveLength(0));
+    await act(async () => undefined);
+    for (const query of asked(pull)) expect(query.get('blockers')).toBe('10');
+    for (const query of asked(overview)) {
+      expect(Number(query.get('limit'))).toBeLessThanOrEqual(10);
+      expect(query.get('conditions')).toBe(query.get('limit'));
+    }
+    for (const query of asked(`GET ${actsRoute(t)}`)) expect(query.get('conditions')).toBe('10');
+    for (const query of asked('GET /v1/me/pr-involvement')) expect(query.get('limit')).toBe('10');
+    // whatever else the page asks for: no request names a number above ten. The sealed events are no list of the page:
+    // the browser opens the names of the organization, its workgroups and its members from them
+    const above = t.client.calls.flatMap(({ target }) => {
+      const [path, search] = target.split('?');
+      const query = new URLSearchParams(search);
+      const most = ['limit', 'blockers', 'conditions', 'people'].map((name) => Number(query.get(name) ?? '0'));
+      return Math.max(...most) > 10 && !/^\/v1\/scopes\/[^/]+\/events$/.test(path!) ? [target] : [];
+    });
+    expect(above).toEqual([]);
   });
 
   it('bring at most ten workgroups to the page and every one to its list, the granted ones first', async () => {
@@ -479,6 +714,32 @@ describe('the overview of one pull request', () => {
     // a click on the workgroup stays in the app
     fireEvent.click(place);
     expect(await screen.findByTestId('wg-pulls')).toBeInTheDocument();
+  });
+
+  it('finds the link of the oldest of 1,001 epochs, and never says "none" alone where tasks are missing', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    const epochs = Array.from({ length: 1000 }, (_, at) => [epochKey(WG, t.wg, at + 2), key] as const);
+    addKeys(t.store, t.org, new Map(epochs));
+    const none = { places: [], tasks: [], ...PAGE };
+    t.client.on('POST /v1/me/pr-involvement', () => none);
+    const link = await linkIn(t, t.wg, TASK, EXAMPLE);
+    oneRead(t, [[t.wg, link]]);
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('deeplink.hit')).toHaveAttribute('data-task', TASK);
+    expect(screen.queryByTestId('pulls.responsible.truncated')).toBeNull();
+    cleanup();
+    oneRead(t, []);
+    t.client.on('POST /v1/me/pr-involvement', () => ({ ...none, total: null }));
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('pulls.responsible.truncated')).toHaveTextContent('may be missing');
+    // the hub names no total and no next page: the link to the list stands all the same, without a number
+    const all = screen.getByTestId('pulls.responsible.others.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `${PATH}/all?list=tasks&org=${t.org}`);
+    expect(screen.queryByTestId('deeplink.none')).toBeNull();
   });
 
   it('leads to every pull request of the workgroup: the link names both filters of the one page as all', async () => {
@@ -1009,6 +1270,7 @@ describe('the overview of one pull request', () => {
       return {
         places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag, answer: { link } }],
         tasks: [],
+        ...PAGE,
         target,
       };
     });

@@ -8,9 +8,10 @@
 //   the live channel adds the later ones, also those that did not verify), each with the latest valid body per check in
 //   scope order, newest run first; a body that names another head than the run's first one is left out (a run is one
 //   head); a run with an event that is left out, for this reason or because it does not verify or follow the contract,
-//   is not `known`: the event may be the one of a failed check, so the page names no state of the run; an older run of
-//   the same head by the same device (a restarted controller follows the head again under a new run) names the newest
-//   one (`replaced_by`);
+//   is not `known`: the event may be the one of a failed check, so the page names no state of the run. One whose header
+//   does not name its run - it is missing or out of form - may belong to any of them (`runOf`), so none is known; an
+//   older run of the same head by the same device (a restarted controller follows the head again under a new run) names
+//   the newest one (`replaced_by`);
 // - `ciFailed` / `runState`: whether a check is red and the state of a whole run (red as soon as one check is red,
 //   green only when every check passed - like the aggregated commit status `agent/ci`).
 //
@@ -180,11 +181,28 @@ export function runState(run: Pick<CiRun, 'checks'>): RunState {
 /** The checks of one run at most: the limit of `.agent/ci.json` (16-ci-runners.md section 18.1); more are left out. */
 export const CHECKS_MAX = 20;
 
-/** The header of a held event, as received for one that did not verify: it names the run whose state is not known. */
+/** The header of a held event, as received for one that did not verify; empty where that has none. */
 function headerOf(entry: EventEntry): Readonly<Record<string, unknown>> {
   if (entry.status === 'verified') return entry.header!;
   const header = isRecord(entry.event) ? entry.event.header : null;
   return isRecord(header) ? header : {};
+}
+
+/** Any run of the task: what an event counts for that does not name its own. */
+const ANY = Symbol('any run');
+
+/** The run the header of an event of `task` names, `ANY` when it does not name one of this task. */
+const runOf = ({ kind, task: of, ref }: Readonly<Record<string, unknown>>, task: string): string | typeof ANY =>
+  kind === CI_CHECK_KIND && of === task && isUuid7(ref) ? ref : ANY;
+
+/** Whether the event is a check of `task`, or could be one that did not verify: its header names no other kind or task. */
+function mayBeCheck(entry: EventEntry, task: string): boolean {
+  const { kind, task: of } = headerOf(entry);
+  if (entry.status === 'verified') return kind === CI_CHECK_KIND && of === task;
+  return [
+    [kind, CI_CHECK_KIND],
+    [of, task],
+  ].every(([value, own]) => value === own || typeof value !== 'string');
 }
 
 const sameHead = (a: CiCheck, b: Pick<CiRun, 'repo' | 'number' | 'sha'>) =>
@@ -204,18 +222,18 @@ export function ciRuns(
     if (entry.status !== 'pending' || !bySeq.has(entry.scopeSeq)) bySeq.set(entry.scopeSeq, entry);
   const entries = [...bySeq.values()].sort((a, b) => a.scopeSeq - b.scopeSeq);
   const runs = new Map<string, { head: CiCheck; author: string; checks: Map<string, CiCheck> }>();
-  const partly = new Set<unknown>();
-  const checking = new Set<unknown>();
+  const partly = new Set<string | typeof ANY>();
+  const checking = new Set<string | typeof ANY>();
   for (const entry of entries) {
+    const ref = runOf(headerOf(entry), task);
     if (entry.status !== 'verified') {
-      (entry.status === 'pending' ? checking : partly).add(headerOf(entry).ref);
+      (entry.status === 'pending' ? checking : partly).add(ref);
       continue;
     }
-    if (entry.header!.kind !== CI_CHECK_KIND || entry.header!.task !== task) continue;
-    const ref = entry.header!.ref as string;
-    if (!isUuid7(ref)) continue;
+    // a verified header of another kind or task belongs to no run of this one
+    if (!mayBeCheck(entry, task)) continue;
     const body = parseCiCheck(entry.body);
-    if (body === null) {
+    if (ref === ANY || body === null) {
       partly.add(ref);
       continue;
     }
@@ -229,6 +247,7 @@ export function ciRuns(
   const sorted = [...runs.entries()]
     .map(([run, { head, author, checks }]) => ({ run, head, author, checks: [...checks.values()] }))
     .sort((a, b) => (a.run < b.run ? 1 : -1));
+  const isIn = (set: ReadonlySet<string | typeof ANY>, run: string) => set.has(run) || set.has(ANY);
   const newest = new Map<string, string>();
   return sorted.map(({ run, head, author, checks }) => {
     // only a run of the same device replaces an older one (a restarted controller); another device's run never does
@@ -244,24 +263,22 @@ export function ciRuns(
       sha: head.sha,
       queued_at: head.queued_at,
       checks,
-      known: !partly.has(run) && !checking.has(run),
-      checking: !partly.has(run) && checking.has(run),
+      known: !isIn(partly, run) && !isIn(checking, run),
+      checking: !isIn(partly, run) && isIn(checking, run),
       replaced_by: first ?? null,
     };
   });
 }
 
 /** A selector of the `ci.check` events of `task` in the store: the same array until one of them changes. It holds also
- *  those that did not verify: one that comes in while a view is open may be the one of a failed check (`known`). */
+ *  those that did not verify and could be one (`mayBeCheck`): one that comes in while a view is open may be the one of a
+ *  failed check (`known`). */
 export function selectCiEntries(wg: string, task: string): (state: StoreState) => readonly EventEntry[] {
   let last: { readonly scope: unknown; readonly found: readonly EventEntry[] } = { scope: null, found: [] };
   return (state) => {
     const scope = state.events[wg];
     if (last.scope === scope) return last.found;
-    const found = [...(scope?.entries.values() ?? [])].filter((entry) => {
-      const header = headerOf(entry);
-      return header.kind === CI_CHECK_KIND && header.task === task;
-    });
+    const found = [...(scope?.entries.values() ?? [])].filter((entry) => mayBeCheck(entry, task));
     const same = found.length === last.found.length && found.every((entry, index) => entry === last.found[index]);
     last = { scope, found: same ? last.found : found };
     return last.found;

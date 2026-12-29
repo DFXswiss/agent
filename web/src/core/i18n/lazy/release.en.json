@@ -128,6 +128,7 @@
   "sign.checks.none": "No check holds this release.",
   "sign.conditions.title": "Open conditions of {name}",
   "sign.conditions.none": "No condition holds this release.",
+  "sign.conditions.unread": "Whether a condition holds this release is not known here.",
   "exception.required": "Required by GitHub and not passed",
   "exception.open": "Check the open checks ({count})",
   "exception.warning": "These checks did not pass. If you release anyway, your decision and their names are logged.",

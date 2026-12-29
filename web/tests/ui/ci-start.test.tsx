@@ -1,7 +1,7 @@
 // "Heavy checks" of a pull request and the sub-page of every start in jsdom (docs/platform/pull-request-records.md,
 // "The comments end"; `ui/cistart`): a writer names checks, light or heavy, of exactly the head the hub keeps and the
 // stored start comes first; the section shows the newest five with their state in words - the derived states of the
-// hub too - and "Show all starts" once the hub holds more; a person without write access gets no control; the switch
+// hub too - and "Show all {n}" with the hub's number once it holds more; a person without write access gets no control; the switch
 // hides the section and the sub-page reads nothing while it is off; the sub-page pages with `before` while the hub says
 // `cut`, and a malformed address says that it is none. Every call is one of the hub's routes - never GitHub.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -77,12 +77,14 @@ function section(t: TaskWorld, listed: () => unknown, wg = t.wg, pull: () => unk
 describe('the section "Heavy checks"', () => {
   it('starts the named checks, light or heavy, of exactly the head the hub keeps', async () => {
     const t = await taskWorld();
+    const stored: unknown[] = [];
     t.client.on(`POST ${startsPath(t.wg)}`, (body) => {
       const sent = body as { checks: string[] };
       // the hub stores the names sorted
-      return start({ state: 'open', ended_at: null, device_id: null, checks: [...sent.checks].sort() });
+      stored.unshift(start({ state: 'open', ended_at: null, device_id: null, checks: [...sent.checks].sort() }));
+      return stored[0];
     });
-    section(t, () => ({ starts: [], cut: false }));
+    section(t, () => ({ starts: [...stored], cut: false, total: stored.length }));
     expect(await screen.findByTestId('ci.start.none')).toBeVisible();
     const form = await screen.findByTestId('ci.start.form');
     expect(within(form).getByTestId('ci.start.head')).toHaveAttribute('data-sha', HEAD);
@@ -105,7 +107,35 @@ describe('the section "Heavy checks"', () => {
     expect(onlyHub(t)).toBe(true);
   });
 
-  it('shows the newest five with their state in words and "Show all starts" once the hub holds more', async () => {
+  it('names the number of starts only as the hub counts them, also after a new one', async () => {
+    const t = await taskWorld();
+    const stored = Array.from({ length: 5 }, () => start());
+    let answers = true;
+    t.client.on(`POST ${startsPath(t.wg)}`, () => {
+      stored.unshift(start({ state: 'open', ended_at: null, device_id: null }));
+      return stored[0];
+    });
+    section(t, () => {
+      if (!answers) throw new HubError('unavailable', 503);
+      return { starts: stored.slice(0, 5), cut: stored.length > 5, total: stored.length };
+    });
+    await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(5));
+    expect(screen.queryByTestId('ci.start.overview.show-all')).toBeNull();
+    // the hub cannot be read after the start: the way to all of them has no number
+    answers = false;
+    fireEvent.click(await screen.findByTestId('ci.start.ask'));
+    const all = await screen.findByTestId('ci.start.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(screen.getAllByTestId('ci.start.row')[0]).toHaveAttribute('data-start', stored[0]!.id);
+    expect(screen.queryByTestId('ci.start.list.failed')).toBeNull();
+    answers = true;
+    await waitFor(() => expect(screen.getByTestId('ci.start.ask')).toBeEnabled());
+    fireEvent.click(screen.getByTestId('ci.start.ask'));
+    await waitFor(() => expect(screen.getByTestId('ci.start.overview.show-all')).toHaveTextContent('Show all 7'));
+    expect(screen.getAllByTestId('ci.start.row')).toHaveLength(5);
+  });
+
+  it('shows the newest five with their state in words and "Show all {n}" once the hub holds more', async () => {
     const t = await taskWorld();
     const starts = [
       start({ state: 'not_the_head' }),
@@ -115,7 +145,7 @@ describe('the section "Heavy checks"', () => {
       start(),
       start(),
     ];
-    const { router } = section(t, () => ({ starts, cut: false }));
+    const { router } = section(t, () => ({ starts, cut: true, total: 1234 }));
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(5));
     const states = screen.getAllByTestId('ci.start.state').map((item) => item.getAttribute('data-state'));
     expect(states).toEqual(['not_the_head', 'not_open', 'refused', 'expired', 'taken']);
@@ -124,8 +154,8 @@ describe('the section "Heavy checks"', () => {
     expect(screen.getByTestId('ci.start.row.reason')).toHaveAttribute('data-reason', 'unknown_check');
     // the section asks for the five it shows
     expect(t.client.of(`GET ${startsPath(t.wg)}`)[0]!.target).toMatch(/&limit=5$/);
-    const all = screen.getByTestId('ci.start.overview.remainder');
-    expect(all).toHaveTextContent('Show all starts');
+    const all = screen.getByTestId('ci.start.overview.show-all');
+    expect(all).toHaveTextContent('Show all 1,234');
     expect(all).toHaveAttribute('href', `${PULL}/ci-starts/${t.wg}`);
     fireEvent.click(all);
     expect(await screen.findByTestId('all-page')).toBeVisible();
@@ -136,14 +166,15 @@ describe('the section "Heavy checks"', () => {
     const t = await taskWorld();
     section(t, () => ({ starts: [start(), start()], cut: true }));
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(2));
-    expect(screen.getByTestId('ci.start.overview.remainder')).toHaveTextContent('Show all starts');
+    // a hub that names no number: the link stands without one
+    expect(screen.getByTestId('ci.start.overview.show-all')).toHaveTextContent(/^Show all$/);
   });
 
   it('shows no way to every start while the section shows them all', async () => {
     const t = await taskWorld();
     section(t, () => ({ starts: [start(), start()], cut: false }));
     await waitFor(() => expect(screen.getAllByTestId('ci.start.row')).toHaveLength(2));
-    expect(screen.queryByTestId('ci.start.overview.remainder')).toBeNull();
+    expect(screen.queryByTestId('ci.start.overview.show-all')).toBeNull();
   });
 
   it('shows the reason of a refused start and, after a moved head, the head the hub keeps now', async () => {
@@ -213,7 +244,7 @@ describe('the section "Heavy checks"', () => {
     fireEvent.click(await screen.findByTestId('ci.start.ask'));
     expect(await screen.findByTestId('ci.start.row')).toHaveAttribute('data-start', made.id);
     expect(screen.queryByTestId('ci.start.list.failed')).toBeNull();
-    expect(screen.queryByTestId('ci.start.overview.remainder')).toBeNull();
+    expect(screen.queryByTestId('ci.start.overview.show-all')).toBeNull();
   });
 
   it('offers no control in a workgroup the person cannot write', async () => {

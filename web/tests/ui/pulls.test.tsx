@@ -12,6 +12,7 @@ import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
 import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
+import { epochKey, WG } from '../../src/core/log/state';
 import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
@@ -1445,9 +1446,9 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
         .map((node) => node.dataset.task)
         .sort(),
     ).toEqual([TASK, OTHER].sort());
-    // one read over every task for who is responsible, one of ten for the list; no device
-    const limited = t.client.of(TOOK_PART).map(({ target }) => target.includes('&limit=10'));
-    expect(limited.sort()).toEqual([false, true]);
+    // one page of ten for the list and for who is responsible (there is no other workgroup); no device
+    const limited = t.client.of(TOOK_PART).map(({ target }) => target.endsWith('&limit=10&made=1'));
+    expect(limited).toEqual([true]);
     expect(hubReads(t)).toHaveLength(0);
     // a person that cannot be resolved is said in words with the request to report it - never as a code (C8)
     for (const [extra, code, words] of [
@@ -1567,7 +1568,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     expect(screen.queryAllByTestId('pulls.responsible.other')).toEqual([]);
   });
 
-  it('names at most ten tasks of other workgroups and counts the rest in one line', async () => {
+  it('names at most ten tasks of other workgroups and leads to all of them with their total', async () => {
     const t = await taskWorld({ member: true });
     // eleven other workgroups, each with one linked task: one more than the answer names
     const others: string[] = [];
@@ -1614,8 +1615,11 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     }
     t.client.on('GET /v1/me/pr-involvement', () => ({
       places,
-      tasks: [row(TASK, t.wg), ...tasks.map((task, i) => row(task, others[i]!))],
+      // the hub's page holds ten of the eleven
+      tasks: [row(TASK, t.wg), ...tasks.slice(0, 10).map((task, i) => row(task, others[i]!))],
       ...PAGE,
+      total: 11,
+      next_before: 'behind',
     }));
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
     await lookupForm();
@@ -1623,9 +1627,10 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
     expect(await screen.findByTestId('pulls.responsible.task')).toHaveAttribute('data-task', TASK);
     expect(screen.getAllByTestId('pulls.responsible.other')).toHaveLength(10);
-    expect(screen.getByTestId('pulls.responsible.others.more')).toHaveTextContent(
-      'Further tasks of other workgroups that took part: 1. Their workgroups show them.',
-    );
+    const all = screen.getByTestId('pulls.responsible.others.overview.show-all');
+    expect(all).toHaveTextContent('Show all 11');
+    const list = `/github/${A.repo}/pull/${A.number}/all?list=tasks&org=${t.org}&without=${t.wg}`;
+    expect(all).toHaveAttribute('href', list);
   });
 });
 
@@ -1633,11 +1638,11 @@ describe('Who worked on it (ADR-650)', () => {
   const REVIEW = '0190f000-0000-7000-8000-0000000000b1';
   const SUB = '0190f000-0000-7000-8000-0000000000a1';
 
-  async function row(t: TaskWorld, tag: string, task: string, session: string, role: string, at: string) {
+  async function row(t: TaskWorld, tag: string, task: string, session: string, role: string, at: string, epoch = 1) {
     const key = wgKey(t);
     const sealed = await sealPrLink(await prLinkBodyKey(key), {
       wgId: t.wg,
-      epoch: 1,
+      epoch,
       tag,
       taskId: task,
       origin: `device:${session}`,
@@ -1785,6 +1790,38 @@ describe('Who worked on it (ADR-650)', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'release' } });
     await waitFor(() => expect(screen.getAllByTestId('pulls.involved.task')).toHaveLength(1));
     expect(screen.getByTestId('pulls.involved.task')).toHaveAttribute('data-task', TASK);
+  });
+
+  it('leads on without a number where epochs stay unread, also when nothing it read verifies', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    const epochs = Array.from({ length: 1000 }, (_, at) => [epochKey(WG, t.wg, at + 2), wgKey(t)] as const);
+    addKeys(t.store, t.org, new Map(epochs));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [link], next_cursor: null }));
+    statuses(t, [[A, ready(A)]]);
+    const at = '2026-12-04T10:03:00.000Z';
+    const tasks = Array.from({ length: 10 }, (_, index) => `0190f000-0000-7000-8000-00000000060${index}`);
+    const rows = await Promise.all(tasks.map((task) => row(t, link.tag, task, SUB, 'pushed', at, 2)));
+    for (const [involved, shown] of [
+      [rows, 10],
+      [rows.map((entry) => ({ ...entry, sealed: 'AAAA' })), 0],
+    ] as const) {
+      const place = { tag: link.tag, epoch: 2, answer: { involved } };
+      t.client.on('POST /v1/me/pr-involvement', () => tookPart(t, [place]));
+      mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls`);
+      const first = await screen.findByTestId('pulls.item');
+      details(first);
+      fireEvent.click(within(first).getByTestId('pulls.involved.open'));
+      const panel = await within(first).findByTestId('pulls.involved');
+      expect(within(panel).queryAllByTestId('pulls.involved.task')).toHaveLength(shown);
+      expect(within(panel).getByTestId('pulls.involved.overview.show-all')).toHaveTextContent(/^Show all$/);
+      expect(within(panel).getByTestId('pulls.involved.truncated')).toHaveTextContent('may be missing');
+      expect(within(panel).queryByTestId('pulls.involved.none')).toBeNull();
+      cleanup();
+    }
+    // the ten of the newest epochs fill the list: the oldest one is never asked for
+    expect(t.client.of(TOOK_PART)).toHaveLength(0);
   });
 
   it('leads from a link of an older version to all of its tasks by its epoch and tag', async () => {

@@ -1690,7 +1690,7 @@ describe('what the release brings and what locks the click', () => {
     expect(screen.getByTestId('release.overview.pulls')).toHaveAttribute('data-count', '300');
     // the page reads ten of each part; one link with the hub's total leads to the list of all of them
     const asked = made.t.client.of(`GET /v1/workgroups/${made.t.wg}/release-overview`).map((call) => call.target);
-    expect(asked.every((target) => target.endsWith('&limit=10'))).toBe(true);
+    expect(asked.every((target) => target.endsWith('&limit=10&conditions=10'))).toBe(true);
     const list = `/github/DFXswiss/agent/pull/2274/release/${made.t.org}/${made.t.wg}`;
     const all = screen.getByTestId('release.overview.pulls.first.show-all');
     expect(all).toHaveAttribute('href', `${list}?part=pulls`);
@@ -2122,10 +2122,17 @@ describe("the person's own act (ADR-3726)", () => {
     // nothing waits here: neither the buttons of the pages nor the word that every one has to be seen
     expect(screen.queryByTestId('release.own.conditions.next')).toBeNull();
     expect(screen.queryByTestId('release.own.conditions.unseen')).toBeNull();
+    // the preview reads ten of every list with their numbers, never a whole one
+    const asked = () =>
+      made.t.client
+        .of(`GET /v1/workgroups/${made.t.wg}/release-overview`)
+        .map((call) => call.target.split('&number=')[1]);
+    expect(new Set(asked())).toEqual(new Set(['2274&limit=10&conditions=10']));
     const all = screen.getByTestId('release.own.conditions.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
     fireEvent.click(all);
     await waitFor(() => expect(screen.getAllByTestId('acts.condition')).toHaveLength(12));
+    expect(asked()).toContain('2274&part=checks&limit=1');
     expect(screen.getByTestId('release.sign.conditions.title')).toHaveTextContent('Open conditions of');
     fireEvent.click(screen.getByTestId('release.sign.conditions.back'));
     // to have read the list there opens no button: the page of the approval still pages through them
@@ -2146,7 +2153,7 @@ describe("the person's own act (ADR-3726)", () => {
     expect(await screen.findByTestId('release.sign.conditions.failed')).toBeVisible();
   });
 
-  it('says nothing about the conditions on that step before the overview is read', async () => {
+  it('says on that step by itself that nothing holds the release once the overview is read', async () => {
     const made = await ready({});
     const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
     const answered = made.t.client.routes.get(route)!;
@@ -2170,17 +2177,112 @@ describe("the person's own act (ADR-3726)", () => {
     );
   });
 
+  const unlisted = () => screen.findByTestId('release.sign.conditions.unlisted');
+  /** The step says neither that nothing holds the release nor that it has no entry. */
+  const claimsNothing = () => {
+    expect(screen.queryByText('No condition holds this release.')).toBeNull();
+    expect(screen.queryByTestId('release.sign.conditions.count')).toBeNull();
+  };
+  const red = { name: 'platform / unit', state: 'failed' };
+
+  it.each([
+    ['no act is offered', { lock: 'draft' }, 'device_flow', 'draft', 'still a draft'],
+    ['the act needs a connected account', { lock: 'draft', own: own() }, null, 'draft', 'still a draft'],
+    [
+      'the open checks can be excepted',
+      {
+        checks: [{ ...red, run: 12 }],
+        checks_state: 'red',
+        open: [red.name],
+        lock: 'checks_red',
+        exception: { reason: null, checks: [] },
+        own: own(),
+      },
+      'device_flow',
+      'checks_red',
+      'Checks of this commit did not pass',
+    ],
+  ])('names on that step what holds the release where %s', async (_case, change, account, reason, words) => {
+    onPage(await ready(change, { account }), 'conditions');
+    expect(await unlisted()).toHaveAttribute('data-view', 'ready');
+    expect(screen.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', reason);
+    expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent(words);
+    claimsNothing();
+  });
+
+  it('names on that step the lock of an act that passes over no condition', async () => {
+    const made = await ready({ lock: 'draft', own: own({ conditions: [] }) }, { grant: false });
+    onPage(made, 'conditions');
+    await unlisted();
+    expect(screen.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', 'draft');
+    claimsNothing();
+  });
+
+  it.each([
+    ['void', 'This request is void'],
+    ['ordered', 'the hub merges this pull request now'],
+  ])('says on that step the state of a request that waits for nobody (%s)', async (state, words) => {
+    const made = await ready({});
+    made.hub.approvals.push({ ...made.taken(null, state), own_act: false });
+    onPage(made, 'conditions');
+    await unlisted();
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent(words);
+    claimsNothing();
+  });
+
+  it.each([
+    ['keys', { keys: 0 }, 'release.sign.keys', 'no active passkey that can approve'],
+    ['no_target', { keys: 2 }, 'release.approve.no_target', 'no deploy target'],
+    ['none', { keys: 2 }, 'release.approve.none', 'has not proposed a release'],
+    ['refused', { keys: 2 }, 'release.approve.refused', 'not a release request the gate would take'],
+  ])('says on that step why no request is read, and that the conditions are not known (%s)', async (...given) => {
+    const [view, options, testId, words] = given;
+    const made = await setup(options);
+    if (view === 'no_target') made.hub.rows.splice(0);
+    if (view === 'refused') await made.propose(releaseText(2274, { pull: '02274' }));
+    onPage(made, 'conditions');
+    expect(await unlisted()).toHaveAttribute('data-view', view);
+    expect(screen.getByTestId(testId)).toBeVisible();
+    expect(await unlisted()).toHaveTextContent(words);
+    expect(screen.getByTestId('release.sign.conditions.unread')).toHaveTextContent('is not known here');
+    claimsNothing();
+  });
+
+  it('claims nothing on that step while the overview is still read', async () => {
+    const made = await ready({});
+    const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
+    made.t.client.on(route, () => new Promise(() => undefined));
+    onPage(made, 'conditions');
+    await waitFor(() => expect(made.t.client.of(route)).not.toHaveLength(0));
+    // the request itself is read by then, only the overview is not
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.getByTestId('release.sign.conditions.empty')).toHaveAttribute('data-status', 'loading');
+    claimsNothing();
+  });
+
+  it('says on the page of the approval itself why no request is read', async () => {
+    onPage(await setup());
+    expect(await screen.findByTestId('release.approve.none')).toHaveTextContent('has not proposed a release');
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'none');
+  });
+
   it('keeps the button off until every page of the open conditions was opened', async () => {
     const conditions = Array.from({ length: 11 }, (_, at) => `failed: platform / job-${at}`);
     const made = await ready({ lock: 'checks_red', own: own({ conditions }) });
+    await withExecutor(made.t);
     onPage(made);
     expect(await give()).toBeDisabled();
+    expect(await give()).toHaveTextContent('(11)');
     expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(10);
     expect(screen.getByTestId('release.own.conditions.unseen')).toBeVisible();
     fireEvent.click(screen.getByTestId('release.own.conditions.next'));
     expect(screen.getAllByTestId('release.own.conditions.item')).toHaveLength(1);
     expect(await give()).toBeEnabled();
     expect(screen.queryByTestId('release.own.conditions.unseen')).toBeNull();
+    // the approval names every one of them, also those the short overview leaves out
+    fireEvent.click(await give());
+    await waitFor(() => expect(made.bodies).toHaveLength(1));
+    expect(made.bodies[0]!.act).toMatchObject({ passed_over: conditions });
   });
 
   it.each([null, 'operator', 'device_flow'])(
@@ -2358,7 +2460,7 @@ describe("the person's own act (ADR-3726)", () => {
           new Promise((resolve, reject) => {
             settle = () =>
               end === 'answered'
-                ? resolve(limited(releaseOverview({ own: own() }), 1))
+                ? resolve(limited(releaseOverview({ own: own() }), 1, '1'))
                 : reject(new HubError('unavailable', 503));
           }),
       );
