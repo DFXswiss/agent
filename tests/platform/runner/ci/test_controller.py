@@ -1410,30 +1410,6 @@ def test_a_pull_request_that_moves_on_leaves_the_commit_the_status_of_the_other_
     assert again == [(context, state) for context in contexts]
 
 
-@pytest.mark.parametrize(("ninth", "expected"), [("failed", "failure"), ("open", "success")])
-@pytest.mark.parametrize("statuses", ["checks", "aggregate"])
-def test_of_several_pull_requests_on_a_commit_a_failure_before_a_success_posts_again(
-    tmp_path: Path, statuses: str, ninth: str, expected: str
-) -> None:
-    """Pull requests 7, 8 and 9 share a commit, 8 passed and 9 failed or is `open`. When 7 moves on, only 9 posts its
-    `failure` again, which a `success` of 8 after it would hide. The `pending` of an open 9 never stands above that
-    `success` (Review 1 of #4148): 8 posts again, and 9 when it ends."""
-    control, link, github, _clock, _logs = _mode_controller(tmp_path, statuses)
-    link.pulls[9] = OTHER_OWNER
-    github.open = [Pull(number, SHA, "develop") for number in (7, 8, 9)]
-    _tick(control)
-    for number, state in ((9, ninth), (8, "passed")):
-        for run in control.heads[(REPO, number)].runs if state != "open" else []:
-            link.finish(str(run.check_id), state)
-    _tick(control, poll=False)
-    before = len(github.statuses)
-    github.open = [Pull(7, NEW, "develop"), Pull(8, SHA, "develop"), Pull(9, SHA, "develop")]
-    _tick(control)
-    contexts = ["agent/unit", "agent/lint"] if statuses == "checks" else ["agent/ci"]
-    again = [(context, state) for sha, context, state, _text, _url in github.statuses[before:] if sha == SHA]
-    assert again == [(context, expected) for context in contexts]
-
-
 def test_two_pull_requests_that_leave_a_commit_together_end_its_statuses(tmp_path: Path) -> None:
     """Pull requests 7 and 8 leave their shared commit in one poll: the last word of the one that ends first gives way
     to the other, which still ends the statuses of the commit, so none stays `pending`."""
