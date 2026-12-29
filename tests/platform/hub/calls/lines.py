@@ -170,6 +170,9 @@ CALLS: dict[str, Call] = {
     "POST /v1/guest/health": Call(state="guest_waiting", body="{health}"),
     "POST /v1/me/approval-passkeys/register/begin": Call("member", "member", body={"assertion": "{proof}"}),
     "POST /v1/me/approval-passkeys/register/finish": Call("member", "approval_begun", body="{body}"),
+    "POST /v1/me/pr-involvement": Call(
+        "writer", "link", body={"at": ["{wg}.{epoch}.{tag}"], "made": True}, answer={"places": ..., "tasks": ...}
+    ),
     "POST /v1/orgs/{org}/kas/move": Call("admin", "kas", body="{body}"),
     "POST /v1/orgs/{org}/merge-managers/{manager}/end": Call("admin", "merge_open", body={}),
     "POST /v1/orgs/{org}/milestones": Call("admin", "milestone", body="{new_milestone}"),
