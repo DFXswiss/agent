@@ -83,9 +83,9 @@ def fresh_memory(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
         WAKES[name] = asyncio.Event()
         loop: Any = Loop(name, woken)  # stands in for the job's event loop
         monkeypatch.setitem(job_runner._LOOPS, name, (loop, WAKES[name]))
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     yield woken
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     told.TOLD.clear()
     policy.set_hand_over(False)
     policy.configure()
@@ -206,19 +206,19 @@ def refused(checkpoints: Checkpoints, reason: str, when: datetime) -> None:
     ended(checkpoints, reason, when)
     assert hub_pass(checkpoints) == 0
     assert state_of(checkpoints)[:3] == ("waiting", "refused", False)
-    hubdecide.TRIED.clear()  # even without the memory of the hub: the same facts order nothing
+    hubdecide.WAITING.clear()  # even without the memory of the hub: the same facts order nothing
     assert hub_pass(checkpoints) == 0
 
 
 def ordered_again(checkpoints: Checkpoints) -> None:
-    """The hub's next pass orders the link again, with what the hub remembers (`hubdecide.TRIED`) as the job's wake left
-    it (`hubdecide.again`): nothing here clears it."""
+    """The hub's next pass orders the link again, with what the hub remembers (`hubdecide.WAITING`) as the job's wake
+    left it (`hubdecide.again`): nothing here clears it."""
     assert hub_pass(checkpoints) == 1
     assert state_of(checkpoints)[:4] == ("merging", None, True, True)
 
 
 def nothing_again(checkpoints: Checkpoints) -> None:
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     assert hub_pass(checkpoints) == 0
 
 
@@ -235,11 +235,13 @@ def test_a_grant_orders_the_refused_head_again_once_with_the_same_facts(
     nothing_again(checkpoints)
     # the hub leaves the link alone on the same build (Review 2 of #4101, finding 7: the real path from the job's pass
     # to the new decision, nothing clears that memory but the job's wake)
-    assert len(hubdecide.TRIED) == 1
+    [waiting] = hubdecide.WAITING.values()
+    assert waiting.until is not None  # it waits on the same build (`hubdecide.TRIED_SECONDS`)
     assert not WAKES[hubdecide.JOB].is_set()
     # the organization granted it: decided again at once, not after the sweep's wait
     assert verified(checkpoints, "write", at(checkpoints, 3)) == [hubdecide.JOB]
-    assert hubdecide.TRIED == {}  # the wake of the job's real pass (`hubdecide.again`)
+    # the wake of the job's real pass (`hubdecide.again`): due now
+    assert [entry.until for entry in hubdecide.WAITING.values()] == [None]
     assert WAKES[hubdecide.JOB].is_set()  # the real wake ended the wait of the sweep (`agent_hub.jobs.wake`)
     assert kept_state(checkpoints) == ("waiting", "refused", 0, None)  # only its facts key; no refusal counted
     ordered_again(checkpoints)
@@ -418,7 +420,7 @@ def test_a_new_head_after_the_refusal_is_ordered_once_its_conditions_hold(checkp
     assert state_of(checkpoints)[1] not in (None, "refused")  # B decided: it waits for the missing condition
     assert requests(checkpoints) == 1
     finished(checkpoints, facts(**head_b, facts_key="C" * 42 + "A"))
-    hubdecide.TRIED.clear()
+    hubdecide.WAITING.clear()
     ordered_again(checkpoints)
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
 

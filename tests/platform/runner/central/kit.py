@@ -47,7 +47,7 @@ def central(env: Env, *executors: str, functions: tuple[str, ...] = ("measuremen
     """The desired state with the section `central`: the named executors' certificates, the flag and the hub's
     platform-log head (the head of the world's log unless `platform_head` says otherwise)."""
     section = {
-        "api": 2,
+        "api": 4,
         "functions": list(functions),
         "executor": DEVICE in executors,
         "certificates": [certificate(env, name) for name in executors],

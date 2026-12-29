@@ -108,7 +108,7 @@ What existed (and is reused, not duplicated):
   A login of an organization's own subscription continues the waiting hosted orchestrators of its members (`model_retry.after_org_credential`), and the task row names that organization (`serving_org_id`), so no client asks the owner for a login that continues nothing.
   A login of a person's further subscription continues the owner's waiting tasks it serves (`model_retry.after_own_record`), for both agent programs, whether the owner or the platform itself made it.
   A use that releases a subscription to someone it did not serve before continues them as well, a person's and an organization's; a new name, note or mailbox (`same_login`) continues none.
-  The hub does not see a logout by ID apart from a login, so it judges the waiting tasks after one as well.
+  A logout continues none, by kind or by ID: its client says `logout` ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md), "The login of the own sessions moves for both programs", point 6).
   Not: what a person or the
   organization decides or must change (`prompt_refused`, `runtime_exceeded`, `budget_exceeded`, `credit_exhausted`,
   `unassigned`, `model_quota_exhausted`), what has its own attempt (`capacity_exhausted`, `device_failed`, the

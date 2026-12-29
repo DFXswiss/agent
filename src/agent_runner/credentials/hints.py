@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from typing import Any
 
-from agent_runner.credentials import program_records
+from agent_runner.credentials import program_records, subscriptions
 from agent_runner.reconcile import wire
 
 
@@ -26,6 +26,7 @@ async def on_credentials(context: Any, hint: Mapping[str, object]) -> None:
     from agent_runner.quota import after_login  # noqa: PLC0415 - the quota task imports this area
 
     service = running_service(context)
+    subscriptions.noticed(context, owner)
     await program_records.reread(context, owner, None if service is None else service.env.desired)
     after_login.soon(context, owner)
 

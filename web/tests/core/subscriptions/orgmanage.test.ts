@@ -335,6 +335,12 @@ describe('changing a managed subscription', () => {
     // logged out: the owner's words and the address stay, nothing a device could use or renew
     await logoutManaged(w.t.context, second);
     expect(await w.opened(P2)).toEqual({ name: 'Renamed', email: 'second@example.com', relogin: 'logged_out' });
+    expect(Object.keys(w.hub.puts.at(-1)!.body).sort()).toEqual([
+      'expected_sig',
+      'expected_version',
+      'logout',
+      'record',
+    ]);
     // a sealed use is mirrored and stays with a logged-out record, of either program
     const use = { pool: false, orgs: [w.t.org] };
     await w.put(P3, programBody({ use, email: 'third@example.com' }), { program: true });
@@ -359,6 +365,11 @@ describe('changing a managed subscription', () => {
     expect(await w.opened(A)).toMatchObject({ name: 'Tess', note: 'docs', token: TOKEN });
     await logoutManaged(w.t.context, { id: A, owned });
     expect(await w.opened(A)).not.toHaveProperty('token');
+    expect(w.hub.puts.filter((put) => put.id === A).map((put) => [put.body.same_login, put.body.logout])).toEqual([
+      [true, undefined],
+      [true, undefined],
+      [undefined, true],
+    ]);
     expect(w.hub.puts.filter((put) => put.id === A && 'use' in put.body)).toEqual([]);
   });
 

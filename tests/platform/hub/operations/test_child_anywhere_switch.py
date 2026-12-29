@@ -77,11 +77,14 @@ def test_a_parent_whose_runner_takes_no_remote_child(placed: Any, anywhere: bool
     assert placed(STUDIO, better, full, outdated=(STUDIO,)) == expected
 
 
-def test_a_child_of_its_own_program_never_goes_to_its_parents_device(placed: Any, anywhere: bool) -> None:
-    """#1988's rule (ADR-1882, amendment of 2026-12-21) holds in both states: a review child of its own program goes
-    only to another device that runs the program, never to its parent's, also when that is the best; with no other
-    device that runs it no device is named (None), and the registration takes the reviewer's fallback
+def test_a_child_of_its_own_program_may_start_on_its_parents_device(placed: Any, anywhere: bool) -> None:
+    """ADR-1882, second amendment of 2026-12-29, in both states: the parent's device takes a reviewer of its own program
+    like any child, when it is the best and when it alone runs the program. An older runner, which starts a child it
+    keeps without its program (no `child.program`), never does: the child goes to another device that runs the program,
+    and with none no device is named (None), so the registration takes the reviewer's fallback
     (`register._review_fallback`, reason `no_device`)."""
     parent, other = device(STUDIO, studio(), 10), device(ULTRA, studio(), 90)
-    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA)) == UUID(ULTRA)
-    assert placed(STUDIO, parent, other, runs=(STUDIO,)) is None
+    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA)) == UUID(STUDIO)
+    assert placed(STUDIO, parent, other, runs=(STUDIO,)) == UUID(STUDIO)
+    assert placed(STUDIO, parent, other, runs=(STUDIO, ULTRA), unnames=(STUDIO,)) == UUID(ULTRA)
+    assert placed(STUDIO, parent, other, runs=(STUDIO,), unnames=(STUDIO,)) is None

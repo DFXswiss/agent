@@ -1899,10 +1899,10 @@ def _place(
     reviewer: combinations.Combination | None,
     kept: combinations.Combination | None = None,
 ) -> UUID | placement.Waits | None:
-    """The child's device (`children.child_device`) for the request's model, with the reviewer's own program; one of the
-    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`).
-    `kept`: the access of a reviewer that runs its task's program (`review_child.Kept`), which names the devices that
-    open it and no program of its own."""
+    """The child's device (`children.child_device`) for the request's model, with the reviewer's own program: a reviewer
+    of either program may stay beside its parent while that runner starts it (`placement.parent_starts`, ADR-1882 as
+    amended on 2026-12-29). `kept`: the access of a reviewer that runs its task's program (`review_child.Kept`), which
+    names the devices that open it and no program of its own."""
     access = reviewer if kept is None else kept
     return children.child_device(
         connection,
@@ -1912,7 +1912,7 @@ def _place(
         requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
         needs=None if access is None else access.needs,
-        own=reviewer is not None and not reviewer.further,
+        own=reviewer is not None,
         devices=None if access is None else access.devices,
     )
 

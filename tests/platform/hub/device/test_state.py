@@ -120,9 +120,9 @@ EMPTY_SECTIONS: dict[str, Any] = {
     # ADR-538 step P1: without a central executor no function is central; step P2 (api 2) adds `renewals`; step P4
     # adds `minted` (#1321) and `api` 3 (the operation protocol, ADR-538 section 4b); `platform_head`, `checks` and
     # `redeliveries` are absent, the hub names them to a central executor only, and `transfers` to a device that
-    # announced `central.handover` only
+    # announced `central.handover` only; api 4 (#4294) adds the generation of a renewal
     "central": {
-        "api": 3,
+        "api": 4,
         "functions": [],
         "executor": False,
         "certificates": [],

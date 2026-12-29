@@ -57,7 +57,7 @@ from agent_runner.sync.http import HubTransportError
 from tests.platform.contracts.harness import Contracts
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, kit_env, make_record
+from ..credentials.kit import ALICE, WALL, Env, kit_env, make_record
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub
 from .test_program_quota import USAGE, quota_items
 
@@ -997,6 +997,75 @@ def test_a_waiting_renewal_never_replaces_a_newer_login_that_was_refused(store_d
 
 
 @EVERY_LOGIN
+def test_a_waiting_renewal_is_dropped_once_its_record_was_stored_again(store_dsn: str, kind: str, owner: str) -> None:
+    """The renewal of version 1 waits for its write. The owner removes the record and stores another login under its ID,
+    which this device reads, and the provider refuses that one: its mark has the very version that follows the renewed
+    one, but it is the mark of the new login."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.append((503, {"error": "unavailable"}))
+        await scene.tick(NOW)
+        assert (version_of(scene), provider.asked) == (1, 1)
+
+        def store(body: dict[str, object], version: int, ts: float) -> None:
+            of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+            scene.hub.add(body, version=version, record_id=scene.id, ts=ts, **of)
+
+        store(login_of(kind, "new"), 1, WALL + 10)
+        await scene.notice()
+        store(without_tokens(kind, renewal.RELOGIN), 2, WALL + 20)
+        await passed(scene, 30, SOON)
+        stored = scene.hub.opened(scene.id, author="alice")  # no device wrote it since
+        assert (version_of(scene), stored["relogin"], "token" in stored) == (2, renewal.RELOGIN, False)
+        assert "reason=newer_login" in scene.env.log()
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_waiting_renewal_never_writes_over_a_login_from_before_the_reset(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """The renewal waits for its write, and the record is removed and stored again. Then the hub serves the former
+    login once more, by mistake: the renewal would sign it anew, with every release its owner withdrew. It waits until
+    the hub serves the present login, and ends there."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        (scene.env.hub if scene.primary else scene.hub).put_refusals.append((503, {"error": "unavailable"}))
+        former = scene.hub.served[scene.id].record
+        await scene.tick(NOW)
+        assert (version_of(scene), provider.asked) == (1, 1)
+        of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "new"), version=1, record_id=scene.id, ts=WALL + 10, **of)
+        await scene.notice()
+        scene.hub.served[scene.id].record = former
+        if scene.primary:
+            scene.env.hub.records[(owner, scene.record_kind)] = former
+        await passed(scene, 30, SOON)
+        assert scene.hub.served[scene.id].record == former
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 1)
+        scene.hub.add(login_of(kind, "new"), version=2, record_id=scene.id, ts=WALL + 20, **of)
+        await passed(scene, SOON, 2 * SOON)
+        stored = scene.hub.opened(scene.id, author="alice")  # no device wrote it since
+        assert (version_of(scene), stored["token"]) == (2, "access-new")
+        assert "reason=newer_login" in scene.env.log()
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("reset", [True, False])
+def test_after_a_reset_only_the_refresh_token_proves_the_renewed_login(reset: bool) -> None:
+    """The mark counts its versions from anew then. The replaced refresh token is the login itself, whose renewal holds
+    the only copy of the next one."""
+    base, mark = login_of(KIND, "0"), without_tokens(KIND, renewal.RELOGIN)
+    assert renewal.follows(base, 1, mark, 2, reset=reset) is not reset
+    assert renewal.follows(base, 1, {**base, "name": "Seat"}, 7, reset=reset)
+    assert not renewal.follows(base, 1, login_of(KIND, "new"), 2, reset=reset)
+
+
+@EVERY_LOGIN
 @pytest.mark.parametrize("then", ["logout", "edit"])
 def test_a_second_conflict_is_decided_as_the_first(store_dsn: str, kind: str, owner: str, then: str) -> None:
     """The renewal was merged into the mark of a device that lost the race, and its write failed. Then the owner logs
@@ -1256,6 +1325,34 @@ def test_a_stop_during_the_request_keeps_the_new_login(
         with pytest.raises(asyncio.CancelledError):
             await task
         await kept_after_the_stop(scene, provider)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_refusal_marks_no_login_from_before_a_reset_during_the_request(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """While the provider is asked the record is removed and stored again, and then the hub serves the former login once
+    more. A mark over that one would keep every release its owner withdrew."""
+    asked, answers = held_requests(monkeypatch)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(httpx.Response(400, json={"error": "invalid_grant"}))
+        task = asyncio.create_task(scene.tick(NOW))
+        await asked.wait()
+        former = scene.hub.served[scene.id].record
+        of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": scene.primary}
+        scene.hub.add(login_of(kind, "new"), version=1, record_id=scene.id, ts=WALL + 10, **of)
+        await scene.notice()
+        scene.hub.served[scene.id].record = former
+        if scene.primary:
+            scene.env.hub.records[(owner, scene.record_kind)] = former
+        answers.set()
+        await task
+        assert provider.asked == 1
+        assert scene.hub.served[scene.id].record == former
+        assert "relogin_failed" in scene.env.log()
 
     run(store_dsn, kind, owner, body)
 

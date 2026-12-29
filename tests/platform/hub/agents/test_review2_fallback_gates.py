@@ -18,13 +18,15 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import acceptance, review2_fallback, review_child
+from agent_hub.agents import acceptance, combinations, review2_fallback, review_child
 from agent_hub.automerge.rules import draft_hold, guard, guard_reviews, policy
 from agent_hub.coordinator import carry, writes
 from agent_hub.coordinator import store as coordinator_store
 from agent_hub.device.features import PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.openpulls import store as openpulls_store
 from agent_hub.pulls import store as pulls_store
+from agent_hub.subscription_kinds import BY_KIND
+from tests.platform.kind_cases import each_kind
 
 ASTRA, FABLE, CODEX = "gpt-6.3-astra", "claude-fable-5-2", "codex-app-server"
 REPO, BASE = "DFXswiss/agent", "develop"
@@ -336,6 +338,7 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     )
 
 
+@each_kind()
 @pytest.mark.parametrize(
     ("there", "elsewhere", "kinds", "devices"),
     [
@@ -343,24 +346,25 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
         (False, True, (True, False), {"other"}),
         (True, False, (True, False), {"platform"}),
         (False, False, (True, False), None),
-        # one that verifies on no device the organization has serves no reviewer
+        # one that verifies on no device the organization has, whatever program it runs, serves no reviewer
         (False, True, (True,), None),
         (True, False, (False,), None),
         # without any device it is judged as on one that is no platform device, and no device takes the reviewer
         (False, True, (), None),
     ],
 )
-def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(
+def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noqa: PLR0917 - the cases
     monkeypatch: pytest.MonkeyPatch,
     there: bool,
     elsewhere: bool,
     kinds: tuple[bool, ...],
     devices: set[str] | None,
+    subscription_kind: str,
 ) -> None:
-    """The walk judges a platform device with the verified platform state and every other one without it. A reviewer of
-    the first program meets that verdict on its device alone; the second program's subscriptions are judged before the
-    reviewer exists, so for each kind of the organization's devices. Red before: with the platform state alone, so a
-    record that verifies on the organization's own devices led to the fallback."""
+    """The walk judges a platform device with the verified platform state and every other one without it. The
+    subscriptions of either program are judged before the reviewer exists, so for each kind of the organization's
+    devices. Red before: with the platform state alone, so a record that verifies on the organization's own devices led
+    to the fallback. A reviewer of the first program asks for its subscription alone (`review_child.opened`)."""
     from agent_hub.models import access  # noqa: PLC0415
     from agent_hub.subscriptions import opening, shared, verdict  # noqa: PLC0415
 
@@ -368,7 +372,7 @@ def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(
     names = {True: "platform", False: "other"}
 
     def judged(_connection: Any, records: Any, platform: Any, *, kinds: Any) -> dict[UUID, str]:
-        assert kinds == ("openai_subscription",)
+        assert kinds == (subscription_kind,)
         found = verdict.VERIFIED if (elsewhere if platform is None else there) else verdict.UNVERIFIABLE
         return {asked: found for asked, _owner in records}
 
@@ -381,34 +385,102 @@ def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(
     monkeypatch.setattr(opening, "owners_by_device", lambda _c, asked, owners: {key: set(owners) for key in asked})
     monkeypatch.setattr(access, "org_record", lambda *_: record)
     monkeypatch.setattr(access, "has_record", lambda *_: False)
-    found, why = review_child._access(object(), CODEX, task=UUID(int=14), owner=owner, org=org, model=ASTRA, now=None)  # type: ignore[arg-type]
+    monkeypatch.setattr(shared, "released_in", lambda *_, **_named: [])  # no person released one
+    program = BY_KIND[subscription_kind].program
+    first = program == combinations.CLAUDE_CODE
+    connection: Any = object()
+    found, why = review_child._access(
+        connection,
+        program,
+        task=UUID(int=14),
+        owner=owner,
+        org=org,
+        model=FABLE if first else ASTRA,
+        now=None,
+        only=combinations.SUBSCRIPTION if first else None,
+    )
     if devices is None:
         assert (found, why) == (None, "credential" if kinds else "no_device")
         return
     assert found is not None
-    assert (found.kind, why) == ("subscription", None)
+    assert (found.program, found.kind, why) == (program, "subscription", None)
     assert found.devices == frozenset(devices)
 
 
-def test_a_record_of_the_pool_alone_is_judged_with_the_platform_state_only(monkeypatch: pytest.MonkeyPatch) -> None:
+@each_kind()
+@pytest.mark.parametrize("released", ["to the organization", "through the pool"])
+@pytest.mark.parametrize("works", [True, False])
+def test_a_login_that_works_only_where_the_program_does_not_run_is_no_missing_login(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str, *, released: str, works: bool
+) -> None:
+    """The organization's platform device lacks the second program's runtime and its other device has it, while the only
+    login verifies on a platform device alone: the login is there and no device takes the reviewer (`no_device`), never
+    `credential`, which is the reason of a login that verifies nowhere. Every device runs the first program, so its
+    reviewer goes to the platform device. Red before: the login was judged only for the kinds of devices that run the
+    program."""
+    from agent_hub.models import access  # noqa: PLC0415
+    from agent_hub.subscriptions import opening, shared, verdict  # noqa: PLC0415
+
+    org, holder, record, state = UUID(ORG), UUID(int=15), UUID(int=13), object()
+    pooled = released == "through the pool"
+    lent = [shared.Release(record, holder, subscription_kind, (), (ORG,))] if pooled else []
+    program = BY_KIND[subscription_kind].program
+    first = subscription_kind in shared.walk_kinds()
+    other = opening.Machine("other", frozenset({PROGRAM_PERSONAL}), False)
+    platform = opening.Machine("platform", frozenset({PROGRAM_PERSONAL}), True)
+
+    def of_org(_connection: Any, _org: Any, family: str | None) -> list[opening.Machine]:
+        return [other, platform] if family is None else [other]
+
+    def judged(_connection: Any, records: Any, given: Any, **_kinds: Any) -> dict[UUID, str]:
+        found = verdict.VERIFIED if works and given is not None else verdict.UNVERIFIABLE
+        return {asked: found for asked, _owner in records}
+
+    monkeypatch.setattr(review_child, "_platform", lambda _connection: state)
+    monkeypatch.setattr(verdict, "of_records", judged)
+    monkeypatch.setattr(shared, "takes_further", lambda *_: True)  # both devices announced what a released one needs
+    monkeypatch.setattr(shared, "org_further", lambda *_: ())
+    monkeypatch.setattr(shared, "lent", lambda *_args, **_options: lent)
+    monkeypatch.setattr(shared, "released_in", lambda *_args, **_options: lent)
+    monkeypatch.setattr(shared, "startable", lambda _connection, _org, releases: list(releases))
+    monkeypatch.setattr(opening, "of_org", of_org)
+    monkeypatch.setattr(opening, "owners_by_device", lambda _c, asked, owners: {key: set(owners) for key in asked})
+    monkeypatch.setattr(access, "org_record", lambda *_: None if pooled else record)
+    monkeypatch.setattr(access, "has_record", lambda *_: False)
+    connection: Any = object()
+    found, why = review_child._access(
+        connection, program, task=UUID(int=14), owner=UUID(int=12), org=org, model=None, now=None
+    )
+    if works and first:
+        assert found is not None
+        assert (found.devices, why) == (frozenset({"platform"}), None)
+    else:
+        assert (found, why) == (None, "no_device" if works else "credential")
+
+
+@each_kind()
+def test_a_record_of_the_pool_alone_is_judged_with_the_platform_state_only(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
     """The operator's pool reaches a platform device alone, so without the platform state such a record is not asked."""
     from agent_hub.subscriptions import verdict  # noqa: PLC0415
 
     owner, named, pooled = UUID(int=12), UUID(int=15), UUID(int=16)
     asked: list[tuple[bool, list[UUID]]] = []
 
-    def judged(_connection: Any, records: Any, platform: Any, **_kinds: Any) -> dict[UUID, str]:
+    def judged(_connection: Any, records: Any, platform: Any, *, kinds: Any) -> dict[UUID, str]:
+        assert kinds == (subscription_kind,)
         asked.append((platform is not None, [record for record, _owner in records]))
         return {record: verdict.VERIFIED for record, _owner in records}
 
     monkeypatch.setattr(review_child, "_platform", lambda _connection: object())
     monkeypatch.setattr(verdict, "of_records", judged)
-    both: Any = (None, {owner: [named, pooled]}, "openai_subscription", lambda: {True, False}, {pooled})
+    both: Any = (None, {owner: [named, pooled]}, subscription_kind, lambda: {True, False}, {pooled})
     assert review_child._verified(*both) == {
         owner: {named: verdict.ANYWHERE, pooled: verdict.Where(there=True, elsewhere=False)}
     }
     assert asked == [(True, [named, pooled]), (False, [named])]
-    nothing: Any = (None, {owner: []}, "openai_subscription", lambda: {True, False})
+    nothing: Any = (None, {owner: []}, subscription_kind, lambda: {True, False})
     assert review_child._verified(*nothing) == {owner: {}}
     assert len(asked) == 2
 

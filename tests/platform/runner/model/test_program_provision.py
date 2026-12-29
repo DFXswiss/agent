@@ -389,7 +389,7 @@ ORG_RECORD = "01930001-0000-7000-8000-0000000000b1"
 
 @pytest.fixture
 def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
-    """The organization's primary record as this device's credential cache opens it (`cache.opened_header`): its header
+    """The organization's primary record as this device's credential cache opens it (`cache.opened_copy`): its header
     and body, or the reason it does not open; `asked` the owners and kinds it was asked for. No record is kept by its ID
     here and the hub knows none (`program_records.opened`; `credentials/test_program_records.py` has those)."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
@@ -400,11 +400,11 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     state: dict[str, Any] = {"header": {"id": ORG_RECORD, "version": 5}, "body": login, "fails": None, "asked": []}
 
     @asynccontextmanager
-    async def opened_header(_context: Any, owner: str, kind: str) -> Any:
+    async def opened_copy(_context: Any, owner: str, kind: str) -> Any:
         state["asked"].append((owner, kind))
         if state["fails"] is not None:
             raise cache.CredentialUnavailable(state["fails"])
-        yield dict(state["header"]), dict(state["body"])
+        yield {"header": dict(state["header"])}, dict(state["body"])
 
     @asynccontextmanager
     async def store(_pool: Any) -> Any:
@@ -413,7 +413,8 @@ def org_cache(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     async def nothing(*_args: Any) -> None:
         return None
 
-    monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(cache, "opened_copy", opened_copy)
+    monkeypatch.setattr(cache, "superseded", nothing)
     monkeypatch.setattr(program_records, "session", store)
     monkeypatch.setattr(program_records, "_known_elsewhere", nothing)
     monkeypatch.setattr(subscriptions, "cached", nothing)
@@ -425,7 +426,7 @@ def test_the_direct_path_opens_the_organizations_subscription_with_its_key(
     provide: Any, org_cache: dict[str, Any]
 ) -> None:
     """ADR-1882 amendment of 2026-12-23: an order `shared` of the family is the organization's subscription, opened on
-    this device with the organization's credential key (`cache.opened_header` with the organization as the owner), as
+    this device with the organization's credential key (`cache.opened_copy` with the organization as the owner), as
     the organization's first-program subscriptions - no relay. Exactly the ordered record, never the owner's own; the
     stamp names the organization, so a move between the two records is a new provisioning."""
     env = Env(access.Opened(KEY, 1))
@@ -1831,24 +1832,24 @@ def test_a_deleted_record_is_withdrawn_only_from_the_sessions_of_its_family(
 def test_a_login_of_the_family_names_the_record_and_version_its_secret_opened_from(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review 1 of #2311 at 1c9925ac: the ID and version of a further family's own record are those of the header of
-    the very record the secret was opened from (`cache.opened_header`), never a second read of the cache that a fetch
-    may have moved meanwhile - the cached row is not read at all."""
+    """Review 1 of #2311 at 1c9925ac: the ID, version and signature of a further family's own record are those of
+    the very record the secret was opened from (`cache.opened_copy`), never a second read of the cache that a fetch may
+    have moved meanwhile - the cached row is not read at all."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
     @asynccontextmanager
-    async def opened_header(_context: Any, _owner: str, _kind: str) -> Any:
+    async def opened_copy(_context: Any, _owner: str, _kind: str) -> Any:
         login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
-        yield {"id": ORG_RECORD, "version": 3}, login
+        yield {"header": {"id": ORG_RECORD, "version": 3}, "sig": "signature"}, login
 
     async def row(_conn: Any, _owner: str, _kind: str) -> Any:
         raise AssertionError("the cached row was read again")
 
-    monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(cache, "opened_copy", opened_copy)
     monkeypatch.setattr(cache, "cached", row)
     env = SimpleNamespace(context=SimpleNamespace(pool=None), log=lambda _text: None)
     found = asyncio.run(access.owner_opened(env, OWNER, "openai_subscription"))
-    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD)
+    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD, "signature")
 
 
 def test_the_programs_own_access_has_no_access_key() -> None:

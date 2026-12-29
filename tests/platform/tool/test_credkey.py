@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import credentials, credkey, subscriptions
+from agent_platform import credentials, credkey, subaddresses, subscriptions
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
 from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
@@ -65,12 +65,12 @@ def seal(
     epoch: int = 1,
     key: bytes | None = None,
     ts: str | None = None,
+    record_id: str | None = None,
 ) -> None:
     """A stored record of `user` (by default written by the user under `CK_1`, now)."""
     signed = ts or now_ms_text()
-    header = new_header(
-        id=uuid7(), owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=signed
-    )
+    named = record_id or uuid7()
+    header = new_header(id=named, owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=signed)
     record = seal_credential(key or user.cred_keys[1], header, body_json(body), (signer or user.identity).sig)
     hub.credentials[(user.id, kind)] = {"record": record, "version": 1}
 
@@ -306,6 +306,54 @@ def test_a_token_entered_by_hand_keeps_whom_a_named_login_serves(
     assert (body["token"], "use" in body) == (STORED_TOKEN, sealed)
     assert operator.serves_owner(account.id, subscription_kind, body) is before
     assert before or not sealed
+    assert ("own_sessions" in answer) is not before
+
+
+KEPT_USES: dict[str, tuple[dict[str, Any], bool | None]] = {
+    # what the stored login keeps beside its token, whether it leaves the own sessions out (None: the first program's)
+    "nothing": ({}, False),
+    "own": ({"use": {"pool": False, "orgs": ["own"]}}, False),
+    "others": ({"use": {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}}, True),
+    "nobody": ({"use": {"pool": False, "orgs": []}}, True),
+    "name": ({"name": "Seat"}, None),
+}
+
+
+@each_kind()
+@pytest.mark.parametrize("due", [False, True], ids=["whole", "address-due"])
+@pytest.mark.parametrize("case", KEPT_USES)
+def test_the_answer_judges_whom_the_stored_login_serves(  # noqa: PLR0917 - the cases
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+    due: bool,
+    subscription_kind: str,
+) -> None:
+    """A token entered by hand keeps the use of the login it replaces. The answer of either program never says that the
+    own sessions run on it when that use, or a name without one, leaves them out, but what the user does then; also
+    when only the address is still due for an organization, whose `next` stays the command that stores it."""
+    kept, left = KEPT_USES[case]
+    left_out = BY_KIND[subscription_kind].family == "claude" if left is None else left
+    words = json.loads(json.dumps(kept).replace('"own"', json.dumps(account.id)))
+    acme = team(tool, "Acme")
+    login = {name: value for name, value in body_of(subscription_kind).items() if name not in credentials.KEPT}
+    seal(hub, account, subscription_kind, {**login, **words})
+    key = subaddresses.Opener.key
+    if due:
+        monkeypatch.setattr(
+            subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
+        )
+    family = BY_KIND[subscription_kind].family
+    argv = ("credentials", "set-subscription", "--family", family, "--email", "seat@example.com")
+    code, answer = tool.run(*argv, stdin=STORED_TOKEN)
+    assert (code, answer["stored"], answer["version"], answer["kind"]) == (int(due), True, 2, subscription_kind)
+    assert answer.get("own_sessions") is (False if left_out else None)
+    assert answer.get("use") == ("own_sessions" if family == "claude" and not left_out else None)
+    assert ("chooses its use again" in answer.get("next", "")) is (left_out and not due)
+    if due:
+        assert "subscriptions addresses" in answer["next"]
 
 
 def test_a_token_that_names_no_expiry_takes_none(tool: Tool, hub: HubFake, account: User) -> None:
@@ -605,6 +653,45 @@ def test_without_a_credential_key(tool: Tool, hub: HubFake) -> None:
     pair_user(tool, hub, user)
     assert tool.run("credentials", "rotate")[1]["status"] == "not_owed"
     assert tool.run("credentials", "rotate", "--force")[1]["reason"] == "cred_key_missing"
+
+
+@each_kind()
+def test_a_login_stored_again_during_the_rotation_is_kept(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Deleted and stored again while the rotation runs, a record has the same ID and version and another signature: the
+    hub refuses the first request, and the second one carries the login that is stored now."""
+    seal(hub, account, subscription_kind, primary_body(subscription_kind))
+    first = hub.credentials[(account.id, subscription_kind)]["record"]
+    again = {**primary_body(subscription_kind), "email": "again@example.com"}
+    sent: list[Any] = []
+
+    def stored_again(body: Any, request: Any) -> None:
+        sent.append(body["replaced"])
+        if len(sent) == 1:
+            seal(hub, account, subscription_kind, again, record_id=first["header"]["id"])
+
+    hub.hooks[("POST", "/v1/me/credentials/rotate")] = stored_again
+    assert tool.run("credentials", "rotate", "--force")[1]["epoch"] == 2
+    row = hub.credentials[(account.id, subscription_kind)]
+    assert parse_json(open_credential(key_of(hub, account, 2), row["record"], account.identity.sig_public())) == again
+    assert sent[0] == [{"id": first["header"]["id"], "sig": first["sig"]}]
+    assert [item["id"] for item in sent[1]] == [first["header"]["id"]]
+    assert sent[1][0]["sig"] != first["sig"]
+
+
+def test_a_hub_that_compares_no_signature_still_rotates(tool: Tool, hub: HubFake, account: User) -> None:
+    seal(hub, account, "anthropic_api_key", API_KEY)
+    sent: list[set[str]] = []
+
+    def older(body: Any, request: Any) -> tuple[int, Any] | None:
+        sent.append(set(body))
+        return (400, {"error": "request_invalid", "detail": {"pointers": [""]}}) if "replaced" in body else None
+
+    hub.hooks[("POST", "/v1/me/credentials/rotate")] = older
+    assert tool.run("credentials", "rotate", "--force")[1]["epoch"] == 2
+    known = {"epoch", "wraps", "records"}
+    assert sent == [{*known, "replaced"}, known]
 
 
 def test_version_conflict_is_retried_once(tool: Tool, hub: HubFake, account: User) -> None:

@@ -15,12 +15,15 @@ from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 from .kit import WALL, CredHub, address_refusal, ck, make_record, ms, other_record
 
 Json = dict[str, Any]
 KIND = "claude_subscription"
 PROGRAM_KIND = "openai_subscription"
+EVERY_KIND = pytest.mark.parametrize("kind", sorted(SUBSCRIPTION_KINDS))
+"""One case per kind of the registry."""
 
 
 def subscription_body(token: str | None = "double-subscription-token-1", **extra: Any) -> Json:
@@ -96,7 +99,7 @@ class SubscriptionHub:
 
     def primary_written(self, method: str, parts: list[str]) -> None:
         """A write on the endpoint of a primary record is a write of the same served record."""
-        if method != "PUT" or parts[:3] != ["v1", "device", "credentials"] or parts[4:] not in ([KIND], [PROGRAM_KIND]):
+        if method != "PUT" or parts[:3] != ["v1", "device", "credentials"] or not SUBSCRIPTION_KINDS & {*parts[4:]}:
             return
         record = self.hub.records.get((parts[3], parts[4]))
         if record is not None:
@@ -159,10 +162,7 @@ class SubscriptionHub:
         refused = refused or address_refusal(body, kind, owner, self.hub.world.orgs)
         if refused is not None:
             return refused
-        if (header["id"], header["owner"], header["kind"]) != (record_id, owner, kind) or kind not in (
-            KIND,
-            PROGRAM_KIND,
-        ):
+        if (header["id"], header["owner"]) != (record_id, owner) or kind not in SUBSCRIPTION_KINDS:
             return 400, {"error": "header_invalid"}
         if header["epoch"] != self.hub.ck_epoch:
             return 400, {"error": "epoch_stale"}
@@ -235,7 +235,7 @@ class SubscriptionHub:
 
 def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:
     """For a scene without a store: this device caches no record by ID, and the hub knows none."""
-    from agent_runner.credentials import program_records, subscriptions  # noqa: PLC0415
+    from agent_runner.credentials import cache, program_records, subscriptions  # noqa: PLC0415
 
     @asynccontextmanager
     async def no_store(_pool: Any) -> AsyncIterator[Any]:
@@ -244,10 +244,11 @@ def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:
     async def nothing(*_args: Any) -> None:
         return None
 
-    async def elsewhere(*_args: Any) -> bool:
+    async def no(*_args: Any) -> bool:
         return False
 
     monkeypatch.setattr(program_records, "session", no_store)
-    monkeypatch.setattr(program_records, "_known_elsewhere", elsewhere)
+    monkeypatch.setattr(program_records, "_known_elsewhere", no)
+    monkeypatch.setattr(cache, "superseded", no)
     monkeypatch.setattr(subscriptions, "cached", nothing)
     monkeypatch.setattr(subscriptions, "fetch", nothing)

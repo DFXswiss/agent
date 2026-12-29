@@ -28,8 +28,8 @@ account, or whose task ended, has no link auto-merge would still take and so was
   with the key of the next attempt (`key_of`), at most `store.MAX_REFUSALS` requests per head, so nothing loops.
 - **Left alone** (`LEFT`, `LEFT_OUT`): a pull request decided without an order is left out of the selections of
   `hubdecide` on the same build of its facts for `LEFT_SECONDS`, before their limit, so pull requests that wait take no
-  place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.TRIED`
-  does for links, kept apart from it).
+  place of a finished older one and are not decided again under the audit lock with every pass (as `hubdecide.WAITING`
+  does for the link path, kept apart from it).
 - **Why it waits**: audited `pr.merge_held` on the pull request (`target_kind` `pull`) with the reason and who can merge
   it, once per head and reason in this process (`TOLD`, memory only: a restart audits a standing reason once more).
 - **Bounds**: each hubdecide statement reads and asks whose of a window of at most `hubdecide.UNLINKED_ASKED_LIMIT`
@@ -118,7 +118,7 @@ LEFT_MAX = 20_000
 """The memory bound of `LEFT`: at the bound it is emptied, which costs only a decision more."""
 LEFT: dict[tuple[UUID, int], tuple[datetime, datetime]] = {}
 """The pull requests this path decided without an order, with the build they were decided on and until when they are
-left alone (`decide`, `left_alone`). Memory only, kept apart from `hubdecide.TRIED`; a miss costs one decision."""
+left alone (`decide`, `left_alone`). Memory only, kept apart from `hubdecide.WAITING`; a miss costs one decision."""
 _LEFT_LOCK = threading.Lock()
 LEFT_OUT: LiteralString = (
     "(p.repo_id, p.number, f.built_at) NOT IN (SELECT t.repo, t.number, t.built FROM unnest(%(left_repos)s::uuid[],"
