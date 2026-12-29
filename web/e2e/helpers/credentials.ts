@@ -19,11 +19,19 @@ async function post(path: string, body: unknown): Promise<unknown> {
   return data;
 }
 
+/** The subscription a login stores. The answer to its code names the login's `subscription_id`: that request is one of
+ *  its own and names none. */
+interface StoredSubscription {
+  readonly kind: 'claude_subscription';
+  readonly email: string;
+  readonly subscription_id?: string;
+}
+
 export type Answer =
   | {
       readonly body: unknown;
       readonly final?: boolean;
-      readonly store?: { readonly login: string } | { readonly kind: 'claude_subscription'; readonly email: string };
+      readonly store?: { readonly login: string } | StoredSubscription;
     }
   /** The picture of a check for humans into the hub's relay, as the runner sends it before `verify {frame}` (ADR-100
    * amendment of 2026-12-12: the hub stores no pictures). */
