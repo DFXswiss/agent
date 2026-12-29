@@ -84,12 +84,17 @@ class Provider:
     key_fingerprint = "k"
     identity = SimpleNamespace(app_id=1)
 
-    def __init__(self, levels: dict[str, str | None], further: Any = None) -> None:
+    def __init__(
+        self, levels: dict[str, str | None], further: Any = None, found: dict[str, str | None] | None = None
+    ) -> None:
         self.levels = levels
         self.further = further
+        self.found = found
 
     def verify(self) -> None:
-        """The provider's own verification passes."""
+        """The provider's own verification passes and keeps what it `found`, when named."""
+        if self.found is not None:
+            self.levels = dict(self.found)
 
     def status(self) -> dict[str, int]:
         return {"installation_id": 2}
@@ -476,7 +481,8 @@ def test_a_refusal_after_the_verification_that_found_the_grant_is_not_decided_ag
     """Review 2 of #4101, finding 4: the grant counts from the verification that found it. A refusal that ends later in
     the same pass (here while the further installations are verified) is a refusal on that grant: it is neither decided
     again nor keeps the grant for the next pass. Red before: the pass took its time only at its end, so the refusal
-    counted as one before the grant and was ordered again on the same grant at the next pass."""
+    counted as one before the grant, its link still `merging` kept the grant (`in_transit`), and it was ordered again on
+    the same grant at the next pass (red at 859f1d87, the head Review 2 of #4101 led to)."""
     ordered(checkpoints)
     now = [at(checkpoints, 2)]
 
@@ -484,7 +490,8 @@ def test_a_refusal_after_the_verification_that_found_the_grant_is_not_decided_ag
         ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 3))
         now[0] = at(checkpoints, 4)
 
-    provider = Provider({ACCOUNT: "write"}, further=refused_meanwhile)
+    # the provider's own verification of this pass finds the grant; the refusal ends after it, in the same pass
+    provider = Provider({ACCOUNT: None}, further=refused_meanwhile, found={ACCOUNT: "write"})
     assert job_pass(checkpoints, provider, lambda: now[0]) == []
     assert verify_jobs._PENDING == {}
     provider.further = None
