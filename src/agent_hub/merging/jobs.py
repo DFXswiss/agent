@@ -61,9 +61,6 @@ class _Wired:
 
     done = False
     scope: github_access.Scope | None = None
-    own: github_access.InstallationTokens | None = None
-    """The organization's own installation as the token source (source 2), whose kept tokens each pass has verified
-    when due (`InstallationTokens.verify_due`); None on the shared provider, whose job `dfx_app.verify` does it."""
 
 
 def tokens_of(context: Any) -> policy.TokenSource | None:
@@ -128,7 +125,6 @@ def wire(context: Any) -> bool:
     """Set the writer on its one token source (module docstring), keeping the assessor in place; whether one was
     wired."""
     source, _reason = source_of(context, context.config)
-    _Wired.own = None  # set again below only on the organization's own installation
     if source == SHARED:
         tokens = cast(Any, tokens_of(context))
         # the scope of the installation that acts: what the organization's chosen installation reaches, as the provider
@@ -147,10 +143,10 @@ def wire(context: Any) -> bool:
         if installation is None or found is None:
             return False
         scope = found
+        # its kept tokens end `KEPT_SECONDS` after their exchange: no pass asks GitHub about them (ADR-1759 section 3)
         own = github_access.InstallationTokens(installation, scope)
         writer = AppWriter(own, access=scope.permission, api_url=installation.api_url)
         label = "the organization's installation"
-        _Wired.own = own
     else:
         return False
     policy.configure(assessor=policy.current(), writer_=writer)
@@ -161,9 +157,9 @@ def wire(context: Any) -> bool:
 
 def execute(context: Any) -> int:
     """One pass; the number of requests moved (logged when there were some), 0 while the feature is off. With a wired
-    writer the pass first asks GitHub's word on the acting installation when due (outside the transaction), on the
-    organization's own installation also verifies its kept tokens when due (`InstallationTokens.verify_due`, outside
-    the transaction), and reads the organization's list again (one keyed statement, ADR-1778)."""
+    writer the pass first asks GitHub's word on the acting installation when due (outside the transaction) and reads
+    the organization's list again (one keyed statement, ADR-1778); it asks nothing about the writer's tokens, whose
+    bound is their own (`github_access.KEPT_SECONDS`, `dfx_app.verify`)."""
     if not context.config.features.enabled(MERGE_EXECUTOR):
         return 0
     if not _Wired.done:
@@ -173,10 +169,6 @@ def execute(context: Any) -> int:
         _Wired.done = True
     if _Wired.scope is not None:
         _Wired.scope.refresh_installed()
-        if _Wired.own is not None:
-            dropped = _Wired.own.verify_due()
-            if dropped:
-                LOG.info("merging.execute tokens_dropped=%d", dropped)
         with transaction(context.pool) as connection:
             _Wired.scope.refresh(connection)
     moved = executor.run_pass(context.pool, context.clock)

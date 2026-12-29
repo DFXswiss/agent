@@ -1721,10 +1721,14 @@ class WorkVms:
         before its first row is written (`obtain`, `placed_as`) and by `placed_target` before it starts the VM again:
         its samples name the purpose of that scope (`agent_runner.metrics.workvm`), which takes an entry out once it
         reported the VM's end."""
+        self.placed_unnamed: set[str] = set()
+        """The placed VMs whose order names no scope (an order the hub kept from before the scope, read as an ordinary
+        work VM for the cap, `work_cap.placed_scope`): their samples name no purpose, since what they are for is not
+        known (`agent_runner.metrics.workvm.purpose_of`), and their entry in `placed_scopes` serves the checks alone."""
         self.placed_orders: dict[str, str] = {}
-        """The scope each order of the hub's last list of placements names, by placement (`placed_target.follow`): after
-        a restart, which empties `placed_scopes`, a placed VM's samples take the purpose from the order of its
-        placement (`WorkVm.placement`) again."""
+        """The scope each order of the hub's last list of placements itself names, by placement (`placed_target.follow`;
+        none for an order without one): after a restart, which empties `placed_scopes`, a placed VM's samples take the
+        purpose from the order of its placement (`WorkVm.placement`) again."""
         self.own_scope: set[str] = set()
         """The main sessions whose own session VM was replaced (ADR-390): they work in their own scope, also when its
         replacement failed, and never fall back to the task VM; forgotten when the session ends, requests the task VM
@@ -2384,6 +2388,7 @@ class WorkVms:
         wait: bool = True,
         credentials: Callable[[], bool] = lambda: False,
         placed_as: str | None = None,
+        placed_unnamed: bool = False,
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
         `kind` by the device's admission. `wait` False: no wait for the volume of the slot homes (inside a tool call,
@@ -2394,7 +2399,8 @@ class WorkVms:
         closed: the request is refused with that reason, and whoever uses the VM opens the volume first. `placed_as`:
         what the order of a VM the hub placed here says it is for (`work_cap.placed_scope`), held to its checks
         (`placed_within`) at every try of the admission and right before the boot, and named in its samples from its
-        first row on (`placed_scopes`)."""
+        first row on (`placed_scopes`). `placed_unnamed`: the order named no scope, so its samples name no purpose
+        (`placed_unnamed`)."""
         self.within_cap(scope, cpus)
         start = partial(
             self._obtain,
@@ -2407,6 +2413,7 @@ class WorkVms:
             kind=kind,
             hub_placed=hub_placed,
             placed_as=placed_as,
+            placed_unnamed=placed_unnamed,
         )
         vm: WorkVm | None = None
         asks = kind == WORK and not hub_placed and self._asks_hub(session)
@@ -2520,14 +2527,18 @@ class WorkVms:
         kind: str = WORK,
         hub_placed: bool = False,
         placed_as: str | None = None,
+        placed_unnamed: bool = False,
     ) -> WorkVm:
         """`image`: the ready image, or empty for a start this device cannot take now (`_elsewhere`): it gets its VM
-        from the hub on another device or ends `NotPlaced`, and takes nothing here. `placed_as`: as `obtain`."""
+        from the hub on another device or ends `NotPlaced`, and takes nothing here. `placed_as`, `placed_unnamed`: as
+        `obtain`."""
 
         def placed(vm_id: str) -> None:
             """The purpose of a placed VM from its first row on, before any sample reads it (`placed_scopes`)."""
             if placed_as is not None:
                 self.placed_scopes[vm_id] = placed_as
+                if placed_unnamed:
+                    self.placed_unnamed.add(vm_id)
 
         async def from_pool() -> WorkVm | None:
             pooled = await self._from_pool(

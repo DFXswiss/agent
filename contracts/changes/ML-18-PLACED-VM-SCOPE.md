@@ -43,8 +43,8 @@ The hub exempted every start of a session while one of its `test.run` operations
 
 ## Versions
 
-- **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-4367.json`, of the kind `rule`), and `agent_hub.device.runner_version.KEPT_DISK_VERSION` rises from 179 to 181, the number of that raise file in develop's merge order.
-  - A device whose runner is below 181 or unknown gets no placed work VM, new or resumed, and the hub places nothing for its sessions: they start their work VMs on their own device as with the switch `work_vm_anywhere` off, the test VM of a `test.run` with its cores.
+- **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-4367.json`, of the kind `rule`), and `agent_hub.device.runner_version.KEPT_DISK_VERSION` rises from 179 to 182, the number of that raise file in develop's merge order (after `PR-4362.json` as 180 and `PR-4378.json` as 181).
+  - A device whose runner is below 182 or unknown gets no placed work VM, new or resumed, and the hub places nothing for its sessions: they start their work VMs on their own device as with the switch `work_vm_anywhere` off, the test VM of a `test.run` with its cores.
   - Where the switch is on (its environments: `src/agent_hub/features.json`), such a device keeps its running and stopped placements until its runner is updated, as contracts/changes/ML-18-END-DECIDED-AT-HUB.md describes.
   - A placement that has not started there yet is withdrawn and judged anew, so its start goes on elsewhere or on the session's own device.
   - A stopped one is resumed only after the update: until then the hub answers its resume `stopped` with `device_outdated`, the call that needed the VM is refused with that reason, and the disk stays.
@@ -52,20 +52,20 @@ The hub exempted every start of a session while one of its `test.run` operations
 
 ## Every combination
 
-"New" is this change, "old" the version before it; a runner of 181 or newer is new.
+"New" is this change, "old" the version before it; a runner of 182 or newer is new.
 "Fresh" device state is one of the hub that answers the request, "stale" one of the other hub version, read before a release or a rollback reached the runner.
 Each request names the scope anew from the device state the runner holds at that moment, and the hub keeps no scope with the ticket, only with a placement.
 The target reads the orders and `work_start_scope` from the same device state, so its device state is always fresh for the orders it follows.
 A test VM of a `test.run` (scope `run`) is never stopped and resumed: it ends with its stop, so the cells "stopped" and "resume" concern ordinary work VMs alone.
 
-### New hub, old source runner (below 181)
+### New hub, old source runner (below 182)
 
 - First start, ready: the source takes no part in placements (`KEPT_DISK_VERSION`); a ready start is judged on its own device, the test VM of a running `test.run` with its cores, an ordinary one held to the cap.
 - First start, unready: closed at once, and the runner refuses with its own reason, as with the switch off; nothing is placed, so no cap and no disk is at stake.
 - Waiting: as before; no poll names a scope, nothing is placed.
 - Placed before the hub's release, not started: withdrawn at the next poll and judged anew on the source's own device (`_foreign`); the target deletes a VM that never served.
 - Running: answered on; the VM keeps running on its target until its session or the target's restart ends it.
-- Stopped and resume: the disk stays; a resume on a target below 181 is answered `stopped` with `device_outdated` until that target is updated.
+- Stopped and resume: the disk stays; a resume on a target below 182 is answered `stopped` with `device_outdated` until that target is updated.
 
 ### New hub, new source runner, fresh device state
 
@@ -73,7 +73,7 @@ A test VM of a `test.run` (scope `run`) is never stopped and resumed: it ends wi
 - First start, unready: the scope is named; the judgement leaves the source's own device out and places the start elsewhere, or waits, or closes it where no other device could ever take it.
 - Waiting: the source holds the start to the cap of its scope before each poll; a cap that comes ends it with `vm_size_invalid` and closes the ticket.
 - Placed, not started, target new: the target checks the order's scope before the admission, at each try and last directly before `limactl start`; a cap that comes during the clone ends the start before the VM boots, and the source ends the placement (`take` with `held`).
-- Placed, target old: no such placement, since a target below 181 is not eligible.
+- Placed, target old: no such placement, since a target below 182 is not eligible.
 - Running: a later cap holds the VM as one that booted before (`drained`); it takes no new job above the cap, and nothing of it is lost.
 - Stopped: the target keeps the disk; the polls of the source's pass name the scope and hear the hub's word.
 - Resume: the target checks the order's scope again, last directly before `limactl start`; a refusal leaves the VM stopped with its disk, and the source's polls hear that it runs or why not.
@@ -104,7 +104,9 @@ A test VM of a `test.run` (scope `run`) is never stopped and resumed: it ends wi
 
 - A placement the old hub made has no scope (the column is NULL): a new target reads its order as an ordinary work VM once the new hub lists it, which concerns a resume, and a test VM is never resumed.
 - A test VM the old hub placed that has not started when the new hub lists it is refused above the cap by the new target; the new hub judges the ticket anew, the source's next poll names `run`, and the test VM is placed again with its cores.
-- A running test VM the old hub placed runs on; its order names no scope, so its samples name no purpose until it ends (`purpose_of`), never `work`.
+- A running test VM the old hub placed runs on; its order names no scope, also when the new hub lists it, so its samples name no purpose until it ends, never `work` (`purpose_of`, `WorkVms.placed_orders` takes only a scope the order names itself).
+  It is no VM above the cap either: `WorkVms.drained` holds only the scopes of the hub's cap (`task`, `session`, `browser`), never a placed VM, and stops no VM in any case, so its test run goes on.
+- An order without a scope that a new target obtains or resumes under the new hub is held to the cap as an ordinary work VM, and its samples name no purpose all the same (`WorkVms.placed_unnamed`).
 
 ### What no cell loses
 

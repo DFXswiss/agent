@@ -26,14 +26,29 @@ which a person asks for, create one then. The same holds when the address names 
 login goes on into them. A released record that holds a `login_token` of the address is kept up to date also beside one
 that opens, holds another kind of login and has no known address; one that does not open, or another `login_token`
 without a known address, holds that back, and then `own_unreadable` names the released record (`waiting`) and those
-that hold it back (`unknown`), because a primary record of `connect` would leave it stale. The answer names the record
-that holds the login, whom it serves (`use`) and the command that changes that (`credentials.whom`), because a record
-that is only measured serves no session. The address the hub keeps beside a record counts only for the record of the
-same signature, and a hub that does not compare the signature of the replaced record stores nothing
-(`signature_hub_outdated`): else a record deleted and
-created again under the same ID could lose the login of another account. A record that names no address gets one with
-the login: the address the provider named for the token, else the one the hub keeps beside the record, else the local
-one (`ownlogins.into`). Until the login is stored no address the hub keeps is written over: only missing ones are
+that hold it back (`unknown`), because a primary record of `connect` would leave it stale.
+
+The address finds an own record only when it is proven to be the one of this very token: the profile endpoint named the
+account and the address for the token, or the person typed the address with it (`--email` of `setup-token`). The
+address of the local login is no proof (`ownlogins`), because the keychain may hold the login of another account than
+the one the file names. Without the proof only the same token finds a record. `sync` then stores nothing while the user
+has own records and no primary one (`own_unproven`; `waiting` names those of the local address whose login it would
+renew) and asks again as for every other wait, so a short refusal of the provider ends by itself; `connect` creates the
+primary record, which serves the user's own sessions alone. The same token in a record whose address nothing names gets
+no address of the local login while the provider refuses the token: nothing is written (`unchanged`).
+Several records of the address that hold a `login_token` and have the same use all get the new one, by `connect` as by
+`sync` (`ownlogins.alike`): the hub refuses an account twice for a primary record alone. The answer names the further
+ones in `renewed`, and in `waiting` those another write changed meanwhile or the hub refused; the next `sync` writes
+these, also when the record found first holds the token already. A setup token goes into one of them, because each one
+is a login of its own.
+
+The answer names the record that holds the login, whom it serves (`use`) and the command that changes that
+(`credentials.whom`), because a record that is only measured serves no session. The address the hub keeps beside a
+record counts only for the record of the same signature, and a hub that does not compare the signature of the replaced
+record stores nothing (`signature_hub_outdated`): else a record deleted and created again under the same ID could lose
+the login of another account. A record that names no address gets one with the login: the address the provider named
+for the token, else the one the hub keeps beside the record, else the local one when the provider named the account
+beside it (`ownlogins.into`). Until the login is stored no address the hub keeps is written over: only missing ones are
 added, with the address it keeps, and another one goes with the login itself (`subscriptions.change`). `sync` writes
 for that by the rule of an unchanged token below.
 
@@ -97,8 +112,10 @@ from agent_platform.ownlogins import (
     Held,
     Moved,
     OwnLogin,
+    alike,
     holding,
     into,
+    into_others,
     of_token,
     own_logins,
     token_digest,
@@ -306,7 +323,8 @@ class Profiles:
 
 def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
     """The address of the record (module docstring): the profile's; else the local login's (`local`, only for a login
-    token) when the endpoint refused the token or names the same account; else None."""
+    token) when the endpoint refused the token or names the same account; else None. The local one only labels a record;
+    it proves nothing about the token (`_compare`)."""
     if named is not None and named.email is not None:
         return named.email
     if local is None or local.email is None:
@@ -316,8 +334,9 @@ def email_of(named: Named | None, local: LocalAccount | None) -> str | None:
 
 class _Skipped(Exception):
     """Nothing is written (`store`), for this `reason`: the same token would be written again without an address
-    (`unchanged`), an own record whose account is not known may hold the login (`OWN_UNREADABLE`), or the address names
-    own records and leaves open which of them holds it (`OWN_AMBIGUOUS`); `records`: the IDs the answer names."""
+    (`unchanged`), an own record whose account is not known may hold the login (`OWN_UNREADABLE`), the address names
+    own records and leaves open which of them holds it (`OWN_AMBIGUOUS`), or nothing proves whose login the token is
+    (`OWN_UNPROVEN`); `records`: the IDs the answer names."""
 
     def __init__(self, reason: str, **records: list[str]) -> None:
         super().__init__()
@@ -327,7 +346,8 @@ class _Skipped(Exception):
 
 OWN_UNREADABLE = "own_unreadable"
 OWN_AMBIGUOUS = "own_ambiguous"
-WAITS = (OWN_UNREADABLE, OWN_AMBIGUOUS)
+OWN_UNPROVEN = "own_unproven"
+WAITS = (OWN_UNREADABLE, OWN_AMBIGUOUS, OWN_UNPROVEN)
 """Why `watch` stores nothing although the login is a new one, as it says it once (`_reported`)."""
 
 
@@ -341,7 +361,20 @@ def _why(result: Mapping[str, Any]) -> str:
             "several of your subscriptions have the address of this login and serve different people, so it is not"
             f" clear which one it belongs to; nothing is stored until their use is the same or {connect}"
         )
-    unknown, waits = result["unknown"], result["waiting"]
+    waits = result["waiting"]
+    if result["reason"] == OWN_UNPROVEN:
+        why = (
+            "the provider did not name the account of this login, and the address in the local file of Claude Code does"
+            " not prove whose login it is;"
+        )
+        ends = "the provider names it, which is asked again every hour; if this stays, sign in to Claude Code again"
+        if not waits:
+            return f"{why} nothing is stored until {ends}, or {connect}"
+        return (
+            f"{why} the login of your subscription {', '.join(waits)} is not renewed until {ends};"
+            " `agent-platform claude connect` does not renew it"
+        )
+    unknown = result["unknown"]
     again = " and ".join(
         f"{item} is logged in again (`agent-platform subscriptions login --id {item}`) or removed"
         f" (`agent-platform subscriptions remove --id {item}`)"
@@ -369,11 +402,14 @@ def _settled(
 ) -> dict[str, Any] | None:
     """The answer when the own record of the same token settles, before the provider is asked for the account, that
     nothing is stored: the token is unchanged (as in `_guard`), or it stands there as another kind of login. The
-    address of the local login settles nothing here: it may be the one of another account than the token's."""
-    held = of_token(logins, str(login["token"]))
+    address of the local login settles nothing here: it may be the one of another account than the token's. An unchanged
+    token settles nothing while another record of its address still waits for it (`alike`)."""
+    token = str(login["token"])
+    held = of_token(logins, token)
     if held is None:
         return None
-    if only_changed and (held.email is not None or login["email"] is None):
+    stale = alike(logins, held, held.address, token=token, renews=LOGIN_TOKEN)
+    if only_changed and not stale and (held.email is not None or login["email"] is None):
         return {"stored": False, "reason": "unchanged", "email": held.address, **whom(held.id, held.use)}
     return _kept(held, login, replace)
 
@@ -385,9 +421,35 @@ def _into(
     return _kept(held, login, replace) or into(account, kind, held, login, verified=verified)
 
 
-def _none_may_hold_it(own: list[OwnLogin], closed: list[str], email: str, *, unclear: bool) -> None:
+def _unchanged(own: list[OwnLogin], token: str) -> _Skipped:
+    """Nothing is written over the record that holds `token` already, and nothing proves whose login it is: unchanged,
+    unless another record of its address waits for it (`alike`)."""
+    held = of_token(own, token)
+    stale = [] if held is None else alike(own, held, held.address, token=token, renews=LOGIN_TOKEN)
+    return _Skipped(OWN_UNPROVEN, waiting=[item.id for item in stale]) if stale else _Skipped("unchanged")
+
+
+def _held(
+    own: list[OwnLogin], held: OwnLogin, login: Mapping[str, Any], *, proven: bool, verified: bool, only_changed: bool
+) -> Held:
+    """The own records `login` goes into: `held`, which `holding` found, and with a proven address every other one like
+    it (`alike`). With `only_changed` a record that holds the token and names its address is not written again; when no
+    other one waits either, `_Skipped`."""
+    token, renewed = str(login["token"]), login["kind"] == LOGIN_TOKEN and proven
+    others = alike(own, held, login["email"], token=token, renews=LOGIN_TOKEN) if renewed else []
+    if not only_changed or held.token != token_digest(token) or held.email is None:
+        return Held(held, verified, others)
+    if others:
+        return Held(others[0], verified, others[1:])
+    raise _Skipped("unchanged") if proven else _unchanged(own, token)
+
+
+def _none_may_hold_it(own: list[OwnLogin], closed: list[str], email: str, *, unclear: bool, proven: bool) -> None:
     """`_Skipped` with a reason of `WAITS` while one of the own records may hold the login that none of them takes,
-    because nobody asked for a second one; `unclear` as `ownlogins.holding` answers it."""
+    because nobody asked for a second one; `unclear` as `ownlogins.holding` answers it, `proven` as it takes it: without
+    that every own record may be the one of the login, whatever address it has."""
+    if not proven and (own or closed):
+        raise _Skipped(OWN_UNPROVEN, waiting=waiting(own, email, LOGIN_TOKEN, private=True))
     waits = waiting(own, email, LOGIN_TOKEN)
     # what holds a released login token back; without one, what may hold the login a new record would take
     unknown = unknown_accounts(own, closed, LOGIN_TOKEN if waits else None)
@@ -397,12 +459,37 @@ def _none_may_hold_it(own: list[OwnLogin], closed: list[str], email: str, *, unc
         raise _Skipped(OWN_AMBIGUOUS)
 
 
+def _compare(
+    own: list[OwnLogin],
+    closed: list[str],
+    login: Mapping[str, Any],
+    *,
+    found: Named | None,
+    typed: bool,
+    only_changed: bool,
+) -> None:
+    """`Held` when own records take `login`, which names its address by now, `_Skipped` when nothing is written; else
+    it becomes the primary record. Whose login the token is says the provider, for this token (`found`), or the person
+    who typed the address with it (`typed`); the local file does not, because it may be the one of another account."""
+    email = str(login["email"])
+    verified = found is not None and found.email is not None
+    proven = verified or typed
+    renews = LOGIN_TOKEN if only_changed else None
+    holder, unclear = holding(own, login, email, closed=closed, proven=proven, renews=renews)
+    if holder is not None:
+        if holder.address is None and found is None and not typed:
+            raise _Skipped("unchanged")  # the same token: the write would only add the local address, unproven
+        raise _held(own, holder, login, proven=proven, verified=verified, only_changed=only_changed)
+    if only_changed:
+        _none_may_hold_it(own, closed, email, unclear=unclear, proven=proven)
+
+
 def _nothing_stored(skipped: _Skipped, holder: OwnLogin | None, told: Told) -> dict[str, Any]:
     """The answer of a `_Skipped` write. An unchanged token names the record that holds it, whom it serves and the
     command that changes that (`credentials.whom`), as every other answer about it: the own record `holder`, else the
     primary one (`told`). With a reason of `WAITS` no record is known to hold the login, so none is named as such;
     `OWN_UNREADABLE` names those that hold the login back (`unknown`) and the released ones it would renew
-    (`waiting`)."""
+    (`waiting`), `OWN_UNPROVEN` every one it would renew."""
     reason = skipped.reason
     if reason != "unchanged":
         return {"stored": False, "reason": reason, "email": None, **skipped.records}
@@ -434,7 +521,8 @@ def store(
     provider's answers `watch` keeps); nothing is stored without an address (`login_unnamed`);
     `subscription_duplicate_account` when the hub refuses the account, or when it is the account of `refused` (then the
     hub is not asked). Without a primary record a login one of the user's own records holds goes into that one
-    (`_into`), compared again when that one changed meanwhile. The answer names the record that holds the login and
+    (`_into`), compared again when that one changed meanwhile, and a login token into every other one like it
+    (`ownlogins.into_others`). The answer names the record that holds the login and
     whom it serves, the primary one's by the body this write sealed (`credentials.Told`); so does the
     `addresses_incomplete` of a login that is stored while its address is still due for an organization
     (`subaddresses.add_stored`), whose `next` is the command that stores it."""
@@ -465,22 +553,16 @@ def store(
         named.append(ref)
         if refused is not None and ref is not None and ref == refused.account_ref:
             raise _duplicate(token, ref)
-        known = email_of(found, local)
-        email = known or given
+        email = email_of(found, local) or given
         # a refill writes only with an address and only while the profile names the account: a refused profile would
         # write the version without `account_ref` and drop the hub's naming of the account (HOT-39)
         if refill[0] and (email is None or found is None):
-            raise _Skipped("unchanged")
+            raise _unchanged(own, token)
         if email is None:  # no subscription is stored without its address (ADR-1892 section 6e)
             raise PlatformError("invalid_argument", reason="login_unnamed")
         # asked for right before the body is sealed (`credentials.put_record`): the address goes into this version
         body["email"] = email
-        renews = LOGIN_TOKEN if only_changed else None
-        holder, unclear = holding(own, body, email, closed=closed, renews=renews)
-        if holder is not None:
-            raise Held(holder, verified=found is not None and known is not None)
-        if only_changed:
-            _none_may_hold_it(own, closed, email, unclear=unclear)
+        _compare(own, closed, body, found=found, typed=given is not None, only_changed=only_changed)
         return {} if ref is None else {"account_ref": ref}
 
     for _attempt in range(COMPARISONS):
@@ -494,7 +576,7 @@ def store(
             written = _into(account, kind, held.login, body, replace=replace, verified=held.verified)
             if written is None:
                 continue
-            return written
+            return into_others(account, kind, held.others, body, written)
         except PlatformError as error:
             told.add_incomplete(error)
             if error.fields.get("hub_error") != DUPLICATE:
@@ -553,7 +635,7 @@ def preflight(account: Account, environ: Mapping[str, str]) -> None:
 
 
 def _reported(result: Mapping[str, Any], reported: str | None) -> str | None:
-    """Says once on stderr that `watch` stores nothing because it is not known which own record holds the login
+    """Says once on stderr that a login waits because it is not known which own record holds it, or whose it is
     (`WAITS`, `_why`), and once more when the records it names change; what it said while that is the state."""
     reason = result.get("reason")
     if reason not in WAITS:

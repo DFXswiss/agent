@@ -639,8 +639,9 @@ def test_an_ordinary_placed_vm_is_refused_when_the_cap_comes_during_its_clone(wo
 @pytest.mark.parametrize("named", [True, False])
 def test_an_order_without_scope_follows_the_hub_that_sent_it(world: World, named: bool) -> None:
     """An order without `scope`: from a hub that names scopes an ordinary work VM (one core starts); from a hub before
-    them the VM of #4329, held to the bound of the test VMs alone, whose two cores start. The first is sampled `work`;
-    the second may be a test VM, so its samples claim no purpose (Review 2 of #4367, to-do 01a2c246-89bd-7522)."""
+    them the VM of #4329, held to the bound of the test VMs alone, whose two cores start. Either may be a test VM the
+    hub placed before it took scopes, so neither claims a purpose in its samples (Review 2 of #4367, to-do
+    01a2c246-89bd-7522; Review 1 of 0fec1c82): the first is held to the cap all the same."""
 
     async def body(vms: WorkVms) -> None:
         vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
@@ -654,7 +655,63 @@ def test_an_order_without_scope_follows_the_hub_that_sent_it(world: World, named
         (vm,) = await records.live(vms.deps.db)
         assert vm.cpus == cpus
         assert vms.placed_scopes == ({vm.id: "task"} if named else {})
-        assert workvm_metrics.purpose_of(vms, vm) == ("work" if named else None)
+        assert vms.placed_orders == {}
+        assert workvm_metrics.purpose_of(vms, vm) is None
+        target.follow([])
+        await over(target)
+
+    world.run(body)
+
+
+def test_a_test_vm_the_old_hub_placed_runs_on_unknown_through_the_release_of_the_hub(world: World) -> None:
+    """Review 1 of 0fec1c82: a VM of two cores the hub before scopes placed runs; the new hub lists its order on, still
+    without a scope, and the runner restarts its samples' view. It is never sampled `work` (its purpose stays unknown),
+    and it is no VM above the cap that takes no job (`drained`): it may be a test VM, whose run goes on."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+        vms.deps.names_scope = lambda: False
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        listed = [order(cpus=2)]
+        target.follow(listed)
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        assert workvm_metrics.purpose_of(vms, vm) is None
+        vms.deps.names_scope = lambda: True  # the new hub
+        target.follow(listed)
+        assert vms.placed_orders == {}
+        assert workvm_metrics.purpose_of(vms, vm) is None
+        vms.placed_scopes.clear()  # as after a restart of the runner
+        vms.placed_unnamed.clear()
+        target.follow(listed)
+        assert workvm_metrics.purpose_of(vms, vm) is None
+        assert vms.drained(vm) is None
+        (still,) = await records.live(vms.deps.db)
+        assert (still.id, still.state, still.cpus) == (vm.id, "running", 2)
+        target.follow([])
+        await over(target)
+
+    world.run(body)
+
+
+def test_an_unnamed_order_obtained_under_the_new_hub_is_capped_and_claims_no_purpose(world: World) -> None:
+    """An order without a scope that the new hub lists (a placement from before the scope) starts as an ordinary work
+    VM within the cap, and its samples name no purpose, also at its end."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+        vms.deps.names_scope = lambda: True
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([order(cpus=1)])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        assert (vms.placed_scopes, vms.placed_unnamed) == ({vm.id: "task"}, {vm.id})
+        assert workvm_metrics.purpose_of(vms, vm) is None
+        assert workvm_metrics.purpose_of(vms, vm, ended=True) is None
+        assert (vms.placed_scopes, vms.placed_unnamed) == ({}, set())
         target.follow([])
         await over(target)
 

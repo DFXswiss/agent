@@ -14,7 +14,7 @@ Spec: `docs/platform/spec/13-work-vm.md` sections 12.0a and 12.2d, `docs/platfor
   The hub offers a target only the sizes of its class and judges its free cores (`agent_hub.workplace.store.admit`).
   Since contracts/changes/ML-18-PLACED-VM-SCOPE.md this holds for a placed test VM only, and an ordinary placed VM has the bound of the work VMs again.
 - **The runner version rises by one, `MINIMUM` does not** (`runner_raises/PR-4329.json`, of the kind `rule`), and `agent_hub.device.runner_version.KEPT_DISK_VERSION` rises from 141 to 179, the number of that raise file in develop's merge order.
-  contracts/changes/ML-18-PLACED-VM-SCOPE.md raises it to 181.
+  contracts/changes/ML-18-PLACED-VM-SCOPE.md raises it to 182.
   - A device whose runner is below 179 or unknown gets no placed work VM, new or resumed, and the hub places nothing for its sessions: they start their work VMs on their own device as with the switch off, the test VM of a `test.run` with its cores.
   - Where `work_vm_anywhere` is on (its environments: `src/agent_hub/features.json`), a device keeps the running and stopped placements it has until its runner is updated, as contracts/changes/ML-18-END-DECIDED-AT-HUB.md describes for a runner below the version.
   - A placement that has not started there yet is withdrawn and judged anew, so its start goes on elsewhere or on the session's own device.

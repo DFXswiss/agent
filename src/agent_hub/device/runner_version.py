@@ -202,11 +202,12 @@ refuses a decision of one device whose runner is older and a platform or kind de
 default (`agent_hub.device.decisions`, `409 decision_ignored`), and the migrations' defaults stay the former runner
 defaults (the same test); the pull request that raises `MINIMUM` to it freezes the raise files up to it into `RAISES`
 once every device runs it."""
-KEPT_DISK_VERSION = 181
+KEPT_DISK_VERSION = 182
 """The first runner version that takes part in the work VMs the hub places on another device
 (`agent_hub.workplace.store`) and names the scope of its work starts (`agent_hub.capacity.starts.Request.scope`): the
-number of the raise `runner_raises/PR-4367.json` in merge order - the frozen 11, then the 170 raise files of develop up
-to and including it (`tests/platform/hub/device/test_runner_minimum_vm_only.py`). A raise file that reaches develop
+number of the raise `runner_raises/PR-4367.json` in merge order - the frozen 11, then the 170 raise files of develop
+(the last of them `PR-4362.json` as 180 and `PR-4378.json` as 181), then this one
+(`tests/platform/hub/device/test_runner_minimum_vm_only.py`). A raise file that reaches develop
 before it moves it on by one, and the merge of develop that brings that file raises this number with it. An older
 runner names no scope, so the hub cannot tell its test VM from an ordinary work VM (`starts._exempt` judges its start
 as before); as a source it does not hold a waiting start to the cap again before it takes a placement, and as a target

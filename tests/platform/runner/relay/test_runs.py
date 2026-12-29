@@ -200,6 +200,29 @@ def test_the_origin_of_an_access(access: Any, origin: str) -> None:
     assert runs.origin_of(access) == origin
 
 
+@pytest.mark.parametrize(("own", "origin"), [(True, "own"), (False, "operator")])
+def test_a_run_on_a_further_subscription_names_whose_use_it_is(store_dsn: str, own: bool, origin: str) -> None:
+    """ADR-1882, "Built: the own sessions as a use": a run on a further record its session's owner uses for the own
+    sessions is that person's own use, which nobody pays for; on every other one it is the organization's."""
+    made = scene(store_dsn)
+    ordered = access_order(source="shared", subscription_id="01a269d0-0000-7000-8000-0000000000a1")
+    resolver: Any = made.relay.resolver
+    resolver.answers[SESSION] = families.Secret("SECRETMARKER", {"owner_id": OWNER}, own=own)
+
+    async def main() -> None:
+        await made.relay.run_pass(listing(run_entry(access=ordered)))
+        [found] = made.relay.book._served.values()
+        assert found.run_access == runs.Access("subscription", origin)
+        meter = made.placed.meters[PLACEMENT]
+        assert meter.begin(MODEL, NOW) is None
+        meter.finish(MODEL, found.run_access, usage())
+        await made.relay.flush()
+        [item] = made.used()
+        assert item["access_origin"] == origin
+
+    asyncio.run(main())
+
+
 # -- the grant ---------------------------------------------------------------------------------------------------------
 
 

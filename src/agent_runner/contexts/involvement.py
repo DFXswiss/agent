@@ -70,10 +70,11 @@ and whether or not a round has work: the `succeeded` transition of the operation
 organization, `{}` for any other or an up-to-date rebase. Which repositories those are only the hub's list says, so
 the pipeline reads it before every such transition unless this process read it less than `CORE_FRESH_S` ago
 (`core_known`, also right after a restart, before any round): a repository outside the list is never named in the
-clear (ADR-650). Only when the hub does not answer that read and the process has no list at all - the hub answered the
-operation's registration moments before - the field is left out (one log line), and the hub keeps no proof of the
-head. The hub keeps the head as proof of who wrote it (`agent_hub.automerge.heads`); a head without that proof, and
-every head on top of it, gets no merge owner's exemption.
+clear (ADR-650). Only when the hub does not answer that read - the hub answered the operation's registration moments
+before - the field is left out (one log line; an older list is never taken, so a repository the hub unlisted since is
+not named), and the hub keeps no proof of the head. The repository is the one the write moved: a branch of a fork is no
+write to the repository the fork belongs to. The hub keeps the head as proof of who wrote it
+(`agent_hub.automerge.heads`); a head without that proof, and every head on top of it, gets no merge owner's exemption.
 
 Answers: accepted -> `done`; a transport failure, `not_found` (the hub has not seen the operation's end yet, or an
 older hub without the endpoint), `unavailable` or `rate_limited` -> retried with backoff (5 s doubling, at most an
@@ -194,6 +195,8 @@ CORE_FAILED: list[float] = []
 WRITTEN = frozenset({"github.push", "github.rebase", "github.create_branch"})
 """The types that move a branch and name its head (`written`, `agent_hub.automerge.heads.WRITES`)."""
 HEADS = "refs/heads/"
+BRANCH_MAX = 255
+"""The characters of a branch `written` names at most, as the hub keeps it (`hub.core_head_write.branch`)."""
 
 
 def _kept(core: Core, clock: Callable[[], float]) -> Core:
@@ -215,18 +218,19 @@ async def core_known(
     hub: Any, log: Callable[[str], None], *, clock: Callable[[], float] = time.monotonic
 ) -> Core | None:
     """The hub's list for the head of a write (module docstring, "The head of a write"): the list of this process while
-    it is younger than `CORE_FRESH_S`, else read again (`GET /v1/device/core-repos`); when the hub does not answer, the
-    list of this process of whatever age, None without any (one log line)."""
+    it is younger than `CORE_FRESH_S`, else read again (`GET /v1/device/core-repos`); None when the hub does not answer
+    (one log line): an older list is never taken, so a repository the hub unlisted meanwhile is not named in the clear
+    for as long as the hub stays out of reach, and the head of the write gets no proof (fail closed)."""
     if LAST_CORE and clock() - LAST_CORE[0][1] < CORE_FRESH_S:
         return LAST_CORE[0][0]
     if CORE_FAILED and clock() - CORE_FAILED[0] < CORE_PAUSE_S:
-        return LAST_CORE[0][0] if LAST_CORE else None
+        return None
     try:
         return _kept(_answered(await asyncio.wait_for(hub.request("GET", CORE_TARGET), CORE_WAIT_S)), clock)
     except (HubTransportError, HubRefusal, KeyError, TypeError, TimeoutError) as failed:
         CORE_FAILED[:] = [clock()]
         log(f"pr_involvement_written_list {type(failed).__name__}")
-    return LAST_CORE[0][0] if LAST_CORE else None
+    return None
 
 
 def written(
@@ -241,19 +245,24 @@ def written(
     the branch was at it already (`github.push`'s `before`, `github.rebase`'s `old_sha`); it is left out when the
     result does not name it. A push also names `boundaries` (`boundaries`), the only thing the hub's proof of the
     head's content rests on; without it the head has no proof. The branch without `refs/heads/`, as GitHub names a
-    pull request's head."""
+    pull request's head, cut to its first `BRANCH_MAX` characters.
+
+    The repository is the one the write moved: the fork a push or a branch was routed to (the result's `fork`, HOT-33)
+    and the fork a rebase rewrote (its `repo`; its `upstream` only gave the commits), never the repository the fork
+    belongs to, so a branch of a fork that bears the name of a branch of that repository is no write to it."""
     if kind not in WRITTEN or core is None:
         return None
     before: str | None = None
     if kind == "github.rebase":
         if result.get("up_to_date") is True:
             return {}
-        repo, head, before = _text(result.get("upstream")), _sha(result.get("new_sha")), _sha(result.get("old_sha"))
+        repo, head, before = _text(params.get("repo")), _sha(result.get("new_sha")), _sha(result.get("old_sha"))
         named = before is not None
     elif kind == "github.create_branch":
-        repo, head, named = _text(params.get("repo")), _sha(result.get("sha")), True
+        repo, head, named = _text(result.get("fork") or params.get("repo")), _sha(result.get("sha")), True
     else:
-        repo, head = _text(params.get("repo")), _sha(result.get("sha")) or _sha(params.get("commit_sha"))
+        repo = _text(result.get("fork") or params.get("repo"))
+        head = _sha(result.get("sha")) or _sha(params.get("commit_sha"))
         raw = result.get("before")
         before = _sha(raw)
         named = "before" in result and (raw is None or before is not None)
@@ -262,7 +271,10 @@ def written(
         return None  # nothing the hub could tie: the head gets no proof
     if org_id != core[0] or repo.lower() not in core[1] or repo.lower() in core[3]:
         return {}
-    found: dict[str, Any] = {"repo": repo, "branch": branch.removeprefix(HEADS), "head_sha": head}
+    # cut, never left out: a cut name can only add a write of somebody else to the branch it names (no exemption),
+    # never hide one, and the head's own row still carries the proof (`agent_hub.automerge.heads`)
+    name = branch.removeprefix(HEADS)[:BRANCH_MAX]
+    found: dict[str, Any] = {"repo": repo, "branch": name, "head_sha": head}
     if named:
         found["before_sha"] = before
     bounds = boundaries(result.get("boundaries")) if kind == "github.push" else None

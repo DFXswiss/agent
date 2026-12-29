@@ -37,8 +37,8 @@ The commands of this topic run through `run` of the MCP server `orchestrator`; i
   user again, and never beyond what it covers.
 - Only a standing instruction naming heavy suites covers their start: `workflow-run start`, one at a time per branch.
 - A pull request stacked on another open one waits, whatever the order covers: topic `reviews`.
-- `no_grant` is for a merge manager; on your user's word and with your user's rights set it yourself
-  (`merge manager-set`, `merge grant-set`), but never into `staging` or `main`: that grant is your user's own act.
+- `no_grant` needs a grant of an admin or a merge manager; on your user's word and with your user's rights set it
+  yourself (`merge grant-set`), but never into `staging` or `main`: that grant is your user's own act.
 - A draft blocks a merge: `pr ready <owner>/<name>#<n>` hands it to its task, which takes it out of draft.
   That asks for no merge: run `pr merge` again only on your user's order, a standing one included.
 - `not_in_session` is a step of the person alone (passkey, account security, approvals, laptop bridge): tell them which.

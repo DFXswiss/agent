@@ -328,6 +328,25 @@ def test_a_write_that_names_no_head_holds_no_other_head(checkpoints: Checkpoints
     assert requests(checkpoints) == 1
 
 
+def test_a_branch_of_many_bytes_is_kept_and_the_write_completes(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Review 2 of #4172 at 1735f402, finding 2: the model took a branch of 255 characters, the table only 255 bytes,
+    so a name of letters outside ASCII broke the insert after GitHub had taken the write, and the item's rejection
+    rolled back the operation's end. Both count characters now: the row is kept and the operation ends `succeeded`."""
+    owners_pull(checkpoints)
+    _task, session = checkpoints.outbox.session()
+    name = "ü" * 255
+    written: dict[str, Any] = {
+        "repo": OTHER,
+        "branch": name,
+        "head_sha": "e" * 40,
+        "before_sha": None,
+        "boundaries": [],
+    }
+    operation = pushed(checkpoints, ops, session, "member", written=written)
+    assert ops.state(operation) == "succeeded"
+    assert head_rows(checkpoints, session) == [(name, "e" * 40)]
+
+
 # ------------------------------------------------------------------ without a link (finding 2)
 
 

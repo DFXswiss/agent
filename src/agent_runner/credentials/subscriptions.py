@@ -16,8 +16,9 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   names in another version than cached are fetched, those whose last answer was refused here (`cache.refused`), one
   of the first program the primary cache holds as another login of the same version (`_outdated`), and after a change
   notice of the hub (`noticed`) every one once, since the list does not tell a login stored again at the same version;
-  cached ones it no longer names are purged, and so is what is kept of their refused answers (`_drop_refused`). The list
-  is a hint only
+  cached ones it no longer names are purged, and so is what is kept of their refused answers (`_drop_refused`). One of
+  them cached under the owner goes as after a `404` (`_gone_at_owner`), and no read that began before the list brings
+  one back (`cache.unlisted`). The list is a hint only
   (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
   transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
   read again with the next reconcile (`cache.read_failed`). **The marks of the list decide which record is the owner's
@@ -64,7 +65,8 @@ one program ever meets a record of the other. What differs:
   `model.operator`).
 - An empty list proves nothing by itself: while its feature `multi_agent` is off, the hub answers one for this kind
   whatever it holds. So before an empty list purges or proves anything, this device reads its state from the hub, which
-  names whether the kind is served (`_served`); otherwise it counts as no list.
+  names whether the kind is served (`_served`); otherwise it counts as no list. Until then it only refuses the answers
+  of reads that began before it, which changes no copy.
 - A new login keeps `name`, `note`, `use` and `mailbox`, and the address (`email`, or the one only the former token
   named) only while the account is the same one (`kept_fields`).
 - For both programs alike, a login no person chose the account of is stored only over a record of the same account
@@ -259,14 +261,16 @@ async def stands(conn: AsyncConnection[Any], owner: str, login: Login, *, primar
     return not await cache.superseded(conn, copies[0].record)
 
 
-async def _store(conn: AsyncConnection[Any], found: Subscription) -> None:
-    await conn.execute(
+async def _store(context: Any, conn: AsyncConnection[Any], found: Subscription) -> None:
+    cur = await conn.execute(
         "INSERT INTO runner.subscription_cache (id, owner_id, is_primary, version, record)"
         " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET owner_id = EXCLUDED.owner_id,"
         " is_primary = EXCLUDED.is_primary, version = EXCLUDED.version, record = EXCLUDED.record"
         " WHERE runner.subscription_cache.version <= EXCLUDED.version",
         (found.id, found.owner, found.primary, found.version, Jsonb(dict(found.record))),
     )
+    if cur.rowcount > 0:
+        cache.wrote(context, cache.by_id(found.id), found.kind)
 
 
 async def _delete(context: Any, record_id: str, kind: str) -> str | None:
@@ -299,8 +303,12 @@ async def _purged(context: Any, owner: str, record_id: str, kind: str) -> None:
 
 async def purge(context: Any, record_id: str, kind: str = KIND) -> bool:
     """Delete a cached record that is gone; True when one was cached. No read of it that is on its way brings it back
-    (`cache.dropped`)."""
+    (`cache.dropped`). A cancelled caller leaves once the listeners were called (`cache.finished`)."""
     cache.dropped(context, record_id, kind)
+    return await cache.finished(_purge(context, record_id, kind))
+
+
+async def _purge(context: Any, record_id: str, kind: str) -> bool:
     owner = await _delete(context, record_id, kind)
     if owner is None:
         return False
@@ -333,38 +341,59 @@ async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription 
     """Fetch, verify and cache one record; None after a `404` (purged). A primary record of the second program is
     cached under its owner (module docstring)."""
     found: Subscription | None = None
-    owner: str | None = None
-    gone = False
-    async with cache._record_lock(context, record_id, kind):
+    async with _removals(context, record_id) as gone, cache._record_lock(context, record_id, kind):
         asked = cache.asking(context)
         try:
             answer = await cache._sync(context).client.request("GET", _target(record_id))
         except HubRefusal as refusal:
             if refusal.status != 404:
                 raise
-            gone, owner = True, await _removed(context, record_id, kind)
+            await cache.finished(_removed(context, record_id, [kind], gone))
         else:
             found = await _fetched(context, record_id, kind, answer, asked)
+    return await _told(context, found, kind, asked)
+
+
+async def _removed(context: Any, record_id: str, kinds: Sequence[str], gone: dict[str, str | None]) -> None:
+    """The hub answered `404` for the record: `_delete` of its copies by the ID, under the lock of the record. No read
+    of it that began before, by its ID or by its owner, brings it back (`cache.dropped`). `gone`: every kind, with the
+    owner of the copy that left, for `_removals`."""
+    for kind in kinds:
+        cache.dropped(context, record_id, kind)
+        gone[kind] = None
+    for kind in kinds:
+        gone[kind] = await _delete(context, record_id, kind)
+        cache.refused(context).pop((record_id, kind), None)
+
+
+@asynccontextmanager
+async def _removals(context: Any, record_id: str) -> AsyncIterator[dict[str, str | None]]:
+    """What follows `_removed` once the block has given its locks back: the copy under an owner, then the listeners
+    with the owner of the copy by the ID. When it is cut short, by a cancelled read for example, the copies under an
+    owner leave without another read of the hub, and the listeners are called all the same."""
+    gone: dict[str, str | None] = {}
+    try:
+        yield gone
+        for kind in gone:
+            await _gone_at_owner(context, record_id, kind)
+    except BaseException:
+        if gone:
+            await cache.finished(_cut_short(context, record_id, gone))
+        raise
     if gone:
-        await _after_removal(context, owner, record_id, kind)
-    return await _told(context, found, kind)
+        await cache.finished(_tell(context, record_id, gone))
 
 
-async def _removed(context: Any, record_id: str, kind: str) -> str | None:
-    """The hub answered `404` for the record: `_delete` of its copy by the ID, under the lock of the record. No read of
-    it that began before, by its ID or by its owner, brings it back (`cache.dropped`)."""
-    cache.dropped(context, record_id, kind)
-    owner = await _delete(context, record_id, kind)
-    cache.refused(context).pop((record_id, kind), None)
-    return owner
+async def _cut_short(context: Any, record_id: str, gone: Mapping[str, str | None]) -> None:
+    for kind in gone:
+        await _withdrawn(context, record_id, kind, None)
+    await _tell(context, record_id, gone)
 
 
-async def _after_removal(context: Any, owner: str | None, record_id: str, kind: str) -> None:
-    """What follows `_removed` outside the lock of the record: its copy under an owner and the listeners, with the
-    `owner` of the copy by the ID."""
-    await _gone_at_owner(context, record_id, kind)
-    if owner is not None:
-        await _purged(context, owner, record_id, kind)
+async def _tell(context: Any, record_id: str, gone: Mapping[str, str | None]) -> None:
+    for kind, owner in gone.items():
+        if owner is not None:
+            await _purged(context, owner, record_id, kind)
 
 
 async def _owners(context: Any, record_id: str, kind: str) -> list[str]:
@@ -377,13 +406,18 @@ async def _owners(context: Any, record_id: str, kind: str) -> list[str]:
         return [str(row[0]) for row in await cur.fetchall()]
 
 
-async def _gone_at_owner(context: Any, record_id: str, kind: str) -> None:
-    """The hub answered `404` for the record: the copy under its owner is of a deleted login too. The owner is read
+async def _gone_at_owner(
+    context: Any, record_id: str, kind: str, *, owners: Sequence[str] | None = None, proven: bool = True
+) -> None:
+    """The hub answered `404` for the record, or a list of its owner without it: the copy under its owner is of a
+    deleted login too. The owner is read
     again, which removes it, or puts the owner's present record in its place. When that read brings no answer, or a
     record that does not verify, whatever ID it names, the copy goes all the same and the owner is read with the next
     reconcile. It stays when the hub still answers this record for the owner, also a former version of it, which is
-    refused once it verified (`version_conflict`)."""
-    for owner in await _owners(context, record_id, kind):
+    refused once it verified (`version_conflict`), and while its deletion is not `proven`: then only an answer of this
+    read removes it. `owners`: those whose copy it is, None for everyone's. A caller whose read is cut short lets the
+    copy leave without one (`_withdrawn`)."""
+    for owner in await _owners(context, record_id, kind) if owners is None else owners:
         try:
             await cache.fetch(context, owner, kind)
         except (HubRefusal, HubTransportError, RecordRefused) as exc:
@@ -391,8 +425,20 @@ async def _gone_at_owner(context: Any, record_id: str, kind: str) -> None:
             header = answer.get("header") if isinstance(answer, Mapping) else None
             verified = isinstance(exc, RecordRefused) and exc.code == "version_conflict"
             still = verified and isinstance(header, Mapping) and header.get("id") == record_id
-            if not still and await cache.purge(context, owner, kind, record_id=record_id):
+            if not still and (not proven or await cache.purge(context, owner, kind, record_id=record_id)):
                 cache.unread(context).add(owner)
+
+
+async def _withdrawn(context: Any, record_id: str, kind: str, owners: Sequence[str] | None) -> None:
+    """The copy of the record under each of `owners` (None: everyone's) leaves without a read of the hub, and its
+    listeners are called: its deletion is proven, and the read that would tell what the owner holds now was cut short.
+    The owner is read with the next reconcile. A failure is logged: the caller raises what cut the read short."""
+    try:
+        for owner in await _owners(context, record_id, kind) if owners is None else owners:
+            cache.unread(context).add(owner)
+            await cache.purge(context, owner, kind, record_id=record_id)
+    except Exception as exc:
+        _line(context, f"withdrawal_failed id={record_id} error={type(exc).__name__}")
 
 
 async def present(context: Any, record_id: str, kind: str) -> Subscription | None:
@@ -419,8 +465,7 @@ async def fetch_named(context: Any, record_id: str) -> Subscription | None:
     """`fetch` of a record whose kind the caller does not know: the one its header names, of the registered ones; None
     after a `404`, purged as after `fetch`, for every registered kind."""
     found: Subscription | None = None
-    gone: dict[str, str | None] = {}
-    async with AsyncExitStack() as locks:
+    async with _removals(context, record_id) as gone, AsyncExitStack() as locks:
         for entry in SUBSCRIPTIONS:
             await locks.enter_async_context(cache._record_lock(context, record_id, entry.kind))
         asked = cache.asking(context)
@@ -429,8 +474,7 @@ async def fetch_named(context: Any, record_id: str) -> Subscription | None:
         except HubRefusal as refusal:
             if refusal.status != 404:
                 raise
-            for entry in SUBSCRIPTIONS:
-                gone[entry.kind] = await _removed(context, record_id, entry.kind)
+            await cache.finished(_removed(context, record_id, [entry.kind for entry in SUBSCRIPTIONS], gone))
         else:
             record = answer.get("record")
             header = record.get("header") if isinstance(record, Mapping) else None
@@ -438,9 +482,7 @@ async def fetch_named(context: Any, record_id: str) -> Subscription | None:
             # a header of any other kind is refused with every registered one (`verify`)
             kind = next((entry.kind for entry in SUBSCRIPTIONS if entry.kind == named), SUBSCRIPTIONS[0].kind)
             found = await _fetched(context, record_id, kind, answer, asked)
-    for kind, owner in gone.items():
-        await _after_removal(context, owner, record_id, kind)
-    return None if found is None else await _told(context, found, kind)
+    return None if found is None else await _told(context, found, kind, asked)
 
 
 def _under_owner(found: Subscription, kind: str) -> bool:
@@ -448,9 +490,18 @@ def _under_owner(found: Subscription, kind: str) -> bool:
     return found.primary and kind != KIND
 
 
-async def _told(context: Any, found: Subscription | None, kind: str) -> Subscription | None:
+async def _told(context: Any, found: Subscription | None, kind: str, asked: cache.Asked) -> Subscription | None:
     """`found`, once the listeners of a stored record heard of a primary one of the second program, as after
-    `cache.fetch`; not under the lock of the fetch."""
+    `cache.fetch`; not under the lock of the fetch. `RecordRefused` for one a list of the owner no longer named while
+    it was stored (`cache.left_out`): it is purged again."""
+    if found is not None and await cache.left_out(context, found.record, asked):
+        cache.unread(context).add(found.owner)
+        if _under_owner(found, kind):
+            await cache.purge(context, found.owner, kind, record_id=found.id)
+        else:
+            await purge(context, found.id, kind)
+        _line(context, f"record_refused id={found.id} code=version_conflict")
+        raise RecordRefused("version_conflict", primary_of=found.owner if found.primary else None)
     if found is not None and _under_owner(found, kind):
         await cache._stored(context, found.owner, kind)
     return found
@@ -535,7 +586,7 @@ async def _take(context: Any, conn: AsyncConnection[Any], found: Subscription, k
             (found.id, current.state[1]),
         )
         _line(context, f"record_stored_again id={found.id} version={found.version}")
-    await _store(conn, found)
+    await _store(context, conn, found)
     return True
 
 
@@ -637,17 +688,72 @@ def _outdated(held: Login | None, version: int, read: Login | None) -> bool:
     return read is not None and read[:2] == held[:2] and read[2] != held[2]
 
 
-async def _fetch_listed(context: Any, owner: str, record_id: str, kind: str) -> None:
+async def _fetch_listed(context: Any, owner: str, record_id: str, kind: str) -> bool:
     """`fetch` of a listed record; a failure is logged and noted (`cache.read_failed`). Whatever a change notice owed
-    is done with it (`cache.owed`), unless the read may succeed later."""
+    is done with it (`cache.owed`), unless the read may succeed later. False when it failed."""
+    read = True
     try:
         await fetch(context, record_id, kind)
     except Exception as exc:
         detail = f" code={exc.code}" if isinstance(exc, (HubRefusal, RecordRefused)) else ""
         _line(context, f"fetch_failed id={record_id} error={type(exc).__name__}{detail}")
+        read = False
         if cache.read_failed(context, owner, exc):
-            return
+            return read
     cache.owed(context).pop((record_id, kind), None)
+    return read
+
+
+async def _leave(context: Any, kind: str, gone: Sequence[str], asked: cache.Asked) -> list[str]:
+    """The copies by their ID the owner's list, `asked` for then, no longer names are purged, but for those this device
+    wrote since: they are maybe newer than the list and are answered, for `_ask_again`. A login that came under the
+    owner meanwhile says nothing about the copy by the ID (`cache.wrote`)."""
+    newer = []
+    for record_id in gone:
+        if cache.wrote_after(context, cache.by_id(record_id), kind, asked):
+            newer.append(record_id)
+        else:
+            await purge(context, record_id, kind)
+    return newer
+
+
+Copies = tuple[dict[str, Subscription], tuple[int, dict[str, Any]] | None]
+"""The cached records of an owner's kind: those by their ID, and the one under the owner."""
+
+
+async def _copies(context: Any, owner: str, kind: str) -> Copies:
+    async with session(context.pool) as conn:
+        found = {found.id: found for found in await cached_of(conn, owner, kind)}
+        return found, await cache.cached(conn, owner, kind)
+
+
+async def _cut_list(context: Any, owner: str, kind: str, listed: Mapping[str, int], asked: cache.Asked) -> None:
+    """What the owner's list, `asked` for then, no longer names leaves without another read of the hub: bringing this
+    device up to the list was cut short, by a cancelled read for example. A copy that is maybe newer than the list
+    stays. A failure is logged: the caller raises what cut it short."""
+    try:
+        copies, under = await _copies(context, owner, kind)
+        await _leave(context, kind, sorted(set(copies) - set(listed)), asked)
+    except Exception as exc:
+        _line(context, f"withdrawal_failed owner={owner} error={type(exc).__name__}")
+        return
+    record_id = None if under is None else str(under[1]["header"]["id"])
+    if record_id is not None and record_id not in listed and not cache.wrote_after(context, owner, kind, asked):
+        await _withdrawn(context, record_id, kind, [owner])
+
+
+async def _ask_again(context: Any, owner: str, kind: str, newer: Sequence[str]) -> None:
+    """Read each of `_leave`'s records itself, which purges it after a `404`. Only once every copy that is proven gone
+    has left and every record the list names in another version was read, whose release may be withdrawn, because a read
+    may take long. A copy that stays without an answer, also after a cancelled read, is asked
+    for again with the next reconcile (`cache.unread`)."""
+    for record_id in newer:
+        read = False
+        try:
+            read = await _fetch_listed(context, owner, record_id, kind)
+        finally:
+            if not read:
+                cache.unread(context).add(owner)
 
 
 async def sync_listed(
@@ -657,6 +763,7 @@ async def sync_listed(
     does not serve (`_served`), which is asked when the list would purge a record or is a `proof`."""
     first = kind == KIND
     query = f"{LIST_TARGET}?owner_id={owner}" + ("" if first else f"&kind={kind}")
+    asked = cache.asking(context)
     try:
         answer = await cache._sync(context).client.request("GET", query)
         listed, primary = _listed(owner, answer)
@@ -664,19 +771,60 @@ async def sync_listed(
         _line(context, f"list_failed owner={owner} error={type(exc).__name__}")
         cache.read_failed(context, owner, exc)
         return None
-    async with session(context.pool) as conn:
-        copies = {found.id: found for found in await cached_of(conn, owner, kind)}
-        held = {found.id: found.login for found in copies.values()}
-        own = await cache.cached(conn, owner, kind) if first else None
+    counts = first or bool(listed)
+    order = cache.listed(context, owner, kind, listed, proven=counts)
+    try:
+        counts = counts or await _empty_counts(context, owner, kind, order, proof=proof)
+        if not counts:
+            return None
+        await _bring_up(context, owner, kind, (listed, primary), asked, first=first, proof=proof)
+    except BaseException:  # also a cancelled read: the notice of the hub is cleared, so this device asks again
+        cache.unread(context).add(owner)
+        if counts:
+            await cache.finished(_cut_list(context, owner, kind, listed, asked))
+        raise
+    return listed, primary
+
+
+async def _empty_counts(context: Any, owner: str, kind: str, order: int, *, proof: bool) -> bool:
+    """The empty list of the second program's kind that came at `order` may be acted on: the hub serves the kind
+    (`_served`), or this device holds nothing the list would purge and nobody asked for a `proof`. In the second case
+    it stays unproven, and a read under way that stores a login asks for the proof itself (`cache.left_out`)."""
+    copies, under = await _copies(context, owner, kind)
+    if not (copies or under or proof):
+        return True
+    if not await _served(context, owner, kind):
+        return False
+    cache.proved(context, owner, kind, order)
+    return True
+
+
+async def _bring_up(
+    context: Any,
+    owner: str,
+    kind: str,
+    found: tuple[dict[str, int], frozenset[str]],
+    asked: cache.Asked,
+    *,
+    first: bool,
+    proof: bool,
+) -> None:
+    """Bring this device up to the owner's list (`found`, `asked` for then): `sync_owner` once the list counts.
+    `first`: the kind is the first program's."""
+    listed, primary = found
+    copies, under = await _copies(context, owner, kind)
+    held = {one.id: one.login for one in copies.values()}
+    own = under if first else None
     read = None if own is None else (str(own[1]["header"]["id"]), own[0], cache.signature(own[1]))
-    if not first and not listed and (held or proof) and not await _served(context, owner, kind):
-        return None
     by_id = set(listed) if first else set(listed) - primary
     _drop_refused(context, owner, kind, listed, by_id)
     # a proof is asked for with every try of a pending renewal: what a notice owes stays for the next list
     owed: set[str] = set() if proof else _owed(context, owner, kind, by_id)
-    for record_id in sorted(set(held) - set(listed)):
-        await purge(context, record_id, kind)
+    first_held = None if under is None else str(under[1]["header"]["id"])
+    newer = await _leave(context, kind, sorted(set(held) - set(listed)), asked)
+    if first_held is not None and first_held not in listed:  # the same login under its owner
+        proven = not cache.wrote_after(context, owner, kind, asked)  # else maybe stored after the list was made
+        await _gone_at_owner(context, first_held, kind, owners=[owner], proven=proven)
     for record_id, version in sorted(listed.items()):
         if not first and record_id in primary:
             if record_id in held:
@@ -697,7 +845,7 @@ async def sync_listed(
         await _fetch_listed(context, owner, record_id, kind)
     if primary and not proof:  # a proof's caller reads the primary record itself (`read_primary`)
         await _primary_replaced(context, owner, kind, primary)
-    return listed, primary
+    await _ask_again(context, owner, kind, newer)
 
 
 async def _primary_replaced(context: Any, owner: str, kind: str, primary: frozenset[str]) -> None:
@@ -857,7 +1005,7 @@ async def put_sealed(
             raise CredentialUnavailable("refused", "response_invalid")
         async with session(context.pool) as conn, conn.transaction():
             if await cache._stands_in(context, conn, owner, kind, record, before=before):
-                await _store(conn, Subscription(record_id, owner, False, stored, record))
+                await _store(context, conn, Subscription(record_id, owner, False, stored, record))
                 cache.learnt(context, record)
             else:  # a renewal that waited for its write since before a reset
                 _line(context, f"former_not_cached id={record_id} version={stored}")

@@ -83,7 +83,7 @@ _ELIGIBLE_OWNERS = (
     "SELECT DISTINCT a.user_id" + _RULE + " AND a.user_id = ANY(%(users)s::uuid[]) AND d.device_id = %(device)s"
 )
 """The users among some for whom one device is eligible (`eligible_owners`)."""
-_ELIGIBLE_USERS = (
+ELIGIBLE_USERS = (
     "WITH g AS MATERIALIZED (SELECT d.wg_id, w.org_id FROM hub.wg_device d"
     " JOIN hub.wg w ON w.id = d.wg_id"
     " JOIN hub.org_member md ON md.org_id = w.org_id AND md.principal_id = d.device_id AND md.removed_seq IS NULL"
@@ -200,8 +200,8 @@ def eligible_users(connection: Connection, device_id: UUID | str) -> set[UUID]:
     device = UUID(str(device_id))
     return kept.once(
         connection,
-        (_ELIGIBLE_USERS, device),
-        lambda: {UUID(str(row[0])) for row in connection.execute(_ELIGIBLE_USERS, {"device": device}).fetchall()},
+        (ELIGIBLE_USERS, device),
+        lambda: {UUID(str(row[0])) for row in connection.execute(ELIGIBLE_USERS, {"device": device}).fetchall()},
     )
 
 

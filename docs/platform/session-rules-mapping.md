@@ -671,7 +671,7 @@ The files are those of `images/harness/operations/`; what a row leaves out did n
 | `github.merge` | Where records decide, Review 1 and Review 2 name the current … | topic `reviews` | |
 | `github.merge` | While the hub merges by itself, a pull request into `develop` … | topic `merge` | in the block `hub_self_merge` |
 | `github.merge` | Your task's instructions stay binding: an instruction that says draft only … | topic `merge` | |
-| `github.merge` | A refusal names its reason: `no_grant` (a merge manager grants it; … | topic `merge` | the entry keeps what follows from `no_grant` and `stale_head` |
+| `github.merge` | A refusal names its reason: `no_grant` (an admin or a merge manager grants it; … | topic `merge` | the entry keeps what follows from `no_grant` and `stale_head` |
 | `github.update_pull_request` | Into `develop` of DFXswiss/agent Review 2 follows the merge … | deleted | repository-specific: `CONTRIBUTING.md` |
 | `github.update_pull_request` | Where records decide, the Review 1 record and a Review 2 … | topic `reviews` | |
 | `github.update_pull_request` | `draft` false is refused with `rights_denied` and `ready_rule=<code>` … | operation `github.update_pull_request` | shortened; what Ready needs: topic `merge` |

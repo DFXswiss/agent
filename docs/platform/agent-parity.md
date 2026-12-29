@@ -1118,7 +1118,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Command: `merge freeze --org --on|--off`
   - State: done
 - Action: merge-managers
-  - Screen: screens/wg-settings (the section "Merge managers" of the organization: who sets merge grants and the freeze, a dedicated right; shown to every reader, appointed and ended by an admin as the hub allows, the owner's decision of 2026-12-18 amending ADR-1660)
+  - Screen: screens/wg-settings (the section "Merge managers" of the organization: who sets merge grants and the freeze beside its admins; shown to every reader, appointed and ended by an admin as the hub allows, the owner's decisions of 2026-12-18 and 2026-12-29 amending ADR-1660)
   - Command: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end --org`
   - State: done
 - Action: whiteboard-list

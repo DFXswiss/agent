@@ -211,9 +211,10 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
                 "code.runner_outdated,model.access_order,orchestrator.lookups,model.relay,profile.tools,"
                 "mac.booking,vm.cpus,capacity.move,review.once,subagent.retry,model.admin_private,"
-                "model.program_records,model.program_personal,ready.hub,review.ended,github.release_review,"
-                "github.person_act,wait.self_pull,mac.refusal,loki.pending,subscriptions.addresses,program.sessions,"
-                "start.confirmed,subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
+                "model.program_records,model.program_personal,subscriptions.own,ready.hub,review.ended,"
+                "github.release_review,github.person_act,wait.self_pull,mac.refusal,loki.pending,"
+                "subscriptions.addresses,program.sessions,start.confirmed,"
+                "subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
                 "subscriptions.own_words,"
                 "central.requests,central.measurement,central.program_renewal,central.renewal_freshness,"
                 "central.revocation"
@@ -389,6 +390,18 @@ def test_the_socket_is_read_while_the_connect_hooks_run(
             assert env.hub.connections == 1
             context.stopping.set()
             await asyncio.wait_for(task, 10)
+
+    run(body)
+
+
+def test_every_request_names_what_this_runner_does_with_handed_renewals(harness: Harness) -> None:
+    """Also before the live channel announced anything: after a rollback the hub tells the runners apart by it."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await env.sync.client.request("GET", "/v1/device/state")
+            assert env.hub.ws_features == []
+            assert env.hub.renewal_features == ["central.program_renewal,central.renewal_freshness"]
 
     run(body)
 

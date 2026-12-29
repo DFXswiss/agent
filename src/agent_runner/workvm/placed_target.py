@@ -232,9 +232,9 @@ class PlacedTarget:
         if self.clearing is None or self.clearing.done():
             self.clearing = asyncio.ensure_future(self._pass())
         listed = self.listed = {str(order["placement_id"]): order for order in orders}
-        names = self.workvms.deps.names_scope()
-        scopes = {placement: work_cap.placed_scope(order, names) for placement, order in listed.items()}
-        self.workvms.placed_orders = {placement: scope for placement, scope in scopes.items() if scope is not None}
+        # for the samples only the scope an order names itself: one without it stays unknown, never `work`
+        named = {placement: work_cap.placed_scope(order, False) for placement, order in listed.items()}
+        self.workvms.placed_orders = {placement: scope for placement, scope in named.items() if scope is not None}
         self.over = {placement: left for placement, left in self.over.items() if placement in listed}
         self.kept = listed.keys() - self.over.keys()
         for placement, task in list(self.tasks.items()):
@@ -488,12 +488,19 @@ class PlacedTarget:
             self.owned[placement] = holder.id
             if again:
                 await self._named(placement, str(order.get("state")), order[KEPT])
-                vm = await self._again(placement, holder, scope)
+                vm = await self._again(placement, holder, scope, unnamed=order.get("scope") is None)
             else:
                 await self._anew(placement)
                 looked = True
                 self.workvms.placed_within(scope, cpus)
-                vm = await self.workvms.obtain(holder, scope=PLACED_SCOPE, cpus=cpus, hub_placed=True, placed_as=scope)
+                vm = await self.workvms.obtain(
+                    holder,
+                    scope=PLACED_SCOPE,
+                    cpus=cpus,
+                    hub_placed=True,
+                    placed_as=scope,
+                    placed_unnamed=order.get("scope") is None,
+                )
                 # before the hub hears of the VM: a disk the hub keeps is found again after a restart
                 await records.update(self.workvms.deps.db, vm.id, placement=placement, disk_proof=records.UNSTARTED)
             self.owned[placement] = vm.id
@@ -613,12 +620,13 @@ class PlacedTarget:
             await asyncio.wait({stop}, timeout=self.pause)
         return judged()
 
-    async def _again(self, placement: str, holder: LocalSession, scope: str | None) -> WorkVm:
+    async def _again(self, placement: str, holder: LocalSession, scope: str | None, *, unnamed: bool = False) -> WorkVm:
         """The kept disk of the placement runs again with its task volume open, never without the organization's credit
         and never past the checks of its order's `scope` (`WorkVms.placed_within`: a cap that came while it was stopped
         refuses the resume, and the disk stays, `carry`), made here and last right before `limactl start`, after the
         queue and the admission (`WorkVms._boots_within`); one that is no longer here ends the placement (`DISK_GONE`).
-        Its samples name the purpose of that scope from the resume on (`WorkVms.placed_scopes`). A VM that runs before
+        Its samples name the purpose of that scope from the resume on (`WorkVms.placed_scopes`), none for an order that
+        names no scope (`unnamed`, `WorkVms.placed_unnamed`). A VM that runs before
         this attempt started it was not stopped - its stop failed, or a restart found it running -, so its jobs still
         run although its session counts them as lost: it stops first, and while its end is not confirmed the start is
         refused."""
@@ -637,6 +645,10 @@ class PlacedTarget:
             workvms.placed_within(scope, vm.cpus)
             if scope is not None:
                 workvms.placed_scopes[vm.id] = scope
+            if unnamed:
+                workvms.placed_unnamed.add(vm.id)
+            else:
+                workvms.placed_unnamed.discard(vm.id)
             disk = vm.id
             workvms.placed_resumes.add(disk)
             try:

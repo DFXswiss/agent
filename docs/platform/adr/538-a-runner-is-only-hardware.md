@@ -1511,7 +1511,22 @@ path is removed only after every running session moved over by itself.
    A marked row keeps its former confirmation, so hub code of before takes it for confirmed, gives it to nobody and leaves it for the new code, during a deployment as after a rollback.
    That hub tells the sender the former confirmation and the sender deletes its copy; the hub's copy is then the only one, and it stays recoverable.
    A trigger marks a new copy of such a renewal, whichever hub code stores it.
-   What stays: an executor of a release before that took such a row already writes it without the check, and because the refresh token is the same the next renewal repairs it; a renewal whose record is gone or whose ID was removed since is not recovered, and where its login no longer works, the person signs in again.
+   Since pull request #4375 the end of a marked row does not erase where it came from: `reopened_at` (hub migration `20261229133000_renewal_reopened_at`) stays on every copy, and `reopened` alone says whether it is open.
+   Before, an executor that was certified or joined after the end or a refusal got an unmarked copy when the sender asked again, also one without the check.
+   A renewal that ended gets no further copy at all, marked or not: the trigger stores none, whichever hub code asks, and the sender is told the end.
+   While a marked row waits, no device gets a claim on its record and the record moves to no other owner, for at most 7 days from `reopened_at` (ADR-092 §2): an executor without the check, elected after an owner's edit, would be refused with the replaced refresh token and mark the record, and the waiting renewal would end as `superseded`.
+   Who gets a marked row follows the asking runner: the request names its abilities (`Agent-Renewal-Features`), because after a rollback the older runner asks before its live channel announces what it takes.
+   Both kinds wait alike while the owner's executors lack an ability, and a runner device with more than eight executors asks for all of them, so the one that can take the renewal gets it wherever it sorts.
+   What is still not recovered:
+
+   - a renewal whose record is gone or whose ID was removed since; where its login no longer works, the person signs in again;
+   - a renewal whose mark `relogin` was written over once more before an executor with the check took it, or whose record a device marked while the hub before this rule, or one running beside the new one, still gave the claim;
+   - a marked copy sealed to an older certification of its executor, when the sender deleted its own row on the word of the hub code of before: nobody can open it any more, and no new copy comes;
+   - a marked row that waits longer than 7 days: it stays listed for an executor with the check, but the claims on its record are free again, so another device may mark the record first.
+
+   A runner of a release before this one names no abilities: as an executor it is listed no marked row until it is updated, and as a runner device with more than eight executors it asks only for the first eight, so a renewal only a later one can take waits until that device is updated.
+   An executor of a release before that took such a row already, also one that was set back to such a release after it took the row, writes it without the check; because the refresh token is the same, the next renewal repairs it.
+   The [runbook](../runbooks/central-executor.md) shows the marked rows that wait, so none waits unseen.
    The trigger also skips the confirmations of the hub code of pull request #4294, which chooses its rows by the generation but does not store the name.
    So after a rollback to that code a hand-over with a generation stays listed although it ended; eight such rows fill an executor's page, and later hand-overs wait until the new hub is back.
    No token is lost meanwhile: the runner device keeps its row until it is told `confirmed`, and the executor's confirmations count again once the new hub runs.

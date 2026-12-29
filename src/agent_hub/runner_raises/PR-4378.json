@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner opens no further record its owner uses for the own sessions; since #4378 a runner that announces `subscriptions.own` checks that the sealed use names the owner and runs the session on it"}

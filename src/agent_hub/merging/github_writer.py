@@ -58,7 +58,10 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   the pull request waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that
   before it ends an enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
-  else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
+  else None; merged at the pinned head without a valid merge commit is `WriterError` `invalid_answer`, never "not
+  merged". A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`). The executor
+  reads it only before a further write of a request and in its looks at the merge queue, never after a refusal
+  (`executor._record`, KONZEPT E-93).
 
 - **The organization's scope** (ADR-1778): the writer acts only for the organization whose installation the provider
   holds and only on the repositories that organization authorized (`access`, `agent_hub.github_access`); a request
@@ -339,14 +342,20 @@ class AppWriter:
             raise WriterError(SCOPE_UNKNOWN if permitted is None else SCOPE_REFUSED)
 
     def merged_at(self, request: Pinned) -> str | None:
+        """The merge commit when GitHub says the pull request is merged at the pinned head (module docstring, "The
+        read"), None when it says it is not merged there. An answer that says merged at the pinned head without a valid
+        merge commit tells nothing (Review 2 of #4187 at 515e2272): `WriterError` `invalid_answer`, so no caller takes
+        it for "not merged" and records a refusal of a merged pull request."""
         self._scoped(request)
         body = _json(self._read("GET", f"/repos/{request.repo}/pulls/{request.number}", request))
         head = body.get("head")
         head_sha = head.get("sha") if isinstance(head, dict) else None
+        if body.get("merged") is not True or head_sha != request.head_sha:
+            return None
         sha = body.get("merge_commit_sha")
-        if body.get("merged") is True and head_sha == request.head_sha and isinstance(sha, str) and SHA.fullmatch(sha):
-            return sha
-        return None
+        if not (isinstance(sha, str) and SHA.fullmatch(sha)):
+            raise WriterError("invalid_answer")
+        return sha
 
     def _graphql(
         self, query: str, variables: dict[str, Any], request: Pinned, scope: Mapping[str, str]
@@ -693,9 +702,11 @@ def _enqueue_refusal(item: object) -> bool:
 
 
 def _merge_signs(body: Mapping[str, Any]) -> bool:
-    """Whether an answer of the merge call carries a sign of a merge: `merged` other than absent, null or false, or a
-    commit SHA (`sha`, `merge_commit_sha`); such an answer is never a refusal as a whole."""
-    if body.get("merged") not in (None, False):
+    """Whether an answer of the merge call carries a sign of a merge: `merged` other than absent, null or the literal
+    false - `0`, `0.0` or `""` are signs too, not false by equality (Review 2 of #4187 at 515e2272) -, or a commit SHA
+    (`sha`, `merge_commit_sha`); such an answer is never a refusal as a whole."""
+    merged = body.get("merged")
+    if merged is not None and merged is not False:
         return True
     return any(isinstance(body.get(name), str) and SHA.fullmatch(body[name]) for name in ("sha", "merge_commit_sha"))
 

@@ -100,6 +100,7 @@ What existed (and is reused, not duplicated):
   `credential` **when the owner holds a model credential that serves the task** (a lost or unreadable
   sign-in; without one the owner must connect one first and ADR-079's attempt applies).
   A credential serves the task when its sessions may run on it: the owner's own access, or a further subscription released to the task's organization (`agent_hub.sessions.model_kinds`, the release rule of ADR-788).
+  An own API key the choice of the program leaves out beside a logged-out own subscription serves no ordinary task ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), amendment of pull request #4288, point 2).
   A further subscription released to nobody or only to another organization starts no attempt.
   A person's released one of the second program counts by the same rule while a device of the task's organization opens it ([ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md); `agent_hub.subscriptions.shared.Release.needs`).
   One the hub's verdict does not verify starts none either (`agent_hub.subscriptions.verdict`), nor one only the operator's pool releases when an operator restricted the task to a device that is no platform device.
