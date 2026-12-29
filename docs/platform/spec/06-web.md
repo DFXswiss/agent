@@ -506,7 +506,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: the overview of one pull request by the path of its address on GitHub: its links in every organization and workgroup the user reads, who is responsible and who else took part (§5.6b, PR-DEEP-LINK); outside the navigation tree, reached by its address
   - Right: user (every link: wg:read; actions: wg:write)
 - Route: `/github/:owner/:repo/pull/:number/all`
-  - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796)
+  - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796);
+    with `?list=` one other whole list of the page instead:
+    `release` every workgroup of the release approval, `reviews` every organization with the reviews of the release,
+    `involved` (`&org=&wg=`) every task that worked on it in one workgroup, `tasks` (`&org=`, `&without=<wg>`) every task that took part in the organization,
+    `records` (`&org=`) every record of its earlier heads, `findings` (`&org=&record=`) every finding of one review,
+    `blockers` (`&org=`) everything its stored decision still misses, `passed` (`&org=&act=`) everything one act of a person passed over
   - Right: user (every link: wg:read; actions: wg:write)
 - Route: `/github/:owner/:repo/pull/:number/ci-starts/:wg`
   - Screen: the full list of the starts of checks of that pull request in one workgroup, newest first, 20 a page from the hub while scrolling, with search and the orders newest and oldest first (§5.6b, ADR-796; docs/platform/pull-request-records.md, "The comments end"); only while the hub has `ci_start_action` on, else it says that the action is off
@@ -4229,6 +4234,8 @@ Until the setting names a task no run can start, and the page says so.
   The first ten of the thirteen lines of the release text lead to the page of the approval, `/github/:owner/:repo/pull/:number/release-sign/:org/:wg` (list `release.sign`), which shows every line with the approval's button above them.
   Its step `?step=checks` shows every open check with the one button that releases in spite of them and leads back to the text; that confirmation lives in the memory of the page and ends with a new head, a further open check or one that got worse.
   Its steps `?step=required`, `?step=approvals` and `?step=conditions` show every check GitHub requires, every approval given for the request and every open condition the person's own act passes over, whose first ten the card shows.
+  The step `?step=conditions` says "No condition holds this release" only for an open request that nothing locks.
+  Without an act of the person it names the state of the request with the reason that locks it, and without a request it says why there is none and that the conditions are not known.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
 - The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
 - The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".

@@ -8,7 +8,9 @@
 // - `required`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `approvals`: every approval the hub stored for the request.
 // - `conditions`: every open condition the person's own act passes over, to read; the button that waits until they saw
-//   all of them stays on the page of the text, which pages through them.
+//   all of them stays on the page of the text, which pages through them. Without one to list it says that nothing holds
+//   the release only for an open request the hub's overview locks for no reason; else what the page knows instead
+//   (`Unlisted`).
 //
 // Up to ten open checks are named above the one button, which then says "Release anyway" with their number: pressing it is
 // the confirmation, and the gesture follows. The approval carries exactly the names and states the page showed, and the hub
@@ -219,7 +221,9 @@ function Signing({
   if (step === 'conditions') {
     // what the person's own act passes over follows from the hub's overview of the release as well
     const { overview, failed } = flow.state;
-    const found = view.kind === 'ready' && overview !== null ? gateOf(view, overview, null, open, rights).own : null;
+    const gate = view.kind === 'ready' && overview !== null ? gateOf(view, overview, null, open, rights) : null;
+    const items = gate?.own?.conditions ?? [];
+    const clear = gate !== null && gate.state === 'open' && gate.wanted && gate.lock === null;
     const waits = status === 'ready' && view.kind === 'ready' && overview === null;
     const state = waits ? ({ status: failed ? 'failed' : 'loading', code: null } as const) : read;
     return (
@@ -227,23 +231,28 @@ function Signing({
         title={t('release.sign.conditions.title', { name })}
         back={{ to: signTo, label: t('release.sign.back') }}
         listId="release.sign"
-        items={found?.conditions ?? []}
+        items={items}
         getKey={conditionKey}
         Row={ConditionRow}
         rowAttributes={conditionAttributes}
-        ready={state.status === 'ready'}
+        // no "0 entries" either where the page does not know that nothing holds the release
+        ready={state.status === 'ready' && (clear || items.length > 0)}
         testId="release.sign.conditions"
         empty={
-          <ListState
-            on
-            read={{ ...state, reload: flow.reread }}
-            words={{
-              loading: 'release.approve.loading',
-              failed: 'release.approve.failed',
-              none: 'release.sign.conditions.none',
-            }}
-            testId="release.sign.conditions"
-          />
+          state.status === 'ready' && !clear ? (
+            <Unlisted place={place} view={view} gate={gate} />
+          ) : (
+            <ListState
+              on
+              read={{ ...state, reload: flow.reread }}
+              words={{
+                loading: 'release.approve.loading',
+                failed: 'release.approve.failed',
+                none: 'release.sign.conditions.none',
+              }}
+              testId="release.sign.conditions"
+            />
+          )
         }
       />
     );
@@ -271,6 +280,57 @@ function Signing({
   );
 }
 
+/** The way to the key step, which stands in the release section of the pull request. */
+function KeyStep({ place }: { readonly place: PullPlace }) {
+  const { t } = useI18n();
+  return (
+    <Link className={LINK} to={deepLinkPath(place.pull)} data-testid="release.sign.keys">
+      {t('release.keys.open')}
+    </Link>
+  );
+}
+
+/** The step of the conditions with none to list, where that does not mean that nothing holds the release: the state of
+ *  the request with the one reason that locks it (`gate`), or why no request is read, with the word that the conditions
+ *  are not known then. */
+function Unlisted({
+  place,
+  view,
+  gate,
+}: {
+  readonly place: PullPlace;
+  readonly view: ReleaseFlow['view'];
+  readonly gate: ReturnType<typeof gateOf> | null;
+}) {
+  const { t } = useI18n();
+  return (
+    <div
+      className="flex min-w-0 flex-col gap-2"
+      role="status"
+      data-testid="release.sign.conditions.unlisted"
+      data-view={view.kind}
+    >
+      {view.kind === 'ready' && gate !== null ? (
+        // no act and no exception stands on this step, so the reason itself is named
+        <RequestState view={view} gate={{ ...gate, own: null, exceptable: false }} />
+      ) : (
+        <>
+          {view.kind === 'keys' && (
+            <>
+              <p className="m-0 text-sm text-gray-700">{t('release.keys.none')}</p>
+              <KeyStep place={place} />
+            </>
+          )}
+          {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
+          <p className="m-0 text-sm text-gray-700" data-testid="release.sign.conditions.unread">
+            {t('release.sign.conditions.unread')}
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
 /** What stands above the lines of the text: the warning, the state of the request, and the approval's button. */
 function Approval({
   place,
@@ -293,12 +353,7 @@ function Approval({
         {t(open ? 'release.approve.warning' : 'release.own.warning')}
       </p>
       <div className="flex min-w-0 flex-col gap-4" data-testid="release.approve.flow" data-view={view.kind}>
-        {view.kind === 'keys' && (
-          // the key step stands in the release section of the pull request
-          <Link className={LINK} to={deepLinkPath(place.pull)} data-testid="release.sign.keys">
-            {t('release.keys.open')}
-          </Link>
-        )}
+        {view.kind === 'keys' && <KeyStep place={place} />}
         {(view.kind === 'no_target' || view.kind === 'none' || view.kind === 'refused') && <NoRequest view={view} />}
         {view.kind === 'ready' && <Ready view={view} open={open} rights={rights} flow={flow} signTo={signTo} />}
         {NO_REQUEST.includes(view.kind) && <LockedApproval code={view.kind} />}

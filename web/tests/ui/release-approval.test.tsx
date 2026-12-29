@@ -2105,6 +2105,95 @@ describe("the person's own act (ADR-3726)", () => {
     expect(await screen.findByTestId('release.sign.conditions.failed')).toBeVisible();
   });
 
+  const unlisted = () => screen.findByTestId('release.sign.conditions.unlisted');
+  /** The step says neither that nothing holds the release nor that it has no entry. */
+  const claimsNothing = () => {
+    expect(screen.queryByText('No condition holds this release.')).toBeNull();
+    expect(screen.queryByTestId('release.sign.conditions.count')).toBeNull();
+  };
+  const red = { name: 'platform / unit', state: 'failed' };
+
+  it.each([
+    ['no act is offered', { lock: 'draft' }, 'device_flow', 'draft', 'still a draft'],
+    ['the act needs a connected account', { lock: 'draft', own: own() }, null, 'draft', 'still a draft'],
+    [
+      'the open checks can be excepted',
+      {
+        checks: [{ ...red, run: 12 }],
+        checks_state: 'red',
+        open: [red.name],
+        lock: 'checks_red',
+        exception: { reason: null, checks: [] },
+        own: own(),
+      },
+      'device_flow',
+      'checks_red',
+      'Checks of this commit did not pass',
+    ],
+  ])('names on that step what holds the release where %s', async (_case, change, account, reason, words) => {
+    onPage(await ready(change, { account }), 'conditions');
+    expect(await unlisted()).toHaveAttribute('data-view', 'ready');
+    expect(screen.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', reason);
+    expect(screen.getByTestId('release.approve.withheld')).toHaveTextContent(words);
+    claimsNothing();
+  });
+
+  it('names on that step the lock of an act that passes over no condition', async () => {
+    const made = await ready({ lock: 'draft', own: own({ conditions: [] }) }, { grant: false });
+    onPage(made, 'conditions');
+    await unlisted();
+    expect(screen.getByTestId('release.approve.withheld')).toHaveAttribute('data-reason', 'draft');
+    claimsNothing();
+  });
+
+  it.each([
+    ['void', 'This request is void'],
+    ['ordered', 'the hub merges this pull request now'],
+  ])('says on that step the state of a request that waits for nobody (%s)', async (state, words) => {
+    const made = await ready({});
+    made.hub.approvals.push({ ...made.taken(null, state), own_act: false });
+    onPage(made, 'conditions');
+    await unlisted();
+    expect(screen.getByTestId('release.approve.state')).toHaveTextContent(words);
+    claimsNothing();
+  });
+
+  it.each([
+    ['keys', { keys: 0 }, 'release.sign.keys', 'no active passkey that can approve'],
+    ['no_target', { keys: 2 }, 'release.approve.no_target', 'no deploy target'],
+    ['none', { keys: 2 }, 'release.approve.none', 'has not proposed a release'],
+    ['refused', { keys: 2 }, 'release.approve.refused', 'not a release request the gate would take'],
+  ])('says on that step why no request is read, and that the conditions are not known (%s)', async (...given) => {
+    const [view, options, testId, words] = given;
+    const made = await setup(options);
+    if (view === 'no_target') made.hub.rows.splice(0);
+    if (view === 'refused') await made.propose(releaseText(2274, { pull: '02274' }));
+    onPage(made, 'conditions');
+    expect(await unlisted()).toHaveAttribute('data-view', view);
+    expect(screen.getByTestId(testId)).toBeVisible();
+    expect(await unlisted()).toHaveTextContent(words);
+    expect(screen.getByTestId('release.sign.conditions.unread')).toHaveTextContent('is not known here');
+    claimsNothing();
+  });
+
+  it('claims nothing on that step while the overview is still read', async () => {
+    const made = await ready({});
+    const route = `GET /v1/workgroups/${made.t.wg}/release-overview`;
+    made.t.client.on(route, () => new Promise(() => undefined));
+    onPage(made, 'conditions');
+    await waitFor(() => expect(made.t.client.of(route)).not.toHaveLength(0));
+    // the request itself is read by then, only the overview is not
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(screen.getByTestId('release.sign.conditions.empty')).toHaveAttribute('data-status', 'loading');
+    claimsNothing();
+  });
+
+  it('says on the page of the approval itself why no request is read', async () => {
+    onPage(await setup());
+    expect(await screen.findByTestId('release.approve.none')).toHaveTextContent('has not proposed a release');
+    expect(screen.getByTestId('release.locked')).toHaveAttribute('data-reason', 'none');
+  });
+
   it('keeps the button off until every page of the open conditions was opened', async () => {
     const conditions = Array.from({ length: 11 }, (_, at) => `failed: platform / job-${at}`);
     const made = await ready({ lock: 'checks_red', own: own({ conditions }) });
