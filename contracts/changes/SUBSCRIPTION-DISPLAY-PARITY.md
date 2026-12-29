@@ -9,6 +9,8 @@ Every registered kind of subscription (`contracts/subscriptions/kinds.json`) is 
 - `api/org-models.response.json`: `label`, `retires` and `max_output` come from the model catalog for a model of every provider family.
   A model the catalog does not name keeps its id as its name and null for the two others.
 - `model-catalog.example.json`: the models of the family `openai` have a label, and `gpt-5.2-codex` its end date.
+- `api/org-models.response.json` and `api/config.response.json`: from its end day (`retires`) on a model of any provider is no longer among the models; the first names it under `withheld` with the reason `retired`.
+- `api/device-state.response.json`: `model_id_pref`, `binding.model_id` and `program.model_id` never name a model its provider retired.
 
 `providers` is whole in every answer, also in one page of `quotas` or with `limit`.
 The fields beside it stay as they were: they name the one kind whose reading is kept with its owner, for the clients of before this change.

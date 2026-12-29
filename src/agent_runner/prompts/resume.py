@@ -244,7 +244,8 @@ async def child_model(env: SessionEnv, desired: Desired) -> Desired:
         return desired
     async with env.transaction() as conn:
         model = await instructions.requested_model(conn, desired.session_id)
-    return desired if not model else requested(desired, model)
+    # the hub passes over a model its provider retired (ADR-1027): the entry names what the child runs instead
+    return desired if not model or env.catalog.retired(model, env.at()[:10]) else requested(desired, model)
 
 
 class Resumer:

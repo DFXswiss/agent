@@ -168,6 +168,8 @@ Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR-01.md`) apply uncha
     Every one carries its name, and its end date when the provider names one, like the models of the first program; the hub shows the name, the end date and the output limit of every model from here (`agent_hub.models.choice`).
     The names are the titles of the model pages (<https://developers.openai.com/api/docs/models>), the end date is from the provider's list of deprecations (<https://developers.openai.com/api/docs/deprecations>), both read on 2026-12-28.
     It names 2026-07-23 for `gpt-5.2-codex` and none for `gpt-6.3-astra` and `gpt-6.2-sol`.
+    That day is the one of the API; a subscription login lost the model on 2026-04-14 (<https://learn.chatgpt.com/docs/changelog>), which the family's table names by its access kinds.
+    From its end day on a model is offered nowhere and a stored one is passed over, for every program (ADR-1027, amendment of 2026-12-29).
     The prices are the provider's own, read on 2026-12-28, in USD per million tokens (input, output, cached input, cache write):
 
     - `gpt-6.3-astra`: 8.00, 40.00, 0.40, 10.00, and for a whole request above 272 000 input tokens, cached input included, 16.00, 60.00, 0.80, 20.00 (<https://developers.openai.com/api/docs/pricing>, standard processing, cache write of 30 minutes).

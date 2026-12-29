@@ -81,7 +81,7 @@ import psycopg
 
 from agent_hub.agents import combinations, pinning, programs, relay
 from agent_hub.audit.recorder import unchanged
-from agent_hub.config import ModelCatalog
+from agent_hub.config import RETIRED, ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.device.features import TASK_MODEL
 from agent_hub.errors import HubError
@@ -471,7 +471,7 @@ def _family_model(
     named = catalog.models().get(item.model_id, {})
     found: list[dict[str, Any]] = []
     for kind in ACCESSES:
-        if kind not in accesses or CATALOG_KIND[kind] not in item.kinds:
+        if kind not in accesses or not item.runs(CATALOG_KIND[kind]):
             found.append(_entry(kind, available=False, reason=NOT_OFFERED))
         elif kind == "subscription":
             found.append(_own(connection, accesses["user"], item.model_id, now, accesses[kind], program=family))
@@ -588,8 +588,17 @@ def _family_models(
         listed.extend(
             _family_model(connection, family, item, accesses=accesses, crossing=crossing, catalog=catalog, now=now)
             for item in items
+            if item.runs()
         )
     return listed
+
+
+def _family_retired(catalog: ModelCatalog) -> dict[str, dict[str, str]]:
+    """The retired models of the further programs' families in the form of `ModelCatalog.withheld`."""
+    models = catalog.models()
+    return {
+        model: {"label": models.get(model, {}).get("label", model), "reason": RETIRED} for model in programs.retired()
+    }
 
 
 def _model(
@@ -686,7 +695,7 @@ def org_models(
                 _model(connection, model, info, catalog=catalog, accesses=accesses, now=now, families=families)
                 for model, info in catalog.models().items()
                 # a further program's model is chosen from its family's table, never as a model of the catalog
-                if not programs.offered(model)
+                if not programs.known(model) and not catalog.retired(model)
             ),
             *(
                 _family_models(
@@ -706,6 +715,6 @@ def org_models(
         ],
         "withheld": [
             {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
-            for model, entry in catalog.withheld().items()
+            for model, entry in {**catalog.withheld(), **(_family_retired(catalog) if families else {})}.items()
         ],
     }

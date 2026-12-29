@@ -43,6 +43,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from agent_hub.agents import retirement
+
 OPENAI, GOOGLE = "openai", "google"
 CODEX_APP_SERVER, ANTIGRAVITY_CLI = "codex-app-server", "antigravity-cli"
 """The relayed families and the further programs (the names of `agent_hub.agents.combinations`, which imports this
@@ -59,13 +61,20 @@ class FamilyModel:
     kinds: frozenset[str] = BOTH
     """The access kinds whose provider runs the model (module docstring); both unless the provider refuses it for
     one."""
+    retires: str | None = None
+    """The day the provider retires the model for the `kinds` left (`agent_hub.agents.retirement`), as in the model
+    catalog; None while it names none."""
+
+    def runs(self, kind: str | None = None) -> bool:
+        """The provider runs the model now - with `kind`, for that access kind."""
+        return (kind is None or kind in self.kinds) and not retirement.ended(self.retires)
 
 
 FAMILY_MODELS: dict[str, tuple[FamilyModel, ...]] = {
     OPENAI: (
         FamilyModel("gpt-6.2-sol", 1_050_000),
         FamilyModel("gpt-6.3-astra", 1_050_000),
-        FamilyModel("gpt-5.2-codex", 400_000, frozenset({API_KEY})),
+        FamilyModel("gpt-5.2-codex", 400_000, frozenset({API_KEY}), retires="2026-07-23"),
     ),
     GOOGLE: (
         FamilyModel("gemini-4-neon-low", 524_288),
@@ -78,12 +87,13 @@ FAMILY_MODELS: dict[str, tuple[FamilyModel, ...]] = {
 (ADR-1027 section 12 e); the context window of the family is up to 512K (ADR-1027, "Sources"). `gpt-6.2-sol` is the
 newest Sol model and the family's default (`FAMILY_DEFAULTS`); `gpt-6.3-astra` is the preferred Review 2 model of
 `develop` (ADR-1882); both run on a subscription login and an API key, with the context window their provider documents
-(1,050,000 tokens). `gpt-5.2-codex` runs only on an API key: the provider retired it for a subscription login and
-answers every such request with `400`. A model of the table must also run on the pinned program: its provider names
-the pinned version 0.166.0 as the least for `gpt-6.2-sol`, while the older Sol model `gpt-6.1-sol` needs a newer one
-and is left out (ADR-1027 amendment of 2026-12-28, point 1). Listing a model grants no access. The label, the
-retirement day, the output limit and the list prices of the family `openai` stand in the model catalog
-(`contracts/model-catalog.example.json`), which offers none of these models."""
+(1,050,000 tokens). `gpt-5.2-codex` runs on no access any more: the provider retired it for a subscription login on
+2026-04-14 (each such request is a `400`) and for the API on 2026-07-23 (`FamilyModel.retires`). It stays in the table
+so that a model stored before is known as one of this family and passed over. A model of the table must also run on the
+pinned program: its provider names the pinned version 0.166.0 as the least for `gpt-6.2-sol`, while the older Sol model
+`gpt-6.1-sol` needs a newer one and is left out (ADR-1027 amendment of 2026-12-28, point 1). Listing a model grants no
+access. The label, the retirement day, the output limit and the list prices of the family `openai` stand in the model
+catalog (`contracts/model-catalog.example.json`), which offers none of these models."""
 
 FAMILY_DEFAULTS: dict[str, str | None] = {OPENAI: "gpt-6.2-sol", GOOGLE: None}
 """The model a session of a family runs when its task names none (module docstring): one of `FAMILY_MODELS` that
@@ -120,11 +130,9 @@ access, image generation and questions are switched off for the session (`_meta.
 
 
 def allows(family: str, model: str, kind: str | None = None) -> bool:
-    """`model` is one of the relayed family's models (`FAMILY_MODELS`); with `kind`, one that access kind's provider
-    runs (`FamilyModel.kinds`)."""
-    return any(
-        item.model_id == model and (kind is None or kind in item.kinds) for item in FAMILY_MODELS.get(family, ())
-    )
+    """`model` is one of the relayed family's models (`FAMILY_MODELS`) its provider runs now; with `kind`, one that
+    access kind's provider runs (`FamilyModel.runs`)."""
+    return any(item.model_id == model and item.runs(kind) for item in FAMILY_MODELS.get(family, ()))
 
 
 def offered(model: str) -> bool:
@@ -132,11 +140,23 @@ def offered(model: str) -> bool:
     return any(allows(family, model) for family in FAMILY_MODELS)
 
 
+def known(model: str) -> bool:
+    """`model` stands in the table of some relayed family, also one its provider retired."""
+    return any(item.model_id == model for items in FAMILY_MODELS.values() for item in items)
+
+
+def retired() -> list[str]:
+    """The models of the relayed families their providers retired, in the order of the table."""
+    return [item.model_id for items in FAMILY_MODELS.values() for item in items if retirement.ended(item.retires)]
+
+
 def default_runs_everywhere(family: str, kinds: frozenset[str]) -> bool:
     """The family's named default runs on every one of `kinds` (module docstring, the one rule of a default); a family
     without a named default leaves the choice to its program and passes."""
     default = FAMILY_DEFAULTS.get(family)
-    return default is None or all(allows(family, default, kind) for kind in kinds)
+    # the end day is not asked: the hub never refuses to start because a day came
+    listed = {item.model_id: item.kinds for item in FAMILY_MODELS.get(family, ())}
+    return default is None or kinds <= listed.get(default, frozenset())
 
 
 def state_tools(program: str) -> dict[str, list[str]]:
@@ -150,7 +170,7 @@ def session_model(family: str, *models: str | None, kind: str | None = None) -> 
     family's list holds for that kind - a subagent's own request, its owner's setting for subagents, its task (the
     order of the first program, `agent_hub.models.access.DECIDED_MODEL`) -, else the family's named default
     (`FAMILY_DEFAULTS`; None only for a family that leaves the choice to its program). A model the kind's provider
-    refuses is passed over like one of another family, so no session is bound to it."""
+    refuses or retired is passed over like one of another family, so no session is bound to it."""
     named = (model for model in models if model is not None and allows(family, model, kind))
     return next(named, FAMILY_DEFAULTS.get(family))
 
@@ -164,7 +184,7 @@ def state_entry(program: str, family: str, *models: str | None, kind: str | None
         "models_allowed": [
             {"model_id": item.model_id, "context_window": item.context_window}
             for item in FAMILY_MODELS[family]
-            if kind is None or kind in item.kinds
+            if item.runs(kind)
         ],
         **state_tools(program),
     }

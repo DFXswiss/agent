@@ -478,6 +478,11 @@ def test_without_a_decided_model_the_requested_one_still_counts(rig: Rig) -> Non
         senv = found.ops.kit.session_env
         kept = await child_model(senv, desired_of(senv, await found.stored(same)))
         assert (kept.model_id_pref, kept.model_required) == (DECIDED, True)
+        # once its provider retired the model (ADR-1027), a resume takes what the hub names for the child instead
+        models = {**senv.catalog.models, DECIDED: replace(senv.catalog.models[DECIDED], retires="2000-01-01")}
+        ended = replace(senv, catalog=replace(senv.catalog, models=models))
+        named = replace(desired_of(senv, await found.stored(same)), model_id_pref=None, model_required=False)
+        assert await child_model(ended, named) == named
 
     run(rig, body)
 
