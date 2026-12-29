@@ -2953,10 +2953,13 @@ Deltas of different subscriptions are not merged.
   pull request to be tied to its head; its `succeeded` transition names `written` (`involvement.written`,
   `operations.pipeline`): the repository, branch, head and the head the branch was at before for a listed core
   repository of the core organization, `{}` for any other repository or an up-to-date rebase.
+  The repository is the one the write moved: the fork a push or a creation of a branch was routed to (the result's
+  `fork`) and the fork a rebase rewrote (its `repo`), never the repository the fork belongs to; the branch is cut to
+  255 characters, as the hub keeps it.
   The pipeline reads the hub's list for it whenever the list of the process is older than `CORE_FRESH_S` (five
   minutes), also right after a restart before any round (`involvement.core_known`), so no write waits for a round with
-  work; only without any list and without the hub's answer the field is left out, with one log line
-  (`pr_involvement_written_list`).
+  work; without the hub's answer the field is left out, with one log line (`pr_involvement_written_list`), and an older
+  list is never taken, so a repository the hub unlisted meanwhile is not named in the clear.
   The head before is `before` of `github.push` (null for a branch it created, the commit itself when the branch was at
   it already; a repeated attempt of the same operation in the process names the head the first attempt read), `old_sha`
   of `github.rebase`, and null for `github.create_branch`.
