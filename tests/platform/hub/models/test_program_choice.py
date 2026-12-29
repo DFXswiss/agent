@@ -20,7 +20,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.agents import choice, combinations, defaults, pinning, review2_fallback
+from agent_hub.agents import choice, combinations, defaults, hosted_choice, pinning, review2_fallback
 from agent_hub.agents.programs import FAMILY_DEFAULTS
 from agent_hub.capacity import room
 from agent_hub.contexts import watch
@@ -2110,8 +2110,8 @@ def test_an_own_login_continues_a_hosted_orchestrator_only_in_a_program_its_devi
         assert _mains(keys, task) == [first]
         _logs_in(keys, login, way, task)
     assert len(_mains(keys, task)) == 1 + usable
-    if usable:
-        assert _combinations(keys, task) == ([(CODEX, "subscription", True)] if login == SECOND else [])
+    if usable:  # the first program is pinned beside the logged-out subscription of the second one
+        assert _combinations(keys, task) == [(PROGRAM[login], "subscription", True)]
 
 
 @pytest.mark.parametrize(("kind", "runs"), [(SECOND, False), (SECOND, True), (FIRST, False)])
@@ -2207,8 +2207,9 @@ def test_a_logged_out_own_subscription_never_turns_into_an_own_api_key(
 def test_a_logged_out_subscription_alone_brings_no_program(
     keys: Keys, kind: str, path: str, crossing: bool, dfx: bool
 ) -> None:
-    """The first program, on DFX access where the organization has it - but never without the crossing in the place of
-    an own one. Red before: the choice gave DFX access while the owner had only to log in again."""
+    """The first program on a subscription, also where the organization has DFX access: only the crossing lets that take
+    the place of an own one, nothing that of one of the organization. Red before: the choice gave DFX access while its
+    owner had only to log in again."""
     if dfx:
         _dfx(keys)
     _settings(keys, own_to_dfx=crossing)
@@ -2216,7 +2217,7 @@ def test_a_logged_out_subscription_alone_brings_no_program(
     ended = _serves(keys, kind, path)
     assert _decided(keys) == (PROGRAM[kind], "subscription")
     _logged_out(keys, ended)
-    paid = dfx and (crossing or path != "own")
+    paid = dfx and crossing and path == "own"
     assert _decided(keys) == (PROGRAM[FIRST], "platform" if paid else "subscription")
 
 
@@ -2361,9 +2362,164 @@ def test_the_renewed_choice_leaves_out_a_logged_out_subscription(keys: Keys, kin
         response = _desk(keys).prompt(keys.bill.scene.writer, task)
         assert response.status_code == 200, response.text
     [_failed, second] = _mains(keys, task)
-    pinned = [(PROGRAM[OTHER[kind]], "subscription", True)]
-    assert _combinations(keys, task) == ([] if hosted and OTHER[kind] == FIRST else pinned)
+    assert _combinations(keys, task) == [(PROGRAM[OTHER[kind]], "subscription", True)]
     assert _order(keys, second)[:2] == ("subscription", SHARED if hosted else "own")
+
+
+GIVEN = pytest.mark.parametrize("path", ["further", "released"])
+"""A subscription of the organization, or one a person released for it."""
+
+
+def _continues(keys: Keys, ended: str, kind: str, login: str, path: str, *, hosted: bool) -> str:
+    """The writer or the organization logs in to a subscription of `login`: to `ended`, which is one of `kind`, or to a
+    new one on `path`. Only a hosted orchestrator is continued by a login of the organization itself, so for any other
+    task the writer logs in to their own then. The source of the access it gives."""
+    if path == "further" and not hosted:
+        _told(keys, login, "own", _own(keys, login, 10))
+        return "own"
+    _told(keys, login, path, ended if login == kind else _stored(keys, login, path))
+    return SHARED
+
+
+@both
+@CROSSES
+@LOGIN
+@GIVEN
+def test_a_new_task_beside_a_logged_out_subscription_of_the_organization_waits_for_a_login(
+    keys: Keys, kind: str, crossing: bool, login: str, path: str
+) -> None:
+    """Never DFX access, whatever the crossing says, and a login of either program continues it on that program. Red
+    before: the choice gave DFX access."""
+    _dfx_key(keys, keys.org)
+    _settings(keys, own_to_dfx=crossing)
+    _features(keys, keys.device, *RUNS, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    ended = _serves(keys, kind, path)
+    _logged_out(keys, ended)
+    task, first = _new(keys)
+    assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
+    assert (_order(keys, first)[0], _order(keys, first)[3]["detail"]) == (None, combinations.CREDENTIAL)
+    _fails(keys, first)
+    assert _mains(keys, task) == [first]
+    source = _continues(keys, ended, kind, login, path, hosted=False)
+    [_failed, second] = _mains(keys, task)
+    assert _pin(keys, task) == (PROGRAM[login], "subscription", True)
+    assert _order(keys, second)[:2] == ("subscription", source)
+
+
+@both
+@LOGIN
+@GIVEN
+@pytest.mark.parametrize("hosted", [False, True])
+def test_the_renewed_choice_keeps_the_kind_of_a_logged_out_subscription_of_the_organization(
+    keys: Keys, kind: str, login: str, path: str, hosted: bool
+) -> None:
+    """The organization got its DFX key and the subscription lost its login since the start failed. A hosted
+    orchestrator is pinned to the first program only beside a logged-out one of the second, which its walk does not
+    read."""
+    task, first = _waits(keys, hosted)
+    _finds_nothing(keys, first)
+    [(org,)] = keys.rows("SELECT org_id::text FROM hub.task WHERE id = %s", task)
+    _dfx_key(keys, org)
+    ended = _serves(keys, kind, path)
+    _logged_out(keys, ended)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        row = lock_task(connection, UUID(task))
+        assert row is not None
+        rechoice.choose_again(connection, row, keys.hub.clock())
+    pinned = [(PROGRAM[FIRST], "subscription", True)]
+    assert _combinations(keys, task) == ([] if hosted and kind == FIRST else pinned)
+    source = _continues(keys, ended, kind, login, path, hosted=hosted)
+    [_failed, second] = _mains(keys, task)
+    chosen = [(PROGRAM[login], "subscription", True)]
+    assert _combinations(keys, task) == ([] if hosted and kind == login == FIRST else chosen)
+    assert _order(keys, second)[:2] == ("subscription", source)
+
+
+@both
+@CROSSES
+@GIVEN
+def test_a_new_hosted_orchestrator_beside_a_logged_out_subscription_takes_no_paid_access(
+    keys: Keys, kind: str, crossing: bool, path: str
+) -> None:
+    """Neither DFX access nor an API key of its owner. Red before: as if no organization served it, the owner's own
+    accesses decided, and they went on to paid ones."""
+    task, first = _orchestrator(keys)
+    [(org, wg)] = keys.rows(
+        "SELECT o.id::text, o.default_wg FROM hub.org o JOIN hub.task t ON t.org_id = o.id WHERE t.id = %s", task
+    )
+    _dfx_key(keys, org)
+    _settings(keys, own_to_dfx=crossing)
+    for name in KINDS:
+        _record(keys, keys.bill.scene.writer.id, KEYS[name])
+    _logged_out(keys, _serves(keys, kind, path))
+    config, now = keys.hub.config, keys.hub.clock()
+    creator = pinning.Creator(UUID(keys.bill.scene.writer.id), config.platform_root_key, now=now)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        found, _model = pinning.for_new_task(
+            connection, wg, pinning.NONE, None, config.model_catalog, creator=creator, orchestrator=True
+        )
+        if found is not None:
+            pinning.store(connection, UUID(task), found, now)
+    assert _combinations(keys, task) == ([(PROGRAM[FIRST], "subscription", True)] if kind == SECOND else [])
+    _decided_again(keys, first)
+    assert _order(keys, first)[0] is None
+
+
+def test_a_walk_with_paid_access_is_offered_a_logged_out_subscription_as_before(keys: Keys) -> None:
+    """A task without a pin walks on to DFX access, so the logged-out subscription is not taken from it."""
+    task, first = _new(keys)
+    access_cases.unpinned(_desk(keys), task)
+    _dfx_key(keys, keys.org)
+    ended = _serves(keys, FIRST, "further")
+    _logged_out(keys, ended)
+    _decided_again(keys, first)
+    assert _order(keys, first)[:3] == ("subscription", SHARED, ended)
+
+
+COST = {"subscription": 0, "api_key": 1, "platform": 2}
+"""The access kinds, the cheapest first."""
+
+
+@both
+@LOGGED_OUT
+@CROSSES
+@pytest.mark.parametrize("hosted", [False, True])
+def test_a_logout_never_makes_the_access_kind_more_expensive(
+    keys: Keys, kind: str, path: str, crossing: bool, hosted: bool
+) -> None:
+    """Every preference, without a paid access, with own API keys and with DFX access besides: the kind chosen beside
+    the logged-out subscription costs no more than the one chosen while it held its login. Only the crossing, the
+    owner's consent, lets paid access take the place of an own one."""
+    scene, config = keys.bill.scene, keys.hub.config
+    _features(keys, keys.device, *RUNS, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
+    record = _serves(keys, kind, path)
+
+    def cost(ended: bool) -> int:
+        logout = "UPDATE hub.credential SET ended_version = CASE WHEN %s THEN version END WHERE id = %s"
+        keys.execute(logout, ended, record)
+        asked = choice.Asked(
+            UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), config.platform_root_key, keys.hub.clock()
+        )
+        with keys.hub.pool.connection() as connection:
+            if hosted:
+                return COST[hosted_choice.combination(connection, asked).kind]
+            return COST[choice.decide(connection, asked, combinations.FULL_PROGRAMS).kind]
+
+    def nothing() -> None:
+        """No paid access besides."""
+
+    def own_keys() -> None:
+        for name in KINDS:
+            _record(keys, scene.writer.id, KEYS[name])
+
+    dearer: list[str] = []
+    for paid in (nothing, lambda: _dfx_key(keys, keys.org), own_keys):
+        paid()
+        for preference in ("auto", "subscription", "api_key", "platform"):
+            _settings(keys, preference, own_to_dfx=crossing)
+            if cost(True) > cost(False):
+                dearer.append(preference)
+    assert dearer == [] or (path == "own" and crossing and set(dearer) == {"auto"})
 
 
 # --- a person's follow-up after a released session ---

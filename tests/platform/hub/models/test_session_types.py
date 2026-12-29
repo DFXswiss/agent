@@ -466,17 +466,18 @@ def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Ke
 @EITHER
 def test_a_logged_out_subscription_never_brings_its_program(keys: Keys, bound: None, second: bool) -> None:
     """A record its owner logged out of (`records.LOGGED_IN`) is no candidate for a new hosted orchestrator, of either
-    program: the fuller one with a login wins, and with none left it is as if there were none, so the owner's own login
-    decides."""
+    program: the fuller one with a login wins, and with none left the owner's own login decides. Beside a logged-out one
+    of the second program the first one is pinned, whose walk does not read that record (`Combination.gated`)."""
+    pinned = {False: (pinning.FIRST, None), True: (pinning.SECOND, None)}
     free, other = _subscription(keys, second, 0), _subscription(keys, not second, 60)
     assert _hosted(keys) == CHOSEN[second]
     logout = "UPDATE hub.credential SET ended_version = version WHERE id = %s"
     keys.execute(logout, free)
-    assert _hosted(keys) == CHOSEN[not second]
+    assert _hosted(keys) == pinned[not second]
     keys.execute(logout, other)
-    assert _hosted(keys) == (None, None)
+    assert _hosted(keys) == pinned[False]
     _record(keys, keys.bill.scene.writer.id, "openai_subscription" if second else "claude_subscription")
-    assert _hosted(keys) == CHOSEN[second]
+    assert _hosted(keys) == pinned[second]
 
 
 @EITHER

@@ -127,9 +127,9 @@ class Combination:
     """The key of the access the hub chose the program for, which counts there until the task is placed
     (`agent_hub.agents.choice`); None when nothing was compared. No part of the row either."""
     gated: bool = field(default=False, compare=False)
-    """The hub chose it while its owner has to log in to an own subscription of another program again, which bars paid
-    access: the access walk of this program does not read that record, so only the pin keeps the task from DFX access
-    (`agent_hub.agents.choice`). No part of the row either."""
+    """The hub chose it while a subscription of another program, its owner's own or one of the organization, waits for a
+    new login, which bars paid access: the access walk of this program does not read that record, so only the pin keeps
+    the task from paid access (`agent_hub.agents.choice`, `hosted_choice`). No part of the row either."""
     defaulted: bool | None = field(default=None, compare=False)
     """The task's model came from its workgroup's admin-set default, not from the request; None for a task stored before
     the hub kept it (`agent_hub.tasks.service`). No part of the row either."""

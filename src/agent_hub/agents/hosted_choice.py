@@ -21,6 +21,9 @@ task, the same for both:
 While no organization has one, the orchestrator walks its owner's own accesses like every session, so those decide by
 the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it gets the first program. An
 own subscription they logged out of keeps it from paid access without the owner's crossing (`Combination.gated`).
+While every subscription the organizations have is one its owner logged out of, only the own subscriptions decide, and
+without any it waits for a login of either program: never on an own API key or DFX access. Beside such a one of the
+second program the first one is pinned (`Combination.gated`), because its walk does not read that record.
 
 `combination` is asked at the creation (`agent_hub.agents.pinning`) and again before the next attempt of an orchestrator
 that failed for want of an access and never worked, unless a person, an admin or a named model decided its program
@@ -112,6 +115,8 @@ class Access:
     """The kinds of devices its record verifies on; one the operator's pool alone releases on platform devices only."""
     devices: frozenset[UUID] = frozenset()
     """The devices a session on it could run on."""
+    login: bool = True
+    """Its owner did not log out of it (`_where`): without a login it is no candidate (`Pool.ended`)."""
 
     @property
     def key(self) -> str:
@@ -138,6 +143,8 @@ class Pool:
     items: list[Access] = field(default_factory=list)
     usable: bool = False
     """Some device of the workgroup can run a session on what the pool holds."""
+    ended: bool = False
+    """One its owner logged out of was left out of it, or of one asked before it (`_pool`)."""
 
     def __bool__(self) -> bool:
         return bool(self.items)
@@ -145,18 +152,24 @@ class Pool:
 
 def combination(connection: Connection, asked: choice.Asked) -> Combination:
     """The combination the hub chooses for the hosted orchestrator `asked` names (module docstring), always `by_hub`: a
-    subscription of the program `program` finds, else what the owner's own accesses give a new task."""
-    found = program(connection, asked.user, asked.wg, asked.root_key, asked.now)
+    subscription of the program `program` finds, else what the owner's own accesses give a new task - only their
+    subscriptions while an organization has one that waits for a new login."""
+    found, ended = program(connection, asked.user, asked.wg, asked.root_key, asked.now)
     if found is None:
+        if ended:
+            asked = replace(asked, kind=combinations.SUBSCRIPTION, ended=SECOND in ended)
         return choice.decide(connection, asked, combinations.FULL_PROGRAMS)
     chosen = combinations.find(found, BY_PROGRAM[found].family, combinations.SUBSCRIPTION)
     assert chosen is not None  # both programs run on a subscription
-    return replace(chosen, by_hub=True)
+    return replace(chosen, by_hub=True, gated=SECOND in ended)
 
 
-def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: datetime) -> str | None:
+def program(
+    connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: datetime
+) -> tuple[str | None, frozenset[str]]:
     """The program whose subscription serves the new hosted orchestrator of `user` in `wg` (module docstring), None
-    while no organization of theirs has one of either program."""
+    while no organization of theirs has one of either program, and the programs of those left out because their owner
+    logged out of them (`Pool.ended`)."""
     orgs = [UUID(str(row[0])) for row in connection.execute(OWNER_ORGS, (user,)).fetchall()]
     devices, platform = _devices(connection, wg, now), platform_state(connection, root_key)
     acting = access.acting_orgs(connection, NOBODY, user, [device.id for device in devices])
@@ -165,11 +178,12 @@ def program(connection: Connection, user: UUID, wg: UUID, root_key: bytes, now: 
         FIRST: _pool(connection, ((there, _first(connection, org, there, platform)) for org, there in on)),
         SECOND: _pool(connection, ((there, _second(connection, org, there, platform)) for org, there in on)),
     }
+    ended = frozenset(name for name, pool in pools.items() if pool.ended)
     usable = any(pool.usable for pool in pools.values())
     pools = {name: pool for name, pool in pools.items() if pool and (pool.usable or not usable)}
     if len(pools) < 2:
-        return next(iter(pools), None)
-    return _best(_judged(connection, now, [item for pool in pools.values() for item in pool.items]), now)
+        return next(iter(pools), None), ended
+    return _best(_judged(connection, now, [item for pool in pools.values() for item in pool.items]), now), ended
 
 
 def _best(judged: Sequence[tuple[str, access.Candidate]], now: datetime) -> str:
@@ -203,17 +217,19 @@ def _devices(connection: Connection, wg: UUID, now: datetime) -> list[Device]:
 
 def _pool(connection: Connection, pools: Iterable[tuple[Sequence[Device], Pool]]) -> Pool:
     """The first of `pools`, each with the devices that act in its organization, one of those can run a session on, with
-    only what it can run; without one the first that holds any."""
-    held = Pool()
-    for devices, pool in pools:
+    only what it can run; without one the first that holds any. One its owner logged out of is left out (`ended`)."""
+    held, ended = Pool(), False
+    for devices, given in pools:
+        pool = Pool([item for item in given.items if item.login])
+        ended = ended or len(pool.items) < len(given.items)
         if not pool:
             continue
         opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in pool.items})
         items = [item for item in (item.on(devices, opened) for item in pool.items) if item.devices]
         if items:
-            return Pool(items, usable=True)
+            return Pool(items, usable=True, ended=ended)
         held = held or pool
-    return held
+    return replace(held, ended=ended)
 
 
 def _where(
@@ -222,13 +238,13 @@ def _where(
     devices: Sequence[Device],
     platform: PlatformState | None,
 ) -> list[Access]:
-    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`) that hold a login
-    (`records.with_login`), each with where it verifies. Without a device they are judged as for one that is no platform
+    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`), each with where it verifies and
+    whether it holds a login (`records.with_login`). Without a device they are judged as for one that is no platform
     device: what the operator's pool alone releases takes no part then, for either program."""
     kinds = {device.platform for device in devices} or {False}
     found = verdict.where(lambda state: {item.record: item for item in verified(state)}, platform, kinds)
     held = records.with_login(connection, found)
-    return [replace(item, where=on) for record, (item, on) in found.items() if record in held]
+    return [replace(item, where=on, login=record in held) for record, (item, on) in found.items()]
 
 
 def _first(connection: Connection, org: UUID, devices: Sequence[Device], platform: PlatformState | None) -> Pool:

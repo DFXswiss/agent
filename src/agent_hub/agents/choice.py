@@ -26,9 +26,10 @@ which subscription a session runs on is the access decision's, made anew for eve
   it, by name or through the operator's pool (`shared.lent`, while a device opens those), each also of the organizations
   an admin's private organization is served for (ADR-1907): the records the walk of the access decision reads, no other
   one. A token file of a device is no subscription (ADR-538), and a record its owner logged out of takes no part, an own
-  one as little as one of the organization (`records.LOGGED_IN`): it never decides the program. An own one still keeps
-  the access kind as every own subscription that needs a login does (`Facts.ended`, `_held_kind`): the task waits for a
-  login of either program and takes DFX access only with the crossing, an own API key not in its place.
+  one as little as one of the organization (`records.LOGGED_IN`): it never decides the program. It still keeps the
+  access kind as it would with a login, so the task waits for a login of either program: an own one as every own
+  subscription that needs a login does (`Facts.ended`, `_held_kind`), with DFX access only by the crossing and an own
+  API key not in its place; one of the organization (`Access.login`, `defaults._pooled`) whatever the crossing says.
   One counts only on the devices for whose kind the hub's verdict verifies its record, for either program, as in the
   walk: with the verified platform state on a platform device, without it on every other one (`_where`,
   `verdict.where`).
@@ -215,6 +216,9 @@ class Asked:
     starts: bool = False
     """The task starts with its creation, so its choice is made under `CHOICE_LOCK`; never for a caller that holds the
     audit lock (module docstring)."""
+    ended: bool = False
+    """An organization that would serve the hosted orchestrator holds a subscription of the second program its owner
+    logged out of (`hosted_choice.combination`): as one among the logins here (`Choice.ended`)."""
 
 
 @dataclass(frozen=True)
@@ -280,6 +284,8 @@ class Access:
     """The devices on which an own login gives way to another record of its account (`opening.yields_on`)."""
     where: Where = ANYWHERE
     """The kinds of devices its record verifies on (`_where`)."""
+    login: bool = True
+    """Its owner did not log out of it (`_where`): without a login it is no candidate and only keeps the access kind."""
 
     def runs_on(self, device: Device) -> bool:
         """The device runs the program, takes this record's kind, by its own verdict too, and does not pass it over;
@@ -370,6 +376,9 @@ class Choice:
     """The key the limits of the access that won are kept under (`_pending`); None when nothing was compared."""
     devices: frozenset[str] = frozenset()
     """The devices a session on the access that won can run on, also while it is not free."""
+    ended: bool = False
+    """A login of the second program that serves the task's sessions is one its owner logged out of: the access walk of
+    the first program does not read it, so only a pin keeps that one from paid access (`Combination.gated`)."""
 
 
 def programs_for(model: str | None, allowed: frozenset[str] | None) -> frozenset[str]:
@@ -390,7 +399,7 @@ def decide(connection: Connection, asked: Asked, among: frozenset[str]) -> Combi
     if among == combinations.FULL_PROGRAMS:
         ahead = _ahead(connection, asked)
         kind, choice = _chosen(connection, asked, ahead, asked.kind or ahead.facts.preference)
-        gated = kind == combinations.SUBSCRIPTION and ahead.facts.gates(choice.program)
+        gated = kind == combinations.SUBSCRIPTION and (choice.ended or ahead.facts.gates(choice.program))
         return replace(_of(choice.program, kind), by_hub=True, access=choice.key, gated=gated)
     facts = _facts(connection.execute(FACTS, _asking(asked)))
     preference = asked.kind or facts.preference
@@ -533,8 +542,9 @@ def _kind(
     last: str | None = None,
 ) -> str:
     """The access kind (module docstring): `own` the one the creator's own accesses set, `logins` an organization's
-    login of the second program, `dfx` a live DFX key of the organization the creator may use, `last` the kind of what
-    the creator holds when nothing of the organization serves (a subscription without any)."""
+    login of the second program, also one its owner logged out of, `dfx` a live DFX key of the organization the creator
+    may use, `last` the kind of what the creator holds when nothing of the organization serves (a subscription without
+    any)."""
     if preference != "auto":
         return preference
     if own is not None:
@@ -552,7 +562,7 @@ def _chosen(
     """The access kind and the program chosen among both (module docstring). `alone`: with no access of the second
     program left the first one is the answer without a look at what is free there; False for a subagent of a task of the
     second program, which leaves its task's program only for one that has something free (`for_child`)."""
-    first, facts = Choice(DEFAULT, True), ahead.facts
+    first, facts = Choice(DEFAULT, True, ended=asked.ended), ahead.facts
     if preference == combinations.PLATFORM:
         return preference, first
     own, keys = facts.own(SUBSCRIPTIONS), facts.own(API_KEYS)
@@ -574,6 +584,9 @@ def _chosen(
     logins = [item for item in logins if seen.on(item)]
     mine, last = _own_kind(facts, seen, asked.user), _held_kind(own, keys, facts.ended, crossing=facts.crossing)
     kind = _kind(connection, asked, preference, own=mine, logins=bool(logins), dfx=facts.dfx_key, last=last)
+    # one its owner logged out of has kept the kind and takes no further part
+    first = replace(first, ended=first.ended or not all(item.login for item in logins))
+    logins = [item for item in logins if item.login]
     if kind == combinations.API_KEY:
         opened = seen.opening(keys, asked.user)
         program = _api_key(connection, asked, opened or keys)
@@ -581,7 +594,7 @@ def _chosen(
         return kind, Choice(program, bool(opened), key=key, devices=seen.running(program, asked.user))
     if kind == combinations.PLATFORM or (alone and not logins and own.keys() <= {DEFAULT}):
         return kind, first
-    return kind, _subscription(connection, asked, facts, own, Shared(logins, seen))
+    return kind, replace(_subscription(connection, asked, facts, own, Shared(logins, seen)), ended=first.ended)
 
 
 def _orgs(admin: Mapping[str, tuple[str, ...]]) -> list[str]:
@@ -694,12 +707,12 @@ def _where(
     devices: Sequence[Device],
     platform: PlatformState | None,
 ) -> list[Access]:
-    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`) that hold a login
-    (`records.with_login`), each with where it verifies; without a device as for one that is no platform device."""
+    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`), each with where it verifies and
+    whether it holds a login (`records.with_login`); without a device as for one that is no platform device."""
     kinds = {device.platform for device in devices} or {False}
     found = verdict.where(lambda state: {item.key: item for item in verified(state)}, platform, kinds)
     held = records.with_login(connection, [item.record for item, _on in found.values()])
-    return [replace(item, where=on) for item, on in found.values() if item.record in held]
+    return [replace(item, where=on, login=item.record in held) for item, on in found.values()]
 
 
 def _verified(connection: Connection, asked: Asked, logins: list[Access], devices: Sequence[Device]) -> list[Access]:
@@ -750,7 +763,7 @@ class Shared:
     """What the organization's subscriptions are read by."""
 
     logins: Sequence[Access]
-    """The verified logins of the second program some device opens."""
+    """The verified logins of the second program some device opens, none its owner logged out of."""
     seen: Seen
 
 
@@ -864,7 +877,7 @@ def _organization(
             if judged == VERIFIED and asked.only in (None, subscription_kinds.BY_KIND[release.kind].program)
         ]
 
-    released = _where(connection, verified, devices, platform)
+    released = [item for item in _where(connection, verified, devices, platform) if item.login]
     readings = readings_of(connection, [item.record for item in logins])
     items = [*released, *(replace(item, reading=readings.get(item.record)) for item in logins)]
     opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in items})

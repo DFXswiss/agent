@@ -13,8 +13,9 @@ hosted orchestrator (`agent_hub.monitorops.orchestrator.place`) and the next ses
 (`agent_hub.sessions.prompts.carry_over`).
 
 - It is the choice of a new task of the owner at that moment: the same rules, among the accesses there are now. A record
-  its owner logged out of is none, as at the creation (`agent_hub.credentials.records.LOGGED_IN`); an own one keeps the
-  task from paid access all the same without the owner's crossing (`choice.Facts.ended`), so a later login continues it.
+  its owner logged out of is none, as at the creation (`agent_hub.credentials.records.LOGGED_IN`); it keeps the task
+  from paid access all the same, an own one without the owner's crossing (`choice.Facts.ended`), one of an organization
+  always (`choice.Access.login`), so a later login continues it.
 - It holds only for a task whose program the hub chose (`by_hub`), that never worked and that has a main session which
   failed for want of an access. The trigger `task_combination_fixed` refuses every other change of a combination. What a
   person, an admin or a named model decided stays, and so does the program of a task with a conversation.

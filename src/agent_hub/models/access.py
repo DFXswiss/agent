@@ -244,7 +244,7 @@ from agent_hub.billing import credit
 from agent_hub.central import relay as central_relay
 from agent_hub.config import ModelCatalog
 from agent_hub.credentials.eligibility import eligible_owners_sent, is_eligible
-from agent_hub.credentials.records import LOGGED_IN
+from agent_hub.credentials.records import LOGGED_IN, with_login
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.arrays import uuid_array
@@ -732,6 +732,10 @@ class Scope:
     candidate."""
     store: bool = True
     """The read of the prepared candidate list writes the rows it judged again (`candidate_rows.read`)."""
+    unpaid: bool = False
+    """The walk has no paid access after these candidates (`Reader._read`): one its owner logged out of needs a login
+    then (`_ended`), so the session fails and a login of either program continues it. Any other walk is offered it as
+    before, because without it the walk would go on to paid access."""
 
     def orgs(self) -> list[str]:
         """`org` and `admin`: whose subscriptions are the candidates (`_org_reads`)."""
@@ -1298,6 +1302,16 @@ def _kept(kept: dict[Any, Any], key: Any, read: Callable[[], Any]) -> Any:
     return kept[key]
 
 
+def _ended(connection: Connection, scope: Scope, drafts: Sequence[Draft], kept: dict[Any, Any]) -> set[str]:
+    """The keys of the subscriptions `drafts` of the organization their owner logged out of (`records.with_login`), for
+    a walk without paid access (`Scope.unpaid`), none for any other; one statement for all, once per pass."""
+    if not scope.unpaid:
+        return set()
+    ids = {draft.key: UUID(draft.key) for draft in drafts}
+    held = _kept(kept, ("logins", tuple(sorted(ids))), lambda: with_login(connection, ids.values()))
+    return {key for key, record in ids.items() if record not in held}
+
+
 def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
     """Every candidate of a session with its reason, figure, counted placements and release, by key (module
     docstring)."""
@@ -1305,6 +1319,7 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
         # a decision outside a pass keeps its reads for itself, so what it read once serves it to the end
         scope = replace(scope, shared={})
     drafts = _shared(connection, scope)
+    ended = _ended(connection, scope, drafts, {} if scope.shared is None else scope.shared)
     drafts = [*drafts, *_former(connection, scope, {draft.key for draft in drafts})]
     # what excludes a candidate for this session only: a model it refused, a refusal of this device's runner
     keys = [draft.key for draft in drafts]
@@ -1334,6 +1349,9 @@ def candidates(connection: Connection, scope: Scope) -> list[Candidate]:
         if reason in KEPT and draft.key in limited:
             # never kept: the session itself was refused on it, so its continuation must not run there again
             reason = RATE_LIMITED
+        if draft.key in ended and (reason not in KEPT or scope.waits or draft.key != scope.keep):
+            # its owner logged out of it; a session that runs on it stays until its provider refuses it
+            reason = TOKEN
         # a subscription that refuses the session's model serves it again when the refusal's time has passed; a
         # refusal of the runner names no release here
         until = (
@@ -2169,6 +2187,8 @@ class Reader:
             program=None if program is None else program.family,
             takes_further=facts.takes_further,
             takes_lent=facts.takes_lent,
+            # a pin walks one access kind, a hosted orchestrator an organization serves only that one's (`pooled`)
+            unpaid=facts.pinned is not None or self.org != facts.org,
         )
         found, self.candidates = pool(self.connection, scope, locked=self.locked)
         return found
