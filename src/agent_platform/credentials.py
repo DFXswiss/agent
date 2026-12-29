@@ -10,21 +10,23 @@ the user, the actor or another active agent of the user (ADR-432) - for the kind
 entitled to the user's `CK`, which writes the record's next version when it links a Telegram account (ADR-706 section
 3; ADR-082 section 9.14 admits no device here for any other kind) - and its signature verifies under that key; its
 body is opened with the `CK` epoch of its header. A `guard` may decide from the stored record not to write; a `409
-version_conflict` is retried once on a re-read record, whichever record is stored then: also one created again after a
-deletion, when its version is another one. At the same version the hub names the other record instead, and only a caller
-whose guard judges the record tries again (`put_record`, `judges_record`).
+version_conflict` is retried once on the re-read record, only while it is the record that was read first
+(`ReadFirst`). For another one the hub names its ID instead, whatever its version, and only a caller whose guard judges
+the record tries again (`put_record`, `judges_record`).
 A stored version that a former agent of the user wrote (replaced or disconnected, `Account.former_agents`) is not
 written over: the write is refused (`author_not_writer`) - the rotation re-signs such a primary record (ADR-082 section
 9.5) - so no field the guard keeps is lost.
 A subscription (`subaddresses.KINDS`) is written only with the address of its account, sealed for the user and for the
 organizations the user is a member of (`subaddresses.address_fields`, ADR-1892 section 6e); a body that names none is
-refused before anything is sent (`email_required`).
+refused before anything is sent (`email_required`). A new login keeps the name, the note, the use and the mailbox of
+the record it replaces (`KEPT`).
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -602,20 +604,67 @@ def read_record(account: Account, kind: str) -> tuple[dict[str, Any] | None, dic
     record = answer.get("record")
     if not isinstance(record, dict):
         raise unverified("response_invalid")
+    return record, _opened(account, kind, record, lambda writer: _reader_key(account, writer, kind))
+
+
+def _opened(
+    account: Account, kind: str, record: dict[str, Any], key_of: Callable[[object], bytes | None]
+) -> dict[str, Any] | None:
+    """The body of the user's record of `kind` when `key_of` names its author's key and a verified `CK` opens it."""
     found = record.get("header")
     writer = found.get("author") if isinstance(found, dict) else None
     try:
-        author = _reader_key(account, writer, kind)
+        author = key_of(writer)
         if author is None:
-            return record, None
+            return None
         header = verify_credential(record, author)
         if (header["owner"], header["kind"]) != (account.user_id, kind):
-            return record, None
+            return None
         key = account.cred_keys()[int(str(header["epoch"]))]
         body = parse_json(open_credential(key, record, author))
     except (CryptoError, KeyError, ValueError):
-        return record, None
-    return record, body if isinstance(body, dict) else None
+        return None
+    return body if isinstance(body, dict) else None
+
+
+KEPT = ("name", "note", "use", "mailbox")
+"""What a new login of a subscription keeps of the record it replaces, of either kind: its owner's words and its own
+mailbox, as on a device (`agent_runner.credentials.subscriptions.KEPT`) and in the web client."""
+
+
+def _kept(account: Account, kind: str, record: dict[str, Any], current: dict[str, Any] | None) -> dict[str, Any]:
+    """`KEPT` of the stored subscription a new login replaces; `current` its body when `read_record` opened it. A login
+    made on a device is the device's record, so it is opened by the rule of `credentials list` (`author_key`). A
+    record that does not open is replaced, as a device does it, unless only a log that cannot be read keeps its author
+    unknown: that failure is raised and nothing is stored, so neither the words nor the mailbox are lost."""
+    body = current
+    if body is None:
+        header = record.get("header")
+        writer = header.get("author") if isinstance(header, dict) else None
+        author = author_key(account, writer)
+        if author is None:
+            for org in account.me().get("orgs", []):
+                account.org_log(str(org["org_id"]))
+        body = _opened(account, kind, record, lambda _writer: author)
+    return {} if body is None else {name: body[name] for name in KEPT if name in body}
+
+
+@dataclass
+class ReadFirst:
+    """The record a write read first, over all its attempts: a later attempt that finds another record in its place is
+    refused (`version_conflict`) and writes nothing, since this write was never meant for that one. An attempt that
+    finds none creates a record."""
+
+    read: bool = False
+    id: object = None
+
+    def hold(self, record: Mapping[str, Any] | None) -> None:
+        header = None if record is None else record.get("header")
+        found = header.get("id") if isinstance(header, dict) else None
+        if not self.read:
+            self.read, self.id = True, found
+        elif record is not None and found != self.id:
+            raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
 def _put(
@@ -626,6 +675,7 @@ def _put(
     plain: Fields | None,
     *,
     new_id: str | None,
+    first: ReadFirst | None,
 ) -> dict[str, Any]:
     record, current = read_record(account, kind)
     if record is not None and not _names_kind(record, kind):
@@ -638,6 +688,8 @@ def _put(
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
         return skipped
+    if first is not None:
+        first.hold(record)
     extra = {} if plain is None else dict(plain())
     header = record.get("header") if record is not None else None
     version = int(header["version"]) if isinstance(header, dict) else 0
@@ -657,8 +709,10 @@ def _put(
         named = subaddresses.SealedFor(record_id, account.user_id, epoch, key)
         email = subaddresses.body_address(kind, body)
         extra.update(subaddresses.address_fields(account, named, email, further=subaddresses.own_orgs(account)))
-        if isinstance(record, dict) and isinstance(record.get("sig"), str):
-            extra["expected_sig"] = record["sig"]  # only over the record the kept fields come from
+        if record is not None:
+            body = {**_kept(account, kind, record, current), **body}
+            if isinstance(record.get("sig"), str):
+                extra["expected_sig"] = record["sig"]  # only over the record the kept fields come from
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
     put = {"record": sealed, "expected_version": version, **extra}
     try:
@@ -670,8 +724,8 @@ def _put(
 
 
 def _another_record(error: PlatformError) -> bool:
-    """Whether the hub refused a write because another record of the same version is stored: the one the write was
-    based on was deleted and the document created again, which counts from 1 again."""
+    """Whether the hub refused a write because another record is stored: the one the write was based on was deleted and
+    the document created again, which counts from 1 again."""
     pointers = error.detail.get("pointers")
     return error.fields.get("hub_error") == "request_invalid" and pointers == ["/record/header/id"]
 
@@ -685,18 +739,20 @@ def put_record(
     *,
     new_id: str | None = None,
     judges_record: bool = False,
+    first: ReadFirst | None = None,
 ) -> dict[str, Any]:
     """Store a new version of the user's record of `kind` (with the further plaintext fields of `plain`, asked for
     only when it is written; `new_id` the ID of the record when none is stored); one retry on a `409
-    version_conflict`, for which `guard` judges the record stored then. A record created after a deletion meanwhile
-    causes that conflict when its version is another one, so the retry writes over it unless `guard` stops it. At the
-    same version the hub names the other record (`_another_record`), and the write is refused without a retry, except
-    with `judges_record`: the caller's `guard` holds the ID of the stored record against its base or builds `body` from
-    that record's content (`agent_platform.mission`)."""
+    version_conflict`, for which `guard` judges the record stored then. The retry writes only over the record that was
+    read first (`ReadFirst`; `first` when the caller's own attempts share it): another one that took its place, also
+    one the hub names (`_another_record`), refuses the write. Except with `judges_record`: the caller's `guard` holds
+    the ID of the stored record against its base or builds `body` from that record's content
+    (`agent_platform.mission`)."""
+    held = None if judges_record else first or ReadFirst()
     try:
-        return _put(account, kind, body, guard, plain, new_id=new_id)
+        return _put(account, kind, body, guard, plain, new_id=new_id, first=held)
     except PlatformError as error:
         conflict = error.fields.get("hub_error") == "version_conflict"
         if not conflict and not (judges_record and _another_record(error)):
             raise
-    return _put(account, kind, body, guard, plain, new_id=new_id)
+    return _put(account, kind, body, guard, plain, new_id=new_id, first=held)

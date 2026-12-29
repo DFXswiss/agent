@@ -1286,7 +1286,9 @@ def _run_login(
     screen = getattr(args, "vnc", False) is True
     wide = parallel or entry["extended"] or screen or (kind == PROGRAM_KIND and entry["mode"] == "automatic")
     target = _device(account, args.device, parallel=wide, screen=screen, org=org, kind=kind)
-    prepared = {**_send(account, target, record_id, {**entry, "vnc": screen}, org), "stored": known}
+    # only an automatic login of a stored record is compared with the account it had (`login.requests.own_choice`)
+    compared = known and entry["mode"] == "automatic"
+    prepared = {**_send(account, target, record_id, {**entry, "vnc": screen}, org), "stored": compared}
     try:
         found = wait(account, prepared, args.wait, STEPS | {"needs_human"})
         taken = None

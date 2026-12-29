@@ -250,7 +250,8 @@ export function SubscriptionLogin({
         <LoginRequest
           program={input.program}
           prepared={phase.prepared}
-          stored={input.stored === true}
+          // only an automatic login of a stored record is compared with the account it had
+          stored={input.stored === true && input.mode === 'automatic'}
           onDone={done}
           onRetry={retry}
         />

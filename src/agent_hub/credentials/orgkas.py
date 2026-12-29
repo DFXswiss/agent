@@ -217,6 +217,8 @@ def put(
     if found is not None and (found.header_text, found.ct, found.sig) == content:
         unchanged()  # an idempotent repeat writes nothing
         return records.Change(version=found.version, devices=(), stored=False)
+    if found is not None:
+        records.check_record_id(header, found.id)
     current = 0 if found is None else found.version
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
@@ -232,8 +234,6 @@ def put(
                 )
         except psycopg.errors.UniqueViolation:
             raise HubError("id_conflict") from None
-    elif str(found.id) != header["id"]:
-        raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
         record_id = found.id
         connection.execute(

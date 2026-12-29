@@ -62,6 +62,7 @@ from agent_platform.credentials import (
     MAX_TELEGRAM_ACCOUNTS,
     TELEGRAM_TOKEN_RE,
     TELEGRAM_USERNAME_RE,
+    ReadFirst,
     put_record,
     read_record,
     valid_telegram_bot,
@@ -224,17 +225,19 @@ def kept_accounts(base: Mapping[str, Any] | None, bot_id: int) -> list[Any]:
     return list(base["accounts"])
 
 
-def _connect_once(account: Account, fields: dict[str, Any], bot_id: int) -> dict[str, Any]:
+def _connect_once(account: Account, fields: dict[str, Any], bot_id: int, first: ReadFirst) -> dict[str, Any]:
     """One attempt: the new body with the accounts `kept_accounts` keeps of the record just read, written only on that
-    record (a record that changed meanwhile is read again, so a concurrent link is never lost)."""
-    _record, base = read_record(account, KIND)
+    record (a record that changed meanwhile is read again, so a concurrent link is never lost;
+    `first` over all attempts)."""
+    record, base = read_record(account, KIND)
+    first.hold(record)
 
     def same_base(_new: Mapping[str, Any], _stored: object, current: Mapping[str, Any] | None) -> dict[str, Any] | None:
         return CHANGED if current != base else None
 
     body = {**fields, "accounts": kept_accounts(base, bot_id)}
     try:
-        return put_record(account, KIND, body, same_base, lambda: {"bot_id": bot_id})
+        return put_record(account, KIND, body, same_base, lambda: {"bot_id": bot_id}, first=first)
     finally:
         body.clear()  # the token leaves the body with the write, as `credentials set-kas` clears its body
 
@@ -250,9 +253,10 @@ def connect(account: Account, args: Any, context: Context) -> dict[str, Any]:
         "bot_username": username,
         "notice_confirmed_at": format_time(datetime.now(UTC)),
     }
+    first = ReadFirst()
     try:
         for _attempt in range(WRITE_ATTEMPTS):
-            stored = _connect_once(account, fields, bot_id)
+            stored = _connect_once(account, fields, bot_id, first)
             if stored is not CHANGED:
                 return {**stored, "bot_id": bot_id, "bot_username": username, "notice": NOTICE}
     except PlatformError as error:

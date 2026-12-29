@@ -515,7 +515,7 @@ class ProgramQuotaPoller:
         if sync is None:
             return False
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if not await subscriptions.stands(conn, item.owner, item.id, item.version):
+            if not await subscriptions.stands(conn, item.owner, item.id, item.state):
                 self.line(f"program_item_dropped owner={item.owner} id={item.id}")
                 return False
             await sync.enqueue(conn, "quota", {**reading, **read_of.copy_of(self.desired, item.record)})

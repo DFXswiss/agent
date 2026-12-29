@@ -517,7 +517,7 @@ class FurtherPoller(OwnLogins):
                 state.next_at = now  # measured again at the next tick, with the new token
                 return
             async with store_session(self.context.pool) as conn:
-                stands = await subscriptions.stands(conn, item.owner, item.id, item.version)
+                stands = await subscriptions.stands(conn, item.owner, item.id, item.state)
             if not stands:  # a new login under the same ID meanwhile: measured at once at the next tick
                 self.line(f"answer_dropped id={item.id} status={status}")
                 return
@@ -564,7 +564,7 @@ class FurtherPoller(OwnLogins):
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if not await subscriptions.stands(conn, item.owner, item.id, item.version):
+            if not await subscriptions.stands(conn, item.owner, item.id, item.state):
                 self.line(f"item_dropped id={item.id}")
                 return False
             await sync.enqueue(conn, "quota", {**reading, **read_of.copy_of(self.desired, item.record)})

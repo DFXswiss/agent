@@ -381,6 +381,8 @@ class CredHub(PlatformHub):
         version = 0 if current is None else int(current["header"]["version"])
         if current == record:  # a repeat of the stored bytes: answered with the stored version (like the hub)
             return 200, {"version": version}
+        if current is not None and current["header"]["id"] != header["id"]:  # another record took the place
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
         if body["expected_version"] != version or other_record(body, current):
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         if header["version"] != version + 1:

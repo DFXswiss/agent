@@ -20,7 +20,8 @@ duration of one use (`opened`) and is never written, logged or put into an answe
 - `opened(context, owner, kind)`: the decrypted body for one use; a missing record is fetched first ("on demand").
 - `put(context, owner, kind, body, request_id)`: a record authored by this device while answering a device request
   of the owner (`PUT /v1/device/credentials/{owner}/{kind}`): encrypted under the newest `CK` epoch the device holds,
-  version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times). The current
+  version = current + 1 (`409 version_conflict` re-reads and retries, at most `PUT_ATTEMPTS` times, only while the
+  record read first stands there: another one in its place is refused, `ReadFirst`). The current
   record is only read for its version and ID (`current_slot`), so a record whose author no longer verifies (a removed
   device) can be replaced by a new connection. With `delays` (KOR-18; the request flows pass `RESPOND_DELAYS`) a read
   or write that failed with `hub_unreachable` is sent again after each delay: the write with the **same** record bytes,
@@ -188,11 +189,15 @@ async def cached(
     return None if row is None else (int(row[0]), cast(dict[str, Any], row[1]))
 
 
-async def login_of(conn: AsyncConnection[Any], owner: str, kind: str, *, hold: bool = False) -> tuple[str, int] | None:
-    """`(record ID, version)` of the cached record: another record may take its place at the same version, with `hold`
-    only after the end of the caller's transaction."""
+Login = tuple[str, int, str | None]
+"""Exactly one stored state of an owner's record: its ID, its version and its signature (`signature`)."""
+
+
+async def login_of(conn: AsyncConnection[Any], owner: str, kind: str, *, hold: bool = False) -> Login | None:
+    """The `Login` of the cached record: another record may take its place at the same version, also one created again
+    under its ID, with `hold` only after the end of the caller's transaction."""
     current = await cached(conn, owner, kind, hold=hold)
-    return None if current is None else (str(current[1]["header"]["id"]), current[0])
+    return None if current is None else (str(current[1]["header"]["id"]), current[0], signature(current[1]))
 
 
 async def _store(conn: AsyncConnection[Any], owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
@@ -715,11 +720,43 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     return sealed
 
 
+ANOTHER_RECORD = "request_invalid"
+"""The hub's refusal of a write by kind whose record is not the stored one (`agent_hub.credentials.records`)."""
+
+
+@dataclass
+class ReadFirst:
+    """The record a write read first, over all its attempts: a later attempt that finds another record in its place is
+    refused (`ANOTHER_RECORD`) and writes nothing, since this write was never meant for that one. An attempt that finds
+    none creates a record."""
+
+    read: bool = False
+    id: str | None = None
+
+    def hold(self, version: int, record_id: str) -> None:
+        """`version`, `record_id`: what this attempt read; version 0 without a record."""
+        found = record_id if version > 0 else None
+        if not self.read:
+            self.read, self.id = True, found
+        elif found is not None and found != self.id:
+            raise CredentialUnavailable("refused", ANOTHER_RECORD)
+
+
 async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str, str | None]:
-    """`(version, record ID, signature)` of the hub's current record, `(0, new ID, None)` without one. Only the header
-    form is checked: the values only feed `expected_version` and `expected_sig` (checked by the hub) and the ID of the
-    replacing record, so a record whose author can no longer be verified (e.g. a removed device) does not block a new
-    connection."""
+    """`(version, record ID, signature)` of the hub's current record (`current_record`), `(0, new ID, None)` without
+    one."""
+    record = await current_record(context, owner, kind)
+    if record is None:
+        return 0, uuid7(), None
+    header = record["header"]
+    return cast(int, header["version"]), str(header["id"]), signature(record)
+
+
+async def current_record(context: Any, owner: str, kind: str) -> dict[str, Any] | None:
+    """The hub's current record, None without one. Only the header form is checked: its values only feed
+    `expected_version` and `expected_sig` (checked by the hub) and the ID of the replacing record, so a record whose
+    author can no longer be verified (e.g. a removed device) does not block a new connection. Who reads its body opens
+    exactly this record (`open_record`), which verifies it."""
     # the read and the purge of a `404` under the record's fetch lock, like a fetch: a record a fetch or write cached
     # after this read is never deleted by it; the purge's listeners run after the lock
     answer: Mapping[str, Any] | None = None
@@ -734,13 +771,13 @@ async def current_slot(context: Any, owner: str, kind: str) -> tuple[int, str, s
     if answer is None:
         if purged is not None:
             await _purged(context, owner, kind, purged.record_id)
-        return 0, uuid7(), None
+        return None
     record = answer.get("record")
     try:
-        header = credential_format.check_header(record.get("header") if isinstance(record, dict) else None)
+        credential_format.check_header(record.get("header") if isinstance(record, dict) else None)
     except CryptoError:
         raise CredentialUnavailable("invalid") from None
-    return cast(int, header["version"]), str(header["id"]), signature(record)
+    return cast(dict[str, Any], record)
 
 
 async def _transient[T](
@@ -789,9 +826,11 @@ async def put(
 ) -> int:
     """Write the owner's credential as this device (answering request `request_id`); the stored version. `delays` and
     `sleep` repeat a read or write lost in transport; `slot` reads the current record and builds the body on every
-    attempt instead of `body` (module docstring)."""
+    attempt instead of `body` (module docstring). Every attempt writes over the record the first one read
+    (`ReadFirst`)."""
     from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
 
+    first = ReadFirst()
     send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
     if await newest_epoch(context, owner) is None:
         raise CredentialUnavailable("key_missing")
@@ -803,6 +842,7 @@ async def put(
             )
         else:
             version, record_id, sig, built = await _transient(context, slot, delays, sleep, "read")
+        first.hold(version, record_id)
         body_out = await _request(context, owner, kind, record_id, version=version, body=built, request_id=request_id)
         # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the
         # hub before this write never caches its answer after it; the slot's read stays outside (the lock is no

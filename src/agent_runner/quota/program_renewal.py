@@ -611,7 +611,7 @@ class ProgramRenewer(OwnLogins):
             item |= reading.copy_of(self.desired, record.record)
             if wanted is not None:
                 item["need"] = wanted.body()
-            if not await self._enqueue(item, version):
+            if not await self._enqueue(item, (version, cache.signature(record.record))):
                 continue  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
             self.sent[record_id] = (version, wanted, now)
             if wanted is not None:
@@ -692,14 +692,14 @@ class ProgramRenewer(OwnLogins):
             return await self._renew(slot, now, refused=(item.id, item.version))
         return item.primary and await self._flush(waiting, now)
 
-    async def _enqueue(self, item: dict[str, Any], version: int) -> bool:
-        """One `quota` outbox item; False when it was judged of another `version` than the cached one: the item names
+    async def _enqueue(self, item: dict[str, Any], state: subscriptions.State) -> bool:
+        """One `quota` outbox item; False when it was judged of another `state` than the cached one: the item names
         the record alone, so the hub would count it for the login that took the place of the judged one."""
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
         owner, record_id = str(item["owner_id"]), str(item["subscription_id"])
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if not await subscriptions.stands(conn, owner, record_id, version):
+            if not await subscriptions.stands(conn, owner, record_id, state):
                 _line(self.context, f"program_need_dropped id={record_id}")
                 return False
             await sync.enqueue(conn, "quota", item)

@@ -197,22 +197,26 @@ async def cached_of(conn: AsyncConnection[Any], owner: str, kind: str = KIND) ->
     return [_row(row) for row in await cur.fetchall()]
 
 
-async def stands(conn: AsyncConnection[Any], owner: str, record_id: str, version: int) -> bool:
-    """The record `record_id` of `owner` is still cached at `version`, by its ID or as the owner's primary one: what
-    was judged of that version is about the login the record holds. In a transaction of the caller it stays so until
+async def stands(conn: AsyncConnection[Any], owner: str, record_id: str, state: State) -> bool:
+    """The record `record_id` of `owner` is still cached in exactly this `state`, by its ID or as the owner's primary
+    one: what was judged of it is about the login the record holds. One deleted and created again under its ID and
+    version has another signature. In a transaction of the caller it stays so until
     the end of it: the row is locked against every writer (`cache.login_of` with `hold`), which locks no other row of
     the two caches and never the outbox in the same transaction, so nobody waits in a circle."""
+    version, sig = state
     # two statements: PostgreSQL takes no row lock in a UNION
     cur = await conn.execute(
-        "SELECT 1 FROM runner.subscription_cache WHERE id = %s AND owner_id = %s AND version = %s FOR SHARE",
-        (record_id, owner, version),
+        "SELECT 1 FROM runner.subscription_cache WHERE id = %s AND owner_id = %s AND version = %s"
+        " AND record->>'sig' IS NOT DISTINCT FROM %s FOR SHARE",
+        (record_id, owner, version, sig),
     )
     if await cur.fetchone() is not None:
         return True
     cur = await conn.execute(
         "SELECT 1 FROM runner.credential_cache"
-        " WHERE owner_id = %s AND record->'header'->>'id' = %s AND version = %s FOR SHARE",
-        (owner, record_id, version),
+        " WHERE owner_id = %s AND record->'header'->>'id' = %s AND version = %s"
+        " AND record->>'sig' IS NOT DISTINCT FROM %s FOR SHARE",
+        (owner, record_id, version, sig),
     )
     return await cur.fetchone() is not None
 

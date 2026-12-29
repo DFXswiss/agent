@@ -65,7 +65,7 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import is_email, put_record, read_record, valid_body
+from agent_platform.credentials import ReadFirst, is_email, put_record, read_record, valid_body
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
@@ -386,14 +386,15 @@ def cmd_set_program_subscription(account: Account, args: argparse.Namespace, con
         body["email"] = args.email
     ref = program_account.ref_of(body)
     named = {} if ref is None else {"account_ref": ref}
+    first = ReadFirst()  # both writes are over the one record the first of them read
     try:
-        stored = put_record(account, kind, body, plain=lambda: named)
+        stored = put_record(account, kind, body, plain=lambda: named, first=first)
     except PlatformError as error:
         if error.fields.get("hub_error") == claude.DUPLICATE:
             raise PlatformError(claude.DUPLICATE) from None
         if ref is None or error.fields.get("hub_error") != "params_invalid":
             raise
-        stored = put_record(account, kind, body)
+        stored = put_record(account, kind, body, first=first)
     return {**stored, "kind": kind}
 
 

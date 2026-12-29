@@ -210,7 +210,7 @@ export function LoginRequest({
 }: {
   readonly program: Program;
   readonly prepared: PreparedRequest;
-  /** The login of a stored subscription: only one of its own account is stored. */
+  /** The automatic login of a stored subscription: only one of its own account is stored. */
   readonly stored?: boolean;
   readonly onDone: (email: string | null) => void;
   readonly onRetry: () => void;
@@ -330,7 +330,7 @@ export function LoginFlow({
   readonly program: Program;
   /** A mailbox is stored: the automatic mode may be chosen. */
   readonly automatic: boolean;
-  /** The login replaces a stored one (`LoginRequest`). */
+  /** The login replaces a stored one: its automatic mode is compared with the account of that one (`LoginRequest`). */
   readonly stored?: boolean;
   readonly onDone: (email: string | null) => void;
   readonly onClose: () => void;
@@ -420,7 +420,13 @@ export function LoginFlow({
         </>
       )}
       {phase.kind === 'request' && (
-        <LoginRequest program={program} prepared={phase.prepared} stored={stored} onDone={onDone} onRetry={retry} />
+        <LoginRequest
+          program={program}
+          prepared={phase.prepared}
+          stored={stored && mode === 'automatic'}
+          onDone={onDone}
+          onRetry={retry}
+        />
       )}
       <button type="button" className={BUTTON} onClick={onClose} data-testid={`${id}.close`}>
         {t('credentials.close')}

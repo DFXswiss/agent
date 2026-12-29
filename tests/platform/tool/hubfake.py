@@ -825,6 +825,8 @@ class HubFake:
         named = (header["owner"], header["kind"], header["epoch"], header["version"])
         if named != (user.id, kind, user.cred_epoch, body["expected_version"] + 1):
             return 400, {"error": "request_invalid"}
+        if stored is not None and stored["record"]["header"]["id"] != header["id"]:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
         words_only = body.get("same_login") is True or not self.address_rule
         if kind in ("claude_subscription", "openai_subscription") and ("address" in body or not words_only):
             # no subscription is stored without its address (ADR-1892 section 6e), under the epoch of the record; a
@@ -835,8 +837,6 @@ class HubFake:
             self.addresses[(user.id, kind)] = {"address": body["address"], "addresses": body.get("addresses", [])}
         if body["expected_version"] != current:
             return 409, {"error": "version_conflict", "detail": {"expected": current}}
-        if stored is not None and stored["record"]["header"]["id"] != header["id"]:
-            return 400, {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
         if body.get("account_ref") in self.org_accounts:
             return 409, {"error": "subscription_duplicate_account"}
         self.credentials[(user.id, kind)] = {"record": record, "version": header["version"]}

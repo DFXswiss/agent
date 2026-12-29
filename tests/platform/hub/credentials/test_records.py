@@ -77,12 +77,18 @@ def test_update_needs_the_expected_version_and_keeps_the_id(desk: Desk) -> None:
 
 
 def test_version_conflicts(desk: Desk) -> None:
+    """Another version of the stored record is `409`; another record than the stored one is `400` at its ID whatever
+    version the write expects, so no client asks again for it."""
     writer = desk.scene.writer
     first = desk.record(writer)
     assert desk.put(writer, first, 0).status_code == 200
-    again = desk.put(writer, desk.record(writer), 0)
-    assert again.status_code == 409
-    assert again.json() == {"error": "version_conflict", "detail": {"expected": 1}}
+    behind = desk.put(writer, desk.record(writer, record_id=first["header"]["id"], body={"changed": True}), 0)
+    assert behind.status_code == 409
+    assert behind.json() == {"error": "version_conflict", "detail": {"expected": 1}}
+    for expected in (0, 1, 5):
+        another = desk.put(writer, desk.record(writer, version=expected + 1), expected)
+        assert another.status_code == 400
+        assert another.json() == {"error": "request_invalid", "detail": {"pointers": ["/record/header/id"]}}
     ahead = desk.put(writer, desk.record(writer, version=6, record_id=first["header"]["id"]), 5)
     assert ahead.json() == {"error": "version_conflict", "detail": {"expected": 1}}
     missing = desk.put(desk.scene.reader, desk.record(desk.scene.reader, version=2), 1)

@@ -14,7 +14,7 @@
 //   to the log's key. One that fails is `device_not_assigned`, none at all `central_unavailable` (nothing is sealed).
 // - `putModelCredential`: seals to exactly those executors and stores (`PUT /v1/me/model-credentials/{kind}`); an update
 //   keeps the listed record ID. `409 version_conflict` and `conflict` (`recipients_stale`: the executors changed) are
-//   retried once with a fresh list.
+//   retried once with a fresh list, only over the record that was listed first (`ReadFirst`).
 // - `removeModelCredential`: `DELETE` (the hub hides the record, E-66; `404` counts as done).
 // - `startModelCheck` / `startModelLogin`: the device requests `model.check {kind}` and `model.login {kind}` to the
 //   central executor the hub prefers for the purpose `model_access` - never a runner device; without one
@@ -44,6 +44,7 @@ import {
   submitRequest,
 } from '../requests/client';
 import type { Store } from '../store/store';
+import { ReadFirst } from './records';
 
 /** The feature of the hub these records belong to (`GET /v1/config` `features`, ADR-1027). */
 export const MULTI_AGENT = 'multi_agent';
@@ -262,11 +263,17 @@ export async function listModelCredentials(context: RequestsContext): Promise<Mo
   return { credentials, executors: body.executors as ListedExecutor[] };
 }
 
-async function putOnce(context: RequestsContext, kind: ModelKind, body: unknown): Promise<number> {
+async function putOnce(
+  context: RequestsContext,
+  kind: ModelKind,
+  body: unknown,
+  read: ReadFirst,
+): Promise<number> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const listed = await listModelCredentials(context);
   const stored = listed.credentials.find((item) => item.kind === kind);
+  read.hold(stored?.id ?? null);
   const expected = stored?.version ?? 0;
   const record = await sealCentralCredential({
     id: stored?.id ?? uuid7(context.now()),
@@ -290,11 +297,12 @@ async function putOnce(context: RequestsContext, kind: ModelKind, body: unknown)
 export async function putModelCredential(context: RequestsContext, kind: ModelKind, key: string): Promise<number> {
   if (!API_KEY_KINDS.includes(kind) || !KEY_RE.test(key)) refuse('params_invalid');
   const body = { key };
+  const read = new ReadFirst();
   try {
-    return await putOnce(context, kind, body);
+    return await putOnce(context, kind, body, read);
   } catch (error) {
     if (!(error instanceof HubError) || (error.code !== 'version_conflict' && error.code !== 'conflict')) throw error;
-    return putOnce(context, kind, body);
+    return putOnce(context, kind, body, read);
   }
 }
 

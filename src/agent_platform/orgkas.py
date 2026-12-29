@@ -82,7 +82,7 @@ from typing import Any
 
 from agent_platform import orgsubs, relay, subscriptions, trust
 from agent_platform.account import Account, unverified, user_identity_only
-from agent_platform.credentials import read_record, valid_kas
+from agent_platform.credentials import ReadFirst, read_record, valid_kas
 from agent_platform.errors import PlatformError, for_org
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
@@ -379,8 +379,9 @@ def _kept(account: Account, org: str, record: object) -> dict[str, Any]:
     return {} if held is None else {TAKEOVER: dict(held)}
 
 
-def _store(account: Account, org: str, body: dict[str, Any]) -> dict[str, Any]:
+def _store(account: Account, org: str, body: dict[str, Any], first: ReadFirst) -> dict[str, Any]:
     found = fetch(account, org)
+    first.hold(None if found is None else found["record"])
     header = None if found is None else found["record"].get("header")
     version = int(header["version"]) if isinstance(header, dict) else 0
     record_id = str(header["id"]) if isinstance(header, dict) else uuid7()
@@ -433,13 +434,14 @@ def store(account: Account, args: Any, password: str) -> dict[str, Any]:
             # read before the write: a failure of this read never hides a store the hub committed, and a repeat of the
             # command never replaces a login another admin stored after it
             hint = own_hint(account, org, me)
+            first = ReadFirst()  # the retry never replaces another login stored meanwhile
             try:
                 try:
-                    result = _store(account, org, body)
+                    result = _store(account, org, body, first)
                 except PlatformError as error:
                     if error.fields.get("hub_error") != "version_conflict":
                         raise
-                    result = _store(account, org, body)
+                    result = _store(account, org, body, first)
             except PlatformError as error:
                 raise _refusal(error) from None
         finally:

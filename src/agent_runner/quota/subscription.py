@@ -293,7 +293,7 @@ class SubscriptionPoller:
 
     async def _moved(self, item: Subscription) -> bool:
         """Another version or record than `item` is cached now (the renewal read it at the hub)."""
-        return await self._login(item.owner) != (item.id, item.version)
+        return await self._login(item.owner) != (item.id, item.version, cache.signature(item.record))
 
     async def _begin(self, owner: str) -> None:
         """The read of the owner's cached record begins (`quota.reading`)."""
@@ -384,21 +384,32 @@ class SubscriptionPoller:
             found = await cache.cached(conn, owner, KIND)
         return None if found is None else Subscription(str(found[1]["header"]["id"]), owner, True, *found)
 
-    async def _login(self, owner: str) -> tuple[str, int] | None:
-        """The ID and the version of the owner's cached record."""
+    async def _login(self, owner: str) -> cache.Login | None:
+        """The owner's cached record: its ID, version and signature."""
         async with store_session(self.context.pool) as conn:
             return await cache.login_of(conn, owner, KIND)
+
+    def _is_read(self, owner: str, record_id: str | None, version: int, login: cache.Login | None) -> bool:
+        """`login`, the cached record, is the one this device read as `record_id` at `version`: also of the signature
+        of the copy it read (`copies`), since one created again under the same ID may have the same version."""
+        copied = self.copies.get(owner)
+        sig = cache.signature(copied[1]) if copied is not None and copied[0] == version else None
+        return login is not None and login[:2] == (record_id, version) and sig in (None, login[2])
 
     async def _of_record(self, owner: str, state: OwnerState) -> OwnerState:
         """The state of the owner's cached record. Nothing known of a former record holds for another one, which is read
         at once; only a wait the usage endpoint demanded stays."""
         login = await self._login(owner)
         record_id = None if login is None else login[0]
-        if state.record_id not in (None, record_id):
+        # another ID, or one created again under the ID and version of the copy that was read
+        if state.record_id is not None and (
+            login is None or not self._is_read(owner, state.record_id, login[1], login)
+        ):
             state = OwnerState(next_at=state.limited_until, limited_until=state.limited_until)
             self.owners[owner] = state
             self.refs.pop(owner, None)
             self.facts.pop(owner, None)
+            self.copies.pop(owner, None)
         state.record_id = record_id
         return state
 
@@ -407,7 +418,7 @@ class SubscriptionPoller:
         status = response.status_code
         # an answer for a login that was replaced meanwhile says nothing about the one in its place, which the next tick
         # reads at once; the wait a `429` demands holds for that one too
-        if status != 429 and await self._login(owner) != (state.record_id, version):
+        if status != 429 and not self._is_read(owner, state.record_id, version, await self._login(owner)):
             self.line(f"answer_dropped owner={owner} status={status}")
             return
         if status in (401, 403):
@@ -453,7 +464,7 @@ class SubscriptionPoller:
             state.next_at = now  # read at the next tick, with the new token
             return
         known = await self.facts_of(owner, version)
-        if await self._login(owner) != (state.record_id, version):
+        if not self._is_read(owner, state.record_id, version, await self._login(owner)):
             # replaced since `answer` compared them, for example while the renewal was under way: neither the refusal
             # nor the failed renewal says anything about the login in its place
             self.line(f"answer_dropped owner={owner} status={status}")
@@ -598,11 +609,12 @@ class SubscriptionPoller:
         if copied is not None and version in (None, copied[0]):
             item = {**item, **reading.copy_of(self.desired, copied[1])}
         state = self.owners.get(owner)
-        read = None if version is None or state is None or state.record_id is None else (state.record_id, version)
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if read is not None and await cache.login_of(conn, owner, KIND, hold=True) != read:
-                self.line(f"item_dropped owner={owner}")
-                return False
+            if version is not None and state is not None and state.record_id is not None:
+                login = await cache.login_of(conn, owner, KIND, hold=True)
+                if not self._is_read(owner, state.record_id, version, login):
+                    self.line(f"item_dropped owner={owner}")
+                    return False
             await sync.enqueue(conn, "quota", item)
         sync.pusher.notify()
         return True

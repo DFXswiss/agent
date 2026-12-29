@@ -167,7 +167,13 @@ export function CredentialsSection() {
           </button>
         )}
         {logging && (
-          <LoginFlow program="claude" automatic={stored('mailbox')} onDone={done} onClose={() => setLogging(false)} />
+          <LoginFlow
+            program="claude"
+            automatic={stored('mailbox')}
+            stored={login.stored}
+            onDone={done}
+            onClose={() => setLogging(false)}
+          />
         )}
       </div>
       <Mailbox stored={stored('mailbox')} onSaved={load} />

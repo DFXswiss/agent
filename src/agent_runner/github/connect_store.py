@@ -195,16 +195,19 @@ async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any
     try:
         record = await cache.fetch(flow.context, flow.user, KIND)
     except RecordRefused:
-        return *await cache.current_slot(flow.context, flow.user, KIND), None
+        record = await cache.current_record(flow.context, flow.user, KIND)
     if record is None:
         return 0, uuid7(), None, None
     header = record["header"]
     previous: dict[str, Any] | None
     try:
-        async with cache.opened(flow.context, flow.user, KIND) as opened:
-            previous = {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
+        # the body of this very record, never of one a fetch cached in its place meanwhile
+        opened = await cache.open_record(flow.context, flow.user, KIND, record)
     except CredentialUnavailable:
         previous = None
+    else:
+        previous = {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
+        opened.clear()
     return cast(int, header["version"]), str(header["id"]), cache.signature(record), previous
 
 
