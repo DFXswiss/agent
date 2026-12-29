@@ -448,3 +448,6 @@ Until now a check that failed or passed never ran again on its head: only an `er
    A check that passed and a light check that failed still run again only by a rerun.
 8. A run that ended `cancelled` while its head is still the followed one, such as by used-up credit, shows the status `error`, and a plain start or the comment command treats it like an `error`: the check, light or heavy, runs again under its next key, also after a restart of the controller, whose ledger keeps such an end.
    Nothing runs it again by itself, because the hub's retry schedule names faults only.
+9. A check a start or a command names may have ended without the controller having seen it yet.
+   So the controller asks the runner for the state of every running check it names before it judges the order, for a plain start and the comment command as for a rerun.
+   Without an answer the order stays pending and is asked again on the next poll, so none is shown as `taken` and then lost.

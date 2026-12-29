@@ -886,6 +886,60 @@ def test_after_a_restart_a_plain_start_runs_a_light_check_cancelled_under_its_fi
     assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == len(first) + 1
 
 
+def _running(tmp_path: Path) -> tuple[Controller, StartsLink, Any, list[float]]:
+    """A controller whose heavy check `lint` runs."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    assert len(_lint_keys(link)) == 1
+    return control, link, github, clock
+
+
+def _end_lint(link: StartsLink, state: str) -> None:
+    begun = [body["check"]["name"] for body in link.ops("check")]
+    link.finish(f"ck-{begun.index('lint') + 1:012x}", state)
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
+@pytest.mark.parametrize("answers", [True, False], ids=["answered", "no answer first"])
+@pytest.mark.parametrize("state", ["failed", "cancelled"])
+def test_a_plain_start_right_after_an_unseen_end_runs_the_check_again_once(
+    tmp_path: Path, state: str, answers: bool, restart: bool
+) -> None:
+    """The runner ended the check, and the controller still shows it running when it takes the start: before, the start
+    was `taken` and nothing ran."""
+    control, link, github, clock = _running(tmp_path)
+    _end_lint(link, state)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    if restart:
+        control, _link, _github, clock, _logs = _controller(tmp_path)
+        control.link, control.github = link, github
+    if not answers:
+        link.fail["result"] = [LinkDown("x")] * 50
+        _ticks(control, clock, 3)
+        assert (link.hub.ended[THIRD][0], len(_lint_keys(link))) == ("taken", 1)
+        del link.fail["result"]
+    _ticks(control, clock, 5)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == 2
+
+
+@pytest.mark.parametrize("answers", [True, False], ids=["answered", "no answer first"])
+def test_a_plain_start_leaves_a_running_check_alone(tmp_path: Path, answers: bool) -> None:
+    """It runs on, and a passed end after the start is no reason to run it again."""
+    control, link, _github, clock = _running(tmp_path)
+    if not answers:
+        link.fail["result"] = [LinkDown("x")] * 50
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 3)
+    link.fail.pop("result", None)
+    _ticks(control, clock, 3)
+    _end_lint(link, "passed")
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[THIRD][0], len(_lint_keys(link)), link.ops("cancel")) == ("taken", 1, [])
+    assert not control.pending
+
+
 @pytest.mark.parametrize("definition", [HEAVY_DEFINITION, DEFINITION])
 @pytest.mark.parametrize("state", ["failed", "timed_out", "passed"])
 def test_a_rerun_runs_an_ended_check_again_whatever_its_end(tmp_path: Path, state: str, definition: bytes) -> None:

@@ -800,7 +800,7 @@ class Head:
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check; `AGAIN` in
     front of one that runs again whatever its end was)."""
     unanswered: set[str] = field(default_factory=set)
-    """The names of `orders` a rerun asked of a running check whose state the runner did not answer (`_handled`)."""
+    """The running checks `orders` names whose state the runner did not answer, a rerun's with `AGAIN` (`_handled`)."""
     started: bool = False
     """The head got its first run: it was audited `accepted` and counted."""
     release_heavy: bool = False
@@ -2234,7 +2234,7 @@ class Controller:
             # a person's new command after a restart runs a heavy check again whatever its end (the escape hatch of
             # #889: its red status otherwise keeps blocking the merge), a light one only after an `error` - whether the
             # command was read before or after the head was accepted again (Review 1 round 11) - under the next key so
-            # the runner never joins the old end
+            # the runner never joins the old end (a `cancelled` end has the status `error` too)
             again = ordered and (check.heavy or STATUS_OF[state] == "error" or runs_again(check, head.orders))
             run.attempt = attempt + 1 if again else attempt
             if again:
@@ -2841,8 +2841,8 @@ class Controller:
             head.orders |= pending[1]
 
     def _handled(self, key: tuple[str, int], head: Head) -> None:
-        """The pending command of the head is applied; what a rerun asked of a check whose state the runner did not
-        answer (`Head.unanswered`) stays pending, so the next poll asks again and no rerun is lost."""
+        """The pending command of the head is applied; what it asked of a check whose state the runner did not answer
+        (`Head.unanswered`) stays pending, so the next poll asks again and no start is lost."""
         self.pending.pop(key, None)
         if head.unanswered:
             self._add_pending(key, head.sha, tuple(sorted(head.unanswered)))
@@ -3233,15 +3233,15 @@ class Controller:
         waits for the hub's schedule (`Run.awaiting`: the person's command decides, the waiting decision is dropped); a
         handled command is never applied again (`_orders`), so a replay does not. A member's rerun runs a check it names
         again whatever its end was (`runs_again`), and never joins an end the runner kept of the first key. Whether a
-        running check it names ended meanwhile is asked first (`_follow`), so no rerun is lost to an end the last tick
-        did not see."""
+        running check a command or a rerun names ended meanwhile is asked first (`_follow`), so none is lost to an end
+        the last tick did not see."""
         head.unanswered.clear()
         for run in head.runs:
-            asked = run.state == "running" and runs_again(run.check, head.orders)
-            # it may have ended since the last tick; without an answer the rerun is asked again on the next poll
-            if asked and not await self._follow(head, run):
-                head.unanswered.add(AGAIN + run.check.name)
             named = orders_check(run.check, head.orders)
+            # it may have ended since the last tick; without an answer the order is asked again on the next poll
+            if named and run.state == "running" and not await self._follow(head, run):
+                again = AGAIN if runs_again(run.check, head.orders) else ""
+                head.unanswered.add(again + run.check.name)
             shown = STATUS_OF.get(run.state)  # None while the run is open
             red = shown == "error" or (shown == "failure" and run.check.heavy)
             if named and shown is not None and (red or run.restored or runs_again(run.check, head.orders)):
