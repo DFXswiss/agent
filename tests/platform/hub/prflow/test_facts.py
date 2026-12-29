@@ -330,6 +330,22 @@ def test_old_facts_or_facts_of_another_head_are_no_assessment(owner: psycopg.Con
     assert facts.FactsAssessor().assess(owner, other) is None
 
 
+@pytest.mark.parametrize("records", [False, True])
+def test_facts_without_the_evidence_a_repository_owes_are_no_assessment(
+    owner: psycopg.Connection[Any], records: bool
+) -> None:
+    """ADR-3826 amendment of 2026-12-29: Ready and the flow take the kept facts of a repository whose light checks the
+    platform runs only with the current evidence mark (`hubfacts.evidenced`), as auto-merge's decisions do. Red before:
+    the assessor asked `fresh` without the repository, so facts an earlier build judged decided for `MAX_AGE_S`."""
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    assert facts.FactsAssessor(records=records).assess(owner, pull) is not None  # a repository that owes no mark
+    owner.execute("UPDATE hub.core_repo SET full_name = 'DFXswiss/backend' WHERE id = %s", (pull.repo_id,))
+    assert facts.FactsAssessor(records=records).assess(owner, pull) is None
+    for mark, assessed in (("an-earlier-version", False), (hubfacts.EVIDENCE_VERSION, True)):
+        _facts_set(owner, [pull.repo_id], {hubfacts.EVIDENCE_CHECK: mark})
+        assert (facts.FactsAssessor(records=records).assess(owner, pull) is not None) is assessed, mark
+
+
 def test_fresh_facts_of_another_base_are_no_assessment(owner: psycopg.Connection[Any]) -> None:
     """A pull request retargeted without a push keeps fresh facts of its old base: they decide nothing (the intent is
     deferred) until the reader builds them for the base the view names."""
@@ -535,7 +551,7 @@ def test_the_switch_off_reads_the_statements_from_before_the_switch() -> None:
     switch; only with it on the same statement with the review columns (`review_columns.COLUMNS`, `NAMED`)."""
     columns, rest = facts._FACTS.split(" FROM hub.core_pull p ", 1)
     assert "review" not in columns.replace(holds.FACTS, "")  # the setting of the merge names Review 2
-    unchanged = f", {coordinator.UNCHANGED}"
+    unchanged = f", {coordinator.UNCHANGED}, r.full_name"  # the repository's name last (`facts._REPO`)
     assert columns.endswith(unchanged)
     columns = columns.removesuffix(unchanged) + ", " + review_columns.COLUMNS
     scope = ", (r.unlisted_at IS NULL AND r.coordinated)"

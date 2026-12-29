@@ -4053,8 +4053,9 @@ Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), re
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:
     """Whether a link's kept facts may be decided on (module docstring, "Decided on"): they are `current`, their
     build named the state of the rows of the heavy runs (`checks.ROWS`, ADR-3478), and they carry the evidence of the
-    current version (`evidenced`, `EVIDENCE_CHECK`; `repo` the pull request's repository, None where the caller does
-    not name it). Facts of a build before either look like facts of rows found complete or of checks judged as the
+    current version (`evidenced`, `EVIDENCE_CHECK`; `repo` the pull request's repository, which every deciding reader
+    names, the assessor of Ready and the flow too, `agent_hub.prflow.facts`; None only where a caller reads no such
+    repository). Facts of a build before either look like facts of rows found complete or of checks judged as the
     current build judges them, so the decision waits for the next build, and `due` builds them anew at once
     (`_UNNAMED`)."""
     return current(row, now, records=records) and checks.ROWS in row[2] and evidenced(row[2], repo)
