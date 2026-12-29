@@ -239,8 +239,6 @@ class FurtherPoller(OwnLogins):
                 if need.waits(self.context, desired, owner, item.login):
                     continue  # measured once the address round judged this login
                 stands = await self.attend(item, now) if need.api(desired) else item
-                if need.waits(self.context, desired, owner, stands.login):
-                    continue  # the hub held another one (`stored_again`), which that round has not judged
                 await self.due(stands, now)
         self.forget(seen)
 
@@ -371,6 +369,8 @@ class FurtherPoller(OwnLogins):
         return item
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
+        if need.waits(self.context, self.desired, item.owner, item.login):
+            return  # the hub held another login (`stored_again`), which the address round has not judged yet
         state = self.records.setdefault(item.id, OwnerState())
         changed = self.polled.get(item.id) != item.version
         at_once = changed and now >= self.limited.get(item.id, float("-inf"))  # a new version
