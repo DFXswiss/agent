@@ -322,7 +322,11 @@ describe('the status groups of the task list', () => {
     fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
     await within(section('inProgress')).findByTestId('tasks.group.pending');
-    act(() => within(rowIn('todo', C) as HTMLElement).getByTestId('tasks.move.handle').focus());
+    act(() =>
+      within(rowIn('todo', C) as HTMLElement)
+        .getByTestId('tasks.move.handle')
+        .focus(),
+    );
     // another person begins C: it goes into the collapsed group as well
     const begunRow = { ...more[0]!, status: 'inProgress', last_activity_at: '2026-11-21T12:00:01.000Z' };
     act(() => putTasks(t.store, [begunRow as TaskRow]));
