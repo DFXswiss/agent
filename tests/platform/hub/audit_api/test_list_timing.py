@@ -23,6 +23,16 @@ time windows, as an admin, as a member with rows of its own, as a member of the 
 statements are the hub's own figures (`agent_hub.http.timing.TIMINGS`). Every one is judged, with no percentile and no
 second try.
 
+**Rights changed between two pages** (`CHANGES`): the first page of a list of a member of `CROWD` workgroups and one
+more searches a part of them alone, one workgroup is given or withdrawn, and the list is read on; the same when a
+member of 101 falls to 100, from where on one statement opens all ranges. That first page has no time left from its
+start (`walk.PAGE_SECONDS` 0), so it always ends there; the pages behind it have the time of every page. Each change
+is taken back after its list.
+
+**A slow request** is named at the end of the run, also of one that fails before (`Slow.text`): its case and time, the
+time in its statements, in `COMMIT` and outside of both, its slowest statements, and what each of its connections waited
+for from its first statement to the end of its last (`tests/platform/hub/server_waits.py`).
+
 The indexes the list needs are built at the full volume by the statements of their migrations (`MIGRATIONS`), whose
 time is printed, and then every row is counted (`agent_hub.audit.counts`), as the hub's job has done; the other indexes
 of the audit are built after the seed as well, which is faster than keeping them during it.
@@ -30,19 +40,24 @@ of the audit are built after the seed as well, which is faster than keeping them
 
 from __future__ import annotations
 
+import contextlib
 import os
+import sys
 import time
+from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
-from typing import Any
+from types import FrameType
+from typing import Any, NamedTuple
 
 import psycopg
 import pytest
 
 import agent_hub
+from agent_hub.audit import walk
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits, timing
-from tests.platform.hub import statement_budget
+from tests.platform.hub import server_waits, statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -72,6 +87,23 @@ MERGE = "01930001-00ee-7000-8000-000000000000"
 """The merge request with a history."""
 CROWDED = "01930001-00cd-7000-8000-000000000000"
 """The task whose rows lie in `CROWD` workgroups."""
+FEW = walk.RANGES
+"""The workgroups of `CROWD` a fourth member reads beside the default one: one more than one statement opens."""
+_GIVEN = (
+    "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%(hidden)s, %(user)s, 'read', 0)",
+    "DELETE FROM hub.wg_access WHERE wg_id = %(hidden)s AND user_id = %(user)s",
+)
+_FIRST_OF_CROWD = "wg_id = '01930000-00cc-7000-8000-000000000000' AND user_id = %(user)s"
+_WITHDRAWN = (
+    f"UPDATE hub.wg_access SET revoked_seq = 99 WHERE {_FIRST_OF_CROWD} AND revoked_seq IS NULL",
+    f"UPDATE hub.wg_access SET revoked_seq = NULL WHERE {_FIRST_OF_CROWD} AND revoked_seq = 99",
+)
+CHANGES = {
+    "a thousand workgroups, one given": ("many", _GIVEN),
+    "a thousand workgroups, one withdrawn": ("many", _WITHDRAWN),
+    "101 workgroups, one withdrawn": ("few", _WITHDRAWN),
+}
+"""The changes of a right between two pages: the member of `Volume`, the statement and the one that takes it back."""
 
 
 def _id(kind: str, number: str) -> str:
@@ -117,6 +149,8 @@ INSERT INTO hub.wg (id, org_id, is_default, created_seq)
 SELECT {_id("00cc", "i")}, %(org)s, false, 0 FROM generate_series(0, %(crowd)s - 1) i;
 INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)
 SELECT {_id("00cc", "i")}, %(many)s, 'read', 0 FROM generate_series(0, %(crowd)s - 1) i;
+INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)
+SELECT {_id("00cc", "i")}, %(few)s, 'read', 0 FROM generate_series(0, {FEW} - 1) i;
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)
 SELECT {_id("00aa", "i")}, {_id("00dd", "i")}, %(org)s, CASE WHEN i %% 2 = 0 THEN %(shown)s ELSE %(hidden)s END::uuid,
   %(admin)s, %(device)s, 0, 'working', %(now)s FROM generate_series(0, %(tasks)s - 1) i
@@ -142,13 +176,13 @@ def audit_rows() -> int:
 
 class Volume:
     """The seeded hub: `own` is a member of the default workgroup with 3 percent of the rows, `reader` one without,
-    `many` one of `CROWD` workgroups more."""
+    `many` one of `CROWD` workgroups more and `few` one of `FEW` of these."""
 
     def __init__(self, watch: Watch, owner: psycopg.Connection[Any]) -> None:
         self.watch, self.reader = watch, watch.member
-        self.own, self.many = watch.world.user(), watch.world.user()
-        watch.world.join(watch.mine, self.own)
-        watch.world.join(watch.mine, self.many)
+        self.own, self.many, self.few = watch.world.user(), watch.world.user(), watch.world.user()
+        for member in (self.own, self.many, self.few):
+            watch.world.join(watch.mine, member)
         self.task = "01930002-00dd-7000-8000-000000000000"
         self.hidden_task = "01930003-00dd-7000-8000-000000000000"
         count = audit_rows()
@@ -169,6 +203,7 @@ class Volume:
             "crowd": CROWD,
             "crowded": CROWDED,
             "many": self.many.id,
+            "few": self.few.id,
         }
         began = time.perf_counter()
         for statement in (*_WORK.split(";"), _EVENTS):
@@ -335,6 +370,73 @@ def cases(volume: Volume) -> dict[str, Case]:
     }
 
 
+class Statement(NamedTuple):
+    """One statement of the hub: whose it was, the start of its text, its time, its end (`time.perf_counter`) and its
+    connection where that can be read."""
+
+    owner: str
+    text: str
+    seconds: float
+    ended: float
+    connection: psycopg.Connection[Any] | None = None
+
+
+class Slow(NamedTuple):
+    """A request that breaks the bound, with its statements and the waits of each of its connections."""
+
+    name: str
+    seconds: float
+    spent: tuple[Statement, ...]
+    waits: tuple[server_waits.Marked | None, ...]
+
+    def text(self) -> str:
+        """Why it is slow (module docstring). Statements of other work of the hub meanwhile are listed with their owner
+        and count to none of the sums."""
+        mine = [item for item in self.spent if item.owner.startswith("GET ")]
+        commits = sum(item.seconds for item in mine if item.text == "COMMIT")
+        inside = sum(item.seconds for item in mine) - commits
+        why = [f"the request took {self.seconds * 1000:.1f} ms"] if self.seconds > BOUND else []
+        why += [f"a statement took {item.seconds * 1000:.1f} ms" for item in self.spent if item.seconds > BOUND]
+        lines = [
+            f"slow {self.name}: over {BOUND * 1000:.0f} ms, since {' and '.join(why)}",
+            f"  request {self.seconds * 1000:.1f} ms: {inside * 1000:.1f} in statements, {commits * 1000:.1f} in COMMIT,"
+            f" {(self.seconds - inside - commits) * 1000:.1f} outside; {len(mine)} statements",
+        ]
+        slowest = sorted(self.spent, key=lambda item: -item.seconds)[:8]
+        lines += [f"  statement {item.seconds * 1000:.1f} ms {item.owner} {item.text}" for item in slowest]
+        lines += [f"  waits {'not known' if found is None else found.text()}" for found in self.waits]
+        return "\n".join(lines)
+
+
+def _connection(frame: FrameType | None) -> psycopg.Connection[Any] | None:
+    """The connection of the statement whose figures are added in `frame` (`statement_budget.waited`)."""
+    caller = statement_budget.timed_by(frame)
+    timed = None if caller is None else caller.f_locals.get("self")
+    found = getattr(timed, "_conn", None) if isinstance(timed, timing.TimedCursor) else timed
+    return found if isinstance(found, psycopg.Connection) else None
+
+
+def _waits(spent: tuple[Statement, ...]) -> tuple[server_waits.Marked | None, ...]:
+    """Per connection what it waited for from its first statement to the end of its last."""
+    spans = dict[int, tuple[psycopg.Connection[Any], float, float]]()
+    for item in spent:
+        if item.connection is not None:
+            begun = item.ended - item.seconds
+            _same, first, last = spans.get(id(item.connection), (item.connection, begun, item.ended))
+            spans[id(item.connection)] = item.connection, min(first, begun), max(last, item.ended)
+    return tuple(server_waits.of(connection, last - first, last) for connection, first, last in spans.values())
+
+
+@contextlib.contextmanager
+def _changed(owner: psycopg.Connection[Any], change: tuple[str, str], values: dict[str, str]) -> Iterator[None]:
+    """A right given or withdrawn (`CHANGES`) while the block runs, one row each way."""
+    assert owner.execute(change[0], values).rowcount == 1
+    try:
+        yield
+    finally:
+        assert owner.execute(change[1], values).rowcount == 1
+
+
 class Bench:
     """Asks and keeps the time of every request at the hub."""
 
@@ -346,56 +448,138 @@ class Bench:
         for kind in limits.PER_MINUTE:  # the requests are measured, not the rate limits of one client
             monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
         self.over: dict[str, list[float]] = {}
-        self.spent: list[tuple[float, str]] = []
+        self.slow: list[Slow] = []
+        """Every request over the bound, or with a statement over it."""
+        self.spent: list[Statement] = []
         """The statements since the last request began, whose figures explain a slow one."""
+        self.asked: list[tuple[float, tuple[Statement, ...]]] = []
+        """The time and the statements of each request of the running case."""
         counted = timing.TIMINGS.statement
 
         def statement(owner: str, shape: timing.Shape, seconds: float) -> None:
-            self.spent.append((round(seconds * 1000, 1), f"{owner} {shape.text[:60]}"))
+            ended = time.perf_counter()
+            self.spent.append(Statement(owner, shape.text[:60], seconds, ended, _connection(sys._getframe(1))))
             counted(owner, shape, seconds)
 
         monkeypatch.setattr(timing.TIMINGS, "statement", statement)
 
-    def ask(self, name: str, actor: Actor, path: str, query: dict[str, str]) -> None:
-        """`RUNS` times the pages of a list until `limit` rows are held, the list ends or `PAGES` are read."""
+    def _get(self, name: str, actor: Actor, path: str, asked: dict[str, str]) -> dict[str, Any]:
+        """One request of the case `name` and its answer."""
+        self.spent.clear()
+        response = actor.browser.get(path, params=asked, extensions={"contract": False})
+        seconds, spent = self.hub_time.seconds[-1], tuple(self.spent)
+        self.asked.append((seconds, spent))
+        if max(seconds, *(item.seconds for item in spent), 0.0) > BOUND:
+            self.slow.append(Slow(name, seconds, spent, _waits(spent)))
+        assert response.status_code == 200, response.text
+        body: dict[str, Any] = response.json()
+        return body
+
+    def _read(self, name: str, actor: Actor, path: str, query: dict[str, str]) -> tuple[int, int]:
+        """The pages of a list until `limit` rows are held, the list ends or `PAGES` are read: the rows and the pages."""
         events = path.endswith("/events")
         rows, following, way = ("events", "next_after", "after") if events else ("rows", "next_before", "before")
-        first, held, pages = len(self.hub_time.seconds), 0, 0
-        slowest: tuple[float, list[tuple[float, str]]] = (0.0, [])
+        held, pages, asked = 0, 0, dict(query)
+        while pages < PAGES:
+            body, pages = self._get(name, actor, path, asked), pages + 1
+            held += len(body[rows])
+            if body[following] is None or held >= int(query.get("limit", "50")):
+                break
+            asked[way] = str(body[following])
+            asked.pop("total", None)  # goes with the first page alone
+        return held, pages
+
+    def _told(self, name: str, held: int, pages: int) -> None:
+        """Prints the slowest request of the case and keeps those over the bound."""
+        slowest, spent = max(self.asked, key=lambda item: item[0])
+        print(f"ms {name}: slowest {slowest * 1000:.1f} of {len(self.asked)} requests; {held} rows in {pages} pages")
+        if slowest > BOUND / 2:
+            parts = [(round(item.seconds * 1000, 1), f"{item.owner} {item.text}") for item in spent]
+            print(f"   {name}: {sorted(parts, reverse=True)[:5]}")
+        if slowest > BOUND:
+            self.over[name] = [round(seconds * 1000, 1) for seconds, _spent in self.asked if seconds > BOUND]
+        self.asked.clear()
+
+    def ask(self, name: str, actor: Actor, path: str, query: dict[str, str]) -> None:
+        """`RUNS` times the pages of a list."""
+        held = pages = 0
         for _run in range(RUNS):
-            held, pages, asked = 0, 0, dict(query)
-            while pages < PAGES:
-                self.spent.clear()
-                response = actor.browser.get(path, params=asked, extensions={"contract": False})
-                assert response.status_code == 200, response.text
-                if self.hub_time.seconds[-1] > slowest[0]:
-                    slowest = self.hub_time.seconds[-1], sorted(self.spent, reverse=True)[:5]
-                body, pages = response.json(), pages + 1
-                held += len(body[rows])
-                if body[following] is None or held >= int(query.get("limit", "50")):
-                    break
-                asked[way] = str(body[following])
-                asked.pop("total", None)  # goes with the first page alone
-        took = self.hub_time.seconds[first:]
-        print(f"ms {name}: slowest {max(took) * 1000:.1f} of {len(took)} requests; {held} rows in {pages} pages")
-        if max(took) > BOUND / 2:
-            print(f"   {name}: {slowest[1]}")
-        if max(took) > BOUND:
-            self.over[name] = [round(seconds * 1000, 1) for seconds in took if seconds > BOUND]
+            held, pages = self._read(name, actor, path, query)
+        self._told(name, held, pages)
+
+    def ask_between(
+        self,
+        name: str,
+        actor: Actor,
+        path: str,
+        query: dict[str, str],
+        owner: psycopg.Connection[Any],
+        change: tuple[str, str],
+        values: dict[str, str],
+    ) -> None:
+        """`RUNS` times a list whose first page ends within its search and whose further pages are read after a
+        `change` of the member's rights (module docstring)."""
+        held = pages = 0
+        for _run in range(RUNS):
+            with pytest.MonkeyPatch.context() as patched:
+                patched.setattr(walk, "PAGE_SECONDS", 0)
+                first = self._get(name, actor, path, query)
+            assert first["rows"] == []
+            assert first["next_before"] is not None
+            with _changed(owner, change, values):
+                held, pages = self._read(name, actor, path, {**query, "before": first["next_before"]})
+        self._told(name, held, pages + 1)
+
+
+def test_a_slow_request_is_told_with_its_statements_commit_and_waits() -> None:
+    route = "GET /v1/orgs/{org}/audit"
+    spent = (
+        Statement(route, "SELECT seq", 0.02, 1.02),
+        Statement(route, "COMMIT", 0.11, 1.14),
+        Statement("job audit.counts", "SELECT fold", 0.05, 1.15),
+    )
+    assert Slow("a member", 0.15, spent, (None,)).text().splitlines() == [
+        "slow a member: over 100 ms, since the request took 150.0 ms and a statement took 110.0 ms",
+        "  request 150.0 ms: 20.0 in statements, 110.0 in COMMIT, 20.0 outside; 2 statements",
+        f"  statement 110.0 ms {route} COMMIT",
+        "  statement 50.0 ms job audit.counts SELECT fold",
+        f"  statement 20.0 ms {route} SELECT seq",
+        "  waits not known",
+    ]
 
 
 @pytest.mark.timing
 @pytest.mark.timeout(4800 if PRODUCTION else 1200)
 def test_every_request_and_statement_of_the_audit_list_stays_within_100_ms(
-    volume: Volume, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    volume: Volume, migrated_db: HubDatabase, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     quiet(migrated_db, "hub.audit", *COUNTS, "hub.event", "hub.task", "hub.session", "hub.wg", "hub.wg_access")
-    bench, watch = Bench(volume, monkeypatch), volume.watch
+    bench = Bench(volume, monkeypatch)
+    try:
+        _measure(bench, volume, owner)
+    finally:
+        for slow in bench.slow:
+            print(slow.text())
+
+
+def _measure(bench: Bench, volume: Volume, owner: psycopg.Connection[Any]) -> None:
+    """Asks every case of the module docstring and judges each request and statement."""
+    watch = volume.watch
     timing.TIMINGS.snapshot(interval=True)  # the figures of the statements count from here
     timing.TIMINGS.written()
     path = f"/v1/orgs/{watch.mine.id}/audit"
-    for name, (actor, query) in cases(volume).items():
+    listed = cases(volume)
+    for name, (actor, query) in listed.items():
         bench.ask(name, actor, path, query)
+    rights = "SELECT wg_id, user_id, access, granted_seq, revoked_seq FROM hub.wg_access ORDER BY wg_id, user_id"
+    before = owner.execute(rights).fetchall()
+    for name, (member, change) in CHANGES.items():
+        reader: Actor = getattr(volume, member)
+        values = {"hidden": watch.hidden, "user": reader.id}
+        for asked in ("every row", "an absent action", "a task", "a target"):
+            query = listed[f"a thousand workgroups, {asked}"][1]
+            bench.ask_between(f"{name}, {asked}", reader, path, query, owner, change, values)
+    assert owner.execute(rights).fetchall() == before
     empty = f"/v1/orgs/{watch.other.id}/audit"  # hardly a row, while the whole audit is full of others'
     for name, window in {"every row": {}, "every year": ENDLESS}.items():
         bench.ask(f"another organization, {name}", watch.other.founder, empty, {**window, "limit": "50"})
