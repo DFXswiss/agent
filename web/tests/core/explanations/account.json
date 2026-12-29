@@ -263,6 +263,8 @@
     "landing.teams.subscriptions": "content",
     "landing.teams.support": "content",
     "landing.teams.whiteboards": "content",
+    "login-check.not-stored": "error",
+    "login-check.not-stored.new": "error",
     "login-check.reason.account_missing": "error",
     "login-check.reason.browser_failed": "error",
     "login-check.reason.consent_missing": "error",

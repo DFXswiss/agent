@@ -220,16 +220,18 @@ def _measured(desk: Desk, hub_time: HubTime) -> dict[str, list[float]]:
     session is placed after its answer, with one read of the disk reservations per placement."""
     hub, writer = desk.hub, desk.scene.writer
     tasks: list[str] = []
+    # the disk reservation reads of each single call's placement, which ended before the call returned (`WORKER`)
+    reads: dict[str, list[int]] = {CREATE: [], PROMPT: []}
 
     def created() -> None:
+        before = _reservation_reads(WORKER)
         response = desk.create(writer)
         _ok(response)
+        reads[CREATE].append(_reservation_reads(WORKER) - before)
         tasks.append(response.json()["task"]["task_id"])
 
     figures: dict[str, list[float]] = {}
-    reads = {CREATE: _reservation_reads(WORKER), PROMPT: 0}
     figures["POST /v1/tasks"], _client = _at_hub(hub_time, created)
-    reads[CREATE] = _reservation_reads(WORKER) - reads[CREATE]
     placed = desk.rows(
         "SELECT count(*) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND device_id IS NOT NULL", tasks
     )
@@ -239,27 +241,28 @@ def _measured(desk: Desk, hub_time: HubTime) -> dict[str, list[float]]:
     remaining = iter(tasks)
 
     def prompted() -> None:
+        before = _reservation_reads(WORKER)
         _ok(desk.prompt(writer, next(remaining)))
+        reads[PROMPT].append(_reservation_reads(WORKER) - before)
 
-    reads[PROMPT] = _reservation_reads(WORKER)
     figures["POST /v1/tasks/{task}/prompts (new main session)"], _client = _at_hub(hub_time, prompted)
-    reads[PROMPT] = _reservation_reads(WORKER) - reads[PROMPT]
     created_again = desk.rows(
         "SELECT count(DISTINCT task_id) FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state <> 'stopped'"
         " AND device_id IS NOT NULL",
         tasks,
     )
     assert created_again[0][0] == TRIES, "every follow-up created a main session, placed after the answer"
+    print(f"E-87 disk reservation reads of each of {TRIES} calls: {reads}")
+    # one read of the disk reservations per placement, after its lock (V7), on the scheduler's worker after each answer
+    # (ADR-2431 decision 9 as amended): the read before it was replaced unread; judged for each call, since the sum of
+    # one call without a read and one with two would be right
+    assert reads == {CREATE: [1] * TRIES, PROMPT: [1] * TRIES}, reads
     after_restart: list[float] = []
     for _ in range(RESTARTS):
         _restart(hub.pool)
         first, _first_client = _at_hub_once(hub_time, created)
         after_restart.append(first)
     figures["POST /v1/tasks (first call after a restart)"] = after_restart
-    print(f"E-87 disk reservation reads per {TRIES} calls: {reads}")
-    # one read of the disk reservations per placement, after its lock (V7), on the scheduler's worker after each answer
-    # (ADR-2431 decision 9 as amended): the read before it was replaced unread
-    assert reads == {CREATE: TRIES, PROMPT: TRIES}, reads
     return figures
 
 

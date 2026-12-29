@@ -151,7 +151,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Those 300 s count from the first judgement that named the disk or a move: the time before it, in which the start waited for memory or its turn or was not judged at all, does not count (`starts.counted`), and the message names the time counted.
   The time a release request holds the caller's device closed does not count for that bound nor for the runner's own queue deadline (`starts._rollout`, at most 60 minutes of the pause, [ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)).
   While neither ML-19 (`placed_test_runs`) nor ML-18 (`work_vm_anywhere`, for a device that announced `work.placed`) is on, a test VM is bound to the device of its session: the message of a disk wait names that device and says when another device had room (`starts.waited`).
-  It names the disk a start is charged (at most 16 GiB, ADR-2928), not the whole disk of the size, and never advises fewer cores, which would hardly help.
+  It names the disk the start is weighed with there (`disk.weighed_mib`): at most the 16 GiB a start is charged (ADR-2928), so it does not advise fewer cores, which would hardly help.
+  Where the device can never hold the VM, or its runner reports only the room of a runner before DISK-MEASURED.md, that is the whole disk of the clone: the disk of the size, at least the clone base.
+  There it advises fewer cores when the size needs more than 16 GiB and more than the clone base, and for a size the device can never hold it names the most the device gives one VM.
+  A refusal without a judgement of its own (`later.GRACE`) takes the figures the device reported last.
   A waiting start of the kind `work` ends once the task of its session is closed.
   Until then it is kept while its session is working, idle, being prompted or resuming (`starts.LIVE`).
   In any other state that is no end of the session, such as suspended or `vm_assigning`, it is kept only while a `test.run` of the session runs on the asking device, and ends otherwise (`starts._live`).

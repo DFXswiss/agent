@@ -226,10 +226,17 @@ def test_a_wait_during_a_rollout_does_not_count_and_a_stop_after_it_closes_the_t
     rollout longer than the bound ends no run; the usual wait after it goes on until the run is stopped."""
     rollout = {"state": "unplaced", "reason": "ineligible", "rollout": True}
     hub = Hub([rollout] * 10 + [{"state": "unplaced", "reason": "busy"}])
-    made, logs = make(hub, queue_seconds=5.0, poll=1.0)
+    until: list[float] = []
+    made: source.Source
+
+    def told(_operation: str, said: str | None, end: float) -> None:
+        until.extend([] if said is None else [end])
+
+    made, logs = make(hub, queue_seconds=5.0, poll=1.0, wall=lambda: 1000.0 + made.clock(), wait_said=told)
     ended = go(made, Path("unused"), stopped=lambda: "session_ended" if len(hub.sent) == 13 else None)
     assert (ended["state"], ended["reason"]) == ("cancelled", "session_ended")
     assert made.clock() == 13.0  # the bound without the rollout was 5.0, and 14.0 is the one from its last answer
+    assert until[0] < until[-1] == 1014.0  # the session reads the end that moved
     assert hub.actions() == [*["poll"] * 13, "close"]
     assert logs == []
 

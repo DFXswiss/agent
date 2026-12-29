@@ -435,21 +435,33 @@ request, and a base that turned green is brought into a pull request whose check
 ROWS_REPORT = "python3 -I scripts/list_checks.py --hold own --rows"
 """The command whose report names every row the check asks for, in full; it starts no test and measures nothing."""
 ROWS_STEP = (
-    f"1c. When {HEAVY_ROWS} is the only red check, no job failed, the hub refused no ignored test run (step 1) and"
-    " there is no code to fix: every light check of this head is green, so its heavy test runs may start now, once"
-    " Review 1 of this head has no defect. While that status"
-    " is pending or missing, nobody has judged the rows yet: start nothing and wait once with github.get_checks and"
-    " wait_seconds 1800. When it is red, read the whole report in your checkout of this head, because GitHub cuts the"
-    f" status after 140 characters and github.get_checks leaves its text out: {ROWS_REPORT}; a repository without"
-    " that script names its own check of the heavy runs in its CONTRIBUTING.md. It names two kinds. For"
-    " each run without a row that passed or is ignored, start that run once with test.run and enter its row. For each"
-    " ignored_until that may not stand there, start no run: correct the entry through the script of the list as your"
-    " rules say, or take the ignored time back. Push all of it in one commit that changes nothing but these CSV files,"
-    " and go no further below. The new head keeps its reviews and needs only its light checks again: order no Review 1"
-    " for it."
+    "1c. The rows of the heavy test runs. The hub decides them by the report of the light workflow at this head,"
+    f" never by the commit status {HEAVY_ROWS}, which only shows it: that status is missing while a run is still"
+    " open. So once every other check of this head is green, no job failed and the hub refused no ignored test run"
+    " (step 1), only the report says what there is to do, whatever that status says. While another check still runs,"
+    " wait once with github.get_checks and wait_seconds 1800, never for the status. Then, once Review 1 of this head"
+    " has no defect, read the whole report in your checkout of this head, because GitHub cuts the status after 140"
+    f" characters and github.get_checks leaves its text out: {ROWS_REPORT}; a repository without that script names"
+    " its own check of the heavy runs in its CONTRIBUTING.md. It names up to three kinds. For each run that is still"
+    " open, start that run once with test.run, unless it already runs, and enter its row when it has ended. For each"
+    " run that failed and is not ignored, repair the cause first (step 2), whose new head starts again with its"
+    " Review 1. For each ignored_until that may not stand there, start no run: correct the entry through the script"
+    " of the list as your rules say, or take the ignored time back. Push rows and entries in one commit that changes"
+    " nothing but these CSV files, and go no further below. The new head keeps its reviews and needs only its light"
+    " checks again: order no Review 1 for it. When the report names nothing, the hub's verdict is an older one or"
+    " did not read: start the light workflow that judges the rows once anew at this head with"
+    " github.workflow_dispatch, never by a re-run of an earlier run, whose copied jobs leave the order of the runs"
+    " uncertain, then end this job."
 )
 """Step 1c of a `fix_checks` job: the check of the rows of the heavy runs (ADR-3478) asks for runs or for an edit of an
-entry, not for a fix of the code."""
+entry, not for a fix of the code. The hub's verdict starts it and the report says what is due; the commit status, which
+need not agree with them, starts nothing, ends nothing and is waited for by nobody."""
+ROWS_READ = (
+    "0b. The hub read the verdict on the rows of this head's heavy test runs, with every light check green: a run has"
+    f" no row yet, or one failed. Go to step 1c, also when GitHub shows no red check and no status {HEAVY_ROWS}."
+)
+"""The first step of a `fix_checks` job the hub gives for its own verdict on the rows (`Order.reason` `rows_open`). A
+verdict it could not read gives no such job (`store.checks_of`)."""
 NOTICE_STEP = (
     "1d. The hub judges the check Database change notice of this repository itself, and no run of it lies on GitHub:"
     " when the change touches a migration (migration/*.js, not below migration/seed/), or its list of files may be cut,"
@@ -775,6 +787,8 @@ def _red(order: Order, repo: str) -> list[str]:
             steps.insert(1, RECORD_FINDINGS_STEP)  # the row of a Review 1 record names no comment (`Order.findings`)
         elif order.comment_id is not None:
             steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
+        if order.reason == machine.ROWS_OPEN:
+            steps.insert(0, ROWS_READ)
         if order.refused:
             steps.insert(0, ignores.told(order.refused).rstrip("\n"))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps

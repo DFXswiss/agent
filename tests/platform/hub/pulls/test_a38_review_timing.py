@@ -148,6 +148,11 @@ class CountedMatch:
         return name
 
 
+FENCE, LANE_HEADER = hub._FENCE.pattern, hub._LANE_HEADER.pattern
+"""The two patterns whose use costs more than its text (`CountedPattern`), kept as strings before `work_of` puts counted
+ones in their place: while the hub's parser is counted, `hub._FENCE` is no compiled pattern."""
+
+
 class CountedPattern:
     """A compiled pattern of a parser; each use costs the text it is given. For the fence pattern every opening that no
     end follows costs the rest of the text as well: the search looks for its end up to there."""
@@ -160,12 +165,12 @@ class CountedPattern:
 
         def used(text: str, *rest: Any) -> Any:
             self.work.done += len(text)
-            if self.pattern.pattern == hub._FENCE.pattern:
+            if self.pattern.pattern == FENCE:
                 close = text.rfind("\n```")
                 openings = re.finditer(r"```json\s*\n", text)
                 self.work.done += sum(len(text) - found.end() for found in openings if found.end() - 1 > close)
             found = method(text, *rest)
-            header = self.pattern.pattern == hub._LANE_HEADER.pattern
+            header = self.pattern.pattern == LANE_HEADER
             return CountedMatch(found, self.work) if header and found is not None else found
 
         return used
@@ -194,6 +199,8 @@ def work_of(parser: ModuleType, read: Callable[[str], object], body: str) -> int
     work = Work()
     hub._clauses.cache_clear()
     patterns = {name: value for name, value in vars(parser).items() if isinstance(value, re.Pattern)}
+    # a parser with another fence or lane header pattern would be counted without their extra cost
+    assert {FENCE, LANE_HEADER} <= {pattern.pattern for pattern in patterns.values()}
     counted = {name: CountedPattern(value, work) for name, value in patterns.items()}
 
     def called(_frame: Any, _event: str, _argument: Any) -> None:
