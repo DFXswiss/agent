@@ -176,8 +176,8 @@ One row per distinct call site: one endpoint in one function.
 | ID | File | Function | API | Endpoint or query | Trigger | Frequency rule | Class | Answer used for | Freshness needed |
 |---|---|---|---|---|---|---|---|---|---|
 | H-01 | src/agent_hub/pulls/github_app.py | `_exchange` | REST | `POST /app/installations/{id}/access_tokens` | First call of a reader client and its renewal | Once per `TOKEN_RENEW_SECONDS` 3000 s per client (note 2) | App JWT of the reader App; refused while the guard holds | Installation token in memory | 50 min, GitHub's expiry |
-| H-02 | src/agent_hub/github_access.py | `_mint` | REST | `POST /app/installations/{id}/access_tokens` | `InstalledRepositories.__call__` and `InstallationTokens.token` | Once per scope read (300 s) and per repo and scope per 1800 s; once per write with WORKFLOWS, never kept (note 10) | App JWT of the reader App; no guard | Token for H-03 or for the merge writer | Minutes |
-| H-02a | src/agent_hub/github_access.py | `verify_due` | REST | `GET /app/installations/{id}` | Executor pass (10 s) when a kept token is due | ≤ 1 per `CHECK_SECONDS` 300 s; 0 while none is kept or due | App JWT; no guard | Drops kept tokens no longer granted (ADR-1759 s. 3) | ≤ 600 s |
+| H-02 | src/agent_hub/github_access.py | `_mint` | REST | `POST /app/installations/{id}/access_tokens` | `InstalledRepositories.__call__` and `InstallationTokens.token` | Once per scope read (300 s); per repository and permission set at most once per `KEPT_SECONDS` 300 s while the executor asks for it, 0 while it asks nothing; once per write with WORKFLOWS, never kept (note 10) | App JWT of the reader App; no guard | Token for H-03 or for the merge writer | Minutes |
+| H-02a | src/agent_hub/github_access.py | none | - | removed by the follow-up of #4357; was `verify_due` with `GET /app/installations/{id}` | - | - | - | A kept token of `InstallationTokens` ends `KEPT_SECONDS` 300 s after its exchange (H-02, ADR-1759 s. 3) | - |
 | H-03 | src/agent_hub/github_access.py | `__call__` | REST | `GET /installation/repositories?per_page=100&page=` | Timer: passes that call `Scope.refresh_installed` | Once per `INSTALLED_SECONDS` 300 s × pages ≤ 10 | Reader App installation token, core bucket; no guard | In-memory scope of repositories the hub may use | 5 min; a removed repository must stop being read |
 | H-04 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app` | Timer `dfx_app.verify` and `_fresh` before a token | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Identity binding (App ID and slug) | ≤ `VERIFY_SECONDS` 600 s |
 | H-05 | src/agent_hub/dfx_app/provider.py | `verify` | REST | `GET /app/installations/{id}` | Same as H-04 | Once per 300 s job pass | App JWT of DFX Agent App; provider guard | Installation, account, permissions, suspension | ≤ 600 s |
@@ -368,6 +368,7 @@ Notes:
     An answer of H-65 whose every error is that refusal and that carries no enqueue data is GitHub's definite refusal and is followed by no H-63 (`github_writer.enqueue_refused_for_workflows`); every other error of H-65, also a refusal beside enqueue data, another error or a malformed item, is read once and never sent again, so H-63 goes at most twice per attempt.
     The token of the write with WORKFLOWS is asked where it is sent, also again after a `401`; a lasting refusal of it there (GitHub's `422`, never its `403`) ends the request `refused` with `workflows_permission_missing`, and nothing is sent.
     A token of WORKFLOWS is never kept (`dfx_app.provider.UNKEPT`, and `InstallationTokens` alike): each H-64 or H-65 with WORKFLOWS, and each send of it after a `401`, costs one exchange (H-07, or H-02 on the organization's own installation), taken right before it; no other write and no read costs one more, and no request path waits for it.
+    Amended in the follow-up of #4357: on the organization's own installation every other token of the writer is kept at most `KEPT_SECONDS` 300 s after its exchange (before: 1800 s), so a writer that works for a whole hour costs at most 12 exchanges of H-02 per repository and permission set instead of 2, at most 10 more an hour for each, on the App's own bucket; no executor pass asks GitHub anything about them, which saves the up to 12 reads an hour of H-02a, and a writer that writes nothing costs none.
     A merge call's answer with those words beside a sign of a merge (`merged`, a commit SHA) is `unclear`, and an error of H-65 with those words on another field or of another type is no refusal (`github_writer._merge_signs`, `_enqueue_refusal`).
     Every answer of H-64 and H-65 has one class before any other branch (`github_writer.merge_class`, `enqueue_class`): an unclear one adds no write, only the reads named below.
     The grant of `workflows` adds no request: at each pass the job `dfx_app.verify` takes it from the verifications it keeps, and auto-merge then orders only its own links refused before that verification again, each with the usual H-64 or H-65 (`automerge.granted`).
@@ -446,7 +447,7 @@ Notes:
 | `JWT_SECONDS`, `TOKEN_RENEW_SECONDS`, `TOKEN_EXPIRY_MARGIN_SECONDS` | `pulls/github_app.py` | 540 s, 3000 s, 300 s | H-01 |
 | `TIMEOUT_SECONDS`, `ETAGS_MAX`, `MAX_BODY_BYTES` | `pulls/github_app.py` | 20 s, 4096, 8 MiB | Every reader request; size of the ETag cache |
 | `INSTALLED_SECONDS`, `INSTALLED_RETRY_SECONDS`, `MAX_INSTALLED` | `github_access.py` | 300 s, 30 s, 1000 | H-02, H-03, H-08, H-09 |
-| `TOKEN_RENEW_SECONDS` | `github_access.py` | 1800 s | Writer tokens of `InstallationTokens` |
+| `KEPT_SECONDS` | `github_access.py` | 300 s | Every kept token of `InstallationTokens`, from its exchange (follow-up of #4357; before: `TOKEN_RENEW_SECONDS` 1800 s) |
 | `INTERVAL_SECONDS`, `DELAY_SECONDS` | `dfx_app/jobs.py` | 300 s, 20 s | H-04 to H-06 |
 | `VERIFY_SECONDS`, `RENEW_MARGIN_SECONDS` | `dfx_app/provider.py` | 600 s, 300 s | Staleness of the verification; renewal of H-07 |
 | `REBUILD_S`, `MAX_AGE_S`, `PER_PASS` | `automerge/hubfacts.py` | 300 s, 600 s, 24 (5 before #2576) | Facts builds H-14 to H-56 |
@@ -561,8 +562,8 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | Rows | Formula from the code |
 |---|---|
 | H-01 | 1.2 per hour × clients (3 in reader-App mode) |
-| H-02, H-03 | 12 per hour × (1 exchange + pages), plus 2 per hour per repository and scope, plus 1 per WORKFLOWS write (note 10) |
-| H-02a | At most 12 per hour, 0 while no writer token of an own installation is kept |
+| H-02, H-03 | 12 per hour × (1 exchange + pages), plus at most 12 per hour per repository and permission set the executor asks for in that hour (before the follow-up of #4357: 2), 0 while it asks nothing, plus 1 per WORKFLOWS write (note 10) |
+| H-02a | 0 (removed by the follow-up of #4357; was at most 12 per hour) |
 | H-04, H-05 | 12 per hour each |
 | H-06 | 0 while the switch `head_read_installation` is off |
 | H-07 | About 1.1 per hour × (operation, repository) pairs in use, plus 1 per request with `merge.workflows` (note 10) |
@@ -704,7 +705,7 @@ The packages are those of ADR-2032 section 9; `-` means the row stays unchanged.
 |---|---|---|---|---|
 | H-01 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
 | H-02 | `c-token` | No delivery; a token is issued | One exchange per token lifetime | - |
-| H-02a | `c-token` | No delivery; the check of a kept token's grant | Unchanged: at most 12 an hour while a token is kept | - |
+| H-02a | `none` | Removed by the follow-up of #4357 | None; the exchange of H-02 every 300 s judges the grant | - |
 | H-03 | `b` | `installation`, `installation_repositories`, `installation_target`, `repository` | One reconciliation read per hour | S5 |
 | H-04 | `c-token` | No delivery; the identity proof of a token | Unchanged: the identity proof before a token, 12 an hour by the job | - |
 | H-05 | `c-token` | No delivery; the identity proof of a token | Unchanged: the identity proof before a token, 12 an hour by the job | - |
