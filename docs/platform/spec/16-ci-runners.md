@@ -2356,7 +2356,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    When it goes that way or is dropped, the status of the other followed pull request is posted again, else the held last
    words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good or
    when it is the oldest beyond 200).
-   An `error` of a followed pull request that the wait stopped is posted once GitHub took the `failure`.
+   An `error` of a followed pull request that the wait stopped is posted once GitHub took the `failure`, but
+   not after a newer `success` of the check.
    The link of a last word is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).

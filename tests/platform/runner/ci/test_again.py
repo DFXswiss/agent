@@ -1567,6 +1567,32 @@ def test_an_error_the_waiting_failure_stopped_ends_a_later_pending(tmp_path: Pat
     assert _of(github, SHA, "agent/unit")[-1] == ("error", "error (vm_lost)")
 
 
+@pytest.mark.parametrize("waits", [True, False])
+def test_an_error_the_waiting_failure_stopped_never_follows_a_newer_success(tmp_path: Path, waits: bool) -> None:
+    """Review 1 of #4148: GitHub refused the `error` of 8 and the `failure` of 7. Then it takes the `success` of 9,
+    while that `failure` still `waits` or once it took it and refused the `error` again: the older `error` of 8 is not
+    posted over the `success`."""
+    control, link, github, clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.finish(checks[8], "error", reason="vm_lost", duration_ms=0, summary=None)
+    github.fail["status"] = ["server_error"] * 100
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("failure", 7)]
+    if not waits:
+        github.fail["status"] = []
+        asyncio.run(control._flush())
+        assert _results(github) == ["failure"]
+    link.finish(checks[9])
+    github.fail["status"] = ["server_error"]  # the `failure` of 7 once more, or the `error` of 8
+    for _ in range(3):
+        _tick(control, poll=False)
+        clock[0] += 10.0
+    assert control.leftovers == []
+    assert _results(github) == (["success"] if waits else ["failure", "success"])
+    assert _of(github, SHA, "agent/unit")[-1][0] == "success"
+
+
 def test_an_older_failure_is_not_repeated_after_a_newer_success_as_the_last_word(tmp_path: Path) -> None:
     """Review 1 of #4148: GitHub took the `failure` of 7 and refused the later `success` of 9. In one poll 8, whose
     check runs, and then 9 get a newer head: 7 is to post its `failure` again, but the `success` goes first and is the

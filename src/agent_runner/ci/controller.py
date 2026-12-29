@@ -3734,7 +3734,7 @@ class Controller:
                     run.posted, run.withheld = run.want, False
                     place = (head.repository.key, head.sha, run.check.context)
                     if state in ("success", "failure"):
-                        self._replaced(place, run.order)
+                        self._replaced(place, state, run.order)
                     self._taken(place, state, run.order)
         if head.repository.aggregated and head.runs:
             summary = head.summary()
@@ -3806,16 +3806,16 @@ class Controller:
             )
         return run.order
 
-    def _replaced(self, place: tuple[str, str, str], order: int) -> None:
-        """GitHub took a check's result with this `order` on `place`: an older status of another pull request that a
-        waiting `failure` had stopped or that was to be posted once more (`Run.withheld`) is not owed any more, since it
-        would follow that newer result. An `error` is still posted: it is no result, so it hides none, and it ends a
-        `pending` that may follow."""
+    def _replaced(self, place: tuple[str, str, str], state: str, order: int) -> None:
+        """GitHub took a check's result (`state`) with this `order` on `place`: an older status of another pull request
+        that a waiting `failure` had stopped or that was to be posted once more (`Run.withheld`) is not owed any more,
+        since it would follow that newer result. After a `failure` an `error` still is: it hides no result from the
+        merge gate, and it ends a `pending` that may follow. Over a newer `success` it would show an old end."""
         for head in self.heads.values():
             for run in head.runs:
                 there = (head.repository.key, head.sha, run.check.context) == place
-                error = run.want is not None and run.want[0] == "error"
-                if there and run.withheld and run.order < order and not error:
+                owed = state == "failure" and run.want is not None and run.want[0] == "error"
+                if there and run.withheld and run.order < order and not owed:
                     run.posted, run.withheld = run.counted, False
 
     def _taken(self, place: tuple[str, str, str], state: str, order: int) -> None:
@@ -3962,11 +3962,12 @@ class Controller:
 
     def _stayed(self, item: Leftover, number: int) -> None:
         """GitHub took the `failure` `item` of the pull request `number`, which stayed: what it stopped or held is older
-        and not owed any more, but an `error` of a followed pull request it stopped is (`_replaced`)."""
+        and not owed any more, but an `error` of a followed pull request it stopped is, until GitHub takes it or a newer
+        `success` (`_replaced`)."""
         for _head, run in self._reporters(item, number):
             if run is not None and run.withheld:
-                run.withheld = False
-                if run.want is not None and run.want[0] == "error":
+                run.withheld = run.want is not None and run.want[0] == "error"
+                if run.withheld:
                     run.posted = None
         older = [other for other in self.leftovers if other.stays is None and other.beside(item)]
         self.leftovers = [other for other in self.leftovers if other not in older]
@@ -4010,7 +4011,7 @@ class Controller:
             self.leftovers.remove(item)
             self._taken(item.place, item.state, item.order)
             if item.state in ("success", "failure"):
-                self._replaced(item.place, item.order)
+                self._replaced(item.place, item.state, item.order)
             if item.stays is not None:
                 self._stayed(item, item.stays)
 
