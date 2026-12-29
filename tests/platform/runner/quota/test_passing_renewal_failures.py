@@ -1425,12 +1425,13 @@ def test_the_first_failure_counts_per_login(version: int, sig: str) -> None:
     unopened._failing(context)["r"] = unopened.Failing((2, "sig"), NOW)
 
     async def failed() -> float:
-        await unopened.failed(context, None, owner="o", login=("r", version, sig), now=NOW + 5000)
+        login = ("r", version, sig)
+        await unopened.failed(context, None, owner="o", login=login, primary=True, now=NOW + 5000)
         return unopened._failing(context)["r"].since
 
     assert asyncio.run(failed()) == (NOW if (version, sig) == (2, "sig") else NOW + 5000)
     lower = ("r", 1, "stored-again-later")  # the record was removed and stored again: its versions begin at 1
-    asyncio.run(unopened.failed(context, None, owner="o", login=lower, now=NOW + 6000))
+    asyncio.run(unopened.failed(context, None, owner="o", login=lower, primary=True, now=NOW + 6000))
     assert unopened._failing(context) == {"r": unopened.Failing((1, "stored-again-later"), NOW + 6000)}
     unopened._failing(context)["r"] = unopened.Failing((version, sig), NOW)
     unopened.opened(context, lower)
@@ -1447,11 +1448,11 @@ def test_what_is_cached_says_nothing_about_another_login_the_hub_answered_and_th
     context, cached = type("Context", (), {"identity": None})(), ("r", 2, "former")
     refusal = cache.Refusal(ALICE, "r", version, sig=sig)
     cache.refused(context)["r", KIND] = refusal
-    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, now=NOW - 1))
+    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, primary=True, now=NOW - 1))
     assert unopened._failing(context) == {}
     asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
     unopened.opened(context, cached)
-    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, now=NOW + 1))
+    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, primary=True, now=NOW + 1))
     refusal.counted = False
     asyncio.run(unopened.refused(context, None, {ALICE}, NOW + 900))
     assert unopened._failing(context) == {"r": unopened.Failing((version, sig), NOW)}
@@ -1539,6 +1540,68 @@ def test_a_refused_record_stored_again_under_the_same_version_is_named_although_
         assert set(provider.reads) == {"access-0"}
 
     run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_refused_fetch_counts_and_is_reported_with_the_time_it_began(store_dsn: str, kind: str, owner: str) -> None:
+    """The hub holds a report against the login it stores when the report is not older: a login stored between the fetch
+    and the counting has not failed."""
+
+    async def body(scene: Scene, _provider: Provider) -> None:
+        context, wall = scene.env.context, [NOW]
+        scene.env.sync.wall = lambda: wall[0]
+        desired = {"subscriptions": {"api": scene.api, "renewal_claims": True}}
+        scene.store_login(login_of(kind, "0"), 2)
+        refuse(scene, "signature_invalid")
+        for began in (NOW, NOW + unopened.AFTER_S):
+            wall[0] = began
+            with pytest.raises(cache.RecordRefused):
+                await scene.notice()
+            wall[0] += 25
+            await unopened.refused(context, desired, {owner}, wall[0])
+        assert unopened._failing(context)[scene.id].since == NOW
+        assert [item["fetched_at"] for item in await reported(scene)] == [time_text(NOW + unopened.AFTER_S)]
+
+    run(store_dsn, kind, owner, body)
+
+
+@pytest.mark.parametrize("kind", [PRIMARY, PROGRAM_KIND])
+def test_a_refusal_under_the_owner_ends_with_a_later_answer_by_the_records_id(store_dsn: str, kind: str) -> None:
+    async def body(scene: Scene, _provider: Provider) -> None:
+        context, desired = scene.env.context, {"subscriptions": {"api": scene.api, "renewal_claims": True}}
+        scene.store_login(login_of(kind, "1"), 1)
+        refuse(scene, "signature_invalid")
+        with pytest.raises(cache.RecordRefused):
+            await scene.notice()
+        assert list(cache.refused(context)) == [(ALICE, scene.record_kind)]
+        scene.store_login(login_of(kind, "new"), 1)
+        assert await subscriptions.fetch(context, scene.id, scene.record_kind) is not None
+        assert cache.refused(context) == {}
+        assert cache.unread(context) == {ALICE}  # the login cached under the owner is still the one before it
+        await unopened.refused(context, desired, {ALICE}, NOW + POLL_S)
+        assert (await reported(scene), unopened._failing(context)) == ([], {})
+
+    run(store_dsn, kind, ALICE, body)
+
+
+@pytest.mark.parametrize("kind", sorted(SUBSCRIPTION_KINDS))
+@pytest.mark.parametrize("later", ["verified", "refused"])
+def test_the_order_in_which_two_fetches_began_decides_not_the_one_in_which_they_ended(kind: str, later: str) -> None:
+    """The fetch under the owner began first and ends last, after the one by the record's ID found another login."""
+    context = type("Context", (), {})()
+    former = make_record({"token": "former"}, kind=kind)
+    record_id = former["header"]["id"]
+    present = make_record({"token": "present"}, kind=kind, record_id=record_id)
+    first, second, third = (cache.Asked(order, NOW + order) for order in (1, 2, 3))
+    if later == "verified":
+        cache.answered(context, record_id, record_id, kind, second)
+    else:
+        cache.note_refused(context, record_id, ALICE, kind, present, code="signature_invalid", asked=second)
+    kept = dict(cache.refused(context))
+    cache.note_refused(context, ALICE, ALICE, kind, former, code="signature_invalid", asked=first)
+    assert (cache.refused(context), cache.unread(context)) == (kept, {ALICE})
+    cache.note_refused(context, ALICE, ALICE, kind, present, code="signature_invalid", asked=third)
+    assert cache.refused(context)[ALICE, kind].at == third.at
 
 
 @EVERY_LOGIN

@@ -18,7 +18,7 @@ import httpx
 import pytest
 
 from agent_doubles.login_cli import codes
-from agent_platform import claude
+from agent_platform import claude, subaddresses, subscriptions
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 from agent_platform.state import Home
@@ -61,6 +61,17 @@ def stored_body(hub: HubFake, user: User, kind: str = claude.KIND) -> dict[str, 
     return body
 
 
+def _told(record_id: str, use: object = "own_sessions") -> dict[str, Any]:
+    """What an answer says of the record that holds the login (`claude._whom`)."""
+    step = f"agent-platform subscriptions use --id {record_id} --org <org_id>"
+    return {"subscription_id": record_id, "use": use, "next": step}
+
+
+def _first_id(hub: HubFake, user: User) -> str:
+    """The ID of the record `claude connect` created."""
+    return str(hub.credentials[(user.id, claude.KIND)]["record"]["header"]["id"])
+
+
 def _sent_address(hub: HubFake, user: User) -> str:
     """The address the last write brought for its owner beside the record (ADR-1892 section 6e)."""
     sent = hub.addresses[(user.id, claude.KIND)]["address"]
@@ -88,6 +99,7 @@ def test_connect_from_the_keychain(tool: Tool, hub: HubFake, account: User) -> N
     assert _sent_address(hub, account) == LOCAL_ADDRESS
     assert set(body) == {"token", "email", "kind", "expires_at"}
     assert TOKEN not in json.dumps(document)
+    assert document | _told(_first_id(hub, account)) == document  # whom the new record serves
     no_canary_anywhere(tool, hub, document)
     log = tool.security_log.read_text()
     assert "find-generic-password -s Claude Code-credentials" in log
@@ -165,6 +177,7 @@ def test_sync_stores_only_changes(tool: Tool, hub: HubFake, account: User) -> No
         "kind": "login_token",
         "expires_at": stored_body(hub, account)["expires_at"],
         "email": LOCAL_ADDRESS,
+        **_told(_first_id(hub, account)),
     }
     tool.claude_keychain(login(token=TOKEN + "b"))
     document = tool.run("claude", "sync")[1]
@@ -594,6 +607,7 @@ def test_connect_stores_the_address_the_profile_names(
         "kind": "login_token",
         "expires_at": None,
         "email": ADDRESS,
+        **_told(_first_id(hub, account)),
     }
     assert len(profile.requests) == 1
     no_canary_anywhere(tool, hub, document, listed)
@@ -682,6 +696,7 @@ def test_the_same_token_is_not_written_again_without_an_address(
             "kind": "login_token",
             "expires_at": None,
             "email": None,
+            **_told(_first_id(hub, account)),
         }
     assert hub.credentials[(account.id, claude.KIND)]["record"]["header"]["version"] == 1
     # a new token of that account is refused: no record is written without an address
@@ -720,6 +735,7 @@ def test_a_kept_setup_token_names_its_address(tool: Tool, hub: HubFake, account:
         "kind": "login_token",
         "expires_at": None,
         "email": ADDRESS,
+        **_told(_first_id(hub, account)),
     }
 
 
@@ -756,6 +772,7 @@ def test_a_login_without_a_primary_record_goes_into_the_own_record_that_holds_it
     tool.claude_keychain(login(token=TOKEN + "b"))
     document = tool.run("claude", command)[1]
     assert (document["stored"], document["version"], document["email"]) == (True, 2, LOCAL_ADDRESS.upper())
+    assert document | _told(held, CHOSEN["use"]) == document
     [put] = state_of(hub).puts
     assert put["expected_sig"] == read
     assert not {"address", "addresses"} & set(put)  # the account stays, and with it the stored addresses
@@ -769,12 +786,86 @@ def test_a_login_without_a_primary_record_goes_into_the_own_record_that_holds_it
 
 
 def test_the_same_token_is_not_written_into_the_own_record_again(tool: Tool, hub: HubFake, account: User) -> None:
-    held = _own(hub, account)
+    held = _own(hub, account, use=None)
     tool.claude_keychain(login())
     document = tool.run("claude", "sync")[1]
     assert (document["stored"], document["reason"], document["email"]) == (False, "unchanged", LOCAL_ADDRESS)
+    assert document | _told(held, {"pool": False, "orgs": []}) == document  # only measured: it serves no session
     assert state_of(hub).records[held]["record"]["header"]["version"] == 1
     assert (account.id, claude.KIND) not in hub.credentials
+
+
+def _unlisted(hub: HubFake, account: User, **fields: object) -> str:
+    """An own record the hub leaves out of the list, before its first measurement or of an account nobody names: only
+    `own_addresses` names it."""
+    held = _own(hub, account, **fields)
+    entry = {"id": held, "kind": claude.KIND, "version": 1, "address": None, "owner_due": True}
+    state_of(hub).own_addresses = [{**entry, "sealed": [], "due": []}]
+    state_of(hub).unlisted.add(held)
+    return held
+
+
+def test_a_login_goes_into_the_own_record_the_hub_does_not_list(tool: Tool, hub: HubFake, account: User) -> None:
+    held = _unlisted(hub, account)
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert (document["reason"], document["subscription_id"]) == ("unchanged", held)
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    document = tool.run("claude", "connect")[1]
+    assert (document["stored"], document["version"], document["subscription_id"]) == (True, 2, held), document
+    assert stored(hub, account, held)["token"] == TOKEN + "b"
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def test_sync_waits_for_the_account_of_an_own_record_the_hub_does_not_list(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    held = _unlisted(hub, account)
+    body = {"token": "other-" + "o" * 30, "email": None, "kind": "setup_token"}
+    state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["reason"]) == (False, claude.OWN_UNREADABLE)
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+def test_watch_reports_an_own_record_of_an_unknown_account_once(  # noqa: PLR0917
+    tool: Tool,
+    hub: HubFake,
+    account: User,
+    profile: Profile,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The login waits without a request to the provider in every round: one per token and `ASK_AGAIN_S`."""
+    monkeypatch.setattr(claude, "time", SimpleNamespace(time=time.time, sleep=lambda seconds: None))
+    held = _own(hub, account)
+    body = {"token": "other-" + "o" * 30, "email": None, "kind": "setup_token"}
+    state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    tool.claude_keychain(login())
+    assert tool.run("claude", "watch", "--iterations", "3")[1] == {"ok": True, "runs": 3, "stored": 0}
+    assert len(profile.requests) == 1
+    assert capsys.readouterr().err.count("claude sync waits (own_unreadable)") == 1
+    half = str(claude.ASK_AGAIN_S // 2)
+    assert tool.run("claude", "watch", "--interval", half, "--iterations", "4")[1]["stored"] == 0
+    assert len(profile.requests) == 3  # rounds 1 and 3
+    assert capsys.readouterr().err.count("claude sync waits (own_unreadable)") == 1
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+@pytest.mark.parametrize("command", ["sync", "connect"])
+def test_the_local_address_of_another_account_keeps_no_login_out(
+    tool: Tool, hub: HubFake, account: User, profile: Profile, command: str
+) -> None:
+    """The local file names the account of an own setup token, the provider another one for the token: the login is no
+    copy of that record and is stored."""
+    held = _own(hub, account, kind="setup_token", token="kept-" + "k" * 30)
+    profile.answer = _profile_of(OTHER_ACCOUNT)
+    tool.claude_keychain(login())
+    document = tool.run("claude", command)[1]
+    assert (document["stored"], document["email"]) == (True, ADDRESS), document
+    assert stored_body(hub, account)["token"] == TOKEN
+    assert state_of(hub).records[held]["record"]["header"]["version"] == 1
 
 
 @pytest.mark.parametrize(("kind", "refresh"), [("setup_token", None), ("oauth_login", "kept-refresh")])
@@ -790,7 +881,8 @@ def test_an_own_record_of_another_login_is_kept_unless_replace(  # noqa: PLR0917
             "setup_token_kept",
             LOCAL_ADDRESS,
         )
-    assert profile.requests == []  # settled without a request to the provider in every round of `watch`
+        assert document["subscription_id"] == held
+    assert len(profile.requests) == 2  # the address is compared once the provider was asked, by each command
     assert stored(hub, account, held)["kind"] == kind
     assert tool.run("claude", "sync", "--replace")[1]["stored"] is True
     body = stored(hub, account, held)
@@ -877,33 +969,289 @@ def test_a_login_no_own_record_holds_is_stored_as_a_new_one(tool: Tool, hub: Hub
 
 
 @pytest.mark.parametrize("command", ["sync", "connect"])
-def test_an_own_record_without_an_address_gets_it_sealed_in_the_same_write(
+def test_an_own_record_without_an_address_gets_it_sealed_with_the_login_that_names_it(
     tool: Tool, hub: HubFake, account: User, profile: Profile, command: str
 ) -> None:
-    """No subscription is stored without its address (ADR-1892 section 6e): the write that names it in the record also
-    brings it sealed for the user and for every organization of the user."""
+    """No subscription is stored without its address (ADR-1892 section 6e): the write of the login that names it brings
+    it sealed for the user and for every organization of the user, and nothing is stored beside the record before."""
     acme = team(tool, "Acme")
     held = _own(hub, account, use={"pool": False, "orgs": [acme]})
     body = {**stored(hub, account, held), "email": None}
-    state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    record = state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
     tool.claude_keychain(login())
     # `sync` writes the unchanged token only once the provider names its account
     assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
-    assert state_of(hub).puts == []
+    assert (state_of(hub).puts, state_of(hub).address_puts) == ([], [])
     profile.answer = _profile_of(ACCOUNT)
     document = tool.run("claude", command)[1]
     assert (document["stored"], document["version"], document["email"]) == (True, 2, ADDRESS)
     assert stored(hub, account, held)["email"] == ADDRESS
     [put] = state_of(hub).puts
-    epoch, blob = put["address"]["epoch"], put["address"]["sealed"]
-    key = account.cred_keys[epoch]
-    assert open_owner_address(key, owner_id=account.id, epoch=epoch, record_id=held, sealed=blob) == ADDRESS
+    assert (put["expected_version"], put["expected_sig"]) == (1, record["sig"])
+    assert _own_address(account, held, put) == ADDRESS
     opened = dict(_opened_for(tool, held, item) for item in put["addresses"])
     assert acme in opened  # beside the person's own organization
     assert opened == {org.id: ADDRESS for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
     assert tool.run("claude", "sync")[1]["reason"] == "unchanged"
-    assert len(state_of(hub).puts) == 1
+    assert (len(state_of(hub).puts), state_of(hub).address_puts) == (1, [])
     assert (account.id, claude.KIND) not in hub.credentials
+
+
+def _own_address(account: User, held: str, put: dict[str, Any]) -> str:
+    """The address a write of the record `held` brings for its owner."""
+    epoch, blob = put["address"]["epoch"], put["address"]["sealed"]
+    key = account.cred_keys[epoch]
+    return open_owner_address(key, owner_id=account.id, epoch=epoch, record_id=held, sealed=blob)
+
+
+KEPT_ADDRESS = "kept@example.com"
+"""The address the hub keeps beside an own record whose body names none."""
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_an_unverified_local_address_never_replaces_the_one_the_hub_keeps(
+    tool: Tool, hub: HubFake, account: User, refused: bool
+) -> None:
+    """Review 2 of #4243, finding 1: the provider refuses the profile, so the local address may be another account's.
+    Before the login is stored only the missing addresses are added, with the address the hub keeps, and a refused login
+    leaves every stored one as it was."""
+    acme = team(tool, "Acme")
+    held = _own(hub, account)
+    body = {**stored(hub, account, held), "email": None}
+    record = state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    _keeps(hub, account, held, KEPT_ADDRESS, stored_for=acme)
+    state_of(hub).refuse_put = refused
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", "connect")
+    [missing] = state_of(hub).address_puts
+    assert (missing["version"], missing["sig"], "address" in missing) == (1, record["sig"], False)
+    opened = dict(_opened_for(tool, held, item) for item in missing["addresses"])
+    member = {org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
+    assert (opened, acme in member) == (dict.fromkeys(member - {acme}, KEPT_ADDRESS), True)
+    [put] = state_of(hub).puts
+    assert not {"address", "addresses"} & set(put)  # the hub keeps every stored address
+    if refused:
+        assert (code, document["hub_error"]) == (1, "forbidden")
+        assert state_of(hub).records[held]["record"] == record
+    else:
+        assert (document["stored"], document["version"], document["email"]) == (True, 2, KEPT_ADDRESS), document
+        assert stored(hub, account, held)["email"] == KEPT_ADDRESS
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_a_verified_other_address_goes_only_with_the_login_that_brings_it(
+    tool: Tool, hub: HubFake, account: User, profile: Profile, refused: bool
+) -> None:
+    """Review 2 of #4243, finding 1: the stored address is replaced by the write of the login itself or not at all."""
+    held = _own(hub, account)
+    body = {**stored(hub, account, held), "email": None}
+    record = state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    _keeps(hub, account, held, KEPT_ADDRESS)
+    state_of(hub).refuse_put = refused
+    profile.answer = _profile_of(ACCOUNT)
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", "connect")
+    [put] = state_of(hub).puts
+    assert (state_of(hub).address_puts, _own_address(account, held, put)) == ([], ADDRESS)
+    if refused:
+        assert (code, document["hub_error"]) == (1, "forbidden")
+        assert state_of(hub).records[held]["record"] == record
+    else:
+        assert (document["stored"], document["version"], document["email"]) == (True, 2, ADDRESS), document
+        assert stored(hub, account, held)["email"] == ADDRESS
+
+
+def test_an_unchanged_login_whose_address_cannot_be_verified_names_its_record(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """Review 2 of #4243, finding 5: the answer names the record that holds the login, whom it serves and the command
+    that changes that, as every other answer about it."""
+    held = _own(hub, account)
+    body = {**stored(hub, account, held), "email": None}
+    state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    _keeps(hub, account, held, KEPT_ADDRESS)
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert (document["stored"], document["reason"], document["email"]) == (False, "unchanged", KEPT_ADDRESS)
+    assert document | _told(held, CHOSEN["use"]) == document
+    assert (state_of(hub).puts, state_of(hub).address_puts) == ([], [])
+    assert (account.id, claude.KIND) not in hub.credentials
+
+
+MANY = [f"01930001-0000-7000-8000-{index:012x}" for index in range(1, subaddresses.MAX_WRITE + 2)]
+"""The organizations of a user who is a member of one more than a single request names."""
+
+
+@pytest.fixture
+def many_orgs(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The user is a member of `MANY` and holds the member key of each."""
+    monkeypatch.setattr(subaddresses, "own_orgs", lambda _account: list(MANY))
+    monkeypatch.setattr(subaddresses, "_epoch", lambda _account, _org: 1)
+    monkeypatch.setattr(subaddresses.Opener, "key", lambda _opener, _org, _epoch: bytes(range(32)))
+    return MANY
+
+
+def _nameless(hub: HubFake, account: User) -> str:
+    """An own record of the local login's token that names no address, stored sealed for the last of `MANY` before."""
+    held = _own(hub, account)
+    body = {**stored(hub, account, held), "email": None}
+    state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held)
+    state_of(hub).sealed[held] = {MANY[-1]}
+    return held
+
+
+def test_an_address_reaches_every_organization_beyond_one_request(
+    tool: Tool, hub: HubFake, account: User, profile: Profile, many_orgs: list[str]
+) -> None:
+    held = _nameless(hub, account)
+    profile.answer = _profile_of(ACCOUNT)
+    tool.claude_keychain(login())
+    document = tool.run("claude", "connect")[1]
+    assert (document["stored"], document["version"], document["email"]) == (True, 2, ADDRESS), document
+    assert state_of(hub).sealed[held] == set(many_orgs)
+    [put], [rest] = state_of(hub).puts, state_of(hub).address_puts
+    assert (len(put["addresses"]), "address" in put) == (subaddresses.MAX_WRITE, True)
+    assert (len(rest["addresses"]), "address" in rest) == (1, False)
+
+
+def test_an_organization_that_misses_the_address_of_a_stored_login_is_named(
+    tool: Tool, hub: HubFake, account: User, profile: Profile, many_orgs: list[str]
+) -> None:
+    held = _nameless(hub, account)
+    state_of(hub).refuse_addresses = 1
+    profile.answer = _profile_of(ACCOUNT)
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", "connect")
+    assert (code, document["error"], document["reason"]) == (1, "hub_refused", "addresses_incomplete")
+    assert document["addresses_incomplete"] == _due(held, "forbidden", many_orgs[subaddresses.MAX_WRITE :])
+    assert document | _said(held, ADDRESS, version=2, use=CHOSEN["use"]) == document
+    assert stored(hub, account, held)["email"] == ADDRESS
+
+
+def _due(record_id: str, cause: str, orgs: list[str]) -> list[dict[str, Any]]:
+    """`addresses_incomplete` of a login whose address did not reach `orgs`."""
+    return [{"id": record_id, "orgs": orgs, "cause": cause}]
+
+
+def _said(record_id: str, email: str, *, version: int, use: object, kind: str = "login_token") -> dict[str, Any]:
+    """What the refusal says of the stored login all the same, as a successful answer does."""
+    return {
+        "stored": True,
+        "subscription_id": record_id,
+        "version": version,
+        "email": email,
+        "use": use,
+        "kind": kind,
+    }
+
+
+def test_watch_counts_a_login_whose_address_is_still_due_as_stored(
+    tool: Tool, hub: HubFake, account: User, many_orgs: list[str], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Hint of Review 1 of #4258: the login is stored, so the service neither counts it as failed nor says so."""
+    state_of(hub).refuse_addresses = 1
+    tool.claude_keychain(login())
+    capsys.readouterr()
+    assert tool.run("claude", "watch", "--iterations", "1")[1] == {"ok": True, "runs": 1, "stored": 1}
+    said = capsys.readouterr().err
+    assert "claude sync stored the login; only its address is still due for 1 of your organizations (forbidden)" in said
+    assert ("claude sync failed" in said, "agent-platform subscriptions addresses" in said) == (False, True)
+    assert (stored_body(hub, account)["token"], len(many_orgs)) == (TOKEN, subaddresses.MAX_WRITE + 1)
+
+
+@pytest.mark.parametrize("command", ["sync", "setup-token"])
+def test_a_stored_primary_login_whose_address_is_still_due_names_its_result(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, many_orgs: list[str], command: str
+) -> None:
+    async def token(*_args: object) -> str:
+        return "new-" + "n" * 30
+
+    monkeypatch.setattr(claude, "claude_program", lambda _environ: "claude")
+    monkeypatch.setattr(claude, "_run_setup_token", token)
+    state_of(hub).refuse_addresses = 1
+    tool.claude_keychain(login())
+    named = ("--email", LOCAL_ADDRESS) if command == "setup-token" else ()
+    code, document = tool.run("claude", command, *named)
+    assert (code, document["reason"]) == (1, "addresses_incomplete")
+    held, kind = _first_id(hub, account), "login_token" if command == "sync" else "setup_token"
+    assert document["addresses_incomplete"] == _due(held, "forbidden", many_orgs[subaddresses.MAX_WRITE :])
+    assert document | _said(held, LOCAL_ADDRESS, version=1, use="own_sessions", kind=kind) == document
+
+
+def test_a_record_renamed_before_its_remaining_addresses_names_what_is_due(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, profile: Profile, many_orgs: list[str]
+) -> None:
+    """Review 2 of #4243, finding 3: a rename between the write of the login and the remaining addresses advances the
+    signature, so the hub refuses them; what the hub names due of the renamed record is reported, never taken for
+    done."""
+    held, missing = _nameless(hub, account), many_orgs[subaddresses.MAX_WRITE :]
+    write = subaddresses._put
+
+    def renamed(*args: Any) -> Any:
+        body = {**stored(hub, account, held), "name": "Renamed"}
+        state_of(hub).records[held]["record"] = sealed(hub, account, body, record_id=held, version=3)
+        entry = {"id": held, "kind": claude.KIND, "version": 3, "sealed": [], "due": missing}
+        state_of(hub).own_addresses = [{**entry, "address": None, "owner_due": False}]
+        return write(*args)
+
+    monkeypatch.setattr(subaddresses, "_put", renamed)
+    profile.answer = _profile_of(ACCOUNT)
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", "connect")
+    assert (code, document["reason"]) == (1, "addresses_incomplete")
+    assert document["addresses_incomplete"] == _due(held, "version_conflict", missing)
+    assert not set(missing) & state_of(hub).sealed[held]
+
+
+@pytest.mark.parametrize("refused", [False, True])
+def test_the_primary_record_reaches_every_organization_beyond_one_request(
+    tool: Tool, hub: HubFake, account: User, many_orgs: list[str], refused: bool
+) -> None:
+    """The write by the kind brings the address and ends the ones stored before; the organizations it cannot name
+    follow, bound to the record just written."""
+    state_of(hub).refuse_addresses = 1 if refused else 0
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", "connect")
+    record = hub.credentials[(account.id, claude.KIND)]["record"]
+    assert len(state_of(hub).kind_puts[-1]["addresses"]) == subaddresses.MAX_WRITE
+    [rest] = state_of(hub).address_puts
+    assert (rest["version"], rest["sig"], "address" in rest) == (1, record["sig"], False)
+    assert [item["org_id"] for item in rest["addresses"]] == many_orgs[subaddresses.MAX_WRITE :]
+    if refused:
+        assert (code, document["error"], document["reason"]) == (1, "hub_refused", "addresses_incomplete")
+        missing, record_id = many_orgs[subaddresses.MAX_WRITE :], record["header"]["id"]
+        assert document["addresses_incomplete"] == _due(record_id, "forbidden", missing)
+        assert "subscriptions addresses" in document["next"]
+    else:
+        assert (code, document["stored"]) == (0, True)
+
+
+@pytest.mark.parametrize("primary", [True, False])
+def test_an_organization_whose_member_key_is_missing_is_named_after_the_login(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, profile: Profile, primary: bool
+) -> None:
+    """Review 1 of #4258: with two organizations the write names the one whose key is here and ends the address stored
+    for the other. The login is stored, and the command says which organization lacks the address and why."""
+    reached, missing = MANY[0], MANY[-1]
+    monkeypatch.setattr(subaddresses, "own_orgs", lambda _account: [reached, missing])
+    monkeypatch.setattr(subaddresses, "_epoch", lambda _account, _org: 1)
+    keys = {reached: bytes(range(32))}
+    monkeypatch.setattr(subaddresses.Opener, "key", lambda _opener, org, _epoch: keys.get(org))
+    held = None if primary else _nameless(hub, account)
+    profile.answer = _profile_of(ACCOUNT)
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", "connect")
+    assert (code, document["error"], document["reason"]) == (1, "hub_refused", "addresses_incomplete")
+    assert document["addresses_incomplete"] == _due(held or _first_id(hub, account), "no_key", [missing])
+    assert "subscriptions addresses" in document["next"]
+    assert state_of(hub).address_puts == []
+    [put] = state_of(hub).kind_puts if held is None else state_of(hub).puts
+    assert ([item["org_id"] for item in put["addresses"]], "address" in put) == ([reached], True)
+    if held is None:
+        assert stored_body(hub, account)["token"] == TOKEN
+    else:
+        assert (stored(hub, account, held)["email"], state_of(hub).sealed[held]) == (ADDRESS, {reached})
 
 
 @pytest.mark.parametrize("unknown", ["address", "key"])
@@ -947,22 +1295,89 @@ def _known_by_the_hub(hub: HubFake, account: User, kind: str) -> str:
     """An own record whose body names no address, while the hub keeps the one of its account beside it."""
     body = {"token": "other-" + "o" * 30, "email": None, "kind": kind}
     held = add(hub, account.id, sealed(hub, account, body))
-    text = seal_owner_address(
-        account.cred_keys[1], owner_id=account.id, epoch=1, record_id=held, email=LOCAL_ADDRESS.upper()
-    )
-    entry = {"id": held, "kind": claude.KIND, "version": 1, "sealed": [], "due": []}
-    state_of(hub).own_addresses = [{**entry, "address": {"epoch": 1, "sealed": text}, "owner_due": False}]
+    _keeps(hub, account, held, LOCAL_ADDRESS.upper())
     return held
+
+
+def _keeps(hub: HubFake, account: User, held: str, email: str, *, stored_for: str | None = None) -> None:
+    """The hub keeps `email` beside the record `held` at version 1, also for the organization `stored_for`."""
+    text = seal_owner_address(account.cred_keys[1], owner_id=account.id, epoch=1, record_id=held, email=email)
+    orgs = [] if stored_for is None else [{"org_id": stored_for, "epoch": 1, "sealed": "x"}]
+    entry = {"id": held, "kind": claude.KIND, "version": 1, "sealed": orgs, "due": []}
+    state_of(hub).own_addresses = [{**entry, "address": {"epoch": 1, "sealed": text}, "owner_due": False}]
+
+
+@pytest.mark.parametrize("moment", [(1, "after"), (2, "before"), (2, "after")])
+def test_the_address_of_a_deleted_record_does_not_name_the_one_created_again(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, moment: tuple[int, str]
+) -> None:
+    """The record is deleted and created again under its ID at version 1 for another account, and its body names no
+    address: after the first list, so before it is fetched, and around the second list. The address of the record before
+    never leads the login into the new one."""
+    held = _known_by_the_hub(hub, account, "login_token")
+    other = {"token": "another-" + "a" * 30, "email": None, "kind": "login_token"}
+    again = sealed(hub, account, other, record_id=held)
+    lists: list[int] = []
+    read = subscriptions.listing
+
+    def listing(*args: Any, **options: Any) -> Any:
+        lists.append(len(lists) + 1)
+        if moment == (len(lists), "before"):
+            replace()
+        answer = read(*args, **options)
+        if moment == (len(lists), "after"):
+            replace()
+        return answer
+
+    def replace() -> None:
+        state_of(hub).records[held]["record"] = again
+        _keeps(hub, account, held, "other@example.com")
+
+    monkeypatch.setattr(subscriptions, "listing", listing)
+    tool.claude_keychain(login())
+    document = tool.run("claude", "sync")[1]
+    assert document["stored"] is True, document
+    assert document["subscription_id"] != held
+    assert state_of(hub).records[held]["record"] == again
+    assert (state_of(hub).puts, state_of(hub).address_puts) == ([], [])
+    assert stored_body(hub, account)["token"] == TOKEN
+    assert len(lists) == (2 if moment[0] == 1 else 4)  # a changed record is compared again from the start
+
+
+def test_a_hub_that_does_not_compare_the_signature_stores_nothing(
+    tool: Tool, hub: HubFake, account: User, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The hub refuses the unknown field, and the record is created again for another account before the tool answers:
+    the login is never sent without the signature, which would replace that account's."""
+    held = _own(hub, account)
+    other = {"token": "other-" + "o" * 30, "email": "other@example.com", "kind": "login_token"}
+    again = sealed(hub, account, other, record_id=held)
+    found = state_of(hub)
+    found.knows_signature = False
+    found.refused_field = lambda: found.records[held].update(record=again)
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    code, document = tool.run("claude", "sync")
+    assert (code, document["error"], document["reason"]) == (1, "hub_refused", "signature_hub_outdated")
+    assert "must be updated first" in document["next"]
+    assert ["expected_sig" in put for put in found.puts] == [True]
+    assert found.records[held]["record"] == again
+    assert (account.id, claude.KIND) not in hub.credentials
+    # the service names the reason in its line as well
+    found.records[held]["record"] = sealed(hub, account, {**other, "email": LOCAL_ADDRESS}, record_id=held)
+    capsys.readouterr()
+    assert tool.run("claude", "watch", "--iterations", "1")[1]["stored"] == 0
+    assert "claude sync failed: hub_refused (signature_hub_outdated)" in capsys.readouterr().err
 
 
 def test_an_own_record_is_found_by_the_address_the_hub_keeps(
     tool: Tool, hub: HubFake, account: User, profile: Profile
 ) -> None:
-    held = _known_by_the_hub(hub, account, "login_token")
+    held, kept = _known_by_the_hub(hub, account, "login_token"), LOCAL_ADDRESS.upper()
     tool.claude_keychain(login())
     document = tool.run("claude", "sync")[1]
-    assert (document["stored"], document["version"], document["email"]) == (True, 2, LOCAL_ADDRESS), document
-    assert (stored(hub, account, held)["token"], stored(hub, account, held)["email"]) == (TOKEN, LOCAL_ADDRESS)
+    # the address the hub keeps stands before the one of the local login, which the provider did not confirm
+    assert (document["stored"], document["version"], document["email"]) == (True, 2, kept), document
+    assert (stored(hub, account, held)["token"], stored(hub, account, held)["email"]) == (TOKEN, kept)
     assert len(profile.requests) == 1
     assert (account.id, claude.KIND) not in hub.credentials
 
@@ -974,7 +1389,7 @@ def test_a_kept_setup_token_is_found_by_the_address_the_hub_keeps(
     tool.claude_keychain(login())
     document = tool.run("claude", "sync")[1]
     assert (document["reason"], document["email"]) == ("setup_token_kept", LOCAL_ADDRESS.upper())
-    assert (profile.requests, state_of(hub).puts) == ([], [])
+    assert (len(profile.requests), state_of(hub).puts) == (1, [])
     assert stored(hub, account, held)["kind"] == "setup_token"
     assert (account.id, claude.KIND) not in hub.credentials
 

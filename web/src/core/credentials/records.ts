@@ -22,10 +22,11 @@
 //   `contracts/credentials/<kind>.json` allows it (`params_invalid` otherwise).
 // - `putCredential`: `PUT /v1/me/credentials/{kind}` with `expected_version` (0 = create; an update keeps the stored
 //   record ID, HUB-13); a `409 version_conflict` (another browser or device wrote in between) is retried once with
-//   the stored version. A subscription's record is stored only with its account's address in the same request
-//   (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent. A new token of the
-//   second agent program's subscription keeps the owner's words of the record it replaces (`withKept`, PR-3381), as
-//   every login on a device does.
+//   the stored version, only over the record that was read first (`ReadFirst`): another one in its place is
+//   `version_conflict`, and nothing is written. A subscription's record is stored only with its account's address in
+//   the same request (`address.ts`, ADR-1892 section 6e): `address_required` without one, and nothing is sent. A new
+//   token of a subscription of either kind keeps the owner's words and the mailbox of the record it replaces
+//   (`withKept`, PR-3381), as every login on a device does.
 // - `deleteCredential`: `DELETE /v1/me/credentials/{kind}`; `404` counts as done.
 // - `loadCredentials`: the list (`GET /v1/me/credentials`) with every record opened and summarized, into the
 //   `credentials` slice.
@@ -55,7 +56,7 @@ import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kind
 import { putKnown } from '../subscriptions/newer';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
-import { isContractUse, type SubscriptionUse } from './use';
+import { hasWords, isContractUse, soleUse, type SubscriptionUse } from './use';
 
 export type CredentialKind =
   | 'github'
@@ -166,15 +167,29 @@ export interface MailboxBody {
 }
 
 /** `setup_token`: a long-lived token of `claude setup-token`; `login_token`: the access token of the local Claude Code
- *  login, transferred by the user's agent tool, with its expiry (ADR-056 section 7). */
-export const SUBSCRIPTION_ORIGINS = ['setup_token', 'login_token'] as const;
+ *  login, transferred by the user's agent tool, with its expiry (ADR-056 section 7); `oauth_login`: the full login a
+ *  device made (ADR-092). */
+export const SUBSCRIPTION_ORIGINS = ['setup_token', 'login_token', 'oauth_login'] as const;
 export type SubscriptionOrigin = (typeof SUBSCRIPTION_ORIGINS)[number];
 
+/** The subscription login of the first agent program (`contracts/credentials/claude_subscription.json`): a token its
+ *  owner pasted or, as `oauth_login`, the login a device made and renews; no token once it needs a new login. `name`,
+ *  `note`, `use` and `mailbox` are the owner's, as in the second program's body (`ProgramSubscriptionBody`). */
 export interface SubscriptionBody {
-  readonly token: string;
+  readonly token?: string;
   readonly email: string | null;
   readonly kind: SubscriptionOrigin;
   readonly expires_at?: string;
+  readonly refresh_token?: string;
+  readonly scopes?: readonly string[];
+  readonly subscription_type?: string;
+  readonly rate_limit_tier?: string;
+  readonly relogin?: 'renewal_refused';
+  readonly name?: string;
+  readonly note?: string;
+  readonly use?: SubscriptionUse;
+  /** The subscription's own mailbox for the automatic login (`isOwnMailbox`). */
+  readonly mailbox?: unknown;
 }
 
 /** The user's personal harness rules (ADR-344): Markdown loaded into every new session of the user. */
@@ -338,15 +353,41 @@ export function programSubscriptionBody(token: string, expiresAt: string): Progr
   return isProgramSubscriptionBody(body) ? body : null;
 }
 
+const matches =
+  (pattern: RegExp) =>
+  (found: unknown): boolean =>
+    typeof found === 'string' && pattern.test(found);
+const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const SCOPE_RE = /^[a-z_:]{1,64}$/;
+const MAX_SCOPES = 32;
+
+/** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
+ *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
+const SUBSCRIPTION_CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
+  token: matches(PRINTABLE_RE),
+  email: (value) => value === null || isEmail(value),
+  kind: (value) => (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value),
+  expires_at: isHeaderTime,
+  refresh_token: matches(PRINTABLE_RE),
+  scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
+  subscription_type: matches(PLAN_RE),
+  rate_limit_tier: matches(PLAN_RE),
+  relogin: (value) => value === 'renewal_refused',
+  name: isLabelText(64),
+  note: isLabelText(500),
+  use: isContractUse,
+  mailbox: isOwnMailbox,
+};
+
+/** A body of `contracts/credentials/claude_subscription.json`, of the primary and of a further subscription alike: the
+ *  required fields, no field the contract does not name and each field as `SUBSCRIPTION_CONTRACT` checks it. The one
+ *  check of the contract in this client. */
 export const isSubscriptionBody = (value: unknown): value is SubscriptionBody =>
   isRecord(value) &&
-  (Object.hasOwn(value, 'expires_at')
-    ? keysAre(value, ['token', 'email', 'kind', 'expires_at']) && isHeaderTime(value.expires_at)
-    : keysAre(value, ['token', 'email', 'kind'])) &&
-  typeof value.token === 'string' &&
-  PRINTABLE_RE.test(value.token) &&
-  (value.email === null || isEmail(value.email)) &&
-  (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value.kind);
+  ['email', 'kind'].every((key) => Object.hasOwn(value, key)) &&
+  Object.entries(value).every(
+    ([key, found]) => Object.hasOwn(SUBSCRIPTION_CONTRACT, key) && SUBSCRIPTION_CONTRACT[key]!(found),
+  );
 
 /** The DFX debug sign-in (ADR-110 section 2): wallet address, signature, API URL and the release to workgroups. */
 export interface DfxDebugBody {
@@ -543,7 +584,8 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'openai_subscription':
     case 'claude_subscription': {
       const login = value as unknown as SubscriptionBody | ProgramSubscriptionBody;
-      const relogin = 'relogin' in login ? (login.relogin ?? null) : null;
+      // the first program's record says no reason after a logout: it holds no token
+      const relogin = login.relogin ?? (login.token === undefined ? 'logged_out' : null);
       return {
         kind,
         email: bodyEmail(kind, value),
@@ -813,22 +855,24 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
   return entries;
 }
 
-/** What a new login keeps of the record it replaces, by kind: its owner's words, as on a device (`KEPT` in
- *  `agent_runner.credentials.subscriptions`). The account's address is the one the new token names,
- *  never the replaced record's. */
-const KEPT: Partial<Record<CredentialKind, readonly string[]>> = { openai_subscription: ['name', 'note', 'use'] };
+/** What a new login of either subscription kind keeps of the record it replaces: its owner's words and its own mailbox,
+ *  as on a device (`KEPT` in `agent_runner.credentials.subscriptions`). The account's address is the one the new token
+ *  names, never the replaced record's. */
+const KEPT: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 
-/** `body` with the words of the stored record it replaces (`KEPT`). A record that does not open is replaced, as a
- *  device's login does it, unless only a missing log keeps it closed: then nothing is stored, so no word is lost. */
+/** `body` with the words of the stored record it replaces (`KEPT`), and with the permission of its `owner` for the own
+ *  sessions when it then has a name or a note and no use: the user stores this login for them. A record that
+ *  does not open is replaced, as a device's login does it, unless only a missing log keeps it closed: then nothing is
+ *  stored, so no word is lost. */
 async function withKept(
   context: RequestsContext,
   kind: CredentialKind,
+  owner: string,
   body: unknown,
   stored: unknown,
   keys: readonly OwnKey[],
 ): Promise<unknown> {
-  const names = KEPT[kind];
-  if (names === undefined || stored === null) return body;
+  if (!isSubscriptionKind(kind) || stored === null) return body;
   let previous: unknown;
   try {
     previous = (await openRecord(context, kind, stored, keys)).body;
@@ -838,16 +882,44 @@ async function withKept(
     if (openCode(error) === 'author_not_writer' && logsIncomplete(orgs, ids)) throw error;
     return body;
   }
-  const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => names.includes(name));
-  return { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
+  const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => KEPT.includes(name));
+  const whole: Record<string, unknown> = { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
+  return hasWords(whole) && !('use' in whole) ? { ...whole, use: soleUse(owner) } : whole;
 }
 
-async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
+/** The record a write read first, over all its attempts: a later attempt that finds another record in its place is
+ *  `version_conflict` and writes nothing, since this write was never meant for that one. One that finds none creates. */
+export class ReadFirst {
+  private first: unknown = undefined;
+
+  /** `id`: the ID of the record this attempt read, null without one. */
+  hold(id: unknown): void {
+    if (this.first === undefined) this.first = id;
+    else if (id !== null && id !== this.first) refuse('version_conflict');
+  }
+}
+
+/** The hub refused a write because another record is stored than the one it names (HUB-13). */
+export const isAnotherRecord = (error: unknown): boolean =>
+  error instanceof HubError &&
+  error.code === 'request_invalid' &&
+  isRecord(error.detail) &&
+  Array.isArray(error.detail.pointers) &&
+  error.detail.pointers.length === 1 &&
+  error.detail.pointers[0] === '/record/header/id';
+
+async function putOnce(
+  context: RequestsContext,
+  kind: CredentialKind,
+  body: unknown,
+  read: ReadFirst,
+): Promise<number> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const listed = (await listCredentials(context)).find((item) => item.kind === kind);
   const stored = listed === undefined ? null : await fetchRecord(context, kind);
   const storedId = isRecord(stored) && isRecord(stored.header) ? stored.header.id : undefined;
+  read.hold(stored === null ? null : (storedId ?? ''));
   const expected = stored === null ? 0 : listed!.version;
   const owned = await listOwnKeys(context, userId, identity);
   const key = sealingKey(context.store, owned);
@@ -866,12 +938,13 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
     author: userId,
     ts: formatTime(context.now()),
     key: key.key,
-    body: await withKept(context, kind, body, stored, owned.opening),
+    body: await withKept(context, kind, userId, body, stored, owned.opening),
     signer: identity.sig.privateKey,
   });
-  // only over the record that was read: one deleted and created again may have its ID and its version
-  const read = isSubscriptionKind(kind) && isRecord(stored) ? { expected_sig: stored.sig } : {};
-  const put = { record, expected_version: expected, ...read, ...address };
+  // only over the record that was read: one deleted and created again may have its ID and its version; a hub that does
+  // not compare the signature stores nothing (`putKnown`), a first login names none and is stored there
+  const signed = isSubscriptionKind(kind) && isRecord(stored) ? { expected_sig: stored.sig } : {};
+  const put = { record, expected_version: expected, ...signed, ...address };
   const answer = await putKnown(context, `/v1/me/credentials/${kind}`, put);
   if (!isRecord(answer) || answer.version !== expected + 1) throw new HubError('unavailable', 200);
   return expected + 1;
@@ -881,12 +954,19 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
 export async function putCredential(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
   if (!validBody(kind, body)) refuse('params_invalid');
   if (isSubscriptionKind(kind) && bodyEmail(kind, body) === null) refuse(ADDRESS_REQUIRED);
+  const read = new ReadFirst();
   try {
-    return await putOnce(context, kind, body);
+    try {
+      return await putOnce(context, kind, body, read);
+    } catch (error) {
+      if (!(error instanceof HubError) || (error.code !== 'version_conflict' && error.code !== 'epoch_stale'))
+        throw error;
+      return await putOnce(context, kind, body, read);
+    }
   } catch (error) {
-    if (!(error instanceof HubError) || (error.code !== 'version_conflict' && error.code !== 'epoch_stale'))
-      throw error;
-    return putOnce(context, kind, body);
+    // another record took the place of the one that was read: nothing is written, and the page reads it again
+    if (isAnotherRecord(error)) refuse('version_conflict');
+    throw error;
   }
 }
 

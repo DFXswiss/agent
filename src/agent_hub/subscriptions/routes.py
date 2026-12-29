@@ -76,12 +76,13 @@ for (`claude_subscription` without one) up to the time it read (it shows every r
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed further
 subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
-the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A new version of an organization's
-subscription by a browser or by a device's login continues the hosted orchestrators of its members that wait for an
-access (`agent_hub.sessions.model_retry.after_org_credential`, ADR-079); a device's renewal or re-seal continues none.
-A new version of a person's own subscription by a browser or the agent tool continues the owner's tasks that wait for
-an access the record gives by its use (`model_retry.after_own_record`), unless it says that the login stayed
-(`same_login`).
+the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A login - by a browser or the agent tool
+every new version that does not say that the login stayed (`same_login`), by a device one that answers a request or,
+made by the platform itself, names the account's `address` - continues the tasks it serves that wait for an access
+(`_continue_tasks`, `agent_hub.sessions.model_retry`, ADR-079): of an organization's subscription the hosted
+orchestrators of its members, of a person's the owner's tasks. So does a write whose `use` releases the record to the
+pool, an organization or its person for the first time (`store.releases_further`), also when the login stayed. A new
+name, note or mailbox, a use that releases it no further, a device's renewal and a re-seal continue none.
 """
 
 from __future__ import annotations
@@ -1041,6 +1042,16 @@ def _released(
     return replace(change, devices=tuple(sorted({*change.devices, *devices})))
 
 
+def _continue_tasks(connection: Any, effects: Effects, owner: records.Owner, kind: str, now: datetime) -> None:
+    """A login of the owner's subscription was stored by its ID, or its use releases it further: the tasks it serves
+    that wait for an access continue right after the answer (`agent_hub.sessions.model_retry`), a person's own ones or
+    the hosted orchestrators of the organization's members."""
+    if owner.kind == records.ORG:
+        model_retry.after_org_credential(connection, owner.id, kind, now, effects)
+    else:
+        model_retry.after_own_record(connection, owner.id, kind, now, effects)
+
+
 @router.put("/v1/subscriptions/{id}", auth="browser", right="user", max_body=EVENT_BATCH_BYTES)
 async def put_subscription(context: Context, principal: CurrentPrincipal, id: str, body: PutBody) -> dict[str, Any]:
     user, record_id, now, enabled = user_id(principal), _path(id, write=True), context.clock(), _org_on(context)
@@ -1087,17 +1098,19 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
                 replace=named,
                 required=(owner.id,) if org and named else used,
             )
+        further = False
         if body.use is not None:
             found = records.load_subscription(connection, record_id)
             assert found is not None  # stored above, under the owner's lock
+            further = store.releases_further(connection, found, pool=body.use.pool, orgs=body.use.orgs)
             change = _released(connection, found, change, now, context.config.platform_root_key)
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
-        if owner.kind == records.ORG and change.stored:
-            model_retry.after_org_credential(connection, owner.id, kind, now, effects)
-        elif change.stored and body.same_login is None:
-            model_retry.after_own_record(connection, owner.id, kind, now, effects)
+        # without `same_login` the hub takes a new version for a login: the agent tool names no address for the login of
+        # the computer it writes into a record (#4201), and a logout says nothing else either
+        if further or (change.stored and body.same_login is None):
+            _continue_tasks(connection, effects, owner, kind, now)
         return change, account, owner.id, effects
 
     # a push may hold the audit lock and wait for the record this write holds (`accounts.NAME`)
@@ -1396,11 +1409,13 @@ async def put_device_subscription(
             connection, UUID(body.request_id), str(record_id), SUBSCRIPTION_LOGINS
         ):
             raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
+        # a login the owner asked for, or one the platform made itself, which names the account's address without a
+        # request; renewals and re-seals name none
+        account = body.request_id is not None or body.address is not None
         if change.stored:
             # ADR-1892 section 6e: a login, and a write that names an address (a new version of a pool secret), may name
-            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals name none and
-            # keep them, and an idempotent repeat stores no version
-            account = body.request_id is not None or body.address is not None
+            # a new account, so it ends the stored addresses and brings its own; renewals and re-seals keep them, and an
+            # idempotent repeat stores no version
             addresses.with_record(
                 connection,
                 addresses.Record(record_id, change.version, device, now),
@@ -1424,8 +1439,8 @@ async def put_device_subscription(
         if org and not program and found is None and change.stored:
             _created_use(connection, device, owner_id, record_id, now)
         _decide_again(connection, effects, owner_id, record_id, now, kind=kind)
-        if org and body.request_id is not None and change.stored:
-            model_retry.after_org_credential(connection, owner_id, kind, now, effects)
+        if account and change.stored:
+            _continue_tasks(connection, effects, owner, kind, now)
         return change, effects
 
     change, effects = await _in_transaction(context, work, once_more=True)
@@ -1767,16 +1782,16 @@ async def put_subscription_transfer_item(
             root_key=context.config.platform_root_key,
             create_further=_creates_program(context),
             given=given(body.address, body.addresses, needed=True),
+            use=None if body.use is None else (body.use.pool, body.use.orgs),
         )
         owner = orgowned.moved_record(connection, record_id)
         if change.stored:
             _moved_use(connection, owner, body.use, now)
         if change.stored:
             _decide_again(connection, effects, owner.owner.id, record_id, now, kind=owner.kind)
-        if change.stored and owner.kind != KIND:
-            # a login of the second program (`orgowned.PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) may be or
-            # become the person's primary record, which serves the person's own sessions: they are decided again as
-            # after any change of an own record (the job's starter is that person, `orgowned.put_item`)
+            # a login of either program may be or become the person's primary record, which serves the person's own
+            # sessions: they are decided again as after any change of an own record (the job's starter is that person,
+            # `orgowned.put_item`)
             pending.credential(connection, effects, user, owner.kind, now)
         return change, owner.owner.id, effects
 

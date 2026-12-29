@@ -57,8 +57,9 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   and whose address nobody names carries `address_unknown` (`need.with_address`), one without a token as well; a
   record whose login never completed carries `login_incomplete` instead of any other cause, read from the hub again
   for each report (`need.reread`) and reported again every `need.REPEAT_S`; when that read finds a login stored again
-  under the same ID and version, it is measured in the same round as a new version is (`stored_again`). A version the
-  address round has not judged yet is attended to and measured after the next one (`need.waits`).
+  under the same ID and version (`stored_again`), no missing login is reported for it, and it is measured as a new
+  version is. A login the address round has not judged yet is attended to and measured after the next one
+  (`need.waits`).
 """
 
 from __future__ import annotations
@@ -391,7 +392,9 @@ class FurtherPoller(OwnLogins):
                 self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
                 await self.gave_none(item, outcome.UNOPENED, now)
             self.unopened[item.id] = told
-            await unopened.failed(self.context, self.desired, owner=item.owner, login=item.login, now=now)
+            await unopened.failed(
+                self.context, self.desired, owner=item.owner, login=item.login, primary=item.primary, now=now
+            )
             return None
         unopened.opened(self.context, item.login)
         self.polled[item.id] = item.version
@@ -452,11 +455,13 @@ class FurtherPoller(OwnLogins):
         """The endpoint took the record's token: the own login it may come from has not failed."""
         self.relogged.pop(item.id, None)
 
-    async def refuse(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
+    async def refuse(
+        self, item: subscriptions.Subscription, state: OwnerState, now: float, renewed: int | None
+    ) -> None:
         """The endpoint refused the token of this version (`own_logins.OwnLogins.login_refused`)."""
         self.over(item)  # settled: the token is refused
         state.settled_at = now
-        await self.login_refused(item, now)
+        await self.login_refused(item, now, renewed)
 
     async def learn(self, item: subscriptions.Subscription, token: str) -> None:
         """The account behind the record's token, once per version (module docstring)."""
@@ -526,7 +531,7 @@ class FurtherPoller(OwnLogins):
                 state.next_at = now  # measured again at the next tick, with the new token
                 return
             async with store_session(self.context.pool) as conn:
-                stands = await subscriptions.stands(conn, item.owner, item.login)
+                stands = await subscriptions.stands(conn, item.owner, item.login, primary=item.primary)
             if not stands:  # a new login under the same ID meanwhile: measured at once at the next tick
                 self.line(f"answer_dropped id={item.id} status={status}")
                 return
@@ -542,7 +547,7 @@ class FurtherPoller(OwnLogins):
         refused = status == 401 or known.refused == item.version  # a `403` keeps the need of a `401` for this version
         state.refused_version = item.version if refused else None
         await refusals.settled(self.context, item.id, item.version, now, refused=refused)
-        await self.refuse(item, state, now)
+        await self.refuse(item, state, now, known.renewed)
         self.line(f"quota_unavailable id={item.id} status={status}")
         reading = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
         await self.enqueue(item, await self.with_need(item, reading, now, refused=refused, read=False))
@@ -573,7 +578,7 @@ class FurtherPoller(OwnLogins):
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if not await subscriptions.stands(conn, item.owner, item.login):
+            if not await subscriptions.stands(conn, item.owner, item.login, primary=item.primary):
                 self.line(f"item_dropped id={item.id}")
                 return False
             await sync.enqueue(conn, "quota", {**reading, **read_of.copy_of(self.desired, item.record)})

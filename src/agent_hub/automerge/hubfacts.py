@@ -103,7 +103,10 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   (`_definition_moved`); a base that moved with the same definition keeps the build, so a busy `develop` starves none.
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
-  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884).
+  since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
+  list out of form on either side (an entry not as GitHub sends it, such as a renamed file without its old name, or a
+  path named twice) proves no file and moves it as well; a build whose own list is out of form judges the notice as
+  for a cut list and compares nothing (`_formed`, `_formed_files`, `_judged_files`, Reviews 2 of #4212 and #4245).
   The next pass builds again from what GitHub answers then.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
@@ -175,7 +178,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   written after the build's read makes the facts stale until the next build), and while the reader reads the
   repository (not throttled, no read error, no failed read but GitHub's rate limit), and never while they name no state
   of the rows of the heavy runs (`checks.ROWS`), nor while their judged evidence is of another version or, for a
-  repository whose light checks the platform runs, of none (`EVIDENCE_CHECK`, `evidenced`), nor while GitHub had not
+  repository whose light checks the platform runs or that a rule of the notice selects now, of none
+  (`EVIDENCE_CHECK`, `evidenced`, `mergerules.NOTICE_OWED`), nor while GitHub had not
   computed the merge state (`decidable`, `MERGEABLE_UNREAD`). A Ready alone does not make the facts of its head old:
   they take the new draft and the merge state GitHub answers then (`agent_hub.automerge.readied`, `_carry`, ADR-3487);
   every other change does, also one beside the Ready. Else none - the decision then
@@ -1597,10 +1601,12 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
     no page after the first is ever asked ahead (`learn` keeps none for `warm`, `_ahead`), and no other answer of these
     pages outlives its build (`_COMMON_RE`, `_fixed`, `heldchecks.Head.answer` take none; `AppRead.again` asks only
     the pull request; a conditional request gives GitHub's current page). An entry of the context whose creator does
-    not read (`gate.status_of` names none: no `creator`, no login, or one that is no text) above the first one of
-    `login` is unproven: it may be the controller's own newer failure, so the older status below it never counts and
-    the answer is None, never that older one (merge blocker of Review 2 of #3884). An entry readably of another account
-    is passed over as before and never counts. None where the order does not hold, such an unidentified entry stands
+    not read (`gate.status_of` names none: no `creator`, no login, or one that is no text; or a text no GitHub account
+    can have, `reviews.LOGIN_RE`: empty, only whitespace, with a space, another sign or letter, or longer than 39
+    characters) above the first one of `login` is unproven: it may be the controller's own newer failure, so the older
+    status below it never counts and the answer is None, never that older one (merge blocker of Review 2 of #3884, the
+    forms of a login of Review 2 of #4212). An entry readably of another account is passed over as before and never
+    counts. None where the order does not hold, such an unidentified entry stands
     above the status of `login`, or that status is not found within `CHECK_PAGES` full pages; `(newest, None)` where
     the list ends without one."""
     path = f"/repos/{repo}/commits/{head}/statuses"
@@ -1619,7 +1625,7 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
             if status.context != platform_light.STATUS:
                 continue
             creator = status.creator
-            if not isinstance(creator, str) or not creator:
+            if not isinstance(creator, str) or reviews.LOGIN_RE.fullmatch(creator) is None:
                 return None  # whose it is does not read: an older status of `login` below it proves nothing
             newest = item if newest is None else newest
             if creator == login:
@@ -2138,25 +2144,33 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
-EVIDENCE_VERSION = "unidentified-creator-moved-files"
+EVIDENCE_VERSION = "login-form-file-states"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
-holds an entry of the aggregate's context whose creator does not read as unread (`_newest_own`) and moves a build whose
-moved base may have changed the files the notice was judged on (`_files_moved`). Facts of an older version, or of a hub
+holds an entry of the aggregate's context whose creator does not read, or reads as no login a GitHub account can have,
+as unread (`_newest_own`), moves a build whose moved base may have changed the files the notice was judged on
+(`_files_moved`), and judges a list of files out of form as cut (`_formed_files`: a renamed or copied file without its
+old name, an old name on another state, an unknown state, a path named twice). Facts of an older version, or of a hub
 before the version, may say green where this one holds the head, so no decision takes them (`fresh`) and they are due
-at once (`_UNNAMED`). A change of what that judgement accepts takes a new version."""
+at once (`_UNNAMED`). A change of what that judgement accepts takes a new version: the forms of a login and of a file
+entry of Review 2 of #4212 took `login-form-formed-files` after `unidentified-creator-moved-files`, the states of a
+file of Review 2 of #4245 took this one."""
 EVIDENCE_CHECK = "evidence_check"
 """The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
 judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
-repository whose light checks the platform runs (`evidence_owed`), as the build of a hub before the version that
-judged its aggregate. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
+repository that owes the mark (`evidence_owed`), as the build of a hub before the version or before the rule of the
+notice. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 
 
-def evidence_owed(repo: str | None) -> bool:
-    """Whether the kept facts of a pull request of `repo` (its full name, None where the caller does not name it) must
+def evidence_owed(repo: str | None, facts: Mapping[str, Any] | None = None) -> bool:
+    """Whether the kept `facts` of a pull request of `repo` (its full name, None where the caller does not name it) must
     carry the current `EVIDENCE_CHECK` to be fresh: every build of a repository whose light checks the platform runs
-    judges the aggregate, so facts without the mark are of a hub before it (`light.platform_runs`)."""
-    return repo is not None and platform_light.platform_runs(repo)
+    judges the aggregate (`light.platform_runs`), and every build of a repository a rule of the notice selects judges
+    the notice (`mergerules.NOTICE_OWED`, which the deciding statement adds to the facts as the rule is now, Review 2 of
+    #4212), so facts without the mark are of a hub before it or of a build before the rule."""
+    if repo is not None and platform_light.platform_runs(repo):
+        return True
+    return facts is not None and facts.get(mergerules.NOTICE_OWED) is True
 
 
 def evidenced(facts: Mapping[str, Any], repo: str | None = None) -> bool:
@@ -2165,7 +2179,7 @@ def evidenced(facts: Mapping[str, Any], repo: str | None = None) -> bool:
     (`evidence_owed`)."""
     if EVIDENCE_CHECK in facts:
         return bool(facts[EVIDENCE_CHECK] == EVIDENCE_VERSION)
-    return not evidence_owed(repo)
+    return not evidence_owed(repo, facts)
 
 
 GITHUB_MERGE = "github_merge"
@@ -2338,6 +2352,48 @@ NOTICED_FILE = ("filename", "previous_filename", "status")
 """What the judgement of the notice reads of a changed file (`database_notice.evaluate`): its names and its state."""
 
 
+MOVED_STATES = frozenset({"renamed", "copied"})
+"""The states of a changed file GitHub documents with an old name (`previous_filename`, its diff entry): the file came
+from another path, which the notice reads as well (`database_notice.triggers_database_change`)."""
+PLACED_STATES = frozenset({"added", "removed", "modified", "changed", "unchanged"})
+"""The other states GitHub documents for a changed file: GitHub names no old name for them."""
+
+
+def _formed(item: object) -> bool:
+    """Whether a changed file reads as GitHub names one (`NOTICED_FILE`, GitHub's diff entry): an object with a name
+    that is text and not empty and a state GitHub documents; a renamed or copied file (`MOVED_STATES`) with its old name
+    as such a text, any other (`PLACED_STATES`) without the key of an old name, which GitHub sends only where there is
+    one and the hub keeps only where GitHub sent it (`_bare_files`). An entry out of form proves nothing of the files
+    (Review 2 of #4212 and of #4245): a renamed file without its old name may hide a migration renamed away, an old
+    name on any other state or an unknown state says what GitHub does not, so the build judges its list as cut
+    (`_judged_files`), and a comparison that names one moves the build (`_files_moved`)."""
+    if not isinstance(item, Mapping):
+        return False
+    name, state = item.get("filename"), item.get("status")
+    if not isinstance(name, str) or not name or not isinstance(state, str):
+        return False
+    if state in MOVED_STATES:
+        old = item.get("previous_filename")
+        return isinstance(old, str) and bool(old)
+    return state in PLACED_STATES and "previous_filename" not in item
+
+
+def _formed_files(files: list[Any]) -> bool:
+    """Whether every entry of a list of changed files is in form (`_formed`) and names its own path: GitHub lists each
+    path once, so a list that names a path twice proves no file (Review 2 of #4245)."""
+    if not all(map(_formed, files)):
+        return False
+    return len({item["filename"] for item in files}) == len(files)
+
+
+def _judged_files(files: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """The files the notice is judged on: GitHub's list, or None, as a list that did not read, where the list is out of
+    form (`_formed_files`), so the judgement takes the worst case of a cut list (`database_notice.judge`) and the last
+    read compares nothing (`_files_moved`): the build ends there as it ends for an unread list, never in a new build
+    for the same answer."""
+    return files if files is not None and _formed_files(files) else None
+
+
 def _noticed(files: Iterable[object]) -> list[str]:
     """The changed files as the judgement of the notice reads them (`NOTICED_FILE`), in one order."""
     return sorted(json.dumps([_obj(item).get(name) for name in NOTICED_FILE]) for item in files)
@@ -2354,8 +2410,10 @@ async def _files_moved(
     `database_notice.judge`), need nothing more. Else the comparison of the new base's SHA with the head
     (`GET …/compare/{base}...{head}`, kept in `SETTLED` for the pair, so one request per new base and head) must name
     exactly the judged files; one that does not read, names another number of files or more than one page holds
-    (`COMPARE_FILES`) moves the build, and the next build judges the new list. Only a build whose base the notice's rule
-    selects asks this; any other repository asks nothing more."""
+    (`COMPARE_FILES`) moves the build, and the next build judges the new list. A list out of form (`_formed_files`) on
+    either side moves it as well, also where both sides name the same one: it proves no file (Review 2 of #4212). The
+    build hands only a list in form (`_judged_files`), so its own answer never moves it again and again.
+    Only a build whose base the notice's rule selects asks this; any other repository asks nothing more."""
     moved = _obj(again.get("base")).get("sha")
     if files is None or moved == _obj(pull.get("base")).get("sha"):
         return False
@@ -2370,7 +2428,10 @@ async def _files_moved(
         _swallow(error)
         return True
     found = answer.get("files")
-    return not isinstance(found, list) or len(found) != count or _noticed(found) != _noticed(files)
+    # a list out of form on either side proves nothing, also where both sides name the same one (Review 2 of #4212)
+    if not isinstance(found, list) or len(found) != count or not _formed_files(found) or not _formed_files(files):
+        return True
+    return _noticed(found) != _noticed(files)
 
 
 async def build(
@@ -2448,11 +2509,12 @@ async def build(
     verdicts = rules["policy"].own_verdicts(base_ref)
     # the definition of the aggregate at the base's SHA of this very answer, never by the base's name (ADR-3826)
     definition = await _definition(read, repo, base.get("sha")) if platform_light.platform_runs(repo) else None
+    judged_files = _judged_files(files)  # a list out of form is judged as cut (Reviews 2 of #4212 and #4245)
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
         triage=triage, files=files, definition=definition, verified_rows=verified_rows,
         # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
-        notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=files),
+        notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=judged_files),
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
@@ -2490,8 +2552,9 @@ async def build(
     )
     # asked of GitHub whatever the build read before: the head, the text or the base may have moved
     await _still(
-        read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, definition=definition, files=files
-    )
+        read, repo, number, pull, head=head, base_ref=base_ref, noticing=noticing, definition=definition,
+        files=judged_files,
+    )  # fmt: skip
     return Built(head.lower(), base_ref, facts, checked)
 
 
@@ -2526,9 +2589,10 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK)
-"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), and the versions
-of the text check and of the judged evidence say nothing of the pull request."""
+UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, mergerules.NOTICE_OWED)
+"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), the versions
+of the text check and of the judged evidence say nothing of the pull request, and whether the repository owes the mark
+is the rule's, added as it reads (`mergerules.NOTICE_OWED`)."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:
@@ -2662,12 +2726,20 @@ _AWAITED = (
 (`_RELEASE`), or clean reviews (`_CLEAN`) without a failed check or a conflict, also while the checks still run. The few
 pull requests `build_told` still builds while the budget is scarce."""
 _OWED = (
-    "lower(r.full_name) IN (" + ", ".join(f"'{name}'" for name in sorted(platform_light.PLATFORM)) + ")"
-    if platform_light.PLATFORM
-    else "false"
+    "("
+    + (
+        "lower(r.full_name) IN (" + ", ".join(f"'{name}'" for name in sorted(platform_light.PLATFORM)) + ")"
+        if platform_light.PLATFORM
+        else "false"
+    )
+    + " OR "
+    + mergerules.NOTICED
+    + ")"
 )
 """The repository `r` owes the mark of the judged evidence (`evidence_owed`): one of the constant names of
-`light.PLATFORM`, in lower case as `platform_runs` compares them."""
+`light.PLATFORM`, in lower case as `platform_runs` compares them, or one a rule of the notice selects now
+(`mergerules.NOTICED`, read once per statement; Review 2 of #4212). Asked only of kept facts without a mark
+(`_UNMARKED`), so the facts of every other repository stay as they are."""
 _UNMARKED = (
     f"(f.facts IS NOT NULL AND CASE WHEN jsonb_exists(f.facts, '{EVIDENCE_CHECK}')"
     f" THEN (f.facts ->> '{EVIDENCE_CHECK}') IS DISTINCT FROM '{EVIDENCE_VERSION}' ELSE {_OWED} END)"

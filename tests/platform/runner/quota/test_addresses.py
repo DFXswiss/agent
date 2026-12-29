@@ -25,7 +25,7 @@ from agent_runner.quota import addresses, need, outcome
 from agent_runner.quota.subscription import POLL_S
 
 from ..credentials.identity_kit import ORG_A
-from ..credentials.kit import ALICE, Env, ck, kit_env
+from ..credentials.kit import ALICE, WALL, Env, ck, kit_env
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 NOW = 1_795_000_000.0
@@ -334,11 +334,13 @@ def test_a_new_login_of_a_record_nobody_named_waits_until_the_round_has_an_answe
     run(store_dsn, body, answers)
 
 
-def test_a_primary_login_stored_again_at_the_same_version_is_judged_as_the_one_the_poller_reads(store_dsn: str) -> None:
-    """The notice read it as the owner's primary record; the copy kept by its ID is still the login before it."""
+@pytest.mark.parametrize("former", [1, 3])
+def test_a_primary_login_stored_again_is_judged_as_the_one_the_poller_reads(store_dsn: str, former: int) -> None:
+    """The notice read it at version 1 as the owner's primary record; the copy kept by its ID is still the login before
+    it, at version `former`."""
 
     async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
-        record = hub.add(subscription_body(), owner=ALICE, primary=True)
+        record = hub.add(subscription_body(), owner=ALICE, primary=True, version=former)
         await synced(env)
         hub.add(subscription_body("double-subscription-token-2"), owner=ALICE, primary=True, record_id=record)
         await cache.fetch(env.context, ALICE, KIND)
@@ -346,6 +348,30 @@ def test_a_primary_login_stored_again_at_the_same_version_is_judged_as_the_one_t
         await writer.tick(takes, [ALICE], NOW)
         assert need.waits(env.context, takes, ALICE, (record, *state_of(hub, record))) is False
         assert routes.named() == [(record, "team@example.com")]  # over the stored record, by its signature
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize(("former", "present"), [(1, 2), (1, 1), (3, 1)])
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+def test_a_newer_login_that_is_no_longer_the_primary_one_is_judged(
+    store_dsn: str, kind: str, former: int, present: int
+) -> None:
+    """The owner chose the use of the primary record: the copy by its ID is the newer login of a further record, the
+    one under the owner is the login before it."""
+
+    async def body(env: Env, hub: SubscriptionHub, routes: AddressHub, writer: Any, _seen: list[Any]) -> None:
+        login = subscription_body()
+        if kind == PROGRAM_KIND:
+            login = {"token": access_token("team@example.com"), "refresh_token": "r", "account_id": "a"}
+        record = hub.add(login, owner=ALICE, kind=kind, primary=True, version=former)
+        await cache.fetch(env.context, ALICE, kind)
+        hub.add(login, owner=ALICE, kind=kind, version=present, record_id=record, ts=WALL + 1)
+        await subscriptions.fetch(env.context, record, kind)
+        takes = {**DESIRED, "subscriptions": {"api": 10, "outcomes": True, "addresses": True}}
+        await writer.tick(takes, [ALICE], NOW)
+        assert need.waits(env.context, takes, ALICE, (record, *state_of(hub, record))) is False
+        assert routes.named() == [(record, "team@example.com")]
 
     run(store_dsn, body)
 

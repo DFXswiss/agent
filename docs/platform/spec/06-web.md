@@ -5258,7 +5258,7 @@ Its actions are one group: one primary button "Log in now" where a login is need
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
 group, below a divider and in red.
 The line of the subscription of the person's own sessions, of either provider, has the link "Model access" to the page where it is logged in.
-Of the Claude one the use alone is changed here, so its link reads "Log in now" and opens the login at once when a login is needed; the ChatGPT one has its actions on its line as well.
+It has the actions of every other subscription on its line as well (ADR-1882 as amended on 2026-12-29).
 "Remove" asks for confirmation as before.
 Every form opens below the line and works
 as before; while one is open the actions are away.
@@ -5372,7 +5372,8 @@ German addresses the person as "du" and says "Session".
   new subscription and of the agent tool's login), never one whose login program is missing (it announced
   `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
   when a device of the user announced it.
-- **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
+- **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential, or the own
+  mailbox of the subscription's record, for either provider; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
@@ -5528,7 +5529,7 @@ log one of them needs, is missing is "Noch nicht geprüft" and offers nothing un
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
 Every login of a stored subscription of either provider goes only to a device that keeps its mailbox (`can` `subscription_parallel` or `program_parallel`), else it is refused with `no_device_available` and nothing is sent: what the browser reads of the record may be older than a mailbox another session has just set, or the record may not open here.
 The login of the second provider in the credentials section offers and preselects only such devices as well, also while no record is stored.
-A login the device did not store (`token_invalid`) says that nothing was stored and what to do; only the login of a stored subscription names another confirmed account as the likely reason (`login-check.not-stored`), any other one `login-check.not-stored.new`.
+A login the device did not store (`token_invalid`) says that nothing was stored and what to do; only the automatic login of a stored subscription, which alone is compared with the account it had, names another confirmed account as the likely reason (`login-check.not-stored`), any other one, also a manual one of a stored subscription, `login-check.not-stored.new`.
 Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
 subscriptions" (KOR-68) leads here (ADR-642), and its "Log in now" of a further subscription that is not logged in or
@@ -5542,6 +5543,7 @@ No subscription of either agent program is stored without the e-mail address of 
 - Every request of the client that creates, uploads or moves a record carries the address sealed for its owner (`address`) and for the organizations whose members may see it (`addresses`, `core/credentials/address.ts`): the owning organization or the ones it is released to, and every further organization of the user whose key the browser holds.
   A change of a stored record (name, note, mailbox, use, logout) keeps its account, so it names only `addresses`, among them each organization the record is newly released to; with `address` the hub would take it as another account and end the addresses the request leaves out.
   A rotation of the user's key seals the records anew and names no address; the hub keeps the stored ones.
+- The first name or note of the person's own login of the first provider is refused (`own_words_device_outdated`) while a device of the person did not announce `subscriptions.own_words`; an older runner would take it for a further subscription (ADR-1882 as amended on 2026-12-29).
 - Without an address, or without the key of an organization that must read it, the client sends nothing and says why: `address_required` (the address is missing) and `address_key_missing` (the current key of an organization is not here yet), in the words of `subscription-login.refusal.*` in German and English; the hub's own refusal (`detail.reason` `address_required`) reads the same.
 - The client writes no record before its login is complete, and the device stores the record with the address the account itself has, never one somebody typed.
   The one exception is the setup-token login of the own first subscription: it names no account, so the device stores the address entered for it.
@@ -5595,12 +5597,16 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
 - The actions are the same for both programs: "Log in now" or "Log in again", "Mailbox", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Use" is there for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
-- "Move to an organization" is an action on the card of every own subscription that can move, on this page alone (rule E-61): every further one of either provider, and the own primary one of the second provider.
+- "Move to an organization" is an action on the card of every own subscription, the one of the own sessions included, on this page alone (rule E-61).
   It asks for the organization, says what changes, and moves the record without a new login (`core/subscriptions/transfer.ts`, `POST /v1/orgs/{org}/subscription-transfers`).
   "Move back to me" is the way back, for the person whose move brought the subscription to the organization.
   A move that ended half-way goes on with the same job when the button is pressed again.
 - A refusal says what to do in words of its own (`core/subscriptions/refusals.ts`, catalog `subscription-login.refusal.*`): the same account is there already, the login is renewed in the next minutes, the program's limit is reached, further subscriptions are not switched on here,
   the devices cannot store one by its ID yet, another move or a login is running, or another person moved it.
+- A change of a stored subscription, by its ID or by its kind, and a move replace only the record the page read, by its signature (`expected_sig`).
+  A hub that does not know the field stores nothing; the page never asks again without it and says that the platform must be updated first (`signature_hub_outdated`), because a record created again under the same ID could be another login.
+  So at such a hub a person's own login that is written by its kind can be neither changed nor logged out until the hub is updated.
+  A first login, where no record is stored, names no signature and is stored there as before.
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"

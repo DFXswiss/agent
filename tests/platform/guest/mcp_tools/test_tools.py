@@ -115,6 +115,13 @@ def answer_for(contracts_dir: Path, tool: str, arguments: dict[str, Any]) -> Any
     return result
 
 
+def read_of(tool: str, arguments: dict[str, Any], answer: Any) -> Any:
+    """What a session reads of ``answer``: a question about the checks of a task leaves the task's two lists out."""
+    if tool != "get_task" or not any(arguments.get(name) for name in ("ci", "ci_check", "ci_run", "ci_before")):
+        return answer
+    return {name: value for name, value in answer.items() if name not in ("sessions", "operations")}
+
+
 def wait_for(condition: Callable[[], bool], limit: float = 5.0) -> None:
     deadline = time.monotonic() + limit
     while not condition():
@@ -253,8 +260,9 @@ def test_valid_arguments_are_forwarded_and_answered(
         result = mcp.tool(tool, document)
         assert result["isError"] is False, (tool, stem, result)
         value = tool_json(result)
-        assert value == answer_for(contracts_dir, tool, document)
-        assert schemas.errors(f"mcp/tools/{tool}.output.json", value) == []
+        whole = answer_for(contracts_dir, tool, document)
+        assert value == read_of(tool, document, whole), (tool, stem)
+        assert schemas.errors(f"mcp/tools/{tool}.output.json", whole) == []
     records = forwarded(context)
     assert [(record["body"]["tool"], record["body"]["arguments"]) for record in records] == [
         (tool, document) for tool, _, document in cases
@@ -392,6 +400,32 @@ def test_an_answer_about_another_object_is_unavailable(
     result = mcp.tool(tool, arguments)
     assert result["isError"] is True
     assert tool_json(result)["error"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    ("extra", "whole"),
+    [
+        ({}, True),
+        ({"ci": False}, True),
+        ({"ci": True}, False),
+        ({"ci_check": "ck-61dda3d0bf5e"}, False),
+        ({"ci": True, "ci_run": CHILD_ID}, False),
+        ({"ci_before": 7}, False),
+    ],
+)
+def test_a_question_about_ci_leaves_the_lists_of_the_task_out(
+    *, mcp: McpClient, session: Session, contracts_dir: Path, fake_runner: Runner, extra: dict[str, Any], whole: bool
+) -> None:
+    """Red on the old state: a task with hundreds of operations made the answer about one check too large to read."""
+    arguments = {"task_id": TASK_ID, **extra}
+    sent = answer_for(contracts_dir, "get_task", arguments)
+    sent["operations"] = sent["operations"] * 900
+    sent["ci"] = {"events": [], "next_before": None, "unverified": 0}
+    fake_runner(lambda kind, body, session_id: ok(sent))
+    result = mcp.tool("get_task", arguments)
+    assert result["isError"] is False
+    lists = () if whole else ("sessions", "operations")
+    assert tool_json(result) == {name: value for name, value in sent.items() if name not in lists}
 
 
 @pytest.mark.parametrize("code", ["not_found", "forbidden", "unavailable", "timeout", "params_invalid"])

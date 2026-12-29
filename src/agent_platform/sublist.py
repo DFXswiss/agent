@@ -14,16 +14,17 @@ the second provider was first stored it names nowhere, so `created_at` is that t
 What that login needs, which such a hub names in its figures alone, is taken from there for the callers that show it
 (`mine` with `figures`).
 
-A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's own login of the second
-provider is the one exception, kept in this module: a hub before this form serves it under `/v1/me/credentials/{kind}`
-alone (`BY_KIND` marks such an answer), and every hub takes a write of the user's primary record there alone. That route
-removes whatever login is there at that moment - it takes no ID and no version and names nothing it removed -, so such a
-login is never removed at such a hub (`discard`).
+A subscription is read, written and removed by its ID (`fetch`, `store`, `discard`). The user's primary record is the
+one exception, kept in this module: every hub takes a write of it under `/v1/me/credentials/{kind}` alone, whichever its
+provider. The one of the second provider a hub before this form also serves there alone (`BY_KIND` marks such an
+answer). That route removes whatever login is there at that moment - it takes no ID and no version and names nothing it
+removed -, so such a login is never removed at such a hub (`discard`).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -32,6 +33,8 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_platform.subaddresses import CLAUDE_KIND, PROGRAM_KIND
+from agent_runner.crypto.encoding import format_time
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 LIST = {"list": "one"}
 """The query that asks for the one list."""
@@ -235,21 +238,25 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
 
 
 def store(
-    account: Account, record_id: str, put: dict[str, Any], *, own_second: bool = False, same_login: bool = False
+    account: Account, record_id: str, put: dict[str, Any], *, own_kind: str | None = None, same_login: bool = False
 ) -> dict[str, Any]:
-    """`PUT /v1/subscriptions/{id}`; the user's own primary login of the second provider (`own_second`) by its kind.
-    The hub cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's
-    words or the use changed. `put_known` carries what an older hub does not know."""
-    path = SECOND_PATH if own_second else f"/v1/subscriptions/{segment(record_id)}"
+    """`PUT /v1/subscriptions/{id}`; the user's own primary login of either provider by its kind (`own_kind`). The hub
+    cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's words or
+    the use changed. `put_over` leaves out what an older hub does not know, never the signature."""
     said = {**put, "same_login": True} if same_login and "address" not in put else put
-    return put_known(account, path, said, NEWER if own_second else NEWER_BY_ID)
+    if own_kind is not None:
+        return put_over(account, f"{CREDENTIALS}/{segment(own_kind)}", said)
+    return put_over(account, f"/v1/subscriptions/{segment(record_id)}", said, NEWER_BY_ID)
 
 
-NEWER = ("compared", "expected_sig", "same_login")
-"""The fields of a write an older hub may not know, the newest one first."""
-NEWER_BY_ID = ("same_login", "compared", "expected_sig")
+NEWER = ("compared", "same_login")
+"""The fields of a write by the record's kind an older hub may not know, the newest one first. `expected_sig` is none of
+them (`put_over`)."""
+NEWER_BY_ID = ("same_login", "compared")
 """The same of a write by the record's ID, which takes `same_login` last (PR-4098): a hub that knows the others keeps
 comparing by them."""
+SIGNATURE_OUTDATED = "signature_hub_outdated"
+"""The reason of a refused write over a stored record at a hub that does not compare its signature (`put_over`)."""
 
 
 def unknown_field(error: PlatformError) -> bool:
@@ -258,19 +265,34 @@ def unknown_field(error: PlatformError) -> bool:
     return _hub_error(error) == "request_invalid" and error.detail.get("pointers") == [""]
 
 
-def put_known(account: Account, path: str, put: dict[str, Any], newer: tuple[str, ...] = NEWER) -> dict[str, Any]:
+def put_over(account: Account, path: str, put: dict[str, Any], newer: tuple[str, ...] = NEWER) -> dict[str, Any]:
     """`PUT` with every field of `newer` the hub knows: one that does not know a field refuses the write, points at the
-    body and is asked once more without it, the newest field first. `expected_version` holds in every case."""
-    for name in newer:
-        if name not in put:
-            continue
+    body and is asked once more without it, the newest field first. A write over a stored record names the record's
+    signature (`expected_sig`) and never goes without it: a record deleted and created again under the same ID has the
+    same version, so the write could replace the login of another account. A hub that does not know that field stores
+    nothing and is refused with `SIGNATURE_OUTDATED`."""
+    left_out = [name for name in newer if name in put]
+    while True:
         try:
             return account.call("PUT", path, put)
         except PlatformError as error:
-            if not unknown_field(error):
+            if not unknown_field(error) or not (left_out or "expected_sig" in put):
                 raise
-        put = {field: value for field, value in put.items() if field != name}
-    return account.call("PUT", path, put)
+        if not left_out:
+            raise PlatformError("hub_refused", reason=SIGNATURE_OUTDATED)
+        without = left_out.pop(0)
+        put = {field: value for field, value in put.items() if field != without}
+
+
+def signed_at(kind: str, replaced: object) -> str:
+    """The `ts` a version of a record of `kind` is signed with: the own time, and for a subscription never one before
+    `replaced`, the `ts` of the verified header it replaces (None for a new record). A device refuses every version
+    signed before the login that was stored again (05-runner.md section 10.6), so after a version of a clock that ran
+    ahead the own time alone would keep this one, for example a withdrawn release, from the devices."""
+    now = format_time(datetime.now(UTC))
+    if kind not in SUBSCRIPTION_KINDS or not isinstance(replaced, str):
+        return now
+    return max(now, replaced)  # one fixed form in UTC: the order of the texts is the order of the times
 
 
 Seen = tuple[int, str]

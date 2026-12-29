@@ -439,7 +439,9 @@ Size limits from `04-crypto.md` E8.
   - Six indexes, one per order of the task list: `wg_id`, the figure descending (one never measured as -1), `task_id` descending.
   - A task gets its row from the trigger `task_figure_task` of `task` (enabled always).
   - The job `consumption.task_figures` computes the figures every 30 s: of each task with a session that runs or ended within the last hour, and of the next 1,000 tasks of a walk over all of them; it writes only the rows that changed.
-    A statement takes at most 25 tasks and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
+    It looks for the tasks at work in portions of 100 sessions.
+    A statement of the figures takes at most 25 tasks with together at most 100 sessions, counted at the start of the pass, and commits by itself; the sessions and work VMs with rollups not folded yet come from `metric_latest`.
+    A task with more than 25 of them or more than 100 sessions is read in parts of 25 of them, of 100 sessions (their IDs too) and of 300 folded totals, all in one snapshot, and written afterwards.
   - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
   - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
@@ -1809,6 +1811,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: index (`owner_id`) WHERE `done_at` IS NULL (`model_retry_due_open`)
   - Notes: since hub migration `20261224160512_model_retry_due`: the open mark of a model credential write that left tasks of its owner that failed for want of an access for after its answer (ADR-079 §4 as amended by ADR-2431), one row per owner.
     The write (`agent_hub.sessions.model_retry.after_credential`) continues at most two such tasks itself and, under the owner's advisory lock in its own transaction, upserts the row exactly when a further task waits (`written_at` the newest write, `writes` one higher, `done_at` NULL); a write that leaves none marks an open row done.
+    A login of a person's own subscription, written by its ID (`after_own_record`), and one of an organization's subscription (`after_org_credential`, for each member with a waiting hosted orchestrator) only upsert the row, while such a task waits.
     `kinds` names each credential kind written since the mark opened with the time of its newest write, so a pass continues only the tasks a written kind serves (`agent_hub.sessions.model_kinds`).
     The newest write's kind carries `written_at`, so a `written_at` that is the time of no kind is the write of a hub from before the column and stands for the first program's kinds at that time.
     The object is empty once the row is done.
@@ -2562,6 +2565,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `repair_ignores` (hub migration `20261227201500_merge_rule_ignores`): an ignored test run names its repair or overrun (ADR-3374), never for `main`.
     `verified_rows` (hub migration `20261228083000_merge_rule_verified_rows`): every head of the repository, whatever its base, owes the verified verdict on its heavy test rows (ADR-3478), never set for `main`; the migration sets it for `develop` of `dfxswiss/agent`, which a constant of the hub named before.
     `database_notice` (hub migration `20261228201500_merge_rule_database_notice`, which seeds `develop` of the one repository whose workflow the judgement implements): the hub judges the database change notice of a pull request into that base itself (ADR-3826, amendment of 2026-12-28), never for `main`.
+    A rule with it, of any base, has every deciding statement refuse kept facts of the repository without the current mark of the judged evidence, read as the rule is at the decision (`mergerules.NOTICE_OWED`, ADR-3826, second amendment of 2026-12-29).
     Written by `PUT /v1/orgs/{org}/merge-rules`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
 - Table: `org_release_branches` **(new, ADR-3800, amendment of 2026-12-29)**
   - Columns: `org_id` PK (no FK), `branches` text[] (at most 10 names in lower case, default `main`, `master`, `staging`), `set_by` NULL (null: the row the organization started with), `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `org_release_branches_history`
@@ -3023,7 +3027,9 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
     `version` is the login the claim is for: a write that keeps the login moves it on with the record, every other one leaves it behind, which ends the claim.
     For 15 minutes no other device gets one on the record, for 24 hours none while the claim did not end; for 7 days the device may write the renewal it claimed.
+    While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer).
     `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
+    The ID (UUIDv7) has the millisecond of `claimed_at` and names the claim only while it does: a hub of a release from before the column moves `claimed_at` alone.
     A claim given back has the epoch as `claimed_at`; replaced in place, never deleted by the writer
 - Table: `quota_unopened`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `failed_at`
@@ -3036,7 +3042,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Since then, against the newer naming winning below: a measurement of the account an upload named leaves that row, a measurement of another account replaces it, and an upload replaces a stored naming also when its `seen_at` is ahead of the hub's time.
   - Since 2026-12-28, for both kinds: a record other than a person's primary one makes an own login a duplicate only while its naming is of its current version (`version` 1, or `seen_at` not before the record's `updated_at`), so a logged-out record blocks nobody (`agent_hub.subscriptions.accounts.NAMED_NOW`, ADR-081 §8).
   - A measurement that names the copy it read (`quota.read_copy`) names the record only while the stored record is that copy, with the version's time as `seen_at` whatever the device's clock says; it replaces every naming but an upload's of the same account of a person's primary record.
-  - One without it (an older runner) names such a record only from one minute after a new version on; both also over an upload's naming of the same account.
+  - One without it (an older runner) names a record that can be an organization's subscription (every one but a person's primary one, of either kind) only from one minute after a new version on, its first version at once; both also over an upload's naming of the same account.
+  - A person's primary record, of either kind, knows no such minute: there the newer naming wins, and a measurement of the account its upload named leaves the upload's naming as it is.
   - A device's renewal or re-seal, a transfer and a key rotation keep the login, so `seen_at` of a naming of the current version moves on with the new version (`accounts.login_renewed`, `accounts.logins_kept`).
   - Notes: the account behind each subscription record, Claude or ChatGPT, as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked
 - Table: `subscription_transfer`
@@ -3815,7 +3822,7 @@ wipe never changes the identity (legacy rule).
 - Table: `credential_cache`
   - Columns: (`owner_id`,`kind`) PK, `version`, `record` jsonb (encrypted record as stored at the hub)
   - Notes: decrypted only in memory; for `github` the owner's primary record.
-    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_renewal`, `login_refusal`, `operator_binding`, `operator_origin`,
+    Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_generation`, `subscription_renewal`, `login_refusal`, `operator_binding`, `operator_origin`,
     `operator_github_user`, `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`,
     `orchestrator_state`, `central_kept_copy`, `central_kept_params`, `central_ended`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor.
     The rows below describe the state built today
@@ -3827,6 +3834,13 @@ wipe never changes the identity (legacy rule).
   - Columns: Claude subscription records by ID (encrypted as at the hub, with owner, primary mark and version), and the further `openai_subscription` records of an organization and of a person alike (ADR-1882 as amended on 2026-12-24 and 2026-12-27)
   - Notes: the further subscriptions this device logs in, measures and re-seals (ADR-090).
     The kind stands in the record's header, and every reader names the kind it reads; an owner's primary `openai_subscription` record stays in `credential_cache`.
+- Table: `subscription_generation` (runner migration `20261229053100_subscription_generation`)
+  - Columns: `id` uuid PK (the record), `began` text NULL, `gone_version` and `gone_ts` (both NULL or none), `changed_at`
+  - Notes: for a subscription record of either program that was removed and stored again under its ID: the signed time (`ts`) of the login that began its present generation; no version signed before it is taken again (§10.6 of [05-runner.md](05-runner.md)).
+    One row serves `credential_cache` and `subscription_cache`; `gone_version` and `gone_ts` name the latest signed login that left one of them.
+    The row stays when the record is deleted, because the ID may come back; it holds only an ID, a version and times.
+    The task `retention` deletes it 90 days after `changed_at` (the last write, or the last former version the hub served and the device refused), and never while either cache holds the record.
+    A release that does not know the table refuses to start on the migrated store (`migration_unknown`, §6 of 05-runner.md), so none ever caches a record past the boundary.
 - Table: `central_kept_copy` (ADR-538 §4b point 3, runner migrations `20261216230556_central_kept`, `20261219180336_central_ended`)
   - Columns: `operation_id` uuid PK, `session_id`, `type`, `result` bytea and `gitstate` bytea NULL (sealed to the executor's own device key), `device_id` and `boot_key` (where the copy goes), `due` boolean, `kept_at`, `ended_at` NULL, `version` bigint (from 1)
   - Notes: only in use on a central executor (`agent_runner.central.operations.Kept`): its own copies of the result and git metadata answer of a handed-over operation, never in the clear.

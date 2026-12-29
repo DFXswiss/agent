@@ -73,6 +73,7 @@ import {
   listCredentials,
   listOwnKeys,
   openRecord,
+  ReadFirst,
   sealRecord,
 } from './records';
 
@@ -310,11 +311,12 @@ async function keptTakeover(
   return held !== undefined && Date.parse(held.until) > context.now() ? { takeover: held } : {};
 }
 
-async function putOnce(context: RequestsContext, org: string, given: KasBody): Promise<ShownKas> {
+async function putOnce(context: RequestsContext, org: string, given: KasBody, read: ReadFirst): Promise<ShownKas> {
   const me = signer(context);
   const stored = await fetchOrgKas(context, org);
   // the stored ID and version as the hub holds them: the hub checks both (an update keeps the record ID)
   const header = stored !== null && isRecord(stored.record.header) ? stored.record.header : {};
+  read.hold(stored === null ? null : (header.id ?? ''));
   const expected = typeof header.version === 'number' ? header.version : 0;
   const body: KasBody = {
     login: given.login,
@@ -348,11 +350,12 @@ async function putOnce(context: RequestsContext, org: string, given: KasBody): P
  *  (a page shows its "stored" note only when its next read shows that record and version). */
 export async function storeOrgKas(context: RequestsContext, org: string, body: KasBody): Promise<ShownKas> {
   if (!isKasBody(body)) refuse('invalid_argument');
+  const read = new ReadFirst(); // the retry never replaces another login stored meanwhile
   try {
-    return await putOnce(context, org, body);
+    return await putOnce(context, org, body, read);
   } catch (error) {
     if (!(error instanceof HubError) || !CONCURRENT.has(error.code)) throw error;
-    return putOnce(context, org, body);
+    return putOnce(context, org, body, read);
   }
 }
 

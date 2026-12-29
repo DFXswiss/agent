@@ -32,7 +32,7 @@ from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.scheduler import access_cases
 from tests.platform.hub.scheduler.test_capacity_refusal import mains
-from tests.platform.hub.subscription_addresses import SEALED
+from tests.platform.hub.subscription_addresses import SEALED, own_address
 from tests.platform.hub.tasks.support import Desk as Tasks
 from tests.platform.kind_cases import KINDS, body_of, each_kind
 
@@ -378,6 +378,33 @@ def test_a_primary_subscription_is_renewed_without_a_request_for_both_programs(
     assert writer.id not in polls(desk, outsider)
     late = desk.record(writer, subscription_kind, author=outsider, version=3, record_id=record_id)
     assert _renew(desk.client(outsider), writer, late, 2).json() == {"error": "forbidden"}
+
+
+@each_kind()
+def test_a_login_the_platform_made_itself_continues_the_owners_tasks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """The measuring device's write without a request that names the account's address is a login, the one without an
+    address a renewal; a repeat of the stored bytes is no new login."""
+    writer, device = desk.scene.writer, desk.scene.device
+    online(desk, device)
+    online(desk, desk.scene.other_device, ago=WINDOW)
+    first = desk.record(writer, subscription_kind, body=body_of(subscription_kind))
+    assert desk.put(writer, first, 0).status_code == 200
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, stored, *_rest: continued.append(stored))
+
+    def write(version: int, **said: Any) -> None:
+        body = {**body_of(subscription_kind), "token": f"t{version}", "refresh_token": f"r{version}"}
+        options: Json = {"version": version, "record_id": first["header"]["id"], "body": body}
+        record = desk.record(writer, subscription_kind, author=device, **options)
+        for _ in range(2):
+            assert _renew(desk.client(device), writer, record, version - 1, **said).json() == {"version": version}
+
+    write(2)
+    assert continued == []
+    write(3, address=own_address())
+    assert continued == [subscription_kind]
 
 
 @each_kind()

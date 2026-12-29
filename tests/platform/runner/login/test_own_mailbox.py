@@ -109,12 +109,15 @@ def test_a_device_with_work_vms_drives_the_login_in_a_login_vm(
         ({"subscription_id": RECORD, "mailbox": {}}, True, {"step": "failed", "code": "upstream_error"}),
     ],
 )
+@pytest.mark.parametrize("primary", [False, True], ids=["further", "primary"])
 def test_the_own_mailbox_of_a_subscription_is_checked(
     store_dsn: str,
     tmp_path: Path,
     doubles: Callable[..., Login],
+    *,
     provider: Provider,
     case: tuple[dict[str, Any], bool, dict[str, Any]],
+    primary: bool,
 ) -> None:
     body, own, expected = case
     login = doubles()
@@ -126,6 +129,6 @@ def test_the_own_mailbox_of_a_subscription_is_checked(
     def install(env: Any) -> None:
         hub = SubscriptionHub(env.hub).install()
         record = subscription_body(mailbox=mailbox_body(login)) if own else subscription_body()
-        hub.add(record, owner=ALICE, kind=provider.record, record_id=RECORD)
+        hub.add(record, owner=ALICE, kind=provider.record, record_id=RECORD, primary=primary)
 
     run_request(store_dsn, tmp_path, "mailbox.check", body, check, before=install)

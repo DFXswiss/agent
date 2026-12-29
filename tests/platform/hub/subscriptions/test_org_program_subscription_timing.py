@@ -394,12 +394,12 @@ def _transfer(studio: Studio, owner: Any, record_id: str, epoch: int) -> dict[st
         lambda: status(admin.browser.put(f"{base}/{forth}/items/{moved_id}", json=item), 200)
     )
     back = job("to_user", f"back={forth}", 200)
-    returned = {"record": studio.desk.record(admin, KIND, record_id=moved_id, version=3, body=PROGRAM_LOGIN)}
+    home = studio.desk.record(admin, KIND, record_id=moved_id, version=3, body=PROGRAM_LOGIN)
+    # the item with the most to do: the record is the primary one again (`store.carry_back`)
+    returned = {"record": home, "expected_version": 2, "use": {"pool": False, "orgs": []}}
     url = f"{base}/{back}/items/{moved_id}"
     # contended: the item back while another transaction holds the person's lock, the lock wait included
-    total, held = _while_held(
-        studio, admin.id, lambda: status(admin.browser.put(url, json={**returned, "expected_version": 2}), 200)
-    )
+    total, held = _while_held(studio, admin.id, lambda: status(admin.browser.put(url, json=returned), 200))
     found["PUT .../items/{id} (the program's login back to the person, contended)"] = total
     found["held: the person's lock after that item began to wait"] = held
     return found

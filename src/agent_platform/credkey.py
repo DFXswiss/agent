@@ -74,7 +74,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from agent_platform import identities, mailboxes, subscriptions, vault
+from agent_platform import identities, mailboxes, sublist, subscriptions, vault
 from agent_platform.account import Account, CredEpochs, LogUnverifiable, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -381,7 +381,6 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     excluded = _excluded(view.platform, view.states)
     recipients = sorted(cred_readers(view.states, user, excluded))
     wraps = [make_wrap(account.signer, WrapSlot(CRED, user, epoch, r), _kem(view, account, r), key) for r in recipients]
-    ts = format_time(now)
     records = []
     for header, body in opened:
         fields = new_header(
@@ -391,7 +390,7 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
             version=cast(int, header["version"]) + 1,
             epoch=epoch,
             author=account.actor,
-            ts=ts,
+            ts=sublist.signed_at(str(header["kind"]), header["ts"]),
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
     account.call("POST", "/v1/me/credentials/rotate", {"epoch": epoch, "wraps": wraps, "records": records})

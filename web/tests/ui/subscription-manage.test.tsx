@@ -216,18 +216,13 @@ const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub) 
 };
 
 describe.each([
-  { provider: 'claude', shown: 'Claude', renew: '1' },
-  { provider: 'openai', shown: 'ChatGPT', renew: 'openai' },
-])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown, renew }) => {
+  { provider: 'claude', shown: 'Claude' },
+  { provider: 'openai', shown: 'ChatGPT' },
+])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown }) => {
   it.each([
-    { refused: false, state: 'Logged in', link: 'Model access', to: '/subscriptions/access#settings-credentials' },
-    {
-      refused: true,
-      state: 'Login needed',
-      link: 'Log in now',
-      to: `/subscriptions/access?renew=${renew}#settings-credentials`,
-    },
-  ])('is a counted row with its provider: $state', async ({ refused, state, link, to }) => {
+    { refused: false, state: 'Logged in' },
+    { refused: true, state: 'Login needed' },
+  ])('is a counted row with its provider, changed here like every other: $state', async ({ refused, state }) => {
     await page('/subscriptions/manage', ownSessions(provider, refused));
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
     await counted(2);
@@ -236,18 +231,13 @@ describe.each([
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
-    // the link to "Model access"; of the first provider's the use alone is changed here
-    const actions = provider === 'openai';
-    expect(own.getByTestId('subcard.access')).toHaveTextContent(actions ? 'Model access' : link);
-    expect(own.getByTestId('subcard.access')).toHaveAttribute(
-      'href',
-      actions ? '/subscriptions/access#settings-credentials' : to,
-    );
+    // the link to "Model access", and every action of a further one
+    expect(own.getByTestId('subcard.access')).toHaveTextContent('Model access');
+    expect(own.getByTestId('subcard.access')).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
     fireEvent.click(own.getByTestId('subcard.actions.more'));
-    expect(own.getByTestId('subcard.use')).toBeVisible();
-    expect(own.queryByTestId('subcard.edit') !== null).toBe(actions);
-    expect(own.queryByTestId('subcard.remove') !== null).toBe(actions);
-    if (actions && refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    for (const action of ['use', 'edit', 'mailbox.open', 'logout', 'remove'])
+      expect(own.getByTestId(`subcard.${action}`)).toBeVisible();
+    expect(own.getByTestId('subcard.login')).toHaveTextContent(refused ? 'Log in now' : 'Log in again');
     expect(document.body.innerHTML).not.toContain('not-real');
     // a further one is changed here
     const further = within(screen.getByTestId(`subcard.${id(1)}`));

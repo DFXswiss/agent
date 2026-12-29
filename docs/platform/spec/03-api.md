@@ -3722,7 +3722,8 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
 
 The kinds `orchestrator_mission`, `orchestrator_repositories`, `orchestrator_instructions` and `orchestrator_state` are the mission every orchestrator of a user shares (11-agent-access.md §8.4).
 The user, the user's own agents and the user's hosted orchestrator read, write and delete them through `/v1/me/credentials/{kind}`.
-A `PUT` there, of every kind, is based on one version of one record: in the transaction that writes, with the stored row locked, the hub compares `expected_version` with the stored version (`409 version_conflict`) and the ID the signed header names with the stored record's ID (`400 request_invalid`, pointer `/record/header/id`).
+A `PUT` there, of every kind, is based on one version of one record: in the transaction that writes, with the stored row locked, the hub compares first the ID the signed header names with the stored record's ID (`400 request_invalid`, pointer `/record/header/id`), then `expected_version` with the stored version (`409 version_conflict`).
+A client asks again after a `409` only for the record it read first: another one that took its place is never written over.
 So a write based on a deleted record never replaces another record created after it, although both count from version 1.
 For the four kinds the created record is always another one: a new record whose ID the user ever wrote a credential record under, also a deleted one, is `409 id_conflict`, read under the owner's lock from the account audit (index `audit_account_credential`).
 An agent that acts as a session of a task gets `403 forbidden` with `detail.reason` `orchestrator_only` there, and `GET /v1/me/credentials` leaves the four kinds out for it.
@@ -4020,12 +4021,14 @@ Any of the three without `limit` or `part` or with another value is `400 request
 With `list=one` the same parameters page and choose the one list, whose one part is `subscriptions` (contracts/changes/LISTS-SUBSCRIPTIONS.md).
 With `limit` it then also names `primary_held` (the organization holds its primary ChatGPT subscription, listed or not), with `sort` and without a filter `waiting_total` (the rows with a need that names a blocker) and `unlisted` (the IDs of the stored subscriptions no list shows yet), and with `records=sealed` the `records` and `addresses` of the listed rows alone.
 Anybody else, an unknown or a malformed organization `404 not_found`; read log `read.org.subscriptions` |
-| `POST /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | `{id,direction,filter,subscriptions}` → `{transfer,items}`: records a job that moves the caller's own further subscriptions to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller moved there back to the caller (`to_user`); it moves nothing itself.
+| `POST /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | `{id,direction,filter,subscriptions}` → `{transfer,items}`: records a job that moves the caller's own subscriptions, primary or further, of either program, to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller moved there back to the caller (`to_user`); it moves nothing itself.
 A record the caller may not move that way is `400 request_invalid` at `/subscriptions`; a repeat of a stored job (the same direction, filter and records) is answered with it, also one that runs at the same time, another job under the same ID `409 id_conflict`.
 The caller's one primary `openai_subscription` record moves the same way (ADR-1882 amendments of 2026-12-23 and 2026-12-25): it becomes the organization's primary record while it holds none, else a further one with the same ID; either counts against the 200 of its program (`400 size_exceeded`, reason `second_program_full`).
-A further one of the caller moves like a Claude one.
+The caller's primary `claude_subscription` record moves too and becomes a further one there, since an organization holds no primary one of that kind (ADR-1882 as amended on 2026-12-29; before, `400 request_invalid`).
+A further one of the caller moves alike for either provider.
 While the switch `org_program_subscriptions` is off, a move to an organization that holds one is `409 conflict` with reason `exists`.
 The way back takes the primary record and a further one alike and by the same rule: the caller's primary record while there is none, else a further one (ADR-1882 as amended on 2026-12-27; before, a second one was refused with `exists`).
+It stays a further one for either provider when the item's `use` names the pool or anybody in `orgs`, when the item names no `use`, and while a device of the caller has not announced `subscriptions.own_words` (ADR-1882 as amended on 2026-12-29).
 While a pending item of another job reserves the login: `409 conflict` with reason `duplicate` and that job's `transfer_id` (the caller goes on with it).
 A start releases a reservation that cannot finish any more - the item older than an hour (`orgowned.RESERVATION_S`), its job's starter no active admin of its organization, or its job towards another organization -: the item ends `failed` with reason `released`; audit `subscription.transfer_start` (a release `subscription.transfer_item`) |
 | `GET /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | → `{transfers}`: the 20 newest jobs without items; read log `read.org.subscription_transfers` |
@@ -4037,6 +4040,9 @@ Without `use` a ChatGPT record that comes to an organization without a mirror se
 `{failed}` ends a pending item `failed` instead and answers the state of one that is no longer pending (`done` or `failed`), which stays; an item the job does not have is `404 not_found` (also for a record).
 A done item answers its version again; a record that changed owner since, one that is gone and an item a start released `409 conflict` with reason `transfer_item_moved`.
 For an `openai_subscription` record a former owner with an active `program.login`, bound or not, is `409 conflict` with reason `in_use` (the previous hub code may still serve its write).
+A `claude_subscription` record is refused in the same way while its former owner has a `claude.login` that did not end, the person's own or one an active admin sent for the organization.
+A record of either kind is refused in the same way, in both directions, while a device may still write a renewal it claimed for the stored version (`renewal_claim`, at most 7 days): it may hold the only new refresh token.
+The claim ends with its device's write or return and with a login of the person.
 What that record becomes is judged here again by what the new owner holds now, with the refusals `exists` and `second_program_full` of the start.
 A renewal stored since is `409 version_conflict` (the client seals the renewed version); audit `subscription.transfer_item` |
 | `POST /v1/orgs/{org}/credentials/rotate` **(ADR-1892)** | org:admin | `{epoch,wraps,records}` → `{epoch,records}`: the next epoch of the organization's credential key with a wrap for every reader (assigned devices, active admins, their agents) and every record of the organization sealed again under it.
@@ -4183,8 +4189,12 @@ over the undelivered prompts (`PUT /v1/me/credentials/{kind}`, `PUT /v1/device/c
 attempts are created waiting and placed right after the answer (§4.6.2, ADR-2431); the write creates at most two
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
 when its process ended before (the job `scheduler.reschedule`).
-A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}` with a request, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
-A login a person stores in an own record by its ID (`PUT /v1/subscriptions/{id}` without `same_login`) continues the person's tasks the record serves by its use, all of them right after the answer.
+A login of a person's further subscription, of either agent program (`PUT /v1/subscriptions/{id}`, `PUT /v1/device/subscriptions/{id}`), continues in the same way, all of them right after the answer, the owner's tasks whose organization the subscription is released to.
+A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}`, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
+A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a write by the owner's client (`PUT /v1/subscriptions/{id}`) is one unless it says `same_login`.
+A write by ID whose `use` releases the subscription to the pool, an organization or its person that the stored use does not name continues the same tasks, also with `same_login`; a person's primary record serves its person already.
+A renewal, a re-seal, a repeat of the stored bytes that releases it no further and a new name, note or mailbox (`same_login`) continue nothing.
+The hub does not see a logout by ID apart from a login; the worker judges for each task whether the record serves it.
 The task row of a hosted orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);
@@ -4528,23 +4538,30 @@ Follow-up requests
     a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
     for an admin a page of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
     a request reads only rows its reader may read, so its rows, `next_before` and `total` are the same whether or not others exist: a workgroup, a task, a session, a target, an actor or a person of another organization answers like an unknown one;
+    a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
     a request answers as of one moment: a right withdrawn or a row written while it runs shows in none of it;
-    for a member of more than 100 workgroups the search for the newest rows takes one probe per workgroup and may need more than one request: such a page holds no row or one,
-    its `next_before` names how far the search got, by this member's own workgroups and rows alone, and the next page goes on there;
+    for a member of more than 100 workgroups the search for the newest rows takes one probe per workgroup and may need more than one request: such a page may hold no row,
+    its `next_before` names how far the search got and the workgroups with the newest rows, some 40 to 50, by this member's own workgroups and rows alone, and the next page goes on there;
+    once all are searched the pages go down the rows of these workgroups, and only below them does a new search begin; a right given or withdrawn in between begins it again at the same place;
+    all pages of the search a list begins with answer as of its start: a row written after it is left out in every workgroup alike until the list is loaded again;
+    a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
+    for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
     `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (for an admin the indexes of migration `20261218203702_audit_target_action`, for a member those of `20261228204042_audit_target_ranges`);
     with `target` an admin's request reads at most 250 of the target's newest rows, a member's goes down the target's rows this member may read in bounded steps, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
-    it is bounded: 1001 means more than 1000, and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 of them; it does not depend on the cursor, but may change between two requests;
+    it is bounded: 1001 means more than 1000, and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 of them, whatever the rows behind these are; it does not depend on the cursor, but may change between two requests;
     for a member only the rows of the target this member may read count for these 5000, so rows of others never take the `total` away;
     for a member of more than 100 workgroups it is also absent when the request has no time left to count them, and may be when more than 100 of these hold rows of the target;
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
   - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): `total=true` with `task`, without `target` and `before` (else `400 request_invalid`, pointer `/total`), also names `total`, the rows of the task the other filters keep, bounded: 201 means more than 200.
     Such a request reads the newest 250 rows of the task, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
-    `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
+    From these rows `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
     For a reader who is no admin only the rows this reader may read count as rows of the task, for the 250 as well: a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
     For a task whose rows name more than 100 workgroups an admin's request goes down the rows in bounded steps instead: `total` is absent while the search is not at its end.
-    The same holds for a member of more than 100 workgroups when the newest 250 rows of the task are not found within the time of a page.
+    The same holds for a member of more than 100 workgroups when the newest 250 rows of the task are not found within the time of a page: the request then goes down the rows asked for themselves.
+    When it reaches their end, or more than 200 of them, `total` is named and right, also where the newest 250 rows of the task would not have settled it; with `wg`, whose rows are looked for in one workgroup, one step may be enough.
+    Otherwise the first page is partial and may hold no row although the task has some, `total` is absent and `next_before` set, and the next pages, asked for without `total`, hold the rest.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
@@ -7989,6 +8006,7 @@ Integers reject booleans.
   - Result: `{id,title,state,owner_id,created_at,sessions:[{id,state,depth,parent_session_id}],operations:[{id,type,state}],ci?}` – a task of a readable workgroup (the hub's task row names it), any other is `not_found`
   - With one of the `ci` arguments the result also holds `ci`, `{events,next_before,unverified}`: the task's `ci.check` events newest first with the masked failure tail of a red check (`agent_runner.queries.ci`).
     `ci_run` (the `run` of an entry) reads the events of that run alone, however many newer ones the task has.
+    With `ci` true, `ci_check`, `ci_run` or `ci_before` the guest leaves `sessions` and `operations` out of what the session reads, so the answer stays small in a task with many operations.
 - Tool: `get_task_messages`
   - Arguments: `{task_id,after?,limit?≤200}`
   - Result: chat items `[{seq,kind:"prompt"|"output",author_id,ts,text}]` of a task of a readable workgroup

@@ -733,6 +733,145 @@ def test_a_base_the_notice_does_not_concern_reads_no_comparison(rules: JudgedRul
     assert build(read, noticing=("next",))["checks"] == "success"
 
 
+class Compared:
+    """GitHub's comparison of a moved base with the head, which names `files`; the paths asked are recorded."""
+
+    def __init__(self, files: list[Any]) -> None:
+        self.files = files
+        self.asked: list[str] = []
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        self.asked.append(path)
+        return {"files": self.files}
+
+
+def files_moved(read: Compared, judged: list[Any], base: object = MOVED) -> bool:
+    """`hubfacts._files_moved` of a build that judged `judged` on the base `TIP`, whose last read names `base`."""
+    again = {"base": {"sha": base}, "head": {"sha": HEAD}, "changed_files": len(judged)}
+    return asyncio.run(hubfacts._files_moved(read, JUDGED, judged, {"base": {"sha": TIP}}, again))
+
+
+FILE = {"filename": "src/a.ts", "status": "modified"}
+RENAMED = {"filename": "src/b.ts", "status": "renamed", "previous_filename": "src/a.ts"}
+OLD_NAMES: list[tuple[str, dict[str, Any]]] = [
+    ("no old name", {}),
+    ("a null old name", {"previous_filename": None}),
+    ("an empty old name", {"previous_filename": ""}),
+    ("an old name of another kind", {"previous_filename": 7}),
+    ("an old name", {"previous_filename": "migration/1700000000000-Old.js"}),
+]
+"""The forms of `previous_filename` an entry can have."""
+MOVED_STATES = ("renamed", "copied")
+PLACED_STATES = ("added", "removed", "modified", "changed", "unchanged")
+"""The states of GitHub's diff entry (REST API, `status`): the first with an old name, the others without."""
+
+
+def as_github_sends(state: str, label: str) -> bool:
+    """GitHub names the old name of a renamed or copied file as a text, and no key of an old name for any other."""
+    return label == ("an old name" if state in MOVED_STATES else "no old name")
+
+
+FORMS: list[tuple[str, Any, bool]] = [
+    *(
+        (
+            f"{state}, {label}",
+            {"filename": "migration/1700000000001-New.js", "status": state, **old},
+            as_github_sends(state, label),
+        )
+        for state in (*MOVED_STATES, *PLACED_STATES)
+        for label, old in OLD_NAMES
+    ),
+    *(
+        (f"an unknown state, {label}", {"filename": "src/a.ts", "status": "moved", **old}, False)
+        for label, old in OLD_NAMES
+    ),
+    ("no object", "src/a.ts", False),
+    ("null", None, False),
+    ("a name of another kind", {"filename": 7, "status": "modified"}, False),
+    ("an empty name", {"filename": "", "status": "modified"}, False),
+    ("no name", {"status": "modified"}, False),
+    ("no state", {"filename": "src/a.ts"}, False),
+    ("a state of another kind", {"filename": "src/a.ts", "status": 7}, False),
+    ("a state that is a list", {"filename": "src/a.ts", "status": ["modified"]}, False),
+    ("an empty state", {"filename": "src/a.ts", "status": ""}, False),
+]
+"""Every form GitHub's list of changed files can give for the three fields the notice reads (`hubfacts.NOTICED_FILE`),
+and whether it proves the file (Review 2 of #4245): a state GitHub documents, with the old name exactly where GitHub
+names one; everything else is doubtful and held."""
+
+
+@pytest.mark.parametrize(("entry", "proves"), [form[1:] for form in FORMS], ids=[form[0] for form in FORMS])
+def test_every_form_of_a_changed_file_proves_it_only_as_github_sends_it(entry: Any, *, proves: bool) -> None:
+    """Review 2 of #4212 and of #4245, one table: an entry proves its file only in a form GitHub sends. One out of form
+    is judged as a cut list (`_judged_files`), and the same one on both sides of the comparison of a moved base moves
+    the build (`_files_moved`). Before, a renamed migration without its old name proved the files on both sides: the
+    missing key read as an old name, and the migration renamed away stayed hidden from the notice."""
+    assert hubfacts._formed(entry) is proves
+    assert (hubfacts._judged_files([entry]) is not None) is proves
+    assert files_moved(Compared([entry]), [entry]) is not proves
+
+
+@pytest.mark.parametrize(
+    ("files", "proves"),
+    [
+        ([FILE, FILE], False),
+        ([FILE, {**FILE, "status": "removed"}], False),
+        ([RENAMED, {**RENAMED, "previous_filename": "src/c.ts"}], False),
+        ([RENAMED, {"filename": "src/a.ts", "status": "added"}], True),
+        ([FILE, RENAMED], True),
+    ],
+    ids=["the same entry twice", "a path with two states", "a path with two old names", "a new file at the old path",
+         "two paths"],
+)  # fmt: skip
+def test_a_list_that_names_a_path_twice_proves_no_file(files: list[Any], *, proves: bool) -> None:
+    """GitHub lists each path once (Review 2 of #4245): a list that names one twice proves nothing and is judged as cut,
+    on both sides of the comparison as well. A new file at the old path of a renamed one is two paths, as git names
+    them, and proves its files."""
+    assert (hubfacts._judged_files(files) is not None) is proves
+    assert files_moved(Compared(files), files) is not proves
+
+
+def test_an_entry_out_of_form_on_one_side_moves_the_build_where_it_reads_as_the_same() -> None:
+    """A null old name reads as no old name in the comparison of names and states: before, it proved the file."""
+    assert files_moved(Compared([{**FILE, "previous_filename": None}]), [FILE]) is True
+    assert files_moved(Compared([FILE]), [{**FILE, "previous_filename": None}]) is True
+
+
+def test_a_change_of_the_old_name_alone_moves_the_build() -> None:
+    """The same name and state with another old name is another file for the notice: a migration may be the old one."""
+    assert files_moved(Compared([{**RENAMED, "previous_filename": MIGRATION}]), [RENAMED]) is True
+    assert files_moved(Compared([RENAMED]), [RENAMED]) is False  # the same files keep the build
+
+
+@pytest.mark.parametrize(
+    "base", ["D" * 40, "d" * 39, "g" * 40, 7, None], ids=["upper case", "short", "no hex", "no text", "null"]
+)
+def test_a_moved_base_whose_sha_is_out_of_form_moves_the_build_without_a_read(base: object) -> None:
+    read = Compared([FILE])
+    assert files_moved(read, [FILE], base) is True
+    assert read.asked == []
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        [{"filename": "src/example/example.service.ts"}],
+        [{"filename": "src/example/example.service.ts", "status": "renamed"}],
+        [{"filename": "src/example/example.service.ts", "status": "modified"}] * 2,
+    ],
+    ids=["no state", "a renamed file without its old name", "a path named twice"],
+)
+def test_a_list_out_of_form_is_judged_as_cut_and_ends_the_build(rules: JudgedRules, files: list[Any]) -> None:
+    """Review 2 of #4212 and of #4245: a build whose own list is out of form judges the notice on the worst case of a
+    cut list, as for a list that does not read, and compares nothing at its last read (the world has no comparison: a
+    read of it would fail the build), so a moved base cannot move it again and again for the same answer."""
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, base_at(MOVED))
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}/files"] = files
+    facts = build(read)
+    assert held(facts) == [[NOTICE.name, database_notice.MISSING]]
+    assert facts["checks"] == "failure"
+
+
 @pytest.mark.parametrize("moved", [MOVED, None], ids=["another definition", "no SHA"])
 def test_a_base_that_moved_to_another_definition_moves_the_build(rules: JudgedRules, moved: str | None) -> None:
     """The aggregate was judged under the definition of the old base: the build is not kept, and the next one judges
@@ -857,15 +996,46 @@ def unidentified(state: str, ident: int, creator: object = NO_CREATOR) -> dict[s
 
 @pytest.mark.parametrize(
     "creator",
-    [NO_CREATOR, None, {}, {"login": None}, {"login": ""}, {"login": 7}],
-    ids=["no creator", "null", "empty", "no login", "empty login", "no text"],
+    [
+        NO_CREATOR,
+        None,
+        {},
+        {"login": None},
+        {"login": ""},
+        {"login": 7},
+        {"login": "   "},
+        {"login": "\t\n"},
+        {"login": " someone"},
+        {"login": "some one"},
+        {"login": "some_one"},
+        {"login": "jos\u00e9"},
+        {"login": "a" * 40},
+        {"login": "someone[bot] "},
+    ],
+    ids=[
+        "no creator",
+        "null",
+        "empty",
+        "no login",
+        "empty login",
+        "no text",
+        "only spaces",
+        "only whitespace",
+        "a leading space",
+        "a space inside",
+        "another sign",
+        "another letter",
+        "too long",
+        "a trailing space",
+    ],
 )
 def test_a_newer_entry_of_an_unidentified_creator_leaves_the_aggregate_unread(
     rules: JudgedRules, creator: object
 ) -> None:
     """Merge blocker of Review 2 of #3884: a newer `agent/ci` failure whose creator does not read may be the
     controller's own; it is unproven, so the head is held as unread and the build notes `UNREAD`. Before, the entry was
-    passed over and the controller's older success counted."""
+    passed over and the controller's older success counted. A login no GitHub account can have (`reviews.LOGIN_RE`)
+    reads as no account either (Review 2 of #4212): before, a login of only whitespace passed as another account's."""
     listed = [unidentified("failure", 80, creator), posted("success", ident=70)]
     facts, faults = built_with_faults(listing(finished(), listed), triage=True)
     assert (facts["checks"], facts["light_missing"], facts["triage"]["checks"]) == ("pending", True, "pending")
@@ -877,7 +1047,8 @@ def test_an_unidentified_entry_below_the_controllers_newest_one_changes_nothing(
     """Only an entry above the controller's newest status is unproven; one below it is older and decides nothing, and
     an entry readably of another account is passed over as before."""
     foreign = posted("success", login="someone-else", ident=90)
-    listed = [foreign, posted("success", ident=80), unidentified("failure", 70)]
+    bot = posted("success", login="other-app[bot]", ident=85)  # a bot's login is a login as well
+    listed = [foreign, bot, posted("success", ident=80), unidentified("failure", 70)]
     facts, faults = built_with_faults(listing(finished(), listed))
     assert (facts["checks"], held(facts), faults) == ("success", [], [])
 

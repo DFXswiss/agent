@@ -17,8 +17,12 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import holds, hubfacts, mergerules, review_columns
 from agent_hub.automerge.rules import checks
+from agent_hub.coordinator import store as coordinator_store
+from agent_hub.mergepolicy import constraints
+from agent_hub.merging import conditions as merging_conditions
+from agent_hub.merging import executor
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import Scene, scene
 from tests.platform.hub.automerge.test_hubfacts_release_due import _ahead, _due
@@ -35,6 +39,11 @@ GREEN = {checks.ROWS: "success", "checks": "success", "red_checks": False}
 """Green facts of a hub before the mark: it names the rows of the heavy runs, no version of the evidence."""
 MARKED = {**GREEN, hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION}
 OLDER = {**GREEN, hubfacts.EVIDENCE_CHECK: "an earlier version"}
+PREVIOUS = {**GREEN, hubfacts.EVIDENCE_CHECK: "unidentified-creator-moved-files"}
+"""Facts of the version before the forms of a login and of a file entry (Review 2 of #4212)."""
+NOTICED = {**GREEN, mergerules.NOTICE_OWED: True}
+"""Facts without the mark as a deciding statement reads them for a repository a rule of the notice selects now."""
+UNNOTICED = {**GREEN, mergerules.NOTICE_OWED: False}
 
 
 def row(facts: dict[str, Any]) -> tuple[Any, ...]:
@@ -54,6 +63,12 @@ def row(facts: dict[str, Any]) -> tuple[Any, ...]:
         (OLDER, BACKEND, False),
         (OLDER, OTHER, False),
         (OLDER, None, False),
+        (PREVIOUS, BACKEND, False),
+        (PREVIOUS, OTHER, False),
+        (NOTICED, OTHER, False),
+        (NOTICED, None, False),
+        ({**NOTICED, **MARKED}, OTHER, True),
+        (UNNOTICED, OTHER, True),
     ],
     ids=[
         "a hub before the mark, platform checks",
@@ -65,13 +80,21 @@ def row(facts: dict[str, Any]) -> tuple[Any, ...]:
         "an older version",
         "an older version, another repository",
         "an older version, no repository named",
+        "the version before the forms, platform checks",
+        "the version before the forms, another repository",
+        "a repository the notice selects",
+        "a repository the notice selects, no name",
+        "a repository the notice selects, current version",
+        "a repository the notice does not select",
     ],
 )
 def test_only_facts_with_the_evidence_of_the_current_version_are_decided_on(
     facts: dict[str, Any], repo: str | None, fresh: bool
 ) -> None:
-    """Another version is never fresh; no version is not fresh where every current build writes one, in a repository
-    whose light checks the platform runs; elsewhere facts without one stay fresh as before."""
+    """Another version is never fresh, the one before the forms of a login and of a file entry included; no version is
+    not fresh where every current build writes one, in a repository whose light checks the platform runs or that a
+    rule of the notice selects (`mergerules.NOTICE_OWED`, Review 2 of #4212: before, facts an older hub kept there
+    were decided on); elsewhere facts without one stay fresh as before."""
     assert hubfacts.evidenced(facts, repo) is fresh
     assert hubfacts.fresh(row(facts), NOW, repo=repo) is fresh
     assert hubfacts.decidable(row(facts), NOW, repo=repo) is fresh
@@ -114,7 +137,9 @@ def test_the_version_of_the_evidence_changes_no_key_of_the_facts() -> None:
     """A new version says nothing of the pull request, so no attempt is ordered again for it alone (`UNKEYED`, which
     `facts_of` keys through)."""
     assert hubfacts.EVIDENCE_CHECK in hubfacts.UNKEYED
-    assert hubfacts.facts_key(HEAD, GREEN) == hubfacts.facts_key(HEAD, MARKED) == hubfacts.facts_key(HEAD, OLDER)
+    assert mergerules.NOTICE_OWED in hubfacts.UNKEYED  # the rule's, added as the statement reads (Review 2 of #4212)
+    keys = {hubfacts.facts_key(HEAD, facts) for facts in (GREEN, MARKED, OLDER, PREVIOUS, NOTICED, UNNOTICED)}
+    assert len(keys) == 1
 
 
 @pytest.mark.parametrize(
@@ -146,3 +171,80 @@ def test_facts_without_the_current_evidence_are_due_at_once(
     _ahead(scene)
     _kept(scene, support.NUMBER, built=scene.desk.hub.clock(), changed=False, facts=json.dumps(facts))
     assert _due(scene) == ([support.NUMBER] if due else [])
+
+
+RULE = (
+    "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, database_notice, set_by, set_at)"
+    " SELECT org_id, lower(full_name), 'develop', 'both', 'all', %s, NULL, now() FROM hub.core_repo WHERE id = %s"
+)
+"""A rule of the scene's repository, whose light checks the platform does not run, with the notice or without."""
+CURRENT = {hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION}
+
+
+@pytest.mark.parametrize(
+    ("notice", "facts", "due"),
+    [(True, {}, True), (True, CURRENT, False), (False, {}, False), (None, {}, False)],
+    ids=["the notice, no mark", "the notice, the current version", "a rule without the notice", "no rule"],
+)
+def test_facts_without_the_mark_of_a_repository_the_notice_selects_are_due_at_once(
+    scene: Scene, notice: bool | None, facts: dict[str, Any], due: bool
+) -> None:
+    """Review 2 of #4212: a repository only a rule of the notice selects owes the mark as well (`hubfacts._OWED`,
+    `mergerules.NOTICED`), so the facts an older hub, or a build before the rule, kept there are rebuilt at once instead
+    of standing until they age; a rule without the notice, or none, leaves them as they are. Before, only the
+    platform's repositories owed it."""
+    if notice is not None:
+        scene.desk.execute(RULE, notice, str(scene.repo.id))
+    _ahead(scene)
+    _kept(scene, support.NUMBER, built=scene.desk.hub.clock(), changed=False, facts=json.dumps(facts))
+    assert _due(scene) == ([support.NUMBER] if due else [])
+
+
+@pytest.mark.parametrize("records", [False, True], ids=["records-off", "records-on"])
+@pytest.mark.parametrize(
+    ("notice", "facts", "found"),
+    [(True, {}, False), (True, CURRENT, True), (False, {}, True), (None, {}, True)],
+    ids=["the notice, no mark", "the notice, the current version", "a rule without the notice", "no rule"],
+)
+def test_the_reader_of_the_links_takes_the_rule_of_the_notice_as_it_is_now(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, notice: bool | None, facts: dict[str, Any], *, found: bool,
+    records: bool,
+) -> None:  # fmt: skip
+    """The real reader of the kept facts of pull requests with a link (`hubfacts.kept_many` on PostgreSQL, both of its
+    statements): the deciding statement adds whether a rule of the notice selects the repository now
+    (`holds.FACTS`, `mergerules.NOTICE_OWED`), so facts without the mark of such a repository decide nothing, and facts
+    of every other repository are decided on as before (Review 2 of #4212)."""
+    monkeypatch.setattr(review_columns, "_BOUND", [records])
+    if notice is not None:
+        scene.desk.execute(RULE, notice, str(scene.repo.id))
+    _ahead(scene)
+    # with the mark a build of the switch `records_decide` adds (`review_columns.mark`), as the scene's builds do
+    kept_facts = {**facts, **review_columns.mark()}
+    _kept(scene, support.NUMBER, built=scene.desk.hub.clock(), changed=False, facts=json.dumps(kept_facts))
+    keys = [
+        (str(wg), int(epoch), str(tag))
+        for wg, epoch, tag in scene.desk.rows(
+            "SELECT i.wg_id::text, i.epoch, i.tag FROM hub.pr_involvement i JOIN hub.core_pull_task ct ON ct.id = i.id"
+            " WHERE ct.repo_id = %s",
+            str(scene.repo.id),
+        )
+    ]
+    assert keys
+    with scene.desk.hub.pool.connection() as connection:
+        kept = hubfacts.kept_many(connection, keys, scene.desk.hub.clock(), records=records)
+    assert bool(kept) is found
+    assert all(one.facts[mergerules.NOTICE_OWED] is (notice is True) for one in kept.values())
+
+
+def test_every_deciding_statement_reads_whether_the_repository_owes_the_mark() -> None:
+    """The statements that ask `hubfacts.fresh` without `holds.FACTS` add the same fact (`mergerules.with_notice`), and
+    the view of the merge conditions carries what `fresh` reads of the facts (the rows, the mark and the notice): before
+    #4212's mark it named no state of the rows, and afterwards no mark, so `fresh` never held its facts fresh."""
+    owed = mergerules.owes_notice("f.repo_id")
+    assert mergerules.owes_notice("p.repo_id") in holds.FACTS
+    assert owed in coordinator_store._PULLS
+    assert owed in constraints.FACTS
+    assert owed in executor._waiting()
+    for name in (checks.ROWS, hubfacts.EVIDENCE_CHECK, mergerules.NOTICE_OWED):
+        assert f"'{name}'" in merging_conditions.PULL
+    assert owed in merging_conditions.PULL

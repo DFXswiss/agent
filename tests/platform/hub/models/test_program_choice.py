@@ -43,7 +43,7 @@ from agent_hub.sessions import child_retry
 from agent_hub.tasks import requests
 from agent_hub.usage import binding
 from agent_runner.github import a38_models
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, verified_only
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
@@ -1223,6 +1223,71 @@ def test_the_operators_pool_takes_no_part_without_a_platform_device(keys: Keys, 
     assert _decided(keys) == (PROGRAM[kind], "subscription")
 
 
+WHERE = pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+"""A record that verifies only as a platform device judges it, or only as every other device does."""
+
+
+@both
+@WHERE
+@pytest.mark.parametrize("given", [_shared, _released], ids=["organization", "member"])
+def test_a_subscription_takes_part_only_on_a_device_whose_verdict_verifies_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, given: Any, there: bool
+) -> None:
+    """The walk judges with the verified platform state on a platform device and without it on every other one, and so
+    does the choice, for either program. Red before: the choice judged with the platform state alone, so a subscription
+    that serves on the other devices was dropped, and one that serves on platform devices counted for the others."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
+    _grant_operator_subscriptions(keys)
+    best = given(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    verified_only(monkeypatch, best, there=there)
+    for on_platform in (True, False):
+        _kind(keys, keys.device, "platform" if on_platform else "org")
+        assert _decided(keys) == (PROGRAM[kind if on_platform is there else OTHER[kind]], "subscription")
+
+
+@both
+@WHERE
+@pytest.mark.parametrize("given", [_shared, _released], ids=["organization", "member"])
+def test_the_next_attempt_of_a_subagent_goes_to_the_device_whose_verdict_verifies_its_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, given: Any, there: bool
+) -> None:
+    """Of a platform device and another one that both open the only subscription of the subagent's program."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    for device, on in ((keys.device, "platform"), (keys.issuer, "org")):
+        _features(keys, device, *RUNS, PROGRAM_PERSONAL)
+        _kind(keys, device, on)
+    _grant_operator_subscriptions(keys)
+    record = given(keys, kind, 10)
+    scene, root, now = keys.bill.scene, keys.hub.config.platform_root_key, keys.hub.clock()
+    asked = choice.Asked(UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), root, now, kind="subscription")
+    among = (keys.device.id, keys.issuer.id)
+    with keys.hub.pool.connection() as connection:
+        assert choice.again(connection, asked, PROGRAM[kind], among) == frozenset(among)
+        verified_only(monkeypatch, record, there=there)
+        found = choice.again(connection, asked, PROGRAM[kind], among)
+    assert found == {keys.device.id if there else keys.issuer.id}
+
+
+@both
+@WHERE
+def test_the_access_kind_counts_a_subscription_only_with_a_device_whose_verdict_verifies_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, there: bool
+) -> None:
+    """DFX access stays while the workgroup has only devices that could not run a session on the subscription."""
+    _dfx(keys)
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _features(keys, keys.device, *RUNS)
+    _grant_operator_subscriptions(keys)
+    verified_only(monkeypatch, _shared(keys, kind, 10), there=there)
+    for on_platform in (True, False):
+        for device in (keys.device, keys.issuer):
+            _kind(keys, device, "platform" if on_platform else "org")
+        serves = on_platform is there
+        assert _decided(keys) == ((PROGRAM[kind], "subscription") if serves else (PROGRAM[FIRST], "platform"))
+
+
 @both
 def test_a_subscription_counts_only_on_the_devices_an_organization_that_has_it_serves(kind: str) -> None:
     """Released by name for the task's organization it serves on every device, through the operator's pool on a platform
@@ -1278,6 +1343,34 @@ def test_an_own_login_stays_while_no_device_opens_the_credentials_of_the_releasi
     task, session = _new(keys)
     assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
     assert _order(keys, session)[:3] == ("subscription", "own", None)
+
+
+@both
+def test_a_used_up_own_login_leaves_the_organizations_to_the_devices_where_it_gives_way(keys: Keys, kind: str) -> None:
+    """The own login is used up and, without the crossing, keeps the organization's away. On the one device that opens
+    the organization's subscription of the same account it gives way, so that one serves there now instead of the wait
+    for the own one; of another account it bars it on every device."""
+    keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.issuer.id)
+    _features(keys, keys.issuer, *RUNS)
+    _desk(keys).online(keys.issuer, ROOM)
+    writer = keys.bill.scene.writer.id
+    own, held = _own(keys, kind, 0), org_further(keys, keys.bill.scene.admin, 0, kind)
+    mine = limits.own_key(writer, None if kind == FIRST else FAMILY[kind])
+    _mark(keys, mine)
+
+    def chosen() -> tuple[str, str | None]:
+        scene, config = keys.bill.scene, keys.hub.config
+        asked = choice.Asked(UUID(writer), UUID(keys.org), UUID(scene.wg), config.platform_root_key, keys.hub.clock())
+        with keys.hub.pool.connection() as connection:
+            found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
+        return found.program, found.access
+
+    if kind == SECOND:  # a task of the first program alone compares nothing (`choice._chosen`)
+        assert chosen() == (PROGRAM[kind], mine)
+    _account(keys, own, held)
+    better = _shared(keys, SECOND, 90) if kind == FIRST else None  # so both programs are compared
+    assert better != held
+    assert chosen() == (PROGRAM[kind], held)
 
 
 def test_a_token_file_of_a_device_takes_no_part(keys: Keys) -> None:
@@ -1659,6 +1752,53 @@ def test_the_next_attempt_of_a_chosen_subagent_runs_the_tasks_program_where_no_d
 ) -> None:
     _better, _child, attempt = _turned_away(keys, kind, keys.device, keys.issuer)
     assert _runs(keys, attempt)[0] is None
+
+
+@both
+@pytest.mark.parametrize("anywhere", [False, True])
+def test_a_waiting_attempt_of_a_chosen_subagent_is_placed_once_no_device_opens_its_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, anywhere: bool
+) -> None:
+    """The attempt waits for the one device that opens the subscription until that one's runner refuses it as well:
+    then no wait would end it, so it is placed as before and its access decision names what is missing."""
+    better, _child, attempt = _turned_away(keys, kind, keys.issuer)
+    hub, wg = _desk(keys).hub.app.state.hub, UUID(_desk(keys).wg)
+    monkeypatch.setattr(load, "child_anywhere", lambda: anywhere)
+    assert reschedule.reschedule(hub, [wg]) == 0
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, None)
+    _refused(keys, better, keys.device)
+    assert reschedule.reschedule(hub, [wg]) == 1
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, keys.issuer.id)
+    assert _order(keys, attempt)[0] is None
+
+
+@both
+def test_a_chosen_subagent_keeps_its_program_while_a_device_that_takes_attempts_opens_a_subscription(
+    keys: Keys, kind: str
+) -> None:
+    """The freer subscription opens only on the parent's device, which takes no child placed later: it does not decide
+    whether a device could ever start the attempt. The other device opens the second one, so the attempt waits for its
+    room on that one."""
+    mine = _shared(keys, kind, 10)
+    _task, session = _new(keys)
+    _working(keys, session)
+    _mark(keys, mine)
+    better = _shared(keys, OTHER[kind], 0)
+    child = _subagent(keys, session)["child_session_id"]
+    assert _runs(keys, child) == (PROGRAM[OTHER[kind]], None, keys.device.id)
+    second = _shared(keys, OTHER[kind], 50)
+    _elsewhere(keys)
+    _desk(keys).online(keys.issuer, {**ROOM, "memory_free_mib": 0})
+    _refused(keys, better, keys.issuer)
+    _desk(keys).walk(child, "vm_assigning")
+    _desk(keys).transition(child, "failed", "capacity_exhausted")
+    [(attempt,)] = keys.rows("SELECT id::text FROM hub.session WHERE retry_of = %s", child)
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, None)
+    keys.hub.clock.advance(1)
+    _desk(keys).online(keys.issuer, ROOM)
+    assert reschedule.reschedule(_desk(keys).hub.app.state.hub, [UUID(_desk(keys).wg)]) == 1
+    assert _runs(keys, attempt) == (PROGRAM[OTHER[kind]], None, keys.issuer.id)
+    assert _order(keys, attempt)[:3] == ("subscription", SHARED, second)
 
 
 @both

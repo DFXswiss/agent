@@ -33,6 +33,7 @@ import {
   SEAT,
 } from '../core/credentials/manage-hub';
 import { A, B, body } from '../core/credentials/sub-hub';
+import { MAILBOX as OWN_MAILBOX } from '../core/credentials/world';
 import { TS } from '../core/log/world';
 import { putVerified } from '../core/records/fixtures';
 import { SUMMARY } from '../core/subscriptions/answer';
@@ -895,15 +896,31 @@ describe("the actions of the organization's subscriptions", () => {
     await waitFor(() => expect(w.d.sent).toHaveLength(1));
   });
 
-  it.each([
-    ['en', 'openai-login', P1, 'another account was confirmed'],
-    ['de', 'openai-login', P1, 'ein anderes Konto bestätigt'],
-    ['en', 'claude', A, 'another account was confirmed'],
-    ['de', 'claude', A, 'ein anderes Konto bestätigt'],
-  ] as const)('says in %s what to do when the device stored nothing (%s)', async (locale, testId, id, words) => {
-    const { d } = await page({}, undefined, fill, locale);
+  // only an automatic login of a stored record is compared with the account it had
+  it.each(
+    [['openai-login', P1] as const, ['claude', A] as const].flatMap(([testId, id]) => [
+      ['en', testId, id, 'automatic', 'another account was confirmed'] as const,
+      ['de', testId, id, 'automatic', 'ein anderes Konto bestätigt'] as const,
+      ['en', testId, id, 'manual', 'the device got no usable login'] as const,
+      ['de', testId, id, 'manual', 'Das Gerät erhielt keine brauchbare Anmeldung'] as const,
+    ]),
+  )('says in %s what to do when the device stored nothing (%s, %s, %s)', async (locale, testId, id, mode, words) => {
+    const extra = { name: 'Main', mailbox: OWN_MAILBOX };
+    const { d } = await page(
+      {},
+      undefined,
+      async (w) => {
+        await fill(w);
+        if (mode === 'manual') return;
+        if (id === P1) await w.put(id, programBody(extra), { program: true, primary: true });
+        else await w.put(id, body(extra));
+      },
+      locale,
+    );
     await act(id, 'login');
     await waitFor(() => expect(d.sent).toHaveLength(1));
+    // the plain login names no mode: it is a manual one
+    expect((await d.opened(0)).mode ?? 'manual').toBe(mode);
     await screen.findByTestId(`${testId}.waiting`);
     await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
     const failed = await screen.findByTestId(`${testId}.failed`);
@@ -926,8 +943,7 @@ describe("the actions of the organization's subscriptions", () => {
   });
 
   // the plain login of the second provider keeps nothing of the primary record, so it is taken only when it surely has
-  // neither a name nor a note nor a mailbox; the first provider's login names the record in every case, here a further
-  // one, as a primary one of that provider takes none of them (`changeSubscription` refuses it)
+  // neither a name nor a note nor a mailbox; the first provider's login names the record in every case
   it.each(
     [
       { provider: 'openai', id: P1 },
@@ -1862,9 +1878,10 @@ describe("the actions of the organization's subscriptions", () => {
     expect(own.getByTestId('subcard.state')).toHaveTextContent('Not checked yet');
     expect(await entries(MINE)).toEqual(MANAGE);
     expect(screen.queryByTestId('submanage.failed')).toBeNull();
+    // that hub compares no signature: the logout is refused, and the login stays as it is
     await act(MINE, 'logout');
-    await waitFor(async () => expect(await w.opened(MINE)).not.toHaveProperty('token'));
-    await waitFor(() => expect(own.getByTestId('subcard.state')).toHaveTextContent('Not logged in'));
+    expect(await own.findByTestId('subcard.failed')).toHaveAttribute('data-code', 'signature_hub_outdated');
+    expect(await w.opened(MINE)).toHaveProperty('token');
   });
 
   it('adds the need to the rows a page reads for itself, and names them before', async () => {
@@ -1947,6 +1964,27 @@ describe('moving a subscription', () => {
     expect(owner(SEAT)).toBe('me');
   });
 
+  it.each([
+    { provider: 'claude', id: SEAT, other: MINE },
+    { provider: 'openai', id: MINE, other: SEAT },
+  ])('moves the $provider login of the own sessions from its card, and back', async ({ provider, id, other }) => {
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      if (provider === 'claude') await world.put(id, body({ email: 'mine@example.com' }), { own: true, primary: true });
+    });
+    const found = await act(id, 'move');
+    expect(found.getByTestId('submove.text')).toHaveTextContent('no longer have it as your login');
+    fireEvent.click(found.getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('orgmanage.list')).toContain(id));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([other]));
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['org', false]);
+    const back = await act(id, 'move');
+    fireEvent.click(back.getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
+    expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['me', true]);
+    expect(within(await card(id)).getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
+  });
+
   it('says why it did not move, and goes on when it is pressed again', async () => {
     const { fail, owner } = await page();
     const found = await act(P2, 'move');
@@ -1968,19 +2006,27 @@ describe('moving a subscription', () => {
     expect(owner(SEAT)).toBe('me');
   });
 
-  it('says that an older hub did not take whom it serves, until the user closes that', async () => {
-    const { fail, owner } = await page();
+  it.each([
+    ['en', 'The platform must be updated first', 'Nothing was changed'],
+    ['de', 'Die Plattform muss zuerst aktualisiert werden', 'Es wurde nichts geändert'],
+  ] as const)('says at an older hub why it neither moves nor changes one (%s)', async (locale, words, nothing) => {
+    const w = await page({ older: true }, '/subscriptions/manage/all', fill, locale);
+    const { record } = w.hub.rows.get(SEAT)!;
     const seat = await act(SEAT, 'move');
-    // it knows neither `expected_sig` nor `use`
-    const unknown = () => new HubError('request_invalid', 400, { pointers: [''] });
-    fail.item = [unknown(), unknown()];
     fireEvent.click(seat.getByTestId('submove.yes'));
-    expect(await screen.findByTestId('submove.use-not-taken')).toHaveTextContent('did not take whom it serves');
-    expect(screen.queryByTestId('submove.not-compared')).toBeNull();
-    expect(owner(SEAT)).toBe('org');
-    fireEvent.click(screen.getByTestId('submove.close'));
-    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE]));
-    expect(screen.queryByTestId('submove')).toBeNull();
+    const refused = await seat.findByTestId('submove.failed');
+    expect(refused).toHaveAttribute('data-code', 'signature_hub_outdated');
+    expect(refused).toHaveTextContent(words);
+    expect(refused).toHaveTextContent(nothing);
+    fireEvent.click(seat.getByTestId('submove.no'));
+    const named = await act(SEAT, 'edit');
+    fireEvent.change(named.getByTestId('subcard.name'), { target: { value: 'Renamed' } });
+    fireEvent.click(named.getByTestId('subcard.save'));
+    const failed = await named.findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'signature_hub_outdated');
+    expect(failed).toHaveTextContent(words);
+    expect(w.owner(SEAT)).toBe('me');
+    expect(w.hub.rows.get(SEAT)!.record).toBe(record);
   });
 
   it('follows a move with `onChanged` where the caller has one list', async () => {

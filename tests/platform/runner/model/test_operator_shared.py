@@ -25,7 +25,7 @@ from agent_runner.model.operator import Entry, Pool, Use
 from agent_runner.sessions import records
 from agent_runner.sessions.records import time_text
 
-from ..credentials.kit import ALICE, BOB, Env, ck, kit_env, make_record
+from ..credentials.kit import ALICE, BOB, WALL, Env, ck, kit_env, make_record
 from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 from .test_operator import Clock, token
 
@@ -1291,13 +1291,102 @@ def test_a_token_a_renewal_hands_over_within_the_margin_is_never_handed_out(
                 record_id=record)  # fmt: skip
         await subscriptions.sync_owner(context, ALICE)  # the `credentials` hint of the hub's version 2
         await operator.refresh_shared(context, pool)
-        assert pool.current(name) == (token(9), (0, 0, 2, 0))
+        # another token than the published one of version 2 is another login: the identity takes its next turn
+        assert pool.current(name) == (token(9), (0, 0, 2, int(usable)))
         assert (pool.uses[name].version, name in pool.lapsed, name in pool.handed_over) == (2, False, False)
         await gateways.hand_over(context, record, 3, token(10), ends)
         assert pool.handed_over[name] == 3
         listing(monkeypatch, [])  # the release of `A` ended: a complete list without it
         await operator.refresh_shared(context, pool)
         assert (pool.current(name), name in pool.handed_over, pool.ended(name, ORG)) == (None, False, True)
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("purged", [False, True])
+@pytest.mark.parametrize("later", [False, True])
+def test_a_login_stored_again_after_a_renewal_enters_the_pool_at_its_lower_version(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, later: bool, purged: bool
+) -> None:
+    """This device renewed version 5 and handed version 6 over; then the record was removed and stored again, which
+    begins at version 1. The device missed the removal, or its copy was `purged`. A login signed `later` than the one
+    the renewal replaced is published and ends the mark; any other one may be a former version and never is. Red
+    before: the mark kept the new login out of the pool until a restart."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context, ends = env.context, time_text(time.time() + 7200)
+        full = {
+            **subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}),
+            "kind": "oauth_login",
+            "refresh_token": "refresh-token-never-for-a-guest-0123456789",
+            "expires_at": ends,
+        }
+        record = hub.add(full, owner=ALICE, version=5)
+        listing(monkeypatch, [(record, ALICE)])
+
+        async def unbound(*_args: Any) -> list[Any]:
+            return []
+
+        monkeypatch.setattr(gateways, "live_sessions", unbound)
+        service = gateways.running_service(context)
+        assert service is not None
+        monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=service.env, tasks={}))
+        pool = await operator.refreshed(context)
+        assert pool is not None
+        name = "sub-" + record
+        await gateways.hand_over(context, record, 6, token(8), ends, at=hub.served[record].record["header"]["ts"])
+        assert (pool.current(name), pool.handed_over[name]) == ((token(8), (0, 0, 6, 0)), 6)
+        if purged:
+            del hub.served[record]
+            await subscriptions.sync_owner(context, ALICE)
+        again = {**full, "token": token(9)}
+        hub.add(again, owner=ALICE, record_id=record, ts=WALL + 1 if later else WALL)
+        await subscriptions.sync_owner(context, ALICE)
+        for _refresh in range(2):
+            await operator.refresh_shared(context, pool)
+            if later:
+                assert pool.current(name) == (token(9), (0, 0, 1, 1))
+                assert (name in pool.handed_over, name in pool.handed_at) == (False, False)
+            else:  # refused by the cache, or by the mark when the cache holds nothing to compare it with
+                assert pool.current(name) == (None if purged else (token(8), (0, 0, 6, 0)))
+                assert pool.handed_over[name] == 6
+        if later:  # the next renewal is one of the new login, at its own version
+            await gateways.hand_over(context, record, 2, token(10), ends, at=hub.served[record].record["header"]["ts"])
+            assert (pool.current(name), pool.handed_over[name]) == ((token(10), (0, 0, 2, 1)), 2)
+
+    run(store_dsn, body)
+
+
+def test_a_mark_follows_the_login_signed_last() -> None:
+    """A renewal of a login stored again while the mark of the former one still stands counts from its own version."""
+    pool = shared_pool()
+    operator.handed(pool, "sub-a", 6, "2026-01-01T00:00:00.000Z")
+    operator.handed(pool, "sub-a", 5, "2026-01-01T00:00:00.000Z")
+    operator.handed(pool, "sub-a", 4)
+    assert pool.handed_over == {"sub-a": 6}
+    operator.handed(pool, "sub-a", 2, "2026-01-02T00:00:00.000Z")
+    assert (pool.handed_over, pool.handed_at) == ({"sub-a": 2}, {"sub-a": "2026-01-02T00:00:00.000Z"})
+
+
+def test_another_login_at_the_same_version_replaces_the_token_of_the_pool(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record was removed and stored again: version 1 as before, another signature. Red before: the pool did not
+    open it and kept the former token."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        use = {"pool": False, "orgs": [ORG]}
+        record = hub.add(subscription_body(token=VALID, use=use), owner=ALICE)
+        listing(monkeypatch, [(record, ALICE)])
+        pool = await operator.refreshed(env.context)
+        assert pool is not None
+        name = "sub-" + record
+        assert pool.current(name) == (VALID, (0, 0, 1, 0))
+        hub.add(subscription_body(token=token(8), use=use), owner=ALICE, record_id=record, ts=WALL + 1)
+        await subscriptions.fetch(env.context, record)
+        for _refresh in range(2):
+            await operator.refresh_shared(env.context, pool)
+            assert pool.current(name) == (token(8), (0, 0, 1, 1))  # another identity: the gateways get the token
 
     run(store_dsn, body)
 

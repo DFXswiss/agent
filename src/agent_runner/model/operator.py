@@ -55,18 +55,20 @@ the platform log, without a restart. Towards the hub and the web client the acce
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import re
 import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
+from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.log.platform import PlatformState
-from agent_runner.model import limits, orders
+from agent_runner.model import limits, orders, provision
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions import records as session_records
@@ -79,7 +81,9 @@ MAX_BYTES = 4096
 
 
 Identity = tuple[int, int, int, int]
-"""`(0, 0, version, 0)`: the record version of an entry; the other places held a token file's identity."""
+"""`(0, 0, version, turn)`: the record version of an entry and how often another login took the record's place at the
+same or a lower version (`_turned`), so a gateway never keeps the token of the one before; the first two places held a
+token file's identity."""
 SHARED_PREFIX = "sub-"
 OPERATOR_ROLE = "operator"
 FETCH_RETRY_S = 60.0
@@ -87,6 +91,8 @@ FETCH_RETRY_S = 60.0
 EXPIRY_MARGIN_S = 60.0
 """A shared token this close to its `expires_at` counts as expired (a request takes a while)."""
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+USE_ORGS_MAX = 50
+"""The most organizations a sealed use names (its contract's `maxItems`)."""
 
 
 @dataclass(frozen=True)
@@ -150,9 +156,19 @@ class Pool:
     handed_over: dict[str, int] = field(default_factory=dict)
     """`sub-<record ID>` -> the highest record version a renewal of this device handed over (`renewed`): no refresh
     publishes a lower version of the record, whether the handed-over token is usable or not - the provider replaced
-    the lower version's token. The mark goes once a record of at least that version was verified (`_shared_entry`) or
-    the release of the record ended (`_forget_ended`); the verified release decision stays (`lapsed`; Review 2 of #2371
-    at 3ef3e7ad)."""
+    the lower version's token. The mark goes once a record of at least that version was verified, or another login that
+    was stored again under the ID (`_shared_entry`, `handed_at`), or the release of the record ended
+    (`_forget_ended`); the verified release decision stays (`lapsed`; Review 2 of #2371 at 3ef3e7ad)."""
+    handed_at: dict[str, str] = field(default_factory=dict)
+    """`sub-<record ID>` -> the time (`ts` of the header) at which the login was signed that the renewal of
+    `handed_over` replaced. A record at a lower version that was signed later is no former version of it: the record
+    was removed and stored again, which begins at version 1 (`credentials.cache.stored_again`)."""
+    read: dict[str, str | None] = field(default_factory=dict)
+    """`sub-<record ID>` -> the signature of the record this pool opened last: another one at the same version is
+    another login and is opened (`_shared_entry`)."""
+    published: dict[str, tuple[int, int, str]] = field(default_factory=dict)
+    """`sub-<record ID>` -> the version, the turn and the digest of the token that entered the pool last (`_turned`).
+    Kept after the end of a release as well, so no turn comes twice while the daemon runs."""
     refreshing: asyncio.Lock = field(default_factory=asyncio.Lock)
     """Held by `refresh_shared` for its whole run: two refreshes never overlap, so neither discards the other's
     verified release decisions (`uses`, `lapsed`) nor removes an entry the other has just verified (Review 2 of #2371
@@ -293,6 +309,37 @@ def sealed_use_allows(context: Any, owner: str, value: object, org_id: str) -> b
     allows nothing, and none at all what `_use` says."""
     use = _use(owner, 0, value)
     return use is not None and sealed_allows(platform_of(context)(), use, org_id)
+
+
+def serves_owner(owner: str, kind: str, body: Mapping[str, Any]) -> bool:
+    """The opened record `body` of `kind` of `owner` may serve the owner's own sessions, on every path that gives its
+    token to them (`model.access.owner_opened`, `relay.resolver`). The hub alone says which record is the primary one,
+    so without this check it could give the own sessions a subscription its owner only measures or released to others.
+
+    A sealed use decides alone: it has to name the owner. The pool, which serves organizations, a use out of the form
+    of its contract (`_in_form`) and a null one name nobody. Without a use a record serves its owner, but not one of
+    the first program with a name or a note (`provision.unchosen`): that is the body of a further subscription without
+    a chosen use, which is measured only. The clients seal the owner's permission with the first name or note of a
+    primary record. One of the second program with a name and without a use still serves, because such primary records
+    are in use from before the clients sealed it."""
+    if "use" not in body:
+        return not provision.unchosen(kind, body)
+    use = body["use"]
+    return _in_form(use) and owner in use["orgs"]
+
+
+def _in_form(use: Any) -> bool:
+    """The sealed use has exactly the form of its contract (`contracts/credentials/claude_subscription.json`, the same
+    for the second program): `pool` and at most `USE_ORGS_MAX` different IDs in `orgs`."""
+    if not isinstance(use, Mapping) or set(use) != {"pool", "orgs"} or not isinstance(use["pool"], bool):
+        return False
+    orgs = use["orgs"]
+    return (
+        isinstance(orgs, list)
+        and len(orgs) <= USE_ORGS_MAX
+        and all(is_uuid7(org) for org in orgs)
+        and len(set(orgs)) == len(orgs)
+    )
 
 
 def pool_for(context: Any) -> Pool | None:
@@ -529,9 +576,10 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         found = await _fetch(context, pool, record_id, stale=True) or found
     if found is None or found.owner != owner or found.primary:
         return False
-    known = pool.uses.get(name)
-    if known is not None and known.version == found.version and name in pool.shared:
-        # the same version is not opened again, but its author is checked again: one a new pairing replaced or the
+    known, (_version, sig) = pool.uses.get(name), found.state
+    same = known is not None and known.version == found.version and pool.read.get(name, sig) == sig
+    if same and name in pool.shared:
+        # the same record is not opened again, but its author is checked again: one a new pairing replaced or the
         # person revoked since is no writer any more, and the entry leaves the pool (ADR-082 section 9.14)
         try:
             await subscriptions.verify(context, record_id, owner, found.record)
@@ -550,9 +598,30 @@ async def _shared_entry(context: Any, pool: Pool, record_id: str, owner: str) ->
         pool.note(f"shared:{record_id}", "unused", f"shared_unusable id={record_id} reason=unused")
         return False
     pool.reported.pop(f"shared:{record_id}", None)
-    if found.version >= pool.handed_over.get(name, found.version):
-        pool.handed_over.pop(name, None)  # a verified record of at least the handed-over version
+    pool.read[name] = sig
+    if found.version >= pool.handed_over.get(name, found.version) or _signed_later(pool, name, found.record):
+        # a verified record of at least the handed-over version, or a login stored again after the one it renewed
+        pool.handed_over.pop(name, None)
+        pool.handed_at.pop(name, None)
     return _published(pool, name, Entry((0, 0, found.version, 0), token), use, expiry)
+
+
+def _signed_later(pool: Pool, name: str, record: Mapping[str, Any]) -> bool:
+    """The verified `record` was signed later than the login the last hand-over replaced (`Pool.handed_at`)."""
+    before = pool.handed_at.get(name)
+    return before is not None and str(record["header"]["ts"]) > before  # one fixed form of time
+
+
+def _turned(pool: Pool, name: str, entry: Entry) -> Entry:
+    """`entry` with its turn (`Identity`): one more than that of the entry published before it when this one has a lower
+    version, or another token at the same version. Both are another login under the same record ID."""
+    version, digest = entry.identity[2], hashlib.sha256(entry.token.encode()).hexdigest()
+    turn, before = 0, pool.published.get(name)
+    if before is not None:
+        other = version < before[0] or (version == before[0] and digest != before[2])
+        turn = before[1] + (1 if other else 0)
+    pool.published[name] = version, turn, digest
+    return replace(entry, identity=(0, 0, version, turn))
 
 
 def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | None) -> bool:
@@ -572,7 +641,7 @@ def _published(pool: Pool, name: str, entry: Entry, use: Use, expiry: float | No
         pool.expires[name] = expiry
     if _expired(pool, name):
         return False
-    pool.shared[name] = entry
+    pool.shared[name] = _turned(pool, name, entry)
     return True
 
 
@@ -592,9 +661,15 @@ def renewed(pool: Pool, name: str, entry: Entry, expires_at: str | None) -> bool
     return False
 
 
-def handed(pool: Pool, name: str, version: int) -> None:
-    """A renewal of this device handed over `version` of the shared entry `name`: the highest such version is kept
-    (`Pool.handed_over`), whatever its token is."""
+def handed(pool: Pool, name: str, version: int, at: str | None = None) -> None:
+    """A renewal of this device handed over `version` of the shared entry `name`, made of the login signed `at`: the
+    highest such version is kept (`Pool.handed_over`), whatever its token is, until a login signed later is renewed:
+    its version counts, also when the record was stored again and the version is lower."""
+    before = pool.handed_at.get(name)
+    if at is not None and before is not None and at > before:
+        pool.handed_over.pop(name, None)
+    if at is not None and (before is None or at > before):
+        pool.handed_at[name] = at
     pool.handed_over[name] = max(pool.handed_over.get(name, version), version)
 
 
@@ -661,13 +736,14 @@ async def _refresh(context: Any, pool: Pool) -> None:
 
 
 def _forget_ended(pool: Pool, names: set[str]) -> None:
-    """The mark of a handed-over version (`Pool.handed_over`) goes when the release of its record ended: a complete
-    list was read (`Pool.released`, not `partial`) that does not name the record. A list the runner could not read
-    completely, or none, ends nothing, so the mark stays."""
+    """The mark of a handed-over version (`Pool.handed_over`, `handed_at`) goes when the release of its record ended: a
+    complete list was read (`Pool.released`, not `partial`) that does not name the record. A list the runner could not
+    read completely, or none, ends nothing, so the mark stays."""
     if pool.released is None or pool.partial:
         return
     for name in [name for name in pool.handed_over if name not in names]:
         del pool.handed_over[name]
+        pool.handed_at.pop(name, None)
 
 
 INSTALLED_SQL = (

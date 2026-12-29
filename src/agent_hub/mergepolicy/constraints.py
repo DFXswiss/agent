@@ -78,7 +78,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts
+from agent_hub.automerge import hubfacts, mergerules
 from agent_hub.automerge.rules import checks
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -146,7 +146,10 @@ JUDGED = (
 """The workgroups among a set whose kept constraints the check can pass at all (`judged`): by the primary key of
 `hub.wg_merge_constraints` and one probe of `event_wg_settings` per kept row."""
 _FACTS = (
-    "SELECT p.head_sha, f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
+    "SELECT p.head_sha, f.head_sha, "
+    # the facts with whether a rule of the notice selects the repository now (`hubfacts.evidence_owed`)
+    + mergerules.with_notice("f.facts", "f.repo_id")
+    + ", f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader,"
     " r.read_error, r.read_failure, f.checks_read,"
     " (SELECT COALESCE(jsonb_agg(jsonb_build_array(k.kind, k.name, k.status, k.conclusion)), '[]'::jsonb)"
     " FROM hub.core_check k WHERE k.repo_id = r.id AND k.head_sha = p.head_sha AND k.kind IN ('check_run', 'status'))"

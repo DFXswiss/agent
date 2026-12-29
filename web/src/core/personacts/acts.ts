@@ -513,11 +513,19 @@ export const PROOF_MS = 2_000;
 const PROOF_READS = 30;
 
 /** Has GitHub name the account of the person's record to the hub (module comment); false when it does not: no central
- *  executor is online, GitHub refuses the stored sign-in, or no answer came in time. The account is the person's, so
- *  without a `place` any central executor of theirs is asked. */
+ *  executor with confirmed keys is online, GitHub refuses the stored sign-in, or no answer came in time. The account is
+ *  the person's, so without a `place` any central executor of theirs is asked.
+ *
+ *  One executor is asked: the one the hub prefers, or while the verified logs do not confirm its keys the next online one
+ *  in the hub's order, each looked at once. For this purpose the hub names central executors alone. Whichever answers,
+ *  the hub takes GitHub's word only for the account of the person's present record. */
 export async function proveAccount(context: RequestsContext, place: Place | null): Promise<boolean> {
-  const { preferred: device } = await devicesFor(context, 'person_act', place ?? {});
-  if (device === null || deviceKeys(context.store, device) === null) return false;
+  const { devices, preferred } = await devicesFor(context, 'person_act', place ?? {});
+  if (preferred === null) return false;
+  const online = devices.filter((item) => item.online && item.can.includes('person_act'));
+  const order = [...new Set([preferred, ...online.map((item) => item.device_id)])];
+  const device = order.find((id) => deviceKeys(context.store, id) !== null);
+  if (device === undefined) return false;
   const prepared = await prepareRequest(context, { device, kind: 'credential.check', body: { kind: KIND } });
   await submitRequest(context, prepared);
   for (let read = 0; read < PROOF_READS; read += 1) {

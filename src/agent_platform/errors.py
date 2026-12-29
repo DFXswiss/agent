@@ -66,8 +66,9 @@ NEXT: dict[str, str] = {
         "The account of this login (this computer's Claude Code, or the token you pasted) is already a subscription of "
         "one of your organizations, so it is not stored as an own subscription (it would spend the same quota twice "
         "and first). Nothing to do: the organization's subscription serves your sessions. An own subscription needs "
-        "another account; an older copy is marked `duplicate` in `agent-platform subscriptions list` and is removed "
-        "with `agent-platform subscriptions remove --id <id>`."
+        "another account. An older copy is marked `duplicate` in `agent-platform subscriptions list`: it still serves "
+        "where a device cannot open the organization's, so remove it with `agent-platform subscriptions remove --id "
+        "<id>` only when every device your sessions run on opens that one."
     ),
     "github_login_missing": (
         "This computer has no GitHub CLI login: run `gh auth login` (or set AGENT_PLATFORM_GH to the `gh` program), "
@@ -767,6 +768,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "it; see its owner with `agent-platform subscriptions list` or `agent-platform subscriptions org --org "
         "<org_id>` and run the command again."
     ),
+    ("hub_refused", "subscription_replaced"): (
+        "Another login has the ID of this subscription by now: it was removed and created again, or logged in to "
+        "another account, while the command ran, so nothing was written to it. See it with `agent-platform "
+        "subscriptions list` or `agent-platform subscriptions org --org <org_id>`, and run the command again only when "
+        "it is meant for the subscription that is there now."
+    ),
     ("hub_refused", "mailbox_present"): (
         "The subscription got its own mailbox meanwhile, so nothing was written; see it with `agent-platform "
         "subscriptions list` and run the command again if needed."
@@ -828,6 +835,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The device's version does not support this yet (`agent-platform device list`): run the command again once the "
         "platform updated the device."
     ),
+    ("no_device", "own_words_device_outdated"): (
+        "Nothing was changed: a device of yours (`devices`) runs an older version that takes your own login for a "
+        "shared one as soon as it has a name or a note, so your sessions there would find no access. Run the command "
+        "again once the platform updated the device (`agent-platform device list`)."
+    ),
     ("no_device", "login_cli_missing"): (
         "No device can take this now: the login program of this subscription (Claude Code or Codex, at the version the "
         "golden pins) is missing on the device that would take it, so that device takes no login and no mailbox check "
@@ -852,8 +864,19 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "removal_hub_outdated"): (
         "The hub must be updated first: before that it removes your login of this provider without checking which "
-        "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
-        "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
+        "one it is, so it could remove another one; nothing was removed. Run the command again once the platform is "
+        "updated."
+    ),
+    ("hub_refused", "signature_hub_outdated"): (
+        "The hub must be updated first: before that it cannot tell a subscription that was removed and created again "
+        "under the same ID from the one this command read, so the write could replace the login of another account; "
+        "this write changed nothing. Run the command again once the platform is updated."
+    ),
+    ("hub_refused", "addresses_incomplete"): (
+        "The change is stored, and this answer names its result; only the address of the subscription did not reach "
+        "all of your organizations (`addresses_incomplete`: for each `cause` the subscription's `id` and its `orgs`). "
+        "Run `agent-platform subscriptions addresses`, which stores the ones still due; for `no_key` once the member "
+        "key is here."
     ),
     ("invalid_argument", "unique_name_invalid"): (
         "The hub does not take this as a unique name; nothing was changed. It holds 2 to 40 letters a-z, digits and "

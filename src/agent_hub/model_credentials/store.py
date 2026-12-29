@@ -208,10 +208,13 @@ def put(
     if stored is not None and (stored.header_text, stored.ct, stored.sig) == content:
         unchanged()
         return stored.version
+    record_id = UUID(cast(str, header["id"]))
+    if stored is not None and stored.id != record_id:
+        # before the version: a client repeats a `version_conflict`, which would replace a record it never read
+        raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     current = 0 if stored is None else stored.version
     if expected_version != current:
         raise HubError("version_conflict", detail={"expected": current})
-    record_id = UUID(cast(str, header["id"]))
     if stored is None:
         taken = connection.execute("SELECT 1 FROM hub.central_credential WHERE id = %s", (record_id,)).fetchone()
         if taken is not None:
@@ -221,8 +224,6 @@ def put(
             " created_at, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
             (record_id, owner, kind, header["version"], *content, [str(item) for item in recipients], now, now),
         )
-    elif stored.id != record_id:
-        raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
         connection.execute(
             "UPDATE hub.central_credential SET version = %s, header_text = %s, ct = %s, sig = %s, recipients = %s,"

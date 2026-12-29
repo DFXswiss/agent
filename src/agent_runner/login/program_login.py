@@ -71,7 +71,6 @@ The token never reaches the session's VM: the runner provisions it to the guest 
 from __future__ import annotations
 
 import base64
-import dataclasses
 import json
 import os
 import re
@@ -86,7 +85,7 @@ from agent_runner.credentials import program_records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.crypto.subaddress import token_address
 from agent_runner.identity import ensure_private_dir
-from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
+from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan
 from agent_runner.login.pty import PtyProcess, SpawnFailed
 from agent_runner.login.relay import URL_POLL, LoginFailed, LoginOptions, login_env, options, resolve
 from agent_runner.model.provision import ACCOUNT_FIELD, CREDENTIAL_KINDS, OPENAI
@@ -310,13 +309,7 @@ async def _plan(flow: Flow, target: Mapping[str, object]) -> Plan | None:
     an ID the owner's primary record's -, else the owner's single one), None when the automation is switched off."""
     from agent_runner.login import requests  # noqa: PLC0415 - it registers this module's handler
 
-    record_id, kind = target.get("subscription_id"), str(flow.body["kind"])
-    stored = await requests._stored(flow, record_id, kind, primary_too=True)
-    box = target.get("mailbox")
-    if isinstance(box, dict):
-        known = requests.Stored(None, None) if stored is None else stored
-        stored = dataclasses.replace(known, mailbox=mailbox_fields(box))
-    return await requests._plan(flow, target, stored)
+    return await requests._plan(flow, target, await requests._known(flow, target, str(flow.body["kind"])))
 
 
 async def _confirm(

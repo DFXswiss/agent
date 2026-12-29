@@ -118,3 +118,44 @@ Points 3 and 5 of the amendment of 2026-12-28 change as follows, and point 7 is 
    `due` builds such facts at once, ranked like aged ones (`hubfacts._UNNAMED`), so after a deployment that changes the version the facts of the hub before it are rebuilt in the first passes instead of standing until they age.
    The version is no part of the facts key, so no attempt is ordered again for it alone.
    A change of what the judgement accepts takes a new version.
+
+## Second amendment of 2026-12-29: forms of a login and of a file entry, and the repositories of the notice
+
+On the findings of Review 2 of #4212.
+Points 1, 2 and 3 of the amendment above change as follows; the rest stands.
+
+1. **A login no account can have is no login (amends point 1).**
+   A creator login that is only whitespace, holds a space or another sign or letter, or is longer than 39 characters can be no GitHub account (`agent_hub.automerge.rules.reviews.LOGIN_RE`, the form the hub reads logins by elsewhere).
+   Such an entry above the controller's newest status reads as an unidentified creator: the list answers nothing and the head is held as `aggregate_unread`.
+   A login of that form, a bot's `name[bot]` included, still reads as another account's; a hyphen at its start or end is kept as such, since the hub does not know every login GitHub allowed in the past.
+2. **An entry out of form proves no file (amends point 2).**
+   A file entry that is no object, has no name or state as a text that is not empty, or has an old name of another kind proves nothing (`hubfacts._formed`).
+   One in the comparison of the moved base, or in the judged list, moves the build, also where both sides name the same one.
+   A build whose own list has such an entry judges the notice as for a cut list and compares nothing at its last read (`_judged_files`), as for a list that does not read, so the same answer never moves the build again and again.
+3. **A repository the notice selects owes the mark (amends point 3).**
+   Every build of a repository a rule with `database_notice` selects judges the notice and keeps the mark, so facts without it there are of a hub before the mark or of a build before the rule.
+   Each deciding statement adds the rule as it is now to the facts it reads (`mergerules.NOTICE_OWED`, through `holds.FACTS` or `mergerules.with_notice`): the few rules of the notice and their repositories, read once per statement and probed for each row, in the statement it already runs.
+   `hubfacts.evidenced` refuses facts without the mark there as for the platform's repositories, and `due` makes them due at once (`hubfacts._OWED` with `mergerules.NOTICED`, the rules read once per statement).
+   Facts of every other repository stay as they are, and the fact is no part of the facts key.
+   The merge outside the core repositories asks `evidenced` as well (`records.outside_merge.facts_of`); such a repository takes no rule of the notice, so it refuses only another version.
+   The view of the merge conditions now carries what `fresh` reads of the facts (the state of the rows, the mark and the notice); without them it never held kept facts fresh.
+4. **A new version.**
+   The judgement accepts less than before, so the version is new (`login-form-formed-files` after `unidentified-creator-moved-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
+
+## Third amendment of 2026-12-29: the states of a changed file, and the view of the conditions
+
+On the findings of Review 2 of #4245.
+Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
+
+1. **A file proves itself only in a form GitHub sends (amends point 2).**
+   GitHub's diff entry names one of seven states (`added`, `removed`, `modified`, `renamed`, `copied`, `changed`, `unchanged`) and an old name (`previous_filename`) for a renamed or copied file only.
+   An entry proves its file only as such: a name that is a text and not empty, a documented state, and an old name as such a text exactly where the state is `renamed` or `copied` (`hubfacts._formed`, `MOVED_STATES`, `PLACED_STATES`).
+   A renamed or copied file without its old name (absent, null, empty or of another kind) may hide a migration renamed away, since the notice reads the old name too; before, a missing key read as an old name and both sides of the comparison proved the files.
+   An old name on another state, and an unknown state, say what GitHub does not and prove nothing either; the hub keeps a key of a file only where GitHub sent it, so a form GitHub sends is never held.
+   A list that names a path twice proves no file, since GitHub lists each path once (`_formed_files`); a new file at the old path of a renamed one is two paths and proves its files.
+   A build whose own list is out of form judges the notice as for a cut list and compares nothing at its last read, as before, so it never loops.
+2. **The view reads the facts as the enforcement does (amends point 3).**
+   The view of the merge conditions takes each key of the kept facts it reads (`merging.conditions.VIEWED`) exactly as the facts have it: absent where they lack it, a JSON null as null.
+   The enforcement reads a key with null as present, so dropped nulls showed constraints as held that the enforcement refuses.
+3. **A new version (amends point 4).**
+   The judgement accepts less than before, so the version is new (`login-form-file-states` after `login-form-formed-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
