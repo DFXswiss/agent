@@ -472,8 +472,9 @@ def _bare_files(files: object) -> Any:
 
 def _file_facts(files: object, pull: Mapping[str, Any]) -> list[dict[str, Any]] | None:
     """The files of a comparison without any code (`_bare_files`); None unless they are the files of `pull` by GitHub's
-    own figures of the same head: as many files, added and deleted lines."""
-    if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
+    own figures of the same head: as many files, added and deleted lines; None for a full page that may lack an entry
+    (`_full_remade_page`), so the paginated list is read."""
+    if not isinstance(files, list) or not all(isinstance(item, dict) for item in files) or _full_remade_page(files):
         return None
     counted = [sum(item[name] for item in files if type(item.get(name)) is int) for name in ("additions", "deletions")]
     if [_file_count(files), *counted] != [pull.get(name) for name in ("changed_files", "additions", "deletions")]:
@@ -2147,7 +2148,7 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
-EVIDENCE_VERSION = "login-form-type-changes"
+EVIDENCE_VERSION = "login-form-full-pages"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
 holds an entry of the aggregate's context whose creator does not read, or reads as no login a GitHub account can have,
@@ -2160,9 +2161,10 @@ older version, or of a hub before the version, may say green where this one hold
 of a login and of a file entry of Review 2 of #4212 took `login-form-formed-files` after
 `unidentified-creator-moved-files`, the states of a file of Review 2 of #4245 took `login-form-file-states`, and the
 type change of Review 1 of #4264 (`TYPE_CHANGED`, `_file_count`: a list one file short behind the second entry of a type
-change is now cut) took this one, together with the old name that is the file's own name of Review 2 of #4264
-(`_formed`) and the removal with a rename or copy onto the same path of Review 1 of #4277 (`_remade`), which no hub
-judged with this one before."""
+change is now cut) took `login-form-type-changes`, together with the old name that is the file's own name of Review 2
+of #4264 (`_formed`) and the removal with a rename or copy onto the same path of Review 1 of #4277 (`_remade`); the full
+comparison page with such a pair of Review 2 of #4277, which proves no completeness (`_full_remade_page`), took this
+one."""
 EVIDENCE_CHECK = "evidence_check"
 """The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
 judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
@@ -2427,6 +2429,13 @@ def _remade_count(files: list[Any]) -> int:
     return sum(1 for found in _path_states(files) if _remade(found))
 
 
+def _full_remade_page(files: list[Any]) -> bool:
+    """Whether a comparison proves no completeness (Review 2 of #4277): a page of `COMPARE_FILES` or more entries with a
+    removal and a rename or copy onto one path (`_remade_count`) may lack an entry and still agree with GitHub's count,
+    where GitHub counts that pair as one file (not observed)."""
+    return len(files) >= COMPARE_FILES and _remade_count(files) > 0
+
+
 def _formed_files(files: list[Any]) -> bool:
     """Whether every entry of a list of changed files is in form (`_formed`) and names its own path: GitHub lists each
     path once, but twice exactly for a removal and an entry that makes the path anew, `added` (a type change,
@@ -2465,7 +2474,7 @@ async def _files_moved(
     exactly the judged files, entry by entry; one that does not read, names another number of files than GitHub counts
     (`_file_count`: a type change is one file; a removal with a rename or copy onto the same path one or two,
     `_remade_count`) or more than one page holds (`COMPARE_FILES`) moves the build, and the next build judges the new
-    list. A list out of form (`_formed_files`) on either side moves it as well, also where both sides name the
+    list; so does a full page with a removal and a rename or copy onto one path (`_full_remade_page`). A list out of form (`_formed_files`) on either side moves it as well, also where both sides name the
     same one: it proves no file (Review 2 of #4212). The build hands only a list in form (`_judged_files`), so its own
     answer never moves it again and again.
     Only a build whose base the notice's rule selects asks this; any other repository asks nothing more."""
@@ -2488,6 +2497,7 @@ async def _files_moved(
     # with a rename or copy onto the same path as one or two, not observed (`_remade_count`, Review 1 of #4277)
     if (
         not isinstance(found, list)
+        or _full_remade_page(found)
         or not _formed_files(found)
         or not _formed_files(files)
         or not _file_count(found) - _remade_count(found) <= count <= _file_count(found)

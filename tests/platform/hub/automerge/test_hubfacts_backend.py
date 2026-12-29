@@ -912,6 +912,33 @@ def test_a_removal_with_a_rename_onto_its_path_counts_as_one_or_two_files() -> N
     assert files_moved(Compared(pair), pair, count=0) is True
 
 
+def page(entries: int, *, remade: bool) -> list[dict[str, Any]]:
+    """A comparison of `entries` entries, the last two a removal and a rename onto one path where `remade`."""
+    pair = [LINK_REMOVED, moved("src/link.ts", "src/a.ts")] if remade else []
+    return [placed(f"src/f{index}.ts", "modified") for index in range(entries - len(pair))] + pair
+
+
+@pytest.mark.parametrize(
+    ("entries", "remade", "proves"),
+    [
+        (hubfacts.COMPARE_FILES, True, False),
+        (hubfacts.COMPARE_FILES, False, True),
+        (hubfacts.COMPARE_FILES - 1, True, True),
+    ],
+    ids=["a full page with a removal and a rename onto one path", "a full page without", "one entry less, with"],
+)
+def test_a_full_comparison_page_with_a_removal_and_a_rename_onto_one_path_proves_no_completeness(
+    entries: int, *, remade: bool, proves: bool
+) -> None:
+    """Review 2 of #4277: GitHub's comparison names at most `COMPARE_FILES` entries, so a full page with such a pair may
+    lack an entry and still agree with a count of one for the pair (not observed). It does not stand in for the
+    paginated list of the pull request, and it moves a build whose base moved; every other comparison stays as it was."""
+    files = page(entries, remade=remade)
+    figures = {"changed_files": entries, "additions": 0, "deletions": 0}
+    assert (hubfacts._file_facts(files, figures) is not None) is proves
+    assert files_moved(Compared(files), files, count=entries) is not proves
+
+
 def test_github_counts_the_two_entries_of_a_type_change_as_one_file() -> None:
     """Review 1 of #4264: `changed_files` counts a type change once, so the list is no longer than GitHub's count for
     it, and never one with a missing file. A comparison of a moved base whose type change is one file keeps the build;
