@@ -700,6 +700,7 @@ commands and options as `agent-platform <group> --help` lists them):
     Else no further record is written, so the login reaches nobody whose record did not hold it: `connect`, `setup-token` and `credentials set-subscription` store it as the primary one, `sync` stores nothing.
     `sync` keeps the `login_token` up to date: of several records of the address with different uses it still writes into the one that holds a `login_token` when that is the only one, or when all that hold one have the same use, under the rules above.
     Without such a record `sync` answers `own_ambiguous`.
+    Into a released record that holds a `login_token` `sync` also writes by the address alone beside a record that opens, holds another kind of login and has no known address; only one that does not open, or a `login_token` without a known address, holds that write back.
     Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` and `credentials set-subscription` replace the login of the record they find without `--replace`.
     When the use of that record leaves the own sessions out, every answer about it has `own_sessions` `false`, and `next` names the login that serves them (`claude login` or `program login`) before the command of the use.
     A record that names no address gets one with the login (ADR-1892 §6e): the address the provider named for the token, else the one the hub keeps beside the record, else the local login's.
@@ -728,9 +729,11 @@ commands and options as `agent-platform <group> --help` lists them):
     The own records are those the hub lists and those only `own_addresses` names (a record before its first measurement, or one whose account nobody names).
     Only the same token settles that nothing is stored before the provider is asked for the account; an address is compared after it, because the local login's may be the one of another account.
     When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
+    That answer names by their IDs in `unknown` the records that hold the login back and in `waiting` the released ones of the address whose `login_token` it would renew (empty without one).
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`.
     It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`) or because its address leaves open which own record holds it (`own_ambiguous`)
+    For `own_unreadable` it names the IDs of `unknown` and `waiting` with `subscriptions login --id` and `subscriptions remove --id` for each of `unknown`, and says so again when they change; it advises `claude connect` only while no released record waits, because `sync` would leave that one stale after it
     A login that is stored while its address is still due (`addresses_incomplete`) counts as stored, and stderr says that only addresses are due
 - Command: `claude setup-token --email`
   - Effect: run `claude setup-token` locally (browser approval only), store as `setup_token`

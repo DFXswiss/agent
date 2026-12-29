@@ -1960,8 +1960,9 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " confirmed_generation) once and the kind of a row without one once, nothing else; every step is audited"
             " (renewal_handover.put, renewal_handover.confirm; 20261211140635_renewal_handover,"
             " 20261229075000_renewal_generation, 20261229090300_renewal_proof, central/renewals.py); the rows"
-            " 20261229090300_renewal_proof opened again and 20261229104700_renewal_reopened_ended ended again are kept"
-            " in hub.row_history by those migrations",
+            " 20261229090300_renewal_proof opened again, 20261229104700_renewal_reopened_ended ended again and"
+            " 20261229123000_renewal_reopened marked (reopened) are kept in hub.row_history by those migrations, so the"
+            " confirmation that takes the place of a marked row's former one loses nothing",
         ),
         "minted_handover": (
             "kept",

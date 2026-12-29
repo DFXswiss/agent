@@ -42,10 +42,11 @@ def test_every_runner_announces_what_a_central_executor_takes() -> None:
         "central.requests",
         "central.measurement",
         "central.program_renewal",
+        "central.renewal_freshness",
         "central.revocation",
     )
-    assert ws.features(plain)[-4:] == ws.CENTRAL_FEATURES
-    assert ws.features(None)[-4:] == ws.CENTRAL_FEATURES
+    assert ws.features(plain)[-5:] == ws.CENTRAL_FEATURES
+    assert ws.features(None)[-5:] == ws.CENTRAL_FEATURES
 
 
 def test_the_capacity_follows_the_role(monkeypatch: pytest.MonkeyPatch) -> None:

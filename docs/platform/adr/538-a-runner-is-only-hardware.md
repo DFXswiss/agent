@@ -1502,11 +1502,16 @@ path is removed only after every running session moved over by itself.
    The code of before confirms by sender, record and version alone, so during a deployment or after a rollback it could have ended the renewal of the next login.
    A skipped confirmation costs a repeated one, a wrong one costs the login; for the same reason the migration opens again, once, the confirmed rows it cannot assign to one generation.
    An executor that takes a row opened again never writes an older access token over a newer one: when the provider kept the refresh token and the record was renewed again since, the row ends as `superseded` (`renewal.outdated`).
-   An executor of pull request #4294 has no such check, so hub migration `20261229104700_renewal_reopened_ended` ends every row opened again whose record was written more than once or removed since, with the confirmation it had.
-   A row whose generation is the present record's stays open: its renewal was never stored, and its write is checked against that version.
-   A row whose record was written over exactly once stays open as well: that write may be the mark `relogin` or an edit of the owner, into which an executor merges the renewal, and the row may hold the only copy of a rotated refresh token.
-   The hub cannot open the record, so a later renewal of the same version looks the same to it; an executor of pull request #4294 may then store the older access token, and because the refresh token is the same the next renewal repairs it.
-   What stays: a renewal the hub code from before `20261229090300_renewal_proof` ended wrongly, and whose record was written more than once or removed since, is not recovered, as before pull request #4309; where its login no longer works, the person signs in again.
+   An executor of pull request #4294 has no such check, so hub migration `20261229104700_renewal_reopened_ended` (pull request #4321) ended every row opened again whose record was written more than once or removed since.
+   Since pull request #4350 the number of writes is not the rule any more: two edits of the owner were enough to end a renewal that was never stored, and a single write may be a competing renewal.
+   A renewal opened again stays recoverable, and the hub gives it only to an executor that checks freshness.
+   Every runner of the release announces that check as `central.renewal_freshness`, a capability of the protocol and no switch; both renewal paths make it before every write into a record that changed meanwhile.
+   Hub migration `20261229123000_renewal_reopened` marks these rows (`reopened`), also the ones `20261229104700_renewal_reopened_ended` had ended, unless the record is gone, its ID was removed since or the renewal was properly confirmed.
+   Every other renewal goes to every executor as before; a marked one waits until an executor with the check asks, and while there is none the hub answers `handed: true` and `confirmed: false`.
+   A marked row keeps its former confirmation, so hub code of before takes it for confirmed, gives it to nobody and leaves it for the new code, during a deployment as after a rollback.
+   That hub tells the sender the former confirmation and the sender deletes its copy; the hub's copy is then the only one, and it stays recoverable.
+   A trigger marks a new copy of such a renewal, whichever hub code stores it.
+   What stays: an executor of a release before that took such a row already writes it without the check, and because the refresh token is the same the next renewal repairs it; a renewal whose record is gone or whose ID was removed since is not recovered, and where its login no longer works, the person signs in again.
    The trigger also skips the confirmations of the hub code of pull request #4294, which chooses its rows by the generation but does not store the name.
    So after a rollback to that code a hand-over with a generation stays listed although it ended; eight such rows fill an executor's page, and later hand-overs wait until the new hub is back.
    No token is lost meanwhile: the runner device keeps its row until it is told `confirmed`, and the executor's confirmations count again once the new hub runs.
