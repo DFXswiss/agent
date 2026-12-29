@@ -2430,10 +2430,10 @@ def _remade_count(files: list[Any]) -> int:
 def _formed_files(files: list[Any]) -> bool:
     """Whether every entry of a list of changed files is in form (`_formed`) and names its own path: GitHub lists each
     path once, but twice exactly for a removal and an entry that makes the path anew, `added` (a type change,
-    `TYPE_CHANGED`), `renamed` or `copied` onto it (`_remade`); a list that names a path twice in any other way (the same
-    state twice, three entries, a pair with another state) proves no file (Reviews 2 of #4245, 1 of #4264 and 1 of
-    #4277). The entries are not judged against each other: both sides of a comparison are compared entry by entry, and
-    the notice reads every name."""
+    `TYPE_CHANGED`), `renamed` or `copied` onto it (`_remade`); a list that names a path twice in any other way (the
+    same state twice, three entries, a pair with another state) proves no file (Reviews 2 of #4245, 1 of #4264 and 1 of
+    #4277). The entries are not judged against each other: both sides of a comparison are compared entry by entry,
+    and the notice reads every name."""
     if not all(map(_formed, files)):
         return False
     return len({item["filename"] for item in files}) == _file_count(files) - _remade_count(files)
@@ -2484,11 +2484,14 @@ async def _files_moved(
         return True
     found = answer.get("files")
     # a list out of form on either side proves nothing, also where both sides name the same one (Review 2 of #4212);
-    # GitHub counts the two entries of a type change as one file (`_file_count`, Review 1 of #4264), and a removal with a
-    # rename or copy onto the same path as one or two, not observed (`_remade_count`, Review 1 of #4277)
-    if not isinstance(found, list) or not _formed_files(found) or not _formed_files(files):
-        return True
-    if not _file_count(found) - _remade_count(found) <= count <= _file_count(found):
+    # GitHub counts the two entries of a type change as one file (`_file_count`, Review 1 of #4264), and a removal
+    # with a rename or copy onto the same path as one or two, not observed (`_remade_count`, Review 1 of #4277)
+    if (
+        not isinstance(found, list)
+        or not _formed_files(found)
+        or not _formed_files(files)
+        or not _file_count(found) - _remade_count(found) <= count <= _file_count(found)
+    ):
         return True
     return _noticed(found) != _noticed(files)
 
