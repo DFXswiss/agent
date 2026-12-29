@@ -25,6 +25,7 @@ import {
   readingOf,
   removeSubscription,
   labelSubscription,
+  setSubscriptionMailbox,
   setSubscriptionUse,
   startSubscriptionLogin,
   subscriptionDevices,
@@ -494,6 +495,43 @@ describe('changes', () => {
     expect((await hub.opened(A)).use).toEqual(orgs(...theirs));
   });
 
+  it.each(KINDS)('of a $kind reach no login that replaced the one they read', async ({ kind, login }) => {
+    const { t, hub } = await world();
+    const pool = { pool: true, orgs: [] };
+    const changes = [
+      () => labelSubscription(t.context, A, { name: 'New' }),
+      () => labelSubscription(t.context, A, { note: 'New' }),
+      () => setSubscriptionUse(t.context, A, NOBODY, pool),
+      () => setSubscriptionMailbox(t.context, A, null),
+      () => logoutSubscription(t.context, A),
+    ];
+    /** Creates the record anew and writes it until it has `version`. */
+    const create = async (version: number, extra: Record<string, unknown>) => {
+      hub.rows.delete(A);
+      for (let write = 0; write < version; write += 1) await hub.add(A, login(extra), { kind });
+    };
+    for (const change of changes)
+      for (const [version, email] of [
+        [2, 'team@example.com'],
+        [1, 'team@example.com'],
+        [3, 'other@example.com'],
+      ] as const) {
+        await create(2, {});
+        const sent = hub.puts.length;
+        hub.meanwhile = () => create(version, { email, name: 'Newer' });
+        hub.failPut = [new HubError('version_conflict', 409)];
+        await expect(change()).rejects.toMatchObject({ code: 'subscription_replaced' });
+        expect(hub.puts).toHaveLength(sent + 1);
+        expect(await hub.opened(A)).toEqual(login({ email, name: 'Newer' }));
+      }
+    // a later version of the same account is the same login, renewed or renamed meanwhile
+    await create(2, {});
+    hub.meanwhile = () => create(3, { email: 'Team@example.com', name: 'Newer' });
+    hub.failPut = [new HubError('version_conflict', 409)];
+    await labelSubscription(t.context, A, { note: 'New' });
+    expect(await hub.opened(A)).toEqual(login({ email: 'Team@example.com', name: 'Newer', note: 'New' }));
+  });
+
   it.each(KINDS)('of a $kind are sealed again under its kind with the mirror of its use', async (one) => {
     const { t, hub } = await world();
     const { kind } = one;
@@ -564,6 +602,59 @@ describe('changes', () => {
     expect(hub.rows.get(A)!.primary).toBe(true);
     const writes = t.client.calls.filter(({ method }) => method === 'PUT').map(({ target }) => target);
     expect(new Set(writes)).toEqual(new Set([`/v1/me/credentials/${kind}`]));
+  });
+
+  it.each(KINDS)('of the $kind of the own sessions repeat only over the login they read', async ({ kind, login }) => {
+    const { t, hub } = await world();
+    const put = `PUT /v1/me/credentials/${kind}`;
+    const stored = t.client.routes.get(put)!;
+    let meanwhile: (() => Promise<HubError>) | null = null;
+    // another writer comes first, and the hub refuses the write
+    t.client.on(put, async (sent, target) => {
+      const next = meanwhile;
+      meanwhile = null;
+      if (next !== null) throw await next();
+      return stored(sent, target);
+    });
+    const [conflict, primary] = [new HubError('version_conflict', 409), { kind, primary: true }];
+    const sigOf = () => (hub.rows.get(A)!.record as Sealed).sig;
+    const sent = () => t.client.of(put).map((call) => (call.body as { expected_sig?: string }).expected_sig);
+    const create = async (id: string, extra: Record<string, unknown>) => {
+      hub.rows.clear();
+      await hub.add(id, login(extra), primary);
+    };
+    const label = () => labelSubscription(t.context, A, { note: 'New' });
+    for (const change of [label, () => logoutSubscription(t.context, A)]) {
+      // renewed meanwhile: each write names the signature of the record it read
+      await create(A, { name: 'Old' });
+      const signatures = [...sent(), sigOf()];
+      meanwhile = async () => {
+        await hub.add(A, login({ name: 'Renewed' }), primary);
+        signatures.push(sigOf());
+        return conflict;
+      };
+      await change();
+      expect(sent()).toEqual(signatures);
+      expect((await hub.opened(A)).name).toBe('Renewed');
+      // deleted and created again: the same ID and version, another login
+      await create(A, { name: 'Old' });
+      meanwhile = async () => {
+        await create(A, { name: 'Newer' });
+        return conflict;
+      };
+      await expect(change()).rejects.toMatchObject({ code: 'subscription_replaced' });
+      expect(sent()).toHaveLength(signatures.length + 1);
+      expect(await hub.opened(A)).toEqual(login({ name: 'Newer' }));
+      // another record in its place, which the hub names by its ID
+      await create(A, { name: 'Old' });
+      meanwhile = async () => {
+        await create(B, { name: 'Newer' });
+        return new HubError('request_invalid', 400, { pointers: ['/record/header/id'] });
+      };
+      await expect(change()).rejects.toMatchObject({ code: 'not_found' });
+      expect(sent()).toHaveLength(signatures.length + 2);
+      expect(await hub.opened(B)).toEqual(login({ name: 'Newer' }));
+    }
   });
 
   it.each(KINDS)('of the $kind of the own sessions get a first name once every device knows it', async (one) => {

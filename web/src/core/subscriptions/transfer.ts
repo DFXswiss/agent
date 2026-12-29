@@ -18,14 +18,15 @@
 //   the former owner after the move would leave the moved record with a dead one. A newer version stored before
 //   the write is opened and sealed again, once.
 // - One account, one record: a login of either provider whose account the organization already holds is refused before
-//   any job (`same_account`), since both would share one quota. The organization's records of the provider that do not
-//   open here cannot be compared, nor two logins of which one names no address: the move goes on and names them
-//   (`NotCompared`).
+//   any job (`same_account`), since both would share one quota, and compared again before a second write. The
+//   organization's records of the provider that do not open here cannot be compared, nor two logins of which one names
+//   no address: the move goes on and names them (`NotCompared`).
 // - A move whose answer was lost, or that ended before its write, leaves the job's item pending. The same move started
 //   again finds it (`409 conflict` `duplicate` with its `transfer_id`) and goes on with exactly that job when the user
 //   started it in the same direction; any other pending move is `transfer_pending`.
 // - The write replaces only the record that was opened, by its signature. A hub that does not compare it stores nothing
-//   and the move ends `signature_hub_outdated` (`newer.ts`).
+//   and the move ends `signature_hub_outdated` (`newer.ts`). A second write goes only over a continuation of the login
+//   that was opened first (`replaced.ts`), else the move ends `subscription_replaced`.
 import { newHeader, sealCredential } from '../crypto/credential';
 import { uuid7 } from '../encoding/ids';
 import { bodyJson } from '../encoding/json';
@@ -53,6 +54,7 @@ import { putKnown } from './newer';
 import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
+import { checkContinues, type Held, heldOf } from './replaced';
 
 /** How long before its access token expires the elected device renews a login (`agent_runner.quota.renewal`), and the
  *  time a move must finish in beside it (`RENEW_BEFORE_S` and `MOVE_MARGIN_S` of `agent_platform.orgsubs`). */
@@ -256,8 +258,12 @@ async function store(context: RequestsContext, move: Move, job: string, login: O
   }
 }
 
-/** The move of an opened login. */
-async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<void> {
+/** The opened login as `replaced.ts` compares it. */
+const held = (move: Move, { version, sig, body }: OpenedLogin): Promise<Held> =>
+  heldOf({ kind: kindOfProvider(move.provider), version, sig }, body);
+
+/** The move of an opened login; what the second write was not compared with, null when the first one was stored. */
+async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<NotCompared[] | null> {
   if (move.direction === 'to_org') {
     // the organization's first key is made before the job, as the agent tool makes it, and no job starts whose record
     // this browser cannot seal the address of for the members
@@ -265,11 +271,14 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
     await orgAddresses(context.store.getState(), login.id, login.email, [move.org]);
   }
   const job = await startJob(context, move, login.id);
-  if (await store(context, move, job, login)) return;
+  if (await store(context, move, job, login)) return null;
   // a renewal or another change stored a newer version meanwhile: opened and sealed again, once
   const newest = await open(context, move, login.id);
+  checkContinues(await held(move, login), await held(move, newest));
   checkRenewal(context, newest);
+  const notCompared = move.direction === 'to_org' ? await checkAccount(context, move, newest) : [];
   if (!(await store(context, move, job, newest))) throw new RequestError('version_conflict');
+  return notCompared;
 }
 
 /** What a finished move leaves to say. */
@@ -284,8 +293,7 @@ export async function moveToOrg(context: RequestsContext, org: string, target: M
   const login = await open(context, move, target.id);
   checkRenewal(context, login);
   const notCompared = await checkAccount(context, move, login);
-  await run(context, move, login);
-  return { notCompared };
+  return { notCompared: (await run(context, move, login)) ?? notCompared };
 }
 
 /** Moves one of the organization's subscriptions back to the user who moved it there (module comment). The hub compares
