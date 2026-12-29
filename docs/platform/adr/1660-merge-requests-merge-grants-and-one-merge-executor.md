@@ -162,6 +162,22 @@ What existed before this decision:
   After ten minutes without them it ends `failed` with `merge_unconfirmed`, never `refused`, whatever the facts show (Review 1 of #4332 at c75779de): the hub keeps the time it wrote a pull request's facts (`read_at`), not the time GitHub was asked, so an open row read before the merge may look newer than GitHub's answer, and no read of the facts rules a merge out.
   `refused` stays only where no write was sent, or where GitHub's answer is the clear refusal of exactly the write just sent with no earlier unclear one.
   Auto-merge counts such an end as unclear against the head (`automerge.store._against_head`) and orders the open head again, so `MAX_REFUSALS` bounds its requests; a merge the facts show later leaves the pull request closed, and nothing is ordered for it.
+  Amended after Review 2 of #4332 at ac68ad7f: one rule decides every end of a request that may hide a merge (`executor._conclude`, `executor._unsettled_end`).
+  A request may hide a merge when it has an attempt (an unclear answer, a lease that ran out, an enqueue GitHub dropped), already waits with `merge_unconfirmed`, or GitHub's queue no longer held an enqueue whose answer was unclear.
+  Every refusal of such a request is decided by this table, whichever check names it: a check right before the write (also `not_open` after the synchronizer recorded its own merge), the release's review, the scope (`not_found`) or GitHub.
+  The wait counts from `unconfirmed_at` (hub migration `20261229183000_merge_request_unconfirmed_at`), set once when the wait begins and never moved by a claim, a lease that runs out or a restart of the hub.
+
+  | Situation of a request that may hide a merge | What it comes to |
+  | --- | --- |
+  | A refusal of a check, of the scope or of GitHub | waits `queued` with `merge_unconfirmed`, no attempt, no read, no write |
+  | It waits; the hub's facts show the merge at the pinned head with its commit | `merged` with that commit |
+  | It waits; a cancel was asked | `cancelled` |
+  | It waits; 600 seconds passed since `unconfirmed_at` without that merge | `failed` with `merge_unconfirmed` |
+  | Claimed on facts that showed the merge, gone at the second read | waits on, until one of the rows above |
+  | The hub stops while it holds the claim; its lease runs out | `queued` with its waiting reason and no attempt |
+  | The hub starts again | the same, read from the database alone |
+
+  None of these rows ends `refused`, reads GitHub or writes to it again.
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
 - A read that fails in a look at an enqueued request leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it (since Review 2 of #4187 at 515e2272 no read comes before a refusal is recorded).
@@ -347,9 +363,13 @@ This amends sections 1, 2, 4 and 6 and the amendment of 2026-12-18; every other 
   Release branches are `staging`, `main` and every name of the organization's own list ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md), `hub.org_release_branches`; without that row every branch counts as one).
   Such a request names no grant (`grant_id` null, migration `20261229150000_admin_merge_request`), also where one exists, so revoking that grant stops nothing the role allows.
   A merge owner (ADR-695) is always an active admin, so this covers them in every repository the hub keeps for the organization.
-- **Before the write** (section 4): the executor asks the same again for a request without a grant.
-  An admin who lost the role, or a base that became a release branch, ends it `rights_lost`.
-- **Unchanged**: every check of the head, `wg:write` in the workgroup, the freeze, the link to a task and the release route.
+- **The workgroup** (section 2): an active admin asks for and cancels a merge in every workgroup of the organization that is not archived, without write access of their own (`merging.grants.may_ask`).
+  Otherwise two admins would still differ by the workgroups each had joined, and an admin can give themself write access at any time.
+  The hub's workflow starts follow the same rule (`workflowruns.target`).
+  Everybody else still needs `wg:write`; reading the workgroup's requests stays `wg:read`.
+- **Before the write** (section 4): the executor asks the same again, for a request with or without a grant.
+  An admin who lost the role, a base that became a release branch, or a workgroup archived meanwhile ends it `rights_lost`; an admin who lost the role but has write access and a pinned grant goes on under both.
+- **Unchanged**: every check of the head, the freeze, the link to a task and the release route, whose approval still needs `wg:write`.
   A request of a session (`github.merge`, [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)) still needs a grant of its task owner, also of an admin, so no agent gains a right.
 - **Why this gives nobody more power**: an admin could already appoint themself and then grant themself every base.
   The two steps protected nothing and made equal admins differ by what each had clicked.

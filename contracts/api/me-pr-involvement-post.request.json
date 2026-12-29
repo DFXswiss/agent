@@ -21,17 +21,54 @@
     },
     "limit": {
       "type": "integer",
-      "minimum": 1,
+      "minimum": 0,
       "maximum": 20,
-      "description": "the tasks of the page, 10 without it"
+      "description": "the tasks of the page, 10 without it; 0 only with made true, as in the GET"
     },
     "made": {
       "type": "boolean",
       "description": "as made=1 of the GET, false without it"
+    },
+    "sort": {
+      "type": "string",
+      "enum": ["newest", "oldest"],
+      "description": "as in the GET, newest without it (LISTS-TOOK-PART-SORT)"
     }
   },
   "required": [
     "at"
   ],
-  "additionalProperties": false
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "description": "with made, any limit",
+      "properties": {
+        "at": {},
+        "before": {},
+        "limit": {},
+        "made": {
+          "const": true
+        },
+        "sort": {}
+      },
+      "required": [
+        "made"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "description": "without it, never a page without a task",
+      "properties": {
+        "at": {},
+        "before": {},
+        "limit": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "made": {},
+        "sort": {}
+      },
+      "additionalProperties": false
+    }
+  ]
 }

@@ -51,6 +51,7 @@ from agent_hub.events.store import StoredEvent
 from agent_hub.sessions.effects import Effects
 
 if TYPE_CHECKING:
+    from agent_hub.clock import Clock
     from agent_hub.consumption.prices import Market
     from agent_hub.http.readlog import ReadLog
 
@@ -104,6 +105,9 @@ class PushContext:
     """The rows of the stored items to write at the end of the push, by their writer (`ItemContext.together`)."""
     heads_last: bool = False
     """Whether the part holds events and takes its scope heads after its items (`agent_hub.outbox.process`, rule 2a)."""
+    clock: Clock | None = None
+    """The hub's clock, for a session transition that judges which devices are online under its locks
+    (`agent_hub.sessions.transitions.apply`): `now` is from before the push waited for any lock."""
     _device_row: DeviceRow | None = None
     _device_read: bool = False
 

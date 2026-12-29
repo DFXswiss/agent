@@ -403,6 +403,22 @@ def test_without_a_watched_grant_new_facts_order_the_refused_head_again(checkpoi
     assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
 
 
+def test_a_placeholder_kept_under_a_watched_grant_is_ordered_again_without_one(checkpoints: Checkpoints) -> None:
+    """Review 2 of #4332 at ac68ad7f, finding 4: the refusal for the missing permission `workflows` kept
+    `store.LACKING_FACTS` while the hub watched the grant; after an upgrade, or the move to the organization's own
+    installation, nothing watches it any more (`policy.grant_watched` false). New facts of the same head order it
+    again, as for a refusal kept without a watcher. Red at ac68ad7f: the stored placeholder kept the head waiting
+    `refused` for good, since no watcher would ever clear it."""
+    ordered(checkpoints)
+    refused(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))
+    assert kept_state(checkpoints)[3] == store.LACKING_FACTS
+    policy.set_grant_watched(False)
+    finished(checkpoints, facts(**{hubfacts.WORKFLOWS: True, "facts_key": "F" * 42 + "A"}))  # new facts of the head
+    hubdecide.WAITING.clear()
+    ordered_again(checkpoints)
+    assert requests_of(checkpoints) == [("refused", policy.WORKFLOWS_REFUSED), ("queued", None)]
+
+
 def refusals_audited(checkpoints: Checkpoints) -> int:
     """The `pr.auto_merge` rows `refused` of the link: each one a refusal the task is told of."""
     [(count,)] = checkpoints.outbox.desk.rows(

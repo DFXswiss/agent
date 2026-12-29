@@ -488,7 +488,7 @@
   "grants.intro": "Whose word lets the hub merge which repository into which base. An admin of the organization needs no grant for a base that is no release branch.",
   "grants.loading": "Loading the merge grants …",
   "grants.failed": "The merge grants could not be read.",
-  "grants.none": "No merge grant: only an admin of the organization may start a merge.",
+  "grants.none": "No merge grant: only an admin of the organization may start a merge, and only into a base that is no release branch.",
   "grants.col.target": "Repository and base",
   "grants.col.until": "Until",
   "grants.col.state": "State",

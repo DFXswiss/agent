@@ -13,9 +13,10 @@ median are printed only as an aid for reports. The writes are measured on a fres
 owner's connection outside the timer: a new request of an admin, who needs no grant, and one of a member under a grant
 (the measured pull request's live request cancelled before), its
 repetition with the same key (unchanged), a cancel of a fresh queued request, the cancel of a fresh request that waits
-in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), a new grant (the timed grant revoked
-before), the same open grant again, the revoke of a fresh grant and the revoke of a revoked one (unchanged), a freeze
-(thawed before) and the same freeze again (unchanged)."""
+in its base's merge queue (marked) and the cancel of a cancelled one (unchanged), the same open grant again, a new
+grant (the timed grant revoked before), the revoke of a revoked grant (unchanged) and of a fresh one, a freeze
+(thawed before) and the same freeze again (unchanged), and a new request and a cancel of an admin who has no write
+access of their own."""
 
 from __future__ import annotations
 
@@ -87,6 +88,16 @@ SEEDED = (*SEEDED_PULLS, "hub.merge_request", "hub.merge_grant")
 """The tables `prepare` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 MEASURED, CANCELLED = 500, 501
 """The pull request a new request names on every call, and the one whose fresh queued request each cancel ends."""
+
+
+def _without_access(owner: psycopg.Connection[Any], person: str, prepare_one: Callable[[], None]) -> Callable[[], None]:
+    """The state of a call by an admin who has no write access of their own, the longest check of `grants.may_ask`."""
+
+    def reset() -> None:
+        owner.execute("UPDATE hub.wg_access SET access = 'read' WHERE user_id = %s", (person,))
+        prepare_one()
+
+    return reset
 
 
 def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
@@ -233,13 +244,15 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             lambda: ok(admin.post(f"{requests_path}/{ended}/cancel", json={}))
         ),
         "GET /v1/workgroups/{wg}/merge-grants": ticked(lambda: ok(reader.get(grants_path))),
-        "POST /v1/workgroups/{wg}/merge-grants (new)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
+        # the call that writes comes last for each route, so the route's row (`scripts/measure_response_time.py`) is
+        # never the unchanged path
         "POST /v1/workgroups/{wg}/merge-grants (unchanged)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
-        "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": ticked(
-            lambda: ok(admin.post(f"{grants_path}/{fresh[-1]}/revoke", json={}))
-        ),
+        "POST /v1/workgroups/{wg}/merge-grants (new)": ticked(lambda: ok(admin.post(grants_path, json=timed))),
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke (repeated)": ticked(
             lambda: ok(admin.post(f"{grants_path}/{revoked}/revoke", json={}))
+        ),
+        "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": ticked(
+            lambda: ok(admin.post(f"{grants_path}/{fresh[-1]}/revoke", json={}))
         ),
         "GET /v1/orgs/{org}/merge-freeze": ticked(lambda: ok(reader.get(freeze_path))),
         "PUT /v1/orgs/{org}/merge-freeze": ticked(lambda: ok(admin.put(freeze_path, json={"frozen": True}))),
@@ -249,12 +262,28 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         # the thaw through the route, each call on a frozen organization, measured last: the newest successful answer
         # of the route changes the state, so its row (`scripts/measure_response_time.py`) is never the unchanged path
         "PUT /v1/orgs/{org}/merge-freeze (thaw)": ticked(lambda: ok(admin.put(freeze_path, json={"frozen": False}))),
+        # an admin without write access of their own, last because the reset takes the access away
+        "POST /v1/workgroups/{wg}/merge-requests (new, an admin without write access)": ticked(
+            lambda: ok(
+                admin.post(requests_path, json={**repeated, "number": MEASURED, "idempotency_key": next(keys)}),
+            )
+        ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (an admin without write access)": ticked(
+            lambda: ok(admin.post(f"{requests_path}/{fresh[-1]}/cancel", json={}))
+        ),
     }
     bench.resets = {
         "POST /v1/workgroups/{wg}/merge-requests (new)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests (new, under a grant)": lambda: end_live(MEASURED),
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel": queue_one,
         "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (enqueued)": lambda: queue_one(enqueued=True),
+        "POST /v1/workgroups/{wg}/merge-requests (new, an admin without write access)": _without_access(
+            owner, scene_.admin.id, lambda: end_live(MEASURED)
+        ),
+        "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel (an admin without write access)": _without_access(
+            owner, scene_.admin.id, queue_one
+        ),
+        "POST /v1/workgroups/{wg}/merge-grants (unchanged)": grant_one,
         "POST /v1/workgroups/{wg}/merge-grants (new)": revoke_timed,
         "POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke": grant_one,
         "PUT /v1/orgs/{org}/merge-freeze": thaw,
@@ -458,6 +487,13 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "executor._OUTSIDE_MERGED_KNOWN": (
             executor._OUTSIDE_MERGED_KNOWN,
             {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40},
+        ),
+        # when the wait after a refusal that may hide a merge began, and the return to that wait, which keeps it
+        # (`executor._waited_out`, `executor._wait_unconfirmed`; Review 2 of #4332 at ac68ad7f), rolled back each call
+        "executor._WAIT_BEGAN": (executor._WAIT_BEGAN, (RUNNING_REQUEST,)),
+        "executor._wait_unconfirmed": (
+            executor._UPDATE.format(sets=executor.WAIT_SETS),
+            (executor.MERGE_UNCONFIRMED, now, now, now, RUNNING_REQUEST, RUNNING_REQUEST),
         ),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (

@@ -129,6 +129,9 @@ the polling device again, its queued older windows would show until its next pol
 `unavailable` again.
 A tombstone per owner would close this; it needs a schema change and was not added for this
 low-severity finding.
+Corrected 2026-12-29: closed.
+The hub keeps the time of the newest refusal (`quota_unreadable`, KOR-40) and of the newest complete reading, so queued older windows stay out
+([02-data-model](../spec/02-data-model.md) `quota_unreadable`).
 Documentation need for DOC-01: 02-data-model.md section 2.8 (`quota_snapshot` rows are dropped
 on `unavailable`), 03-api.md sections 4.1 (no rows = "not available") and 6.1 (`quota` body forms), 05-runner.md
 section 10.6 (the runner reports `unavailable` to the hub).

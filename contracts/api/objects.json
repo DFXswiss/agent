@@ -6012,7 +6012,7 @@
             "additionalProperties": false
           },
           "minItems": 0,
-          "maxItems": 16
+          "maxItems": 100
         }
       },
       "required": [
@@ -6375,7 +6375,7 @@
             "additionalProperties": false
           },
           "minItems": 0,
-          "maxItems": 16
+          "maxItems": 100
         }
       },
       "required": [
