@@ -360,9 +360,12 @@ def _exchanging(case: str, calls: list[str]) -> httpx.MockTransport:
 
 def _writer_tokens(lifetime: float, now: list[float], calls: list[str]) -> github_access.InstallationTokens:
     """`InstallationTokens` on an exchange that answers exactly the asked token, expiring `lifetime` seconds after the
-    exchange (by the clock `now`)."""
+    exchange (by the clock `now`); its verification (`verify_due`, not counted in `calls`) grants `WRITE`."""
 
     def github(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            granted = found.credentials.installation_id
+            return httpx.Response(200, json={"id": granted, "permissions": dict(WRITE), "suspended_at": None})
         calls.append(request.url.path)
         answer = _exchange("exact", json.loads(request.content))
         answer["token"] = f"ghs_{len(calls):04d}" + "t" * 32
@@ -393,11 +396,14 @@ def test_a_writer_token_expiring_within_the_margin_is_never_used() -> None:
 
 def test_a_writer_token_is_exchanged_again_once_less_than_the_margin_remains() -> None:
     """A token valid for 20 minutes is used and kept until `TOKEN_EXPIRY_MARGIN` before its expiry (not
-    `TOKEN_RENEW_SECONDS`, which is later), then exchanged again."""
+    `TOKEN_RENEW_SECONDS`, which is later), then exchanged again; meanwhile the executor's pass confirmed its grant
+    (`verify_due`), without which no kept token is handed out after `CONFIRM_SECONDS`."""
     now, calls = [NOW_EPOCH], list[str]()
     tokens = _writer_tokens(1200.0, now, calls)
     first = tokens.token("synthetic-org/alpha", WRITE, org=ORG_A)
-    now[0] += 1200.0 - github_access.TOKEN_EXPIRY_MARGIN - 1  # just over the margin left: still the kept one
+    now[0] += github_access.CHECK_SECONDS
+    assert tokens.verify_due() == 0  # confirmed, nothing dropped
+    now[0] += 1200.0 - github_access.TOKEN_EXPIRY_MARGIN - 1 - github_access.CHECK_SECONDS  # just over the margin left
     assert tokens.token("synthetic-org/alpha", WRITE, org=ORG_A) == first
     assert len(calls) == 1
     now[0] += 2  # less than the margin left: exchanged again
