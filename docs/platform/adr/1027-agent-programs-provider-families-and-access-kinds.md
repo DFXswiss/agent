@@ -881,6 +881,7 @@ Decided by the pull request, each with its reason:
    That holds for the model of a `subagent.request`, the setting for subagents, the task's model, a role model, the owner's default and a session's binding.
    The access decision, the answer to a child's registration and the device state name the same model, and it is a preference, so it bars no access.
    A device decides none of it (rule E-76): a subagent the hub lists runs the model of its entry, and only one without an entry keeps the model its request named (`prompts.resume.child_model`).
+   *Amended 2026-12-29 (pull request #4241): one without an entry keeps the model its start took - the one the hub decided for it, or its program's default when the hub named none -, not the one its request named.*
    A workgroup default gives a new task its combination without the model (`pinning.for_new_task`).
    A person's settings can still be saved with the ended model in them, since a client repeats the stored one with every save; no request can choose it anew (`me.routes.check_model`).
    No stored row changes.

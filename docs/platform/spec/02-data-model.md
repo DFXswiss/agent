@@ -444,6 +444,12 @@ Size limits from `04-crypto.md` E8.
     A task with more than 25 of them or more than 100 sessions is read in parts of 25 of them, of 100 sessions (their IDs too) and of 300 folded totals, all in one snapshot, and written afterwards.
   - Writer gets `SELECT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): after a restore the walk fills it.
   - Notes: `GET /v1/workgroups/{wg}/tasks` with an order by a consumption figure reads its page from it (`agent_hub.consumption.figures`).
+- Table: `model_name` (KONZEPT E-101, #4241, hub migration `20261229060700_model_name`)
+  - Columns: `model_id` text PK, `label` text: the name the hub's model catalog gives the model, of every provider alike, withheld and retired models included.
+  - The job `models.names` (`agent_hub.models.names`) writes it from the catalog of the configuration before the hub serves and every hour; it writes only what changed.
+    A model that left the catalog keeps its row, so a session that ran on it keeps its name.
+  - Writer gets `SELECT`, `INSERT` and `UPDATE`; derived, so no export carries it (`agent_hub.backup.tables.EXCLUDED`): a restored hub fills it at its start.
+  - Notes: every answer with `model_label` reads the name in the statement that reads the model.
 - Table: `session_open_count` (V57, #2093, hub migration `20261222182519_session_active_order`)
   - Columns: (`wg_id`,`vm_id`) PK, `vm_id` text (`''`: the sessions without a VM), `sessions` integer: the folded number of open sessions (`ended_at` IS NULL) of the workgroup with that VM.
   - The number of open sessions is this total plus the rows of `session_open_delta` of the same workgroup and VM.
@@ -478,6 +484,14 @@ Size limits from `04-crypto.md` E8.
     A moving mark of the running wait like `retry_at`, so the history trigger does not watch it.
   - Column `vault_items` uuid[] NULL (hub migration `20261228133052_work_start_vault_items`, ADR-1776 section 5): the IDs of the vault items a `test.run` named with the first poll of its ticket, sorted, never a value; NULL without items, on another kind and on a ticket whose runner did not name them.
     Written once with the ticket and never changed; it decides where the run may be placed and which items its target may open (`agent_hub.runplace.store.opens_item`).
+  - Column `held` jsonb NULL (hub migration `20261229040702_work_start_refusals`): `at`, `reason`, `disk`, `memory` and `cores` of the ticket's last judgement without a grant, the figures of `held_back` (`agent_hub.capacity.held.kept`), written by the statement that writes `reason`.
+    A grant, a placement and a refusal by a device set it NULL with the reason they write.
+    A held move that writes `moving` without a judgement, and an end that only tells the last judgement, keep the figures while `reason` stays the same and set them NULL otherwise, so figures never stand beside another reason; the close of a waiting ticket keeps both.
+    NULL also on a ticket judged by an older hub; a reader takes the figures only while their `reason` is the ticket's (`agent_hub.analysis.starts`).
+    The history trigger does not watch it: it moves with every judgement, every 3 s, and only the figures of the last one are asked for; the device's own figures over time are in the metric series.
+  - Columns `wg_id` and `task_id` uuid NOT NULL (the same migration): the workgroup and the task of the session, set by the trigger `work_start_wg` before every insert, so no writer names them; a session never changes either.
+  - Column `page_key` uuid NOT NULL (the same migration): random, set by its default; it orders the starts of one moment and stands in the cursor of `view=refused_starts`, because `seq` counts the starts of every organization.
+  - Partial index `work_start_wg` (`wg_id`, `created_at` DESC, `page_key` DESC) WHERE `granted_at` NULL AND `kind` in (`work`,`run`): the starts without a grant of a workgroup, newest first (03-api.md §6.1, `view=refused_starts`).
   - Partial index `work_start_granted_at` (`caller`,`granted_at`) WHERE `granted_at` IS NOT NULL: a device's grants since a time, by one probe (built concurrently, hub migration `20261219213157_work_start_granted_at_index`, ADR-1191).
   - Partial index `work_start_waiting_caller` (`caller`,`created_at`) WHERE `closed_at` NULL AND `target` NULL: the device monitoring's count (WORK-DISK).
   - CHECK `target` NULL or (`closed_at` NULL and (`target` = `caller` or `kind` <> `ci`)): a grant is never on a closed ticket, and on another device than its caller only for a start placed there: a test run of kind `run` (hub migration `20261219103000_run_placement`) or a work VM of kind `work` (hub migration `20261222222426_work_placement`, ML-18); the kind `ci` stays on its caller.
@@ -3008,8 +3022,12 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the plaintext mirror of the workgroup sealed in a user's `personal_rules` record of one workgroup (hub migration `0075_personal_rules_per_workgroup`, ADR-478 §3), sent by the owner's client; it keeps one record per user and workgroup and decides which record a device is answered for a workgroup (`GET /v1/device/personal-rules/{owner}`), the runner acts on the sealed `wg`;
     the general record (primary) has no row
 - Table: `subscription_quota`
-  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
-  - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary Claude record keeps `quota_snapshot`)
+  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`, `unreadable_since` timestamptz NULL
+  - Notes: the newest reading of each subscription record whose reading is kept with the record: every record of a further program, the primary one included, and every further record of the first program (KOR-69, hub migration 0033, ADR-090 §4; the primary record of the first program keeps `quota_snapshot`)
+  - Notes: `unreadable_since` (hub migration `20261229030002_subscription_quota_unreadable_since`) is the first refused reading in a row; a further refusal keeps it and a reading that worked clears it.
+    A record that moves between its owner and an organization keeps it in both directions (`quota_unreadable.since` while its owner keeps the reading).
+    A refused row from before the column has null there, and its `fetched_at` counts as the start.
+    The hub before the column does not write it: when that hub, after a rollback, stores a good reading and then a refusal, the older start stays and the refusal counts from it until the next good reading.
   - Notes: also the newest reading of each ChatGPT subscription, the primary one included (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the device elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`
@@ -3179,6 +3197,10 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `renewal_handover`
   - Columns: `id` PK, `device_id` (the sender), `executor_id`, `executor_seq` bigint ≥ 0 (the `platform_seq` of the executor's certification whose keys the copy is sealed to), `subscription_id`, `owner_id`, `base_version` bigint ≥ 0, `sealed` bytea (48 to 196608 bytes), `sig` bytea (64 bytes), `created_at`, `confirmed_at` NULL, `confirmed_by` NULL, `outcome` NULL (`written`, `gone`, `superseded`,
     `refused`; the three set together); UNIQUE (`device_id`, `subscription_id`, `base_version`, `executor_id`, `executor_seq`); index (`executor_id`, `executor_seq`, `created_at`) WHERE `confirmed_at` IS NULL; writer grants SELECT, INSERT, UPDATE (hub migration `20261211140635_renewal_handover`)
+  - Columns since hub migration `20261229075000_renewal_generation`: `kind` text NULL (the subscription kind of the record at the hand-over), `generation` text NULL (64 lower-case hexadecimal digits), `generation_sig` bytea NULL (64 bytes; set together with `generation`).
+    The unique constraint is now `renewal_handover_once` UNIQUE NULLS NOT DISTINCT (`device_id`, `subscription_id`, `base_version`, `generation`, `executor_id`, `executor_seq`).
+    A row without `generation` comes from an older runner or from before the migration, which filled `kind` from the present record of the ID or its history.
+    `kind` is NULL where neither names one, and where a record of the same ID and the other kind was deleted before.
   - Notes: the pending renewals of further subscriptions that runner devices handed to a central executor (ADR-538 §6, step P2; 03-api.md §4.16a, 04-crypto.md §4.15c):
     one row per sender, record, replaced version, executor and certification of the executor with the two sealed records sealed to that executor's device key (ciphertext only) and the sender's signature, so an executor certified again under the same device ID gets a new copy;
     the executor that wrote the renewal confirms every open row of the same sender, record and version once, a refusal closes only the refusing executor's copy; nothing is deleted (E-66); hub-wide, every org export carries it completely.
@@ -3574,6 +3596,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (V54): `audit_count_open`, `audit_count_closed` and `audit_prefix_count` (counted by the job `audit.counts` from `audit`)
   - Tables (ADR-2880): `token_usage_person_day`, `token_usage_access_day`, `subscription_usage_org_day`, `subscription_usage_person_day` (the sums of `token_usage` and `subscription_usage` per day), `token_usage_late`, `subscription_usage_late` (differences on their way into them; the job `subscriptions.sum_usage_days` moves both)
   - Tables (V54): `session_figure`, `session_figure_delta` (summed by triggers and the job `analysis.session_figures` from `session`, `usage_counter`, `charge` and `operation`)
+  - Tables (KONZEPT E-101): `model_name` (written by the job `models.names` from the model catalog of the configuration)
   - Tables (ADR-477): `task_figure` (computed by the job `consumption.task_figures` from `session`, `usage_counter`, `metric_total`, `metric_rollup` and `reservation_counter`)
   - Tables (ADR-1811): `org_access_totals` (counted again by the job `orgs.access_totals` from `org_member`, `passkey`, `agent` and `browser_session`)
   - Tables (ADR-2032 S3a): `gh_compare` (recomputed by each pass of the job `ghmirror.compare`; each new difference is counted in `gh_count`)
@@ -3840,9 +3863,10 @@ wipe never changes the identity (legacy rule).
   - Columns: `id` uuid PK (the record), `began` text NULL, `gone_version` and `gone_ts` (both NULL or none), `changed_at`
   - Notes: for a subscription record of either program that was removed and stored again under its ID: the signed time (`ts`) of the login that began its present generation; no version signed before it is taken again (§10.6 of [05-runner.md](05-runner.md)).
     One row serves `credential_cache` and `subscription_cache`; `gone_version` and `gone_ts` name the latest signed login that left one of them.
+    They name the login stored just now instead when it takes the place of a newer one: this device's own write over a former version (`cache._stands_in`), or a login the hub serves once no cache holds the record (`cache.former`).
     The row stays when the record is deleted, because the ID may come back; it holds only an ID, a version and times.
     The task `retention` deletes it 90 days after `changed_at` (the last write, or the last former version the hub served and the device refused), and never while either cache holds the record.
-    A release that does not know the table refuses to start on the migrated store (`migration_unknown`, §6 of 05-runner.md), so none ever caches a record past the boundary.
+    A release that does not know the table refuses to start on the migrated store (`migration_unknown`, §6), so none ever caches a record past the boundary.
 - Table: `central_kept_copy` (ADR-538 §4b point 3, runner migrations `20261216230556_central_kept`, `20261219180336_central_ended`)
   - Columns: `operation_id` uuid PK, `session_id`, `type`, `result` bytea and `gitstate` bytea NULL (sealed to the executor's own device key), `device_id` and `boot_key` (where the copy goes), `due` boolean, `kept_at`, `ended_at` NULL, `version` bigint (from 1)
   - Notes: only in use on a central executor (`agent_runner.central.operations.Kept`): its own copies of the result and git metadata answer of a handed-over operation, never in the clear.

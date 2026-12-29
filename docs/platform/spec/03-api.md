@@ -424,9 +424,10 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/me/quotas`
   - Right: user
   - Request → Response: → `{quotas,unreadable:{since}|null,providers:[{provider,windows,unreadable:{since}|null,limited:{at,until,readable}|null}]}`:
-    `providers` has one entry per registered kind of subscription (`contracts/subscriptions/kinds.json`), with the same fields for each: the windows of the user's primary record of that kind, since when the provider refuses the reading and the limit that holds now, null once it passed.
+    `providers` has one entry per registered kind of subscription (`contracts/subscriptions/kinds.json`), with the same fields for each: the windows of the user's primary record of that kind, since when the provider refuses the reading - the first refusal in a row, for every kind - and the limit that holds now, null once it passed.
     No windows = "not available" (no subscription, never polled, or the polling device reported `unavailable`).
-    `quotas` (the `quota_snapshot` rows of the user) and `unreadable` are the entry of the one kind whose reading is kept with its owner, for older clients (`agent_hub.models.own_quotas`, contracts/changes/SUBSCRIPTION-DISPLAY-PARITY.md).
+    Once the user deleted the primary record of a kind, its entry has no window and two nulls, wherever its last reading was kept.
+    `quotas` (the `quota_snapshot` rows of the user) and `unreadable` name what is kept with the owner of the one kind whose reading is kept there, also after a deletion, for older clients (`agent_hub.models.own_quotas`, contracts/changes/SUBSCRIPTION-DISPLAY-PARITY.md).
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the windows in `quotas`; `providers` is whole on every page; without them the answer is the whole list as before.
 - Endpoint: `GET /v1/users/{user}/identity` **(ADR-060)**
   - Right: user
@@ -1140,7 +1141,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read
   - Request → Response: → `{link,involved,truncated,tasks,tasks_truncated}`: who took part in the pull request of the opaque tag - `link` as `GET .../pr-links/{epoch}/{tag}` answers it or null; `involved` every `pr_involvement_row` `{id,task_id,session_id,user_id,role,sealed,at}` oldest first (at most 1000;
     exactly one of `session_id` - the acting session of a succeeded operation, `id` the operation - and `user_id` - a person who asked, role `asked`; `sealed` the body of `04-crypto.md` §4.11a bound to the row's task and origin);
-    `tasks` every task named, the link's task first (at most 100), `{task_id,state,created_at,sessions,sessions_truncated}` with its sessions oldest first (at most 200: `{session_id,parent_session_id,depth,state,model_id,created_at,ended_at}`, main sessions and the subagents under them);
+    `tasks` every task named, the link's task first (at most 100), `{task_id,state,created_at,sessions,sessions_truncated}` with its sessions oldest first (at most 200: `{session_id,parent_session_id,depth,state,model_id,model_label?,created_at,ended_at}`, main sessions and the subagents under them);
     neither link nor row: the empty form (`link` null, no rows, no tasks), so a `404` means a hub without this route; the clients show `truncated`, `tasks_truncated` and `sessions_truncated` as an incomplete list; read audit `read.workgroup.pr_involvement`.
     With `?before=&limit=` (LISTS-TOOK-PART; `limit` default 10, max 20) one page of the tasks, the one that took part last first, with `next_before` and `total` (every task once; null: more than 1000, not counted): `involved` holds at most 10 rows of each task of the page, `sessions` its 20 oldest and those the rows name, `link` stands on every page;
     `first_review_at` is the time of the first review of the pull request or null, and a row with the role `reviewed` carries `review`, the number of its reviewing session within the task (absent behind the 1000 oldest reviews of a tag)
@@ -4415,6 +4416,7 @@ The sealed body may name `subscription_id`, `name` and `note` (ADR-1882 as amend
 The slot is a stored `openai_subscription` record of the owner, the sender's own or the organization's, or the ID of a new further one - for an organization while the switch `org_program_subscriptions` is on -, never that of a removed one; any other is `400 request_invalid` (`/slot`), a new one beyond the 200 of its program `size_exceeded` (`second_program_full`).
 The hub stores a login with a `slot` only for a device that announced `model.program_records`, for a person's one, also the primary one, `model.program_personal` (`409 peer_outdated` with `detail.devices` otherwise), because an older runner would write it into the primary record or refuse it; the login without a `slot` still goes to that device.
 The device stores a further one with `PUT /v1/device/subscriptions/{id}`, the primary one as above; the request is bound to its record, so it creates one once; no login creates a removed record again.
+A `claude.login` stores the record its `slot` names and no other in the same way, and is bound to the record it stored, on every device (ADR-1882 amendment of 2026-12-29).
 
 A `github.release_review {text, signature, key}` (ADR-1821 section 7) is the GitHub approval of a release of
 DFXswiss/agent, given by the platform's GitHub App in the name of the person who approved with their passkey; the person needs no GitHub account.
@@ -4536,32 +4538,36 @@ Follow-up requests
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
     a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; found by the UTC day through the index `audit_org_day`);
     a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
-    for an admin a page of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
+    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is mostly full while there are rows, but may stay short like any other;
     a request reads only rows its reader may read, so its rows, `next_before` and `total` are the same whether or not others exist: a workgroup, a task, a session, a target, an actor or a person of another organization answers like an unknown one;
     a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
     a request answers as of one moment: a right withdrawn or a row written while it runs shows in none of it;
-    for a member of more than 100 workgroups the search for the newest rows takes one probe per workgroup and may need more than one request: such a page may hold no row,
-    its `next_before` names how far the search got and the workgroups with the newest rows, some 40 to 50, by this member's own workgroups and rows alone, and the next page goes on there;
-    once all are searched the pages go down the rows of these workgroups, and only below them does a new search begin; a right given or withdrawn in between begins it again at the same place;
+    for a member of more than 100 workgroups the search for the newest rows may need more than one request: such a page may hold no row, and the next page goes on with the search from its `next_before`;
+    a right given or withdrawn in between begins the search again at the same place;
     all pages of the search a list begins with answer as of its start: a row written after it is left out in every workgroup alike until the list is loaded again;
     a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
     `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (for an admin the indexes of migration `20261218203702_audit_target_action`, for a member those of `20261228204042_audit_target_ranges`);
-    with `target` an admin's request reads at most 250 of the target's newest rows, a member's goes down the target's rows this member may read in bounded steps, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
-    a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
-    it is bounded: 1001 means more than 1000, and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 of them, whatever the rows behind these are; it does not depend on the cursor, but may change between two requests;
-    for a member only the rows of the target this member may read count for these 5000, so rows of others never take the `total` away;
-    for a member of more than 100 workgroups it is also absent when the request has no time left to count them, and may be when more than 100 of these hold rows of the target;
+    with `target` a request reads a bounded part of the target's rows, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
-  - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): `total=true` with `task`, without `target` and `before` (else `400 request_invalid`, pointer `/total`), also names `total`, the rows of the task the other filters keep, bounded: 201 means more than 200.
-    Such a request reads the newest 250 rows of the task, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
-    From these rows `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
-    For a reader who is no admin only the rows this reader may read count as rows of the task, for the 250 as well: a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
-    For a task whose rows name more than 100 workgroups an admin's request goes down the rows in bounded steps instead: `total` is absent while the search is not at its end.
-    The same holds for a member of more than 100 workgroups when the newest 250 rows of the task are not found within the time of a page: the request then goes down the rows asked for themselves.
-    When it reaches their end, or more than 200 of them, `total` is named and right, also where the newest 250 rows of the task would not have settled it; with `wg`, whose rows are looked for in one workgroup, one step may be enough.
-    Otherwise the first page is partial and may hold no row although the task has some, `total` is absent and `next_before` set, and the next pages, asked for without `total`, hold the rest.
+  - Number of the rows (`total`; contracts/changes/LISTS-ADMIN.md, contracts/changes/LISTS-INVITES-LOGS-AUDIT.md): two lists may name it.
+    A page (`before` or `limit`) of a merge request's history, `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, may name it by itself.
+    The first page of the rows of a `task` may name it when the request asks with `total=true`, without `target` and `before` (else `400 request_invalid`, pointer `/total`).
+    - It counts every row the list answers this reader for the filters, `from` and `to` of the request, whatever `limit` and `before`, and may change between two requests.
+    - It is exact up to its cap: 1001 means more than 1000 rows of a history, 201 more than 200 rows of a task.
+      With `from` after `to` no row is read and it is 0.
+    - It is absent whenever the hub cannot settle it within its bounds of rows and time.
+      A client then shows no number and concludes nothing from it, neither that there are no rows nor that there are many.
+    - With or without it a page may hold fewer rows than `limit`, even none, and `next_before` alone says whether the list goes on.
+    - A task the reader cannot read answers like an unknown one, apart from the reader's own actions.
+    - Examples of the bounds, not a complete list; they are the hub's own and may change:
+      - A history is counted among a bounded number of rows, mostly the newest 5000: for an admin those of the whole history, also with `wg`; for a member those of the target this member may read, whatever their action.
+        With a `wg` the member reads these are the rows of the target there, with another one the member's own actions on the target.
+        So a long history may have a `total` for one reader and none for another.
+      - Over more than 100 workgroups a member's history without `wg` may also stay without one that these newest rows would settle, because the count ran out of time or would have to read too much.
+      - For a task the hub mostly looks at the newest 250 rows the reader may read, before any other filter and with the rows no list answers (`task.rank`, below) among them; they settle no `total` when there are 250 and at most 200 of them are rows asked for.
+      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle, for instance with `wg`, even when the time of a page has ended before.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
@@ -4805,10 +4811,11 @@ Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the 
 what the task has consumed → `{task_id, at, measured_at|null, sample_seconds: 15, total: {sessions, workvms, requests,
 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, cache_tokens,
 context_share|null, value_micro_usd, value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null,
-memory|null}, models: [{model_id|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
-depth, role: main|subagent, state, model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
+memory|null}, models: [{model_id|null, model_label?|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
+depth, role: main|subagent, state, model_id, model_label?|null, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
 cost_basis, charged_micro_usd, cpu, memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu,
 memory}], sizes: {standard|large|xlarge: {cpus, memory_mib, disk_gib}}, truncated?}`.
+`model_label` is the name of the model in the hub's catalog, of every provider alike, null for one it does not name.
 The summary carries the figures
 of the chat's usage strip (06-web.md §5.2), computed by the hub: `cache_tokens` (cache read + cache write) and
 `context_share` (the share of its context window the last request of the current main session - the newest session
@@ -4935,7 +4942,7 @@ the day before, so `from` is the next whole hour (`to` = `from` until then), and
                   unpriced_quantity } ],             # largest amount first; unit as market_price, tokens: "tokens"
     real:     [ { type: tokens|runtime, amount_micro_usd, share, quantity, unit } ] },   # tokens / "hour"
                                                      # both list only the types with a quantity or an amount
-  models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
+  models: [ { model_id|null, model_label?|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
                                                     # at most 1000 (MODELS_MAX)
   models_truncated?,                                # true when the span has more models; absent otherwise
   models_count,                                     # the models with tokens or a charge in the span, before the cut
@@ -5381,14 +5388,22 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{subscription_id, owner_id, base_version, items: [{device, seq, sealed, sig}]}` (1 to 8 items; `seq` the executor's certification whose keys the item is sealed to) → `{handed, confirmed, outcome}`:
     a runner device hands a renewal of a further subscription it stored but the hub has not confirmed (ADR-092 §2) to the central executors, each item sealed to one executor's device key and signed by the sender (04-crypto.md §4.15c).
     `handed: false` (nothing stored): no central executor that takes the measurement is eligible for the owner, or the record is gone, primary or another owner's - the device writes the renewal itself as before.
+    A renewal of an `openai_subscription` record is handed over the same way (ADR-1882 amendment of 2026-12-29), but only to a central executor that announced `central.program_renewal`: while none of the owner's did, `handed` is `false`, and an executor without it is listed no such row.
     Otherwise every item for a central executor of the owner whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, record, replaced version, executor and the executor's valid certification `seq` (`hub.renewal_handover.executor_seq`;
-    the same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
+    The body may name the `generation` of the renewal, the digest of the signature of the record it replaces (64 hexadecimal digits), and then every item carries `generation_sig`, the sender's signature over it (04-crypto.md §4.15c); one without the other is `400 params_invalid`.
+    The generation is part of that identity: a login deleted and stored again under the same ID that reaches the same version is another hand-over, and it is never answered with the end of the former one.
+    A request without a generation comes from an older runner and is kept apart from every generation (`generation` NULL).
+    It is told how it ended only while no record of this ID was ever deleted; after a deletion the hub cannot tell which login it means, so it answers `confirmed: false` for good, the device keeps its row, and its updated runner names the generation.
+    The row stores the subscription kind of the record at that moment, which decides later to whom it is listed.
+    It stores none when a deleted record of the same ID was of the other kind, because the renewal may be of that one.
+    The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
     `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused`: the device deletes its row; while one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
     Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
 - Method and path: `POST /v1/device/renewal-handovers/confirm` **(step P2)**
   - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
+    Only hand-overs of the same generation are confirmed: a late confirmation of a former login ends nothing of the present one, and copies without a generation are a group of their own.
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
 - Method and path: `POST /v1/device/minted-handovers` **(step P4)**
   - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
@@ -6199,6 +6214,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none)
     nor its `subagent.request` (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (ADR-1032) named a model - its parent's binding (ADR-791 §2;
     the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
+    a session of a further agent program is bound by its first transition alone, and its binding here names `program.model_id`, so no field of the entry names another model than the hub's decision;
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?` (the VM an operator chose, else the running session VM the hub named with the placement, `session.join_vm_id`, ADR-3028:
     a preference, the runner measures the VM before it takes it; none in a test workgroup)`,vm_new_allowed?` (no longer sent, ADR-075 addendum 2)`,vm_dedicated?,vm_cpus` (the size of the workgroup's session VM in packages, `session_vm_cpus` of §4.5;
     a new workgroup VM gets exactly that many cores, a running one keeps its size until it is replaced, ADR-1085 D5)`,vm_class` (the class of the device, M6 or M5;
@@ -6227,6 +6243,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
+    `transition_resets: true`: this hub takes null for `agent_version` and `model_id` of a `session_transition`, and a runner sends null only to a hub that sends this one;
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
@@ -6305,10 +6322,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `mac_bookings:[{booking_id,wg_id,minimum_hours,minimum_until,ends_at,holder_session_id,holder_seq}]` – only while the switch `mac_booking` is on (ADR-1106): the live bookings of a dedicated Mac whose box is in this device's stock.
     The runner books a box for a member's booking that has none, gives the Mac to the holder whose `holder_seq` is above the one it carried out, ends a booked Mac at `ends_at`, never before `minimum_until`, and one the list no longer names once its minimum period passed.
     A booking a member cancelled while it waited for its box is no longer listed: the runner books no box for it, and a box it already handed to the holder before the cancel reached it stays until its minimum period passed and is charged at the Mac hour as a Mac of no booking (`12-billing.md` §4).
-    `central:{api:3,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
+    `central:{api:4,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1, P2 and P4, §4.16a; `agent_hub.central.device_state`;
     `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
     `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
     at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
+    Since `api` 4 an entry of `renewals` also carries `generation` and `generation_sig` when its sender named them (§4.16a); an older executor ignores both, and a runner deletes a handed renewal only on the word of a hub of `api` 4 or more.
+    A renewal whose stored kind is `openai_subscription`, or unknown, is listed only to an executor that announced `central.program_renewal`, whatever its record is now.
     Since step P4 also `minted` for a central executor: the hashes of minted GitHub tokens runner devices handed to it that it did not confirm (`[{handover_id,device_id,owner_id,ref,sealed,sig}]`, oldest first, at most 8; 04-crypto.md §4.15h), and the function `revocation`; an older runner ignores both.
     `relay?` for a central executor that announced `central.relay`: `{sessions, runs}` (ADR-538 §3a, §4.16a; `runs` ADR-2970: the live test runs that asked for model access and whose lease holds, at most 100, those with a grant first, then the oldest).
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
@@ -6383,7 +6402,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
   - Request → Response: `?since&until&action&task&session&group_by=action&before&limit` → `{rows,next_before}` (the workgroup's audit rows newest first, as `GET /v1/orgs/{org}/audit` but with at most 16 `detail` entries the hub chooses, §8.1; without `since` the last 92 days, also for `operations`) or `{groups:[{action,result,count}],truncated}`
 - Endpoint: `GET /v1/device/workgroups/{wg}/operations` **(KOR-53)**
   - Right: device:wg
-  - Request → Response: `?since&until&type&state&group_by=type&before&limit` → `{operations:[{operation_id,task_id,session_id,type,state,error_code,created_at,finished_at}],next_before}` or `{groups:[{type,state,error_code,count}],truncated}`
+  - Request → Response: `?since&until&type&state&group_by=type&view=refused_starts|devices&before&limit` → `{operations:[{operation_id,task_id,session_id,type,state,error_code,created_at,finished_at}],next_before}` or `{groups:[{type,state,error_code,count}],truncated}`;
+    with `view` (never with `type`, `state` or `group_by`) instead of operations `{workgroup_id,refused_starts:[refused_vm_start],next_before}`, the starts of work VMs and test VMs without a VM newest first, or `{workgroup_id,own_device_only,devices:[test_vm_device],truncated}`, the devices of the workgroup as targets of its test VMs (`contracts/common.json`, §8.1);
+    a page of `refused_starts` reads at most 50 starts, so it may hold fewer rows than `limit` while `next_before` goes on;
+    its cursor holds the time and a random key of the last start read, never a number that counts the starts of others
 - Endpoint: `GET /v1/device/workgroups/{wg}/metrics` **(KOR-53)**
   - Right: device:wg
   - Request → Response: `?entity_kind=session|vm|workvm&entity_id&metric&since&until&step` → `{entity_kind,entity_id,metric,points}`: the series of an entity of the workgroup (rules of `GET /v1/monitoring/series`, at most 1000 points; another workgroup's entity `404`)
@@ -7398,6 +7420,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: append (E1–E9)
 - `item_kind`: `session_transition`
   - Body: `{session_id,state,reason,at,agent_version?,model_access?,model_id?,claude_session_id_present?,vm_id?,restored_object?}`
+  - `agent_version` and `model_id`: a value replaces the stored one, null (only to a hub whose device state sends `transition_resets`) clears it - the session has none any more - and a field left out keeps it; `bound_model_id` keeps the model of the first report.
   - Effect: session row + transition + task derivation + SSE; `vm_id` (from `vm_ready` on, ADR-075) sets `session.vm_id`; `restored_object` (only with state `failed` and reason `sandbox_failed` or `agent_start_failed`, only to a hub whose device state sends `restore_reports`):
     the checkpoint the failed start had restored before the restored agent ran - the hub records it in `context_start_failure` (`agent_hub.contexts.start_failures`).
     A failure at the step `model` (`details.step` of its `session.status` event) names none, also after a start set up again: it is decided before the request reaches the guest (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
@@ -8057,8 +8080,22 @@ Integers reject booleans.
   - Arguments: `{workgroup_id?,since?,until?,action?,task_id?,session_id?,group_by?:"action",before?,limit?≤200}`
   - Result: `{rows:[{seq,at,actor_kind,actor_id,action,result,task_id,session_id,target_kind,target_id,detail}],next_before}` – the audit rows of a readable workgroup newest first (`detail` reduced to flat tokens) or `{groups:[{action,result,count}],truncated}`
 - Tool: `list_workgroup_operations` **(KOR-53)**
-  - Arguments: `{workgroup_id?,since?,until?,type?,state?,group_by?:"type",before?,limit?≤200}`
+  - Arguments: `{workgroup_id?,since?,until?,type?,state?,group_by?:"type",view?:"refused_starts"|"devices",before?,limit?≤200}`
   - Result: `{operations:[{operation_id,task_id,session_id,type,state,error_code,created_at,finished_at}],next_before}` – the operations of every task of a readable workgroup, or `{groups:[{type,state,error_code,count}],truncated}`
+  - With `view: "refused_starts"`: `{refused_starts:[{operation_id,task_id,session_id,kind,state,cpus,device_id,device_name,created_at,ended_at,reason,room_elsewhere,judged_at,disk,memory,cores}],next_before}` – why the hub gave a start no VM: the reason of its last judgement and the figures that judgement read of the device that asked; what the hub did not keep is null.
+    A start on its session's own device names no operation, and cannot be told from the start of a work VM; its task, session and time find its `test.run` in the list of operations.
+    The reason of a start the hub places covers every device that may take it; the figures are those of the asking device alone, `cores.device` all its cores and not the free ones.
+    `device_name` is null once the asking device serves the workgroup no more; the start stays listed.
+    A device the platform log excludes serves no workgroup, although its assignment may still stand: one that joined by itself while the organization has no platform access (ADR-471), and one whose certification its membership rests on has ended, also after it was certified again under the same ID (`04-crypto.md` section 6.2).
+    The figures stay while the reason stays, with the time they were read (`judged_at`); a grant, a placement, a refusal by a device and another reason clear them.
+    CI checks and starts that got a VM or a grant are not listed.
+    Nor is a start on its session's own device that ended without a reason and without a grant time: the hub cannot tell whether it had a grant (a grant clears the reason, and rows from before hub migration `20261219213156_work_start_granted_at` have no grant time).
+  - With `view: "devices"`: `{own_device_only,devices:[{device_id,device_name,vm_class,test_vm_cpus,online,session_device,takes_test_vms}],truncated}` – which devices of the workgroup may take a test VM now, whatever room they have, and the sizes of their class.
+    With `own_device_only` a test VM starts only on its session's own device.
+    A device the platform log excludes is left out (as for `device_name` above).
+    A list of more than 200 devices is cut (`truncated`); `takes_test_vms` is null there for a device with repeated start failures that takes a test VM only while no other device can, which the cut leaves unknown.
+    The devices carry no load, which would tell of the work of others there.
+    The hub's answers of both views name the workgroup; the runner answers `unavailable` to one that names another or none.
 - Tool: `get_metrics` **(KOR-53)**
   - Arguments: `{workgroup_id?,entity_kind:"session"|"vm"|"workvm",entity_id,metric,since,until?,step}`
   - Result: `{entity_kind,entity_id,metric,points:[[ts,value]]}` – a monitoring series of an entity of a readable workgroup (≤ 1000 points)
@@ -8344,8 +8381,9 @@ the hub made no decision), because the child starts before the next device state
 (`agent_hub.models.access.model_of`).
 For a review subagent of a preferred Review 2 model the hub cannot use it decides for the base's `review2_model`
 instead (ADR-1882 amendment of 2026-12-23): `session.requested_model` and `child_model` then name that model, required,
-and the runner starts the child on `child_model`, not on the request's `model_id`; the request's `model_id` counts at
-the runner only for an answer whose `child_model` names no model (ADR-818 §5, amendment of 2026-12-23).
+and the runner starts the child on `child_model`, not on the request's `model_id` (ADR-818 §5, amendment of 2026-12-23).
+A `child_model` with `model_id` null is the hub's decision too: the runner starts the child on its program's default, also when the request named a model (rule E-76, ADR-1027 amendment of 2026-12-29).
+The request's `model_id` counts at the runner only for an answer without `child_model` (an older hub).
 The hub decides the access for the registration's `child_model`, else the
 model of the task owner's setting for subagents, else the task's (the request's and the task's required when a person
 chose them, a preference when the hub chose them as an executor or role model, ADR-1012 §4; the setting's always

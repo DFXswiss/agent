@@ -18,8 +18,9 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.credentials import subscriptions
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.cache import RecordRefused
+from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.model import access, gateways, hosted, operator, ordered, orders, provision
 from agent_runner.model.operator import Entry, Pool, Use
 from agent_runner.sessions import records
@@ -1334,7 +1335,7 @@ def test_a_login_stored_again_after_a_renewal_enters_the_pool_at_its_lower_versi
         pool = await operator.refreshed(context)
         assert pool is not None
         name = "sub-" + record
-        await gateways.hand_over(context, record, 6, token(8), ends, at=hub.served[record].record["header"]["ts"])
+        await gateways.hand_over(context, record, 6, token(8), ends, replaced=hub.served[record].record)
         assert (pool.current(name), pool.handed_over[name]) == ((token(8), (0, 0, 6, 0)), 6)
         if purged:
             del hub.served[record]
@@ -1351,7 +1352,7 @@ def test_a_login_stored_again_after_a_renewal_enters_the_pool_at_its_lower_versi
                 assert pool.current(name) == (None if purged else (token(8), (0, 0, 6, 0)))
                 assert pool.handed_over[name] == 6
         if later:  # the next renewal is one of the new login, at its own version
-            await gateways.hand_over(context, record, 2, token(10), ends, at=hub.served[record].record["header"]["ts"])
+            await gateways.hand_over(context, record, 2, token(10), ends, replaced=hub.served[record].record)
             assert (pool.current(name), pool.handed_over[name]) == ((token(10), (0, 0, 2, 1)), 2)
 
     run(store_dsn, body)
@@ -1371,8 +1372,9 @@ def test_a_mark_follows_the_login_signed_last() -> None:
 def test_another_login_at_the_same_version_replaces_the_token_of_the_pool(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The record was removed and stored again: version 1 as before, another signature. Red before: the pool did not
-    open it and kept the former token."""
+    """The record was removed and stored again: version 1 as before, another signature. The notice of it alone brings it
+    to the pool, and the former version 1 the hub serves afterwards never does. Red before: the pool did not open it
+    and kept the former token."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         use = {"pool": False, "orgs": [ORG]}
@@ -1382,11 +1384,85 @@ def test_another_login_at_the_same_version_replaces_the_token_of_the_pool(
         assert pool is not None
         name = "sub-" + record
         assert pool.current(name) == (VALID, (0, 0, 1, 0))
-        hub.add(subscription_body(token=token(8), use=use), owner=ALICE, record_id=record, ts=WALL + 1)
-        await subscriptions.fetch(env.context, record)
-        for _refresh in range(2):
-            await operator.refresh_shared(env.context, pool)
-            assert pool.current(name) == (token(8), (0, 0, 1, 1))  # another identity: the gateways get the token
+        for held, ts in ((8, WALL + 1), (7, WALL)):
+            hub.add(subscription_body(token=token(held), use=use), owner=ALICE, record_id=record, ts=ts)
+            await HINTS["credentials"](env.context, {"owner_id": ALICE})
+            for _refresh in range(2):
+                await operator.refresh_shared(env.context, pool)
+                assert pool.current(name) == (token(8), (0, 0, 1, 1))  # another identity: the gateways get the token
+
+    run(store_dsn, body)
+
+
+def test_a_copy_this_device_knows_a_newer_login_of_never_enters_the_pool(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The record was the primary one, whose newer login the owner's cache took. The copy by its ID is the login before
+    it, with its former release, and the hub still answers that one."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        use = {"pool": False, "orgs": [ORG]}
+        present = subscription_body(token=token(8), use={"pool": False, "orgs": []})
+        record = hub.add(present, owner=ALICE, primary=True, version=2, ts=WALL + 1)
+        assert await cache.fetch(env.context, ALICE, KIND) is not None
+        hub.add(subscription_body(token=VALID, use=use), owner=ALICE, record_id=record)
+        assert await subscriptions.fetch(env.context, record) is not None
+        listing(monkeypatch, [(record, ALICE)])
+        pool = await operator.refreshed(env.context)
+        assert pool is not None
+        name = "sub-" + record
+        assert (pool.current(name), name in pool.uses) == (None, False)
+        hub.add(subscription_body(token=token(9), use=use), owner=ALICE, version=3, record_id=record, ts=WALL + 2)
+        assert await subscriptions.fetch(env.context, record) is not None
+        await operator.refresh_shared(env.context, pool)
+        assert pool.current(name) == (token(9), (0, 0, 3, 0))
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("opened", [True, False], ids=["in-the-pool", "cached-only"])
+@pytest.mark.parametrize("version", [1, 5, 6], ids=["lower-version", "same-version", "next-version"])
+def test_a_renewal_of_a_former_login_is_handed_to_nobody(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, version: int, opened: bool
+) -> None:
+    """The renewal of version 5 answers late: meanwhile this device read the login that took its place, and the pool
+    opened it or not yet. Neither the pool nor a session changes, and the new login is published as usual."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        context, ends = env.context, time_text(time.time() + 7200)
+        full = {
+            **subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}),
+            "kind": "oauth_login",
+            "refresh_token": "refresh-token-never-for-a-guest-0123456789",
+            "expires_at": ends,
+        }
+        record = hub.add(full, owner=ALICE, version=5)
+        listing(monkeypatch, [(record, ALICE)])
+
+        async def nobody(*_args: Any) -> list[Any]:
+            raise AssertionError("a session was given the renewed token")
+
+        monkeypatch.setattr(gateways, "live_sessions", nobody)
+        service = gateways.running_service(context)
+        assert service is not None
+        monkeypatch.setattr(gateways, "running_service", lambda _context: SimpleNamespace(env=service.env, tasks={}))
+        pool = await operator.refreshed(context)
+        assert pool is not None
+        name, former = "sub-" + record, hub.served[record].record
+        again = {**full, "token": token(9)}
+        hub.add(again, owner=ALICE, version=version, record_id=record, ts=WALL + 1)
+        assert await subscriptions.fetch(context, record) is not None
+        if opened:
+            await operator.refresh_shared(context, pool)
+        before = pool.current(name)
+        assert before is not None
+        assert before[0] == (token(9) if opened else VALID)
+        await gateways.hand_over(context, record, 6, token(8), ends, replaced=former)
+        assert (pool.current(name), pool.handed_over, pool.handed_at) == (before, {}, {})
+        await operator.refresh_shared(context, pool)
+        published = pool.current(name)
+        assert published is not None
+        assert (published[0], published[1][2]) == (token(9), version)
 
     run(store_dsn, body)
 

@@ -12,7 +12,7 @@ its one link to the whole list.
   It is counted in the statement of the rows; it does not depend on the cursor, but may change between two requests.
   It is bounded: the hub counts at most 10001 rows, so 10001 means more than 10000 (`maximum` 10001).
 - `api/org-audit.response.json`: the same optional `total` for one list only, the decision history of a merge request: a page of the rows `pr.merge_request` of one `target`, filtered by nothing else than `wg`, `from` and `to`.
-  This one is bounded at 1001, which means more than 1000 (`maximum` 1001), and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 the reader may read.
+  This one is bounded at 1001, which means more than 1000 (`maximum` 1001), and absent whenever the hub cannot settle it within its bounds of rows and time.
 - `api/workgroup-agent-profiles.request.json`: optional `limit`, only the first profiles by name.
 - `api/workgroup-agent-profiles.response.json`: optional `total`, present only with `limit`, every usable profile.
 

@@ -4068,6 +4068,14 @@
           "type": "string",
           "const": "type"
         },
+        "view": {
+          "type": "string",
+          "enum": [
+            "refused_starts",
+            "devices"
+          ],
+          "description": "instead of operations: refused_starts, the starts of work VMs and test VMs that got no VM, newest first, with the hub's last reason and figures; devices, which devices take the workgroup's test VMs now; not with type, state or group_by"
+        },
         "before": {
           "type": "string",
           "pattern": "^[A-Za-z0-9_-]+$",
@@ -4202,6 +4210,53 @@
           },
           "required": [
             "groups",
+            "truncated"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "refused_starts": {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/refused_vm_start"
+              },
+              "minItems": 0,
+              "maxItems": 200
+            },
+            "next_before": {
+              "$ref": "../common.json#/$defs/next_before"
+            }
+          },
+          "required": [
+            "refused_starts",
+            "next_before"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "own_device_only": {
+              "type": "boolean",
+              "description": "a test VM starts only on its session's own device"
+            },
+            "devices": {
+              "type": "array",
+              "items": {
+                "$ref": "../common.json#/$defs/test_vm_device"
+              },
+              "minItems": 0,
+              "maxItems": 200
+            },
+            "truncated": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "own_device_only",
+            "devices",
             "truncated"
           ],
           "additionalProperties": false

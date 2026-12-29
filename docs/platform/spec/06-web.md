@@ -3424,6 +3424,7 @@ The tab is the design's card "What this task has consumed" (the prototype's `pag
     It reads "loading" or "could not be read" until the events are known, never 0.
   - The time of the last measurement, as the kit's relative time with the exact time on demand.
 - **Per model** (`consumption.models`): tokens, requests and comparison value of each model, in the same facts list; "Model not reported" for what no model was reported for.
+  Here, in the session table, on the costs pages and in the sessions of a pull request a model stands by the name the hub gives with it (`model_label`), of every provider alike, and by its ID without one (`rowModel`); the searches find it by both.
 - **Sessions** (`consumption.sessions`, in the same card, newest first by creation): the design's card table with the columns Session (main session or subagent and its level, with its short ID), Model, State (ring and word), Tokens and Runtime.
   The tab reads and shows the ten newest (`limit=10`), and "Show all {n}" with the hub's number (`total.sessions`) leads to `/o/:org/t/:task/consumption/sessions` (§12.3c C3).
   That page reads `GET /v1/tasks/{task}/consumption/sessions` in pages while scrolling and shows every figure of a session in words (the windowed list `task.consumption.sessions`).
@@ -5343,9 +5344,10 @@ German addresses the person as "du" and says "Session".
   KOR-68): `GET /v1/orgs/{org}/quotas` of the
   active organization, named and chosen in place (below) – first the link "Go to your AI subscriptions" to the list
   `/subscriptions/all`, the one place of the single subscriptions with what is left, the own one included (ADR-642: the card
-  and the own subscription's windows that stood here are gone; the answer has no count of its own), then "Your
-  subscription" with the own subscription's last observed limit when there is one (shown here only; its windows are
-  on that list), then "The operator's pool": whether the organization may use the operator's pool (`operator.granted`, the permission alone, which says nothing of a released subscription); the list shows which are released, this section none –
+  and the own subscription's windows that stood here are gone; the answer has no count of its own), then for each
+  provider of `own.providers` "Your Claude subscription" or "Your ChatGPT subscription" with the last observed limit of
+  the own subscription there when there is one (shown here only; its windows are
+  on that list; a hub of an older release sends no `providers`: one part "Your subscription" with `own.limited`), then "The operator's pool": whether the organization may use the operator's pool (`operator.granted`, the permission alone, which says nothing of a released subscription); the list shows which are released, this section none –
   and whether DFX access over OpenRouter is available.
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
@@ -5356,20 +5358,21 @@ German addresses the person as "du" and says "Session".
 - **Claude subscription (setup-token relay):** the account's e-mail address (required: this login names no account, and no subscription is stored without its address, ADR-1892 §6e; the start stays off until it is valid) → device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with
   the code → success shows the subscription e-mail; the token never appears in the UI.
-  The login names no record, so the device choice offers only
-  devices that keep the mailbox, the name and the note of the one it replaces (`primaryLoginDevices`: `GET /v1/me/devices?purpose=subscription_parallel`, of these the ones that announced `subscriptions.own_words`, the choice
-  of `claude login` of the agent tool), never one whose login program is missing (it announced
-  `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can, the section says so and names that cause
-  when a device of the user announced it, or that a newer release of the device is needed.
-  When the device the hub prefers is an older one, the first online one in the hub's order is preselected; the start checks the device once more (`no_device_available`, nothing is sent).
+  The login names no record, so the device choice offers only devices that run the login and keep the name, note, use and mailbox of the record it replaces, by one rule for both subscriptions, which is the one of the agent tool's login (`primaryLoginDevices`; ADR-1882 as amended on 2026-12-29).
+  For Claude that is `GET /v1/me/devices?purpose=subscription_parallel` and a device that announced `subscriptions.own_words`; the purpose alone does not leave out an older runner, which would store the login without them.
+  The rule holds while no login is stored as well, because the record may get a name or a mailbox while the login runs.
+  When the hub's preferred device lacks the feature, the first online one in the hub's order is preselected; the start asks once more and sends nothing to a device that lacks it (`no_device_available`).
+  A device whose login program is missing is never offered (it announced `login.cli_missing`, 05-runner.md §11.2; 2026-12-07); when none can run the login, the section says so and names that cause when a device of the user announced it, else that a newer release is needed.
   A login keeps the record's use.
   When that use does not name the person, or the first provider's record has a name or a note and no use, the section says after the login, and as long as it is so, that the own sessions do not run on it and that the person chooses its use again on "My subscriptions" (`credentials.login.choose-use`), for either provider.
+  Alternatively its long-lived token (`claude setup-token`) is pasted (password type) with the address of its account, a required field, because this token does not name it; the (i) of that field says so.
+  The browser stores it as `setup_token`, without an expiry, in the same form as the token of a ChatGPT login (`ProgramSubscription.tsx`).
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential, or the own
   mailbox of the subscription's record, for either provider; then
   `claude.login` with "automatic" mode (a check for humans waits for the person, `extended`); progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
 - **ChatGPT subscription** (only while the hub has `multi_agent` on; the owner decision of
-  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices that run this login (`primaryLoginDevices`:
+  2026-12-14): "Connect subscription" ("Connect again" once connected) offers only devices by the same rule (`primaryLoginDevices`:
   `GET /v1/me/devices?purpose=program_parallel`, a device that announced `login.program`, `login.program_options` and
   `subscriptions.addresses`; when the user's devices can't,
   the section names the cause as for the Claude login) and sends the device request
@@ -5380,11 +5383,12 @@ German addresses the person as "du" and says "Session".
   Both logins use the same words, and the (i) beside the link to the login page says that the device stores the login encrypted and that it never reaches the page.
   Only the code differs, as the providers do it: the one of Claude is pasted here, the one of ChatGPT is shown here and entered there.
   A finished login of either closes the dialog, and the section names the connected address: the one the device answered, else the one of the record it stored, once the list is read again.
+  That address comes from the first successful read begun after the end of that login: after a failed read a retry or the next background read names it, and a read begun before that end never does.
   The next login ends that message.
   A device that announced `login.cli_missing` runs neither login, so the section names the missing login program for both; one that announced `login.program_options` without `login.program` lacks the login program of ChatGPT, and the section names it there; a device that announced nothing of it needs a newer release.
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
-  Both keep the name, the note and the use of the record they replace (PR-3381); the address of a pasted token replaces the stored one.
+  Both keep the name, the note and the use of the record they replace (PR-3381), and so does a pasted Claude token; the address of a pasted token replaces the stored one.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).
@@ -5520,7 +5524,7 @@ log one of them needs, is missing is "Noch nicht geprüft" and offers nothing un
 §9.14).
 A subscription of the second provider logs in with its link and code, or automatically with its own mailbox, a further one by its ID; every one of the user's own offers "Use" like one of the first provider.
 Every login of a stored subscription of either provider goes only to a device that keeps its mailbox (`can` `subscription_parallel` or `program_parallel`), else it is refused with `no_device_available` and nothing is sent: what the browser reads of the record may be older than a mailbox another session has just set, or the record may not open here.
-The login of the second provider in the credentials section offers and preselects only such devices as well, also while no record is stored.
+The login of either provider in the credentials section offers and preselects only devices that keep what the record holds as well, also while no record is stored; it names no ID, so the device of a Claude login must also have announced `subscriptions.own_words` (§8.2, "Claude subscription").
 A login the device did not store (`token_invalid`) says that nothing was stored and what to do; only the automatic login of a stored subscription, which alone is compared with the account it had, names another confirmed account as the likely reason (`login-check.not-stored`), any other one, also a manual one of a stored subscription, `login-check.not-stored.new`.
 Its own mailbox and its automatic login are those of the first provider, and "Add a subscription" asks for the provider while the hub has the second one.
 "Add a subscription" and "Add several" are on this page only; "Add subscription" of the page "My
@@ -5583,9 +5587,11 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A device that does not keep the records of the provider by their ID is refused with its reason before anybody signs in.
   After a login, once its record is listed, the page checks whether the organization already has that account at the same provider (`refuseSameAccount`).
   If so it takes the login back and names the other subscription and the place to end the login; a check that failed is said, with "Try again" and never as a success (ADR-1882).
+  An older hub that refuses the way back (`signature_hub_outdated`) leaves the second login stored: the page says that the organization already has the account, and not that it could not check.
   Subscriptions that do not open in this browser, or of which one of the two logins names no address, were not compared: the page names the first ten with their short ID, provider and reason, and the number of all when there are more, after the login, until the admin closes the message.
   A login without an address is never taken for a second one and never refused.
   A move of a subscription of either provider to the organization compares the account before it starts and says the same, also of one that names no address, or of all of them when the moved one names none.
+  When the login was renewed before the write, the move compares the account again before its second write.
 - The actions are the same for both programs: "Log in now" or "Log in again", "Mailbox", "Name and note", "Log out" (with the place to end the login at the provider), "Move back to me" and "Remove".
   "Use" is there for none: whom an organization's subscription serves is what its use mirror names, by default the organization, and an admin changes it with `subscriptions use` of the agent tool.
   A record that does not verify offers only "Remove".
@@ -5601,6 +5607,11 @@ Below the own subscriptions, "Manage subscriptions" shows an active admin the se
   A hub that does not know the field stores nothing; the page never asks again without it and says that the platform must be updated first (`signature_hub_outdated`), because a record created again under the same ID could be another login.
   So at such a hub a person's own login that is written by its kind can be neither changed nor logged out until the hub is updated.
   A first login, where no record is stored, names no signature and is stored there as before.
+  A stored subscription without a signature the hub can compare is never replaced by a pasted login (`signature_invalid`), and nothing is sent.
+- After a concurrent write the page tries once more, and only over a continuation of the login it read first (`core/subscriptions/replaced.ts`), for both programs alike: the unchanged record, or a later version of the same kind with the same login or of the same account.
+  The same account is the same address and no two different accounts, as the opened records name them; the agent tool decides by the same rule (`continues` of `agent_platform/subscriptions.py`).
+  An equal version with another signature, a lower version, a later one with neither the login nor the account, a record with another ID, one that does not open and a login stored where there was none are a replacement.
+  Then nothing is written, and the page says that the subscription was replaced meanwhile and nothing was changed (`subscription_replaced`); a subscription removed meanwhile is not created again (`not_found`).
 
 **Mailboxes (KOR-74, [ADR-099](../adr/099-mailboxes-read-by-the-platform.md)).**
 Settings section "Mailboxes"

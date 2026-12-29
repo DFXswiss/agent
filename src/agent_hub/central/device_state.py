@@ -1,11 +1,12 @@
 """The section `central` of `GET /v1/device/state` (rule E-62, ADR-538 section 7 steps P1, P2 and P4; 03-api.md
 section 6.1).
 
-`{"api": 3, "functions", "executor", "certificates", "operations", "routed", "renewals", "minted", "platform_head",
+`{"api": 4, "functions", "executor", "certificates", "operations", "routed", "renewals", "minted", "platform_head",
 "checks", "redeliveries", "transfers"}`, sent to every active device (`api` 2 since step P2: the function `measurement`
 and the fields `renewals` and `platform_head`; step P4 adds the function `revocation` and the field `minted`; `api` 3,
 with `limits.api` 6, the fields of the operation protocol of ADR-538 section 4b below - an older runner ignores every
-field it does not know, so it keeps the behaviour of `api` 2):
+field it does not know, so it keeps the behaviour of `api` 2; `api` 4: the hub tells the generations of a handed-over
+renewal apart, so a runner names them in its hand-overs, which an older hub would refuse):
 
 - `functions` - the flag of the desired state: the functions that run centrally now (`agent_hub.central.store`:
   `requests`, `operations`, `pull_outcomes`, `measurement`, each while a valid central executor announced its
@@ -32,7 +33,8 @@ field it does not know, so it keeps the behaviour of `api` 2):
 - `renewals` - for a central executor: the pending renewals runner devices handed to it, sealed to its valid
   certification, that nobody confirmed (`agent_hub.central.renewals.listed`, ADR-538 section 6, step P2), oldest
   first: it opens each with its device key,
-  writes the renewed record and confirms the hand-over;
+  writes the renewed record and confirms the hand-over. An entry names the generation of its renewal and the sender's
+  signature over it (`generation`, `generation_sig`), unless the sender runs an older release;
 - `minted` - for a central executor: the hashes of minted GitHub tokens runner devices handed to it, sealed to its
   valid certification, that it did not confirm (`agent_hub.central.minted.listed`, ADR-538 section 6, step P4), oldest
   first: it opens each with its device key, keeps the hash and confirms its copy, and revokes the token at GitHub on a
@@ -91,7 +93,7 @@ from agent_hub.device import row as device_row
 from agent_hub.device.state import OMIT, Section, StateRequest
 from agent_hub.orgs.logs import platform_head
 
-API = 3
+API = 4
 PAGE = 500
 ROUTED_WINDOW = timedelta(hours=1)
 OPEN = ["accepted", "executing"]

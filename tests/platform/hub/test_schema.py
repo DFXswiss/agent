@@ -427,6 +427,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("workflow_status_archive_noted",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
             ("work_log_spent",),  # ADR-1191, migration 20261222131500_task_spent_seconds: the time spent on the task
+            # ADR-097, migration 20261229040702_work_start_refusals: the workgroup of a VM start from its session
+            ("work_start_wg",),
             # one key over both tables of the workflow requests (ADR-3800, migration
             # 20261228190500_workflow_run_outside)
             ("workflow_run_key",),

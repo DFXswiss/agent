@@ -27,6 +27,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import open_owner_address, seal_address, seal_owner_address
 from agent_runner.quota import program_account
+from agent_runner.subscription_kinds import BY_KIND
 from tests.platform.kind_cases import body_of, each_kind
 
 from .conftest import Tool, wait_for
@@ -1306,17 +1307,19 @@ def test_a_login_by_its_kind_is_never_signed_before_the_one_it_replaces(
     assert signed == AHEAD if stored_as in {"ahead", "closed"} else BEHIND < signed <= now_ms_text()
 
 
+@BOTH
 def test_a_pasted_login_whose_address_misses_an_organization_names_what_is_stored(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, program: Program
 ) -> None:
     acme, key = team(tool, "Acme"), subaddresses.Opener.key
     monkeypatch.setattr(
         subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
     )
-    argv = ("credentials", "set-subscription", "--family", "openai", "--email", "gpt@example.com")
+    family = BY_KIND[program.kind].family
+    argv = ("credentials", "set-subscription", "--family", family, "--email", "gpt@example.com")
     code, out = tool.run(*argv, stdin="pasted-token")
-    assert (code, out["stored"], out["version"], out["kind"]) == (1, True, 1, PROGRAM_KIND)
-    rid = hub.credentials[(account.id, PROGRAM_KIND)]["record"]["header"]["id"]
+    assert (code, out["stored"], out["version"], out["kind"]) == (1, True, 1, program.kind)
+    rid = hub.credentials[(account.id, program.kind)]["record"]["header"]["id"]
     assert out["addresses_incomplete"] == [{"id": rid, "orgs": [acme], "cause": "no_key"}]
 
 

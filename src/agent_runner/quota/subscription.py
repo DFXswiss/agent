@@ -65,7 +65,7 @@ from typing import Any
 
 import httpx
 
-from agent_runner.credentials import cache
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.credentials.subscriptions import Login, Subscription
 from agent_runner.login import unattended
 from agent_runner.model.provision import owner_secret
@@ -707,8 +707,9 @@ class SubscriptionPoller(OwnLogins):
 
     async def enqueue(self, item: dict[str, Any], version: int | None = None) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled). The item names the owner alone, so the
-        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile, and no
-        login takes its place between the comparison and the end of the transaction that stores the item."""
+        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile, under
+        the owner or by its ID (`subscriptions.stands`), and no login takes its place between the comparison and the end
+        of the transaction that stores the item."""
         sync = runtime(self.context)
         if sync is None:
             return False
@@ -722,7 +723,10 @@ class SubscriptionPoller(OwnLogins):
                 version is not None
                 and state is not None
                 and state.record_id is not None
-                and not self._same(await cache.login_of(conn, owner, KIND, hold=True), state, version)
+                and not (
+                    await subscriptions.stands(conn, owner, (state.record_id, version, state.sig), primary=True)
+                    and self._same(await cache.login_of(conn, owner, KIND, hold=True), state, version)
+                )
             ):
                 self.line(f"item_dropped owner={owner}")
                 return False

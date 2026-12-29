@@ -186,7 +186,8 @@ class Turns:
 
     async def record_request(self, operation: Any, child_id: str, parent_id: str, model: str | None = None) -> None:
         """The `subagent.request` as the child's first instruction, handed over with the start; `model`: the model the
-        child of a request that named one starts on (`instructions.requested_model`), None for any other."""
+        child of a request that named one starts on, the empty text for its program's default
+        (`instructions.requested_model`), None for any other."""
         async with store_session(self.env.db) as conn:
             await instructions.add(
                 conn,

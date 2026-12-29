@@ -956,12 +956,11 @@ def test_after_a_restart_a_purge_is_decided_on_the_kept_holder(
 def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: str) -> None:
     """Review 2 of #2311 at 087f9d6f, finding 4 (`access.record_present`, read by the resume under the session's lock
     before it delivers, `prompts.resume.Resumer._record_present`), on the real cache rows of the runner's store: a
-    provisioning of a further family's login names its record, and only while this device still caches exactly that
+    provisioning of either family's own access names its record, and only while this device still caches exactly that
     record for its owner may it be delivered - a purge (`credentials.cache.purge`) deletes the cached row before its
     listener runs, so a record purged between its opening and the delivery is seen, also when the purge found the
-    session without that stamp. A provisioning of the owner's own record that names no record ID (the first program's)
-    is delivered only while exactly the record it opened from is cached (`Stamp.opened`; Review 2 of #2349, finding
-    1, and of #2365: not another record of the kind cached after the purge, also at the same version); the pool's
+    session without that stamp (Review 2 of #2349, finding 1, and of #2365: not another record of the kind cached after
+    the purge, also at the same version); a provisioning that names no record is never delivered; the pool's
     entries, the relay and DFX access are decided by their own rules; without a stamp nothing is delivered. The whole
     resume over the real store: `test_orders.py`
     `test_a_resume_of_the_second_program_delivers_only_while_the_record_it_opened_is_cached` and
@@ -990,8 +989,8 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
             assert await cache.purge(env.context, org, kind)
             assert not await present(stamp)  # purged
             assert not await present(None)
-            # a provisioning that names no record ID (the first program's own records): the record it opened from
-            first = access.Stamp(access="subscription", owner_id=org, version=5, opened=OTHER_RECORD)
+            # the same for the first program's records
+            first = access.Stamp(access="subscription", owner_id=org, version=5, record=OTHER_RECORD)
             assert not await present(first, None)
 
             async def first_row(record_id: str) -> None:
@@ -1000,7 +999,7 @@ def test_a_resume_delivers_only_while_the_record_it_opened_is_cached(store_dsn: 
 
             await first_row(OTHER_RECORD)
             assert await present(first, None)
-            assert not await present(replace(first, opened=None), None)  # no opened record: never delivered
+            assert not await present(replace(first, record=None), None)  # names no record: never delivered
             assert await cache.purge(env.context, org, "claude_subscription")
             assert not await present(first, None)  # purged
             await first_row(ORG_RECORD)
@@ -1166,6 +1165,46 @@ def test_another_own_record_of_the_same_version_reaches_the_gateway(
     assert len(delivered) == 1
 
 
+@pytest.mark.parametrize(("held", "again"), [("former", True), ("present", False), (None, False)])
+def test_a_login_stored_again_at_its_version_is_another_provisioning(
+    cached: dict[str, Any], held: str | None, again: bool
+) -> None:
+    """The own record was removed and stored again under its ID, at the version the gateway holds: the signature tells
+    the two logins apart. A stamp without one, of a session whose record is not known, is kept."""
+    from agent_runner.model import gateways  # noqa: PLC0415
+
+    env = SimpleNamespace(db=None, context=SimpleNamespace(config=None), catalog=load_catalog(None))
+    session = SimpleNamespace(id="s1", model_access="subscription", owner_id=OWNER)
+    cached["rows"]["openai_subscription"] = (5, {"header": {"id": "own-a", "version": 5}, "sig": "present"})
+    stamp = access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a", signature=held)
+    access.provisions(env.context).stamps[session.id] = stamp
+    found = asyncio.run(gateways.owner_target(env, session, desired()))  # type: ignore[arg-type]
+    assert not isinstance(found, str)
+    assert found is not None
+    assert (found[1] is not None) is again
+    assert access.unchanged(stamp, replace(stamp, signature="present")) is not again
+
+
+@pytest.mark.parametrize(
+    ("kept", "same"),
+    [
+        (f"owner:{OWNER}:own-a", True),
+        (f"owner:{OWNER}", True),  # the form without a record of a release before
+        (f"owner:{OWNER}:own-b", False),
+        ("owner:another", False),
+        ("entry:sub-a", False),
+        ("relay", False),
+        (access.HELD_NONE, False),
+        (None, False),
+    ],
+)
+def test_the_holder_a_row_keeps_is_the_one_of_a_delivery(kept: str | None, same: bool) -> None:
+    """`access.same_holder`; an owner alone is no other owner's record; a delivery without a record is only itself."""
+    assert access.same_holder(kept, f"owner:{OWNER}:own-a") is same
+    assert access.same_holder(kept, f"owner:{OWNER}") is (kept == f"owner:{OWNER}")
+    assert access.same_holder(kept, "entry:sub-a") is (kept == "entry:sub-a")
+
+
 def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
     """`gateways.changes_holder`: another owner, another known record, another entry of the organization's pool or a
     move between the pool and an owner's record (the first program's switch); never a new version of the same record
@@ -1194,8 +1233,8 @@ def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
 @pytest.mark.parametrize(
     ("stamp", "holder"),
     [
-        (access.Stamp(access="subscription", owner_id=OWNER), "owner:" + OWNER),  # the first program's own record
-        (access.Stamp(access="api_key", owner_id=OWNER), "owner:" + OWNER),  # an access other than a subscription
+        (access.Stamp(access="subscription", owner_id=OWNER), "owner:" + OWNER),  # the record is not known
+        (access.Stamp(access="api_key", owner_id=OWNER, record="key-a"), "owner:" + OWNER + ":key-a"),
         (access.Stamp(access="subscription", owner_id=OWNER, version=5, record="own-a"), "owner:" + OWNER + ":own-a"),
         (access.Stamp(access="subscription", owner_id=OWNER, operator=("sub-a", (0, 0, 1, 0))), "entry:sub-a"),
         (access.Stamp(access="subscription", owner_id=OWNER, grant="g"), "relay"),  # the relay form: no secret
@@ -1204,7 +1243,7 @@ def test_only_a_change_of_owner_or_record_changes_the_holder() -> None:
 def test_the_holder_a_session_keeps_names_no_secret(stamp: access.Stamp, holder: str) -> None:
     """`access.holder_of`, the holder `runner.session.held_holder` keeps for a delivery (`gateways._deliver`; the
     restart tests of `test_orders.py` run it over the real path): an entry of the pool by its name, the relay form,
-    else the owner and a further family's record - never a secret or a version, so a renewal of the same record or
+    else the owner and the record - never a secret or a version, so a renewal of the same record or
     entry names the same holder."""
     assert access.holder_of(stamp) == holder
     assert access.holder_of(replace(stamp, version=9)) == holder
@@ -1812,24 +1851,24 @@ def test_a_deleted_record_is_withdrawn_only_from_the_sessions_of_its_family(
 def test_a_login_of_the_family_names_the_record_and_version_its_secret_opened_from(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review 1 of #2311 at 1c9925ac: the ID and version of a further family's own record are those of the header of
-    the very record the secret was opened from (`cache.opened_header`), never a second read of the cache that a fetch
-    may have moved meanwhile - the cached row is not read at all."""
+    """Review 1 of #2311 at 1c9925ac: the ID, version and signature of a further family's own record are those of
+    the very record the secret was opened from (`cache.opened_copy`), never a second read of the cache that a fetch may
+    have moved meanwhile - the cached row is not read at all."""
     from contextlib import asynccontextmanager  # noqa: PLC0415
 
     @asynccontextmanager
-    async def opened_header(_context: Any, _owner: str, _kind: str) -> Any:
+    async def opened_copy(_context: Any, _owner: str, _kind: str) -> Any:
         login = {"token": TOKEN, "refresh_token": "r", "account_id": ACCOUNT, "kind": "oauth_login"}
-        yield {"id": ORG_RECORD, "version": 3}, login
+        yield {"header": {"id": ORG_RECORD, "version": 3}, "sig": "signature"}, login
 
     async def row(_conn: Any, _owner: str, _kind: str) -> Any:
         raise AssertionError("the cached row was read again")
 
-    monkeypatch.setattr(cache, "opened_header", opened_header)
+    monkeypatch.setattr(cache, "opened_copy", opened_copy)
     monkeypatch.setattr(cache, "cached", row)
     env = SimpleNamespace(context=SimpleNamespace(pool=None), log=lambda _text: None)
     found = asyncio.run(access.owner_opened(env, OWNER, "openai_subscription"))
-    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD, ORG_RECORD)
+    assert found == access.Opened(TOKEN, 3, ACCOUNT, ORG_RECORD, "signature")
 
 
 def test_the_programs_own_access_has_no_access_key() -> None:

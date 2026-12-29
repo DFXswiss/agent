@@ -132,7 +132,8 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
-from agent_platform.subscriptions import contract_body
+from agent_platform.subaddresses import OwnAddresses
+from agent_platform.subscriptions import readable
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -145,17 +146,23 @@ GH_HOST = "github.com"
 GH_TIMEOUT_S = 30
 
 
-def subscription_summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:
-    """What `credentials list` and `status` show of a subscription of any registered kind, as the web does: the address
-    its login names (`subaddresses.body_address`), the kind of that login and the expiry of its token, null for what the
-    record does not hold. A token that does not say where it comes from is a pasted one."""
-    pasted = "pasted_token" if "token" in body and "relogin" not in body else None
-    email = subaddresses.body_address(kind, body)
-    return {"email": email, "origin": body.get("kind", pasted), "expires_at": body.get("expires_at")}
+PASTED_TOKEN = "pasted_token"
+"""The `origin` of a login whose record does not say where it comes from: its owner pasted the token (as the web's
+`LoginOrigin`)."""
+
+
+def subscription_summary(addresses: OwnAddresses, header: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """What `credentials list` and `status` show of an opened subscription of any registered kind: the address of its
+    account (`OwnAddresses.shown`), where its login comes from (`PASTED_TOKEN` for a token that does not say it, null
+    for a login without one that does not) and the expiry of its token, null without one."""
+    pasted = PASTED_TOKEN if "token" in body and "relogin" not in body else None
+    named = addresses.shown(header, body)
+    return {**named, "origin": body.get("kind", pasted), "expires_at": body.get("expires_at")}
 
 
 def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911 - one return per kind
-    """What of a checked body may be shown: never a token, key or password."""
+    """What of a checked body may be shown: never a token, key or password. A subscription's is
+    `subscription_summary`."""
     if kind == "github":
         return {
             "login": body["login"],
@@ -167,8 +174,6 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
             # the workgroups whose task sessions may act with it (ADR-636)
             "wgs": list(body.get("use", {"wgs": []})["wgs"]),
         }
-    if kind in BY_KIND:
-        return subscription_summary(kind, body)
     if kind == "mailbox":
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":
@@ -205,16 +210,21 @@ def _author_key(account: Account, author: object) -> bytes:
     return found
 
 
-def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
-    """The summary of a record (module docstring); `Unverifiable` with the code when it does not open."""
+def open_record(account: Account, kind: str, record: object, addresses: OwnAddresses | None = None) -> dict[str, Any]:
+    """The summary of a record (module docstring); `Unverifiable` with the code when it does not open. A command that
+    opens several passes its one `addresses`."""
     version, header, body = opened_body(account, kind, record)
-    return {"version": version, "author": header["author"], **summary(kind, body)}
+    if kind in BY_KIND:
+        shown = subscription_summary(addresses or OwnAddresses(account), header, body)
+    else:
+        shown = summary(kind, body)
+    return {"version": version, "author": header["author"], **shown}
 
 
 def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """`(version, header, body)` of a record of the user, written by the user, the actor or an entitled device
-    (`_author_key`); `Unverifiable` with the code when it does not open. A login with its refresh token and scopes
-    (`subscriptions.contract_body`) is one of the user as well as a pasted token."""
+    (`_author_key`); `Unverifiable` with the code when it does not open. A subscription's body is checked against the
+    contract of its signed kind (`subscriptions.readable`): a device's login as well as a pasted token."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or header.get("owner") != account.user_id or header.get("kind") != kind:
         raise Unverifiable("header_invalid")
@@ -227,7 +237,7 @@ def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    if not isinstance(body, dict) or not (valid_body(kind, body) or (kind in BY_KIND and contract_body(body))):
+    if not isinstance(body, dict) or not (readable(kind, body) if kind in BY_KIND else valid_body(kind, body)):
         raise Unverifiable("params_invalid")
     return int(str(checked["version"])), header, body
 
@@ -245,6 +255,7 @@ def fetch_record(account: Account, kind: str) -> object:
 def credentials_list(account: Account) -> dict[str, Any]:
     entries = []
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
+    addresses = OwnAddresses(account)  # reads the list only for a subscription that names no address
     for item in rows_of(account.call("GET", "/v1/me/credentials"), "credentials"):
         kind = item.get("kind")
         if kind not in KINDS:
@@ -254,7 +265,7 @@ def credentials_list(account: Account) -> dict[str, Any]:
             continue
         listed = {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
         try:
-            entries.append({**listed, "status": "verified", **open_record(account, str(kind), record)})
+            entries.append({**listed, "status": "verified", **open_record(account, str(kind), record, addresses)})
         except Unverifiable as error:
             # the rotation of `CK` as `next` only when a replaced agent of the user wrote it (ADR-082 section 9.14)
             hint = resigner.hint(record) if error.code == "author_not_writer" else {}
@@ -716,9 +727,8 @@ def _login_step(account: Account, prepared: dict[str, Any], found: dict[str, Any
     result = ended(account, prepared, subscriptions.step_shown(found), org)
     if found["step"] == "verify":
         result["next"] = subscriptions.next_step(prepared, found)
-    kind = subscriptions.REQUESTED_KINDS[prepared["kind"]]
-    if found["step"] == "done" and org is None and _use_leaves_own(account, kind):
-        result.update(own_sessions=False, next=CHOOSE_USE)
+    if found["step"] == "done" and org is None:
+        result.update(left_out(account, subscriptions.REQUESTED_KINDS[prepared["kind"]]))
     return result
 
 
@@ -727,6 +737,20 @@ CHOOSE_USE = (
     'do not run on it: your user opens "My subscriptions" in the web and chooses its use again, with their own sessions'
 )
 """What `own_sessions: false` of a login without an ID asks for; no command of this tool names the own sessions."""
+
+
+def left_out(account: Account, kind: str) -> dict[str, Any]:
+    """What the answer to a stored login without an ID adds, of either program: nothing, or that the use kept in the
+    user's primary record of `kind` leaves the own sessions out (`_use_leaves_own`) and what the user does then."""
+    return {"own_sessions": False, "next": CHOOSE_USE} if _use_leaves_own(account, kind) else {}
+
+
+def add_incomplete(account: Account, error: PlatformError, kind: str, **fields: Any) -> None:
+    """`subaddresses.add_stored` of such a login: its answer says as well that the own sessions are left out; its
+    `next` stays the command that stores the addresses still due."""
+    if subaddresses.add_stored(error, **fields) and _use_leaves_own(account, kind):
+        error.fields["own_sessions"] = False
+        error.fields.pop("use", None)  # `fields` may name the own sessions
 
 
 def _use_leaves_own(account: Account, kind: str) -> bool:

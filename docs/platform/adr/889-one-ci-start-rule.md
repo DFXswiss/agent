@@ -280,7 +280,8 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    has a run on the head is not started twice (push a new commit to run it again) - except one whose run ended
    `error`, a fault of the platform (amendment of #1061, contracts/changes/CI-RETRY.md): a new command that names it
    replaces that run by a new one under its next key; never a light check's run that ended `failure` or `success`,
-   also after a restart of the controller, and within one run of the controller no heavy one either.
+   also after a restart of the controller, and within one run of the controller no heavy one that ended `success`
+   (a heavy one that ended `failure` runs again since the addendum of 2026-12-29, point 7).
    After a restart of the controller a new command runs a heavy check again whatever its end
    (the escape hatch of #889: its red status otherwise keeps blocking the merge), under its next key (the ledger keeps
    the key and end of such a run, `ended`, so the runner never joins the old end).
@@ -297,7 +298,7 @@ Changed by [ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-lig
    knows the count of a check that ended asks for its first key again, and that check runs anew instead of answering
    the stopped attempt's `cancelled` (post-merge Review 1 of #895).
    A check that ended under a later key than its
-   first (a run again after an infrastructure fault, or by a new command after an `error`) is kept with that key in
+   first (a run again after an infrastructure fault, or by a new command) is kept with that key in
    the ledger (`ended`), with its end and status: a restarted controller restores such a check that ended for good -
    `success`, `failure` (`failed`, `timed_out`), or an `error` judged for good (the retry schedule's bound reached,
    its reason not listed, no schedule, a heavy check) - as ended with its status, and it starts nothing until a new
@@ -440,3 +441,10 @@ Until now a check that failed or passed never ran again on its head: only an `er
    The device reads a session's rerun in a list of its own (`session_reruns`), so a controller from before that rule takes none.
    A light check has no result of its own where the repository's `statuses` are `aggregate`, so only a member runs it again there.
 6. A heavy check the restart of a runner cut runs again once by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), amendment of 2026-12-28); this addendum changes nothing there.
+7. A plain start or the comment command that orders a heavy check whose run ended `failure` runs it again under its next key, in the same run of the controller too.
+   Before, that worked only after a restart of the controller; until then the hub showed the start as `taken` and nothing ran, as for the check `test` of DFXswiss/backend#7169 on 2026-12-29.
+   It gives nobody a new right, because the same member may start every heavy check of the head by a plain start.
+   Unlike a rerun (point 4), a plain start counts from every workgroup with a task of the pull request, so a member of a second one may repeat such a check too.
+   A check that passed and a light check that failed still run again only by a rerun.
+8. A run that ended `cancelled` while its head is still the followed one, such as by used-up credit, shows the status `error`, and a plain start or the comment command treats it like an `error`: the check, light or heavy, runs again under its next key, also after a restart of the controller, whose ledger keeps such an end.
+   Nothing runs it again by itself, because the hub's retry schedule names faults only.

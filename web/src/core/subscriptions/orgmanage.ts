@@ -49,6 +49,9 @@ import { logsIncomplete } from '../store/slices/orgs';
 import { programAccount } from './addresses';
 import { isSeen, older, type Only, orgFirst, orgList, sealedRecords } from './onelist';
 import type { Reading } from './ownmanage';
+import { type ProgramAccount, sameAccount } from './replaced';
+
+export { type ProgramAccount, sameAccount };
 
 /** Where the user ends a login of the second provider there (the platform cannot; `PROGRAM_REVOKE_AT` of the
  *  agent tool). */
@@ -63,11 +66,6 @@ const namesAccount = (provider: Program): boolean => provider === 'openai';
 /** What tells two logins of one provider apart: the address in lower case and the account the login names, for a pasted
  *  token the one the token names (`programAccount`). A login of the first provider names no account and its token no
  *  address, so its stored address alone tells. */
-export interface ProgramAccount {
-  readonly email: string | null;
-  readonly account: string | null;
-}
-
 export function accountOf(body: unknown, provider: Program): ProgramAccount {
   const found = isRecord(body) ? body : {};
   return {
@@ -75,14 +73,6 @@ export function accountOf(body: unknown, provider: Program): ProgramAccount {
     account: namesAccount(provider) ? programAccount(found) : null,
   };
 }
-
-/** Whether two logins are of one account, which has one quota (ADR-1882, "One account, one record"): the same address,
- *  and no two different accounts. The account alone says nothing: the members of a team share it, each with a quota of
- *  their own; a login that names no address is compared with none. */
-export const sameAccount = (one: ProgramAccount, other: ProgramAccount): boolean =>
-  one.email !== null &&
-  one.email === other.email &&
-  (one.account === null || other.account === null || one.account === other.account);
 
 /** How another login of the same account is named: by its address, its own name beside it (both logins have that
  *  address, the name tells which one is meant). */

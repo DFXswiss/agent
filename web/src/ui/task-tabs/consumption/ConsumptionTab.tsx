@@ -40,6 +40,7 @@ import { SessionState } from '../sessions/SessionsTab';
 import { BUTTON, CARD_BODY, FACT_VALUE } from '../../screens/task/look';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { logTime } from '../../../core/calm/time';
+import { rowModel } from '../../../core/chat/claude';
 import { formatRuntime, formatUsd } from '../../../core/billing/billing';
 import {
   type Cpu,
@@ -225,7 +226,7 @@ export function SessionText({ item }: { readonly item: SessionItem }) {
       {t('consumption.session.row', {
         role: roleName(t, row),
         session: row.sessionId.slice(0, 8),
-        model: row.modelId ?? t('consumption.model.none'),
+        model: rowModel(row, t('consumption.model.none')),
         state: t(`task.state.${row.state}`),
         runtime: formatRuntime(row.runtimeMs),
         equivalent: formatUsd(row.equivalent.totalMicroUsd, locale),
@@ -267,7 +268,7 @@ function sessionColumns(t: Translate, locale: Locale, open: (id: string) => void
       id: 'model',
       header: t('consumption.col.model'),
       kind: 'extra',
-      cell: (item) => <span className="font-normal">{item.row.modelId ?? t('consumption.model.none')}</span>,
+      cell: (item) => <span className="font-normal">{rowModel(item.row, t('consumption.model.none'))}</span>,
     },
     {
       id: 'state',
@@ -709,7 +710,7 @@ function Summary({
               {found.models.map((model) => (
                 <Figure
                   key={model.modelId ?? ''}
-                  label={model.modelId ?? t('consumption.model.unknown')}
+                  label={rowModel(model, t('consumption.model.unknown'))}
                   testId="consumption.model"
                 >
                   {t('consumption.model.row', {

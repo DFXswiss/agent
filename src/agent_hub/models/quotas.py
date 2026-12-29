@@ -54,7 +54,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
-from agent_hub.models.own_quotas import kept_with_owner, own_quotas, reported_limit
+from agent_hub.models.own_quotas import own_quotas, reported_limit
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
 
 Connection = psycopg.Connection[Any]
@@ -273,11 +273,9 @@ def unread(value: dict[str, Any] | None, reading: Mapping[str, Any] | None) -> d
 
 def _own(connection: Connection, user: UUID, now: datetime) -> dict[str, Any]:
     """The `own` part (module docstring)."""
-    providers = own_quotas(connection, user, now)
-    older = kept_with_owner(providers)
+    providers, older = own_quotas(connection, user, now)
     return {
-        "windows": older["windows"],
-        "unreadable": older["unreadable"],
+        **older,
         "limited": reported_limit(connection, user),
         "providers": providers,
     }

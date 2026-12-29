@@ -1,10 +1,11 @@
 """The quotas of a user's own subscriptions, one entry per registered kind (ADR-3383): `providers` of
 `GET /v1/me/quotas` and of `own` in `GET /v1/orgs/{org}/quotas`.
 
-`own_quotas(connection, user, now)` names for every entry of `agent_hub.subscription_kinds`, in its order,
-`{provider, windows, unreadable, limited}` of the user's primary record of that kind: its quota windows, the newest
-fetch first and then by name, since when the provider refuses the reading, and the limit that holds now. An entry
-without a record or before the first reading has no window and two nulls.
+`own_quotas(connection, user, now)` names in its first value for every entry of `agent_hub.subscription_kinds`, in
+its order, `{provider, windows, unreadable, limited}` of the user's primary record of that kind: its quota windows, the
+newest fetch first and then by name, since when the provider refuses the reading, and the limit that holds now. An
+entry before the first reading has no window and no refusal; one without a current record has no limit either, whatever
+is left of a deleted one. The second value (`older`) goes on naming what is kept with the owner, record or not.
 
 Where a reading is kept is a value of the registry's reports (`agent_hub.subscriptions.reported`): with its owner
 (`hub.quota_snapshot`, `hub.quota_unreadable`) or with its record (`hub.subscription_quota`). The limit is the one an
@@ -29,11 +30,13 @@ from agent_hub.subscriptions.reported import by_owner
 Connection = psycopg.Connection[Any]
 WINDOW = ("window", "used_percent", "resets_at", "severity")
 RECORD_READINGS = (
-    "SELECT c.kind, q.windows, q.unreadable, q.fetched_at, q.device_id FROM hub.credential c"
-    " JOIN hub.subscription_quota q ON q.credential_id = c.id"
+    "SELECT c.kind, q.windows, q.unreadable, q.fetched_at, q.device_id, COALESCE(q.unreadable_since, q.fetched_at)"
+    " FROM hub.credential c"
+    " LEFT JOIN hub.subscription_quota q ON q.credential_id = c.id"
     " WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary"
 )
-"""The newest readings of the primary records whose reading is kept with the record."""
+"""The user's primary records, each with the newest reading kept with the record (null without one) and the start of its
+refusal: of a row whose refusal names none (`agent_hub.subscriptions.store`) the time of that reading."""
 
 
 def quota_rows(connection: Connection, user_id: UUID) -> list[dict[str, Any]]:
@@ -80,35 +83,43 @@ def _limit_key(entry: SubscriptionKind, user: UUID) -> str:
     return limits.own_key(user, None if by_owner(entry.kind, True) else entry.family)
 
 
-def own_quotas(connection: Connection, user: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`providers` (module docstring)."""
-    recorded = [entry.kind for entry in SUBSCRIPTIONS if not by_owner(entry.kind, True)]
-    read = {row[0]: row[1:] for row in connection.execute(RECORD_READINGS, (user, recorded)).fetchall()}
+def own_quotas(connection: Connection, user: UUID, now: datetime) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """`(providers, older)`: `providers` (module docstring), and the windows and the refusal kept with the owner, which
+    an answer names beside them for older clients, which know no other kind."""
+    kinds = [entry.kind for entry in SUBSCRIPTIONS]
+    read = {row[0]: row[1:] for row in connection.execute(RECORD_READINGS, (user, kinds)).fetchall()}
     keys = {entry.kind: _limit_key(entry, user) for entry in SUBSCRIPTIONS}
     held = limits.states(connection, keys.values(), now)
+    older = {"windows": quota_rows(connection, user), "unreadable": unreadable_since(connection, user)}
     found = []
     for entry in SUBSCRIPTIONS:
-        limited = None
-        if entry.kind not in recorded:
-            windows, refused = quota_rows(connection, user), unreadable_since(connection, user)
-            limited = reported_limit(connection, user, now)
-        elif entry.kind in read:
-            listed, unreadable, fetched, device = read[entry.kind]
-            at = {"fetched_at": format_time(fetched), "device_id": str(device)}
-            rows = sorted(listed or [], key=lambda item: str(item["window"]))
-            windows = [{**{name: item[name] for name in WINDOW}, **at} for item in rows]
-            refused = {"since": format_time(fetched)} if unreadable else None
-        else:
-            windows, refused = [], None
-        limit = held.get(keys[entry.kind])
-        if limited is None and limit is not None:
-            limited = _limited(limit.at, limit.until, refused is None)
-        found.append({"provider": entry.family, "windows": windows, "unreadable": refused, "limited": limited})
-    return found
+        named: dict[str, Any] = {"windows": [], "unreadable": None, "limited": None}
+        if entry.kind in read:  # nothing is named for a record its owner deleted, wherever its reading was kept
+            if by_owner(entry.kind, True):
+                named |= older
+                named["limited"] = reported_limit(connection, user, now)
+            else:
+                named |= _record_reading(*read[entry.kind])
+            limit = held.get(keys[entry.kind])
+            if named["limited"] is None and limit is not None:
+                named["limited"] = _limited(limit.at, limit.until, named["unreadable"] is None)
+        found.append({"provider": entry.family, **named})
+    return found, older
 
 
-def kept_with_owner(providers: list[dict[str, Any]]) -> dict[str, Any]:
-    """The entry of `own_quotas` whose reading is kept with its owner: what an answer names beside `providers` for
-    older clients, which know no other kind."""
-    kept = {entry.family for entry in SUBSCRIPTIONS if by_owner(entry.kind, True)}
-    return next(item for item in providers if item["provider"] in kept)
+def _record_reading(
+    windows: list[dict[str, Any]] | None,
+    unreadable: bool | None,
+    fetched: datetime | None,
+    device: UUID | None,
+    since: datetime | None,
+) -> dict[str, Any]:
+    """The windows and the refusal of a reading kept with its record; all null before the first one."""
+    if fetched is None or since is None:
+        return {}
+    at = {"fetched_at": format_time(fetched), "device_id": str(device)}
+    rows = sorted(windows or [], key=lambda item: str(item["window"]))
+    return {
+        "windows": [{**{name: item[name] for name in WINDOW}, **at} for item in rows],
+        "unreadable": {"since": format_time(since)} if unreadable else None,
+    }

@@ -7,19 +7,24 @@ them the use of a record that comes to an organization or goes back to a person.
 from __future__ import annotations
 
 import json
-from datetime import timedelta
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
 
 from agent_hub.credentials import records
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import OWN_WORDS, PROGRAM_PERSONAL
 from agent_hub.models import limits
+from agent_hub.models.own_quotas import own_quotas
 from agent_hub.requests.store import expire_due
 from agent_hub.sessions import model_retry
 from agent_hub.subscriptions import store
+from agent_hub.subscriptions.reported import by_owner
+from agent_hub.usage import outbox
+from agent_runner.subscription_kinds import BY_KIND
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.credentials.test_device import PROGRAM_LOGIN
 from tests.platform.hub.github.support import Studio
@@ -29,6 +34,7 @@ from tests.platform.hub.subscription_addresses import org_address
 from tests.platform.hub.subscriptions import test_org_owned as first_program
 from tests.platform.hub.subscriptions import test_org_program_manage as second_program
 from tests.platform.hub.subscriptions.outcome_support import seen
+from tests.platform.kind_cases import each_kind
 
 KIND, SECOND = "claude_subscription", "openai_subscription"
 RESET: Json = {"resets_at": None, "severity": None}
@@ -354,6 +360,62 @@ def test_the_reading_and_the_used_up_marks_of_a_primary_record_move_with_it(desk
         seen(desk.hub)
         after = _row(admin, record_id)
         assert (after["primary"], after["reading"]) == (True, before["reading"])
+
+
+def _read(studio: Studio, kind: str, record_id: str, owner: str, at: datetime, *, worked: bool = False) -> None:
+    """A reading of the record at `at`, refused or one that `worked`, kept where the hub keeps it: with the person
+    (`by_owner`) or with the record."""
+    device, own = UUID(studio.scene.device.id), owner == studio.scene.admin.id
+    if by_owner(kind, own):
+        if worked:
+            studio.execute(outbox.CLEAR_UNREADABLE, owner, at)
+        else:
+            studio.execute(outbox.MARK_UNREADABLE, owner, at, device, owner, at)
+        return
+    kept: Json = {"owner": UUID(owner), "windows": [] if worked else None, "fetched_at": at, "device": device}
+    with storing(studio.hub.pool) as connection:
+        if kind in store.KIND_FAMILIES:
+            store.store_family_reading(connection, family=BY_KIND[kind].family, record=UUID(record_id), **kept)
+        else:
+            store.store_reading(connection, subscription=UUID(record_id), **kept)
+
+
+@each_kind()
+def test_a_refusal_keeps_its_start_when_its_record_moves(desk: Any, subscription_kind: str) -> None:
+    """The first refusal in a row stays its start in both directions, also after a further refusal in between; one after
+    a reading that worked starts anew, whatever the record held from an earlier move."""
+    studio = second_program._studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        second_program._announce(studio, device, OWN_WORDS)
+    admin, record_id, now = studio.scene.admin, str(uuid7()), studio.hub.clock()
+    assert desk.put(admin, _own(studio, subscription_kind, record_id), 0).status_code == 200
+    first, second, third, worked, again = (now - timedelta(minutes=minutes) for minutes in (50, 40, 30, 20, 10))
+
+    def to_org(version: int) -> datetime:
+        use = {"pool": False, "orgs": [studio.org]}
+        _move(studio, "to_org", _orgs(studio, subscription_kind, record_id, version), version, use)
+        stored = "SELECT owner_id::text, unreadable_since FROM hub.subscription_quota WHERE credential_id = %s"
+        [(owner, since)] = studio.rows(stored, record_id)
+        assert owner == studio.org
+        return cast("datetime", since)
+
+    def to_user(version: int) -> str:
+        nobody: Json = {"pool": False, "orgs": []}
+        _move(studio, "to_user", _own(studio, subscription_kind, record_id, version), version, nobody)
+        with storing(studio.hub.pool) as connection:
+            found, _older = own_quotas(connection, UUID(admin.id), now)
+        family = BY_KIND[subscription_kind].family
+        return str(next(entry["unreadable"]["since"] for entry in found if entry["provider"] == family))
+
+    _read(studio, subscription_kind, record_id, admin.id, first)
+    _read(studio, subscription_kind, record_id, admin.id, second)
+    assert to_org(2) == first
+    _read(studio, subscription_kind, record_id, studio.org, third)
+    assert to_user(3) == format_time(first)
+    _read(studio, subscription_kind, record_id, admin.id, worked, worked=True)
+    _read(studio, subscription_kind, record_id, admin.id, again)
+    assert to_org(4) == again
+    assert to_user(5) == format_time(again)
 
 
 _REPORTED = (

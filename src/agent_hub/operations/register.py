@@ -1463,6 +1463,7 @@ def _review_decision(
         model=None if request.child_model is None else str(request.child_model),
         features=features,
         org=task.org_id,
+        wg=task.wg_id,
         now=now,
     )
     if kept is not None:
@@ -1470,7 +1471,7 @@ def _review_decision(
     return found
 
 
-Reviewed = combinations.Combination | review_child.Refused | review2_fallback.Fallback | None
+Reviewed = combinations.Combination | review_child.Kept | review_child.Refused | review2_fallback.Fallback | None
 """The review-child decision of a registration (`_review_decision`)."""
 
 
@@ -1499,8 +1500,9 @@ def _review_fallback(
 ) -> RegistrationRequest:
     """The request as the hub decides it (ADR-1882 amendment of 2026-12-23, `agent_hub.agents.review2_fallback`): a
     review subagent whose preferred model cannot be used for the task - one of the reasons of `review_child.decide`,
-    or no device that could ever start the reviewer of its program (`no_device`, `placement.startable` of the placement
-    of `_place`, kept for `_child_placement`) - asks for the base's `review2_model` instead, so every check of
+    or no device that could ever start the reviewer on its access (`no_device`, `placement.startable` of the placement
+    of `_place`, kept for `_child_placement`; the same for one that runs its task's program, `review_child.Kept`) -
+    asks for the base's `review2_model` instead, so every check of
     `_decide`, the placement and the child take that model under the task's own pin; every other request unchanged. A
     reviewer whose devices are closed for new sessions, offline or full now keeps the preferred model and waits as any
     child. A parent's device that has not
@@ -1512,26 +1514,49 @@ def _review_fallback(
         return request
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
     found = _review_decision(connection, request, task, held, known.features, now=now)
-    if isinstance(found, combinations.Combination) and found.further:
-        device = _place(connection, task, parent, request, now=now, reviewer=found)
+    kept = found.access if isinstance(found, review_child.Kept) and found.access.devices is not None else None
+    if kept is not None or (isinstance(found, combinations.Combination) and found.further):
+        device = _place(connection, task, parent, request, now=now, reviewer=_own_combination(found), kept=kept)
         # a state of the moment (closed for new sessions, offline, full) never decides the model: the reviewer keeps
         # its own and waits, or is denied at a bound on waiting children, as any child (`_child_placement`)
         if device is not None and placement.startable(device):
             _placed()[request.operation_id] = device
             return request
-        found = _no_device(request)
+        found = _no_device(connection, request, task, kept, known.features, now=now)
     if not isinstance(found, review2_fallback.Fallback):
         return request
     return _fall_back(request, found, announced)
 
 
-def _no_device(request: RegistrationRequest) -> review2_fallback.Fallback:
+def _no_device(
+    connection: Connection,
+    request: RegistrationRequest,
+    task: TaskRow,
+    kept: combinations.Combination | None,
+    features: Switches,
+    *,
+    now: datetime,
+) -> review2_fallback.Fallback:
     """The fallback of a reviewer of the preferred model that no device could ever start (reason `no_device`); only for
-    a request `review_child.decide` gave its own combination, whose model is a preferred Review 2 model."""
+    a request `review_child.decide` found an access for, whose model is a preferred Review 2 model. `kept`: the
+    reviewer ran its task's own combination, whose pin does not allow the base's model (`review_child.on_first`)."""
     model = str(request.child_model)
     program, base_model = cast(tuple[str, str], review_child.preferred_of(model))
+    own = None
+    if kept is not None:
+        own = review_child.on_first(
+            connection,
+            kept,
+            task=task.id,
+            owner=task.owner_id,
+            org=task.org_id,
+            wg=task.wg_id,
+            model=base_model,
+            now=now,
+            admin_on=features.enabled(ADMIN_PRIVATE_ACCESSES),
+        )
     return review2_fallback.Fallback(
-        model=base_model, preferred=model, program=program, reason=review2_fallback.NO_DEVICE
+        model=base_model, preferred=model, program=program, reason=review2_fallback.NO_DEVICE, combination=own
     )
 
 
@@ -1717,16 +1742,19 @@ def _review_child(
 ) -> combinations.Combination | None:
     """The own combination of the child of an accepted `subagent.request` (`_review_decision`), None for an ordinary
     child; read again where the child is placed and created, in the registration's transaction."""
+    return _own_combination(_reviewed(connection, request, task))
+
+
+def _reviewed(connection: Connection, request: RegistrationRequest, task: TaskRow) -> Reviewed:
+    """The review-child decision of an accepted `subagent.request` (`_review_decision`)."""
     known = settings.access()
     if request.type != SUBAGENT_REQUEST or known is None:
         return None
     kept = _REVIEWED.get()
     if kept is not None and request.operation_id in kept:
-        found = kept[request.operation_id]  # decided already: the task's pin is not read for it again (ADR-1191)
-    else:
-        held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
-        found = _review_decision(connection, request, task, held, known.features)
-    return _own_combination(found)
+        return kept[request.operation_id]  # decided already: the task's pin is not read for it again (ADR-1191)
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    return _review_decision(connection, request, task, held, known.features)
 
 
 def _dispatch_refusal(dispatched: dispatch.Decision | None) -> tuple[str, str] | None:
@@ -1834,18 +1862,17 @@ def _child_placement(
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None
-    reviewer = _review_child(connection, request, task)
-    # a reviewer of the second program was placed by `_review_fallback` (else it fell back there); one of the first
-    # program, for a task of the second, is placed here like a subagent the hub chose the program for
-    device: UUID | placement.Waits | None
-    if reviewer is not None:
-        device = _placed().get(request.operation_id)
-        if device is None:
-            device = _place(connection, task, parent, request, now=now, reviewer=reviewer)
-    else:
+    reviewed = _reviewed(connection, request, task)
+    reviewer = _own_combination(reviewed)
+    # a reviewer of the second program was placed by `_review_fallback` (else it fell back there), whether it has its
+    # own combination or runs its task's; one of the first program, for a task of the second, is placed here like a
+    # subagent the hub chose the program for
+    device: UUID | placement.Waits | None = _placed().get(request.operation_id)
+    if device is None and reviewer is None:
         device = _place_chosen(connection, task, parent, request, now=now)
-        if device is None:
-            device = _place(connection, task, parent, request, now=now, reviewer=None)
+    if device is None:
+        kept = reviewed.access if isinstance(reviewed, review_child.Kept) else None
+        device = _place(connection, task, parent, request, now=now, reviewer=reviewer, kept=kept)
     if device is None or (isinstance(device, placement.Waits) and not device.routable):
         # KONZEPT E-89: a parent device below the minimum runner version gets no child; asked again once it is updated
         old = placement.below_minimum(connection, parent.device_id)
@@ -1870,9 +1897,13 @@ def _place(
     *,
     now: datetime,
     reviewer: combinations.Combination | None,
+    kept: combinations.Combination | None = None,
 ) -> UUID | placement.Waits | None:
     """The child's device (`children.child_device`) for the request's model, with the reviewer's own program; one of the
-    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`)."""
+    first program may stay beside its parent, whose runner starts it without a name (`placement.parent_starts`).
+    `kept`: the access of a reviewer that runs its task's program (`review_child.Kept`), which names the devices that
+    open it and no program of its own."""
+    access = reviewer if kept is None else kept
     return children.child_device(
         connection,
         task,
@@ -1880,9 +1911,9 @@ def _place(
         now,
         requested_model=_requested(connection, task, parent, request)["requested_model"],
         runtime=None if reviewer is None else reviewer.runtime_feature,
-        needs=None if reviewer is None else reviewer.needs,
+        needs=None if access is None else access.needs,
         own=reviewer is not None and not reviewer.further,
-        devices=None if reviewer is None else reviewer.devices,
+        devices=None if access is None else access.devices,
     )
 
 
