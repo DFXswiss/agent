@@ -240,7 +240,7 @@ The identity of a row is named by a letter.
 
 Notes:
 
-1. `BackgroundPulls` asks per pull: `number state merged mergeable headRefName headRefOid headRepository{nameWithOwner} headRef{target{oid}} baseRefName baseRefOid baseRef{target{oid}} title body changedFiles author{__typename}`.
+1. `BackgroundPulls` asks per pull: `number state merged mergeable headRefName headRefOid headRepository{nameWithOwner databaseId} headRef{target{oid}} baseRefName baseRefOid baseRef{target{oid}} title body changedFiles author{__typename}`.
 2. The callers of `read_pull` in the tick are `watch._github_round`, `watch._hub_text` (`moved_target.conflicted` until ADR-1316 P9b, `keeper.read` and `keeper.watch` until P9a).
    `watch.run_once` names the pull requests of the first to the batch, and `watch._hub_text` names one with the hub's state while the hub asks for its title and text (`text_due`) once its identity is picked (note 16), so either is read with REST only as the fallback of B-001.
 3. `CiOpenPulls` asks: `repository{databaseId pullRequests(states: OPEN, first: 100){pageInfo nodes{number title isDraft createdAt headRefName headRefOid baseRefName headRepository{databaseId} labels(first: 100)}}}`.

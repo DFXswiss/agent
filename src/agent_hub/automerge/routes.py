@@ -2,10 +2,10 @@
 
 - `GET /v1/workgroups/{wg}/auto-merge` (`wg:read`) and `PUT /v1/workgroups/{wg}/auto-merge` (`org:admin`): the
   workgroup switch and its merge account (`store.release`, `store.set_release`).
-- `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (`wg:write`): a person sets auto-merge of one link
-  (`store.set_link`); an agent that acts as a session (`modes.choice.session_agent`) may only set `off` without
-  conditions (ADR-695 section 1), anything else is `403 mode_needs_instruction`; the user's hosted orchestrator sets
-  it for its user (ADR-1528).
+- `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (`wg:write`, or `org:admin` while the workgroup is not
+  archived): a person sets auto-merge of one link (`store.set_link`); an agent that acts as a session
+  (`modes.choice.session_agent`) may only set `off` without conditions (ADR-695 section 1), anything else is
+  `403 mode_needs_instruction`; the user's hosted orchestrator sets it for its user (ADR-1528).
 - `GET /v1/workgroups/{wg}/merge-orders` (`wg:read`), `POST /v1/workgroups/{wg}/merge-orders` and
   `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (`org:admin`, never a session: `403 mode_needs_instruction`;
   the user's hosted orchestrator for its user, ADR-1528): the merge orders of a person, set centrally and carried out
@@ -262,7 +262,7 @@ async def put_merge_owner(
     return answer
 
 
-@router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge", auth="browser", right="wg:write")
+@router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge", auth="browser", right=("wg:write", "org:admin"))
 async def put_link_auto_merge(
     context: Context, principal: CurrentPrincipal, wg: str, epoch: str, tag: str, *, body: LinkRequest
 ) -> dict[str, Any]:

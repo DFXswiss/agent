@@ -97,9 +97,9 @@ The page names one reason at a time; each entry begins with the words of the pag
 For a person whose GitHub account may merge into `main`, each of these reasons but a conflict, a missing deploy target, a missing proposal and missing facts is a condition to confirm (section 3a).
 
 - No section "Release to production": the person has no live release grant of `dfxswiss/agent` into `main`, or no write access, in any workgroup.
-  A merge manager gives the grant in the workgroup's settings.
+  An admin or a merge manager gives the grant in the workgroup's settings.
 - "This workgroup has no deploy target": the grant is in another workgroup than the target `agent-core/agent-hub`.
-  A merge manager gives the grant in the workgroup of the target.
+  An admin or a merge manager gives the grant in the workgroup of the target.
 - "The target has not proposed a release of this pull request yet": the device proposes by itself within minutes; when it does not, an operator looks at the device.
 - "The hub has not read the checks of this commit yet" for longer than two minutes: the hub's reader is behind; its log names the pull request (`pulls.facts` late), and an operator looks at the reader.
 - "Checks of this commit did not pass; only an admin of this organization on the platform may release anyway": what a person who is no administrator reads for every check that is not green, also for one that still runs or has not run.
@@ -125,7 +125,8 @@ The state of `release gate` says what is left:
 
 | `release gate` | Meaning | What to do |
 | --- | --- | --- |
-| missing | The start of the gate failed, or the pull request is older than this path. | Start it by hand, as below. |
+| missing, light checks run | Nothing but running light checks is open (ADR-3794). | Wait for the light checks, then re-run the newest run of the gate. |
+| missing, no light check runs | The start of the gate failed, or the pull request is older than this path. | Start it by hand, as below. |
 | running (`pending`) | Something of section 2, points 1 to 4, is open. | Read the summary of its newest run, do it, re-run that run. |
 | failed | A light check, a result row or a review did not pass, or a row is older than 72 hours. | Repair what the summary names, then re-run that run. |
 

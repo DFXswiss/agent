@@ -294,13 +294,14 @@ class AskRequest(BaseModel):
 
 
 class WhoRequest(BaseModel):
-    """Body of `POST /v1/me/pr-involvement` (LISTS-TOOK-PART-MADE)."""
+    """Body of `POST /v1/me/pr-involvement` (LISTS-TOOK-PART-MADE; `sort` and `limit` 0 LISTS-TOOK-PART-SORT)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     at: list[str] = Field(min_length=1, max_length=who.PLACES_POSTED)
     before: str | None = None
-    limit: int = Field(default=took_part.PAGE_DEFAULT, ge=1, le=took_part.PAGE_MAX)
+    limit: int = Field(default=took_part.PAGE_DEFAULT, ge=0, le=took_part.PAGE_MAX)
     made: bool = False
+    sort: Literal["newest", "oldest"] = "newest"
 
 
 def _number(text: str, pattern: re.Pattern[str]) -> int:
@@ -1245,7 +1246,7 @@ def _places(at: list[str] | None, most: int) -> list[who.Place]:
 
 
 def _who(
-    context: HubContext, user: UUID, places: list[who.Place], page: paging.Window | None, made: bool
+    context: HubContext, user: UUID, places: list[who.Place], page: paging.Window | None, *, made: bool, oldest: bool
 ) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         return who.lookup(
@@ -1256,6 +1257,7 @@ def _who(
             online_seconds=context.config.device_online_seconds,
             page=page,
             made=made,
+            oldest=oldest,
         )
 
     if page is not None:  # one snapshot for the page and its total
@@ -1273,16 +1275,19 @@ async def get_my_pr_involvement(
     before: str | None = None,
     limit: str | None = None,
     made: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     user, wanted = cast(UUID, principal.principal_id), took_part.made_wanted(made)
-    size = str(took_part.PAGE_DEFAULT) if wanted and limit is None else limit
-    places = _places(at, who.PLACES_MAX)
-    return await asyncio.to_thread(_who, context, user, places, took_part.window(before, size), wanted)
+    oldest = took_part.oldest_first(sort)
+    # both ask for a page
+    size = str(took_part.PAGE_DEFAULT) if (wanted or sort is not None) and limit is None else limit
+    places, page = _places(at, who.PLACES_MAX), took_part.window(before, size, made=wanted)
+    return await asyncio.to_thread(_who, context, user, places, page, made=wanted, oldest=oldest)
 
 
 @router.post("/v1/me/pr-involvement", auth="browser", right="user")
 async def post_my_pr_involvement(context: Context, principal: CurrentPrincipal, body: WhoRequest) -> dict[str, Any]:
     """The page of the `GET` for more tags than an address carries; it writes nothing but its audit row."""
-    user, page = cast(UUID, principal.principal_id), took_part.window(body.before, str(body.limit))
-    places = _places(body.at, who.PLACES_POSTED)
-    return await asyncio.to_thread(_who, context, user, places, page, body.made)
+    user, page = cast(UUID, principal.principal_id), took_part.window(body.before, str(body.limit), made=body.made)
+    places, oldest = _places(body.at, who.PLACES_POSTED), took_part.oldest_first(body.sort)
+    return await asyncio.to_thread(_who, context, user, places, page, made=body.made, oldest=oldest)

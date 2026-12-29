@@ -84,6 +84,7 @@ def test_the_light_result_of_a_head_of_develop_has_exactly_these_steps() -> None
         (*ds.DEVELOP_OPEN, ds.DEVELOP_OPEN_STEP),
         ("platform-pr-check.yml", "platform", ds.DEVELOP_REPLACE_STEP),
         ("platform-pr-check.yml", "web", ds.DEVELOP_REPLACE_STEP),
+        ("platform-pr-check.yml", "check", ds.DEVELOP_REPLACE_STEP),
         (*ds.DEVELOP_RESULT, ds.DEVELOP_RESULT_STEP),
     ]
     name, job_name = ds.DEVELOP_RESULT
@@ -116,7 +117,7 @@ def test_the_jobs_of_each_workflow_are_exactly_these() -> None:
 
 @pytest.mark.parametrize("name", LIGHT_FILES)
 def test_a_light_job_posts_its_result_last_and_only_takes_an_earlier_one_off_before(name: str) -> None:
-    """The job of each context posts its result last, and before it the parts take an earlier one off (ADR-3794): in
+    """The job of each context posts its result last, and before it each job takes an earlier one off (ADR-3794): in
     platform-pr-check the job `check` the run's, the part `platform` the one of its static checks (ADR-2775). Every
     job of the workflow starts with the same head check."""
     jobs = load(name)["jobs"]
@@ -125,7 +126,7 @@ def test_a_light_job_posts_its_result_last_and_only_takes_an_earlier_one_off_bef
     assert [jobs[job_name]["steps"][-1] for job_name in owners] == finals
     replaced = {job_id: ds.light_replace(job_id) for job_id in jobs}
     posted = [step for job in jobs.values() for step in status_steps(job)]
-    assert sorted(posted, key=str) == sorted([*finals, *(replaced["platform"][:1]), *(replaced["web"][:1])], key=str)
+    assert sorted(posted, key=str) == sorted([*finals, *(steps[0] for steps in replaced.values())], key=str)
     for job_id, job in jobs.items():
         assert job["steps"][0]["name"] == "The event, branch and head are the ones this job may run for", job_id
         first = 2 if job_id == "web" else 1
@@ -208,7 +209,8 @@ def test_every_job_of_a_heavy_suite_takes_part_and_its_aggregator_decides(name: 
         # the step reads the aggregator's result: `cancelled()` in a job that starts after the cancel is false
         ended = f"(needs.{aggregator}.result == 'skipped' || needs.{aggregator}.result == 'cancelled')"
         whole = "inputs.storage_comparison == '' && " if name == "platform-runner.yml" else ""
-        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == f"{ended} && {whole}{ds.DISPATCH}"
+        asked = f"{ended} && {ds.not_refused(name)} && {whole}{ds.DISPATCH}"
+        assert jobs[ds.CANCELLED_JOB]["steps"][0]["if"] == asked
         assert jobs[ds.CANCELLED_JOB]["steps"][0]["env"]["RESULT"] == "cancelled"
     else:
         # one context per job: each posts its own result last
@@ -233,7 +235,9 @@ def test_every_heavy_workflow_refuses_a_ref_no_pull_request_shows_before_anythin
                 rights = job.get("permissions", data["permissions"])
                 assert rights["pull-requests"] == "read", (name, job_name)
                 if name in ds.AGGREGATORS:
-                    assert job["outputs"]["branch"] == "${{ steps.branch.outcome }}", (name, job_name)
+                    said = {key: value for key, value in job["outputs"].items() if key in ("branch", "accepted")}
+                    assert said == ds.branch_outputs(name, job_name), (name, job_name)
+                    assert ("strategy" in job) is ((name, job_name) in ds.SHARDED), (name, job_name)
 
 
 def test_a_storage_comparison_posts_no_status_of_the_suite() -> None:
@@ -302,6 +306,7 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
                 conditions |= {ds.not_run_condition(name) for name in ds.AGGREGATORS if name == path.name}
                 if path.name in ds.HEAVY_STEPS:
                     conditions.add(ds.final_condition(path.name))
+                    conditions.add(ds.cancel_condition(path.name, ds.BRANCH_JOBS[path.name][0]))
                 if path.name == ds.RELEASE_SOURCE[0]:
                     conditions = {ds.RELEASE_SOURCE_FINAL}
                 assert step["if"] in conditions, path.name
@@ -311,9 +316,9 @@ def test_every_status_step_is_one_of_the_pinned_steps_and_posts_only_on_a_dispat
     )
     # and the one last step of the release source check
     assert found == expected + 1
-    # one in each job of a heavy suite but the last, `cancelled`, and one in each part of platform-pr-check
+    # one in each job of a heavy suite but the last, `cancelled`, and one in each job of platform-pr-check
     jobs = sum(len(jobs) for jobs in ds.HEAVY_STEPS.values()) - len(ds.AGGREGATORS)
-    assert replaced == jobs + 2
+    assert replaced == jobs + 3
 
 
 def test_the_dispatched_release_source_check_posts_its_result_as_the_required_status() -> None:

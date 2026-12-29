@@ -187,7 +187,12 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     assert ok(device.get("/v1/device/fix-orders"))["orders"][0]["session_id"] == session
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
-    reader, writer = scene_.reader.browser, scene_.writer.browser
+    # the setting comes from an admin without write access of their own, the longest check of `merging.grants.may_ask`
+    owner.execute(
+        "UPDATE hub.wg_access SET access = 'read' WHERE wg_id = %s AND user_id = %s",
+        (checkpoints.outbox.desk.wg, scene_.admin.id),
+    )
+    reader, admin = scene_.reader.browser, scene_.admin.browser
     fifty = [("pull", f"{REPO}#{number}") for number in range(NUMBER - 49, NUMBER + 1)]
     flips = iter(["off", "on"] * 1_000_000)
 
@@ -226,7 +231,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
             reader.get(f"/v1/orgs/{org}/pulls/auto-fix", params=fifty, extensions=NOT_CONTRACT)
         ),
         "PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix": lambda: ok(
-            writer.put(f"/v1/orgs/{org}/pulls/{REPO}/{NUMBER}/auto-fix", json={"setting": next(flips)})
+            admin.put(f"/v1/orgs/{org}/pulls/{REPO}/{NUMBER}/auto-fix", json={"setting": next(flips)})
         ),
         "GET /v1/device/fix-orders": lambda: ok(device.get("/v1/device/fix-orders", extensions=NOT_CONTRACT)),
         "GET /v1/device/pr-watch": lambda: ok(device.get(TARGET, extensions=NOT_CONTRACT)),

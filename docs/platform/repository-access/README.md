@@ -60,7 +60,7 @@ The number is a name, not the place in the order: RA-08 is deployed before RA-05
 
 1. An active device is one that served a session in the last 7 days.
 2. `web.request` no longer sends a vault item to GitHub, and `repos allow` and `repos disallow` end.
-3. A person's own act on GitHub needs that person's reach, and a merge request in person needs their own write access to the repository.
+3. A person's own act on GitHub needs that person's reach, and a merge request in person needs their own write access to the repository; an admin of the organization passes by the role.
 
 No package before RA-05 refuses anything.
 RA-05 assigns what every workgroup reaches today, as an admin confirmed it, and is released only when every confirmation is there.

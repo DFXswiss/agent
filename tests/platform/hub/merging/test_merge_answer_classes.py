@@ -48,7 +48,10 @@ BOTH = f"{REFUSAL_TEXT}. {QUEUE_TEXT}"
 OTHER = "Pull Request successfully merged"
 MESSAGES = {"refusal": REFUSAL_TEXT, "queue_file": QUEUE_FILE, "queue": QUEUE_TEXT, "both": BOTH, "other": OTHER}
 STATUSES = (200, 201, 403, 404, 405, 409, 422, 500, 502)
-MERGED_VALUES: dict[str, Any] = {"true": True, "false": False, "missing": MISSING}
+MERGED_VALUES: dict[str, Any] = {"true": True, "false": False, "missing": MISSING, "zero": 0, "empty": "", "null": None}
+"""`merged` as GitHub may send it: only the literal false, null or absent says no merge; `0` and `""` equal nothing
+false here, though Python's equality would take `0` for false (Review 2 of #4187 at 515e2272)."""
+NO_MERGE = ("false", "missing", "null")
 SHAS: dict[str, Any] = {"valid": VALID, "invalid": "not-a-sha", "missing": MISSING}
 
 
@@ -59,7 +62,7 @@ def expected(status: int, merged: str, sha: str, message: str) -> str:
         return MERGED if whole else UNCLEAR
     if status not in (403, 404, 405, 409, 422):
         return UNCLEAR
-    if merged == "true" or sha == "valid":  # a sign of a merge beside a refusal: contradictory
+    if merged not in NO_MERGE or sha == "valid":  # a sign of a merge beside a refusal: contradictory
         return UNCLEAR
     if message in ("refusal", "queue_file"):
         return LACKING
@@ -86,7 +89,8 @@ TABLE = [
 @pytest.mark.parametrize(("status", "merged", "sha", "message", "kind"), TABLE)
 def test_every_merge_answer_has_one_class(status: int, merged: str, sha: str, message: str, kind: str) -> None:
     """Red at 0e71c55e: a `200` with `merged` false and a valid SHA was a merge, and a `405` naming the merge queue
-    went to the enqueue before a sign of a merge was looked at."""
+    went to the enqueue before a sign of a merge was looked at. Red at 515e2272: a refusal with `merged: 0` was a
+    refusal, as `0` equals false in Python (`_merge_signs`)."""
     classed = merge_class(status, body(merged, sha, message))
     assert classed.kind == kind
     if kind == MERGED:
@@ -187,8 +191,8 @@ def test_every_enqueue_answer_has_one_class(data: str, errors: str, kind: str) -
 def test_an_unclear_enqueue_answer_is_read_and_never_written_again(data: str, errors: str, kind: str) -> None:
     """Through the writer: enqueued at once only for the class `enqueued`; the refusal for `workflows` leads to
     exactly one enqueue more; every unclear answer to one read of the pull request and no second enqueue - `enqueued`
-    when the read shows the entry, `queue_refused` when it shows none, which the executor records only after it read
-    that the pull request is not merged (`test_executor_workflows.py`)."""
+    when the read shows the entry, `queue_refused` when it shows none, which the executor records only once the hub's
+    own facts show the pull request not merged (`test_executor_workflows.py`, KONZEPT E-93)."""
     for shown in (True, False):
         github, tokens = GitHub(), Tokens()
         github.on("PUT", MERGE, httpx.Response(405, json={"message": QUEUE_TEXT}))

@@ -360,6 +360,67 @@
             "result_event_id": {
               "$ref": "../common.json#/$defs/uuid"
             },
+            "written": {
+              "description": "github.push, github.rebase and github.create_branch only (ADR-695 addendum of 2026-12-29, agent_hub.automerge.heads): the head the write published on a listed core repository of the core organization and the head the branch was at before, or {} for none; absent when the device cannot say",
+              "oneOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "repo": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$"
+                    },
+                    "branch": {
+                      "description": "1 to 255 characters, as the hub keeps it (hub.core_head_write.branch); the device cuts a longer name",
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 255
+                    },
+                    "head_sha": {
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    },
+                    "before_sha": {
+                      "description": "the head the branch was at before the write; null when the write created the branch, the head itself when the branch was at it already; absent when the device cannot name it",
+                      "oneOf": [
+                        {
+                          "type": "string",
+                          "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "boundaries": {
+                      "description": "a push's boundary commits: the commits reachable from the head, not in the default branch and not made by the task, reached through the task's own commits alone; absent when the device cannot name them (no proof of the head)",
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                      },
+                      "maxItems": 4
+                    },
+                    "base_sha": {
+                      "description": "with boundaries: the head of the default branch the walk passed over (the push result's base); the hub counts the boundaries only while it is one of the default branch's heads since its last rewrite (hub.core_default_head); absent: the boundaries prove nothing",
+                      "type": "string",
+                      "pattern": "^(?:[0-9a-f]{40}|[0-9a-f]{64})$"
+                    }
+                  },
+                  "required": [
+                    "repo",
+                    "branch",
+                    "head_sha"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {},
+                  "additionalProperties": false
+                }
+              ]
+            },
             "at": {
               "$ref": "../common.json#/$defs/time"
             }
@@ -549,6 +610,62 @@
           "type": "boolean",
           "const": true,
           "description": "contract change USAGE-SERVED-BY, ADR-103 section 1: beside subscription_id null, a subscription the runner cannot name may have served the requests; the hub then keeps the access kind unknown (hub.token_usage) instead of deriving it from access_origin; sent only to a hub whose device state has subscriptions.usage_unknown"
+        },
+        "parts": {
+          "type": "array",
+          "description": "contract change USAGE-PARTS: the requests delta adds up, each with its time, so that the hub charges each one by the use its subscription had then (12-billing.md section 4); their counters add up to delta and the last one has the item's at, else the item is refused; absent for a single request and where nothing is charged by the subscription; sent only to a hub whose device state has subscriptions.usage_parts",
+          "minItems": 2,
+          "maxItems": 100,
+          "items": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "delta": {
+                "type": "object",
+                "description": "what this request used",
+                "properties": {
+                  "requests": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "input_tokens": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "output_tokens": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "cache_read_tokens": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "cache_write_tokens": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "thinking_tokens": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "cost_micro_usd": {
+                    "$ref": "../common.json#/$defs/count"
+                  }
+                },
+                "required": [
+                  "requests",
+                  "input_tokens",
+                  "output_tokens",
+                  "cache_read_tokens",
+                  "cache_write_tokens",
+                  "thinking_tokens",
+                  "cost_micro_usd"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "at",
+              "delta"
+            ],
+            "additionalProperties": false
+          }
         }
       },
       "required": [

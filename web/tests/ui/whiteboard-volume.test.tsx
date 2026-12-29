@@ -206,9 +206,23 @@ describe('history of an entry', () => {
     const location = orgBoard(w.org);
     let fail = true;
     w.client.on('GET /v1/whiteboards/long/history', (_body, target) => {
-      const further = target.includes('before=');
-      if (fail && further) throw new HubError('unavailable', 503);
-      return { events: [], next_before: further ? null : 1, total: 101 };
+      const query = new URL(target, 'https://hub.example').searchParams;
+      const before = query.get('before');
+      if (fail && before !== null) throw new HubError('unavailable', 503);
+      // the hub's page: the newest events below `before`, newest first
+      const older = [...w.store.getState().events[w.org]!.entries.values()]
+        .filter(({ scopeSeq }) => scopeSeq < Number(before ?? Infinity))
+        .sort((a, b) => b.scopeSeq - a.scopeSeq);
+      const page = older.slice(0, Number(query.get('limit')));
+      return {
+        events: page.map(({ scopeSeq, header }) => ({
+          scope_seq: scopeSeq,
+          received_at: '2026-11-21T12:00:06.000Z',
+          event: { header, ct: 'AA', sig: 'AA' },
+        })),
+        next_before: older.length > page.length ? page.at(-1)!.scopeSeq : null,
+        total: 101,
+      };
     });
     long(w);
     put(w, [event(w, 101, 'whiteboard.delete', 'long', { base_event_id: uuid7() })]);
@@ -220,19 +234,26 @@ describe('history of an entry', () => {
     await waitFor(() => readOn('whiteboard.versions.rows'));
     const failed = await screen.findByTestId('whiteboard.versions.failed');
     expect(failed).toHaveTextContent('The versions could not be read');
-    expect(versions().length).toBeGreaterThan(10);
+    const total = () => screen.getByTestId('whiteboard.versions.rows').dataset.total;
+    expect(total()).toBe('50');
     fail = false;
     fireEvent.click(within(failed).getByTestId('whiteboard.versions.failed.retry'));
     await waitFor(() => expect(screen.queryByTestId('whiteboard.versions.failed')).toBeNull());
+    await waitFor(() => expect(Number(total())).toBeGreaterThanOrEqual(100));
     // the page that failed, not the newest one
-    expect(w.client.of('GET /v1/whiteboards/long/history').map((call) => call.target.split('?')[1])).toEqual([
-      'limit=50',
-      'limit=50&before=1',
-      'limit=50&before=1',
-    ]);
-    // a deletion holds no text: it is found by what the row says
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'deleted' } });
+    const targets = w.client.of('GET /v1/whiteboards/long/history').map((call) => call.target.split('?')[1]);
+    expect(targets.slice(0, 3)).toEqual(['limit=50', 'limit=50&before=52', 'limit=50&before=52']);
+    // a version of that page is there now
+    const search = (value: string) => fireEvent.change(screen.getByRole('searchbox'), { target: { value } });
+    search('v30');
     await waitFor(() => expect(versions()).toHaveLength(1));
+    expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Edited');
+    // a deletion holds no text: it is found by what the row says
+    search('deleted');
+    await waitFor(() =>
+      expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Deleted'),
+    );
+    expect(versions()).toHaveLength(1);
     expect(within(versions()[0]!).getByTestId('whiteboard.history.action')).toHaveTextContent('Deleted');
   });
 

@@ -4,6 +4,7 @@ the failures and their retries."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -25,6 +26,14 @@ OTHER_ORG = "01930001-0000-7000-8000-0000000000ff"
 """Another organization the device serves (only its `runner.operation.org_id` matters here)."""
 BRANCH = "feature/x"
 COUNTER = iter(range(1, 10_000))
+UP = 1001
+"""GitHub's ID of the repository a write or a pull request's head lies in, unless a test names another (`op`)."""
+FORK_ID = 3003
+"""GitHub's ID of a fork of `REPO`."""
+IDENTIFIED = frozenset(
+    {"github.push", "github.rebase", "github.create_pull_request", "github.get_pull_request", "github.merge_base"}
+)
+"""The types whose plain result names `head_repo_id` (`operations.records.DEVICE_ONLY`)."""
 
 
 async def op(
@@ -38,8 +47,13 @@ async def op(
     state: str = "succeeded",
     age: timedelta = timedelta(minutes=1),
     org: str = ORG,
+    head: int | None = UP,
 ) -> str:
-    """An operation of this device, made `age` before the clock of the contexts (later calls are newer)."""
+    """An operation of this device, made `age` before the clock of the contexts (later calls are newer); one of the
+    `IDENTIFIED` types names `head` as its `head_repo_id`, as this runner stores it, none with `head=None` (a row stored
+    before it, or a read GitHub's answer named no ID for)."""
+    if op_type in IDENTIFIED and head is not None:
+        result = {**(result or {}), "head_repo_id": head}
     n = next(COUNTER)
     op_id = f"01930007-0000-7000-8000-{n:012d}"
     at = ck.contexts.now() - age + timedelta(milliseconds=n)
@@ -97,14 +111,16 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
             task=OTHER_TASK,
         )
         again = await op(ck, "github.list_commits", pull(), session=4, task=OTHER_TASK)
-        # asking for the pull request again only finds it open (CI-02): taken over, not opened
+        # asking for the pull request again only finds it open (CI-02): taken over, not opened; its head is the
+        # branch of task B's fork, which task B rebases below
         adopted = await op(
             ck,
             "github.create_pull_request",
             {"repo": REPO, "head": BRANCH, "base": "develop"},
-            {"number": 544, "existing": True},
+            {"number": 544, "existing": True, "fork": "fork/repo"},
             session=4,
             task=OTHER_TASK,
+            head=FORK_ID,
         )
         merged_base = await op(
             ck, "github.merge_base", pull(), {"branch": BRANCH, "up_to_date": False}, session=4, task=OTHER_TASK
@@ -122,6 +138,7 @@ def test_every_operation_that_touched_a_pull_request_is_registered_once(rig: Rig
             {"upstream": REPO},
             session=4,
             task=OTHER_TASK,
+            head=FORK_ID,
         )
         comment = await op(ck, "github.comment", pull(body="done"), session=4, task=OTHER_TASK)
         updated = await op(ck, "github.update_pull_request", pull(draft=False), session=4, task=OTHER_TASK)
@@ -259,6 +276,246 @@ def test_a_branch_name_used_again_never_takes_a_new_tasks_push(rig: Rig) -> None
         )
         assert await involvement.round(ck.contexts) == 1
         assert roles(ck)[old] == (session_id(1), tag(10), "pushed")
+
+    run(rig, body)
+
+
+MEMBER_FORK = "member/repo"
+"""The fork of the member's account (`test_a_fork_write_never_takes_the_pull_request_of_its_branch_name_upstream`)."""
+MEMBER_ID = 2002
+"""GitHub's ID of `MEMBER_FORK`: it stays when the fork is renamed."""
+
+
+def test_a_fork_write_never_takes_the_pull_request_of_its_branch_name_upstream(rig: Rig) -> None:
+    """Red without the repair (Review 2 of #4403 at 4eea3ae2, finding 2): a member's task read the owner's pull request
+    #544, whose head is `BRANCH` of the repository itself, then pushed and rebased a branch of the same name in the
+    member's fork; both named #544 by the branch alone and registered `pushed` and `rebased` there, so the hub's
+    ownership check refused the owner's pull request despite its valid proof (the hub's side of these rows:
+    `test_merge_owner_authority.test_a_members_fork_write_keeps_the_owners_pull_request`). Now they wait for the
+    member's own pull request of the fork and name it, by the fork's GitHub ID; a push to the repository itself still
+    names #544, whose branch it wrote."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        read = await op(ck, "github.get_pull_request", pull(), {"head": {"ref": BRANCH, "sha": "a" * 40}})
+        pushed = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "fork": MEMBER_FORK},
+            head=MEMBER_ID,
+        )
+        rebased = await op(
+            ck,
+            "github.rebase",
+            {"repo": MEMBER_FORK, "branch": BRANCH, "onto": "develop"},
+            {"upstream": REPO, "new_sha": "c" * 40},
+            head=MEMBER_ID,
+        )
+        assert await involvement.round(ck.contexts) == 3
+        assert await states(ck) == {read: "done", pushed: "pending", rebased: "pending"}
+        assert roles(ck) == {read: (session_id(1), tag(), "read")}
+        # the member's own pull request of the fork: the writes name it
+        await op(
+            ck,
+            "github.create_pull_request",
+            {"repo": REPO, "head": BRANCH, "base": "develop"},
+            {"number": 545, "fork": MEMBER_FORK},
+            head=MEMBER_ID,
+        )
+        async with ck.contexts.sessions.transaction() as conn:
+            await conn.execute("UPDATE runner.context_pr_involvement SET next_at = NULL")
+        assert await involvement.round(ck.contexts) == 3
+        assert {key: roles(ck)[key] for key in (pushed, rebased)} == {
+            pushed: (session_id(1), tag(545), "pushed"),
+            rebased: (session_id(1), tag(545), "rebased"),
+        }
+        # a push to the repository itself wrote the owner's branch: it names #544, never the fork's #545
+        upstream = await op(
+            ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "d" * 40}, {"sha": "d" * 40}
+        )
+        assert await involvement.round(ck.contexts) == 1
+        assert roles(ck)[upstream] == (session_id(1), tag(), "pushed")
+
+    run(rig, body)
+
+
+def test_a_rebase_after_the_fork_was_renamed_keeps_its_pull_request(rig: Rig) -> None:
+    """Red without the repair (Review 2 of #4423, finding 1): the member opened #545 from the fork `member/old`, renamed
+    the fork to `member/new` and rebased the branch under the new name. The creation named the old name, so a match by
+    name lost the link; the fork's GitHub ID stays, so the rebase names #545."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        create = {"repo": REPO, "head": BRANCH, "base": "develop"}
+        await op(ck, "github.create_pull_request", create, {"number": 545, "fork": "member/old"}, head=MEMBER_ID)
+        rebased = await op(
+            ck,
+            "github.rebase",
+            {"repo": "member/new", "branch": BRANCH, "onto": "develop"},
+            {"upstream": REPO, "new_sha": "c" * 40},
+            head=MEMBER_ID,
+        )
+        assert await involvement.round(ck.contexts) == 2
+        assert roles(ck)[rebased] == (session_id(1), tag(545), "rebased")
+
+    run(rig, body)
+
+
+def test_a_push_upstream_never_takes_a_forks_pull_request_read_later(rig: Rig) -> None:
+    """Red without the repair (Review 2 of #4423, finding 2): the task read the owner's #544 (head `BRANCH` of the
+    repository itself), then a member's #545 of the same branch name in a fork. A read named no repository of the head,
+    so a push to the repository itself took the newest read, the fork's #545; now each read names the head's ID, and the
+    push names #544."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(544), {"head": {"ref": BRANCH, "sha": "a" * 40}})
+        await op(ck, "github.get_pull_request", pull(545), {"head": {"ref": BRANCH, "sha": "b" * 40}}, head=MEMBER_ID)
+        pushed = await op(
+            ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "d" * 40}, {"sha": "d" * 40}
+        )
+        assert await involvement.round(ck.contexts) == 3
+        assert roles(ck)[pushed] == (session_id(1), tag(544), "pushed")
+
+    run(rig, body)
+
+
+def test_a_fork_write_takes_the_forks_pull_request_known_only_from_a_read(rig: Rig) -> None:
+    """Red without the repair (Review 1 of #4423, open point): the task knows the member's #545 of the fork only from a
+    read. A read named no repository of the head, so a write to the fork found no pull request; now the read names the
+    fork's ID, and the push to the fork names #545."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(545), {"head": {"ref": BRANCH, "sha": "a" * 40}}, head=MEMBER_ID)
+        pushed = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "fork": MEMBER_FORK},
+            head=MEMBER_ID,
+        )
+        assert await involvement.round(ck.contexts) == 2
+        assert roles(ck)[pushed] == (session_id(1), tag(545), "pushed")
+
+    run(rig, body)
+
+
+def test_a_takeover_known_only_from_a_read_without_an_id_takes_the_push(rig: Rig) -> None:
+    """Red at c69fb2cd (Review 1 of #4439, F1): a task takes over a core pull request of another task, device or person
+    and knows it only from a read the hub answered (its brief state or its mirror, which name no ID of the head's
+    repository); its push to the repository itself names its ID. Where one side names no ID the names decide as on
+    develop: the read counts for a write to the repository itself, so the push is `pushed` and owns the pull request
+    (`readying.OWNING_ROLES`); a push to a fork of the same branch name still never takes it."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(), {"head": {"ref": BRANCH, "sha": "a" * 40}}, head=None)
+        pushed = await op(
+            ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40}, {"sha": "b" * 40}
+        )
+        forked = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "c" * 40},
+            {"sha": "c" * 40, "fork": MEMBER_FORK},
+            head=MEMBER_ID,
+        )
+        assert await involvement.round(ck.contexts) == 3
+        assert roles(ck)[pushed] == (session_id(1), tag(), "pushed")
+        assert (await states(ck))[forked] == "pending"
+
+    run(rig, body)
+
+
+def test_rows_stored_before_the_ids_link_as_before(rig: Rig) -> None:
+    """Rows stored before this runner kept `head_repo_id`: a pull request created before the update, then a push and a
+    rebase after it (with the ID) and before it (without), are linked exactly as on develop, by the names; so is a
+    fork's creation without an ID and a push to that fork after the update, and a write to the fork never takes the
+    upstream pull request of its branch name."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        create = {"repo": REPO, "head": BRANCH, "base": "develop"}
+        await op(ck, "github.create_pull_request", create, {"number": 544}, head=None)
+        writes = [
+            await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "a" * 40}, head=None),
+            await op(
+                ck, "github.rebase", {"repo": REPO, "branch": BRANCH, "onto": "develop"}, {"upstream": REPO}, head=None
+            ),
+            await op(ck, "github.push", {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40}, {"sha": "b" * 40}),
+            await op(ck, "github.rebase", {"repo": REPO, "branch": BRANCH, "onto": "develop"}, {"upstream": REPO}),
+        ]
+        assert await involvement.round(ck.contexts) == 5
+        assert [roles(ck)[write][1:] for write in writes] == [
+            (tag(), "pushed"),
+            (tag(), "rebased"),
+            (tag(), "pushed"),
+            (tag(), "rebased"),
+        ]
+        other = "feature/y"
+        await op(
+            ck, "github.create_pull_request", {**create, "head": other}, {"number": 545, "fork": MEMBER_FORK}, head=None
+        )
+        to_fork = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": other, "commit_sha": "c" * 40},
+            {"sha": "c" * 40, "fork": MEMBER_FORK},
+            head=MEMBER_ID,
+        )
+        upstream = await op(ck, "github.push", {"repo": REPO, "branch": other, "commit_sha": "d" * 40}, head=None)
+        assert await involvement.round(ck.contexts) == 3
+        assert roles(ck)[to_fork][1:] == (tag(545), "pushed")
+        assert (await states(ck))[upstream] == "pending"  # the fork's pull request is no write to the repository
+
+    run(rig, body)
+
+
+def test_a_fork_renamed_after_a_read_keeps_its_pull_request(rig: Rig) -> None:
+    """Review 2 of #4423, finding 1, for a read: the task read the member's #545 of the fork `member/old` (the read
+    names the fork's ID), the fork was renamed, and the push to `member/new` names the same ID: it names #545."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.get_pull_request", pull(545), {"head": {"ref": BRANCH, "sha": "a" * 40}}, head=MEMBER_ID)
+        pushed = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "fork": "member/new"},
+            head=MEMBER_ID,
+        )
+        assert await involvement.round(ck.contexts) == 2
+        assert roles(ck)[pushed] == (session_id(1), tag(545), "pushed")
+
+    run(rig, body)
+
+
+def test_two_different_ids_never_match_whatever_the_names(rig: Rig) -> None:
+    """Where the write and the candidate both name an ID, the IDs decide: the member deleted the fork of #545 and made a
+    new one of the same name (another ID), and the repository itself was made anew under its name after the read of
+    #544. Neither the creation nor the read takes a write of the same name and branch with another ID."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        create = {"repo": REPO, "head": BRANCH, "base": "develop"}
+        await op(ck, "github.create_pull_request", create, {"number": 545, "fork": MEMBER_FORK}, head=MEMBER_ID)
+        await op(ck, "github.get_pull_request", pull(544), {"head": {"ref": "other", "sha": "a" * 40}})
+        to_fork = await op(
+            ck,
+            "github.push",
+            {"repo": REPO, "branch": BRANCH, "commit_sha": "b" * 40},
+            {"sha": "b" * 40, "fork": MEMBER_FORK},
+            head=FORK_ID,
+        )
+        upstream = await op(
+            ck, "github.push", {"repo": REPO, "branch": "other", "commit_sha": "c" * 40}, {"sha": "c" * 40}, head=4004
+        )
+        assert await involvement.round(ck.contexts) == 4
+        found = await states(ck)
+        assert (found[to_fork], found[upstream]) == ("pending", "pending")
 
     run(rig, body)
 
@@ -554,7 +811,16 @@ def test_the_store_knows_a_closed_pull_request_from_its_own_facts(rig: Rig) -> N
         async def named(branch: str, *, open_only: bool = True) -> int | None:
             async with ck.contexts.sessions.transaction() as conn:
                 return await store.pull_of_branch(
-                    conn, TASK, REPO, branch, at=now, others=False, timed=True, open_only=open_only
+                    conn,
+                    TASK,
+                    REPO,
+                    branch,
+                    at=now,
+                    others=False,
+                    timed=True,
+                    open_only=open_only,
+                    head_repo=REPO,
+                    head_repo_id=UP,
                 )
 
         async def outcome(operation: str, at: datetime) -> None:
@@ -596,7 +862,16 @@ def test_a_read_issue_and_a_pull_request_found_open_are_observations_too(rig: Ri
         async def named(branch: str) -> int | None:
             async with ck.contexts.sessions.transaction() as conn:
                 return await store.pull_of_branch(
-                    conn, TASK, REPO, branch, at=now, others=False, timed=True, open_only=True
+                    conn,
+                    TASK,
+                    REPO,
+                    branch,
+                    at=now,
+                    others=False,
+                    timed=True,
+                    open_only=True,
+                    head_repo=REPO,
+                    head_repo_id=UP,
                 )
 
         await op(ck, CREATE, {"repo": REPO, "head": "issue"}, {"number": 741})
@@ -690,5 +965,196 @@ def test_a_replayed_registration_is_done(rig: Rig) -> None:
         ck.hub.answers["/v1/device/pr-involvement"] = [{"replayed": True}]
         assert await involvement.round(ck.contexts) == 1
         assert await states(ck) == {first: "done"}
+
+    run(rig, body)
+
+
+# --- the head of a write (ADR-695, addendum of 2026-12-29) ---
+
+HEAD = "c" * 40
+BEFORE = "d" * 40
+CORE: involvement.Core = (ORG, frozenset({REPO.lower(), "owner/reached"}), False, frozenset({"owner/reached"}))
+TIED = {"repo": REPO, "branch": BRANCH}
+FORK = "member/fork"
+FORKED = {"repo": FORK, "branch": BRANCH}
+ANSWER = {"org_id": ORG, "repositories": [REPO.lower(), "owner/reached"], "reached": ["owner/reached"]}
+
+
+@pytest.mark.parametrize(
+    ("kind", "org", "params", "result", "expected"),
+    [
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": BEFORE}, {**TIED, "before_sha": BEFORE}),
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": None}, {**TIED, "before_sha": None}),  # created it
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": HEAD}, {**TIED, "before_sha": HEAD}),  # moved nothing
+        ("github.push", ORG, TIED, {"sha": HEAD}, TIED),  # names no head before: the hub's way back breaks there
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": "not-a-sha"}, TIED),
+        ("github.push", ORG, {**TIED, "commit_sha": HEAD}, {}, TIED),
+        (
+            "github.push",
+            ORG,
+            {**TIED, "branch": f"refs/heads/{BRANCH}"},
+            {"sha": HEAD, "before": None},
+            {**TIED, "before_sha": None},
+        ),
+        (
+            "github.rebase",
+            ORG,
+            TIED,
+            {"upstream": "owner/parent", "new_sha": HEAD, "old_sha": BEFORE},
+            {**TIED, "before_sha": BEFORE},
+        ),
+        ("github.rebase", ORG, {"branch": BRANCH}, {"up_to_date": True}, {}),
+        # Review 2 of #4172 at 1735f402, finding 1: a write into a fork is no write to the repository it belongs to
+        ("github.rebase", ORG, FORKED, {"upstream": REPO, "new_sha": HEAD, "old_sha": BEFORE}, {}),
+        ("github.push", ORG, TIED, {"sha": HEAD, "before": None, "fork": FORK}, {}),
+        ("github.create_branch", ORG, {**TIED, "from": "main"}, {"branch": BRANCH, "sha": HEAD, "fork": FORK}, {}),
+        # finding 2: a name longer than the hub keeps is cut to it, in characters
+        (
+            "github.push",
+            ORG,
+            {**TIED, "branch": "ü" * 300},
+            {"sha": HEAD, "before": None},
+            {**TIED, "branch": "ü" * 255, "before_sha": None},
+        ),
+        (
+            "github.create_branch",
+            ORG,
+            {**TIED, "from": "main"},
+            {"branch": BRANCH, "sha": HEAD},
+            {**TIED, "before_sha": None},
+        ),
+        ("github.push", ORG, {"repo": "owner/elsewhere", "branch": BRANCH}, {"sha": HEAD}, {}),
+        ("github.push", ORG, {"repo": "owner/reached", "branch": BRANCH}, {"sha": HEAD}, {}),
+        ("github.push", OTHER_ORG, TIED, {"sha": HEAD}, {}),
+        ("github.push", ORG, {"repo": REPO}, {"sha": HEAD}, None),  # nothing to tie: the head gets no proof
+        ("github.push", ORG, TIED, {"sha": "not-a-sha"}, None),
+        ("github.merge_base", ORG, {"repo": REPO, "number": 544}, {}, None),
+    ],
+)
+def test_a_write_names_its_head_for_a_listed_core_repository(
+    kind: str, org: str, params: dict[str, Any], result: dict[str, Any], expected: dict[str, Any] | None
+) -> None:
+    """`written` of the `succeeded` transition (`involvement.written`): the head and the head before for a listed core
+    repository of the core organization, `{}` for any other repository or a rebase that moved nothing, nothing it could
+    not tie."""
+    found = involvement.written(kind, org, params, result, CORE)
+    assert found == (expected if not expected else {**expected, "head_sha": HEAD})
+
+
+class ListHub:
+    """The hub's answers of `GET /v1/device/core-repos` (`involvement.core_known`), in order; a refusal is raised."""
+
+    def __init__(self, *answers: dict[str, Any] | HubRefusal) -> None:
+        self.answers, self.asked = list(answers), 0
+
+    async def request(self, method: str, target: str) -> dict[str, Any]:
+        assert (method, target) == ("GET", involvement.CORE_TARGET)
+        self.asked += 1
+        answer = self.answers.pop(0)
+        if isinstance(answer, HubRefusal):
+            raise answer
+        return answer
+
+
+def test_a_write_after_a_restart_reads_the_hubs_list_before_any_round() -> None:
+    """Review 1 of #4172 at 983641ed: a process that has read no list yet - right after a restart, while the involvement
+    loop has no work - reads it for the write itself, so the owner's final push names its head; the list then serves
+    every write for `CORE_FRESH_S`, and an older one is read again."""
+    lines: list[str] = []
+    hub, now = ListHub(ANSWER, ANSWER), [100.0]
+    assert involvement.LAST_CORE == []
+    core = asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0]))
+    assert involvement.written("github.push", ORG, TIED, {"sha": HEAD, "before": BEFORE}, core) == {
+        **TIED,
+        "head_sha": HEAD,
+        "before_sha": BEFORE,
+    }
+    now[0] += involvement.CORE_FRESH_S - 1
+    assert asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0])) == core
+    assert hub.asked == 1
+    now[0] += 1
+    asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0]))
+    assert (hub.asked, lines) == (2, [])
+
+
+def test_without_a_fresh_list_and_without_the_hubs_answer_a_write_names_no_head() -> None:
+    """The hub does not answer the read: `written` is left out (one log line) and the hub keeps no proof of the head,
+    also while the process still has a list older than `CORE_FRESH_S` (Review 2 of #4172 at 1735f402, finding 5: a
+    repository the hub unlisted since was named in the clear for as long as the hub stayed out of reach), and also in
+    the pause after that failure (`CORE_PAUSE_S`)."""
+    lines: list[str] = []
+    refused = HubRefusal(503, "unavailable")
+    assert asyncio.run(involvement.core_known(ListHub(refused), lines.append)) is None
+    assert involvement.written("github.push", ORG, TIED, {"sha": HEAD}, None) is None
+    assert lines == ["pr_involvement_written_list HubRefusal"]
+    now = [10_000.0]
+    involvement.CORE_FAILED.clear()
+    involvement.LAST_CORE[:] = [(CORE, now[0] - involvement.CORE_FRESH_S)]
+    assert asyncio.run(involvement.core_known(ListHub(refused), lines.append, clock=lambda: now[0])) is None
+    now[0] += 1
+    assert asyncio.run(involvement.core_known(ListHub(), lines.append, clock=lambda: now[0])) is None
+    assert lines == ["pr_involvement_written_list HubRefusal"] * 2
+
+
+def test_a_hung_hub_delays_one_write_by_seconds_and_no_write_for_a_minute_after() -> None:
+    """Review 1 of #4172 at 526a4942, hint 2: a hub that hangs delays the write's answer by `CORE_WAIT_S` at most, and
+    no write asks again for `CORE_PAUSE_S` after that failure."""
+
+    class Hung(ListHub):
+        async def request(self, method: str, target: str) -> dict[str, Any]:
+            self.asked += 1
+            await asyncio.sleep(3600)
+            raise AssertionError("never answered")
+
+    lines: list[str] = []
+    hub, now = Hung(), [100.0]
+    saved = involvement.CORE_WAIT_S
+    involvement.CORE_WAIT_S = 0.01
+    try:
+        assert asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0])) is None
+        now[0] += involvement.CORE_PAUSE_S - 1
+        assert asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0])) is None
+        assert hub.asked == 1
+        now[0] += 1
+        asyncio.run(involvement.core_known(hub, lines.append, clock=lambda: now[0]))
+        assert hub.asked == 2
+    finally:
+        involvement.CORE_WAIT_S = saved
+    assert lines == ["pr_involvement_written_list TimeoutError"] * 2
+
+
+@pytest.mark.parametrize(
+    ("named", "sent"),
+    [([], []), (["b" * 40, "a" * 40], ["a" * 40, "b" * 40]), (None, None), (["x"], None), (["a" * 40] * 5, None)],
+)
+def test_a_push_names_its_boundaries_and_nothing_else_does(named: Any, sent: Any) -> None:
+    """Review 1 of #4172 at 526a4942: the push's boundary commits reach the hub with `written`; a result without them,
+    or with anything but at most four full SHAs, names none, so the head has no proof."""
+    result: dict[str, Any] = {"sha": HEAD, "before": BEFORE, "base": "e" * 40}
+    if named is not None:
+        result["boundaries"] = named
+    found = involvement.written("github.push", ORG, TIED, result, CORE)
+    assert found is not None
+    assert found.get("boundaries") == sent
+    assert found.get("base_sha") == (None if sent is None else "e" * 40)
+
+
+@pytest.mark.parametrize("base", [None, "not-a-sha", "absent"])
+def test_boundaries_without_the_default_branchs_head_they_were_measured_against_name_none(base: Any) -> None:
+    """Finding 3 of Review 2 of #4172: the hub checks the default branch's head the walk passed over against its heads
+    since the branch was last rewritten; boundaries without that head would escape the check, so neither is named."""
+    result: dict[str, Any] = {"sha": HEAD, "before": BEFORE, "boundaries": []}
+    if base != "absent":
+        result["base"] = base
+    found = involvement.written("github.push", ORG, TIED, result, CORE)
+    assert found == {**TIED, "head_sha": HEAD, "before_sha": BEFORE}
+
+
+def test_a_round_keeps_the_hubs_list_for_the_heads(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.comment", pull(body="x"))
+        assert await involvement.round(ck.contexts) == 1
+        assert len(involvement.LAST_CORE) == 1
 
     run(rig, body)

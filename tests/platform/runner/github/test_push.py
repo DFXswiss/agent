@@ -5,14 +5,17 @@ checks; and with a mock transport: a lost race on create/update, unexpected comp
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import httpx
 import pytest
 
+from agent_doubles.github import gitpack
 from agent_guest.schema import SchemaSet
-from agent_runner.github import checkout, commit, merge, push
+from agent_runner.github import checkout, commit, gitdata, merge, push
 from agent_runner.github.client import GitHubOptions
 from agent_runner.github.executors import EXECUTORS
 from agent_runner.github.op_prechecks import PRECHECKS
@@ -20,6 +23,7 @@ from agent_runner.github.op_prechecks import PRECHECKS
 from ..sync.fakehub import CONTRACTS
 from .conftest import PUBLIC, REPO, GitHub
 from .run10_kit import R10, MockDouble, known_user, refused, rest, run10, world
+from .test_gitdata import Served
 
 SCHEMAS = SchemaSet(CONTRACTS)
 
@@ -28,6 +32,14 @@ TIP = f"POST /{REPO}.git/git-upload-pack"
 """The one request a push reads the tip of its branch with (`gitdata.tip`)."""
 MOVED = [f"GET /{REPO}.git/info/refs", f"POST /{REPO}.git/git-receive-pack"]
 """How a push creates or moves its branch (`gitsend.move`): GitHub counts neither request."""
+
+
+def unwalked(lines: list[str]) -> list[str]:
+    """A journal without the requests of the walk to the default branch (`push.boundaries`): every request over the Git
+    protocol after the push's first (`TIP`), the default branch's head and the commit graph, which GitHub counts not.
+    A request over REST stays, so a walk that asked the compare shows."""
+    tips = [i for i, line in enumerate(lines) if line == TIP][:1]
+    return [line for i, line in enumerate(lines) if line != TIP or i in tips]
 
 
 def refs(github: GitHub) -> dict[str, str]:
@@ -63,11 +75,14 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             "sha": first,
             "url": f"{PUBLIC}/{REPO}/tree/work",
             "commits": [{"sha": first, "verification": valid}],
+            "before": None,  # the push created the branch (ADR-695 addendum of 2026-12-29)
+            "boundaries": [],  # every commit besides the default branch is the task's own
+            "base": refs(github)["refs/heads/main"],  # the default branch's head the walk passed over
         }
         assert SCHEMAS.errors("ops/github.push.result.json", created.result) == []
         # the repository's answer the checkout read is still fresh: the commit's writes are writes of content (#2272,
         # `quota.CONTENT_WRITES`), so no push of this test reads `GET /repos/{r}` again
-        assert r.journal()[start:] == [
+        assert unwalked(r.journal()[start:]) == [
             TIP,
             *MOVED,
         ]
@@ -76,7 +91,7 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         start = len(r.journal())
         forward = await r.run(sid, "github.push", {"repo": REPO, "branch": "refs/heads/work", "commit_sha": second})
         assert forward.state == "succeeded", forward.answer
-        assert r.journal()[start:] == [
+        assert unwalked(r.journal()[start:]) == [
             TIP,
             *MOVED,
             # no compare and no read of the commit: GitHub named its parent and its verification when the daemon
@@ -84,6 +99,7 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
         ]
         assert forward.result is not None
         assert forward.result["commits"] == [{"sha": second, "verification": valid}]
+        assert forward.result["before"] == first  # the head the fast-forward moved the branch from
         assert refs(github)["refs/heads/work"] == second
         third = await committed(r, sid, "work", "three\n", checkout=False)
         refs(github)["refs/heads/side"] = third  # so the next commit's parent is `third`, which no push read yet
@@ -97,12 +113,14 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
             {"sha": third, "verification": valid},
         ]
         # two brought commits of this daemon: no compare and no read of a commit
-        assert r.journal()[start:] == [TIP, *MOVED]
+        assert unwalked(r.journal()[start:]) == [TIP, *MOVED]
         second = fourth
         start = len(r.journal())
         same = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": second})
         assert same.state == "succeeded"
-        assert r.journal()[start:] == [TIP]
+        assert same.result is not None
+        assert same.result["before"] == second  # at the commit already: it names no head before
+        assert unwalked(r.journal()[start:]) == [TIP]
         start = len(r.journal())
         back = await r.run(sid, "github.push", {"repo": REPO, "branch": "work", "commit_sha": first})
         assert (back.state, back.error_code) == ("failed", "non_fast_forward")
@@ -305,6 +323,189 @@ def test_a_repository_answer_without_an_https_url_refuses_the_push(store_dsn: st
         return None
 
     mocked(store_dsn, tmp_path, handle, ("failed", "upstream_error"), html_url="http://plain")
+
+
+class _Answer:
+    def __init__(self, data: Any) -> None:
+        self.data = data
+
+
+@pytest.fixture
+def rest_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The Git protocol names no default branch, so `push.boundaries` asks GitHub's compare (`push._compare`)."""
+
+    async def unknown(*_args: Any) -> None:
+        return None
+
+    monkeypatch.setattr(gitdata, "resolve", unknown)
+
+
+class _Graph:
+    """GitHub's repository and compare answers for `push.boundaries`: `ahead` the commits of the compare from the
+    default branch, by SHA with their parents."""
+
+    def __init__(self, ahead: dict[str, list[str]]) -> None:
+        self.ahead = ahead
+        self.asked: list[str] = []
+
+    async def request(self, method: str, path: str) -> _Answer:
+        self.asked.append(path)
+        if "/compare/" not in path:
+            return _Answer({"default_branch": "develop"})
+        commits = [{"sha": sha, "parents": [{"sha": p} for p in parents]} for sha, parents in self.ahead.items()]
+        return _Answer({"total_commits": len(commits), "commits": commits, "base_commit": {"sha": B}})
+
+
+H, C, M, F, X, B = (letter * 40 for letter in "1234ab")
+"""The owner's head, a member's commit, the owner's merge commit, a foreign commit, an own commit, a base commit."""
+
+
+@pytest.mark.parametrize(
+    ("case", "ahead", "mine", "found"),
+    [
+        ("own commits only", {H: [X], X: [B]}, {H, X}, []),
+        ("forced back onto a member's commit", {H: [C], C: [B]}, {H}, [C]),
+        ("from another person's branch", {H: [X], X: [C], C: [B]}, {H, X}, [C]),
+        ("a merge of the base by the task", {M: [X, B], X: [B]}, {M, X}, []),
+        ("a foreign second parent", {M: [X, F], X: [B], F: [B]}, {M, X}, [F]),
+        ("the head itself is foreign", {F: [B]}, set(), None),
+        ("in the default branch", {}, set(), []),
+    ],
+)
+@pytest.mark.usefixtures("rest_only")
+def test_the_boundaries_of_a_head_are_the_commits_where_the_tasks_own_end(
+    case: str, ahead: dict[str, list[str]], mine: set[str], found: list[str] | None
+) -> None:
+    """Review 1 of #4172 at 526a4942: the proof of a head is about its content; every parent is walked from the head to
+    the default branch, the task's own commits are passed over, and what remains is named."""
+    head = next(iter(ahead), H)
+    graph = _Graph(ahead)
+    assert asyncio.run(push.boundaries(graph, REPO, head, mine)) == found, case  # type: ignore[arg-type]
+    assert graph.asked[-1] == f"/repos/{REPO}/compare/develop...{head}"
+
+
+@pytest.mark.usefixtures("rest_only")
+def test_a_head_the_task_did_not_make_names_no_boundaries() -> None:
+    """Review 1 of #4172 at 8cfe05ae: a session pushes its task's commit made on another device while the hub's list of
+    the task's commits cannot be read, so the head is missing from `mine`; it named itself as its boundary, and the
+    hub's proof rested on the head's own row. Now it names none: the head has no proof."""
+    assert asyncio.run(push.boundaries(_Graph({H: [C], C: [B]}), REPO, H, set())) is None  # type: ignore[arg-type]
+
+
+@pytest.mark.usefixtures("rest_only")
+def test_too_many_boundaries_or_too_many_commits_name_none() -> None:
+    many = {H: [f"{n}" * 40 for n in "56789"], **{f"{n}" * 40: [B] for n in "56789"}}
+    assert asyncio.run(push.boundaries(_Graph(many), REPO, H, {H})) is None  # type: ignore[arg-type]
+
+    class Long(_Graph):
+        async def request(self, method: str, path: str) -> _Answer:
+            answer = await super().request(method, path)
+            return _Answer({**answer.data, "total_commits": 251}) if "/compare/" in path else answer
+
+    assert asyncio.run(push.boundaries(Long({H: [B]}), REPO, H, {H})) is None  # type: ignore[arg-type]
+
+
+NO_FETCH: Callable[[bytes], bytes | None] = lambda body: (  # noqa: E731
+    gitpack.error("no") if gitpack.ref_prefixes(body) is None and gitpack.limits(body).depth != 1 else None
+)
+"""The Git protocol names the refs and single commits, but fetches no history: `gitdata.ahead` is `Unavailable`."""
+NO_PROTOCOL: Callable[[bytes], bytes | None] = lambda _body: gitpack.error("no")  # noqa: E731
+"""The Git protocol answers nothing: not even the default branch's head is known."""
+
+
+def _scene(case: str) -> tuple[Served, dict[str, Any], str, set[str], dict[str, list[str]], list[str]]:
+    """A repository with its default branch `main` and a pushed head: the served repository, its answers over REST by
+    path (404 for any other), the head, the task's own commits, the commits GitHub's compare `main...head` lists with
+    their parents, and the boundaries."""
+    answers: dict[str, Any] = {}
+    served = Served(
+        rest=lambda path: httpx.Response(200, json=answers[path]) if path in answers else httpx.Response(404, json={})
+    )
+    root = served.commit(time=1)
+    base = served.commit(root, time=2)
+    own = served.commit(base, time=3)
+    tip: str
+    ahead: dict[str, list[str]]
+    mine: set[str]
+    found: list[str]
+    if case == "a linear branch":
+        head = served.commit(own, time=4)
+        tip, ahead, mine, found = base, {head: [own], own: [base]}, {head, own}, []
+    elif case == "a merged default branch":
+        tip = served.commit(base, time=4)  # the default branch moved on, and the task merged it
+        merged = served.commit(own, tip, time=5)
+        head = served.commit(merged, time=6)
+        ahead, mine, found = {head: [merged], merged: [own, tip], own: [base]}, {head, merged, own}, []
+    else:  # a foreign commit in between
+        foreign = served.commit(own, time=4)
+        head = served.commit(foreign, time=5)
+        tip, ahead, mine, found = base, {head: [foreign], foreign: [own], own: [base]}, {head, own}, [foreign]
+    served.refs = {"refs/heads/main": tip}
+    listed = [{"sha": sha, "parents": [{"sha": parent} for parent in parents]} for sha, parents in ahead.items()]
+    answers[f"/repos/{REPO}"] = {"default_branch": "main"}
+    compared = {"total_commits": len(listed), "commits": listed, "base_commit": {"sha": tip}}
+    answers[f"/repos/{REPO}/compare/main...{head}"] = compared
+    return served, answers, head, mine, ahead, found
+
+
+CASES = ("a linear branch", "a merged default branch", "a foreign commit in between")
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_the_commit_graph_names_the_boundaries_the_compare_names_and_costs_no_counted_request(case: str) -> None:
+    """Review of the heavy runs of #4172 at d520f9e1 (`test_push_git`, ADR-370 addendum of 2026-12-26): the walk to the
+    default branch goes over the Git protocol - the same commits as GitHub's compare, the same boundaries - and asks
+    nothing of the REST quota; where the protocol answers nothing, the compare gives the same."""
+    served, _answers, head, mine, ahead, found = _scene(case)
+    graph = served.ask(lambda github: gitdata.ahead(github, REPO, head, served.refs["refs/heads/main"]))
+    assert {sha: list(parents) for sha, parents in graph.items()} == ahead
+    assert served.ask(lambda github: push.boundaries(github, REPO, head, mine)) == found
+    assert served.rest == []
+    served.raw = NO_PROTOCOL
+    assert served.ask(lambda github: push.boundaries(github, REPO, head, mine)) == found
+    assert served.rest == [f"/repos/{REPO}", f"/repos/{REPO}/compare/main...{head}"]
+
+
+def test_the_walk_names_the_head_of_the_default_branch_it_passed_over() -> None:
+    """Finding 3 of Review 2 of #4172 (ADR-695 addendum of 2026-12-29): the hub counts boundaries only while the
+    default branch's head the walk passed over is still a head of that branch since its last rewrite, so the walk names
+    it - over the Git protocol and from the compare's `base_commit` alike; a compare without it names no boundaries."""
+    served, answers, head, mine, _ahead, found = _scene("a foreign commit in between")
+    tip = served.refs["refs/heads/main"]
+    assert served.ask(lambda github: push.walked(github, REPO, head, mine)) == (found, tip)
+    served.raw = NO_PROTOCOL
+    assert served.ask(lambda github: push.walked(github, REPO, head, mine)) == (found, tip)
+    del answers[f"/repos/{REPO}/compare/main...{head}"]["base_commit"]
+    assert served.ask(lambda github: push.walked(github, REPO, head, mine)) == (None, None)
+
+
+def test_a_graph_that_cannot_tell_asks_the_compare_and_nothing_answering_names_none() -> None:
+    """`gitdata.ahead` is `Unavailable` although the default branch's head is known: the compare answers; when it does
+    not answer either, there are no boundaries, so the head has no proof (no exemption)."""
+    served, answers, head, mine, _ahead, found = _scene("a foreign commit in between")
+    served.raw = NO_FETCH
+    assert served.ask(lambda github: push.boundaries(github, REPO, head, mine)) == found
+    assert served.rest == [f"/repos/{REPO}", f"/repos/{REPO}/compare/main...{head}"]
+    served.raw = NO_PROTOCOL
+    answers.clear()  # GitHub's compare does not answer either
+    assert served.ask(lambda github: push.boundaries(github, REPO, head, mine)) is None
+
+
+def test_the_walk_is_never_answered_from_a_shallow_graph() -> None:
+    """More commits ahead of the default branch than the first fetch brings: the graph is fetched deeper until every
+    commit ahead and each of its parents is known, then all of them are named, none guessed from the cut graph."""
+    served = Served()
+    base = served.commit(served.commit(time=1), time=2)
+    commits = [base]
+    for n in range(gitdata.DEPTHS[0] + 6):
+        commits.append(served.commit(commits[-1], time=3 + n))
+    served.refs = {"refs/heads/main": base}
+    head = commits[-1]
+    graph = served.ask(lambda github: gitdata.ahead(github, REPO, head, base))
+    assert set(graph) == set(commits[1:])
+    assert gitdata.DEPTHS[1] in served.depths
+    assert served.ask(lambda github: push.boundaries(github, REPO, head, set(commits[1:]))) == []
+    assert served.rest == []
 
 
 def test_the_area_registers_executors_and_prechecks_of_part_two() -> None:

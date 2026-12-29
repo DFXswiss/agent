@@ -79,6 +79,7 @@ import {
   isOwnMailbox,
   isProgramSubscriptionBody,
   isSubscriptionBody,
+  leavesOwnOut,
   listOwnKeys,
   mailboxSignsIn,
   namedPart,
@@ -89,7 +90,7 @@ import {
   wholeRefusal,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
-import { hasWords, isUseOf, MAX_ORGS, soleUse, type SubscriptionUse } from './use';
+import { hasWords, isUseOf, MAX_ORGS, servesOwn, soleUse, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -211,7 +212,8 @@ export interface Subscription extends HeldMailbox {
   readonly name: string | null;
   readonly note: string | null;
   readonly email: string | null;
-  /** `null` for the primary record (own sessions) and for an unverifiable one. */
+  /** `null` for the primary record that serves the own sessions and for an unverifiable one; a primary one that
+   *  leaves them out (`leavesOwnOut`) has the use it holds. */
   readonly use: SubscriptionUse | null;
   readonly reading: SubscriptionReading | null;
   /** Why its newest measurement failed, also beside a reading (`failureOf`). */
@@ -480,6 +482,9 @@ export async function entryFrom(
   const stored = addressEntries(held).get(meta.id);
   const email = emailOf(opened.provider, body) ?? (await storedAddress(owner, keys, stored, version));
   if (email === null && holdsNone(held, meta.id)) return null;
+  // an organization's subscription serves its own sessions, a primary one the user's own unless its record leaves them
+  // out: no device then gives it to them, and its use is the one it holds
+  const servesMark = meta.primary && !leavesOwnOut(kindOfProvider(opened.provider), body, owner);
   const item = {
     ...base,
     // the signed kind of an opened record names its provider
@@ -490,8 +495,7 @@ export async function entryFrom(
     name: textOr(body.name),
     note: textOr(body.note),
     email,
-    // an organization's subscription serves its own sessions, a primary one the user's own
-    use: meta.primary || org !== undefined ? null : use,
+    use: org !== undefined || servesMark ? null : use,
     ...heldMailbox(body),
   };
   return { item, body };
@@ -1149,12 +1153,14 @@ async function changeKeys(
 }
 
 /** The mirror of the sealed use a write sends: the use the body names; a person's record without one serves nobody (the
- *  empty use), an organization's without one keeps the mirror the hub holds. */
+ *  empty use), an organization's without one keeps the mirror the hub holds. `own`: this write newly gives the record
+ *  the own sessions, which a hub from before that use then refuses instead of storing it. */
 export function mirrorOfUse(
   body: Readonly<Record<string, unknown>>,
   org: string | undefined,
-): { readonly use?: SubscriptionUse } {
-  if (isUse(body.use)) return { use: body.use };
+  own = false,
+): { readonly use?: SubscriptionUse & { readonly own?: true } } {
+  if (isUse(body.use)) return { use: own ? { ...body.use, own: true } : body.use };
   return org === undefined ? { use: { pool: false, orgs: [] } } : {};
 }
 
@@ -1223,8 +1229,15 @@ async function changeOnce(
   const body: Record<string, unknown> = { ...opened.body, email };
   // sealed with a name for the mark a chosen use ends, no choice of the user
   const marked = org === undefined && (answer as Record<string, unknown>).primary !== false;
-  if (released && marked && isUseOf(body.use, userId)) delete body.use;
+  const sealedForMark = released && marked && isUseOf(body.use, userId);
+  if (sealedForMark) delete body.use;
   const login = loginOf(body);
+  // a write of the use ends the mark of the own sessions, so the record first gets the use the mark stands for:
+  // the edit changes that one, and the own sessions end only by it. One that leaves them out has no such use to keep:
+  // the edit starts from the one it holds, and gives them only when the person chooses them
+  const primaryNow = org === undefined && (answer as Record<string, unknown>).primary === true;
+  const servedOwn = primaryNow && !leavesOwnOut(kindOfProvider(provider), opened.body, userId);
+  if (released && servedOwn) body.use = soleUse(userId);
   edit(body, provider, primary);
   // over such a mailbox only its removal is written: any other edit, a new one in its place too, would lose settings
   // nobody saw here
@@ -1242,6 +1255,8 @@ async function changeOnce(
   // from the same step, and a use that is set again also stores it for the ones it was released to before
   // - the user itself, the use for the own sessions, is no organization
   const added = use.orgs.filter((item) => !served.includes(item) && item !== userId);
+  // the permission sealed for the mark is no use the hub knows: chosen now, it is a new one
+  const own = org === undefined && servesOwn(use, userId) && (sealedForMark || !served.includes(userId));
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
   // the user's primary record of either provider is written by its kind, with the account's address for a changed login
@@ -1264,8 +1279,9 @@ async function changeOnce(
   const put = { record, expected_version: version, ...addresses };
   try {
     const said = same ? SAME_LOGIN : ended(edit);
+    const mirror = mirrorOfUse(body, org, own);
     if (byKind) await writePrimary(context, kindOfProvider(provider), put, sig, said);
-    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, { version, sig, ...compared(only) }, said);
+    else await writeById(context, id, { ...put, ...mirror }, { version, sig, ...compared(only) }, said);
     return null;
   } catch (error) {
     // by its kind the hub names another record in the place of the primary one that was read (`isAnotherRecord`)
@@ -1388,8 +1404,9 @@ export class UseChanged extends RequestError {
  *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
  *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
  *  changed is the same one on both, as each is only on or off. Nothing allowed is sealed as the empty use (as the tool's
- *  `subscriptions use --measure`): a record without any use would serve the organization it moves to. Returns the use the
- *  record then holds. */
+ *  `subscriptions use --measure`): a record without any use would serve the organization it moves to. The record that
+ *  serves the own sessions without a use holds the one that names the person (`servesOwn`): it stays beside what is
+ *  added, and "only measure" is refused unless it was seen. Returns the use the record then holds. */
 export async function setSubscriptionUse(
   context: RequestsContext,
   id: string,

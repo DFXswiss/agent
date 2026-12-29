@@ -49,8 +49,40 @@ def test_every_gate_of_an_answer_has_its_older_form() -> None:
     """`answer_for` applies the older form of every gate in one table (`older_forms`), the size codes among them."""
     gates = [feature for feature, _form in guest_features.older_forms()]
     # with OUTDATED, MAC_BOOKING, READABLE, MERGE_REQUESTS, HUB_PULL_STATE, RUN_LIFETIME (#1849) and QUESTION_RULE
-    # (#2194), RUN_FILES (#2488) and VM_ROOM_WAITING
-    assert len(gates) == len(set(map(repr, gates))) == 23
+    # (#2194), RUN_FILES (#2488), VM_ROOM_WAITING and PUSH_BEFORE (#4172), PUSH_BASE (finding 3 of Review 2 of #4172)
+    assert len(gates) == len(set(map(repr, gates))) == 25
+    assert (guest_features.PUSH_BEFORE, guest_features.without_push_before) in guest_features.older_forms()
+    assert (guest_features.PUSH_BASE, guest_features.without_push_base) in guest_features.older_forms()
+
+
+def test_a_guest_before_the_base_gets_the_push_result_without_it() -> None:
+    """Finding 3 of Review 2 of #4172: the push result's `base`, the default branch's head the walk passed over, is left
+    out for a guest without `PUSH_BASE`, which knows `before` and `boundaries`; any other result stays as it is."""
+    pushed: dict[str, Any] = {
+        "branch": "b",
+        "sha": "a" * 40,
+        "url": "u",
+        "before": None,
+        "boundaries": [],
+        "base": None,
+    }
+    answer = {"operation_id": "o", "status": "succeeded", "result": pushed}
+    assert guest_features.without_push_base(answer)["result"] == {
+        key: value for key, value in pushed.items() if key != "base"
+    }
+    other = {"operation_id": "o", "status": "succeeded", "result": {"base": "x"}}
+    assert guest_features.without_push_base(other) == other
+
+
+def test_a_guest_before_the_head_before_gets_the_push_result_without_it() -> None:
+    """ADR-695 addendum of 2026-12-29: the push result's `before` is left out for a guest without `PUSH_BEFORE`; any
+    other result stays as it is."""
+    pushed: dict[str, Any] = {"branch": "b", "sha": "a" * 40, "url": "u", "commits": [], "before": None}
+    answer = {"operation_id": "o", "status": "succeeded", "result": pushed}
+    older = guest_features.without_push_before(answer)
+    assert older["result"] == {key: value for key, value in pushed.items() if key != "before"}
+    rebased = {"operation_id": "o", "status": "succeeded", "result": {"old_sha": "a" * 40, "before": "x"}}
+    assert guest_features.without_push_before(rebased) == rebased
     assert (guest_features.VM_CPUS, guest_features.without_size_codes) in guest_features.older_forms()
 
 

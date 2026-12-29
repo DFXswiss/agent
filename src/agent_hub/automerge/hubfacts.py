@@ -1454,17 +1454,25 @@ async def check_lists(read: Any, repo: str, sha: str) -> tuple[list[dict[str, An
 async def workflow_runs(read: Any, repo: str, sha: str, number: int) -> list[dict[str, Any]]:
     """The workflow runs of a commit; a run linked only to other pull requests is left out (`automerge._workflow_runs`).
     `GitHubAppError` when the list does not read."""
+    return (await _commit_runs(read, repo, sha, number))[0]
+
+
+async def _commit_runs(
+    read: Any, repo: str, sha: str, number: int
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The workflow runs of a commit: those `workflow_runs` gives, and those GitHub links only to other pull requests,
+    such as one stacked on this one's branch. The check runs of both stand at the commit (`_ignored_suites`)."""
     found = await read.items(
         f"/repos/{repo}/actions/runs", key="workflow_runs", params={"head_sha": sha}, max_pages=WORKFLOW_PAGES
     )
-    runs: list[dict[str, Any]] = []
+    own: list[dict[str, Any]] = []
+    others: list[dict[str, Any]] = []
     for raw in found:
         item = _obj(raw)
         links = item.get("pull_requests")
-        if isinstance(links, list) and links and not any(_obj(link).get("number") == number for link in links):
-            continue
+        other = isinstance(links, list) and links and not any(_obj(link).get("number") == number for link in links)
         ident, suite = item.get("id"), item.get("check_suite_id")
-        runs.append(
+        (others if other else own).append(
             {
                 "path": item.get("path"),
                 "status": item.get("status"),
@@ -1475,7 +1483,7 @@ async def workflow_runs(read: Any, repo: str, sha: str, number: int) -> list[dic
                 "attempt": item.get("run_attempt"),  # which attempt `status` and `conclusion` are of (`heavyrows`)
             }
         )
-    return runs
+    return own, others
 
 
 def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
@@ -1521,13 +1529,19 @@ def _required(
     return checks.worst((state, checks.required_state(names, check_runs, statuses))), state
 
 
-def _ignored_suites(ignored_names: set[str], runs: list[dict[str, Any]] | None) -> frozenset[int] | None:
-    """The check suites of the workflows the lifecycle ignores; None when the workflow runs did not read."""
+def _ignored_suites(
+    ignored_names: set[str], runs: list[dict[str, Any]] | None, others: list[dict[str, Any]]
+) -> frozenset[int] | None:
+    """The check suites of the workflows the lifecycle ignores; None when the workflow runs did not read. `others`, the
+    runs GitHub links only to other pull requests, count here: their check runs stand at the commit like every other,
+    so a canceller's skipped run of a stacked pull request held the head as `failure` (DFXswiss/front-api#173)."""
     if not ignored_names:
         return frozenset()
     if runs is None:
         return None
-    return frozenset(run["suite"] for run in runs if run["path"] in ignored_names and run["suite"] is not None)
+    return frozenset(
+        run["suite"] for run in (*runs, *others) if run["path"] in ignored_names and run["suite"] is not None
+    )
 
 
 def _stands_in(
@@ -1784,15 +1798,16 @@ def _notice_failed(facts: dict[str, Any], notice: database_notice.Judged) -> Non
 
 async def _runs_of(
     read: Any, repo: str, number: int, shas: tuple[str, ...]
-) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None]:
-    """The workflow runs of the head, the first of `shas`, and those of all of them; None both when one does not
-    read. The rows of the heavy runs belong to the head alone, so a run of the merge commit owes no verdict on them."""
+) -> tuple[list[dict[str, Any]] | None, list[dict[str, Any]] | None, list[dict[str, Any]]]:
+    """The workflow runs of the head, the first of `shas`, those of all of them, and the runs of all of them GitHub
+    links only to other pull requests (`_commit_runs`); None, None and none when one does not read. The rows of the
+    heavy runs belong to the head alone, so a run of the merge commit owes no verdict on them."""
     try:
-        listed = [await workflow_runs(read, repo, sha, number) for sha in shas]
+        listed = [await _commit_runs(read, repo, sha, number) for sha in shas]
     except GitHubAppError as error:
         _swallow(error)
-        return None, None
-    return listed[0], [run for found in listed for run in found]
+        return None, None, []
+    return listed[0][0], [run for own, _ in listed for run in own], [run for _, others in listed for run in others]
 
 
 async def _check_facts(
@@ -1845,8 +1860,9 @@ async def _check_facts(
         ignored_names = set(_obj(config.get("lifecycle")).get("ignored_workflows", []))
         runs: list[dict[str, Any]] | None = None
         own_runs: list[dict[str, Any]] | None = None
+        others: list[dict[str, Any]] = []
         if workflows or ignored_names or owes:
-            own_runs, runs = await _runs_of(read, repo, number, shas)
+            own_runs, runs, others = await _runs_of(read, repo, number, shas)
         workflows, names = _lifecycle_judged(
             notice, (workflows, names), runs, config=config, base_ref=base_ref, pull=pull
         )
@@ -1861,7 +1877,7 @@ async def _check_facts(
         unread = bool(workflows) and runs is None
         light_missing = runs is not None and bool(checks.not_run(workflows, runs))
         required, required_workflows = _required(workflows, names, runs, *both)
-        ignored = _ignored_suites(ignored_names, runs)
+        ignored = _ignored_suites(ignored_names, runs, others)
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
             checks_fact = checks.checks_with_rows(checks_fact, rows)
@@ -4207,7 +4223,9 @@ it; as `agent_hub.automerge.hubdecide.NO_JIT` and `agent_hub.contexts.store.NO_J
 values of the largest report (100 links) the estimate of `_KEPT_MANY_RECORDED`, with its subplans of the review
 columns per link, passed `jit_above_cost`, and compiling took about 310 ms on each of the first calls of a connection,
 until the generic plan with its smaller estimate took over (`test_holds_timing.py`, the measuring run of #4209, where
-every call is timed); the read itself takes about 10 ms."""
+every call is timed); the read itself takes about 10 ms. Since the probes of `owners.HEAD_OWN` in `holds.FACTS`
+(ADR-695, addendum of 2026-12-29) the estimate of `_KEPT_MANY` without the review columns passes it as well, and
+compiling took 330 to 365 ms of each call planned with its values (the measuring run of #4172)."""
 
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:

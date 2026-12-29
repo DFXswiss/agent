@@ -69,7 +69,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 - A guest before `RESOURCES` knows no `resources` in the results of `workvm_exec`, `workvm.request` and `test.run`
   (ADR-390): the work VM manager leaves it out of a tool result, `without_resources(answer)` out of an operation
   answer. A guest before `VERIFICATION` knows neither `commits` (the list) of `github.push` nor `written` of
-  `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. A guest before `WAITING` knows no
+  `github.rebase` (FIX-03): `without_verification(answer)` leaves them out. A guest before `PUSH_BEFORE` knows no
+  `before` of `github.push` (ADR-695 addendum of 2026-12-29): `without_push_before(answer)` leaves it out. A guest
+  before `WAITING` knows no
   `waiting` in a `pending` operation answer (HOT-52): `without_waiting(answer)` leaves it out, and the pipeline never
   answers such a guest's call early with it. A guest before `RELEASE_IN_USE` knows no `in_use` in the result of
   `workvm.release` (a task VM another session holds stays): `without_in_use(answer)` leaves it out (the answer stays
@@ -226,6 +228,30 @@ def task_scope(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def without_push_before(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `PUSH_BEFORE` accepts: the result of a `github.push` (the one
+    result with `branch`, `sha` and `url`) without `before` and `boundaries`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and {"branch", "sha", "url"} <= result.keys() and result.keys() & PUSH_FIELDS:
+        out["result"] = {key: value for key, value in result.items() if key not in PUSH_FIELDS}
+    return out
+
+
+PUSH_FIELDS = frozenset({"before", "boundaries", "base"})
+"""The fields of the result of `github.push` a guest before `PUSH_BEFORE` does not know."""
+
+
+def without_push_base(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `PUSH_BASE` accepts: the result of a `github.push` without
+    `base`."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and {"branch", "sha", "url"} <= result.keys() and "base" in result:
+        out["result"] = {key: value for key, value in result.items() if key != "base"}
+    return out
+
+
 def without_verification(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `VERIFICATION` accepts: its result without the list `commits`
     (of `github.push`; the count `commits` of `github.rebase` stays) and without `written`."""
@@ -246,7 +272,8 @@ async def answer_for(
     """An operation answer of an operation of `op_type` in the form the guest of `vm_id` accepts (`older_answer` before
     `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
-    `WAITING`, `without_vm_room` before `VM_ROOM_WAITING`, `without_sha256` before `SHA256`,
+    `WAITING`, `without_vm_room` before `VM_ROOM_WAITING`, `without_push_before` before `PUSH_BEFORE`,
+    `without_sha256` before `SHA256`,
     `without_in_use` before `RELEASE_IN_USE`, `without_lifetime` before `RUN_LIFETIME`,
     `without_files` before `RUN_FILES`, `without_move_codes` without
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
@@ -291,6 +318,8 @@ def older_forms(
         (WAITING, without_waiting),
         (VM_ROOM_WAITING, without_vm_room),
         (VERIFICATION, without_verification),
+        (PUSH_BEFORE, without_push_before),
+        (PUSH_BASE, without_push_base),
         (SHA256, without_sha256),
         (APP_LOGINS, without_app_logins),
         (MAC_BOOKING, task_scope),
@@ -320,6 +349,14 @@ Feature = tuple[int, int, int] | Change
 VERIFICATION = Change("FIX-03")
 """The guest change that knows GitHub's verification in the results of `github.push` (`commits`) and `github.rebase`
 (`written`), and `github.list_commits` (FIX-03)."""
+
+PUSH_BEFORE = Change("ADR-695-push-before")
+"""The guest change that knows `before` and `boundaries` in the result of `github.push`, the head the branch was at
+before and the boundary commits of the head (ADR-695 addendum of 2026-12-29)."""
+
+PUSH_BASE = Change("ADR-695-push-base")
+"""The guest change that knows `base` in the result of `github.push`, the head of the default branch the walk of the
+boundaries passed over (ADR-695 addendum of 2026-12-29)."""
 
 RUN_FILES = Change("ADR-2488")
 """The guest change that knows the result files of a `test.run`: `files` and `files_from` in its parameters and its

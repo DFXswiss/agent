@@ -38,11 +38,11 @@ from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
 
 
-def test_without_a_grant_nobody_may_request_a_merge(checkpoints: Checkpoints) -> None:
-    """Deny by default: not the admin, not a writer - no role, membership or GitHub right grants it."""
+def test_without_a_grant_no_member_may_request_a_merge(checkpoints: Checkpoints) -> None:
+    """Deny by default: no membership, write right or GitHub right grants it (an admin: `test_merge_managers.py`)."""
     pull(checkpoints, 11)
-    for actor in (checkpoints.scene.admin, checkpoints.scene.writer):
-        assert ask(checkpoints, actor, 11) == (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
+    refused = (403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
+    assert ask(checkpoints, checkpoints.scene.writer, 11) == refused
     assert checkpoints.outbox.desk.rows("SELECT count(*) FROM hub.merge_request") == [(0,)]
 
 
@@ -166,15 +166,13 @@ def test_a_revoked_or_ended_grant_covers_nothing(checkpoints: Checkpoints) -> No
     assert grant(checkpoints, writer.id, until="2000-01-01T00:00:00.000Z")[1]["detail"] == {"pointers": ["/until"]}
 
 
-def test_only_a_merge_manager_grants_and_no_session_grants_or_requests(checkpoints: Checkpoints) -> None:
-    """Since the owner decision of 2026-12-18 a live merge manager sets grants, not every admin
-    (`test_merge_managers.py`)."""
+def test_no_plain_member_grants_and_no_session_grants_or_requests(checkpoints: Checkpoints) -> None:
+    """An admin or a live merge manager sets grants (`test_merge_managers.py`), a session never, also an admin's."""
     scene_ = checkpoints.scene
     pull(checkpoints, 19)
     body = {"person_id": scene_.writer.id, "repo": REPO, "base": "develop"}
     not_manager = (403, {"error": "forbidden", "detail": {"reason": "not_merge_manager"}})
     assert error(scene_.writer.browser.post(grants_path(checkpoints), json=body)) == not_manager
-    assert error(scene_.admin.browser.post(grants_path(checkpoints), json=body)) == not_manager
     agent = session_client(checkpoints, scene_.admin.id)
     assert error(agent.post(grants_path(checkpoints), json=body)) == (403, {"error": "mode_needs_instruction"})
     assert grant(checkpoints, scene_.admin.id)[0] == 200

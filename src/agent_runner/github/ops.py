@@ -490,6 +490,15 @@ def integer(value: object, maximum: int = MAX_GITHUB_ID) -> int:
     return value
 
 
+def repo_id(repository: object) -> int | None:
+    """GitHub's immutable ID of a repository object of an answer (`id`), None where the answer names none: a name can
+    change, the ID never (`contexts.store.pull_of_branch`)."""
+    found = repository.get("id") if isinstance(repository, dict) else None
+    if not isinstance(found, int) or isinstance(found, bool) or not 1 <= found <= MAX_GITHUB_ID:
+        return None
+    return found
+
+
 def obj(value: object) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise invalid()

@@ -1408,7 +1408,7 @@ Work for a workgroup, a task or a person passes the decision before it starts an
 - A merge grant and a merge order name person, repository and base; the workgroup column stays as the place of origin and no longer decides.
   They have effect only while the person may write to the repository by the same decision.
   Every open one is kept: the same person, repository and base in two workgroups become one with the later end, and the proposal names each whose effect gets wider.
-  Who may set a grant stays as it is: a merge manager, not every admin (`src/agent_hub/merging/managers.py`).
+  Who may set a grant stays as it is: an admin or a merge manager (`src/agent_hub/merging/managers.py`, ADR-1660, amendment of 2026-12-29).
 - Auto-merge of one pull request has one setting and one state per pull request (`hub.repository_pull_merge`); the setting per task (ADR-695) stays with the task.
 - Auto-merge takes a pull request only while at least one of its links belongs to a workgroup the repository is assigned to; a link of another workgroup neither starts nor holds it.
 - The responsible task of a pull request is chosen among the tasks of workgroups the repository is assigned to; when that assignment ends, the next linked task becomes responsible, or none.
@@ -1525,7 +1525,7 @@ The groups in short; the numbers in brackets are the notes below the table:
 | the other reads of a device (6) | device right | RA-06: the session's workgroup; without a session the workgroups of the device |
 | `/v1/device/github-events` | platform devices, sealed | the same devices, with the filter Device |
 | `/v1/tasks/{task}/glance` and other task views | `task:read` | the task's workgroup; links to repositories not released any more keep number and state "not released" |
-| writes of a workgroup that answer with a link or its auto-merge (7) | `wg:write` | RA-06: filter Task, so facts about the pull request only while its repository is assigned |
+| writes of a workgroup that answer with a link or its auto-merge (7) | `wg:write`, for the auto-merge also `org:admin` | RA-06: filter Task, so facts about the pull request only while its repository is assigned |
 | `PUT /v1/workgroups/{wg}/merge-constraints` | `wg:write` | no filter; decides nothing from RA-05 on, removed by RA-10 |
 | writes of a to-do, `POST /v1/tasks/{task}/todos` and below it `/done`, `/drop`, `/reopen` | `task:write` | the task's workgroup; without the assignment `404` as for an unknown pull request |
 | task lists, boards, backlog, session starts, attention, milestones, main agents and their counts (8) | as today | filter Task and Count; a milestone's state and figures are those of the reach (section 2.17) |
@@ -2128,7 +2128,7 @@ Its first use after the cutover is held and can be released in one step.
 - The revert is deployed only while the first two queries are 0.
 - `hub.auto_merge_state` is stale after the time without writes.
   So the migration of the revert writes state, reason, both keys, attempt and refusals of `hub.repository_pull_merge` back to the row of each live link (`repository_off` becomes `workgroup_off`); a running attempt and the refused ones are not forgotten.
-- A grant that was ended as a double (section 2.14) stays ended; the revert's description names them, and a merge manager sets them again.
+- A grant that was ended as a double (section 2.14) stays ended; the revert's description names them, and an admin or a merge manager sets them again.
 
 **RA-07**
 

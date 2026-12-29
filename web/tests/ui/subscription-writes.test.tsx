@@ -1942,7 +1942,7 @@ describe('the form "Use"', () => {
     },
   );
 
-  it.each(FURTHER)('opens without a choice for the one of the own sessions ($provider)', async (one) => {
+  it.each(FURTHER)('opens with the own sessions chosen for the one that serves them ($provider)', async (one) => {
     const w = await manageWorld();
     const item: Subscription = {
       id: one.id,
@@ -1963,13 +1963,14 @@ describe('the form "Use"', () => {
     const found = await act(one.id, 'use');
     expect(found.getByTestId('subuse.own')).toBeVisible();
     expect(found.getByTestId('subuse.measure')).not.toBeChecked();
-    expect(found.getByTestId('subuse.shared')).not.toBeChecked();
+    expect(found.getByTestId('subuse.shared')).toBeChecked();
+    expect(found.getByTestId('subuse.own-sessions')).toBeChecked();
     expect(found.getByTestId('subuse.save')).toBeDisabled();
   });
 
   const TOO_MANY = {
-    en: 'At most 50 organizations can use a subscription, counting the ones another device added meanwhile. Nothing was saved. Close the use, open it again and choose fewer.',
-    de: 'Höchstens 50 Organisationen können ein Abo nutzen, mitgezählt die, die ein anderes Gerät inzwischen hinzugefügt hat. Es wurde nichts gespeichert. Schliesse die Verwendung, öffne sie erneut und wähle weniger aus.',
+    en: 'At most 50 places can use a subscription: organizations, and your own sessions count as one. The ones another device added meanwhile are counted. Nothing was saved. Close the use, open it again and choose fewer.',
+    de: 'Höchstens 50 Orte können ein Abo nutzen: Organisationen, und deine eigenen Sessions zählen als einer. Mitgezählt sind die, die ein anderes Gerät inzwischen hinzugefügt hat. Es wurde nichts gespeichert. Schliesse die Verwendung, öffne sie erneut und wähle weniger aus.',
   } as const;
   const some = (count: number) =>
     Array.from({ length: count }, (_, n) => `0190f000-0000-7000-8000-${(n + 1).toString(16).padStart(12, '0')}`);

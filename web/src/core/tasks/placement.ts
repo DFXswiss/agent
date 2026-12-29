@@ -19,7 +19,7 @@ import { isTaskRow, putTasks, type SessionRow, type TaskRow } from '../store/sli
 import { type Capacity, isCapacity } from '../org/devices';
 import { withNameHint } from '../org/name-hint';
 import type { TasksContext } from './pull';
-import { outdatedVms, upgradeOf, type VmUpgrade } from './vmswitch';
+import { upgradeOf, type VmUpgrade } from './vmswitch';
 import { checkVmSize } from '../vmsize';
 
 /** A chosen device and optionally one of its VMs (`null` VM = any VM of the device). */
@@ -62,8 +62,9 @@ export interface WorkgroupDevices {
   /** The cores of the workgroup's session VM (`session_vm_cpus`, ADR-1085 D5) as the hub sends them; null from an
    *  older hub or for a malformed value. */
   readonly sessionVmCpus: number | null;
-  /** How many outdated VMs the workgroup has: more than `devices` names in an answer to `outdated`. */
-  readonly outdatedTotal: number;
+  /** How many outdated VMs the workgroup has as the hub says it in an answer to `outdated`, more than `devices` names;
+   *  null in any other answer: this client counts nothing (KONZEPT E-101). */
+  readonly outdatedTotal: number | null;
 }
 
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
@@ -118,7 +119,7 @@ export async function loadWorkgroupDevices(
     stale: body.default_stale === true,
     vmPerTask: body.vm_per_task === true,
     sessionVmCpus: count(body.session_vm_cpus) && body.session_vm_cpus > 0 ? body.session_vm_cpus : null,
-    outdatedTotal: count(body.outdated_total) ? body.outdated_total : outdatedVms(devices).length,
+    outdatedTotal: count(body.outdated_total) ? body.outdated_total : null,
   };
 }
 

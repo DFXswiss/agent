@@ -1112,7 +1112,7 @@ def test_a_row_written_anew_with_the_copys_number_is_served_anew(watch: Watch, m
     assert (copy.seq, copy.built_at) == (held.seq, built_at)
 
 
-@pytest.mark.parametrize("form", [0, 2])
+@pytest.mark.parametrize("form", [0, fleet_store.FORM - 1])
 def test_an_answer_of_another_form_is_never_served(watch: Watch, monkeypatch: pytest.MonkeyPatch, form: int) -> None:
     """After a release that changed the fields, the row still holds the answer of the release before (its form is
     another one). While the start build is pending or failed, a reader gets `503 unavailable` with `Retry-After: 1`,
@@ -1151,8 +1151,9 @@ def test_the_release_before_never_reads_an_answer_with_the_usable_devices(
     assert "usable" in read(reader)["summary"]
     settled(reader)
     monkeypatch.setattr(fleet_store.Builds, "ask", lambda _self: None)
-    assert fleet_store.READ_SQL.count("f.form = 3") == 1
-    monkeypatch.setattr(fleet_store, "READ_SQL", fleet_store.READ_SQL.replace("f.form = 3", "f.form = 2"))
+    own = f"f.form = {fleet_store.FORM}"
+    assert fleet_store.READ_SQL.count(own) == 1
+    monkeypatch.setattr(fleet_store, "READ_SQL", fleet_store.READ_SQL.replace(own, "f.form = 2"))
     closed(watch, reader, watch.own.id)
     assert reader.browser.get(ROUTE).status_code == 503
 

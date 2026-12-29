@@ -41,6 +41,42 @@ def test_merged_adds_the_deltas_and_keeps_the_newest_fields() -> None:
     }
 
 
+def _part(at: str, tokens: int) -> dict[str, Any]:
+    return {"at": at, "delta": {"requests": 1, "input_tokens": tokens}}
+
+
+def _named(at: str, tokens: int) -> dict[str, Any]:
+    return {**_part(at, tokens), "session_id": "s", "subscription_id": "r", "parts": [_part(at, tokens)]}
+
+
+def test_a_merged_item_names_each_request_the_hub_judges_on_its_own() -> None:
+    first, second = "2026-12-29T18:00:01.000Z", "2026-12-29T18:00:04.000Z"
+    old, new = _named(first, 5), _named(second, 7)
+    assert merge.mergeable(old, new)
+    found = merge.merged(old, new)
+    assert (found["at"], found["delta"]) == (second, {"requests": 2, "input_tokens": 12})
+    assert found["parts"] == [_part(first, 5), _part(second, 7)]
+    plain = {name: value for name, value in found.items() if name != "parts"}
+    for state, written in (
+        (None, found),  # before the first device state
+        ({"subscriptions": {"usage_parts": True}}, found),
+        ({"subscriptions": {}}, plain),  # a hub from before them, for example after its way back
+    ):
+        env = SimpleNamespace(desired=state)
+        assert merge._written(env, found) == written
+        assert merge._written(env, old) == {**_part(first, 5), "session_id": "s", "subscription_id": "r"}  # one request
+
+
+def test_an_item_with_parts_merges_only_with_its_like_and_has_a_bound() -> None:
+    at = "2026-12-29T18:00:01.000Z"
+    named, plain = _named(at, 5), {**_part(at, 5), "session_id": "s", "subscription_id": "r"}
+    assert not merge.mergeable(plain, named)  # a pending item from before the hub took parts
+    assert not merge.mergeable(named, plain)
+    full = {**named, "parts": [_part(at, 1)] * merge.MAX_PARTS}
+    assert not merge.mergeable(full, named)
+    assert merge.mergeable({**full, "parts": full["parts"][1:]}, named)
+
+
 async def pending(env: Env) -> list[tuple[str, dict[str, Any], float]]:
     async with env.pool.connection() as conn:
         cur = await conn.execute("SELECT session_id::text, item, first_wall FROM runner.usage_pending")

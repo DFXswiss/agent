@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import os
 import re
 import stat
@@ -181,9 +182,31 @@ def test_a_result_keeps_only_its_references_in_plaintext() -> None:
     assert records.references("dfx.debug", {"rows": [{"id": 1}]}) == {}
     branch = {"branch": "work", "sha": "b" * 40, "fork": "me/r"}
     assert records.references("github.create_branch", branch) == branch
-    # of a push only the commit SHA (`contexts.involvement.head_of`); the rest of its result stays sealed
+    # of a push only the commit SHA (`contexts.involvement.head_of`) and the fork it moved (`involvement.target`); the
+    # rest of its result stays sealed
     push = {"branch": "work", "sha": "c" * 40, "url": "https://github.com/o/r", "commits": [{"sha": "c" * 40}]}
     assert records.references("github.push", push) == {"sha": "c" * 40}
+    assert records.references("github.push", {**push, "fork": "me/r"}) == {"sha": "c" * 40, "fork": "me/r"}
+
+
+def test_the_id_of_the_heads_repository_stays_in_the_plain_column_alone() -> None:
+    """`head_repo_id` (`records.DEVICE_ONLY`, Review 2 of #4423): the plain `result` column keeps it for the five types
+    `contexts.store.pull_of_branch` matches by it where both sides name one; the session's answer, the event and the
+    sealed result never name it (`records.stripped`), so no contract and no older guest, hub or runner sees a key it
+    does not know."""
+    for kind in (
+        "github.push",
+        "github.rebase",
+        "github.create_pull_request",
+        "github.get_pull_request",
+        "github.merge_base",
+    ):
+        assert records.references(kind, {"head_repo_id": 42, "title": "t"}) == {"head_repo_id": 42}
+    pull = {"number": 7, "url": "https://github.com/o/r/pull/7", "id": 9, "draft": True, "head_repo_id": 42}
+    assert records.stripped(pull) == {"number": 7, "url": "https://github.com/o/r/pull/7", "id": 9, "draft": True}
+    assert records.shaped("github.create_pull_request", records.stripped(pull))
+    assert not records.shaped("github.create_pull_request", pull)  # why an older runner must never see it
+    assert records.references("github.comment", {"head_repo_id": 42}) == {}
 
 
 # `result->>'key'`, `result->'key'`, `result ? 'key'` (also with a table alias) in the runner's SQL
@@ -207,16 +230,20 @@ def test_every_result_key_the_runner_reads_in_sql_is_kept_in_plaintext() -> None
 def test_every_result_key_the_involvement_reads_is_kept_in_plaintext() -> None:
     """`contexts.involvement` reads the plain `result` column of its operations (`contexts.store.involvement_work`):
     each key it reads is kept for its type, so an up-to-date `github.merge_base` stays no involvement (Review 2 of
-    16fe066e)."""
+    16fe066e). `involvement.written` reads the whole result of the `succeeded` transition instead, never the column."""
     read = {
         ("github.create_pull_request", "number"),
         ("github.create_pull_request", "existing"),
         ("github.rebase", "upstream"),
+        ("github.push", "fork"),  # `involvement._branched`: the repository the push moved, by its name
+        ("github.push", "head_repo_id"),  # the same by its GitHub ID, which decides where both sides name one
+        ("github.rebase", "head_repo_id"),  # the same (Review 2 of #4423)
         ("github.push", "sha"),  # `involvement.head_of`
         ("github.rebase", "new_sha"),  # `involvement.head_of`
         *((kind, "up_to_date") for kind in involvement.UNMOVED),
     }
-    source = Path(involvement.__file__).read_text(encoding="utf-8")
+    readers = (involvement.target, involvement._branched, involvement.head_of, involvement.register)
+    source = "".join(inspect.getsource(reader) for reader in readers)
     assert set(re.findall(r'result\.get\("([a-z_]+)"\)', source)) == {key for _kind, key in read}
     assert sorted(pair for pair in read if pair[1] not in records.REFERENCES.get(pair[0], ())) == []
     assert records.references("github.merge_base", {"branch": "b", "up_to_date": True, "conflicts": []}) == {

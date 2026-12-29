@@ -293,6 +293,7 @@ A write is marked **WRITE** in the endpoint column.
 | R-137 | src/agent_runner/install/build.py | fetch_input | web | `GET` of a pinned input's address, for some inputs a release download on `github.com` | Build of the device package | Once per input and digest; kept in the build cache. | no lane, no budget, unauthenticated | A pinned build input, checked against its SHA-256. | None; pinned by digest. |
 | R-138 | src/agent_runner/install/hosttools.py | _install | web | `GET` of a pinned tool's address, a release download on `github.com` for one tool | Host tool installation on a device | Once per tool and digest; none while the tool is installed. | no lane, no budget, unauthenticated | A pinned program archive, checked against its SHA-256. | None; pinned by digest. |
 | R-139 | src/agent_runner/vaultuse/web.py | send | web | One HTTPS request to the address the vault item names, possibly a GitHub host | Operation `web.request` of a session | Once per operation; never cached. | no lane, no budget of the platform | The answer handed to the session, note 17. | The session's own business. |
+| R-140 | src/agent_runner/github/push.py | _compare | REST | `GET /repos/{r}/compare/{default}...{sha}` | Push not to a fork: the head proof's boundary walk (ADR-695) | Once per push; fallback (note 24). | write, `github.push`, core | The commits ahead of the default branch, their parents and its head. | Now; the default branch moves. |
 
 Removed by #2106 (2026-12-22): R-115 and R-117 are gone with `checks_rule.py`, and R-116 `automerge.trusted_config` has no caller in `src` any more; its removal is a follow-up.
 
@@ -323,7 +324,7 @@ Notes:
 2. `mint` is a `POST`, so it is in the write lane and always admitted, but it does not mark the step as writing, because its path names no repository and it carries no absolute URL (`client.request`).
 3. The scan runs only when the task owner's primary record does not sign and no explicit choice or default applies; `SCANS` keeps one result per pre-check.
 4. `precheck.repo_access` is the pre-check of get_pull_request, create_branch, list_issues, get_issue, list_pull_requests, list_reviews, get_checks, list_commits and get_job_logs, and the first step of `text_gate.checked` and `text_gate.issue_checked`.
-5. `BriefPull` asks for `number title state isDraft url mergeable mergeStateStatus headRefName headRefOid baseRefName baseRefOid` and, of the last commit, `oid`, the newest check runs of its check suites (`status conclusion`) and its status contexts (`context state`).
+5. `BriefPull` asks for `number title state isDraft url mergeable mergeStateStatus headRefName headRefOid headRepository { databaseId } baseRefName baseRefOid` and, of the last commit, `oid`, the newest check runs of its check suites (`status conclusion`) and its status contexts (`context state`).
 6. `review_rule.read_sync` reads through `approval_gate.GateApi`: `pulls/{n}` (`fetch_pull`), `issues/{n}/comments`, `pulls/{n}/files`, `contents/REVIEW.md?ref=<base sha>`, `commits/<head>` and `compare/<sha>...<sha>` per declared ancestor.
 7. For a carry of visual baselines (`a38_visual.cover`) the reads of note 6 gain `commits/<head>`, `git/trees/<sha>`, `collaborators/<login>/permission` and `git/blobs/<sha>`.
 8. `GateApi.request` routes a `POST /graphql` of the guard to `client.graphql_read`; the review thread query `_load_threads` (`agent_cli/a38_review.py:1907`) is not on the path of `check_comment` or `read_sync`.
@@ -862,6 +863,7 @@ The column Package names the work package of ADR-2032 section 9; `-` marks a row
 | R-137 | `c-content` | Content: a pinned build input. | The download once per input and digest. | - |
 | R-138 | `c-content` | Content: a pinned program archive. | The download once per tool and digest. | - |
 | R-139 | `c-content` | A session's own request with a released credential: outside the plan. | The request of the session. | - |
+| R-140 | `c-content` | Content: the commit graph ahead of the default branch, which the Git protocol carries without a counted request. | The compare once per push, only when the Git protocol does not answer. | - |
 
 ### Notes on the verdicts
 

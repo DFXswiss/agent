@@ -288,6 +288,11 @@
           "const": true,
           "description": "JOB-DISK: this hub takes the disk record of a job in the item job_memory; the runner asks its work VMs for it and names disk only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
+        "work_start_scope": {
+          "type": "boolean",
+          "const": true,
+          "description": "ML-18-PLACED-VM-SCOPE: this hub takes the scope of a work start (POST /v1/device/work-start, scope) and names it in work_placements; the runner names scope only while the device state carries this field, sends a request once more without it when a hub refuses the field (request_invalid) and names it again with the next request, and as a target takes an order without scope for an ordinary work VM only then"
+        },
         "review2_models": {
           "type": "object",
           "maxProperties": 64,
@@ -1332,6 +1337,11 @@
               "const": true,
               "description": "contract change USAGE-SERVED-BY, ADR-103 section 1: the hub accepts usage.subscription_unknown; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and the runner then leaves the field out"
             },
+            "usage_parts": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change USAGE-PARTS: the hub accepts usage.parts; sent by every hub of that change, whatever its switches; absent from an older hub, and the runner then leaves the field out"
+            },
             "primary_renewal": {
               "type": "boolean",
               "const": true,
@@ -1365,7 +1375,7 @@
                   },
                   "orgs": {
                     "type": "array",
-                    "description": "ADR-788: the organizations the device serves whose sessions may use the subscription by the one rule of the list GET /v1/me/subscriptions and of the placement, sorted; the runner uses it only for a session of one of them (and only while the sealed use allows that organization as well); a row without it releases nothing",
+                    "description": "ADR-788: the organizations the device serves whose sessions may use the subscription by the one rule of the list GET /v1/me/subscriptions and of the placement, sorted; the runner uses it only for a session of one of them (and only while the sealed use allows that organization as well); a row without it releases nothing. To a device that announced subscriptions.own also the ID of the owner, when a person uses the record for the own sessions (ADR-1882, amendment of 2026-12-28): the runner then uses it for every session of that person, while the sealed use names the person as well",
                     "items": {
                       "$ref": "../common.json#/$defs/uuid"
                     },
@@ -1389,7 +1399,7 @@
                 "additionalProperties": false
               },
               "minItems": 0,
-              "maxItems": 10000
+              "maxItems": 100000
             }
           },
           "required": [
@@ -2159,6 +2169,16 @@
               "resumed_at": {
                 "$ref": "../common.json#/$defs/time",
                 "description": "Only once the VM was resumed (contracts/changes/ML-18-STOPPED-PLACEMENTS.md): the newest resume, which the device names in its reports of the VM it started for it"
+              },
+              "scope": {
+                "type": "string",
+                "enum": [
+                  "task",
+                  "session",
+                  "browser",
+                  "run"
+                ],
+                "description": "Only where the source named it with the work start (contracts/changes/ML-18-PLACED-VM-SCOPE.md): run is the test VM of one test.run, which the device holds to the bound of its test VMs and samples with the purpose test_run; every other scope, and no scope from a hub that sends work_start_scope, is an ordinary work VM, which the device holds to the cap of work_max_cpus and the bound of its work VMs"
               }
             },
             "required": [

@@ -783,6 +783,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "pull_person_wait": ("entity", "at most one per pull request the hub keeps, an ended one kept (E-66)"),
         "core_merge_rule": ("entity", "at most 100 per org: when the hub merges, one per repository and base"),
         "org_merge_owner": ("entity", "at most 100 per org: whose pull requests the hub merges at once (E-66)"),
+        "core_head_write": ("record", "one per succeeded push or rebase in a core repository: its head (ADR-695)"),
+        "core_default_head": (
+            "record",
+            "one per delivered push to a listed core repository's default branch, append-only (ADR-695); a second"
+            " copy of the newest push adds none",
+        ),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "release_todos_due": (

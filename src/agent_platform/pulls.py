@@ -170,7 +170,10 @@ AUTO_MERGE_CLASS_REASONS = (
 )
 """`auto_merge_class_reason` of contracts/api/objects.json (ADR-1276 and its correction of 2026-12-16): why a head is in
 no class, also why the class its pull request declares does not hold."""
-_ASKED = "a person with a merge grant asks for the merge (pr merge), or an admin sets a merge order (wg merge-orders)"
+_ASKED = (
+    "an admin or a person with a merge grant asks for the merge (pr merge), or an admin sets a merge order"
+    " (wg merge-orders)"
+)
 AUTO_MERGE_PERSON = {
     "not_admin": f"the hub could not confirm that a task of an admin created it: {_ASKED}",
     "not_eligible": _ASKED,

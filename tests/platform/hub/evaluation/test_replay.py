@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from importlib.resources import files
 from typing import Any
 from uuid import UUID
 
@@ -21,6 +22,12 @@ from tests.platform.hub.conftest import HubDatabase, hub_environ
 Connection = psycopg.Connection[Any]
 ORG = UUID("01930000-0000-7000-8000-000000000002")
 A, B = "a" * 40, "b" * 40
+DECISION, BLOCKERS_TOTAL = "20261222132748_e93_pull_decision", "20261229125830_decision_blockers_total"
+"""The migrations of the stored decision and of the number of its blockers."""
+
+
+def _migration(stem: str) -> str:
+    return files("agent_hub.db").joinpath("migrations", f"{stem}.sql").read_text(encoding="utf-8")
 
 
 def _now() -> datetime:
@@ -209,6 +216,54 @@ def test_the_pages_answer_the_same_as_one_read(owner: Connection, writer: Connec
     assert whole.counts == {"pulls": 6, "merged_same_head": 6}
     assert _report(writer, page=1) == whole
     assert _report(writer, page=2) == whole
+
+
+def _undo_blockers_total(owner: Connection) -> None:
+    """The table as it was before the migration `BLOCKERS_TOTAL`: no column, no trigger that counts, and the history
+    trigger of the migration that created the table."""
+    owner.execute("DROP TRIGGER core_pull_decision_blockers_total ON hub.core_pull_decision")
+    owner.execute("DROP FUNCTION hub.core_pull_decision_blockers_total()")
+    owner.execute("DROP TRIGGER core_pull_decision_history ON hub.core_pull_decision")
+    owner.execute("ALTER TABLE hub.core_pull_decision DROP COLUMN blockers_total")
+    kept = "CREATE TRIGGER core_pull_decision_history "
+    owner.execute(kept + _migration(DECISION).split(kept, 1)[1].split(";", 1)[0])
+
+
+@pytest.mark.parametrize("bumped", [True, False])
+def test_the_fill_of_the_number_of_blockers_is_no_decision(owner: Connection, writer: Connection, bumped: bool) -> None:
+    """The migration `BLOCKERS_TOTAL` itself over decisions stored before it: each row gets its number, nothing else of
+    it moves, no version is kept and the report stays the same. Without the column among the bump columns of the history
+    trigger (`bumped` false) the same fill keeps a version of every row, so this test sees one."""
+    _undo_blockers_total(owner)
+    repo = _repo(owner)
+    for number in (7, 8, 9):
+        _pull(owner, repo, number)
+    _decide(owner, repo, 7, (A, A, "wait", ["draft", "checks"]), (A, A, "wait", ["draft"]))
+    _decide(owner, repo, 8, (A, A, "wait", ["review1", "checks", "draft"]))
+    _decide(owner, repo, 9, (A, A, "merge", []))
+    since = _now() - timedelta(days=1)
+
+    def stored() -> tuple[Any, Any, replay.Report]:
+        rows = "SELECT to_jsonb(d) - 'blockers_total' FROM hub.core_pull_decision d ORDER BY number"
+        history = "SELECT to_jsonb(h) FROM hub.row_history h WHERE table_name = 'core_pull_decision' ORDER BY id"
+        with writer.transaction():
+            found = replay.report(writer, since)
+        return owner.execute(rows).fetchall(), owner.execute(history).fetchall(), found
+
+    rows, history, found = stored()
+    assert len(history) == 1  # the decision of 7 that its second one replaced
+    assert found.counts == {"pulls": 3, "not_merged": 2}
+    text = _migration(BLOCKERS_TOTAL)
+    listed = ",source_changed_at,blockers_total'"
+    assert text.count(listed) == 1
+    owner.execute(text if bumped else text.replace(listed, ",source_changed_at'"))
+    totals = owner.execute("SELECT number, blockers_total FROM hub.core_pull_decision ORDER BY number").fetchall()
+    assert totals == [(7, 1), (8, 3), (9, 0)]
+    after = stored()
+    assert after[0] == rows
+    assert len(after[1]) == len(history) + (0 if bumped else 3)
+    if bumped:
+        assert after == (rows, history, found)
 
 
 def test_the_command_prints_the_lines_and_fails_on_an_open_blocker(

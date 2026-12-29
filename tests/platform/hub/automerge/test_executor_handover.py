@@ -829,7 +829,8 @@ def test_the_hand_over_waits_for_the_workgroups_kept_constraints(monkeypatch: py
 def test_the_hand_over_reads_the_organizations_of_the_wired_token_source(monkeypatch: pytest.MonkeyPatch) -> None:
     """#1751 with ADR-1778: auto-merge hands over only the organizations the executor's one token source
     (`merging.jobs.source_of`) can give a writer's token for now - the shared provider's own `organizations`, else the
-    organization of its own installation with `writer=yes` -, and nothing without a source."""
+    organization of its own installation with `writer=yes` -, and nothing without a source. The grant of `workflows`
+    is watched only on the shared provider's path (`policy.grant_watched`, Review 2 of #4187 at 515e2272)."""
     monkeypatch.setattr(merge_engine, "WORKGROUP_CRITERIA", lambda _connection, _request: None)
     on = installation.config(Switches("prd", frozenset({MERGE_EXECUTOR, MERGE_CRITERIA_HUB})))
     ready = [frozenset({"0193002d-0000-7000-8000-0000000000AA"})]
@@ -838,13 +839,18 @@ def test_the_hand_over_reads_the_organizations_of_the_wired_token_source(monkeyp
     )
     app._merging_started(SimpleNamespace(github_tokens=provider), cast(Any, on), run_jobs=False)
     assert policy.hand_over_orgs() == frozenset({"0193002d-0000-7000-8000-0000000000aa"})
+    # the job of the shared provider watches the grant of `workflows` (Review 2 of #4187 at 515e2272)
+    assert policy.grant_watched() is True
     ready[0] = frozenset()  # the provider is not ready: no organization is handed over, read per report
     assert policy.hand_over_orgs() == frozenset()
     writer = installation.config(on.features, github_writer=True)
     app._merging_started(SimpleNamespace(), cast(Any, writer), run_jobs=False)
     assert policy.hand_over_orgs() == frozenset({installation.ORG_A})
+    assert policy.grant_watched() is False  # the organization's own installation: nothing watches the grant
     assert merging_jobs.writable_of(SimpleNamespace(), on) is None  # no token source
+    app._merging_started(SimpleNamespace(github_tokens=provider), cast(Any, on), run_jobs=False)
     app._merging_stopped(installed=False)
+    assert policy.grant_watched() is False
 
 
 def test_the_start_names_a_missing_writer_once(caplog: pytest.LogCaptureFixture) -> None:

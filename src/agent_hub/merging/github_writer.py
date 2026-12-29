@@ -58,7 +58,14 @@ Agent (the owner's decision of 2026-12-19, superseding a separate merge App of A
   the pull request waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that
   before it ends an enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
 - **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
-  else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
+  else None; merged at the pinned head without a valid merge commit is `WriterError` `invalid_answer`, never "not
+  merged". A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`). The executor
+  reads it only before a further write of a request and in its looks at the merge queue, never after a refusal
+  (`executor._record`, KONZEPT E-93).
+- **Why GitHub refused** (ADR-1660 section 4, addendum of 2026-12-29): every answer that is GitHub's refusal of the
+  merge call or of the enqueue - also a moved base, which stays `unclear` - carries GitHub's HTTP status and one class
+  of `CAUSES` by GitHub's own words (`refusal_cause`, `enqueue_cause`) in `Written.status` and `Written.cause`, which
+  the executor keeps in the request's audit row. GitHub's text is never kept, and no decision reads either.
 
 - **The organization's scope** (ADR-1778): the writer acts only for the organization whose installation the provider
   holds and only on the repositories that organization authorized (`access`, `agent_hub.github_access`); a request
@@ -171,6 +178,44 @@ UNCLEAR = "unclear"
 request's state read (Review 2 of #4187 at 0e71c55e)."""
 ENQUEUED_CLASS = "enqueued"
 """The class of an enqueue answer that is GitHub's queue entry without any error (`enqueue_class`)."""
+CAUSES = (
+    "workflows",
+    "queue",
+    "draft",
+    "head_moved",
+    "base_moved",
+    "review_required",
+    "required_check",
+    "merge_method",
+    "not_mergeable",
+    "forbidden",
+    "not_found",
+    "silent",
+    "other",
+)
+"""The closed list of the classes of GitHub's refusal of a merge or an enqueue (`refusal_cause`), which the executor
+keeps with GitHub's HTTP status in the request's audit row (`github_cause`, `contracts/audit/pr.merge_request.json`):
+visible only, no decision reads it. GitHub's text itself is never kept (it may name a file or a branch)."""
+_CAUSE_WORDS: tuple[tuple[str, str], ...] = (
+    ("`workflows` permission", "workflows"),
+    (QUEUE, "queue"),
+    ("draft", "draft"),
+    ("head branch was modified", "head_moved"),
+    (BASE_MOVED, "base_moved"),
+    ("review", "review_required"),
+    ("status check", "required_check"),
+    ("not allowed", "merge_method"),
+    ("not mergeable", "not_mergeable"),
+)
+"""GitHub's words of each class (`refusal_cause`), compared in this order with its message in lower case: the words of
+a moved head or base come before `review`, as GitHub's text of both asks to review and try again."""
+_CAUSE_KINDS: dict[int | str, str] = {
+    403: "forbidden",
+    404: "not_found",
+    "FORBIDDEN": "forbidden",
+    "NOT_FOUND": "not_found",
+}
+"""The class of a message none of `_CAUSE_WORDS` names, by GitHub's GraphQL error type or its HTTP status."""
 
 assert TIMEOUT_SECONDS < ANSWER_SECONDS
 
@@ -339,14 +384,20 @@ class AppWriter:
             raise WriterError(SCOPE_UNKNOWN if permitted is None else SCOPE_REFUSED)
 
     def merged_at(self, request: Pinned) -> str | None:
+        """The merge commit when GitHub says the pull request is merged at the pinned head (module docstring, "The
+        read"), None when it says it is not merged there. An answer that says merged at the pinned head without a valid
+        merge commit tells nothing (Review 2 of #4187 at 515e2272): `WriterError` `invalid_answer`, so no caller takes
+        it for "not merged" and records a refusal of a merged pull request."""
         self._scoped(request)
         body = _json(self._read("GET", f"/repos/{request.repo}/pulls/{request.number}", request))
         head = body.get("head")
         head_sha = head.get("sha") if isinstance(head, dict) else None
+        if body.get("merged") is not True or head_sha != request.head_sha:
+            return None
         sha = body.get("merge_commit_sha")
-        if body.get("merged") is True and head_sha == request.head_sha and isinstance(sha, str) and SHA.fullmatch(sha):
-            return sha
-        return None
+        if not (isinstance(sha, str) and SHA.fullmatch(sha)):
+            raise WriterError("invalid_answer")
+        return sha
 
     def _graphql(
         self, query: str, variables: dict[str, Any], request: Pinned, scope: Mapping[str, str]
@@ -474,19 +525,20 @@ class AppWriter:
             return Written("unclear", code="timeout")
         return self._answered(request, method, answer, scope)
 
-    def _again(self, request: Pinned, write: Callable[[Mapping[str, str]], Written]) -> Written:
+    def _again(self, request: Pinned, write: Callable[[Mapping[str, str]], Written], status: int | None) -> Written:
         """The one write more with `WORKFLOWS` after GitHub refused the write with `WRITE` for the missing permission
         `workflows` (module docstring): `write` once with that token at the same pinned head, which never leads to a
         further one. The token is asked exactly where the write is sent (`_call`, also its second ask after a `401`),
         never in a check before it: when the source refuses it there (`TokenRefused`, the write was not sent) it is
         `policy.WORKFLOWS_REFUSED` for a refusal for good (`WORKFLOWS_TOKEN_REFUSALS`; the first write's token of
-        `WRITE` was given) and `unclear` with its code for a passing one - nothing written either way."""
+        `WRITE` was given) and `unclear` with its code for a passing one - nothing written either way; both keep the
+        first write's refusal (`status`, the class `workflows`), the last word GitHub said."""
         try:
             return write(WORKFLOWS)
         except TokenRefused as refused:
             if refused.code in WORKFLOWS_TOKEN_REFUSALS:
-                return Written("refused", code=WORKFLOWS_REFUSED)
-            return Written("unclear", code=refused.code)
+                return Written("refused", code=WORKFLOWS_REFUSED, status=status, cause="workflows")
+            return Written("unclear", code=refused.code, status=status, cause="workflows")
 
     def _chosen(self, request: Pinned) -> tuple[Mapping[str, str], tuple[str, str | None] | None] | Written:
         """The permissions the merge call is written with, by the three states of `Pinned.workflows` (module
@@ -521,24 +573,30 @@ class AppWriter:
         (`_again`), after one with `WORKFLOWS` `policy.WORKFLOWS_REFUSED`; the merge queue's refusal - the enqueue
         (`_enqueue`); another refusal - `refused`; and `unclear`, which writes nothing more and records nothing: the
         executor reads the pull request's merge state before any later write (`executor._retried`)."""
-        classed = merge_class(answer.status_code, _json_or_empty(answer), rate_limited=_rate_limited(answer))
+        body = _json_or_empty(answer)
+        classed = merge_class(answer.status_code, body, rate_limited=_rate_limited(answer))
         if classed.kind == MERGED:
             return Written("merged", merge_sha=classed.code)
+        # GitHub's refusal keeps its status and class (`refusal_cause`), also a moved base, which stays unclear
+        refused = classed.kind in (LACKING, REFUSAL) or classed.code == "base_moved"
+        status = answer.status_code if refused else None
+        cause = refusal_cause(answer.status_code, body.get("message")) if refused else None
         if classed.kind == LACKING:
             if scope is WRITE:
-                return self._again(request, lambda wider: self._put(request, method, wider))
-            return Written("refused", code=WORKFLOWS_REFUSED)
+                return self._again(request, lambda wider: self._put(request, method, wider), status)
+            return Written("refused", code=WORKFLOWS_REFUSED, status=status, cause=cause)
         if classed.kind == QUEUED:
             return self._enqueue(request, scope)
-        return Written("refused" if classed.kind == REFUSAL else "unclear", code=classed.code)
+        outcome = "refused" if classed.kind == REFUSAL else "unclear"
+        return Written(outcome, code=classed.code, status=status, cause=cause)
 
     def _enqueue(self, request: Pinned, scope: Mapping[str, str]) -> Written:
         try:
             pull = self._pull(request)
         except WriterError as error:
             return Written("unclear", code=error.code)  # nothing was sent yet
-        if pull is None:
-            return Written("refused", code="queue_pull_unknown")
+        if pull is None:  # GitHub's read answered the pull request unknown (`_pull`)
+            return Written("refused", code="queue_pull_unknown", status=200, cause="not_found")
         return Written("enqueued") if pull[1] is not None else self._send(request, pull[0], scope)
 
     def _send(self, request: Pinned, ident: str, scope: Mapping[str, str]) -> Written:
@@ -562,22 +620,41 @@ class AppWriter:
             return Written("enqueued")
         if classed == LACKING:  # only GitHub's unambiguous refusal: never one with enqueue data
             if scope is WRITE:
-                return self._again(request, lambda wider: self._send(request, ident, wider))
-            return Written("refused", code=WORKFLOWS_REFUSED)
-        return self._settled(request)
+                return self._again(request, lambda wider: self._send(request, ident, wider), 200)
+            return Written("refused", code=WORKFLOWS_REFUSED, status=200, cause="workflows")
+        return self._settled(request, done)
 
-    def _settled(self, request: Pinned) -> Written:
-        """The one read after an unclear enqueue answer (`_send`): `enqueued` when GitHub shows the pull request in the
-        queue, `refused` (`queue_refused`) when it shows it is not there - which the executor records only after it read
-        that the pull request is not merged (`executor._record`) -, `enqueued` with `unclear` when the read fails, which
-        the executor's look at enqueued requests settles."""
+    def _settled(self, request: Pinned, done: Mapping[str, Any]) -> Written:
+        """The one read after an unclear enqueue answer `done` (`_send`): `enqueued` when GitHub shows the pull request
+        in the queue, `refused` (`queue_refused`, with the class of `done`'s first error, `enqueue_cause`) when it shows
+        it is not there - which the executor records only after it read that the pull request is not merged
+        (`executor._record`) -, `enqueued` with `unclear` when the read fails, which the executor's look at enqueued
+        requests settles."""
         try:
             again = self._pull(request)
         except WriterError:
             return Written("enqueued", code="unclear")
         if again is not None and again[1] is not None:
             return Written("enqueued")
-        return Written("refused", code="queue_refused")
+        return Written("refused", code="queue_refused", status=200, cause=enqueue_cause(done))
+
+
+def refusal_cause(status: int, message: object, *, kind: object = None) -> str:
+    """The class of GitHub's refusal (`CAUSES`) by its own words: the first of `_CAUSE_WORDS` its message names, else
+    `forbidden` or `not_found` by the GraphQL error type `kind` or the HTTP `status`, else `other`; `silent` when GitHub
+    gave no message. Only for what is shown: the writer's decisions stay with `merge_class` and `enqueue_class`."""
+    if not isinstance(message, str) or not message.strip():
+        return "silent"
+    lowered = message.lower()
+    found = next((cause for words, cause in _CAUSE_WORDS if words in lowered), None)
+    return found or _CAUSE_KINDS.get(kind if isinstance(kind, str) else status, "other")
+
+
+def enqueue_cause(done: Mapping[str, Any]) -> str:
+    """`refusal_cause` of an answer to the enqueue mutation, by its first error (`silent` without one)."""
+    errors = done.get("errors")
+    first = errors[0] if isinstance(errors, list) and errors and isinstance(errors[0], dict) else {}
+    return refusal_cause(200, first.get("message"), kind=first.get("type"))
 
 
 def workflows_refusal(message: object, *, graphql: bool = False) -> bool:
@@ -693,9 +770,11 @@ def _enqueue_refusal(item: object) -> bool:
 
 
 def _merge_signs(body: Mapping[str, Any]) -> bool:
-    """Whether an answer of the merge call carries a sign of a merge: `merged` other than absent, null or false, or a
-    commit SHA (`sha`, `merge_commit_sha`); such an answer is never a refusal as a whole."""
-    if body.get("merged") not in (None, False):
+    """Whether an answer of the merge call carries a sign of a merge: `merged` other than absent, null or the literal
+    false - `0`, `0.0` or `""` are signs too, not false by equality (Review 2 of #4187 at 515e2272) -, or a commit SHA
+    (`sha`, `merge_commit_sha`); such an answer is never a refusal as a whole."""
+    merged = body.get("merged")
+    if merged is not None and merged is not False:
         return True
     return any(isinstance(body.get(name), str) and SHA.fullmatch(body[name]) for name in ("sha", "merge_commit_sha"))
 

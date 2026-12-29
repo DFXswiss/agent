@@ -75,6 +75,7 @@
   "vm-switch.how": "Eine VM mit arbeitender Session wird nie gewechselt. Eine VM mit pausierten Sessions wird erst gelöscht, wenn ihre neue VM angelegt ist; diese startet mit der nächsten Nachricht. Ohne pausierte Sessions legt die nächste Session der Workgroup die neue VM an.",
   "vm-switch.sessions": "Pausierte Sessions, die mitziehen: {count} ({ids})",
   "vm-switch.sessions.none": "Keine pausierte Session zieht mit.",
+  "vm-switch.sessions.unnumbered": "Pausierte Sessions, die mitziehen: {ids}",
   "vm-switch.without": "Gehen ohne den Stand dieser VM weiter (was dort seit ihrer letzten Sicherung geschah, geht verloren):",
   "vm-switch.without.saved": "Session {session}: ab ihrer Sicherung vom {time}",
   "vm-switch.without.fresh": "Session {session}: neu – sie liest die Nachrichten ihrer Aufgabe",
