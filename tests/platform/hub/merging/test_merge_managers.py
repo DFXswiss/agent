@@ -6,8 +6,9 @@ reason `not_merge_manager`; an ended manager loses the right at once and the gra
 tells a client whom the hub allows; the org audit filters by its target.
 
 Every admin of an organization has the same means (amendment of 2026-12-29): by the role alone, without an appointment,
-an active admin manages and asks the hub to merge into a base that is no release branch without a grant; the executor
-asks the same again right before the write. A release branch - `staging`, `main` or a name of the organization's own
+an active admin manages and asks the hub to merge into a base that is no release branch without a grant, in every
+workgroup that is not archived and without write access of their own; the executor asks the same again right before
+the write. A release branch - `staging`, `main` or a name of the organization's own
 list - still needs a grant, a member still needs one everywhere, and so does the session of an admin. Red on the old
 state: of two admins only the one with a row of `hub.merge_manager` could set a grant (`not_merge_manager` for the
 other), and an admin without a grant was refused `no_grant`."""
@@ -23,7 +24,7 @@ import pytest
 from agent_hub.audit import query
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.ids import uuid7
-from agent_hub.merging import managers, policy
+from agent_hub.merging import executor, managers, policy
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.device.support import Fleet
@@ -41,6 +42,7 @@ from tests.platform.hub.merging.support import (
     manage,
     managers_path,
     pull,
+    requests_path,
     session_client,
 )
 from tests.platform.hub.merging.test_executor import run, state
@@ -390,21 +392,127 @@ def test_without_the_list_of_release_branches_an_admin_needs_a_grant(
     assert ask(checkpoints, checkpoints.scene.admin, 86) == NO_GRANT
 
 
-@pytest.mark.parametrize("lost", ["role", "branch"])
-def test_an_admin_whose_right_ended_while_queued_merges_nothing(checkpoints: Checkpoints, lost: str) -> None:
-    """The executor asks again right before the write: the role is gone, or the base became a release branch."""
-    desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin
+def access(checkpoints: Checkpoints, person: str, level: str | None) -> None:
+    """The person's own access to the scene's workgroup: `read`, `write` or none."""
+    desk = checkpoints.outbox.desk
+    if level is None:
+        change = "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %s AND user_id = %s"
+        desk.execute(change, desk.wg, person)
+        return
+    desk.execute("UPDATE hub.wg_access SET access = %s WHERE wg_id = %s AND user_id = %s", level, desk.wg, person)
+
+
+def archive(checkpoints: Checkpoints) -> None:
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.wg SET is_default = false, archived_seq = created_seq + 1 WHERE id = %s", desk.wg)
+
+
+def lose(checkpoints: Checkpoints, person: str, lost: str) -> None:
+    """End what the merge request of the admin `person` stands on."""
+    desk = checkpoints.outbox.desk
+    if lost == "role":
+        role(checkpoints, person, "member")
+    elif lost == "membership":
+        change = "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s"
+        desk.execute(change, desk.org, person)
+    elif lost == "workgroup":
+        archive(checkpoints)
+    else:
+        desk.execute("UPDATE hub.org_release_branches SET branches = %s WHERE org_id = %s", ["develop"], desk.org)
+
+
+LOST = pytest.mark.parametrize("lost", ["role", "membership", "workgroup", "branch"])
+
+
+@LOST
+@pytest.mark.parametrize("level", ["write", None])
+def test_an_admin_whose_right_ended_while_queued_merges_nothing(
+    checkpoints: Checkpoints, lost: str, level: str | None
+) -> None:
+    """The executor asks again right before the write: the role or the membership is gone, the workgroup was archived,
+    or the base became a release branch, whether or not the admin has write access of their own."""
+    admin = checkpoints.scene.admin
     pull(checkpoints, 87)
     engine, writer = Engine(), Writer()
     policy.configure(assessor=engine)
-    made = ask(checkpoints, admin, 87)[1]
-    if lost == "role":
-        role(checkpoints, admin.id, "member")
-    else:
-        desk.execute("UPDATE hub.org_release_branches SET branches = %s WHERE org_id = %s", ["develop"], desk.org)
+    access(checkpoints, admin.id, level)
+    status, made = ask(checkpoints, admin, 87)
+    assert status == 200, made
+    lose(checkpoints, admin.id, lost)
     run(checkpoints, engine, writer)
     assert state(checkpoints, made["id"])[:2] == ("refused", "rights_lost")
     assert writer.calls == []
+
+
+@LOST
+def test_an_admin_whose_right_ended_in_the_merge_queue_is_taken_out_of_it(checkpoints: Checkpoints, lost: str) -> None:
+    """The same while the request waits in GitHub's merge queue: out of the queue first, then refused, never written
+    again."""
+    admin = checkpoints.scene.admin
+    pull(checkpoints, 93)
+    engine, writer = Engine(), Writer(answer="enqueued")
+    policy.configure(assessor=engine)
+    made = ask(checkpoints, admin, 93)[1]
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, made["id"])[:2] == ("queued", "enqueued")
+    lose(checkpoints, admin.id, lost)
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, made["id"])[:2] == ("refused", "rights_lost")
+    assert writer.dequeued == [made["id"]]
+    assert len(writer.calls) == 1  # the enqueue alone
+
+
+@pytest.mark.parametrize("level", ["read", None])
+def test_an_admin_asks_merges_and_cancels_without_write_access_of_their_own(
+    checkpoints: Checkpoints, level: str | None
+) -> None:
+    """Two admins do not differ by the workgroups each has joined. Red on the old state (`403 forbidden`)."""
+    admin = checkpoints.scene.admin
+    access(checkpoints, admin.id, level)
+    engine, writer = Engine(), Writer()
+    policy.configure(assessor=engine)
+    pull(checkpoints, 94)
+    status, made = ask(checkpoints, admin, 94)
+    assert (status, made["grant_id"], made["actor_id"]) == (200, None, admin.id)
+    status, cancelled = error(admin.browser.post(f"{requests_path(checkpoints)}/{made['id']}/cancel", json={}))
+    assert (status, cancelled["state"]) == (200, "cancelled")
+    again = ask(checkpoints, admin, 94)[1]
+    assert run(checkpoints, engine, writer) == 1
+    assert state(checkpoints, again["id"])[:2] == ("merged", None)
+    assert writer.calls == [(again["id"], HEAD, "squash")]
+
+
+@pytest.mark.parametrize(("name", "expected"), [("admin", ("merged", None)), ("member", ("refused", "rights_lost"))])
+def test_under_a_grant_the_role_stands_for_write_access_too(
+    checkpoints: Checkpoints, name: str, expected: tuple[str, str | None]
+) -> None:
+    """Into a release branch of the organization's list an admin still needs the grant, but no write access; without the
+    role the grant alone never replaces `wg:write`."""
+    desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin
+    desk.execute("UPDATE hub.org_release_branches SET branches = %s WHERE org_id = %s", ["trunk"], desk.org)
+    access(checkpoints, admin.id, "read")
+    engine, writer = Engine(), Writer()
+    policy.configure(assessor=engine)
+    pull(checkpoints, 95, base="trunk")
+    held = grant(checkpoints, admin.id, base="trunk")[1]
+    status, made = ask(checkpoints, admin, 95, base="trunk")
+    assert (status, made["grant_id"]) == (200, held["id"])
+    role(checkpoints, admin.id, name)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, made["id"])[:2] == expected
+
+
+def test_an_archived_or_unknown_workgroup_takes_no_request_of_an_admin(checkpoints: Checkpoints) -> None:
+    admin = checkpoints.scene.admin
+    pull(checkpoints, 96)
+    made = ask(checkpoints, admin, 96)[1]
+    path = requests_path(checkpoints)
+    unknown = f"/v1/workgroups/{new_id()}/merge-requests/{made['id']}/cancel"
+    assert error(admin.browser.post(unknown, json={})) == (404, {"error": "not_found"})
+    archive(checkpoints)
+    assert ask(checkpoints, admin, 96) == (403, {"error": "forbidden"})
+    assert error(admin.browser.post(f"{path}/{made['id']}/cancel", json={})) == (403, {"error": "forbidden"})
 
 
 def test_an_admins_request_names_no_grant_so_its_revoke_stops_nothing(checkpoints: Checkpoints) -> None:

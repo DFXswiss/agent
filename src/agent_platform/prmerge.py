@@ -6,13 +6,13 @@ step: it reads the pull request as the hub keeps it (ADR-1137), asks the hub to 
 that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follows the request until it ended or
 `--wait` seconds passed, and answers either the merge commit or every blocker, one line each.
 
-- **Who may.** The hub decides: a person with write rights in the workgroup who is an admin of the organization (into a
-  base that is no release branch, ADR-1660, amendment of 2026-12-29) or holds a merge grant of that repository and base
-  (`merge grant-set`, set by an admin or a merge manager), through the web, the agent tool, a local agent or the
-  person's hosted orchestrator (ADR-1528, ADR-1750). An agent acting as a platform session is refused this route
-  (`mode_needs_instruction`): it asks for its own task's pull request with its operation `github.merge` (ADR-1905). A
-  refusal of the hub is a blocker line (`no_grant`, `forbidden`, `mode_needs_instruction`, `frozen`, ...), and nothing
-  is merged.
+- **Who may.** The hub decides: an admin of the organization, in every workgroup that is not archived and into a base
+  that is no release branch (ADR-1660, amendment of 2026-12-29), or a person with write rights in the workgroup who
+  holds a merge grant of that repository and base (`merge grant-set`, set by an admin or a merge manager), through the
+  web, the agent tool, a local agent or the person's hosted orchestrator (ADR-1528, ADR-1750). An agent acting as a
+  platform session is refused this route (`mode_needs_instruction`): it asks for its own task's pull request with its
+  operation `github.merge` (ADR-1905). A refusal of the hub is a blocker line (`no_grant`, `forbidden`,
+  `mode_needs_instruction`, `frozen`, ...), and nothing is merged.
 - **A draft.** The hub merges no draft. `pr merge` reports a draft as blocked (`draft`) without a request, with the
   step that takes it out of draft (`remediation`): `pr ready`, which hands the step to the pull request's task. `pr
   ready <pull>` sends that task's session one Ready order (`READY_TEXT`) for exactly the head the hub keeps (ADR-1905):
@@ -109,7 +109,7 @@ LOCAL_TEXTS = {
     "release_pull": "pr merge never merges into staging or main; a release is merge request --release.",
     "no_task": "The hub links the pull request to no task, and it merges only a pull request of a task.",
     "task_unreadable": "The workgroup of the pull request's task could not be read; name it with --wg.",
-    "forbidden": "You have no write rights in the workgroup.",
+    "forbidden": "You have no write rights in the workgroup and are no admin, or the workgroup is archived.",
     "mode_needs_instruction": (
         "An agent acting as a session asks for no merge here: it asks for its own task's merge with the operation"
         " github.merge (ADR-1905)."
