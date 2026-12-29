@@ -201,9 +201,10 @@ def _models(catalog: Catalog, kind: str) -> list[dict[str, Any]]:
     return [{"model_id": model, "context_window": window} for model, window in catalog.allowed_models(kind)]
 
 
-FURTHER_FIELDS = frozenset({"name", "note", "use"})
-"""Fields only a further subscription carries (ADR-090 section 1): such a body served as the owner's primary record is
-not used for the owner's own sessions (a hub cannot make a measure-only subscription serve them)."""
+FURTHER_FIELDS = frozenset({"use"})
+"""The field only a further subscription carries (ADR-090 section 1): such a body served as the owner's primary record
+is not used for the owner's own sessions (a hub cannot make a measure-only subscription serve them). A name, a note and
+a mailbox are the owner's words on any record, also the primary one (`credentials.program_records.store_primary`)."""
 
 
 def further(credential_kind: str, body: Mapping[str, Any]) -> bool:

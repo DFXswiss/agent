@@ -69,6 +69,7 @@ from .kit import (
     FLASH,
     OPENAI_TOKEN,
     OPUS,
+    RECORD_KINDS,
     SECOND,
     TOKEN,
     api_key_body,
@@ -1139,6 +1140,12 @@ async def held_holder(found: FKit, sid: str) -> str | None:
     return holder
 
 
+def own_holder(found: FKit, kind: str, program: str | None = None) -> str:
+    """The holder of the owner's own record of the access kind `kind` (`access.holder_of`)."""
+    record = found.env.hub.records[(ALICE, RECORD_KINDS[program][kind])]
+    return f"owner:{ALICE}:{record['header']['id']}"
+
+
 def restart(found: FKit) -> None:
     """A restart of the daemon: the stamps of the provisionings, kept in its memory only, are gone."""
     access.provisions(found.context).stamps.clear()
@@ -1158,7 +1165,7 @@ def test_no_running_session_is_stopped_by_the_upgrade_that_backfills_its_holder(
     owner's own API key -, and a stopped one. The migration fills the bound one with `entry:a`, the two others with
     their owner on their stored kind - the evidence the renewal decided them on before -, and leaves the stopped one
     alone. The first renewal after the restart, without an order, withdraws nothing, fails no session and keeps the
-    holders."""
+    holders; the owner's now name the record the guest took."""
 
     async def body(found: FKit) -> None:
         owner = "owner:" + desired().owner_id
@@ -1190,7 +1197,8 @@ def test_no_running_session_is_stopped_by_the_upgrade_that_backfills_its_holder(
         assert not any(sid in access.provisions(found.context).withdrawn for sid in sids)
         for sid in sids:
             assert all(transition[0] != "failed" for transition in await found.kit.transitions(sid))
-        assert [(await held_holder(found, sid), await held_kind(found, sid)) for sid in sids] == expected
+        named = [expected[0], *((own_holder(found, kind), kind) for kind in ("subscription", "api_key"))]
+        assert [(await held_holder(found, sid), await held_kind(found, sid)) for sid in sids] == named
 
     case(store_dsn, tmp_path, body)
 
@@ -1326,6 +1334,39 @@ def test_after_a_restart_a_short_failure_of_the_same_holder_keeps_the_session(st
         assert [secret(body) for _sid, body in found.credentials()] == [token(1), token(1), token(1)]
         assert access.provisions(found.context).stamps[sid].operator is not None
         assert await held_holder(found, sid) == f"entry:{ENTRY_A}"
+
+    case(store_dsn, tmp_path, body)
+
+
+@pytest.mark.parametrize("program", [None, SECOND], ids=["first", "second"])
+@pytest.mark.parametrize("kept", ["without-record", "another-record"])
+def test_after_a_restart_a_holder_without_a_record_counts_as_its_owners_record(
+    store_dsn: str, tmp_path: Path, program: str | None, kept: str
+) -> None:
+    """A release before kept `owner:<owner>` without the record for the first program's family. After the upgrade such
+    a row says nothing about the record: a short failure of the guest keeps the session, and the next delivery it takes
+    names the record. A row that names another record of the owner is another holder, whose access is withdrawn."""
+
+    async def body(found: FKit) -> None:
+        own_records(found.env, program)
+        sid = await started(found, 1, order(1, "subscription"), **program_fields(program))
+        named = own_holder(found, "subscription", program)
+        assert await held_holder(found, sid) == named
+        former = "owner:" + ALICE
+        restart(found)
+        row = former if kept == "without-record" else f"{former}:{RECORD}"
+        await access.keep_held(found.kit.session_env, sid, row, "subscription")
+        refused_once(found)
+        await renew(found, sid)
+        undelivered = f"credential_undelivered session_id={sid} access=subscription" in found.log()
+        assert undelivered is (kept == "another-record")
+        assert (sid in access.provisions(found.context).withdrawn) is undelivered
+        if undelivered:
+            assert await held_holder(found, sid) == access.HELD_NONE
+            return
+        assert await held_holder(found, sid) == former
+        await renew(found, sid)  # tried again: delivered
+        assert await held_holder(found, sid) == named
 
     case(store_dsn, tmp_path, body)
 
@@ -1644,23 +1685,23 @@ def test_only_the_two_refusals_before_the_hand_off_put_the_former_holder_back(
     case(store_dsn, tmp_path, body)
 
 
-@pytest.mark.parametrize("purged", ["anthropic_api_key", "claude_subscription"])
-def test_a_subagents_switch_of_kind_in_place_that_is_not_confirmed_is_purged_on_both_kinds(
-    store_dsn: str, tmp_path: Path, purged: str
+@pytest.mark.parametrize("program", [None, SECOND], ids=["first", "second"])
+def test_a_subagents_switch_of_kind_in_place_that_is_not_confirmed_is_withdrawn(
+    store_dsn: str, tmp_path: Path, program: str | None
 ) -> None:
     """Review 2 of #2334 at 0246740c, finding 3, over the real store: a subagent on its owner's own subscription is
-    ordered onto the owner's API key, provisioned in place (`gateways._other_kind`): the holder stays `owner:<owner>`,
-    only the kind changes. The guest's answer is lost: it may hold either kind. The row keeps the holder with no known
-    kind (`access.before_delivery`), the stamp of the former kind is dropped, and a purge of either kind of the owner's
-    records withdraws it - before, the stamp of `subscription` stayed and a purge of the API key passed it by."""
+    ordered onto the owner's API key, provisioned in place (`gateways._other_kind`): another record of the same owner.
+    The guest's answer is lost: it may hold either one, so neither stays live - the access is withdrawn at once, for
+    the sessions of both programs (`gateways.changes_holder`)."""
 
     async def body(found: FKit) -> None:
-        owner = desired().owner_id
-        store_record(found.env, "anthropic_api_key", api_key_body())
+        own_records(found.env, program)
         parent = await started(found, 1, on_entry("a"))
-        child = await started(found, 2, order(1, "subscription"), depth=1, parent_session_id=parent)
-        assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, "subscription")
-        found.set_desired(obeying(listed(2, order(2, "api_key"), depth=1, parent_session_id=parent)))
+        fields = {"depth": 1, "parent_session_id": parent, **program_fields(program)}
+        child = await started(found, 2, order(1, "subscription"), **fields)
+        held = (own_holder(found, "subscription", program), "subscription")
+        assert (await held_holder(found, child), await held_kind(found, child)) == held
+        found.set_desired(obeying(listed(2, order(2, "api_key"), **fields)))
         lost = [GuestUnreachable("put_credential")]
 
         def answer_lost(_sid: str) -> None:
@@ -1669,10 +1710,10 @@ def test_a_subagents_switch_of_kind_in_place_that_is_not_confirmed_is_purged_on_
 
         found.guest.on_credential = answer_lost
         await renew(found, child)
-        assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, None)
+        assert f"credential_undelivered session_id={child} access=api_key" in found.log()
+        assert secret(found.credentials()[-1][1]) == "withdrawn"
+        assert await held_holder(found, child) == access.HELD_NONE
         assert child not in access.provisions(found.context).stamps
-        assert child not in access.provisions(found.context).withdrawn
-        await gateways.on_purge(found.context, owner, purged)
         assert child in access.provisions(found.context).withdrawn
         assert parent not in access.provisions(found.context).withdrawn  # it holds entry `a`, not the owner's record
 
@@ -1694,7 +1735,7 @@ def test_a_binding_made_before_its_delivery_neither_renews_nor_shields_the_sessi
     async def body(found: FKit) -> None:
         owner = desired().owner_id
         sid = await started(found, 1, order(1, "subscription"))
-        assert await held_holder(found, sid) == "owner:" + owner
+        assert await held_holder(found, sid) == own_holder(found, "subscription")
         await operator.bind(found.context, found.pool, sid, ENTRY_B)
         restart(found)
         env = found.kit.session_env
@@ -1898,7 +1939,7 @@ def test_a_resume_onto_the_owners_own_first_program_access_delivers_only_while_i
     such a session (its installed holder is not the purged record). While the guest creates the session, the record A
     the resume opened is purged with the cache's own purge (`credentials.cache.purge`), and for `replaced_*` another
     record B of the same owner and kind is cached afterwards, at A's version or a newer one: under the session's lock
-    the resume finds A no longer cached (`access.record_present` on `Stamp.opened`), delivers nothing, fails the
+    the resume finds A no longer cached (`access.record_present` on `Stamp.record`), delivers nothing, fails the
     session `model_access_unavailable`, stops the new guest session and leaves no stamp or proposal. While A is still
     cached it delivers it and installs its stamp."""
 
@@ -2377,8 +2418,8 @@ async def unordered_after_restart(found: FKit, parent: str, child: str) -> int:
 
 
 SWITCHES = {
-    "own>key": (order(1), order(2, "api_key"), "owner", "api_key", "kept"),
-    "key>own": (order(1, "api_key"), order(2), "owner", "subscription", "kept"),
+    "own>key": (order(1), order(2, "api_key"), "owner", "api_key", "stored"),
+    "key>own": (order(1, "api_key"), order(2), "owner", "subscription", "stored"),
     "shared>own": (on_entry("a"), order(2), "owner", "subscription", "kept"),
     "shared>key": (on_entry("a"), order(2, "api_key"), "owner", "api_key", "kept"),
     "own>shared": (order(1), on_entry("b", 2), f"entry:{ENTRY_B}", "subscription", "kept"),
@@ -2389,10 +2430,10 @@ SWITCHES = {
 """The matrix of Review 2 of #2371 at 24fb8e53: a subagent's switch in place from the holder before it (its owner's own
 record, an entry of the pool, or a holder not known) to an access kind - `(start order, switch order, holder after
 it, kind after it, outcome of a stop before the confirmation without an order)`. The outcome: `kept` (nothing put:
-a known holder of unknown kind, `gateways._held_session`, or a holder not known with a binding or the origin on the
-pool, `gateways._pool_evidence`, which only an order or a verified end of a release takes away - the owner's decision
-on #2371), `stored` (a holder not known before the switch either and no evidence of the pool: the stored kind is
-renewed, the rule of a holder not known since the roll-out)."""
+a holder not known with a binding or the origin on the pool, `gateways._pool_evidence`, which only an order or a
+verified end of a release takes away - the owner's decision on #2371), `stored` (the guest may hold either record of
+the owner, or a holder not known before the switch, and no evidence of the pool: the stored kind is renewed, the rule
+of a holder not known since the roll-out)."""
 
 SECRETS = {"owner:subscription": TOKEN, "owner:api_key": API_KEY, f"entry:{ENTRY_B}:subscription": token(2)}
 """The secret the gateway gets for `holder:kind` after a switch of `SWITCHES`."""
@@ -2436,16 +2477,16 @@ def test_every_switch_in_place_cut_off_by_a_restart_keeps_or_renews_by_what_is_k
     unknown) x the kind it moves to (subscription, API key) x the daemon's stop (before or after the guest's
     confirmation) x the restart (with the switch's order still given, or without an order). With the order the switch
     is carried out again and its row follows. Without an order a confirmed switch is renewed by the holder and kind it
-    left on the row - never by the stale `model_access` -, and an unconfirmed one keeps a known holder of unknown kind
-    and a holder that may hold an entry of the pool, and renews the stored kind only for a holder that was not known
-    before either; no cell withdraws without an order. `cut`: the stop and the restart,
+    left on the row - never by the stale `model_access` -, and an unconfirmed one keeps a holder that may hold an entry
+    of the pool, and renews the stored kind for every other holder that is not known; no cell withdraws without an
+    order. `cut`: the stop and the restart,
     `<before|after>/<ordered|unordered>`."""
     stop, ordered = cut.split("/", maxsplit=1)[0], cut.endswith("/ordered")
 
     async def body(found: FKit) -> None:
         parent, child = await switched(found, monkeypatch, move, stop)
         holder, kind, unconfirmed = SWITCHES[move][2:]
-        holder = "owner:" + desired().owner_id if holder == "owner" else holder
+        holder = own_holder(found, kind) if holder == "owner" else holder
         restart(found)
         if ordered:
             found.set_desired(obeying(listed(2, SWITCHES[move][1], depth=1, parent_session_id=parent)))
@@ -2458,7 +2499,8 @@ def test_every_switch_in_place_cut_off_by_a_restart_keeps_or_renews_by_what_is_k
         put = [secret(body) for sid, body in found.credentials()[delivered:] if sid == child]
         expected = SECRETS[f"{SWITCHES[move][2]}:{kind}"]
         outcome = "renewed" if ordered or stop == "after" else unconfirmed
-        assert put == {"renewed": [expected], "kept": [], "stored": [TOKEN]}[outcome]
+        stored = SECRETS[f"owner:{(await found.stored(child)).model_access}"]
+        assert put == {"renewed": [expected], "kept": [], "stored": [stored]}[outcome]
         assert child not in access.provisions(found.context).withdrawn
         assert ("failed", access.UNAVAILABLE) not in await found.kit.transitions(child)
         if outcome == "renewed":
@@ -2494,8 +2536,7 @@ def test_an_order_for_the_stored_kind_after_a_switch_renewed_by_the_held_kind_de
         put = [secret(body) for sid, body in found.credentials()[delivered:] if sid == child]
         assert put == [SECRETS[f"owner:{held}"], SECRETS[f"owner:{stored}"]]
         assert access.provisions(found.context).stamps[child].access == stored
-        owner = "owner:" + desired().owner_id
-        assert (await held_holder(found, child), await held_kind(found, child)) == (owner, stored)
+        assert (await held_holder(found, child), await held_kind(found, child)) == (own_holder(found, stored), stored)
 
     case(store_dsn, tmp_path, body)
 
@@ -2548,7 +2589,6 @@ def test_an_api_key_taken_in_place_before_the_stored_kind_followed_is_renewed_as
     renewal to the owner's own subscription, put in place of the key without an order."""
 
     async def body(found: FKit) -> None:
-        owner = desired().owner_id
         store_record(found.env, "anthropic_api_key", api_key_body())
         parent = await started(found, 1, on_entry("a"))
         given = on_entry("b") if former == "entry" else order(1)
@@ -2562,7 +2602,10 @@ def test_an_api_key_taken_in_place_before_the_stored_kind_followed_is_renewed_as
         with pytest.raises(asyncio.CancelledError):
             await renew(found, child)
         monkeypatch.undo()
-        assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, "api_key")
+        assert (await held_holder(found, child), await held_kind(found, child)) == (
+            own_holder(found, "api_key"),
+            "api_key",
+        )
         assert (await found.stored(child)).model_access == "subscription"
         assert child not in found.pool.bindings
         delivered = await unordered_after_restart(found, parent, child)
@@ -2579,9 +2622,9 @@ def test_a_known_holder_whose_kind_is_not_known_is_never_renewed_by_a_guess(
     store_dsn: str, tmp_path: Path, held: str
 ) -> None:
     """Review 2 of #2371 at 24fb8e53, the cells of a known holder without a usable kind, over the real store: a
-    subagent on its owner's own subscription whose switch in place to the API key lost its answer (`lost`: the row
-    keeps the owner with no kind), whose access was withdrawn (`withdrawn`: `HELD_NONE`), or whose row names DFX access
-    (`platform`). After a restart without an order the renewal keeps what the gateway holds and puts nothing - neither
+    subagent on its owner's own subscription whose switch in place to the API key lost its answer at a release before
+    (`lost`: the row keeps the owner with neither record nor kind), whose access was withdrawn (`withdrawn`:
+    `HELD_NONE`), or whose row names DFX access (`platform`). After a restart without an order the renewal keeps what the gateway holds and puts nothing - neither
     kind is guessed (`gateways._held_session`) -, and a lost credential (`reprovision`) withdraws the access, so the
     state ends (`gateways._unknown_holding`). Red before: the stored kind was renewed, a credential put without an
     order."""
@@ -2591,20 +2634,11 @@ def test_a_known_holder_whose_kind_is_not_known_is_never_renewed_by_a_guess(
         store_record(found.env, "anthropic_api_key", api_key_body())
         parent = await started(found, 1, on_entry("a"))
         child = await started(found, 2, order(1, "subscription"), depth=1, parent_session_id=parent)
-        if held == "lost":
-            found.set_desired(obeying(listed(2, order(2, "api_key"), depth=1, parent_session_id=parent)))
-            lost = [GuestUnreachable("put_credential")]
-
-            def answer_lost(_sid: str) -> None:
-                if lost:
-                    raise lost.pop()
-
-            found.guest.on_credential = answer_lost
-            await renew(found, child)
-            assert (await held_holder(found, child), await held_kind(found, child)) == ("owner:" + owner, None)
         delivered = await unordered_after_restart(found, parent, child)
         env = found.kit.session_env
-        if held == "withdrawn":
+        if held == "lost":
+            await access.keep_held(env, child, "owner:" + owner, None, confirmed=False)
+        elif held == "withdrawn":
             await access.keep_held(env, child, access.HELD_NONE)
         elif held == "platform":
             await access.keep_held(env, child, "owner:" + owner, "platform")

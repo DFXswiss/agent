@@ -711,6 +711,38 @@ def test_a_release_changed_during_a_reconnect_is_kept(
     run(store_dsn, gh, body)
 
 
+@pytest.mark.parametrize("named", [True, False], ids=["named", "empty-slot"])
+def test_an_account_connected_meanwhile_is_never_replaced(
+    store_dsn: str, gh: GitHub, monkeypatch: pytest.MonkeyPatch, named: bool
+) -> None:
+    """The connection decides on the primary record it reads first: the one the request names, or none yet. Another
+    connection stores its own account right after that read. The login was never meant for that record, so the first
+    write already leaves it as it is."""
+
+    async def body(env: Env) -> None:
+        request: Json = {"token": OCTO_REPO}
+        if named:
+            env.hub.records[(ALICE, "github")] = make_record(kit.github_body(token=OCTO))
+            request["identity_id"] = primary(env)["header"]["id"]
+        other = make_record(kit.github_body(token=OTHER))
+        read = cache.current_slot
+
+        async def replaced(context: Any, owner: str, kind: str) -> tuple[int, str, str | None]:
+            found = await read(context, owner, kind)
+            env.hub.records[(ALICE, "github")] = other
+            return found
+
+        monkeypatch.setattr(cache, "current_slot", replaced)
+        (answer,) = await connect(env, request)
+        assert answer == {"step": "failed", "code": "upstream_error"}
+        assert "github_connect store_failed reason=refused code=request_invalid" in env.log()
+        assert primary(env) == other
+        assert [r for r in env.hub.requests if r.method == "PUT"] == []
+        assert hub(env).identities == {}
+
+    run(store_dsn, gh, body)
+
+
 def test_a_primary_record_that_does_not_verify_at_the_write_carries_nothing(store_dsn: str, gh: GitHub) -> None:
     """The pinned read of the primary record (`_primary_slot`): a record that does not verify on this device is
     replaced with its version and ID, carrying nothing, as `cache.current_slot` does."""

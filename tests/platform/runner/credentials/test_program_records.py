@@ -21,7 +21,7 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.hints import HANDLERS as HINTS
 from agent_runner.credentials.reconcile import STEPS
 from agent_runner.crypto.ids import uuid7
-from agent_runner.model import access, gateways, operator, ordered, orders
+from agent_runner.model import access, gateways, operator, ordered, orders, provision
 from agent_runner.relay import book as books
 from agent_runner.relay import families
 from agent_runner.relay.resolver import ExecutorResolver
@@ -30,7 +30,7 @@ from agent_runner.sessions.records import time_text
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
 from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, opened_addresses, seal_request
-from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
+from .subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 DESIRED = {"subscriptions": {"api": program_records.API}}
@@ -67,10 +67,10 @@ def run(dsn: str, body: Body) -> None:
     asyncio.run(main())
 
 
-def org_request(env: Env) -> str:
-    """An open login request the hub accepts for the organization's records."""
+def org_request(env: Env, owner: str = ORG_A) -> str:
+    """An open login request the hub accepts for the owner's records."""
     request_id = uuid7()
-    env.hub.stored_requests[request_id] = Stored({"header": {"id": request_id, "user": ORG_A, "follows": ""}})
+    env.hub.stored_requests[request_id] = Stored({"header": {"id": request_id, "user": owner, "follows": ""}})
     return request_id
 
 
@@ -522,6 +522,28 @@ def test_a_login_of_the_primary_record_keeps_its_endpoint(store_dsn: str, named:
         assert hub.served[second].record["header"]["version"] == 1
         assert hub.puts == []  # nothing on the endpoint of the further records
         assert await token_of(env, primary) == "fresh"
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND], ids=["first", "second"])
+@pytest.mark.parametrize("owner", [ALICE, ORG_A])
+def test_a_login_of_a_primary_record_keeps_its_words_and_serves_its_owner(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """One slot builder for the logins of both programs: name, note and mailbox stay. A `use` stays too, but not where
+    it would keep a person's own record from the person's sessions (`provision.further`)."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        words = {"name": "Seat", "note": "Kept", "mailbox": MAILBOX}
+        use = {"pool": False, "orgs": [ORG_A]}
+        record = hub.add(login("one", use=use, **words), owner=owner, kind=kind, primary=True)
+        fresh = login("fresh")
+        stored = await program_records.store_login(env.context, owner, None, fresh, org_request(env, owner), kind=kind)
+        assert stored == 2
+        dropped = (kind, owner) == (KIND, ALICE)
+        assert hub.opened(record) == {**fresh, **words, **({} if dropped else {"use": use})}
+        assert not provision.further(kind, {**fresh, **words})  # only a use makes a record a further one
 
     run(store_dsn, body)
 

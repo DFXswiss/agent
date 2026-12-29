@@ -39,8 +39,7 @@ from .test_program_quota import quota_items
 
 DENIED = httpx.Response(401, json={"error": "refresh_token_reused"})
 EDITED = "edited@example.test"
-"""What an owner changes in a record without a new login. Not its `note`: with one, a primary record of the first
-program counts as a further subscription (`model.provision.further`) and is not read as the owner's login."""
+"""What an owner changes in a record without a new login."""
 RESTART = pytest.mark.parametrize("restart", [False, True], ids=["running", "restarted"])
 
 
@@ -1338,6 +1337,39 @@ def test_a_dead_refresh_token_is_never_removed_from_the_record_that_took_the_pla
         assert (marked["relogin"], "token" in marked, "refresh_token" in marked) == ("renewal_refused", False, False)
 
     run(store_dsn, kind, ALICE, body, login=login)
+
+
+@PRIMARY_LOGIN
+def test_a_mark_refused_for_another_record_in_its_place_reads_that_record_at_once(store_dsn: str, kind: str) -> None:
+    """The owner stores another login while this device writes the mark of the refused one: the hub refuses the mark,
+    which is no failure. The new record is cached in the same round, keeps its version and is read with the next one."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        old = scene.id
+        provider.broken = httpx.Response(400, json={"error": "invalid_grant"})
+        stores = scene.env.hub.put
+
+        def put(owner: str, stored: str, sent: Any) -> tuple[int, dict[str, Any]]:
+            scene.env.hub.put = stores  # type: ignore[method-assign]
+            del scene.hub.served[old]
+            new = login_of(kind, "new")
+            scene.id = scene.hub.add(new, owner=ALICE, kind=scene.record_kind, primary=True)
+            return stores(owner, stored, sent)
+
+        scene.env.hub.put = put  # type: ignore[method-assign]
+        await scene.tick(NOW)
+        assert (scene.id != old, provider.asked) == (True, 1)
+        assert "relogin_failed" not in scene.env.log()
+        async with scene.env.pool.connection() as conn:
+            cached = await cache.login_of(conn, ALICE, scene.record_kind)
+        assert cached is not None
+        assert cached[:2] == (scene.id, 1)
+        assert not any("need" in item for item in await items_without(scene, old))
+        await scene.tick(NOW + 1)
+        assert provider.reads[-1] == "access-new"
+        assert at_hub(scene)["header"]["version"] == 1  # never written by the device
+
+    run(store_dsn, kind, ALICE, body)
 
 
 def test_the_wait_after_a_429_holds_for_the_login_that_took_the_place_of_the_limited_one(store_dsn: str) -> None:

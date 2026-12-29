@@ -32,8 +32,9 @@ mailbox, the request's, or a given `email`, never with the owner's general mailb
 - `manual` (setup-token relay, section 11.2): start the login command (`relay.LoginSession`), response 1
   `{step:"authorize", url}`, wait for the follow-up with the code until shortly before the request expires, type it,
   read the token, store the `claude_subscription` credential `{token, email, kind:"setup_token"}` under the owner's
-  `CK` (`credentials.cache.put`, the primary record; with `subscription_id` `credentials.subscriptions.store_login`,
-  which keeps the record's name, note and use; a read or write lost in transport is sent again after `RESPOND_DELAYS`,
+  `CK` (`credentials.program_records.store_login`, as the second program's: the primary record, with
+  `subscription_id` the one it names; the record's name, note and mailbox stay, a further one's use too; a read or
+  write lost in transport is sent again after `RESPOND_DELAYS`,
   KOR-18, so a completed login is not discarded for one lost request), final `{step:"done"}` to the follow-up.
 - `automatic` (section 11.3): needs `LOGIN_AUTOMATION=on` (config default per device kind) and the owner's `mailbox`
   credential (`credential_missing` without one). Progress responses, then the code is typed without a follow-up and
@@ -90,8 +91,8 @@ import httpx
 
 from agent_cli.account_login import Mailbox
 from agent_runner.config import PROGRAM_USAGE_URL
-from agent_runner.credentials import addresses, subscriptions
-from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, fetch, open_record, opened, put
+from agent_runner.credentials import addresses, program_records, subscriptions
+from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, fetch, open_record, opened
 from agent_runner.errors import RunnerError
 from agent_runner.github import account_check
 from agent_runner.httpshare import AsyncClient
@@ -269,7 +270,7 @@ async def _record(flow: Flow, record_id: str | None, kind: str | None, *, primar
         if kind is None
         else subscriptions.fetch(flow.context, record_id, kind)
     )
-    if found is None or (found.primary and found.kind == subscriptions.KIND) or found.owner != flow.user:
+    if found is None or found.owner != flow.user:
         return None
     async with subscriptions.opened(flow.context, found) as body:
         return dict(body)
@@ -279,9 +280,9 @@ async def _stored(
     flow: Flow, record_id: object, kind: str | None = subscriptions.KIND, *, primary_too: bool = False
 ) -> Stored | None:
     """The address and own mailbox of the subscription, None when there is no record, without `kind` of whichever kind
-    the record is. A record that cannot be read names neither, but it may hold a login. The primary record of the first
-    program keeps neither; the second program's primary one is a record as every other, with its ID or, as the login of
-    the owner's primary subscription names none, without it (`primary_too`)."""
+    the record is. A record that cannot be read names neither, but it may hold a login. The primary record is
+    a record as every other, with its ID or, as the login of the owner's primary subscription names none, without it
+    (`primary_too`)."""
     try:
         body = await _record(flow, record_id if isinstance(record_id, str) else None, kind, primary_too=primary_too)
     except (CredentialUnavailable, RecordRefused, HubRefusal, HubTransportError):
@@ -297,9 +298,11 @@ async def _stored(
 
 async def _known(flow: Flow, wanted: Mapping[str, object]) -> Stored | None:
     """What a login knows of its subscription: the mailbox the request brings, which signs in with its own address, else
-    what the record holds (`_stored`)."""
+    what the record holds (`_stored`) - without an ID the owner's primary one, which only an automatic login needs."""
     given = _own_box(wanted.get("mailbox"))
-    return await _stored(flow, wanted.get("subscription_id")) if given is None else Stored(None, given)
+    if given is not None:
+        return Stored(None, given)
+    return await _stored(flow, wanted.get("subscription_id"), primary_too=flow.body["mode"] == "automatic")
 
 
 class HumanCheck:
@@ -535,27 +538,20 @@ async def _store(flow: Flow, login: str | FullLogin, email: str | None, target: 
     body = login.body() if isinstance(login, FullLogin) else {"token": login, "email": None, "kind": "setup_token"}
     if email is not None:
         body["email"] = email
+    body |= {name: target[name] for name in STORED_FIELDS if name in target}
     record_id = target.get("subscription_id")
     try:
-        if isinstance(record_id, str):
-            fields = {**body, **{name: target[name] for name in STORED_FIELDS if name in target}}
-            try:
-                await subscriptions.store_login(
-                    flow.context,
-                    flow.user,
-                    record_id,
-                    fields,
-                    flow.id,
-                    same_account=own_choice(email, target),
-                    delays=RESPOND_DELAYS,
-                    sleep=flow.sleep,
-                )
-            finally:
-                fields.clear()
-        else:
-            await put(
-                flow.context, flow.user, "claude_subscription", body, flow.id, delays=RESPOND_DELAYS, sleep=flow.sleep
-            )
+        await program_records.store_login(
+            flow.context,
+            flow.user,
+            record_id if isinstance(record_id, str) else None,
+            body,
+            flow.id,
+            kind=subscriptions.KIND,
+            same_account=own_choice(email, target),
+            delays=RESPOND_DELAYS,
+            sleep=flow.sleep,
+        )
     except CredentialUnavailable as unavailable:
         _line(flow, f"store_failed reason={unavailable.reason} code={unavailable.code}")
         raise Failed(store_code(unavailable)) from None

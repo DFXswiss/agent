@@ -3435,7 +3435,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
+  - Where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
   - Decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.
   - Why: a business rule applied to content is none of the necessities of ADR-820 section 3; the central executor applies it with the login (CR-14), because the hub must not read the content.
     Added after #3379 (32aeedb0e), which brought the name; the inventory had missed it.

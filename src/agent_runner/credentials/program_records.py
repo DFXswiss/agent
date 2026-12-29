@@ -34,13 +34,15 @@ that record:
   (`holding`) and does not renew its records (`quota.program_renewal`): it heals a change whose notice was cleared
   before the device read it. The primary record is read only when the list names another ID or version of it than this
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
-- `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
+- `store_login(...)`: the login of one record of either program (`kind`) - by ID a further one or the primary one,
+  without an ID the primary one.
   Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
   written as that device writes a renewal, and only over the version it began with (`subscriptions.check_started`).
   Every login is stored with its account's address (`addresses`, ADR-1892 section 6e), by which the hub tells the
   platform's own one from a renewal.
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
-  request names neither the record nor its words, as an older client's.
+  request names neither the record nor its words, as an older client's. A login of a person's primary record drops a
+  `use` that would keep the record from the person's own sessions (`provision.further`).
 """
 
 from __future__ import annotations
@@ -55,6 +57,7 @@ from agent_runner.credentials import addresses, cache, identities, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, Sleep
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.wraps import CRED
+from agent_runner.model import provision
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import newest_held
@@ -234,22 +237,23 @@ async def opened(context: Any, org: str, kind: str, record_id: str) -> AsyncIter
         body.clear()
 
 
-async def _store_primary(
+async def store_primary(
     context: Any,
     owner: str,
     record_id: str | None,
     fields: Mapping[str, object],
     *,
+    kind: str,
     request_id: str | None,
     same_account: bool,
     started: subscriptions.State | None,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
-    """The login of an owner's primary record; with `record_id` only while the primary record is that one, with
-    `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and with
-    `started` only over that record (`subscriptions.check_started`)."""
-    kind = KIND
+    """The login of an owner's primary record of `kind`; with `record_id` only while the primary record is that one,
+    with `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and
+    with `started` only over that record (`subscriptions.check_started`). Every attempt reads the record and what stays
+    of its body anew (`subscriptions.kept_fields`)."""
 
     async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
         kept: dict[str, object] = {}
@@ -275,6 +279,8 @@ async def _store_primary(
             else:
                 try:
                     kept = subscriptions.kept_fields(kind, previous, fields)
+                    if provision.further(kind, kept) and not await is_org(context, owner):
+                        del kept["use"]  # the login makes the record serve its person's own sessions
                     other = same_account and program_account.other_account(previous, fields)
                 finally:
                     previous.clear()
@@ -307,6 +313,7 @@ async def store_login(
     fields: Mapping[str, object],
     request_id: str | None,
     *,
+    kind: str = KIND,
     same_account: bool = False,
     started: subscriptions.State | None = None,
     delays: Sequence[float] = (),
@@ -317,11 +324,17 @@ async def store_login(
     address of the record stay unless `fields` names them. With `same_account` a login of another account than the
     record's former one is refused (`subscriptions.OTHER_ACCOUNT`), with `started` one of a record that is no longer
     the one the login began with (`subscriptions.check_started`)."""
-    how: dict[str, Any] = {"same_account": same_account, "started": started, "delays": delays, "sleep": sleep}
+    how: dict[str, Any] = {
+        "kind": kind,
+        "same_account": same_account,
+        "started": started,
+        "delays": delays,
+        "sleep": sleep,
+    }
     if record_id is not None:
         try:
-            return await subscriptions.store_login(context, owner, record_id, fields, request_id, kind=KIND, **how)
+            return await subscriptions.store_login(context, owner, record_id, fields, request_id, **how)
         except CredentialUnavailable as unavailable:
             if unavailable.code != "primary":
                 raise
-    return await _store_primary(context, owner, record_id, fields, request_id=request_id, **how)
+    return await store_primary(context, owner, record_id, fields, request_id=request_id, **how)

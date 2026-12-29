@@ -744,10 +744,10 @@ async def owner_target(
         return None
     # the same version of the same record of the owner: a gateway that holds the organization's record of the family
     # (`ordered._program_org`, the stamp names the organization) is provisioned anew, whatever the versions, and so is
-    # one that holds another record of the owner at that version (a further family's stamp names its record), and one
+    # one that holds another record of the owner at that version (the stamp names its record, for every family), and one
     # that holds the owner's record of the other kind: an API key and a subscription of the same owner may both be at
     # version 1, and an order for the one never keeps the other live (Review 2 of #2371 at 2fa4fcf3, finding 1)
-    record = access.record_of(found) if family != provision.CLAUDE else None
+    record = access.record_of(found)
     if (
         known is not None
         and held.kind == kind
@@ -768,13 +768,13 @@ async def _opened_target(env: SessionEnv, session: LocalSession, wanted: Any, fa
         if isinstance(opened, str):
             return KEEP
         body = access.own_body(env, wanted, str(kind), opened, family)
-        return Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.record), body
+        return Stamp(access=str(kind), owner_id=owner, version=opened.version, record=opened.source), body
     first = await access.owner_opened(env, owner, credential_kind)
     if isinstance(first, str):
         return KEEP
     upstream = access.upstream_anthropic(env.context)
     body = provision.owner_credential(kind=str(kind), secret=first.secret, upstream=upstream, catalog=env.catalog)
-    return Stamp(access=str(kind), owner_id=owner, version=first.version, opened=first.source), body
+    return Stamp(access=str(kind), owner_id=owner, version=first.version, record=first.source), body
 
 
 async def bound_target(env: SessionEnv, session: LocalSession, name: str) -> tuple[Stamp, dict[str, Any] | None] | str:
@@ -1122,13 +1122,14 @@ async def _same_holder_kept(env: SessionEnv, session: LocalSession, stamp: Stamp
     the holder was kept gets its holder from the runner migration `20261224013500_session_held_holder_backfill` before
     the first renewal; that holder is a guess - the row may have been NULL because a change of the holder was cut
     off -, so until a delivery confirms it (`access.backfilled`) a failed delivery is not kept either and withdraws as
-    before the holder was kept (`UNDELIVERED`).
+    before the holder was kept (`UNDELIVERED`). A row kept before every family's holder named its record counts as the
+    holder of its owner's record (`access.same_holder`), until a delivery the guest takes writes the new form.
     Not `runner.session.model_key`, which `operator.bind` rewrites before a delivery, and which names no owner of a
     further family's login."""
     found = await access.held(env, session.id)
     if found == access.HELD_NONE:
         return True
-    return found == access.holder_of(stamp) and not await access.backfilled(env, session.id)
+    return access.same_holder(found, access.holder_of(stamp)) and not await access.backfilled(env, session.id)
 
 
 async def _deliver(env: SessionEnv, session: LocalSession, stamp: Stamp, body: Mapping[str, Any]) -> bool:

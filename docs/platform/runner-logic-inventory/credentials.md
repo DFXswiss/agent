@@ -902,7 +902,7 @@
 - risk: low
 
 ### CR-60  An automatic login replaces only a login of the same account
-- where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `_store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
+- where: `src/agent_runner/login/requests.py` `own_choice`, `_store`; `src/agent_runner/login/program_login.py` `_login`, `_store`; `src/agent_runner/login/unattended.py`; `src/agent_runner/credentials/subscriptions.py` `check_account`; `src/agent_runner/credentials/program_records.py` `store_primary`; `src/agent_runner/quota/program_account.py` `other_account`
 - names: `agent_runner.login.requests:own_choice` (listed in `tests/platform/runner_decisions/WP-25.json`, `ceiling` 9)
 - kind: policy-check
 - decides: that a login the automation finished, for which no person named the address, replaces a stored login only of the same account; any other is refused (`token_invalid`) and nothing is stored.

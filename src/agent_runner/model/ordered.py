@@ -139,7 +139,7 @@ async def _own(env: Any, desired: Desired, order: Order, choice: selection.Choic
     )
     key = limits.own_key(desired.owner_id) if kind == "subscription" else None
     # the record it opened from: a resume delivers it only while exactly that record is cached (`access.record_present`)
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, opened=found.source)
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, record=found.source)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=key)
 
 
@@ -169,7 +169,7 @@ async def _program_own(env: Any, desired: Desired, order: Order, choice: selecti
         raise Refused(orders.ABSENT if found == access.MISSING else orders.UNREADABLE)
     body = access.own_body(env, desired, kind, found)
     # the record it opened from: another record of the owner at the same version is a new provisioning
-    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, record=found.record)
+    stamp = Stamp(access=kind, owner_id=desired.owner_id, version=found.version, record=found.source)
     return Resolved(choice=choice, credential=body, stamp=stamp, label=kind, key=None)
 
 

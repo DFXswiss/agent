@@ -71,6 +71,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
 Until the central executor runs the sessions' GitHub operations (P4 to P6), devices that hold the App's key go on minting tokens themselves after the hub's answer; the package RA-12 ends that, and RA-11 narrows the token of the controller of checks to the repository of its job.
 Amended 2026-12-28 (pull request #4027): the hub's feature switch `central_builds` is the one control of the image builds of section 4c, and the central executor's own setting for them is retired (section 4c points 9 and 12).
 Amended 2026-12-29 (pull request #4141): with that switch off the hub orders no new build and finishes every build that runs (section 4c point 12).
+Amended 2026-12-29 (pull request #4253): the renewals of further ChatGPT logins are handed over exactly like those of Claude ones, to an executor that announced `central.program_renewal` (section 7 step P2).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -1488,6 +1489,8 @@ path is removed only after every running session moved over by itself.
    head (a sender certified again with new keys, ADR-471, waits instead); the runner device is told `refused` once the
    newest copy of every executor is `refused`, and keeps its row while one copy is refused and another - of another
    executor or of the same executor's newer certification - is still open.
+   Since 2026-12-29 (pull request #4253) this holds for the further subscriptions of both programs.
+   An executor of a release before takes only Claude ones, so the hub stores a copy of a ChatGPT renewal only for an executor that announced `central.program_renewal` and answers `handed: false` while there is none.
    **Not yet,
     and where:** the platform key's spend and the DFX key issuer stay on
     the runner devices that hold these files until P3 imports them as records (the operator's token files stayed there likewise until 2026-12-27, section 5a); a client may still address a login or a

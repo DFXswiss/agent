@@ -202,6 +202,24 @@ async def pending(context: Any, record_id: str | None = None) -> list[Pending]:
     return [Pending(str(row[0]), str(row[1]), int(row[2]), row[3], row[4]) for row in rows]
 
 
+FURTHER_TABLES = ("runner.subscription_renewal", "runner.program_renewal")
+"""Where the rows of further records stand, by the kind of the record (`further_table`)."""
+
+
+def further_table(record: Mapping[str, Any]) -> str:
+    """The table that keeps the row of a further record of the kind `record` names."""
+    first, second = FURTHER_TABLES
+    return first if record["header"]["kind"] == subscriptions.KIND else second
+
+
+async def waits(context: Any, record_id: str) -> bool:
+    """A renewal of the further record, of any kind, is not confirmed yet."""
+    queries = " UNION ALL ".join(f"SELECT 1 FROM {table} WHERE id = %s" for table in FURTHER_TABLES)
+    async with store_session(context.pool) as conn:
+        rows = await (await conn.execute(queries, (record_id,) * len(FURTHER_TABLES))).fetchall()
+    return bool(rows)
+
+
 async def pending_primary(context: Any, owner: str) -> Pending | None:
     """The not yet confirmed renewal of the owner's primary record."""
     return next(iter(await pending_primaries(context, owner)), None)
@@ -251,8 +269,8 @@ async def _unfile(conn: Any, owner: str) -> None:
 
 
 async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, moved: bool = False) -> None:
-    """Store the row. `instead_of`: the version it was to write before it was merged into a newer one (`refusals`).
-    `moved`: it stood as the one of the owner's primary record until now (`_further`)."""
+    """Store the row, one of a further record in the table of its kind. `instead_of`: the version it was to write before
+    it was merged into a newer one (`refusals`). `moved`: it stood as the one of the owner's primary record until now (`_further`)."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
         if item.primary:
@@ -260,11 +278,11 @@ async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, m
                 "INSERT INTO runner.credential_renewal (owner_id, kind, base_version, base_record, record)"
                 " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (owner_id, kind) DO UPDATE SET base_version ="
                 " EXCLUDED.base_version, base_record = EXCLUDED.base_record, record = EXCLUDED.record",
-                (item.owner, subscriptions.KIND, *values),
+                (item.owner, item.record["header"]["kind"], *values),
             )
         else:
             await conn.execute(
-                "INSERT INTO runner.subscription_renewal (id, owner_id, base_version, base_record, record)"
+                f"INSERT INTO {further_table(item.record)} (id, owner_id, base_version, base_record, record)"
                 " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (id) DO UPDATE SET base_version = EXCLUDED.base_version,"
                 " base_record = EXCLUDED.base_record, record = EXCLUDED.record",
                 (item.id, item.owner, *values),
@@ -298,12 +316,17 @@ def watched(context: Any) -> dict[str, str | None]:
     return made
 
 
-async def _drop(context: Any, record_id: str, reason: str) -> None:
-    async with store_session(context.pool) as conn:
-        await conn.execute("DELETE FROM runner.subscription_renewal WHERE id = %s", (record_id,))
+def went(context: Any, record_id: str, reason: str) -> None:
+    """Note why the pending row of a further record went, while somebody watches it (`watched`)."""
     seen = watched(context)
     if record_id in seen:
         seen[record_id] = reason
+
+
+async def _drop(context: Any, record_id: str, reason: str) -> None:
+    async with store_session(context.pool) as conn:
+        await conn.execute("DELETE FROM runner.subscription_renewal WHERE id = %s", (record_id,))
+    went(context, record_id, reason)
     _line(context, f"pending_dropped id={record_id} reason={reason}")
 
 
@@ -345,7 +368,8 @@ async def _write(context: Any, item: Subscription, body: Mapping[str, object]) -
     if not item.primary:
         return await subscriptions._put(context, item.owner, item.id, item.state, body, request_id=None)
     sealed = await subscriptions.seal(context, item.owner, item.id, item.version, body)
-    return await cache.put_renewal(context, item.owner, subscriptions.KIND, sealed, item.version, sig=item.state[1])
+    kind = str(item.record["header"]["kind"])
+    return await cache.put_renewal(context, item.owner, kind, sealed, item.version, sig=item.state[1])
 
 
 async def _body(context: Any, found: Subscription) -> dict[str, Any]:

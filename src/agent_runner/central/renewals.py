@@ -1,24 +1,24 @@
 """Pending renewals between a runner device and the central executor (rule E-62, ADR-538 section 6, step P2;
 05-runner.md section 10.6b; hub side `agent_hub.central.renewals`, 04-crypto.md section 4.15c).
 
-A renewal of a further subscription holds the provider's new refresh token in `runner.subscription_renewal` until the
-hub confirmed the record's next version (`quota.renewal`, ADR-092 section 2). Once the hub says the measurement runs
-centrally (`central.functions` names `measurement`), it accepts that write only from the measuring central executor.
+A renewal of a further subscription holds the provider's new refresh token in a table of its kind
+(`quota.renewal.further_table`) until the hub confirmed the record's next version (`quota.renewal`,
+`quota.program_renewal`, ADR-092 section 2). Once the hub says the measurement runs centrally (`central.functions`
+names `measurement`), it accepts that write only from the measuring central executor.
 
-**On a runner device** (`hands`, `hand`; called by `quota.further` for every pending row on every tick, as the write
-was before): the row is sealed to the device key of every central executor this device's own check confirms
-(`role.executors`: the root's signature and the verified platform log) and signed with this device's key, and sent
-with `POST /v1/device/renewal-handovers`. The hub answers what happens to it:
+**On a runner device** (`hands`, `hand`; called by `quota.further` and `quota.program_renewal` for every pending row
+on every tick, as the write was before): the row is sealed to the device key of every central executor this device's
+own check confirms (`role.executors`: the root's signature and the verified platform log) and signed with this
+device's key, and sent with `POST /v1/device/renewal-handovers`. The hub answers what happens to it:
 
 - `handed: false` - the owner is not measured centrally (or the record is gone): this device writes the renewal itself,
   as before (`hand` answers False);
 - `handed: true` - a central executor writes it; this device keeps its row and asks again with the next tick;
 - `confirmed: true` - an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is
   `refused` (that `outcome`): this device deletes its row, and unless it was `written` what it noted of the version
-  the renewal was to write (`quota.refusals`), which is another login's then.
-  While one copy is refused and another - of another executor
-  or of the same executor's newer certification - is still open, the hub answers `confirmed: false` and the row stays
-  (`agent_hub.central.renewals`).
+  the renewal was to write (`quota.refusals`), which is another login's then. While one copy is refused and another -
+  of another executor or of the same executor's newer certification - is still open, the hub answers
+  `confirmed: false` and the row stays (`agent_hub.central.renewals`).
 
 A refusal, a transport error or no confirmed central executor leaves the row as it is, says so in the log
 (`runner.central`) and is tried again with the next tick: this device never writes a renewal the hub did not hand
@@ -27,9 +27,9 @@ back to it.
 **On a central executor** (`take`; only while a valid central certificate names this installation, `role.acting`):
 for every hand-over the desired state lists (`central.renewals`) it checks the sender's signature with the sender's
 key from its own verified platform log, opens the seal with its device key, checks that the two sealed records are
-the record and versions the fields name, and keeps the row as its own pending renewal; the `quota` task then writes
-it like every renewal of this device (`quota.renewal.flush`), which also settles a record that changed meanwhile.
-When the row is gone it confirms the hand-over with how it ended (`written`, `gone`, `superseded`). A hand-over that
+the record and versions the fields name and of one subscription kind this release knows, and keeps the row as its own
+pending renewal; the `quota` task then writes it like every renewal of this device (`quota.renewal.flush`,
+`quota.program_renewal`), which also settles a record that changed meanwhile. When the row is gone it confirms the hand-over with how it ended (`written`, `gone`, `superseded`). A hand-over that
 does not verify, does not open or holds other records is confirmed `refused`, so it does not hold up the next ones; the
 hub then closes only this executor's copy. A hand-over waits for the log instead while this device's platform log does
 not know its sender yet (`sender_unknown`), and while that log is behind the hub's head (`central.platform_head`,
@@ -46,9 +46,9 @@ but IDs and codes.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from agent_runner.central import role
 from agent_runner.credentials import cache
@@ -59,6 +59,7 @@ from agent_runner.crypto.log.platform import DECERTIFIED
 from agent_runner.orgs.book import book_for
 from agent_runner.quota import renewal
 from agent_runner.reconcile import wire
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/renewal-handovers"
@@ -72,7 +73,7 @@ LOG_BEHIND = "log_behind"
 """Why a hand-over waits (`opened`): this device's verified platform log does not know its sender yet, or is behind the
 hub's head while the sender's certification it knows does not confirm the hand-over."""
 ENDED = {"written": "written", "gone": "gone", "newer_login": "superseded"}
-"""Why a pending row went (`quota.renewal._drop`) -> the outcome of its hand-over."""
+"""Why a pending row went (`quota.renewal.went`) -> the outcome of its hand-over."""
 
 
 @dataclass
@@ -109,7 +110,22 @@ def hands(context: Any, desired: Mapping[str, Any] | None) -> bool:
     return role.MEASUREMENT in role.functions(desired) and not role.acting(context, desired)
 
 
-def _items(context: Any, desired: Mapping[str, Any] | None, item: renewal.Pending) -> list[dict[str, Any]]:
+class Waiting(Protocol):
+    """A pending renewal of a further record, whatever its kind."""
+
+    @property
+    def id(self) -> str: ...
+    @property
+    def owner(self) -> str: ...
+    @property
+    def base_version(self) -> int: ...
+    @property
+    def base_record(self) -> Mapping[str, Any]: ...
+    @property
+    def record(self) -> Mapping[str, Any]: ...
+
+
+def _items(context: Any, desired: Mapping[str, Any] | None, item: Waiting) -> list[dict[str, Any]]:
     """The row sealed for every confirmed central executor but this device, at most `COPIES`, by device."""
     identity = context.identity
     own = identity.device.device_id
@@ -134,9 +150,11 @@ def _items(context: Any, desired: Mapping[str, Any] | None, item: renewal.Pendin
     return items
 
 
-async def hand(context: Any, desired: Mapping[str, Any] | None, item: renewal.Pending) -> bool:
+async def hand[Row: Waiting](
+    context: Any, desired: Mapping[str, Any] | None, item: Row, end: Callable[..., Awaitable[None]] = renewal._end
+) -> bool:
     """Hand one pending renewal to the central executors (module docstring); False when the hub says this device
-    writes it itself."""
+    writes it itself. `end` deletes the row, with the reason and the version that stands (`quota.renewal._end`)."""
     try:
         items = _items(context, desired, item)
     except CryptoError as exc:
@@ -159,7 +177,7 @@ async def hand(context: Any, desired: Mapping[str, Any] | None, item: renewal.Pe
         said.discard((item.id, item.base_version))
         outcome = answer.get("outcome")
         stands = item.base_version + 1 if outcome == renewal.WRITTEN else None
-        await renewal._end(context, item, f"handed_over_{outcome}", stands=stands)
+        await end(context, item, f"handed_over_{outcome}", stands=stands)
     elif (item.id, item.base_version) not in said:
         said.add((item.id, item.base_version))
         _line(context, f"handed_over id={item.id} base={item.base_version} executors={len(items)}")
@@ -207,6 +225,11 @@ def _names(record: object, found: Handed, version: int) -> bool:
     return (header.get("id"), header.get("owner"), header.get("version")) == (found.subscription, found.owner, version)
 
 
+def _kind(record: object) -> object:
+    """The kind the sealed record names (`_names` checked its header)."""
+    return cast(Mapping[str, Any], record)["header"].get("kind")
+
+
 def behind(context: Any, desired: Mapping[str, Any] | None) -> bool:
     """This device's verified platform log is behind the hub's head (`central.platform_head`), or the hub named none:
     a sender may be certified again with other keys in the entries it does not have yet (ADR-471)."""
@@ -249,6 +272,8 @@ def opened(context: Any, found: Handed, late: bool = False) -> renewal.Pending |
     base, record = records["base_record"], records["record"]
     if not _names(base, found, found.base_version) or not _names(record, found, found.base_version + 1):
         return REFUSED
+    if _kind(base) not in SUBSCRIPTION_KINDS or _kind(record) != _kind(base):
+        return REFUSED  # it would be written by the rules of another kind
     return renewal.Pending(
         found.subscription,
         found.owner,
@@ -278,7 +303,7 @@ async def _take_one(context: Any, memory: Memory, found: Handed, late: bool) -> 
     if found.handover in memory.done:
         return
     ended = renewal.watched(context)
-    waiting = await renewal.pending(context, found.subscription)
+    waiting = await renewal.waits(context, found.subscription)
     if found.handover in memory.taken:
         if not waiting and await _confirm(context, found, ENDED.get(ended.get(found.subscription) or "", "written")):
             del memory.taken[found.handover]
