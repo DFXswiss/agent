@@ -208,7 +208,7 @@ def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: di
     )
     for round_ in range(ROUNDS):
         ops.hub.clock.advance(GRACE_S)
-        named = {"repo": REPO, "number": 1, "head_sha": _head(ROUNDS + 2 + round_)}
+        named: dict[str, Any] = {"repo": REPO, "number": 1, "head_sha": _head(ROUNDS + 2 + round_)}
         body = verdict(ops, session, **named)
         waiting, ms = _timed(partial(ops.register, body))
         assert waiting.status_code == 503, waiting.text
