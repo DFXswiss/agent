@@ -1205,7 +1205,7 @@ EXCLUDED: Mapping[str, str] = {
         " the same tables: a restore's triggers write them again, and its step counts folds and empties them"
     ),
     "task_figure": (
-        "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"
+        "the consumption figures of each task in one row (ADR-477, migration 20261229034605_task_figures), derived from"
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
         " the job consumption.task_figures computes them again"
     ),

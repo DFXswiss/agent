@@ -464,7 +464,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "task_figure": (
             "latest",
-            "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
+            "one row per task: the figures a task list is ordered by (ADR-477, 20261229034605_task_figures)",
         ),
         "session_figure_delta": (
             "retention",
