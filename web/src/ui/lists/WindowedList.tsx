@@ -264,9 +264,7 @@ class ScrollKeeper extends Component<KeeperProps> {
       if (box.bottom > edge) {
         const line = this.props.ascends ? this.lineBelow(rows, known, view) : undefined;
         if (line === undefined) return { row, top: box.top, between: goes };
-        // a line above the one that is held did not move with it
-        const above = this.held !== null && rows.indexOf(line) < rows.indexOf(this.held.row);
-        return { row: line, top: line.getBoundingClientRect().top - (above ? 0 : moved), between: true };
+        return { row: line, top: this.held?.place(line) ?? line.getBoundingClientRect().top - moved, between: true };
       }
       first ??= { row, top: box.top, between: this.held !== null };
     }
@@ -303,8 +301,13 @@ class ScrollKeeper extends Component<KeeperProps> {
 
   /** Ends the `settle` that runs. */
   private leave: () => void = () => undefined;
-  /** The line that `settle` holds, and how far it stands from its place right now. */
-  private held: { readonly row: HTMLElement; readonly moved: () => number } | null = null;
+  /** The line that `settle` holds, how far it stands from its place right now, and the place of any line: where it stood
+   *  after the last correction, before a row above it was drawn. */
+  private held: {
+    readonly row: HTMLElement;
+    readonly moved: () => number;
+    readonly place: (line: Element) => number | undefined;
+  } | null = null;
 
   /** Keeps the line below the rows that came in while those get their real height: a new row has the estimated one
    *  (`HEIGHT`) until the browser draws it, which it does before it reports the size of the list, and that before it
@@ -322,11 +325,21 @@ class ScrollKeeper extends Component<KeeperProps> {
     };
     const over = () => !row.isConnected || elsewhere(box, at);
     const moved = () => row.getBoundingClientRect().top - top;
+    const list = this.props.list.current!;
+    const note = () => {
+      const lines = list.querySelectorAll('[data-key]');
+      return new Map<Element, number>([...lines].map((line) => [line, line.getBoundingClientRect().top])).set(row, top);
+    };
+    let places = note();
     const observer = new ResizeObserver(() => {
       if (over()) return leave();
       const delta = moved();
-      if (Math.abs(delta) < 1) return;
+      if (Math.abs(delta) < 1) {
+        places = note();
+        return;
+      }
       scroller.scrollBy(0, delta);
+      places = note();
       at = box.scrollTop;
       clearTimeout(end);
       end = setTimeout(leave, SETTLED_MS);
@@ -344,8 +357,12 @@ class ScrollKeeper extends Component<KeeperProps> {
     scroller.addEventListener('scroll', onScroll, { passive: true });
     scroller.addEventListener('click', leave, { capture: true });
     settling.add(scroller);
-    observer.observe(this.props.list.current!);
-    this.held = { row, moved: () => (over() ? 0 : moved()) };
+    observer.observe(list);
+    this.held = {
+      row,
+      moved: () => (over() ? 0 : moved()),
+      place: (line) => (over() ? undefined : places.get(line)),
+    };
     this.leave = leave;
   }
 

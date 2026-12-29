@@ -780,7 +780,10 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(topOf(protocol, 'Line 0')).toBe(top);
   });
 
-  it('holds the line below a run that is drawn late, in its own box, and the line in view after a scroll', async () => {
+  it.each([
+    ['the header partly in view', LINE * 1.5],
+    ['the run in view after the correction', LINE / 2],
+  ])('holds the line below a run that is drawn late, and the line in view after a scroll: %s', async (_name, place) => {
     const t = await taskWorld();
     await taskPage(t);
     await screen.findByTestId('terminal.input');
@@ -791,20 +794,25 @@ describe('the protocol opens at its newest line and follows it (pull request #10
       verified(t, 'session.tool', { name: 'Read', input_summary: 'a.ts' }, { session: MAIN, ...options });
     act(() => putEvents(t.store, t.wg, [call({}), ...outputs(t, 20)]));
     await waitFor(() => expect(atEnd(protocol)).toBe(true));
-    scrollTo(protocol, LINE * 1.5);
+    scrollTo(protocol, place);
     const top = topOf(protocol, 'Line 0');
+    // the hold ends some time after the last correction: that time does not pass by itself here
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
     // the run is replaced by a row that has an estimated height until it is drawn
     heights.set('te1', LINE * 2);
     act(() => putEvents(t.store, t.wg, [call({ seq: 1 })]));
-    await settle();
-    expect(protocol.scrollTop).toBe(LINE * 2.5);
+    await act(async () => undefined);
+    expect(protocol.scrollTop).toBe(place + LINE);
     expect(settling.has(protocol)).toBe(true);
     // the scroll event of that correction comes before the row is drawn
     fireEvent.scroll(protocol);
     heights.set('te1', LINE);
     act(() => resized());
-    expect(protocol.scrollTop).toBe(LINE * 1.5);
+    expect(protocol.scrollTop).toBe(place);
     expect(topOf(protocol, 'Line 0')).toBe(top);
+    // a further size before the scroll event of this correction: only the list holds a line
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(place);
     // the person scrolls: from there on the first line in view is held
     scrollTo(protocol, 300);
     expect(settling.has(protocol)).toBe(false);

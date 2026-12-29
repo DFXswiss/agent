@@ -58,7 +58,7 @@ from typing import Any
 
 import psycopg
 
-from agent_hub.automerge import admins, mergerules, selfmerge
+from agent_hub.automerge import mergerules, owners, selfmerge
 from agent_hub.crypto.encoding import format_time
 
 Connection = psycopg.Connection[Any]
@@ -99,7 +99,8 @@ class Read:
     conflict: bool | None = None
     """Whether GitHub reports a conflict with the current base."""
     from_admin: bool | None = None
-    """Whether the pull request comes from an admin (`agent_hub.automerge.admins`), read by the same statement."""
+    """Whether the pull request comes from an admin (`agent_hub.automerge.admins`) or from a person whose pull requests
+    the hub merges at once (`agent_hub.automerge.owners`), read by the same statement: either lifts `not_admin`."""
     review2_after: str | None = None
     """The base Review 2 follows into by the organization's setting (`agent_hub.automerge.mergerules.FACT`)."""
 
@@ -201,7 +202,7 @@ _ROWS = (
     " p.review1_on_head IS TRUE AND p.review1_result = 'no_defect' IS TRUE,"
     " p.review2_on_head IS TRUE AND p.review2_result = 'no_defect' IS TRUE,"
     " p.ci, p.mergeable_current AND p.mergeable = 'conflict',"
-    f" CASE WHEN p.id IS NOT NULL THEN {admins.CORE} END, {mergerules.FACT}"
+    f" CASE WHEN p.id IS NOT NULL THEN {owners.ADMIN_OR_OWNER} END, {mergerules.FACT}"
     " FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]) w(wg, epoch, tag)"
     # the newest involvement row of the link that carries a task link of a core pull request (one probe of
     # `pr_involvement_pull` per link, then the primary key of `core_pull_task`)

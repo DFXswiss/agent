@@ -80,8 +80,10 @@ from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment,
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "6"
-"""The revision of the assessment's rules: raise it in the change that changes what a verdict means."""
+ENGINE = "7"
+"""The revision of the assessment's rules: raise it in the change that changes what a verdict means (7: a pull request
+of a person whose pull requests the hub merges at once is unattended and no protected path holds it,
+`agent_hub.automerge.owners`)."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
@@ -185,6 +187,11 @@ def failing(found: contract.Assessment) -> tuple[str, ...]:
     """The codes of every rule of the assessment that fails or did not read, in the order of its stage: the first is
     `first_failing`, the request's reason as before; the rest are the further blockers a person is shown (ADR-1822)."""
     return tuple(rule.code for rule in found.rules if rule.outcome in ("fail", "unknown"))
+
+
+AUTHORS = ("from_admin", "from_owner")
+"""The words of the provenance that say the hub may merge the pull request by itself whatever its author's role
+(`assess._provenance`): an admin's, or a person's whose pull requests the hub merges at once."""
 
 
 def withheld(verdict: str, from_admin: bool) -> str:
@@ -382,7 +389,7 @@ class HubAssessor:
             return Assessment(False, "", VERSION, None, (refused,), blockers=(refused, *failing(found)))
         if passes(found, request, origin):
             return Assessment(True, request.head_sha, VERSION, found.provenance.get("merge_method"), ())
-        own = found.stage != "feature" or found.provenance.get("from_admin") is True
+        own = found.stage != "feature" or any(found.provenance.get(name) is True for name in AUTHORS)
         reason = found.first_failing or withheld(found.verdict, own)
         return Assessment(False, found.head_sha or "", VERSION, None, (reason,), blockers=failing(found) or (reason,))
 

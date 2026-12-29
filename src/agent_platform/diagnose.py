@@ -130,7 +130,8 @@ REASONS |= FAILED
 # The same step by the model access the task's owner chose (`agent_hub.sessions.model_kinds`: a task without a pin goes
 # on only with an access that choice takes), as the card of the web app says it (`askedAccess`): no login of another
 # kind continues the task, and none does while only DFX access is allowed. `OTHERS`: the hub tells nobody else the
-# owner's choice.
+# owner's choice. `chosen_access` names it `FOREIGN`.
+FOREIGN = "others"
 OTHERS = "This task waits until its owner connects the model access it uses."
 ACCESS: dict[str, str] = {
     "auto": FAILED["model_access_unavailable"],
@@ -147,6 +148,14 @@ ACCESS: dict[str, str] = {
         " (`agent-platform settings set --model-access auto`), then write to the task to continue it."
     ),
 }
+# The same step for a hosted orchestrator that an organization serves (`serving_org_id` of the task row), of either
+# agent program: only a subscription of that organization continues it, whatever the task is pinned to and its owner
+# chose.
+SERVED = (
+    "This task runs on the subscriptions of an organization of its owner, and none of them gives it access now. An"
+    " admin of that organization signs in to one of them again or connects another one; the task then continues by"
+    " itself. `agent-platform subscriptions list` shows them to its members. A login of your own does not continue it."
+)
 # The same step for a task pinned to a combination (ADR-1027) whose session found no access of the pinned kind
 # (`combination_unavailable` with the detail `credential`, or `model_access_unavailable`), by provider family and access
 # kind.
@@ -232,11 +241,24 @@ CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadab
 """The findings of the own Claude login, which `fallback.own_to_dfx` covers (ADR-081 section 1)."""
 
 
+def _without_access(row: dict[str, Any], session: dict[str, Any] | None = None) -> bool:
+    """The task failed for want of a model access; `session`: its main session, which alone tells that of a pinned
+    task whose reason names no more than its combination."""
+    reason = row.get("state_reason")
+    if row.get("state") != "failed":
+        return False
+    no_record = reason == "combination_unavailable" and (session or {}).get("combination_detail") == "credential"
+    return no_record or reason == "model_access_unavailable"
+
+
 def chosen_access(account: Account, row: dict[str, Any]) -> str | None:
-    """The model access the owner of a failed task without a pin chose (`GET /v1/me`), when the next step depends on it
-    (`task_next`); None for any other task and for one of somebody else, whose choice the hub does not tell."""
-    waits = row.get("state") == "failed" and row.get("state_reason") == "model_access_unavailable"
-    if not waits or isinstance(row.get("combination"), dict) or row.get("owner_id") != account.user_id:
+    """Whose login the next step of a failed task names (`task_next`): `FOREIGN` for a task of somebody else, whose
+    choice the hub does not tell, else the model access the owner chose (`GET /v1/me`) when the step depends on it - for
+    a task without a pin that no organization serves; None for any other task."""
+    if row.get("state") == "failed" and row.get("owner_id") != account.user_id:
+        return FOREIGN
+    decided = isinstance(row.get("combination"), dict) or row.get("serving_org_id") is not None
+    if decided or not _without_access(row):
         return None
     settings = account.me().get("settings")
     access = str(settings.get("model_access")) if isinstance(settings, dict) else "auto"
@@ -247,20 +269,26 @@ def task_next(row: dict[str, Any], session: dict[str, Any] | None = None, access
     """The next step for a task row: why a `scheduling` task waits, or what fixes a `failed` one (KOR-67); `session` is
     its main session, whose `combination_detail` names what a pinned task is missing. A pinned task without an access
     gets the step of its pin (`CONNECT`), whichever of the two reasons names it, any other one the step of `access`
-    (`ACCESS`), its owner's choice (`chosen_access`)."""
+    (`ACCESS`), its owner's choice (`chosen_access`); to anybody but its owner (`FOREIGN`) either one waits for its
+    owner's login (`OTHERS`). A task that an organization serves gets the step of that organization's subscriptions
+    instead (`SERVED`)."""
     reason = row.get("state_reason")
     if row.get("state") == "scheduling":
         return WAITING.get(str(reason), REASONS["task_waiting"])
-    if row.get("state") == "failed":
-        pinned = row.get("combination")
-        no_record = reason == "combination_unavailable" and (session or {}).get("combination_detail") == "credential"
-        if isinstance(pinned, dict) and (no_record or reason == "model_access_unavailable"):
-            key = (str(pinned.get("provider_family")), str(pinned.get("access_kind")))
-            return CONNECT.get(key, REASONS["task_failed"])
-        if reason == "model_access_unavailable":
-            return OTHERS if access is None else ACCESS[access]
+    if row.get("state") != "failed":
+        return None
+    if not _without_access(row, session):
         return REASONS["task_failed"]
-    return None
+    if row.get("serving_org_id") is not None:
+        return SERVED
+    pinned = row.get("combination")
+    if isinstance(pinned, dict):
+        step = CONNECT.get((str(pinned.get("provider_family")), str(pinned.get("access_kind"))))
+    else:
+        step = OTHERS if access is None else ACCESS.get(access, OTHERS)
+    if step is None:
+        return REASONS["task_failed"]
+    return OTHERS if access == FOREIGN else step
 
 
 def finding(check: str, reason: str) -> dict[str, str]:

@@ -27,6 +27,9 @@ export interface MergeRule {
   readonly pulls: Pulls;
   /** Whether a test run a pull request ignores must name its repair or its overrun (ADR-3374). */
   readonly repairIgnores: boolean;
+  /** Whether every head of the repository, whatever its base, owes the verdict on its heavy test rows that its light
+   *  checks gave themselves (ADR-3478). */
+  readonly verifiedRows: boolean;
 }
 
 export interface StoredRule extends MergeRule {
@@ -56,6 +59,7 @@ function rule(value: unknown): StoredRule {
     typeof value.repo !== 'string' ||
     typeof value.base !== 'string' ||
     typeof value.repair_ignores !== 'boolean' ||
+    typeof value.verified_rows !== 'boolean' ||
     typeof value.set_at !== 'string'
   )
     invalid();
@@ -65,6 +69,7 @@ function rule(value: unknown): StoredRule {
     mergeAfter: one(MERGE_AFTER, value.merge_after),
     pulls: one(PULLS, value.pulls),
     repairIgnores: value.repair_ignores,
+    verifiedRows: value.verified_rows,
     setAt: value.set_at,
   };
 }
@@ -89,6 +94,7 @@ export async function saveMergeRule(context: TasksContext, org: string, value: M
     merge_after: value.mergeAfter,
     pulls: value.pulls,
     repair_ignores: value.repairIgnores,
+    verified_rows: value.verifiedRows,
   };
   return answer(await context.client.request('PUT', path(org), { body }));
 }

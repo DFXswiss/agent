@@ -11,7 +11,9 @@ The rules of a stage, in their order:
   one. `not_admin` and `not_eligible` are no rules here but the authorization (`AUTHORIZING`, `_unattended`): a merge
   order of ADR-1433 is `unattended`, and so is the pull request of an admin (`agent_hub.automerge.admins`) in a class of
   ADR-1276, or in any while the hub merges every finished one by itself (`Conditions.self_merge`, switch
-  `hub_self_merge`); everything else - every pull request of no admin - is `person_order`.
+  `hub_self_merge`), and so is the pull request of a person whose pull requests the hub merges at once
+  (`agent_hub.automerge.owners`, the owner's decision of 2026-12-28), in any class; everything else - every pull request
+  of no admin - is `person_order`. `protected_path` holds no such person's pull request (`conditions.owned`).
   With the switch `finding_classes` on (`Inputs.classes`, ADR-2294) the rule `merge_blockers` follows `review2`: no
   review record of Review 1 or Review 2 at the head names an open merge blocker (`engine.HEAD_BLOCKERS`, counted at
   the assessed head; no record of the head is unknown); open to-dos are no condition. Off, the stage is exactly as
@@ -60,6 +62,7 @@ from agent_hub.automerge.conditions import (
     dispatch_wanted,
     first_missing,
     method_of,
+    owned,
     ready_wanted,
     review2_holds,
 )
@@ -406,9 +409,10 @@ EXPLANATIONS: Mapping[str, str] = {
 
 
 def _unattended(facts: Facts, conditions: Conditions) -> bool:
-    """The hub may merge the head without a person (module docstring): an admin's merge order covers it, or it comes
+    """The hub may merge the head without a person (module docstring): an admin's merge order covers it, it comes from
+    a person whose pull requests the hub merges at once (`agent_hub.automerge.owners`, `conditions.owned`), or it comes
     from an admin (`agent_hub.automerge.admins`) and is in a class or needs none (`Conditions.self_merge`)."""
-    if conditions.merge_order is True:
+    if conditions.merge_order is True or owned(facts):
         return True
     return facts.from_admin is True and (conditions.self_merge is True or classed(facts))
 
@@ -427,6 +431,7 @@ def _provenance(inputs: Inputs, profile: Profile, facts: Facts | None) -> dict[s
         "facts_guard_source": None if facts is None else facts.guard_source,
         "merge_order": inputs.conditions.merge_order is True,
         "from_admin": facts is not None and facts.from_admin is True,
+        "from_owner": facts is not None and owned(facts),
         "change_class": None if facts is None else facts.change_class,
         "merge_method": None if facts is None else method_of(facts),
     }

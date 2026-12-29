@@ -97,6 +97,8 @@ Amended by [ADR-2964](2964-a-placement-never-waits-for-the-audit-lock.md): the s
    Only a credential write that left tasks marks: a key rotation (`POST /v1/me/credentials/rotate`), a device's renewal of a stored login, an org-owned subscription moving to a user and the re-seal of an org's key move the credential's `updated_at` but write no mark, so none of them continues a task that already waits.
    One that lands while a start runs counts for that start like every newer record: when it fails for want of an access that record gives, `model_retry.planned` creates its attempt in the transaction that stores the failure.
    An attempt that failed again for the same reason was created after the marked write and waits for the next write, as before: each stored credential still leads to at most one attempt per task.
+   A task whose login its owner removed since the write gets no attempt: each one asks for the stored credential again (`model_retry._arrived`).
+   A hosted orchestrator among the tasks beyond the two of the request leaves a mark only for a login that serves it (`model_kinds.pooled`).
 9. One rule for every request (amended 2026-12-25, #2763): `POST /v1/tasks` and a follow-up prompt that creates a main session place none either.
    They create their main session waiting with `scheduler.core.AFTER_ANSWER` and record `sessions.waiting {wg_id}` (`scheduler.core.after_answer`), and the scheduler's worker places it right after the answer by decisions 2 to 5; the answer names the session as waiting.
    The reason for the amendment: this decision relied on one placement holding the bound, and the measurements refute that.
