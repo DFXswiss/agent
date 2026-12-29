@@ -8169,7 +8169,8 @@ The hub checks, before anything is written, in indexed statements of one pull re
 repository of the task's organization (else `not_core`), the closed lists and limits of `agent_hub.records.lists`
 (`review_facts`, `findings_limit` above 50, `harm_missing`, `finding`), a row of the pull request (else `not_kept`, held
 to the end), exactly its kept head (else `stale_head`), a link of the session's task to it in `hub.core_pull_task`
-(else `not_reviewer`) and no review record of the same run at the head (else `review_recorded`).
+(else `not_reviewer`), a head that is not known to change no file against its base (else `no_change_yet`) and no review
+record of the same run at the head (else `review_recorded`).
 `not_core` and `not_kept` refuse nothing: the hub keeps no row of the pull request; after `not_core` the review stays a
 comment, after `not_kept` the session rules say what follows; the verdict is decided as without the field and,
 accepted, answers `review_record:{refused:"not_core"|"not_kept"}`, storing nothing.
@@ -8792,7 +8793,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     - `automerge_class`, absent when the review confirms none, is the auto-merge class it confirms, of the closed list `bugfix`, `feature_off`, `tests`.
     - The runner names the facts in clear in the registration (`review_record`, only to a hub with `limits.api` 12; `automerge_class` only to a hub with `limits.api` 14).
     - The hub decides the rest with the reasons of H3f (section 8.3): more than 50 findings `findings_limit`, a merge blocker without a harm `harm_missing`, and a model ID out of the hub's form `review_facts`.
-    - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `not_kept`, `stale_head`, `not_reviewer` and `review_recorded`.
+    - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `not_kept`, `stale_head`, `not_reviewer`, `no_change_yet` and `review_recorded`.
   - Dedupe fields: repo, number, head_sha, session
   - Window: 30 days
   - Result: `{verdict_id,repo,number,head_sha,outcome,profile,review_record?}`: `profile` = the name of the session's effective rights profile at the verdict (null without)
