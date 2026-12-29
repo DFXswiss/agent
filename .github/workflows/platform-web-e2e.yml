@@ -142,7 +142,7 @@ jobs:
           if-no-files-found: error
       # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -210,6 +210,8 @@ jobs:
         working-directory: web
     outputs:
       branch: ${{ steps.branch.outcome }}
+      # the last shard that says something wins, and an empty text says nothing: `yes` stays once a shard ran
+      accepted: ${{ steps.branch.outcome != 'failure' && 'yes' || '' }}
     steps:
       - name: Refuse a branch that is not the head of an open pull request
         id: branch
@@ -334,7 +336,7 @@ jobs:
           if-no-files-found: error
       # a cancelled run reports its end where this job ran (ADR-2111)
       - name: Report the cancelled run as a commit status
-        if: cancelled() && github.event_name == 'workflow_dispatch'
+        if: cancelled() && steps.branch.outcome != 'failure' && github.event_name == 'workflow_dispatch'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -382,7 +384,7 @@ jobs:
         working-directory: web
     steps:
       - name: An earlier result counts no longer while this run goes
-        if: github.run_attempt > 1 && (needs.vitest.outputs.branch != 'failure' || needs.shard.outputs.branch != 'failure') && github.event_name == 'workflow_dispatch'
+        if: github.run_attempt > 1 && (needs.vitest.outputs.branch != 'failure' || needs.shard.outputs.branch != 'failure' || needs.shard.outputs.accepted == 'yes') && github.event_name == 'workflow_dispatch'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -416,6 +418,13 @@ jobs:
               if [ "$try" -lt 3 ]; then sleep 2; fi
             done
           done <<< "$CONTEXTS"
+      # nothing of a refused branch is checked out or run (ADR-3794 point 9); this job runs also after a refusal
+      - name: The branch was not refused
+        if: needs.vitest.outputs.branch == 'failure' && needs.shard.outputs.branch == 'failure' && needs.shard.outputs.accepted != 'yes'
+        working-directory: .
+        run: |
+          echo "::error::every job before this one refused the branch; nothing of it ran"
+          exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.commit }}
@@ -445,7 +454,7 @@ jobs:
           test "${{ needs.vitest.result }}" = success && test "${{ needs.shard.result }}" = success
       # the suite's result as its commit status (ADR-2111); a failed post fails the job
       - name: Report the result of the dispatched run as a commit status
-        if: always() && (needs.vitest.outputs.branch != 'failure' || needs.shard.outputs.branch != 'failure') && github.event_name == 'workflow_dispatch'
+        if: always() && (needs.vitest.outputs.branch != 'failure' || needs.shard.outputs.branch != 'failure' || needs.shard.outputs.accepted == 'yes') && github.event_name == 'workflow_dispatch'
         working-directory: .
         env:
           GH_TOKEN: ${{ github.token }}
@@ -477,7 +486,7 @@ jobs:
   # amendment of 2026-12-23): this job runs in every dispatched run and posts `error` when the aggregator did not run to its result
   cancelled:
     name: cancelled run
-    needs: [merge]
+    needs: [vitest, shard, merge]
     if: ${{ always() && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
@@ -486,7 +495,7 @@ jobs:
     timeout-minutes: 2
     steps:
       - name: Report the cancelled run as a commit status
-        if: (needs.merge.result == 'skipped' || needs.merge.result == 'cancelled') && github.event_name == 'workflow_dispatch'
+        if: (needs.merge.result == 'skipped' || needs.merge.result == 'cancelled') && (needs.vitest.outputs.branch != 'failure' || needs.shard.outputs.branch != 'failure' || needs.shard.outputs.accepted == 'yes') && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: platform-web-e2e (workflow_dispatch)

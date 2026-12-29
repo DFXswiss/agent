@@ -318,7 +318,8 @@ class Mirrored:
         if found is None or self.head is None or self.head.flows:
             return found
         if path.endswith(("/status", "/statuses")):
-            return found if self._entered() else None
+            # an empty list says that no status was lost, which only the ledger proves
+            return found if self.head.checks.statuses and self._entered() else None
         if path.endswith("/check-runs"):
             # the hub's own displays alone prove no check, and a missing one shows in no count (ADR-3794)
             proven = any(not display.is_display(run) for run in found) and (bool(query) or self._entered())

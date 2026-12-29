@@ -739,9 +739,14 @@ ABSENT = {
     # without the entry or a shown run nothing says whether one was lost, and a rule asks for it (ADR-3794)
     "no status": (State(), [False] * 4),
     "no entry of the light checks": (STATES["statuses"], [False] * 4),
-    "the entry of the light checks": (State(runs=[*GREEN, ENTRY]), [True, True, True, False]),
+    # an empty list of statuses may be one whose red status was lost (ADR-2939 point 5)
+    "the entry of the light checks and no status": (State(runs=[*GREEN, ENTRY]), [True, False, False, False]),
+    "the entry of the light checks": (
+        State(runs=[*GREEN, ENTRY], statuses=[checks.status(1, "success", 1)]),
+        [True, True, True, False],
+    ),
     "the entry as a status, from before ADR-3794": (STATES["light-status"], [True, True, True, False]),
-    "a shown run": (STATES["shown"], [True, True, True, False]),
+    "a shown run": (STATES["shown"], [True, False, False, False]),
     "no check run": (State(runs=[], flows=[], statuses=[checks.status(1, "success", 1)]), [False] * 4),
     "only a shown run": (
         State(runs=[SHOWN], flows=[], statuses=[checks.status(1, "success", 1)]),
@@ -778,6 +783,16 @@ def test_a_lost_entry_of_the_light_checks_still_reaches_the_rule_that_asks_for_i
     assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", ()) is None
     # the reads that look for a verdict by its name ask for no display
     assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", (("filter", "all"),)) is not None
+
+
+def test_a_lost_red_status_is_never_read_as_no_status(stored: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The entry of the light checks proves no status: its delivery is another event."""
+    scene = Scene(stored, monkeypatch, State(runs=[*GREEN, ENTRY]))
+    gap(scene, "status", closed_by="expired")
+    held = scene.held()
+    assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", ()) is not None
+    for path, query in HEAD_LISTS[1:3]:
+        assert held.answer(f"/repos/{STORED}/{path}", query) is None
 
 
 def test_the_checks_of_a_head_are_proven_from_before_its_pull_request(

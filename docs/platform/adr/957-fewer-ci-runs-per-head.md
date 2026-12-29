@@ -360,8 +360,8 @@ Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): a run pos
 
 - An older head whose release automation was replaced while it waited has no `pending` status until its light run starts; the tip of `develop` gets one from every run of that workflow on `develop`.
 - A run counts once GitHub stored its `pending` or its result.
-  Until then the result of the run before it stays: for a re-run that is cancelled while it waits or force-cancelled before that, for one whose `pending` could not be posted, and for a re-run of the job `check` alone.
-  A re-run of the part `web` alone takes the earlier result off itself, when the run needs that part ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md) point 6).
+  Until then the result of the run before it stays: for a re-run that is cancelled while it waits or force-cancelled before that, and for one whose `pending` could not be posted.
+  A re-run of the job `check` alone, or of the part `web` alone when the run needs that part, takes the earlier result off itself ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md) point 6).
 - A head whose commit message holds a skip instruction (`[skip ci]`, `skip-checks: true`) starts neither that workflow nor the light run, so it shows no status at all until a person starts the light checks on it by hand.
 - A run whose `pending` GitHub stored, and that is force-cancelled before its result or cannot post it, leaves the status `pending`.
 - A run that is cancelled after GitHub stored its result keeps that result.

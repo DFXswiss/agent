@@ -61,7 +61,8 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    Such a creation, like every one without a usable answer, is found again in the mirror by its name and by the run it was sent for.
    One that has already ended counts as the result only when it was sent for the same attempt and says the same conclusion.
    When its delivery arrives only after a second check run was made, no row names the first one.
-   The job therefore also closes every unfinished check run of the App that no row names, with the result of its run, two minutes after that result was sent, and tries again after an hour while it stays open.
+   The job therefore also closes every unfinished check run of the App that no row names, with the result of its run, and tries again after an hour while it stays open.
+   It does so two minutes after that result was sent at the earliest, and later when many unfinished check runs stand before it, since one pass looks through 1,000 of them.
    This also covers `agent/light-checks`.
 4. **A display is never a verdict.**
    A check run of the App whose name does not begin with `agent/`, and `agent/light-checks`, is a display (`agent_hub.dfx_app.display.shown`).
@@ -85,7 +86,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    GitHub deletes no status and has no state for "running", so `pending` is the only one that is neither red nor a false green.
    The yellow dot then stands beside the check run that shows the run as running, and its text says that the earlier result no longer counts.
    Every job that begins a run does this, and a job that waits for others does it when the run is repeated, so "Re-run failed jobs" is covered as well.
-   The job `check` of `platform-pr-check.yml` alone does not: it only sums up the parts and posts its result within seconds.
+   Only the last job `cancelled` of `test.yml`, `platform-runner.yml` and `platform-web-e2e.yml` does not: it posts nothing but the end of a run that was cut off.
    A read or a post GitHub refuses three times only leaves a warning, because the step must not stop the tests.
    The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when an earlier check fails.
    A final verdict of `heavy test rows` stays for the same reason.
@@ -114,6 +115,8 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    It refuses as well when GitHub gives no usable answer after three tries.
    A refused start posts no commit status, because it says nothing about the commit.
    So a refused repeat also leaves the earlier result as it is.
+   The jobs after the first ones run nothing of a refused branch either.
+   A run counts as refused when every first job that asked was refused; one whose first shard ran posts its result.
    The exceptions, each with its reason:
    - `develop`, `staging` and `main` pass everywhere but in `due-tests.yml`: a release needs results of these branches, also at a moment without an open release pull request.
      `due-tests.yml` runs what a branch changes against `develop`, so it needs a pull request; `develop` and `staging` pass there while their release pull request is open, because they are its head.
@@ -155,8 +158,8 @@ Each repository's own readers of the `pending` state are checked in its pull req
 - A run that is cancelled or runs out of time posts `error`.
   Only one that GitHub kills without its last step leaves the `pending` it posted, or nothing where none stood before, and its check run shows that it was cut off ("Limits" of ADR-957).
 - A repository the App loses access to keeps what its check runs said last, until GitHub ends them after 14 days.
-- A `queued` entry of the light checks on a head pushed over stays as it is, as its status did.
-  These entries only grow in number, so a pass that looks for check runs left behind reads 1,000 unfinished ones and the next pass goes on after them.
+- A `queued` entry of the light checks on a head pushed over stays as it is, as its status did, until GitHub ends it after 14 days.
+  Many of them can stand at once, so a pass that looks for check runs left behind reads 1,000 unfinished ones and the next pass goes on after them.
 - The workflows change with the merge and the hub with its next release to production, so between the two a running run shows nothing, and its result as before.
 - GitHub runs the file of the branch a run is started on, so a branch without the step of point 9 refuses nothing until it takes `develop` in.
 - A runner or a command line tool older than this change counts a display as a check until it is updated.
