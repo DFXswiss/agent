@@ -37,6 +37,11 @@ sections 4.8 and 6.1), and the subscriptions of other owners that the caller's s
   user ID, whose member name the caller reads in that organization anyway, or, for a subscription an organization
   owns, that organization's ID, which no member has -, none when only the pool does (the operator's pool stays
   without owner). `Shared.kind` names the program of each.
+- `own_used(connection, owner, kind)`: **the own sessions as a use** (ADR-1882, "Built: the own sessions as a use"): the
+  records of a person besides the marked one whose use names the person itself (`SERVES_OWNER`), exactly as the use of
+  an organization's record names that organization. They serve every session of that person, in whatever organization,
+  and nobody else's: no reading of the rule asks for a person's ID, and `own_used` reads the person's records alone. A
+  session gets one only on a device `takes_own` holds for (`agent_hub.models.access`).
 - `without_device(reading)`: a reading as somebody who is not the owner sees it, without the measuring device.
 - `admin_orgs(connection, org, owner, on=...)` (ADR-1907, amends ADR-788 section 1): **the organizations an admin's
   private organization is served for besides itself**. While the switch `admin_private_accesses` is on (`on`, read
@@ -100,7 +105,7 @@ import psycopg
 
 from agent_hub.db import kept
 from agent_hub.device import runner_version
-from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_PERSONAL, PROGRAM_RECORDS
+from agent_hub.device.features import ADMIN_PRIVATE, OWN_RECORDS, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.log.platform import PlatformState
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import addresses, outcomes
@@ -150,8 +155,8 @@ alone."""
 SERVES_OWNER = (
     "EXISTS (SELECT 1 FROM hub.subscription_use su WHERE su.credential_id = {c}.id AND su.orgs ? {c}.owner_id::text)"
 )
-"""SQL over a record `{c}` an organization owns: its use names that organization, as the rule releases it (one probe of
-the primary key of `hub.subscription_use`)."""
+"""SQL over a record `{c}`: its use names its owner - for one an organization owns that organization, as the rule
+releases it, for a person's the own sessions (`own_used`); one probe of the primary key of `hub.subscription_use`."""
 NAMED = (
     "ARRAY(SELECT o.value FROM jsonb_array_elements_text(u.orgs) o(value)"
     " WHERE o.value = ANY(%(orgs)s::text[]) AND " + OWNER_IN_ORG.format(owner="c.owner_id", org="o.value") + ")"
@@ -281,6 +286,25 @@ def lent(
     bounded = str(private) if private is not None and len(asked) > 1 else None
     found = released_in(connection, asked, platform, kinds=(kind,), private=bounded, jit_off=jit_off)
     return [item for item in found if item.lent()]
+
+
+OWN_USED = (
+    "SELECT c.id, c.owner_id, c.kind FROM hub.credential c"
+    " WHERE c.owner_id = ANY(%s::uuid[]) AND c.kind = ANY(%s::text[]) AND c.owner_kind = 'user' AND NOT c.is_primary"
+    " AND " + SERVES_OWNER.format(c="c") + " ORDER BY c.owner_id, c.id"
+)
+"""The records of some persons whose use names their own sessions (`own_used`), by the index `credential_owner_kinds` of
+those persons' records and one probe of the use's primary key for each."""
+
+
+def own_used(connection: Connection, owners: Iterable[UUID | str], kinds: Sequence[str]) -> list[Release]:
+    """The records of `kinds` the persons `owners` use for their own sessions besides the marked one (module docstring),
+    by owner and ID; each a release for its owner alone. One statement, none without an owner."""
+    asked = sorted({str(owner) for owner in owners})
+    if not asked:
+        return []
+    rows = connection.execute(OWN_USED, (asked, sorted(kinds))).fetchall()
+    return [Release(record, owner, str(kind), (str(owner),), ()) for record, owner, kind in rows]
 
 
 def _releases(rows: Sequence[Any], granted: Sequence[str], platform: PlatformState | None) -> list[Release]:
@@ -546,6 +570,18 @@ still serve counts: an active platform device certified at or before its newest 
 the certification against the platform log under the root key, which no statement can, so a stored certificate that no
 longer verifies would still count here (it holds the feature back, it never gives an order). A decertified or removed
 executor no longer counts. Every other device needs nothing of the relay."""
+TAKES_OWN = (
+    f"('{OWN_RECORDS}' = ANY({{dv}}.features)"
+    f" AND NOT ({{dv}}.kind = 'platform' AND '{RELAY_RUNNER}' = ANY({{dv}}.features)"
+    " AND EXISTS (SELECT 1 FROM hub.device oe WHERE oe.kind = 'platform' AND oe.state = 'active'"
+    " AND oe.certified_seq <= (SELECT max(oc.seq) FROM hub.central_certificate oc WHERE oc.device_id = oe.id)"
+    f" AND '{RELAY_EXECUTOR}' = ANY(oe.features) AND {runner_version.meets_sql('oe')}"
+    f" AND NOT ('{OWN_RECORDS}' = ANY(oe.features)))))"
+)
+"""SQL over a device `{dv}`: a session on it can run on a record its owner uses for the own sessions (`own_used`). Its
+runner announced `subscriptions.own`, and so did every central executor that may serve the model traffic of its sessions
+instead (as `RELAY_ADMITS` judges them, whose docstring names what counts as one): an older one refuses the order as
+released for no organization of the session."""
 ASSIGNED_IN = (
     " AND EXISTS (SELECT 1 FROM hub.wg_device {w} JOIN hub.wg {g} ON {g}.id = {w}.wg_id AND {g}.org_id = {org}"
     " WHERE {w}.device_id = dv.id AND {w}.unassigned_seq IS NULL)"
@@ -659,9 +695,12 @@ _KINDS_SQL = ", ".join(repr(kind) for kind in KINDS)
 SERVING_KIND = f"c.kind IN ({_KINDS_SQL})"
 """SQL over a record `c`: a subscription of a program that serves sessions - the records whose use
 `hub.subscription_usage` keeps (`agent_hub.subscriptions.outbox`)."""
-OWN_RECORD = f"(c.owner_id = {{owner}} AND c.is_primary AND {SERVING_KIND})"
-"""SQL over a record `c`: it serves the sessions of its owner `{owner}` as that person's own subscription, the primary
-one of either program."""
+OWN_RECORD = (
+    f"(c.owner_id = {{owner}} AND {SERVING_KIND} AND (c.is_primary OR EXISTS (SELECT 1 FROM hub.subscription_use su"
+    " WHERE su.credential_id = c.id AND su.orgs ? c.owner_id::text)))"
+)
+"""SQL over a record `c` of either program: it serves the sessions of its owner `{owner}` as that person's own
+subscription, the marked one or one whose use names the own sessions (`own_used`)."""
 FURTHER = (
     f"(SELECT f.owner_id FROM hub.credential f WHERE f.id = u.credential_id AND f.kind IN ({_KINDS_SQL}) AND "
     + RELEASABLE.format(c="f")
@@ -924,6 +963,32 @@ def startable(
         for need in dict.fromkeys(need for _release, need in asked)
     }
     return [release for release, need in asked if held[need]]
+
+
+OWN_DEVICES = "SELECT dv.id FROM hub.device dv WHERE dv.id = ANY(%s::uuid[]) AND " + TAKES_OWN.format(dv="dv")
+"""Those of some devices a session can run on a record of the own sessions on (`takes_own`)."""
+OWN_DEVICE_IN = (
+    "SELECT EXISTS (SELECT 1 FROM hub.org_member fd"
+    " JOIN hub.device dv ON dv.id = fd.principal_id AND dv.state = 'active'"
+    " AND " + TAKES_OWN.format(dv="dv") + " WHERE fd.org_id = %(org)s AND fd.kind = 'device' AND fd.removed_seq IS NULL"
+    + RUNS_SESSIONS
+    + ASSIGNED_IN.format(w="ow", g="og", org="fd.org_id")
+    + ")"
+)
+"""Whether an organization has such a device that runs its sessions (as `TAKES_FURTHER`)."""
+
+
+def takes_own(connection: Connection, devices: Iterable[UUID | str]) -> set[str]:
+    """Those of `devices` a session can run on a record of its owner's own sessions on (`TAKES_OWN`)."""
+    rows = connection.execute(OWN_DEVICES, (sorted({str(device) for device in devices}),)).fetchall()
+    return {str(row[0]) for row in rows}
+
+
+def own_startable(connection: Connection, org: UUID | str) -> bool:
+    """A device of `org` that runs its sessions takes the records of the own sessions (`OWN_DEVICE_IN`): what the views
+    that know no device count them by, as `taking_further` does for the others."""
+    row = connection.execute(OWN_DEVICE_IN, {"org": org}).fetchone()
+    return bool(row is not None and row[0])
 
 
 RECORDS_DEVICES = (

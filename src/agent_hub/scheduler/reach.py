@@ -38,6 +38,10 @@ The placement now asks the same facts the access decision reads, per candidate d
   session waits for it. One whose account is an organization's subscription for the owner as well gives way on the
   devices that open that record, and only there (`Subscriptions.given_up`, `agent_hub.subscriptions.opening`). The
   order in which the decision takes them plays no part otherwise.
+  The records the owner uses for the own sessions besides the marked one (`agent_hub.subscriptions.shared.own_used`)
+  are own accesses as well, on a device that takes them (`shared.takes_own`): those that may serve
+  (`agent_hub.models.access.own_serving`) are judged by their IDs like a released one and bar the organizations'
+  records there like the marked one, also where that one gives way (`_with_own`).
   For `auto` the owner's own API key is such an own access as well (the primary `anthropic_api_key` record; `auto`
   exists only without a pin of the second program), alone and beside an own subscription that serves no session: a
   device that opens it serves the session, and one whose runner refused it lacks one, whatever it opens of the
@@ -399,7 +403,7 @@ def _own_yields(
     from agent_hub.subscriptions import opening  # noqa: PLC0415 - its imports reach the scheduler
 
     person = UUID(str(asked.owner))
-    family = None if walk.program is None else walk.program.family
+    family = _family(walk)
     key = limits.own_key(str(person), family)
     held = limits.active(connection, [key], now).get(key, [])
     if access.own_refusal(connection, person, held, walk.own_kind) is not None:
@@ -422,15 +426,18 @@ def paid_barred(
     rule of the access walk (`agent_hub.models.access.barred`): without the owner's setting to cross, also one its
     provider refused or that needs a login, which bars nothing else. One that gives way to an organization's
     subscription of its account wherever a session of `org` could run on it is none the owner has
-    (`agent_hub.subscriptions.opening.yields_in`, asked with the verified state `platform` reads)."""
-    from agent_hub.subscriptions import opening  # noqa: PLC0415 - its imports reach the scheduler
+    (`agent_hub.subscriptions.opening.yields_in`, asked with the verified state `platform` reads). The owner's other
+    records of the own sessions (`shared.own_used`) bar like the marked one, while a device of `org` takes them."""
+    from agent_hub.models import access  # noqa: PLC0415 - the models area imports the scheduler
+    from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - their imports reach the scheduler
 
-    if connection.execute(_OWN, (owner, [walk.own_kind])).fetchone() is None:
+    if _crosses(connection, owner, task=None, session=None):
         return False
-    family = None if walk.program is None else walk.program.family
-    if opening.yields_in(connection, UUID(str(owner)), family, org, platform).everywhere:
-        return False
-    return not _crosses(connection, owner, task=None, session=None)
+    person = UUID(str(owner))
+    marked = connection.execute(_OWN, (owner, [walk.own_kind])).fetchone() is not None
+    if marked and not opening.yields_in(connection, person, _family(walk), org, platform).everywhere:
+        return True
+    return access.own_held(connection, person, walk.own_kind, platform) and shared.own_startable(connection, org)
 
 
 def _crosses(connection: Connection, owner: UUID | str, *, task: UUID | str | None, session: UUID | str | None) -> bool:
@@ -768,23 +775,45 @@ def _ordinary(
     """`subscriptions` by the walk of every session, for `devices` (None: a view that knows no device). `alone`: there
     are no other candidates to judge these by; beside devices where an organization serves a hosted orchestrator, an own
     subscription that serves no session counts for nothing."""
-    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
-
     kinds = {str(row[0]) for row in connection.execute(_OWN, (asked.owner, [walk.own_kind, OWN_API_KEY])).fetchall()}
     own = str(asked.owner) if walk.own_kind in kinds else None
     held = walk.kind == AUTO and OWN_API_KEY in kinds
     api_key = str(asked.owner) if held and API_KEY in walk.allowed else None
-    family = None if walk.program is None else walk.program.family
+    found = Subscriptions((), None, api_key, family=_family(walk), own_kind=walk.own_kind)
     if SUBSCRIPTION not in walk.allowed:
-        return Subscriptions((), None, api_key, family=family, own_kind=walk.own_kind)
+        return found
     yields = None if own is None else _own_yields(connection, asked, walk, devices, now)
     serves, given_up = yields is not None, yields or frozenset()
+    found = replace(found, own=own if serves else None, given_up=given_up)
     # an own access bars the organizations' records whatever model it serves (`access.walk`)
     barred = (serves or held) and not _crosses(connection, asked.owner, task=asked.task, session=asked.session)
-    if barred and (held or not given_up):
-        return Subscriptions(
-            (), own if serves else None, api_key, family=family, own_kind=walk.own_kind, given_up=given_up
-        )
+    if not barred or (given_up and not held):
+        found = _released(connection, asked, walk, devices, found, own, alone=alone, held=held, barred=barred)
+    return _with_own(connection, asked, walk, devices, found, serves=serves, now=now)
+
+
+def _family(walk: Walk) -> str | None:
+    """`Subscriptions.family` of a walk."""
+    return None if walk.program is None else walk.program.family
+
+
+def _released(
+    connection: Connection,
+    asked: _Session,
+    walk: Walk,
+    devices: Sequence[str] | None,
+    found: Subscriptions,
+    own: str | None,
+    *,
+    alone: bool,
+    held: bool,
+    barred: bool,
+) -> Subscriptions:
+    """`found`, what the owner's own accesses alone give, with the organizations' records beside them. `own`: the owner
+    while there is a marked record, also one that serves no session (`_ordinary`); `held`: there is an own API key;
+    `barred`: the marked record bars the organizations' where it serves, so they count only where it gives way."""
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
+
     served: dict[str, tuple[str, ...]] = {}
     if devices is None:
         union = shared.serving(connection, asked.org, asked.owner, on=asked.private)[1:]
@@ -797,24 +826,55 @@ def _ordinary(
     records = judged.records
     if devices is None:
         records = _opened(connection, asked.org, records)
-    if not serves and (not alone or devices is None or records or held):
+    if found.own is None and (not alone or devices is None or records or held):
         own = None
     by_device = None if devices is None else _by_device(connection, asked.org, judged, devices, served)
     if barred and devices is not None:
-        # the own subscription bars the organizations' where it serves, so they count only where it gives way
         ids = frozenset(record.id for record in records)
         on = dict.fromkeys(devices, ids) if by_device is None else by_device
-        by_device = {device: on[device] if device in given_up else frozenset() for device in devices}
-    return Subscriptions(
-        tuple((record.id, record.owner) for record in records),
-        own,
-        api_key,
+        by_device = {device: on[device] if device in found.given_up else frozenset() for device in devices}
+    return replace(
+        found,
+        released=tuple((record.id, record.owner) for record in records),
+        own=own,
         served=by_device,
-        family=family,
-        own_kind=walk.own_kind,
         fetched=_fetched(records),
-        given_up=given_up,
     )
+
+
+def _with_own(
+    connection: Connection,
+    asked: _Session,
+    walk: Walk,
+    devices: Sequence[str] | None,
+    found: Subscriptions,
+    *,
+    serves: bool,
+    now: datetime,
+) -> Subscriptions:
+    """`found` with the records the owner uses for the own sessions besides the marked one (module docstring), on the
+    devices that take them; there the organizations' records count only for a session that may cross. A marked record
+    that serves no session (not `serves`) counts for nothing beside them. One statement without such a record."""
+    from agent_hub.models import access  # noqa: PLC0415 - the models area imports the scheduler
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
+
+    person = UUID(str(asked.owner))
+    held = access.own_serving(connection, person, walk.own_kind, platform=asked.platform, now=now)
+    takers = shared.takes_own(connection, devices) if held and devices else set()
+    if not held or (not takers if devices is not None else not shared.own_startable(connection, asked.org)):
+        return found
+    mine = tuple((str(release.id), str(release.owner)) for release in held)
+    crosses = _crosses(connection, asked.owner, task=asked.task, session=asked.session)
+    own = found.own if serves else None
+    if devices is None:
+        beside = found.released if crosses else ()
+        return replace(found, released=tuple(dict.fromkeys([*mine, *beside])), own=own)
+    ids, everywhere = frozenset(record for record, _owner in mine), frozenset(record for record, _ in found.released)
+    served = {}
+    for device in devices:
+        others = everywhere if found.served is None else found.served.get(device, frozenset())
+        served[device] = others if device not in takers else ids | others if crosses else ids
+    return replace(found, released=tuple(dict.fromkeys([*mine, *found.released])), own=own, served=served)
 
 
 def refusals(connection: Connection, statement: str, params: dict[str, Any]) -> set[tuple[str, str]]:

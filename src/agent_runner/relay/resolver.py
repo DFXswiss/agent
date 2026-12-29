@@ -29,7 +29,8 @@
   subscriptions; from the verified platform state, no token directory): else `sealed_use`. For a session of an
   admin's private organization while the hub's switch `admin_private_accesses` is on, an organization its owner is an
   active admin of by this executor's verified logs counts as well (`served`, `model.hosted.private_served`, ADR-1907);
-  the sealed use must still allow it.
+  the sealed use must still allow it. A use that names the owner of the record serves the sessions of that person as
+  well, in whatever organization (`model.operator.own`, ADR-1882, "Built: the own sessions as a use").
 - `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: a token file is no subscription
   any more; further subscriptions with `use: pool` replaced them, which the central executor writes from the operator's
   central secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
@@ -51,7 +52,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.credentials import cache, program_records, subscriptions
-from agent_runner.model import orders, provision
+from agent_runner.model import operator, orders, provision
 from agent_runner.model.access import upstream_anthropic, upstream_of
 from agent_runner.orgs.db import session as store_session
 from agent_runner.relay import book as books
@@ -232,8 +233,8 @@ class ExecutorResolver:
         except cache.CredentialUnavailable:
             return orders.RECORD_INVALID
         # the session's organization, and for an admin's private organization those its owner is an active admin of
-        # by this executor's verified logs (ADR-1907): the sealed use must allow one of them
-        orgs = sorted({listed.org_id, *self.served(listed.org_id, listed.owner_id)})
+        # by this executor's verified logs (ADR-1907), and its owner's own sessions: the sealed use must allow one
+        orgs = sorted({listed.org_id, *self.served(listed.org_id, listed.owner_id), operator.own(listed.owner_id)})
         reason = None
         if not isinstance(token, str) or not token:
             reason = orders.RECORD_INVALID
