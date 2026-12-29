@@ -81,8 +81,8 @@ def delivered(scene: Scene, seq: int, before: str, after: str, *, forced: bool, 
     handoff.enqueue(reads, scene.reader.queue, clock=scene.now)
 
 
-def proof(scene: Scene, base: str) -> Any:
-    """The tasks `hub.core_head_chain` names for the owner's head whose push was measured against `base` of
+def proof(scene: Scene, base: str, owned: str = OWNED) -> Any:
+    """The tasks `hub.core_head_chain` names for the owner's head `owned` whose push was measured against `base` of
     `develop`; None when it proves nothing."""
     repo = scene.repo().id
     org = scene.one("SELECT org_id FROM hub.core_repo WHERE id = %s", repo)[0]
@@ -90,9 +90,9 @@ def proof(scene: Scene, base: str) -> Any:
         scene.writer.execute(
             "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created,"
             " boundaries, base_sha, at) VALUES (%s, %s, %s, %s, 'feature', %s, true, '{}', %s, %s)",
-            (uuid4(), org, uuid4(), repo, OWNED, base, scene.clock() + timedelta(seconds=1)),
+            (uuid4(), org, uuid4(), repo, owned, base, scene.clock() + timedelta(seconds=1)),
         )
-    return scene.one("SELECT hub.core_head_chain(%s, 'feature', %s)", repo, OWNED)[0]
+    return scene.one("SELECT hub.core_head_chain(%s, 'feature', %s)", repo, owned)[0]
 
 
 def newest(scene: Scene) -> Any:
@@ -180,6 +180,29 @@ def test_review_1_of_4440_finding_2_github_s_clock_ahead_and_a_late_delivery(
     scene.run(301)
     assert proof(scene, B) is None
     assert proof(scene, A) is not None, "the reads that found A did not begin the line again"
+
+
+def test_review_1_of_4440_at_6339649d_pushes_five_seconds_apart_count_with_their_own_reads(
+    writer: psycopg.Connection[Any], pool: Any, key: Any, frames: Any
+) -> None:
+    """Review 1 of #4440 at 6339649d, merge blocker, through the real entry points: twelve pushes to `develop` five
+    seconds apart, each handed off as the relay does it, and the read its delivery queues, which the reader takes
+    seconds later. On 6339649d every push was a new row and a read had to begin a minute after the newest one, so no
+    head of the train counted while it lasted. Now each head counts with the read its own push queued, and a proof
+    measured against it counts at once."""
+    scene = Scene(writer, pool, key, github(A))
+    scene.run(301)
+    scene.run(301)  # the line begins at A
+    last = A
+    for number in range(1, 13):
+        scene.clock.advance(3)
+        head = format(number, "040x")
+        at(scene, head, now(scene))
+        delivered(scene, 10 + number, last, head, forced=False, pushed=now(scene))
+        scene.run(2)  # the read the delivery queued
+        owned = format(0xD000 + number, "040x")
+        assert proof(scene, head, owned) is not None, f"push {number}: its head did not count with its own read"
+        last = head
 
 
 @pytest.mark.parametrize("named", [True, False])

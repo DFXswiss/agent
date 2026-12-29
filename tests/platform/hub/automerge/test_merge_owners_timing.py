@@ -289,6 +289,26 @@ def heads_of(
     measured["heads.confirm_default, a read that finds another head, rolled back"] = every_call(
         lambda: confirmed(None, forced=False, pushed=later, found="f" * 40, joins=False)
     )
+    measured["heads.default_pushed and confirm_default, a train through a late copy, rolled back"] = every_call(
+        lambda: train(connection, repo, tip, later, now)
+    )
+
+
+def train(connection: psycopg.Connection[Any], repo: UUID, tip: str, later: int, now: Any) -> None:
+    """A waiting push from `tip`, a second hook's late copy of an older push, the next push through it
+    (`heads._LINE_ROW`), and the read that push queued, at once, in a transaction that is rolled back (Review 1 of
+    #4440 at 6339649d)."""
+    pushes = ((tip, "c" * 40, later), ("e" * 40, tip, STAMP), ("c" * 40, "d" * 40, later + 1))
+    with connection.transaction(force_rollback=True):
+        for before, after, pushed in pushes:
+            values: dict[str, Any] = {"after": after, "forced": False, "pushed": pushed, "now": now}
+            heads.default_pushed(connection, repo, "develop", before=before, **values)
+        mark = heads.newest(connection, repo)
+        assert mark is not None
+        assert mark.line is not None  # the push went on through the late copy
+        assert heads.confirm_default(
+            connection, repo, branch="develop", tip="d" * 40, mark=mark.id, started=now, pushed=later + 1
+        )
 
 
 def candidates(

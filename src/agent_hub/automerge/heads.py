@@ -37,22 +37,25 @@ A row is decided at once: after the commit the hub has auto-merge decide the pul
 The boundaries are measured against the default branch as it was at the push, so the device also names the head of
 the default branch its walk passed over (`base_sha`). The hub keeps the line of the default branch (table
 `hub.core_default_head`) by one rule: **a head counts only when the hub's own read found it, or a later head of a
-chain of plain pushes from it, on the default branch - a read that began at least `STALE_S` seconds after the
-repository's newest row and found that row still the newest under the repository's lock; a delivery alone never makes
-a head count, and any doubt about the order ends the line.**
+chain of plain pushes from it, on the default branch, and found the repository's newest row still the newest under the
+repository's lock - at once when the read found exactly the head of that row and it is a waiting row of the line,
+otherwise only when the read began at least `STALE_S` seconds after that row; a delivery alone never makes a head
+count, and any doubt about the order ends the line.**
 
 - A delivered push (`default_pushed`) that is plain (`forced` exactly false, a head left), starts exactly at the head
-  of the newest row of a line of the default branch, and names a GitHub time of the push (`repository.pushed_at`)
-  newer than the newest one the line knows (`stamp`, a tie is no newer) keeps the line: its head waits for a read
-  (`read` false) and the heads counted so far stay valid. Every other delivery - forced, a deleted branch, one that
-  starts elsewhere, one without a time or with an older one, the first one after the default branch changed - adds a
-  row in doubt (`line` null), which ends the line; one known to be out of order (no time, or older than `stamp`)
-  names no head (`sha` null). A second hook's copy of the newest push adds nothing.
+  of the line's newest row of the default branch, and names a GitHub time of the push (`repository.pushed_at`) newer
+  than the newest one the line knows (`stamp`, a tie is no newer) keeps the line: its head waits for a read (`read`
+  false) and the heads counted so far stay valid. Every other delivery - forced, a deleted branch, one that starts
+  elsewhere, one without a time or with an older one, the first one after the default branch changed - adds a row in
+  doubt (`line` null), which ends the line; one known to be out of order (no time, or older than `stamp`) names no head
+  (`sha` null), and is `clean` when it is a plain push after a row of the line or a clean doubt (a late or repeated
+  older push, a second hook's late copy). A plain push from the line's newest head after clean doubts waits on the
+  line again, without a read row (`checked` null), so nothing counts until a read finds it. A second hook's copy of
+  the newest push adds nothing.
 - A read (`confirm_default`) that found the newest row's head adds a read row (`checked` its own ID): the same line
-  goes on after waiting heads or a gap, a new one begins after a doubt; one that found the line's newest read head
-  again after doubts that directly followed that read and all came from deliveries out of order that named no head
-  (`clean`) lets the same line go on; one that found another head adds a row in doubt with it, which ends the line
-  and which the next such read confirms.
+  goes on after waiting heads or a gap, a new one begins after a doubt; one that found the head of the line's newest
+  row after clean doubts lets the same line go on, its waiting heads counted; one that found another head adds a row
+  in doubt with it, which ends the line and which the next such read confirms.
 - `hub.core_head_chain` counts a row's `base_sha` only as a head of the current line up to its newest read row
   (`hub.core_default_line`: the newest row names a head and the default branch, its line's newest read row,
   `checked`, began a minute after every push delivery GitHub lists and the hub never stored, `hub.gh_delivery_gap`;
@@ -65,20 +68,21 @@ A rewind or a new default branch ends every proof measured against the old one, 
 the rewrite (the row's time decides nothing), and the owner's task's next push proves the head anew. In doubt no proof
 counts: the pull request falls back to the workgroup's rules. A row without `base_sha` proves nothing.
 
-Every head of a line up to its newest read row is an ancestor of that row's head (assumption 2): a line begins with
-one read head, a waiting head is the result of a plain push from the head of the row before it, and a read row is
-written only at the head of the newest row of the line, or at the newest read head itself when only clean doubts
-followed it. So a read that finds the branch at that head proves every counted head of the line still in the branch,
-which is why waiting heads count with it, and why a gap or a late delivery that named no head lets the same line go
-on. A forced push, a deletion, another default branch or a delivery that names another newer head begins a new line
-instead.
+Every head of a line is an ancestor of the head of the line's newest row (assumption 2): a line begins with one read
+head, a waiting head is the result of a plain push from the head of the line's newest row before it, a read row is
+written only at the head of the line's newest row, and a clean doubt names no head and moves no row of the line. So a
+read that finds the branch at that head proves every head of the line still in the branch, which is why waiting heads
+count with it, and why a gap or a late delivery that named no head lets the same line go on. A forced push, a
+deletion, another default branch or a delivery that names another newer head begins a new line instead.
 
 The rule rests on these assumptions; if one fails, a proof can count against a head the branch no longer has, until
 the next delivery or read ends the line:
 
 1. GitHub's answer reflects every ref update committed more than `STALE_S` seconds before the read began (a stale
    replica answer is younger than that); the read's start and every row's time are the hub's clock (`at`, never
-   older than the newest row's), so no clock of GitHub enters the decision.
+   older than the newest row's), so no clock of GitHub enters the decision. A read that finds exactly the head of a
+   waiting newest row needs no such margin: that head cannot be in an answer older than its push, and a push not yet
+   delivered is assumption 3.
 2. A push GitHub delivers with `forced` false moved the branch forward (its `before` is an ancestor of its `after`).
 3. A push whose delivery is lost is found by the next read that begins `STALE_S` seconds after it (it sees another
    head) or by the ledger of lost deliveries; until then the line holds as before the push - for a forced push, the
@@ -87,11 +91,15 @@ the next delivery or read ends the line:
 `pushed_at` (GitHub's clock, the repository's newest push to any branch when the payload was built) is no longer
 relied on: a skewed or late value only makes a waiting head a doubt or a doubt a waiting head, and neither counts.
 
-The doubt ends by itself: the next read of the repository (`reconcile_seconds`) that begins `STALE_S` seconds after the
-newest row confirms or begins the line, the one after it at the latest when the first found another head. The read
-keeps the ID of the newest row before it asks GitHub (`newest`), and decides only while that row is still the newest
-under the repository's lock (`_LOCK`), which every delivery holds until its transaction ends. A head the default branch
-just got is counted with that read, so a proof measured against it waits up to one reconcile period.
+The read keeps the ID of the newest row before it asks GitHub (`newest`), and decides only while that row is still the
+newest under the repository's lock (`_LOCK`), which every delivery holds until its transaction ends. With deliveries in
+order and correct answers, a head a plain push gave the line counts with the read its own delivery queues
+(`handoff.enqueue`, seconds after the delivery), at the latest with the read of the next push, which finds the newest
+head and counts every waiting head before it, however dense the pushes; when the read of the last push of a train is
+missed, overtaken or gets a stale answer, with the next periodic read (`reconcile_seconds`). A doubt ends by itself
+with the first read that begins `STALE_S` seconds after the newest row, the one after it at the latest when the first
+found another head; while pushes follow each other less than `STALE_S` apart after a doubt that is no clean one, that
+read comes only once they pause for `STALE_S`.
 
 A member's modified runner can name any branch or boundaries in `written`: the row stays under that member's task,
 so naming the owner's branch only adds a write of somebody else there, which fails closed.
@@ -138,8 +146,12 @@ _NEWEST = (
     " ORDER BY id DESC LIMIT 1"
 )
 """The repository's newest row, by the index `core_default_head_newest`."""
-_CHECKED = "SELECT sha, line, read FROM hub.core_default_head WHERE id = %s AND repo_id = %s"
-"""The line's newest read row a doubt keeps (`checked`), by the primary key."""
+_LINE_ROW = (
+    "SELECT sha, line, branch FROM hub.core_default_head WHERE repo_id = %s AND id < %s AND line IS NOT NULL"
+    " ORDER BY id DESC LIMIT 1"
+)
+"""The line's newest row before a clean doubt, by the index `core_default_head_newest` (its columns include `line`);
+only clean doubts lie between them (`default_pushed`)."""
 _DEFAULT_HEAD = (
     "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, checked, clean, at)"
     " SELECT n.id, r.org_id, r.id, %(branch)s, %(sha)s, CASE WHEN %(begins)s THEN n.id ELSE %(line)s END,"
@@ -156,9 +168,10 @@ order is the IDs, under `_LOCK`; an ID the sequence gave a row that is not writt
 _LINE = "SELECT hub.core_default_line(%s)"
 """The current line of the repository (hub migration `20261229214500_core_default_head_confirmed`), null in doubt."""
 STALE_S = 60
-"""How many seconds after the repository's newest row a read must begin before it may add a head (module docstring,
-assumption 1): longer than any stale answer of GitHub, and than a delivery usually takes, so a push GitHub made
-before the newest row is in the answer and a read never confirms a head that a delivery on its way rewinds."""
+"""How many seconds after the repository's newest row a read must begin before it may decide on a doubt or on a head
+it did not expect (module docstring, assumption 1): longer than any stale answer of GitHub, and than a delivery usually
+takes, so a push GitHub made before the newest row is in the answer. A read that finds exactly the head of a waiting
+newest row of the line needs no wait (`confirm_default`)."""
 
 
 @dataclass(frozen=True)
@@ -246,14 +259,16 @@ def default_pushed(
 
     A delivery never adds a head a proof counts (`read` false; module docstring). The push keeps the line, its head
     waiting for a read, only when it is plain (`forced` exactly false and a head left), starts exactly at the head of
-    the newest row, that row lies on a line of the same branch, and `pushed` is newer than the newest push time the
-    line knows (`stamp`; a tie is no newer). Every other push - forced, a deleted branch, one that starts elsewhere,
-    one without a time or with an older one, the first one after the default branch changed - adds a row in doubt
-    (`line` null), which ends the line until a read (`confirm_default`). A doubt from a delivery known to be out of
-    order (no time, or older than `stamp`) names no head (`sha` null), so no read can take its head for the newest
-    one; it is `clean` when it rewinds nothing and follows the line's newest read row directly or a clean doubt, so a
-    read that finds that read row's head again lets the same line go on. A second hook's copy of the newest push adds
-    nothing."""
+    the line's newest row of the same branch (the newest row, or the line's newest row before clean doubts), and
+    `pushed` is newer than the newest push time the line knows (`stamp`; a tie is no newer). After clean doubts the
+    waiting row keeps no read row (`checked` null), so the line counts nothing until a read finds its head. Every other
+    push - forced, a deleted branch, one that starts elsewhere, one without a time or with an older one, the first one
+    after the default branch changed - adds a row in doubt (`line` null), which ends the line until a read
+    (`confirm_default`). A doubt from a delivery known to be out of order (no time, or older than `stamp`) names no
+    head (`sha` null), so no read can take its head for the newest one; it is `clean` when it is a plain push and
+    follows a row of the line (read or waiting) or a clean doubt: a late or repeated delivery of an older push, or a
+    second hook's late copy of one. A read that finds the line's newest head then lets the same line go on
+    (`_clean_line`). A second hook's copy of the newest push adds nothing."""
     found = connection.execute(_DEFAULT_BRANCH, (repo,)).fetchone()
     if found is None or found[0] != branch:
         return
@@ -264,26 +279,20 @@ def default_pushed(
         return
     stamp = kept.stamp if kept is not None else None
     older = pushed is None or (stamp is not None and pushed < stamp)
-    on_line = kept is not None and kept.line is not None and kept.branch == branch
-    keeps = on_line and kept is not None and kept.sha == before and plain and not older and pushed != stamp
-    clean = (
-        plain
-        and older
-        and kept is not None
-        and kept.branch == branch
-        and kept.checked is not None
-        and (kept.read if kept.line is not None else kept.clean)
-    )
+    base = _line_head(connection, repo, kept, branch)
+    keeps = base is not None and base[0] == before and plain and not older and pushed != stamp
+    clean = plain and older and kept is not None and kept.branch == branch and (kept.line is not None or kept.clean)
+    through = keeps and kept is not None and kept.line is None  # on through clean doubts: no read row stands
     values = {
         "repo": repo,
         "branch": branch,
         "sha": None if older else after,
         "begins": False,
-        "line": kept.line if keeps and kept is not None else None,
+        "line": base[1] if keeps and base is not None else None,
         "read": False,
         "stamp": _later(stamp, pushed),
         "counts": False,
-        "checked": kept.checked if kept is not None else None,
+        "checked": None if through or kept is None else kept.checked,
         "clean": keeps or clean,
         "at": _monotonic(now, kept),
     }
@@ -308,12 +317,16 @@ def confirm_default(
     row keeps (`stamp`).
 
     A read that names another default branch than the newest row ends the line at once with a row in doubt: a branch
-    switched away and back again is in doubt. Otherwise it decides only when it asked for the head, no delivery came in
-    after `mark`, and it began `STALE_S` seconds after the newest row (module docstring, assumption 1); then:
+    switched away and back again is in doubt. Otherwise it decides only when it asked for the head and no delivery
+    came in after `mark`; and, unless the newest row is a waiting row of the line and the read found exactly its head,
+    only when it began `STALE_S` seconds after the newest row (module docstring, assumption 1). A waiting head found
+    exactly needs no wait: the answer then reflects at least the newest delivered push, and every row of the line
+    before it is a plain push and its ancestor. A read within `STALE_S` that finds anything else writes nothing. Then:
 
-    - it found the newest row's head on a line: the same line goes on with the head counted (nothing while the newest
-      row is already that read head and the line holds);
-    - the newest row is a clean doubt and it found the head of the line's newest read row again: the same line goes on;
+    - it found the newest row's head on a line: the same line goes on with the head counted, and every waiting head
+      before it (nothing while the newest row is already that read head and the line holds);
+    - the newest row is a clean doubt and it found the head of the line's newest row: the same line goes on, its
+      waiting heads counted (`_clean_line`);
     - the newest row is a doubt and it found its head: a new line begins there (two observations agree);
     - it found another head: a row in doubt with it, which ends the line, also one that holds (a lost delivery of a
       forced push), and which the next such read confirms.
@@ -343,9 +356,10 @@ def confirm_default(
         return False
     if tip is None or kept.id != mark:
         return False  # nothing asked, or a delivery came in while GitHub answered: the next read decides
-    if kept.at is not None and started < kept.at + timedelta(seconds=STALE_S):
+    waiting = kept.line is not None and not kept.read and tip == kept.sha  # the answer shows the newest push's head
+    if not waiting and kept.at is not None and started < kept.at + timedelta(seconds=STALE_S):
         return False  # GitHub's answer may still miss what the newest row's push did: a later read decides
-    return _decide(connection, repo, kept, {**row, "at": started})
+    return _decide(connection, repo, kept, row)
 
 
 def _decide(connection: Connection, repo: UUID, kept: Newest, row: dict[str, Any]) -> bool:
@@ -371,14 +385,32 @@ def _holds(connection: Connection, repo: UUID) -> bool:
     return found is not None and found[0] is not None
 
 
+def _line_head(connection: Connection, repo: UUID, kept: Newest | None, branch: str) -> tuple[str | None, int] | None:
+    """The head and line of the line's newest row of `branch`: the newest row itself when it lies on a line, the newest
+    row of a line before it when it is a clean doubt (only clean doubts lie between, `_LINE_ROW`); None in doubt."""
+    if kept is None or kept.branch != branch:
+        return None
+    if kept.line is not None:
+        return kept.sha, kept.line
+    if not kept.clean:
+        return None
+    found = connection.execute(_LINE_ROW, (repo, kept.id)).fetchone()
+    if found is None or found[1] is None or found[2] != branch:
+        return None
+    return found[0], int(found[1])
+
+
 def _clean_line(connection: Connection, repo: UUID, kept: Newest, tip: str) -> int | None:
-    """The line the newest row, a clean doubt, follows, when its newest read row names `tip`; None otherwise."""
-    if not kept.clean or kept.checked is None:
-        return None
-    found = connection.execute(_CHECKED, (kept.checked, repo)).fetchone()
-    if found is None or not found[2] or found[1] is None or found[0] != tip:
-        return None
-    return int(found[1])
+    """The line the newest row, a clean doubt, follows, when the line's newest row names `tip`; None otherwise.
+
+    Every head of that line is then an ancestor of `tip` (assumption 2): the line began with one read head; each
+    further row of it is a read row at the head of the line's newest row, or a waiting row whose push is plain and
+    starts at the head of the line's newest row (`default_pushed`, also through clean doubts); and a clean doubt names
+    no head and moves no row of the line. So the line's rows form one chain of fast-forwards ending at `tip`, and a
+    read that finds the branch at `tip` proves every head of the line still in the branch, the waiting ones after the
+    line's newest read row included."""
+    base = _line_head(connection, repo, kept, kept.branch) if kept.line is None else None
+    return base[1] if base is not None and base[0] == tip else None
 
 
 def _monotonic(now: datetime, kept: Newest | None) -> datetime:
