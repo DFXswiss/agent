@@ -48,10 +48,10 @@ whose provider gave no answer about it `upstream_unreachable` (`addresses.failur
 removed on every path. A failure of the login program logs the form of its screen before the code (`runner.login screen
 rows=… marker=yes|no token_blocks=… prompt=yes|no error=yes|no`, KOR-21), never its text.
 
-`credential.check` (`{kind: "anthropic_api_key"|"claude_subscription"|"openai_subscription"}`) sends one request with
-the stored credential of the owner's primary record; the answers are the same for each kind: `{step:"done", valid}`
-(2xx valid, a refused credential not valid), another answer `upstream_error`, a network error `upstream_unreachable`, no
-usable credential `credential_missing`.
+`credential.check` (`{kind: "anthropic_api_key"|"claude_subscription"|"openai_subscription"|"github"}`) sends one
+request with the stored credential of the owner's primary record; the answers are the same for each kind:
+`{step:"done", valid}` (2xx valid, a refused credential not valid), another answer `upstream_error`, a network error
+`upstream_unreachable`, no usable credential `credential_missing`.
 
 - The first program's kinds: `POST <MODEL_UPSTREAM_ANTHROPIC>/v1/messages/count_tokens` (`x-api-key`, resp.
   `authorization: Bearer` with `anthropic-beta: oauth-2025-04-20`); 401 and 403 refuse the credential. `/api/hello`
@@ -62,6 +62,8 @@ usable credential `credential_missing`.
   it. The check reads the status only: it reports no quota (measuring stays with the central executor, rule E-62), and
   it renews, stores and changes no login. An access token that ran out is not valid until the central executor renewed
   it (`quota.program_renewal`).
+- `github` (`agent_runner.github.account_check`, ADR-3819): the central executor asks GitHub whose token the person's
+  own record holds and names that account to the hub; every other device answers `forbidden`.
 
 `mailbox.check` (`{}`): IMAPS login with the owner's `mailbox` credential and `LIST` -> `{step:"done", valid}` (a
 refused login is not valid); a connection or TLS failure `upstream_unreachable`, a failed `LIST` `upstream_error`.
@@ -91,6 +93,7 @@ from agent_runner.config import PROGRAM_USAGE_URL
 from agent_runner.credentials import addresses, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused, fetch, open_record, opened, put
 from agent_runner.errors import RunnerError
+from agent_runner.github import account_check
 from agent_runner.httpshare import AsyncClient
 from agent_runner.login import automation, container, program_login
 from agent_runner.login.automation import (
@@ -774,10 +777,10 @@ async def _probe(flow: Flow, kind: str) -> bool:
 async def credential_check(flow: Flow) -> None:
     kind = flow.body.get("kind")
     try:
-        if set(flow.body) != {"kind"} or not isinstance(kind, str) or kind not in CHECK_KINDS:
+        if set(flow.body) != {"kind"} or not isinstance(kind, str) or kind not in (*CHECK_KINDS, account_check.KIND):
             raise Failed("upstream_error")
-        valid = await _probe(flow, kind)
-    except Failed as failed:
+        valid = await (account_check.valid(flow) if kind == account_check.KIND else _probe(flow, kind))
+    except (Failed, account_check.Refused) as failed:
         await _fail(flow, failed.code)
         return
     _line(flow, f"credential_checked kind={kind} valid={str(valid).lower()}")

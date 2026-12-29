@@ -157,8 +157,7 @@ The review does not change files.
   A control such as "50 more entries – show", "Load more", "Load all" or "Search further" exists nowhere.
   A failed read shows its error with "Try again", which is no such control.
   The rule holds for tables, cards, trees and lists in dialogs alike; a selection field with search is no list.
-  The web client is brought to this rule area by area; the guard's list of open places only shrinks, and a new list follows the rule from its first commit.
-  Until that list is empty, an existing list or control that a change neither adds nor makes worse is no defect of the change, also on a route the guard does not name.
+  The guard has no exceptions: `web/tests/scripts/ten-entries.test.ts` reads the sources and `web/e2e/volume/calm.ts` the shown pages, and neither has a list of open places.
   A text that explains how a page, a figure, a filter or a control works is not visible on the page: it stands behind an i symbol beside the thing it explains (`web/src/ui/calm/Info`, criterion C15).
   Visible stay headings, labels, values, states, errors and what to do about them, warnings before an action that cannot be undone or costs money, a consent, and the one sentence of an empty list.
   In doubt, a sentence stays visible only if the person needs it now to act correctly, and then as short as possible.
@@ -347,16 +346,17 @@ The review does not change files.
   the creation of a branch at an existing commit, such as the tip of `develop`, by the platform, by `git push` or on GitHub's web page, would otherwise put the six cancel checks on the release pull request whose head is that commit.
   So an empty commit, or a forced push to a commit with the same tree, does not cancel the runs of the older commit; they go on until they end or until the next push with a change, the close of the pull request or a newer run of the same target cancels them.
   The close of a pull request into `staging` or `main` starts no canceller run: such a pull request is a release pull request, its close ran on its head (the tip of `develop` or `staging`) and keyed only its own `refs/pull/<n>/merge`, in which no light workflow or heavy suite runs.
-  On a push to `develop`, each light workflow has a group of its own per head, so every head gets a finished result and no later merge replaces or cancels its run.
-  Only the release head's own results count.
-  New pushes to `staging` and `main` still cancel their older light runs, and a manual heavy run still replaces the older run of the same suite on the same branch.
+  New pushes to `develop`, `staging` and `main` cancel the older light runs of their branch, queued or running, through the light workflow's own group.
+  Only the release head's own results count, and a cancelled run is no success.
+  A manual heavy run still replaces the older run of the same suite on the same branch.
   On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`:
   each newer commit that leaves the pull request without a merge conflict starts a newer run, also when the newer commit drops every change such a filter would match.
   Neither `release source branch` nor the release gate has a concurrency group, so GitHub cancels none of their runs: a run of an older head ends by itself and reports on that older head only, and no cancelled check run of a second run for the same head turns the release pull request red.
   Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`).
   For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: the run of the older head goes on to its end, and its check runs stay on the older head.
   So the new head has no run of `release source branch`, and where the branch protection requires that check, the missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a missing required check never passes.
-  The light checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, the run of every head of `develop` goes on to its end and a push on `staging` cancels the older run.
+  The light checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` or `staging` cancels the light run of the older head.
+  So `develop` -> `staging` reads the light run of the newest head of `develop`, which is the head it carries, and the hub's own merge of it needs that run green.
   Every head of `develop` also carries the commit status `light checks of develop`, so a head without a finished run shows on the release pull request as not passed ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md) names the exceptions under "Limits"); no ruleset requires it.
   A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
   the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
@@ -411,7 +411,8 @@ The review does not change files.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): no merge queue of `develop` is applied, and none is applied again (the correction of [ADR-1921](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md)).
   A required merge queue would also block a person's direct merge into `develop`.
   `platform-pr-check` and `platform-static` still name the event `merge_group`; each first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone, but GitHub sends no such event while no ruleset requires a queue.
-- **A person's own act** ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102), [ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)): what GitHub lets a person do with a pull request, that person can do on its page of agent.dfx.swiss as well, also past the platform's own conditions.
+- **A person's own act** ([KONZEPT E-102](docs/platform/KONZEPT.md#e-102), [ADR-3726](docs/platform/adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md), [ADR-3819](docs/platform/adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)):
+  what GitHub lets a person do with a pull request, that person can do on its page of agent.dfx.swiss as well, also past the platform's own conditions.
   This is the one place that says so; every other condition of this file binds the hub's own merges, automatic paths, agents and sessions, and a person as far as they do not pass it over here.
   - The acts are to merge, mark ready, approve, close and reopen a pull request, to re-run a run and to start a workflow.
     The central executor writes each one with the person's own connected GitHub account, and GitHub judges that account's right at the write, so whoever GitHub refuses stays refused.
@@ -421,7 +422,11 @@ The review does not change files.
   - A merge conflict, the wrong state of the pull request and a right the account does not have stay a lock.
   - The act is written once and never blindly a second time, and the audit keeps it as `pr.person_act` with who, when, the role, what was passed over and the outcome.
     GitHub pins the head of a merge and an approval only; Ready, a close and a reopening take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
-  - Only the person in the browser gives such an act: no session, no subagent, no local agent, no hosted orchestrator, no command line and no automatic path.
+  - Only the person gives such an act: in the browser, or by confirming with the passkey exactly the request their own local agent or hosted orchestrator asks for, which their browser then signs.
+    No session, no subagent and no automatic path gives one.
+  - It works for every repository the organization's GitHub connection reaches.
+    In one the hub does not keep, no condition of the platform but the freeze exists, GitHub alone says who passes its rules, and nothing is written on a pull request into `main`, `master` or `staging`.
+    The hub reads and shows nothing of such a repository before GitHub itself named the person's account for their token.
   - The release of this repository into `main` goes with the approval of its release text (**Release flow** above).
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   Only **A person's own act** above passes over what this rule and the rules below ask for.
@@ -748,7 +753,11 @@ So every test marked `timing` is skipped in every test run, legacy and platform,
 It runs only in a measuring run of the response times, which `python scripts/measure_response_time.py` starts with the plugin `response_times_recorder`, and there it is a tool of the measurement.
 A hub statement over 100 ms in a platform test is named with that test (the warning `SlowStatement`, the user property `slow_statement` and the run's closing list) and fails it only in such a measuring run (`JUDGES` of `tests/platform/hub/statement_budget.py`).
 The 100 ms rule is judged by the list of the response times alone (["Every hub call within 100 ms"](#every-hub-call-within-100-ms)).
-The jobs `timing` of `test.yml` and `platform-runner` and the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json` still start these tests, which skip; `scripts/last_test_results.py` counts such a skip neither as missing nor as a pass, and a run in which no test ran is no result.
+No job of the workflow files of GitHub is there for these tests alone.
+The checks `legacy` and `platform` of `.agent/ci.json` (`scripts/agent_ci_check.py`) and the step `pytest -m timing` of the job `pytest` in `.github/a38.json` still select them, and skip them.
+So does the second command of the kinds `legacy` and `platform` of `tests/platform/heavy-suites.json`, which the workflow `due-tests` starts as well.
+The job `enter` of `heavy-results.yml` also selects and skips them, and reports their skips for the rows of its run.
+`scripts/last_test_results.py` counts such a skip neither as missing nor as a pass, and a run in which no test ran is no result.
 The rest of this paragraph says how these tests measure where they run.
 Coverage tracing slows the measured code, so they run without it.
 Their calls run without the tracer of `coverage run` (`tests/platform/conftest.py`).
@@ -786,7 +795,7 @@ Before each measured request every device is online and the objects the reading 
 Every row of `KNOWN_OVER` names its entry and the evidence of a run that showed it over (date, head, k of n), not necessarily the newest run.
 The light test `tests/platform/test_volume_known_over.py` fails unless the entry is a violation entry `Vn.md` of the inventory, the route file of that method and route marks it `violation Vn`, and the entry names the evidence's head; only a person removes a row, after a re-measurement shows the call holding.
 A failure of the hub's measurement itself (`Timings.failures`) fails the test.
-It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard, a `timing` part or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
+It builds millions of rows and needs the machine alone, so it is heavy and runs only where `-m` names it: by hand with `make platform-volume`, never in a shard or `make platform-ci` (`tests/platform/conftest.py`, `deselect_volume`).
 The workflow `platform-hub-volume.yml` runs `make platform-volume` by hand on GitHub's hosted runner: `gh workflow run platform-hub-volume.yml -f ref=<branch, tag or commit>` (Actions -> platform-hub-volume -> Run workflow), or called by `heavy-results.yml`, which a person starts, never on a pull request, a push or a schedule.
 It starts PostgreSQL 16 as `platform-web-e2e.yml` does and keeps the JSON reports (`AGENT_HUB_VOLUME_REPORT` and `AGENT_HUB_V39_REPORT`) as the artifact `hub-volume-report`, also when a test fails.
 A second dispatch from the same branch cancels a run of it that is still going (its concurrency group is the workflow and the branch, as the start rule demands).
@@ -884,15 +893,15 @@ The controller does not wait for the light checks, so nobody gives the command b
 The runbook `docs/platform/runbooks/ci-controller.md` describes it.
 
 - Suite: `test`
-  - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
+  - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the job `realhub`, the Linux guest tests (`platform-guest-linux`) and `combine` with the 100 % gate.
-    The `timing` tests skip there: only a measuring run judges a time (ADR-3753).
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the job `realhub`, the Linux guest tests (`platform-guest-linux`) and `combine` with the 100 % gate.
+    It leaves out the tests marked `timing`: only a measuring run judges a time (ADR-3753).
   - The job `realhub`: the tests of `tests/platform/tool/realhub` (a hub, the agent tool and device doubles in one test process) with two workers per part, in as many parts as `plan` computes from their measured seconds (`realhub_parts`); the shards `--ignore` that directory, and their count leaves it out.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
   - With `-f storage_comparison="<test files>"` it runs only these files, once with the test database on the runner's disk and once in memory; such a run measures the storage and is never a result of the suite.
-    Of a file with a test marked `timing` only the tests with that mark are collected, and they skip as in every run that does not measure the response times (ADR-3753); its other tests run in no part.
+    A test marked `timing` runs in no part of it (ADR-3753).
     An input of blanks alone fails in the job `plan`.
     Each part prints the server's own time beside every slow statement of the hub (`scripts/slow_statements.py`).
     There `under 50ms` says that no single entry of the server's log for it (parse, bind or execute, each logged alone) reached 50 ms; together they may have taken more, so it does not clear the server.
@@ -993,7 +1002,7 @@ On DFXswiss/agent the hub sends a failed check directly to investigation and lea
 A session re-runs no check of a pull request of this repository: it fixes the cause, or reports a failure its change did not cause and leaves the retry to a person, who re-runs it on the platform (**A person's own act** above).
 The one exception, where the hub leads the pull request (the setting `hub_leads` of the workgroup of its responsible task is on): a light run that only its time limit ended is started once more per head by the hub (ADR-1661 section 5); that second start comes on top of the budget above.
 The fast UI tests in `scripts/light_consistency.py` cover the PR overview and release approval screens for any web change; the job `vitest` of `platform-web` runs them as well.
-On `develop` every head keeps its own light run, also in a burst of merges, and no merge waits for one; the budget counts per push, so it holds for each head.
+On `develop` a newer head cancels the light runs of older heads, also in a burst of merges, and no merge into `develop` waits for one; the budget counts per push.
 The release PR takes both results from its current head.
 
 The input `extended` of both light workflows stays accepted and has no effect: the safety net of every light job is 10 minutes already.

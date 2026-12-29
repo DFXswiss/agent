@@ -178,7 +178,11 @@ registration runs in one transaction:
    or one the branch added (`new`) (ADR-1259 amendment of 2026-12-21),
    or none of whose tags is a link of the task (`hub.pr_link`) under its epoch, is `rejected` `rights_denied` with its
    reason (`dispatch_pull: {refused}`); an accepted one answers the tag the hub matched (`dispatch_pull`), also on a
-   repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191). An accepted
+   repetition. The decision is one lookup per registration, reused for refusal and answer (ADR-1191).
+   H4d (ADR-3800, rule E-76, `agent_hub.operations.rerun`): a `github.rerun` whose facts (`rerun_target`) name a run
+   that is not of a pull request of the task is `rejected` `rights_denied` with its reason (`rerun_target:
+   {refused}`) when it is a fork's, a release's, of a repository the hub coordinates, or not known to the hub as a
+   branch's, else it passes. An accepted
    `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
@@ -309,6 +313,7 @@ from agent_hub.operations import (
     release_records,
     releases,
     remote,
+    rerun,
     review_records,
     reviews,
 )
@@ -504,6 +509,9 @@ class RegistrationRequest(Strict):
     """For a GitHub operation the hub's mirror may answer (`MIRROR_TYPES`) and that passed the local checks, only from a
     runner toward a hub of `limits.api` 17: the digest of what it reads (`agent_hub.ghmirror.sessionread.target`), kept
     with the operation; the mirror's routes answer the operation for that alone."""
+    rerun_target: rerun.RerunFacts | None = None
+    """For a `github.rerun` that passed the local checks, only from a runner toward a hub of `limits.api` 20: the facts
+    of the run it re-runs (ADR-3800, check H4d, `agent_hub.operations.rerun`)."""
     handover: Literal[True] | None = None
     """For an operation that passed the local checks and whose pre-check the central executor of its route answered,
     only to a hub with `limits.api` 6: the operation is handed over to that executor (ADR-538 section 4b point 1,
@@ -542,6 +550,7 @@ class RegistrationRequest(Strict):
             ("merge_release", self.merge_release, frozenset({releases.MERGE_TYPE})),
             ("merge_target", self.merge_target, frozenset({releases.MERGE_TYPE})),
             ("mirror_target", self.mirror_target, MIRROR_TYPES),
+            ("rerun_target", self.rerun_target, frozenset({rerun.TYPE})),
             ("task_capture", self.task_capture, frozenset({TASK_CAPTURE})),
             ("pull_note", self.pull_note, notes.TYPES),
             ("pull_page", self.pull_page, pullpage.TYPES),
@@ -930,6 +939,8 @@ def _replay(
         lambda facts: dispatch.matched(connection, facts, wg_id=session.wg_id, task_id=session.task_id) is not None,
     )
     body.update(dispatch.refused_field(refused))
+    outcome = (str(decision[0]), decision[1])
+    body.update(rerun.replayed(connection, request.type, request.rerun_target, outcome, org=session.org_id))
     if decision[0] == "accepted":
         body.update(readying.answer(request.type, request.ready_target))
         # PR-2279: the page address as the facts give it now
@@ -1726,11 +1737,13 @@ def _decide(
     subagent_limits: SubagentLimits,
     features: Switches,
     dispatched: dispatch.Decision | None = None,
+    rerun_refused: str | None = None,
     readied: readying.Decision | None = None,
     recorded: review_records.Decision | None = None,
     entry: repairs.Entry | None = None,
 ) -> tuple[str, str | None, dedupe.Held | None, bool]:
-    """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c, `readied` the
+    """The decision of checks H1-H6 (module docstring, step 4); `dispatched` is the decision of H4c, `rerun_refused`
+    the reason of H4d's refusal (`agent_hub.operations.rerun`), `readied` the
     one of H3e (Ready, `agent_hub.operations.readying`), `recorded` the one of H3f (a review record,
     `agent_hub.operations.review_records`), `entry` the entry of a `task.capture` (H4a). The last element
     says whether H3f itself refused (an earlier check that refuses with the same code names no reason of H3f)."""
@@ -1750,6 +1763,8 @@ def _decide(
         refused = _combination_refusal(connection, request, task)
     if refused is None:
         refused = _dispatch_refusal(dispatched)
+    if refused is None and rerun_refused is not None:
+        refused = ("rejected", rerun.CODE)
     if refused is None:
         refused = readying.refusal(readied)
     if refused is not None:
@@ -2513,6 +2528,7 @@ def _register(
     dispatched = dispatch.decide(
         connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
     )
+    rerun_refused = rerun.decide(connection, request.type, request.rerun_target, org=task.org_id)
     # ADR-2778: one read of the entry, reused for the refusal and the assignment - its target may close in between
     entry = repairs.read(connection, request.task_capture, task)
     # one statement for every feature flag and the runner version (H3e and the answer)
@@ -2531,6 +2547,7 @@ def _register(
         subagent_limits=subagent_limits,
         features=switches,
         dispatched=dispatched,
+        rerun_refused=rerun_refused,
         readied=readied,
         recorded=recorded,
         entry=entry,
@@ -2625,6 +2642,7 @@ def _register(
         refused=(dispatched, readied, record_outcome),
         ended=ended,
     )
+    outcome.body.update(rerun.answered(rerun_refused, (state, error_code)))
     # step 5c: which of the two refusals of the code `workvm_unavailable`, only to a device whose parser takes the field
     outcome.body.update(
         mac_registration.refused_field(mac_refused, (state, error_code), announced=MAC_REFUSAL in announced_now)

@@ -702,6 +702,34 @@ def test_the_request_names_the_record_its_login_wrote(desk: Any) -> None:
     assert "subscription_id" not in view
 
 
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_a_transfer_moves_only_the_record_its_client_opened(desk: Any, kind: str) -> None:
+    """`expected_sig` of an item: a record of the same version with another signature is `version_conflict`."""
+    studio = _studio(desk)
+    admin, record_id = studio.scene.admin, str(uuid7())
+    login = first_program._body() if kind == first_program.KIND else PROGRAM_LOGIN
+    former, own = (studio.desk.record(admin, kind, record_id=record_id, body=login) for _ in range(2))
+    assert _put(admin, own, 0).status_code == 200
+    job, started = _start(studio, record_id)
+    assert started.status_code == 200, started.text
+    moved = _org_sealed(studio, kind, record_id)
+    url = f"/v1/orgs/{studio.org}/subscription-transfers/{job}/items/{record_id}"
+
+    def put(sig: str) -> Any:
+        return admin.browser.put(url, json={"record": moved, "expected_version": 1, "expected_sig": sig})
+
+    late = put(former["sig"])
+    assert (late.status_code, late.json()) == (409, {"error": "version_conflict", "detail": {"expected": 1}})
+    assert put(own["sig"]).json() == {"state": "done", "version": 2}
+
+
+def _org_sealed(studio: Studio, kind: str, record_id: str) -> Json:
+    admin = studio.scene.admin
+    if kind == KIND:
+        return _sealed(studio, admin, record_id, 2)
+    return first_program._org_record(studio, record_id, 2, admin)
+
+
 def _full(answer: Any, program: str) -> None:
     """The refusal of one more further subscription, which names the program whose limit is reached."""
     expected = {"error": "size_exceeded", "detail": {"reason": f"{program}_program_full"}}

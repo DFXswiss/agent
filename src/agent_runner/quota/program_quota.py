@@ -245,6 +245,9 @@ class RecordState(OwnerState):
     owner: str = ""
     read: int | None = None
     """The version of the last read whose record opened; another version is read at once."""
+    sig: str | None = None
+    """The signature of that record: another one of the same version is a login its owner stored again under the same
+    ID, since every other write of a record makes a new version."""
     failures: int | None = None
     """The passing failures of the first reading of the version so far, None once it settled, `SPENT` once its early
     tries are used up (no new ones until a reading settles)."""
@@ -356,12 +359,17 @@ class ProgramQuotaPoller:
 
     async def _due(self, item: Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, RecordState(owner=item.owner))
-        if state.read != item.version:  # a new record or a new login: read at once, but never within a wait
+        if self._another(item, state):  # a new record or a new login: read at once, but never within a wait
             if now < state.limited_until:
                 return
         elif now < state.next_at:
             return
         await self.poll(item, state, now)
+
+    @staticmethod
+    def _another(item: Subscription, state: RecordState) -> bool:
+        """The record is not the one of the last read that opened."""
+        return (state.read, state.sig) != (item.version, item.record.get("sig"))
 
     async def _login(self, item: Subscription, state: RecordState, now: float) -> Login | None:
         """The record's access token and account, opened for this read only; None when the record does not open (tried
@@ -383,8 +391,8 @@ class ProgramQuotaPoller:
             return None
         state.unopened = None
         unopened.opened(self.context, item.id, item.version)
-        if state.read != item.version:
-            state.read, state.failures = item.version, 0
+        if self._another(item, state):
+            state.read, state.sig, state.failures = item.version, item.record.get("sig"), 0
         if token is None or owner_account is None:
             state.failures = None  # settled: such a login is not read
             self.line(f"program_login_unreadable owner={item.owner} id={item.id}")

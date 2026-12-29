@@ -219,6 +219,10 @@ const isHubDevice = (value: unknown): value is HubDevice =>
 export interface DeviceQuery {
   /** `none`: only the devices nobody retired; `only`: only the retired ones; absent: both (ADR-1006). */
   readonly retired?: 'none' | 'only';
+  /** Only the organization's own devices, or only the platform's; absent: both. */
+  readonly kind?: 'org' | 'platform';
+  /** Only the device of this ID. */
+  readonly device?: string;
   readonly limit?: number;
 }
 
@@ -234,11 +238,18 @@ export async function loadOrgDevices(
   query: DeviceQuery = {},
 ): Promise<ListPage<HubDevice>> {
   const path = `/v1/orgs/${encodeURIComponent(org)}/devices`;
-  const { retired, limit = LIMIT_MAX } = query;
-  const filters: Readonly<Record<string, string>> = retired === undefined ? {} : { retired };
+  const { retired, kind, device, limit = LIMIT_MAX } = query;
+  const filters: Readonly<Record<string, string>> = {
+    ...(retired !== undefined && { retired }),
+    ...(kind !== undefined && { kind }),
+    ...(device !== undefined && { device }),
+  };
   const page = await readHubPage(context.client, path, 'devices', before, limit, filters);
   if (!page.items.every(isHubDevice)) throw new HubError('unavailable', 200);
-  const asked = (row: HubDevice) => retired === undefined || ((row.retired ?? null) !== null) === (retired === 'only');
+  const asked = (row: HubDevice) =>
+    (retired === undefined || ((row.retired ?? null) !== null) === (retired === 'only')) &&
+    (kind === undefined || row.kind === kind) &&
+    (device === undefined || row.device_id === device);
   return {
     rows: page.items.map(hubDevice).filter(asked),
     nextBefore: page.nextBefore,
@@ -333,6 +344,10 @@ export interface DeviceRow {
 export function listedRows(rows: readonly DeviceRow[], more: boolean): readonly DeviceRow[] {
   return more ? rows.filter((row) => row.hub !== null) : rows;
 }
+
+/** Whether a platform device is a member of the org by its verified log. */
+export const hasPlatformDevice = (state: OrgState): boolean =>
+  [...state.principals.values()].some((p) => p.kind === DEVICE && p.removedSeq === null && p.platformSeq !== null);
 
 /** The retirement mark the hub's row of a device carries (ADR-1006), null for a device that is not retired. */
 const retirementOf = (row: DeviceRow): DeviceRetirement | null => row.hub?.retired ?? null;

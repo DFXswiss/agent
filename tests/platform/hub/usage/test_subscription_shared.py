@@ -21,12 +21,23 @@ from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.subscriptions import addresses, history, stepcourse, store, usage
 from agent_hub.subscriptions.hours import Shown, still_shown
+from agent_hub.subscriptions.outbox import slot_of
 from agent_hub.subscriptions.shared import Shared, usable_by
 from tests.platform.hub.models.test_subscription_summary import _record as sealed_record
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.usage.support import Meter, window
-from tests.platform.hub.usage.test_subscription_usage import COUNTS, _prompts, _push, _reading, _record, _use
+from tests.platform.hub.usage.test_subscription_one_rule import _second_org
+from tests.platform.hub.usage.test_subscription_usage import (
+    COUNTS,
+    _prompts,
+    _push,
+    _reading,
+    _record,
+    _usage,
+    _use,
+)
 from tests.platform.hub.walking import walk
+from tests.platform.kind_cases import each_kind
 
 TOKENS = sum(COUNTS.values())
 
@@ -795,3 +806,58 @@ def test_the_shared_subscriptions_are_read_by_pages(meter: Meter) -> None:
         assert (found["shared"], found["total"], found["groups"]) == (rows, len(rows), groups)
     other = writer.browser.get(path, params={"part": "shared", "provider": "openai"}).json()
     assert (other["shared"], other["total"], other["groups"]) == ([], 0, [])
+
+
+@each_kind()
+def test_a_usable_subscription_without_an_address_there_is_listed_by_the_organization_it_served_the_caller_in(
+    meter: Meter, subscription_kind: str
+) -> None:
+    """ADR-703 section 6: a subscription the caller's sessions may use in one organization counts as one of the
+    workspace only while that organization holds its address. Without it the entry of "Who used how much" is the one of
+    a subscription that served the caller: the address of the organization it did so in and the caller's own use alone.
+    Without an address there either it is not listed."""
+    writer, reader, admin, org = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.desk.org
+    other = _second_org(meter, writer)
+    record = _record(meter, reader, primary=False, kind=subscription_kind)
+    _use(meter, record, reader, orgs=[org])
+    # the test database stores an address in each organization a use figure names (`subscription_addresses.FIXTURES`)
+    for person, place in ((writer, other), (admin, org)):
+        meter.execute(
+            "INSERT INTO hub.subscription_usage (credential_id, owner_id, user_id, org_id, session_id, slot, requests,"
+            " input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 1, 10, 0, 0, 0)",
+            record,
+            reader.id,
+            person.id,
+            place,
+            new_id(),
+            slot_of(meter.hub.clock() - timedelta(minutes=10)),
+        )
+
+    def listed() -> list[tuple[str, bool, str, set[str]]]:
+        """Per entry its record, whether it is the workspace's, the organization of its address and its people."""
+        return [
+            (
+                entry["subscription_id"],
+                entry["workspace"],
+                entry["address"]["sealed"]["org_id"],
+                {person["user_id"] for person in entry["people"]},
+            )
+            for entry in _usage(writer, "period=week")["subscriptions"]
+        ]
+
+    def ended(place: str) -> None:
+        meter.execute(
+            "INSERT INTO hub.subscription_address (record_id, org_id, reason, written_at) VALUES (%s, %s, 'login', %s)",
+            record,
+            place,
+            meter.hub.clock(),
+        )
+
+    assert listed() == [(record, True, org, {writer.id, admin.id})]
+    assert [row["id"] for row in _shared(writer)] == [record]
+    ended(org)
+    assert listed() == [(record, False, other, {writer.id})]
+    assert _shared(writer) == []
+    ended(other)
+    assert listed() == []

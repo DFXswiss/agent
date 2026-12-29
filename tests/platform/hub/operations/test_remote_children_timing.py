@@ -31,7 +31,7 @@ there. CI never sets the variable. The figures are printed (`pytest -s`).
 
 The bound of 100 ms is the measurement's (ADR-3753): the tests marked `timing` hold it. The plans and the rows are
 proved in every run beside `PLANNED_ENDED` ended sessions, with the planner's thresholds lowered in proportion
-(`PLANNER`)."""
+(`PLANNER`) and every table of the hub analyzed (`_vacuumed`)."""
 
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ OWN_RECENT = 50
 """Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
 PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE = 20_000, 2_000, 200
 """`ENDED`, `TASKS` and `LIVE_ELSEWHERE` of the test of every run."""
-JIT_ABOVE = 10_000
+JIT_ABOVE = 3_000
 PLANNER = {
     "max_parallel_workers_per_gather": "2",
     "min_parallel_table_scan_size": "0",
@@ -111,7 +111,7 @@ PLANNER = {
 }
 """The planner's thresholds for parallel workers and compilation (JIT) at that volume: the statement the session list
 ran before crosses both, as it does beside `ENDED` sessions at the server's own values, so a plan without them says
-something there too."""
+something there too. The former statement costs about 6,200 there, the statements of the hub at most 1,000."""
 
 
 def _v7(text: str) -> str:
@@ -172,9 +172,17 @@ FORMER = (
 states, the reference of the answer."""
 
 
-def _seed(ops: Ops, database: HubDatabase, ended: int, tasks: int, elsewhere: int) -> tuple[Ops, str]:
+def _vacuumed(database: HubDatabase) -> None:
+    """The statistics and the visibility map the plans need, for the test of every run: the part of `quiet` that waits
+    for nothing. How long an autovacuum worker runs says nothing about a plan."""
+    with database.admin() as admin:
+        admin.execute("VACUUM (ANALYZE, PARALLEL 0) hub.task, hub.session")
+        admin.execute("ANALYZE")  # the small tables too: a cost with their guessed sizes moves with autovacuum
+
+
+def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int) -> tuple[Ops, str]:
     """`ended` sessions of the device's history in `tasks` tasks and `elsewhere` running children of other devices
-    (module docstring) around a parent on the measured device whose live child runs on the other device, quieted;
+    (module docstring) around a parent on the measured device whose live child runs on the other device;
     its bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`). Returns the scene and the live child."""
     with statement_budget.fixture_setup("seeded"):
@@ -191,20 +199,25 @@ def _seed(ops: Ops, database: HubDatabase, ended: int, tasks: int, elsewhere: in
             clone(connection, "session", parent, ended, _ENDED, **values)
             clone(connection, "session", parent, 4 * elsewhere, _ELSEWHERE, **values)
             clone(connection, "session", parent, 2 * OWN_RECENT, _OWN, **values)
-        quiet(database, "hub.task", "hub.session")
     return ops, child
 
 
 @pytest.fixture
 def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
     """The volume the bound is measured beside."""
-    return _seed(ops, migrated_db, ENDED, TASKS, LIVE_ELSEWHERE)
+    scene = _seed(ops, ENDED, TASKS, LIVE_ELSEWHERE)
+    with statement_budget.fixture_setup("seeded"):
+        quiet(migrated_db, "hub.task", "hub.session")
+    return scene
 
 
 @pytest.fixture
 def planned(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
     """The volume the plans are read beside in every run."""
-    return _seed(ops, migrated_db, PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE)
+    scene = _seed(ops, PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE)
+    with statement_budget.fixture_setup("planned"):
+        _vacuumed(migrated_db)
+    return scene
 
 
 @pytest.fixture
@@ -245,6 +258,11 @@ def _started(ops: Ops, pool: HubPool) -> None:
 def _nodes(node: dict[str, Any]) -> list[dict[str, Any]]:
     """`node` of a JSON plan and every node below it."""
     return [node, *(found for child in node.get("Plans", []) for found in _nodes(child))]
+
+
+def _entered(node: dict[str, Any]) -> str:
+    """The condition a scan enters its index by; a condition judged row by row along the index (`Filter`) is none."""
+    return str(node.get("Index Cond", ""))
 
 
 def _reference(ops: Ops, sql: str, *params: Any) -> list[tuple[Any, ...]]:
@@ -310,8 +328,11 @@ def _session_list(ops: Ops, device: UUID, figures: dict[str, list[float]], plann
             scans = [node for node in nodes if node.get("Relation Name") == "session" and "Seq" in node["Node Type"]]
             assert scans == [], nodes  # no table scan of `hub.session`, parallel or not
         live_plan = _nodes(_analyzed(connection, LIVE_SQL, (device,))["Plan"])
-        # by a partial index of the sessions that have not ended: bounded by live sessions, never the device's history
-        assert any(node.get("Index Name") in LIVE_INDEXES for node in live_plan), live_plan
+        # by a partial index of the sessions that have not ended: bounded by live sessions, never the device's history,
+        # and entered by the device: without that key the index is walked through every device's live sessions
+        entered = [_entered(node) for node in live_plan if node.get("Index Name") in LIVE_INDEXES]
+        assert len(entered) == 1, live_plan
+        assert "(device_id = " in entered[0], live_plan
 
 
 def _children(
@@ -341,7 +362,14 @@ def _children(
             ]
             assert scans == [], nodes
             assert not any(node["Node Type"].startswith("Gather") for node in nodes), nodes  # no worker start
-            assert any(node.get("Index Name") == "session_remote_child" for node in nodes), nodes
+            # the children without an end and those that ended within the window, each a range of the device's own
+            ranges = [_entered(node) for node in nodes if node.get("Index Name") == "session_remote_child"]
+            assert len(ranges) == 2, nodes
+            assert all("(parent_device_id = " in entered for entered in ranges), nodes
+            [running] = [entered for entered in ranges if "(ended_at IS NULL)" in entered]
+            [recent] = [entered for entered in ranges if entered != running]
+            assert "(ended_at > " in recent, nodes
+            assert "(ended_at <= " in recent, nodes
     with ops.hub.pool.connection() as generic, _planned_with(generic, planner):
         generic.execute("SET plan_cache_mode = force_generic_plan")
         figures["remote.listing (generic plan)"] = _calls(lambda: found.append(remote.listing(generic, device, now)))

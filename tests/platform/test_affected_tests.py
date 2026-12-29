@@ -315,7 +315,7 @@ def test_the_fewest_shards_that_keep_each_within_the_limit() -> None:
     assert SCRIPT.shard_count(["a.py"], {"a.py": limit}) == 1
     assert SCRIPT.shard_count(["a.py", "b.py"], {"a.py": limit, "b.py": 0.1}) == 2
     assert SCRIPT.shard_count(["a.py", "b.py", "c.py"], {"a.py": limit / 2, "b.py": limit / 2, "c.py": limit}) == 2
-    # a file above the limit, whole (the parts of the jobs `realhub` and `timing`): a part of its own, nothing joins it
+    # a file above the limit, whole (the parts of the job `realhub`): a part of its own, nothing joins it
     big = {"a.py": limit + 1, "b.py": limit + 1, "c.py": 0.1}
     assert SCRIPT.oversized(list(big), big) == ["a.py", "b.py"]
     assert SCRIPT.shard_count(["a.py"], big) == 1
@@ -442,9 +442,8 @@ def test_the_whole_suite_gets_the_fewest_shards_its_measured_seconds_allow() -> 
     assert 144 + 1.0 * four <= 0.95 * 540
 
 
-def test_the_timing_parts_deal_their_files_by_measured_seconds(tmp_path: Path) -> None:
-    """Only the files with a test marked `timing` (a decorator or a module mark), dealt out by the timing table in the
-    fewest parts that keep each within `TIMING_SECONDS`; a selection without such a file has no part."""
+def test_the_search_names_only_the_files_with_a_test_marked_timing(tmp_path: Path) -> None:
+    """Only the files with a test marked `timing` (a decorator or a module mark); a selection without one names none."""
     tests = tmp_path / "tests/platform"
     (tests / "hub").mkdir(parents=True)
     files = {
@@ -460,29 +459,7 @@ def test_the_timing_parts_deal_their_files_by_measured_seconds(tmp_path: Path) -
         "hub/test_slow.py",
         "test_half.py",
     ]
-    limit = SCRIPT.TIMING_SECONDS
-    measured = {"hub/test_slow.py": limit, "hub/test_module.py": limit / 2, "test_half.py": limit / 2}
-    SCRIPT.SHARD_PLUGIN.write_seconds(tests / SCRIPT.TIMING_TABLE, measured)
-    assert SCRIPT.timing_parts(tmp_path, ["tests/platform"]) == [
-        ["tests/platform/hub/test_slow.py"],
-        ["tests/platform/hub/test_module.py", "tests/platform/test_half.py"],
-    ]
-    assert SCRIPT.timing_parts(tmp_path, ["tests/platform/test_plain.py"]) == []
-
-
-def test_the_timing_parts_of_this_repository_keep_their_budget() -> None:
-    """Every file of this repository with a test marked `timing` runs in exactly one part, each part within
-    `TIMING_SECONDS` of the committed timing table (a file above it alone), and the table names no other file."""
-    root = SCRIPT.REPO_ROOT
-    files = SCRIPT.timing_files(root, [SCRIPT.TESTS])
-    parts = SCRIPT.timing_parts(root, [SCRIPT.TESTS])
-    assert sorted(path for part in parts for path in part) == [f"{SCRIPT.TESTS}/{name}" for name in files]
-    seconds = SCRIPT.SHARD_PLUGIN.load_seconds(root / SCRIPT.TESTS / SCRIPT.TIMING_TABLE)
-    assert set(seconds) <= set(files)
-    for part in parts:
-        names = [path.removeprefix(f"{SCRIPT.TESTS}/") for path in part]
-        load = sum(seconds.get(name, SCRIPT.SHARD_PLUGIN.DEFAULT_SECONDS) for name in names)
-        assert load <= SCRIPT.TIMING_SECONDS or len(names) == 1, (part, load)
+    assert SCRIPT.timing_files(tmp_path, ["tests/platform/test_plain.py"]) == []
 
 
 def test_the_realhub_parts_of_this_repository_keep_their_budget() -> None:
@@ -534,9 +511,9 @@ MISSED_FORMS = {
     "test_added.py": "def test_d():\n    pass\n",
     "timed_test.py": "import pytest\n\n\n@pytest.mark.timing\ndef test_e():\n    pass\n",
 }
-"""Tests marked `timing` that the plan of the job `timing` misses: in forms the text of the mark (`TIMING_MARK`) misses
+"""Tests marked `timing` that the search `timing_files` misses: in forms the text of the mark (`TIMING_MARK`) misses
 - `test_added.py` gets its mark from the tree's conftest (`add_marker`) - and, with a mark the text finds, in a file
-`timed_test.py`, which pytest collects (`*_test.py`, a default of `python_files`) but the plan's search for test files
+`timed_test.py`, which pytest collects (`*_test.py`, a default of `python_files`) but the search for test files
 (`test_*.py`) does not."""
 
 
@@ -619,11 +596,10 @@ def test_a_timing_test_is_skipped_outside_a_measuring_run_and_judged_in_one(tmp_
     assert "took longer than its bound" in measuring.stdout
 
 
-def test_a_timing_test_whose_mark_the_plan_misses_stops_the_collection(tmp_path: Path) -> None:
-    """A test marked `timing` in a form `timing_files` does not find would run in no job: the shards leave out every
-    test marked `timing`, the job `timing` collects only the files of the plan. The guard of the platform suites
-    (`tests/platform/timing_guard.py`) compares pytest's own marker with the plan and stops the collection naming each
-    such test; a mark the plan finds collects as before."""
+def test_a_timing_test_whose_mark_the_search_misses_stops_the_collection(tmp_path: Path) -> None:
+    """The guard of the platform suites (`tests/platform/timing_guard.py`) compares pytest's own marker with the search
+    `timing_files` and stops the collection naming each test marked `timing` it misses; a mark the search finds collects
+    as before."""
     found = _collect(_guarded_tree(tmp_path / "found", {"test_found.py": FOUND_FORM}))
     assert found.returncode == 0, found.stdout + found.stderr
     added = (
@@ -643,15 +619,6 @@ def test_a_timing_test_whose_mark_the_plan_misses_stops_the_collection(tmp_path:
     )
     for test in lost:
         assert test in missed.stderr, missed.stderr
-
-
-def test_every_timing_part_stays_below_six_minutes() -> None:
-    """A part of `TIMING_SECONDS` with the longest setup seen stays below `TIMING_PART_MINUTES` (6 of the job's 9), and
-    no file of the committed timing table alone holds more, so no part of this repository needs more."""
-    assert SCRIPT.TIMING_SECONDS + SCRIPT.TIMING_SETUP_SECONDS < SCRIPT.TIMING_PART_MINUTES * 60
-    root = SCRIPT.REPO_ROOT
-    seconds = SCRIPT.SHARD_PLUGIN.load_seconds(root / SCRIPT.TESTS / SCRIPT.TIMING_TABLE)
-    assert SCRIPT.oversized(SCRIPT.timing_files(root, [SCRIPT.TESTS]), seconds, SCRIPT.TIMING_SECONDS) == []
 
 
 def test_a_test_that_reads_a_changed_file_by_its_path_is_selected(tmp_path: Path) -> None:

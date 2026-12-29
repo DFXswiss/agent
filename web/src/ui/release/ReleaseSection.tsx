@@ -34,7 +34,7 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { releaseKeysPath } from '../../core/release/approvalKeys';
 import type { PullRef } from '../../core/pulls/address';
-import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
+import { type DeepLinkHit, deepLinkPath, LIST_KEY } from '../../core/pulls/deeplink';
 import { addressWith } from '../../core/calm/query';
 import { RELEASE_REPOSITORY } from '../../core/release/releaseText';
 import { mergeRequestsOn } from '../../core/work/features';
@@ -45,6 +45,8 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
 import { pullListPath } from '../merges/place';
+import { usePlacePages } from '../lists/PlacePages';
+import { Unproven } from '../personacts/words';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { ApprovalKeys } from './ApprovalKeys';
@@ -82,9 +84,8 @@ import '../../core/i18n/lazy/release';
 const BUTTON = `${KIT_BUTTON} self-start disabled:opacity-50`;
 const NO_PLACES: readonly GrantPlace[] = [];
 
-/** What the sub-page of the pull request (`…/all`) lists, by its address: with `?list=release` every workgroup of the
- *  release action, else every link. */
-export const LIST_KEY = 'list';
+/** The lists of the release on the sub-page of the pull request (`…/all`, `LIST_KEY`): every workgroup of the release
+ *  action, and every organization with its reviews. */
 export const RELEASE_LIST = 'release';
 export const REVIEWS_LIST = 'reviews';
 
@@ -169,8 +170,15 @@ export function ReleasePlaceRow({ item }: RowProps<ReleasePlace>) {
 
 function ReleaseSection({ org, wg, repo, number, own = false }: ReleasePlace) {
   const { t } = useI18n();
-  const { held, rights } = useReleaseRight(wg, number, true, own);
+  const { held, rights, unproven } = useReleaseRight(wg, number, true, own);
   const { release } = useReleasePull(org, repo, number, held === true);
+  if (unproven)
+    return (
+      <section className={CARD_SECTION} aria-label={t('release.approve.title')} data-testid="release.unproven">
+        <h2 className={CARD_TITLE}>{t('release.approve.title')}</h2>
+        <Unproven />
+      </section>
+    );
   if (release === undefined || release === null) return null;
   return (
     <section
@@ -275,6 +283,7 @@ function Ready({
   // the open checks are all that holds the release, and this person may release in spite of them
   const despite = gate.exceptable && lock !== null;
   const words = useDespite();
+  const shown = usePlacePages(own?.conditions ?? []);
   const given = givenOf(view, org);
   return (
     <>
@@ -321,7 +330,7 @@ function Ready({
         made={flow.canary.made}
         onCreate={() => flow.canary.create(request.requestId)}
       />
-      {own !== null && <OwnAct own={own} />}
+      {own !== null && <OwnAct own={own} shown={shown} />}
       {own === null && lock === 'github_requires_checks' && overview !== null && (
         <RequiredChecks
           names={overview.exception?.checks ?? []}

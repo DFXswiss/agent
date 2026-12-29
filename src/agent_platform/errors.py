@@ -1020,8 +1020,24 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "run the command again once it is switched on."
     ),
     ("hub_refused", "workflow_run_not_kept"): (
-        "None of your organizations keeps this repository at the hub; nothing was sent. Check its name with "
-        "`agent-platform pr list --org <org_id>`, or name the organization with `--org`."
+        "The hub neither coordinates this repository for an organization of yours, nor does the organization's GitHub "
+        "installation reach it where you are an admin; nothing was sent. Check its name and name the organization "
+        "with `--org`; a repository the installation does not reach has to be added to it at GitHub first."
+    ),
+    ("hub_refused", "workflow_run_session"): (
+        "An agent acting as a session of a task starts and re-runs no workflow here; nothing was sent. It uses its "
+        "operations `github.rerun` and `github.workflow_dispatch`; what they refuse a person or an agent of theirs "
+        "outside a session does with this command, or a person at GitHub."
+    ),
+    ("hub_refused", "org_admin"): (
+        "This needs an admin of the organization, because the hub writes with the platform's GitHub App and gives "
+        "nobody a right by it; nothing was sent. An admin runs the same command, or a person with write access to the "
+        "repository re-runs the run at GitHub."
+    ),
+    ("hub_refused", "start_outside"): (
+        "The hub starts only the workflows of its reviewed list, and this repository is none it coordinates; nothing "
+        "was started. A finished run there runs again with `agent-platform workflow-run rerun --repo <owner>/<name> "
+        "--run <run_id> --all`; a new run is started at GitHub."
     ),
     ("hub_refused", "workflow_run_request_unknown"): (
         "None of your organizations holds a request with this ID: the answer of `workflow-run start` and `workflow-run "
@@ -1428,6 +1444,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("device_request_failed", "upstream_unreachable"): (
         "The session's device could not reach the hub, the session's VM or its guest; do it again in a moment."
+    ),
+    ("device_request_failed", "login_not_stored"): (
+        "Nothing was stored: the device got no login of the account this subscription belongs to, most likely because "
+        "another account was confirmed at the provider. Start the login again and confirm it with the subscription's "
+        "own account. To give the subscription another account, name its address (`--email <address>` with the "
+        "automatic login) or log in by hand, without the automatic login."
+    ),
+    ("device_request_failed", "login_not_usable"): (
+        "Nothing was stored: the device got no usable login, or one of another account than expected. Start the login "
+        "again and confirm it with the account it is meant for; a subscription that is stored already takes only its "
+        "own account."
     ),
     # not `session_not_running`, which names a session `task prompt` starts again: the hosted orchestrator is started
     # only from the person's browser (ADR-082 §6.4, ADR-706 §10)

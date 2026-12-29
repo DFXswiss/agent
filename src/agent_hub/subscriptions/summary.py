@@ -1200,18 +1200,21 @@ def shared_rows(
         held = limits.states(connection, [str(shared.id) for shared in usable], now)
     pairs = [(shared.id, shared.owner) for shared in usable]
     verdicts = verdict_rule.of_records(connection, pairs, platform, kinds={shared.kind for shared in usable})
-    # the failures before the readings, as in `store.rows_for`: no row has neither
+    # the failures before the readings, as in `store.rows_for`, and a row with neither is left out: its subscription was
+    # removed or replaced since `usable` was read
     failed = outcomes.failures(connection, [shared.id for shared in usable])
     if readings is None:
         # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
         readings = readings_of(connection, [shared.id for shared in usable])
-    return [
-        replace(
-            shared_row(shared, verdicts[shared.id], readings.get(shared.id), held.get(str(shared.id)), now),
-            failure=outcomes.beside(failed.get(shared.id), readings.get(shared.id)),
-        )
-        for shared in usable
-    ]
+    rows = []
+    for shared in usable:
+        reading = readings.get(shared.id)
+        failure = outcomes.beside(failed.get(shared.id), reading)
+        if reading is None and failure is None:
+            continue
+        row = shared_row(shared, verdicts[shared.id], reading, held.get(str(shared.id)), now)
+        rows.append(replace(row, failure=failure))
+    return rows
 
 
 def shared_row(

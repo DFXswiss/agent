@@ -433,6 +433,34 @@ describe('putCredential', () => {
     }
   });
 
+  it.each([
+    ['claude_subscription', SUBSCRIPTION],
+    ['openai_subscription', { token: 'program-token', email: 'program@example.com' }],
+  ] as const)('replaces only the record it read, at an older hub by its version (%s)', async (kind, body) => {
+    const t = await credWorld();
+    const [get, put] = [`GET /v1/me/credentials/${kind}`, `PUT /v1/me/credentials/${kind}`];
+    t.client.on(get, () => ({ record: t.hub.records.get(kind)!.record }));
+    const first = await seed(t, kind, body);
+    let again: Sealed | null = null;
+    t.client.on(put, async (sent) => {
+      // deleted and created again since it was read: the same ID and the same version, another record
+      again ??= await seed(t, kind, body);
+      if ((sent as { expected_sig?: string }).expected_sig !== t.hub.records.get(kind)!.record.sig)
+        throw new HubError('version_conflict', 409);
+      return t.hub.put(kind, sent as never);
+    });
+    expect(await putCredential(t.context, kind, body)).toBe(2);
+    const sigs = () => t.client.of(put).map((call) => (call.body as { expected_sig?: string }).expected_sig);
+    expect(sigs()).toEqual([first.sig, again!.sig]);
+    const { sig } = t.hub.records.get(kind)!.record;
+    t.client.on(put, (sent) => {
+      if ('expected_sig' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+      return t.hub.put(kind, sent as never);
+    });
+    expect(await putCredential(t.context, kind, body)).toBe(3);
+    expect(sigs().slice(2)).toEqual([sig, undefined]);
+  });
+
   it('retries once after a version conflict or a stale epoch', async () => {
     const t = await credWorld();
     let conflicts = 1;

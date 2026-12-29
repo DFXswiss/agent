@@ -45,7 +45,8 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
 import { readStoredAddress } from './addresses';
-import { orgList, unknownField } from './onelist';
+import { putKnown, unknownField } from './newer';
+import { orgList } from './onelist';
 import { accountOf, type NotCompared, orgRows, sameAccount } from './orgmanage';
 import { detailOf, moveBackRefusal, refusalOf } from './refusals';
 
@@ -66,6 +67,8 @@ type Direction = 'to_org' | 'to_user';
 interface OpenedLogin {
   readonly id: string;
   readonly version: number;
+  /** The signature of the record that was opened: the move replaces that one alone. */
+  readonly sig: string;
   readonly body: Record<string, unknown>;
   /** The address of its account: the one the body names, else the one the hub holds for the present owner. */
   readonly email: string;
@@ -101,7 +104,8 @@ async function open(context: RequestsContext, move: Move, id: string): Promise<O
   const email =
     emailOf(found.provider, found.body) ?? (await readStoredAddress(context, { id, version, ...present }, keys));
   if (email === null) throw new RequestError(ADDRESS_REQUIRED);
-  return { id, version, body: { ...found.body }, email };
+  const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
+  return { id, version, sig, body: { ...found.body }, email };
 }
 
 /** `renewal_due` for a login of the second provider that is renewed within the next minutes (module comment). */
@@ -234,16 +238,17 @@ async function store(
   });
   const record = await sealCredential(key, header, bodyJson(body), move.identity.sig.privateKey);
   const path = `${base(move.org)}/${encodeURIComponent(job)}/items/${encodeURIComponent(login.id)}`;
-  const item = { record, expected_version: login.version, ...address };
+  const item = { record, expected_version: login.version, expected_sig: login.sig, ...address };
   // the mirror of the sealed use, as every write of a record sends it
   const use = mirrorOfUse(body, move.direction === 'to_org' ? move.org : undefined);
-  const put = (sent: unknown): Promise<unknown> => context.client.request('PUT', path, { body: sent });
   let stored: 'stored' | 'stored-without-use' = 'stored';
   try {
-    const answer = await put({ ...item, ...use }).catch((error: unknown) => {
+    // a hub from before 2026-12-28 knows no `expected_sig` here, one from before 2026-12-27 no `use` either
+    const answer = await putKnown(context, path, { ...item, ...use }, ['expected_sig']).catch((error: unknown) => {
       if (use.use === undefined || !unknownField(error)) throw error;
-      stored = 'stored-without-use'; // a hub from before 2026-12-27 knows no `use` here
-      return put(item);
+      stored = 'stored-without-use';
+      const { expected_sig: _unknown, ...known } = item;
+      return context.client.request('PUT', path, { body: known });
     });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
     return stored;

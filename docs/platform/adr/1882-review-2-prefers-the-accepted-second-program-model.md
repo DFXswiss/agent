@@ -22,6 +22,7 @@ Amended on 2026-12-27 by the owner's order to treat both kinds of subscription t
 Amended a second time on 2026-12-27 by the owner's order that both programs' subscriptions are treated the same (section "Built: the need of every login"): a person's login reports what it needs like an organization's and like one of the first program.
 Amended a third time on 2026-12-27 by the owner's order of equal rights (section "Amendment of 2026-12-27: one login for both programs"): every login command, option and flow of the first program exists for the second one, the automatic login and the own mailbox included.
 Amended on 2026-12-28 by the owner's decision that no subscription is a primary one (section "Built: every subscription of a person takes a use (2026-12-28)"): the owner chooses the use of every own subscription, and the record stored first loses its mark with that choice.
+Amended on 2026-12-28 by the same decision (section "Built: the clients name the own sessions in a use (2026-12-28)"): a use that names the person itself is the one for the own sessions, and no client shows it as an organization or loses it.
 Amended on 2026-12-28 by the same order (section "Amendment of 2026-12-28: one account, one record for both programs"): the check after a login and the marks of a second login of one account hold for both programs.
 Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
@@ -806,6 +807,7 @@ Build it complete in one go: add, move, move back, list, delete for both program
    The primary record is logged in without its ID as long as it holds no name, no note and no mailbox, because every device takes that login.
    One that holds a mailbox, or does not open at the client, goes only to a device of `program_parallel`: an older runner stores the login without the mailbox.
    Every other record is logged in by its ID, which only a device with `model.program_records` takes; another one is refused with its reason before anybody signs in.
+   Amended 2026-12-28: every login without an ID goes only to a device of `program_parallel` ("A write replaces exactly the record it read", point 4).
    Amended 2026-12-28: both clients add every new subscription of an organization by a new ID, also the first one without a name and a note, because their list can be out of date and a login without an ID would then replace a login that is stored.
 6. **The list of shared subscriptions.**
    A row of `shared` of `GET /v1/me/subscriptions` names its provider family (`provider`), so a page never shows a record of the second program under the first one's name.
@@ -979,6 +981,22 @@ Two people with one subscription each could therefore not lend it, while a secon
 
 The login of the sync service does not find its record by its ID yet.
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+
+### Built: the clients name the own sessions in a use (2026-12-28)
+
+The own sessions become a use like an organization: the sealed `use.orgs` of a person's record then names the person itself, exactly as the use of an organization's record names that organization.
+The clients come first, so that nobody loses such a use once it can be given; the hub, the runner and the choice follow, each on its own.
+
+Defect of the clients from before: they take every ID in `use.orgs` for an organization.
+The web form "Use" showed the person as an organization without a name, the card and the lists counted it as one, and a new use with the agent tool dropped it without a word.
+
+1. The web and the agent tool name such a use the own sessions and never list or count the person among the organizations (`orgsOf` and `servesOwn` of `web/src/core/credentials/use.ts`, `shown_use` of `agent_platform.subscriptions`).
+2. A save of another choice keeps it.
+   In the web only the person's own choice ends it, the box "Your own sessions" or "Only measure"; in the tool only `use --measure`.
+3. Neither asks the person for an address key: a release to the person shows the record to nobody else.
+4. Nothing gives this use yet: the box is there only for a record that has it, and the tool has no option for it.
+   The tool refuses the person's own ID as an organization of `use`, `add` and `add-many` (`invalid_argument`, reason `use`) before it sends anything, because no hub and no runner serves the own sessions by it yet.
+   A use without the person is shown and saved as before, and no hub and no runner changes.
 
 ### Built: one list and one shape
 
@@ -1229,6 +1247,27 @@ Review 1 of #3379 found two paths on which the platform could store another acco
 6. **The web says before closing that the chosen use is not saved**, while a login of either program still runs, as `then` of the agent tool does (decision 3 of "one login for both programs").
 
 No contract, table or feature token changes.
+
+### A write replaces exactly the record it read
+
+The review of #3783 found that a record deleted and created again under its ID has the version of the former one, so a write compared by the version alone could store a login over it.
+It also found that a login was taken back although the record it was compared with had changed meanwhile, and that a login without its ID could go to an older runner although the primary record held a mailbox the client did not know of.
+
+1. **Every write names the signature of the record it read** (`expected_sig`): the logins, renewals and re-seals of a runner, and the changes, uploads and moves of the agent tool and of the web, for a primary record as for every other one.
+   The hub compares it with the version, under the lock of the owner's records.
+   A signature named where no record is stored is `version_conflict` as well.
+2. **A login is taken back only while both records are the compared ones.**
+   The write and the removal name the other record too (`compared`), and the hub compares both under the same lock.
+   After `version_conflict` the client compares again, as before three times at most.
+3. **Of two logins written in the same millisecond the one with the smaller ID is the earlier one**, in the agent tool and in the web alike, so two clients never take back both.
+4. **A login that can replace a stored record goes only to a device that takes the options** (`program_parallel`, and `subscription_parallel` for the first program).
+   That is every login by the ID of a stored record, for both programs, and every login of the second program without an ID, whatever the client read of the record: another client can store a mailbox after that read, and an older runner stores its login without it.
+   A new ID replaces nothing, and its login goes to every device as before.
+   The first program's login without an ID stays as it is: its record holds a setup token and no mailbox.
+   This replaces the exception of "The plain login" for a primary record without a name, a note and a mailbox.
+5. **An older hub** refuses a field it does not know and changes nothing.
+   The caller then writes again without it, held by the version alone as before.
+   Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
 
 ## What remains before the preferred model applies
 

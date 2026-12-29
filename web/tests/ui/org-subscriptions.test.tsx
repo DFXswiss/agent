@@ -171,7 +171,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     const { t } = world;
     const { plain, named, shut } = await orgPrograms(world);
     const d = device(t);
-    orgDevices(t, t.device.id, ['program_login']);
+    orgDevices(t, t.device.id, ['program_login', 'program_parallel']);
     open(t);
     await screen.findAllByTestId('orgsubs.row');
     expect(screen.getAllByTestId('orgsubs.row').map((item) => item.dataset.key)).toEqual([A, plain, named, shut]);
@@ -187,21 +187,27 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     }
     expect(await d.opened(0)).toEqual({ kind: 'openai_subscription', owner: t.org });
     expect(d.sent[0]!.posted).not.toHaveProperty('slot');
-    expect(await d.opened(1)).toEqual({ kind: 'openai_subscription', owner: t.org, subscription_id: named });
+    expect(await d.opened(1)).toEqual({
+      kind: 'openai_subscription',
+      owner: t.org,
+      subscription_id: named,
+      mode: 'manual',
+      extended: true,
+    });
     // the device logged it in: the login closes and the list is read again
     await screen.findByTestId('openai-login.waiting');
     await d.respond(1, { step: 'done' }, true);
     await waitFor(() => expect(screen.queryByTestId('sublogin.flow')).toBeNull());
   });
 
-  // on an older device, and where the record does not open, the plain login keeps nothing of the primary record, also not
-  // a mailbox the list on the screen does not name yet
+  // where the record does not open, the plain login keeps nothing of the primary record, also not a mailbox the list on
+  // the screen does not name yet
   it('logs a primary one of the second provider in by its ID after a mailbox save without an answer', async () => {
     const world = await orgWorld();
     const { t } = world;
     const { plain } = await orgPrograms(world);
     const d = device(t);
-    orgDevices(t, t.device.id, ['program_login']);
+    orgDevices(t, t.device.id, ['program_login', 'program_parallel']);
     open(t);
     await screen.findAllByTestId('orgsubs.row');
     const request = t.client.request.bind(t.client);

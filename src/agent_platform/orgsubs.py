@@ -252,21 +252,6 @@ def _header(item: dict[str, Any]) -> dict[str, Any]:
     return header if isinstance(header, dict) else {}
 
 
-def primary_holds_mailbox(account: Account, org: str) -> bool:
-    """Whether the organization's primary subscription of the second provider holds a mailbox, or may: one that does not
-    open here, and one the list does not name yet, which may be the primary one."""
-    rows = [row for row in _rows(account, org) if row.get("primary") is not False]
-    found = False
-    for _record_id, _version, body in _org_logins(account, org, rows, PROGRAM_KIND):
-        if isinstance(body, str):
-            found = True
-            continue
-        found = found or "mailbox" in body
-        body.pop("mailbox", {}).clear()
-        body.clear()
-    return found
-
-
 def _org_logins(
     account: Account, org: str, rows: list[dict[str, Any]], kind: str
 ) -> Iterator[tuple[str, int, dict[str, Any] | str]]:
@@ -410,20 +395,30 @@ COMPARISONS = 3
 """How often `refuse_same_account` compares a login whose record changes between the comparison and the way back."""
 
 
-def _taken_back(account: Account, org: str, record_id: str, seen: sublist.Seen) -> bool:
-    """Take the compared login back: remove the record it created, log out one that existed. Only the record in the
-    compared state `seen`, at this organization: False when it changed, moved or went meanwhile, and nothing is done.
-    A hub that cannot remove one state alone (`sublist.older`) logs the new record out instead."""
+def _taken_back(account: Account, org: str, record_id: str, seen: sublist.Seen, other: sublist.Compared) -> bool:
+    """Take the compared login back: remove the record it created, log out one that existed. Only while the record and
+    the `other` one it was compared with are in their compared states, at this organization: False when one of them
+    changed, moved or went meanwhile, and nothing is done. A hub that cannot remove one state alone (`sublist.older`)
+    logs the new record out instead; for one that compares no other record it is read once more right before."""
+    held = subscriptions.fetch(account, other[0])
+    if held is None or held.get("owner_id") != org or sublist.seen(held.get("record")) != other[1]:
+        return False
     try:
         if seen[0] == 1:
             try:
-                sublist.discard(account, record_id, only=seen)
+                sublist.discard(account, record_id, only=seen, compared=other)
                 return True
             except PlatformError as error:
                 if not sublist.older(error):
                     raise
         subscriptions.change(
-            account, record_id, _refused_login, owner=org, program_edit=_refused_program_login, only=seen
+            account,
+            record_id,
+            _refused_login,
+            owner=org,
+            program_edit=_refused_program_login,
+            only=seen,
+            compared=other,
         )
     except PlatformError as error:
         gone = error.code == "not_found" or error.fields.get("reason") == "owner_changed"
@@ -437,10 +432,11 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
     """The check of ADR-1882 point 8 ("One account, one record") after a login of the organization's subscription
     `record_id` of `kind` ended, by the client of the admin who followed it: a login learns its account only
     at the provider, so it can be compared (`_same_account`) only now, with the organization's others of its provider.
-    When another logged-in one is of the same account and was written before this one (the time in its header), this
-    login is taken back - the record it created is removed, one that existed before it keeps what its owner set
-    (`subscriptions.KEPT`) and is logged out - and refused with `same_account_login` and the other's ID, with
-    `address_fallback` when a stored address decided it (`_decided_by`).
+    When another logged-in one is of the same account and was written before this one (the time in its header, in the
+    same millisecond the smaller ID; the web's `compareLogin` decides alike), this login is taken back - the record it
+    created is removed, one that existed before it keeps what its owner set (`subscriptions.KEPT`) and is logged out -
+    and refused with `same_account_login` and the other's ID, with `address_fallback` when a stored address decided it
+    (`_decided_by`).
 
     A renewal or a change of the name signs that time again, so it tells which record was written last, not which login
     is the older one: right after a login that is this login. When the other one was written since, both stay and
@@ -452,8 +448,9 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
     compared with (`_not_compared`) because they do not open here, or because one of the two logins names no address.
     The login's own record is among them when it does not open: then it was compared with none.
 
-    Only the compared login is ever taken back (`_taken_back`): when another write reached the record meanwhile, it is
-    compared again from the start, `COMPARISONS` times at most, then `hub_refused` `version_conflict`."""
+    Only the compared login is ever taken back, and only for the compared other one (`_taken_back`): when another write
+    reached one of the two records meanwhile, they are compared again from the start, `COMPARISONS` times at most, then
+    `hub_refused` `version_conflict`."""
     for _attempt in range(COMPARISONS):
         found = _compared_login(account, org, record_id, kind)
         if found is not None:
@@ -462,9 +459,11 @@ def refuse_same_account(account: Account, org: str, record_id: str, kind: str) -
 
 
 def _compared_login(account: Account, org: str, record_id: str, kind: str) -> dict[str, Any] | None:
-    """One comparison of `refuse_same_account`; None when the login changed before it was taken back."""
+    """One comparison of `refuse_same_account`; None when one of the two records changed before it was taken
+    back."""
     rows = _rows(account, org)
-    written = {str(row.get("id")): str(_header(row).get("ts")) for row in rows}
+    written = {str(row.get("id")): (str(_header(row).get("ts")), str(row.get("id"))) for row in rows}
+    states = {str(row.get("id")): sublist.seen(row["record"]) for row in rows}
     found: dict[str, tuple[int, Login]] = {}
     skipped: list[dict[str, str]] = []
     ended = False  # the record holds no login (any more), so there is no account to compare
@@ -496,8 +495,8 @@ def _compared_login(account: Account, org: str, record_id: str, kind: str) -> di
     if same is None:
         reasons = (_decided_by(ours, theirs) for theirs in earlier.values())
         return {**subaddresses.fallback_field(next(filter(None, reasons), None)), **named}
-    seen = next((sublist.seen(row["record"]) for row in rows if row.get("id") == record_id), None)
-    if seen is None or not _taken_back(account, org, record_id, seen):
+    seen, other = states[record_id], states[same]
+    if seen is None or other is None or not _taken_back(account, org, record_id, seen, (same, other)):
         return None
     revoke_at = subscriptions.REVOKE_PAGES[kind]
     decided = subaddresses.fallback_field(_decided_by(ours, earlier[same]))
@@ -543,7 +542,7 @@ def _program_transfer(account: Account, org: str, record_id: str, *, dry_run: bo
     (`not_compared`), and `address_fallback` as well when a stored address decided that the organization does not hold
     the account (`_compared`)."""
     try:
-        kind, version, body = _open(account, record_id, None)
+        kind, version, body, _sig = _open(account, record_id, None)
     except subscriptions.Unverifiable as error:
         raise unverified(error.code) from None
     try:
@@ -594,16 +593,16 @@ def _address(kind: str, body: dict[str, Any]) -> object:
     return subaddresses.program_address(body) if kind == PROGRAM_KIND else body.get("email")
 
 
-def _open(account: Account, record_id: str, org: str | None) -> tuple[str, int, dict[str, Any]]:
-    """The kind, version and body of a subscription of either provider where it lies now: the caller's own, or with
-    `org` the organization's; `not_found` when it is not there (any more)."""
+def _open(account: Account, record_id: str, org: str | None) -> tuple[str, int, dict[str, Any], str]:
+    """The kind, version, body and signature of a subscription of either provider where it lies now: the caller's own,
+    or with `org` the organization's; `not_found` when it is not there (any more)."""
     answer = subscriptions.fetch(account, record_id)
     if answer is None or answer.get("owner_id") != (account.user_id if org is None else org):
         raise subscriptions.Unverifiable("not_found")
     keys = account.cred_keys() if org is None else account.org_cred_keys(org)
     kind = sublist.kind_of(answer)
     header, body = subscriptions.open_own(account, record_id, answer, keys, org=org, kind=kind)
-    return kind, int(str(header["version"])), body
+    return kind, int(str(header["version"])), body, str(answer["record"]["sig"])
 
 
 def org_list(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -717,7 +716,7 @@ def _matching(account: Account, domain: str) -> tuple[list[dict[str, Any]], dict
             continue
         shown = {"id": meta["id"], "provider": meta.get("provider", subscriptions.FIRST_PROVIDER)}
         try:
-            kind, _version, body = _open(account, meta["id"], None)
+            kind, _version, body, _sig = _open(account, meta["id"], None)
         except subscriptions.Unverifiable as error:
             found.append({**shown, "unverifiable": error.code})
             continue
@@ -816,8 +815,8 @@ def ensure_key(account: Account, org: str, *, reread: bool = False) -> tuple[int
 
 def _move(account: Account, org: str, job: str, record_id: str, target: str | None) -> dict[str, Any]:
     """Seal one record for its new owner (`target` None: the organization) and store it as the job's item, opened where
-    it lies now (`_open`). When the hub refuses the write of a login of the second provider with `version_conflict` - a
-    renewal stored a newer version meanwhile - the newer version is opened and sealed again once, so the moved record
+    it lies now (`_open`). When the hub refuses the write with `version_conflict` - a renewal stored a newer version
+    meanwhile, or another record took the ID - the newer version is opened and sealed again once, so the moved record
     holds the newest tokens (`MOVE_MARGIN_S`). The body names whom the record serves at its new owner (`_seal_use`) and
     the item the use it holds sealed (`_item_use`); the entry says `use_not_taken` when an older hub did not take it
     (`_put_item`). The write brings the account's address for the new owner and the organizations whose members see the
@@ -826,7 +825,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
     retried = False
     while True:
         try:
-            kind, version, body = _open(account, record_id, org if target is not None else None)
+            kind, version, body, sig = _open(account, record_id, org if target is not None else None)
         except subscriptions.Unverifiable as error:
             # the hub answers the item's state: `done` when an earlier write moved it (no failure is recorded then)
             answer = account.call("PUT", url, {"failed": error.code})
@@ -864,10 +863,10 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             further=[] if target is None else subaddresses.own_orgs(account),
         )
         try:
-            item = {"record": record, "expected_version": version, **used, **named}
+            item = {"record": record, "expected_version": version, "expected_sig": sig, **used, **named}
             answer, taken = _put_item(account, url, item)
         except PlatformError as error:
-            if program and not retried and error.fields.get("hub_error") == "version_conflict":
+            if not retried and error.fields.get("hub_error") == "version_conflict":
                 retried = True  # a renewal stored a newer version: open it and seal it again, once
                 continue
             subscriptions.explain(error)
@@ -902,16 +901,17 @@ def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
 
 def _put_item(account: Account, url: str, item: dict[str, Any]) -> tuple[dict[str, Any], bool]:
     """Store a moved record: the hub's answer, and False when it did not take the item's `use`. A hub from before
-    2026-12-27 refuses that field, which is then left out. Its answer to a field it does not know is the pointer of the
-    object that holds it, here the whole body (`""`). `/use` is the refusal of a hub that knows the field and not this
-    use, and stands as every other one."""
+    `expected_sig` refuses that field and is asked once more without it (`sublist.put_known`), one from before
+    2026-12-27 its `use` as well, which is then left out too. The answer to a field a hub does not know is the pointer
+    of the object that holds it, here the whole body (`""`). `/use` is the refusal of a hub that knows the field and not
+    this use, and stands as every other one."""
     try:
-        return account.call("PUT", url, item), True
+        return sublist.put_known(account, url, item, ("expected_sig",)), True
     except PlatformError as error:
-        unknown = error.fields.get("hub_error") == "request_invalid" and error.detail.get("pointers") == [""]
-        if "use" not in item or not unknown:
+        if "use" not in item or not sublist.unknown_field(error):
             raise
-        return account.call("PUT", url, {name: value for name, value in item.items() if name != "use"}), False
+    known = {name: value for name, value in item.items() if name not in ("expected_sig", "use")}
+    return account.call("PUT", url, known), False
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:

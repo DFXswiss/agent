@@ -36,8 +36,8 @@ COMMIT = "c" * 40
 JOBS = {
     "platform-pr-check.yml": ["platform", "web", "check"],
     "platform-static.yml": ["static"],
-    "test.yml": ["shard", "timing", "pytest", "cancelled"],
-    "platform-runner.yml": ["plan", "runner", "realhub", "timing", "guest-linux", "combine", "cancelled"],
+    "test.yml": ["shard", "pytest", "cancelled"],
+    "platform-runner.yml": ["plan", "runner", "realhub", "guest-linux", "combine", "cancelled"],
     "platform-guest-linux.yml": ["guest-linux", "linux-root"],
     "platform-web.yml": ["web", "vitest", "e2e-static"],
     "platform-web-e2e.yml": ["vitest", "shard", "merge", "cancelled"],
@@ -235,7 +235,7 @@ def test_a_storage_comparison_posts_no_status_of_the_suite() -> None:
     """It runs a few named files and always ends red: its status would stand on the commit as the suite's result. Every
     status step of the workflow asks for a run without the input, and no other workflow has the input."""
     steps = [step for job in load("platform-runner.yml")["jobs"].values() for step in status_steps(job)]
-    assert len(steps) == 7
+    assert len(steps) == 6
     for step in steps:
         assert step["if"].endswith("inputs.storage_comparison == '' && github.event_name == 'workflow_dispatch'")
     assert ds.suite_condition("test.yml", ds.DISPATCH) == ds.DISPATCH

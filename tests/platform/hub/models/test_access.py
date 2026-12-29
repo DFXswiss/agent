@@ -16,6 +16,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents.programs import FAMILY_MODELS
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time, parse_time
@@ -1316,17 +1317,26 @@ def _own_login(keys: Keys, kind: str, *opens: str) -> tuple[str, str]:
 
 
 def _own_offered(keys: Keys, kind: str) -> set[bool]:
-    """Whether the writer's model picker offers the models of the kind's family on the own subscription, of those a
-    subscription runs at all."""
+    """Whether the writer's model picker offers the models of the kind's family on the own subscription: every one a
+    subscription of the family runs. One its provider runs on an API key alone is `not_offered` there whatever the
+    login, for either program."""
     response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
     assert response.status_code == 200, response.text
-    return {
-        entry["available"]
+    family = BY_KIND[kind].family
+    found = {
+        model["model_id"]: entry
         for model in response.json()["models"]
-        if model["provider_family"] == BY_KIND[kind].family
+        if model["provider_family"] == family
         for entry in model["access"]
-        if entry["kind"] == "subscription" and entry["reason"] != "not_offered"
+        if entry["kind"] == "subscription"
     }
+    runs = {
+        *CATALOG["access"]["subscription"]["allowed"],
+        *(model.model_id for model in FAMILY_MODELS.get(family, ()) if "subscription" in model.kinds),
+    }
+    refused = {model for model, entry in found.items() if entry["reason"] == choice.NOT_OFFERED}
+    assert refused == found.keys() - runs
+    return {entry["available"] for model, entry in found.items() if model in runs}
 
 
 @each_kind()

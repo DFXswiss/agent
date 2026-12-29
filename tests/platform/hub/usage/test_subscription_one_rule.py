@@ -19,15 +19,18 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.device.features import PROGRAM_PERSONAL
 from agent_hub.log.platform import PlatformState
-from agent_hub.models.choice import shared_with
+from agent_hub.models.choice import _family_pool, shared_with
 from agent_hub.orgs.logs import platform_state
+from agent_hub.subscription_kinds import BY_KIND
 from agent_hub.subscriptions import accounts, shared, store
 from tests.platform.hub.models.test_access import _sealed
 from tests.platform.hub.orgs.support import Actor, PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter
 from tests.platform.hub.usage.test_subscription_usage import _record, _use
+from tests.platform.kind_cases import KINDS, each_kind
 
 
 def _platform(meter: Meter, *, operator: Actor, granted: bool) -> PlatformState | None:
@@ -81,16 +84,28 @@ def _listed(actor: Actor) -> set[str]:
     return {row["id"] for row in response.json()["shared"]}
 
 
-def _released(meter: Meter, orgs: list[str], platform: PlatformState | None) -> dict[str, list[str]]:
-    """What the scene's device is told for `orgs` (record -> the organizations it is released for)."""
+def _released(
+    meter: Meter, orgs: list[str], platform: PlatformState | None, kind: str = KINDS[0]
+) -> dict[str, list[str]]:
+    """What the scene's device is told of the records of `kind` for `orgs` (record -> the organizations it is released
+    for)."""
     with meter.hub.pool.connection() as connection:
-        rows = store.shared_for(connection, UUID(meter.desk.scene.device.id), orgs, platform)
+        rows = store.shared_for(connection, UUID(meter.desk.scene.device.id), orgs, platform, kinds=(kind,))
     return {row["subscription_id"]: row["orgs"] for row in rows}
 
 
-def _placed(meter: Meter, orgs: list[str], platform: PlatformState | None, org: str) -> set[str]:
+def _placed(meter: Meter, orgs: list[str], platform: PlatformState | None, org: str, kind: str = KINDS[0]) -> set[str]:
     """The subscriptions a session of `org` may be placed on: the rows that name `org`."""
-    return {record for record, named in _released(meter, orgs, platform).items() if org in named}
+    return {record for record, named in _released(meter, orgs, platform, kind).items() if org in named}
+
+
+def _offered(meter: Meter, platform: PlatformState | None, kind: str) -> int:
+    """How many subscriptions of `kind` of other owners the model picker of the scene's organization counts."""
+    org, now = UUID(meter.desk.org), meter.hub.clock()
+    with meter.hub.pool.connection() as connection:
+        if kind in shared.walk_kinds():
+            return len(shared_with(connection, org, platform, now))
+        return len(_family_pool(connection, org, (), BY_KIND[kind].family, platform=platform, now=now))
 
 
 def _other_kind(meter: Meter, owner: Actor, org: str) -> str:
@@ -112,15 +127,16 @@ def _other_kind(meter: Meter, owner: Actor, org: str) -> str:
     return record
 
 
-def _signed(meter: Meter, owner: Actor) -> str:
+def _signed(meter: Meter, owner: Actor, kind: str) -> str:
     """A further record `owner` signed: the model picker counts only one the hub's verdict verifies."""
     record, now = new_id(), meter.hub.clock()
-    header, ct, sig = _sealed(cast(Any, meter), record, owner.id)
+    header, ct, sig = _sealed(cast(Any, meter), record, owner.id, kind=kind)
     meter.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, 'claude_subscription', 1, 1, %s, %s, %s, %s, %s, false)",
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, %s, %s, %s, %s, %s, false)",
         record,
         owner.id,
+        kind,
         header,
         ct,
         sig,
@@ -130,60 +146,65 @@ def _signed(meter: Meter, owner: Actor) -> str:
     return record
 
 
-def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter) -> None:
+@each_kind()
+def test_the_set_placed_equals_the_set_listed_for_every_difference(meter: Meter, subscription_kind: str) -> None:
+    kind = subscription_kind
     writer, reader, admin, stranger = meter.scene.writer, meter.scene.reader, meter.scene.admin, meter.scene.stranger
     org = meter.desk.org
     second = _second_org(meter, stranger)
     _left(meter, stranger)
     # still released: shared with the organization by an active member, the operator's pool by the operator
-    named = _signed(meter, reader)
+    named = _signed(meter, reader, kind)
     _use(meter, named, reader, orgs=[org])
-    pooled = _signed(meter, admin)
+    pooled = _signed(meter, admin, kind)
     _use(meter, pooled, admin, pool=True)
     # (a) its owner left the organization its use names; the device still holds the owner's key through another one
-    left = _record(meter, stranger, primary=False)
+    left = _record(meter, stranger, primary=False, kind=kind)
     _use(meter, left, stranger, orgs=[org])
     # (b) released for the other organization only, while its use names both
-    elsewhere = _record(meter, stranger, primary=False)
+    elsewhere = _record(meter, stranger, primary=False, kind=kind)
     _use(meter, elsewhere, stranger, orgs=[org, second])
     # (c) the pool flag of somebody who is no operator
-    not_operator = _record(meter, reader, primary=False)
+    not_operator = _record(meter, reader, primary=False, kind=kind)
     _use(meter, not_operator, reader, pool=True)
     # (d) another kind and a primary record with a use mirror; a record "measure only"
     other_kind = _other_kind(meter, reader, org)
-    primary = _record(meter, reader, primary=True)
+    primary = _record(meter, reader, primary=True, kind=kind)
     _use(meter, primary, reader, orgs=[org])
-    _record(meter, reader, primary=False)
+    _record(meter, reader, primary=False, kind=kind)
     platform = _platform(meter, operator=admin, granted=True)
 
     listed = _listed(writer)
-    placed = _placed(meter, [org, second], platform, org)
+    placed = _placed(meter, [org, second], platform, org, kind)
     assert listed == placed == {named, pooled}
-    # the model picker of the organization counts the same ones, the operator's pool only with a platform device
-    with meter.hub.pool.connection() as connection:
-        assert len(shared_with(connection, UUID(org), platform, meter.hub.clock())) == len(placed - {pooled})
-    other = meter.scene.other_device
-    meter.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", other.id)
-    with meter.hub.pool.connection() as connection:
-        assert len(shared_with(connection, UUID(org), platform, meter.hub.clock())) == len(placed)
+    # the model picker of the organization counts the same ones on a device that opens a person's records of every
+    # kind: the one of the operator's pool alone, which serves on a platform device, only while the organization has
+    # such a device (`shared.startable`)
+    device = meter.desk.scene.device.id
+    meter.execute("UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, device)
+    assert _offered(meter, platform, kind) == len({named})
+    [(owner_org,)] = meter.rows("SELECT owner_org FROM hub.device WHERE id = %s", device)
+    meter.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", device)
+    assert _offered(meter, platform, kind) == len(placed)
+    meter.execute("UPDATE hub.device SET kind = 'org', owner_org = %s WHERE id = %s", owner_org, device)
     # (b) the other organization keeps its own release; the device is told for which organization each row counts
-    assert _released(meter, [org, second], platform) == {named: [org], pooled: [org], elsewhere: [second]}
+    assert _released(meter, [org, second], platform, kind) == {named: [org], pooled: [org], elsewhere: [second]}
     for record in (left, not_operator, other_kind, primary):
-        assert record not in _released(meter, [org, second], platform)
+        assert record not in _released(meter, [org, second], platform, kind)
     # a device of an organization is never told the operator's pool: where, not whether (ADR-788 section 2 g)
-    assert _placed(meter, [org, second], None, org) == {named}
+    assert _placed(meter, [org, second], None, org, kind) == {named}
     # the owner withdraws the release: neither any more; it shares it again: both
     with meter.hub.pool.connection() as connection:
         store.set_use(connection, UUID(named), UUID(reader.id), pool=False, orgs=[], now=meter.hub.clock())
-    assert _listed(writer) == _placed(meter, [org], platform, org) == {pooled}
+    assert _listed(writer) == _placed(meter, [org], platform, org, kind) == {pooled}
     with meter.hub.pool.connection() as connection:
         store.set_use(connection, UUID(named), UUID(reader.id), pool=False, orgs=[org], now=meter.hub.clock())
-    assert _listed(writer) == _placed(meter, [org], platform, org) == {named, pooled}
+    assert _listed(writer) == _placed(meter, [org], platform, org, kind) == {named, pooled}
     # the owner leaves the organization: neither (ADR-754's known limit, resolved)
     meter.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s", reader.id, org
     )
-    assert _listed(writer) == _placed(meter, [org], platform, org) == {pooled}
+    assert _listed(writer) == _placed(meter, [org], platform, org, kind) == {pooled}
 
 
 def test_more_than_a_hundred_are_all_listed_and_all_placeable(meter: Meter) -> None:

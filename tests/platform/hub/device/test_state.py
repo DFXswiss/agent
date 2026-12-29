@@ -149,6 +149,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
             "start_failed",
             "runner_restarted",
         ],
+        "heavy": {"attempts": 2, "reasons": ["runner_restarted"]},
     },
 }
 EMPTY_SECTIONS["subscriptions"]["family_elected"] = True  # the elected device reads both programs (ADR-1027)
@@ -247,7 +248,14 @@ def test_the_limits_name_the_flags_of_the_local_ci_record_as_the_hub_runs_it(
 
 
 @pytest.mark.parametrize(
-    "switch", [features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE]
+    "switch",
+    [
+        features.PULL_RECORDS,
+        features.TASK_TODOS,
+        features.FINDING_CLASSES,
+        features.RECORDS_DECIDE,
+        features.PULL_PAGE_LINK,
+    ],
 )
 def test_the_limits_name_each_switch_of_the_session_rules_on_its_own(fleet: Fleet, switch: str) -> None:
     """pull-request-records.md: each switch the session rules are stated by is false while it alone is off, and the
@@ -262,7 +270,13 @@ def test_the_limits_name_each_switch_of_the_session_rules_on_its_own(fleet: Flee
         limits = fleet.client(device).get("/v1/device/state").json()["limits"]
     finally:
         app_state.hub = original
-    named = (features.PULL_RECORDS, features.TASK_TODOS, features.FINDING_CLASSES, features.RECORDS_DECIDE)
+    named = (
+        features.PULL_RECORDS,
+        features.TASK_TODOS,
+        features.FINDING_CLASSES,
+        features.RECORDS_DECIDE,
+        features.PULL_PAGE_LINK,
+    )
     assert {name: limits[name] for name in named} == {name: name != switch for name in named}
 
 

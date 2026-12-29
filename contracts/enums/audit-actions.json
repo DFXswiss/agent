@@ -422,6 +422,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_quota_identities",
+      "group": "read"
+    },
+    {
       "action": "github.quota_wait",
       "group": "platform"
     },
@@ -2695,6 +2699,10 @@
     },
     {
       "action": "read.org.person_acts",
+      "group": "read"
+    },
+    {
+      "action": "read.org.person_act",
       "group": "read"
     },
     {

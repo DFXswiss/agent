@@ -834,7 +834,8 @@ def test_a_wake_that_must_be_tried_again_leaves_the_child_suspended(rig: Rig, mo
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (child,))
 
-        async def retry(session: Any, _amend: Any = None, _reason: Any = None) -> str:
+        async def retry(session: Any, _amend: Any = None, _reason: Any = None, *, waits_for_room: bool = False) -> str:
+            assert not waits_for_room
             turns_of.resumer.unsent.add(session.id)
             return RETRY
 

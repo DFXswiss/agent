@@ -684,6 +684,26 @@ describe('the full list of the runner usage', () => {
     expect(t.reads('runner-usage')).toEqual(PAGES);
   });
 
+  it('takes what is still being computed from the answer of the rows, never from one that comes late', async () => {
+    let late!: (value: unknown) => void;
+    const first = new Promise((resolve) => (late = resolve));
+    let calls = 0;
+    open(
+      FULL,
+      hub(undefined, () => {
+        calls += 1;
+        return calls === 1 ? first : { ...RUNNER_USAGE, next_before: null };
+      }),
+    );
+    await waitFor(() => expect(calls).toBe(1));
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await screen.findByTestId('monitoring.runners.page.rows');
+    expect(calls).toBe(2);
+    await act(async () => late({ ...RUNNER_USAGE, people: [], next_before: null, pending: PENDING }));
+    expect(screen.queryByTestId('monitoring.runners.pending')).toBeNull();
+    expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2);
+  });
+
   it('offers the order by name while the hub has more, and reads everybody for it', async () => {
     const t = open(FULL, hub(undefined, pagesOf(120)));
     await screen.findByTestId('monitoring.runners.page.rows');

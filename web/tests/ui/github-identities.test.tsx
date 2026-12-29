@@ -21,6 +21,7 @@ import { nav } from '../../src/ui/screens/github-accounts/nav';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { routes as wgRoutes } from '../../src/ui/screens/wg-settings/routes';
 import { GithubSection } from '../../src/ui/settings/sections/github';
+import { AccountsScreen } from '../../src/ui/settings/sections/github/AccountsScreen';
 import { signCert } from '../../src/core/crypto/agent';
 import type { LogFields } from '../../src/core/log/entries';
 import { actor, type Actor, TS } from '../core/log/world';
@@ -110,7 +111,18 @@ function deviceAnswers(t: CredWorld) {
   return { state, respond };
 }
 
-const settings = (t: CredWorld) => mount(t, [{ path: '/settings', element: <GithubSection /> }], '/settings');
+const settings = (t: CredWorld, at = '/settings') =>
+  mount(
+    t,
+    [
+      { path: '/settings', element: <GithubSection /> },
+      { path: '/settings/connections/github', element: <AccountsScreen /> },
+    ],
+    at,
+  );
+
+const many = (count: number, id = 'd') =>
+  Array.from({ length: count }, (_, n) => `0190f000-0000-7000-8000-00000000${id}0${String(n).padStart(2, '0')}`);
 
 /** Opens the row menu of a company account (its actions stand there), unless it is open. */
 function menu(row: HTMLElement): HTMLElement {
@@ -332,6 +344,77 @@ describe('own accounts in the settings', () => {
     expect(screen.queryByTestId('github.accounts')).toBeNull();
   });
 
+  it('shows ten accounts and leads to the page of all of them, with a search and the same actions', async () => {
+    const { t, hub } = await setup();
+    const ids = many(12);
+    for (const [n, id] of ids.entries())
+      own(hub, id, await sealed(t, { id, body: { ...BODY, login: `octo-${String(n).padStart(2, '0')}` } }), {
+        primary: n === 0,
+      });
+    const { router } = settings(t);
+    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(10));
+    fireEvent.click(screen.getByTestId('github.accounts.overview.show-all'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/settings/connections/github'));
+    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(12));
+    expect(screen.queryByTestId('github.accounts.add')).toBeNull(); // an account is added in the section
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'octo-11' } });
+    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('github.accounts.remove'));
+    expect(screen.getByTestId('github.accounts.remove.dialog')).toHaveTextContent('octo-11');
+  });
+
+  it('keeps the accounts on their page when a later read fails, and says when there is none', async () => {
+    const { t, hub } = await setup();
+    own(hub, OWN, await sealed(t), { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    let fail = false;
+    const list = () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return hub.list();
+    };
+    t.client.on('GET /v1/me/github-identities', list);
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => ({}));
+    settings(t, '/settings/connections/github');
+    await waitFor(() => expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(2));
+    fail = true;
+    fireEvent.click(screen.getByTestId('github.accounts.make-primary'));
+    expect(await screen.findByTestId('github.accounts.load-failed')).toBeVisible();
+    expect(screen.getAllByTestId('github.accounts.item')).toHaveLength(2);
+    fail = false;
+    hub.records.clear();
+    fireEvent.click(screen.getByTestId('github.accounts.reload'));
+    expect(await screen.findByTestId('github.accounts.all.empty')).toBeVisible();
+    expect(screen.queryByTestId('github.accounts.load-failed')).toBeNull();
+  });
+
+  it('names the workgroups whose release did not follow ten at a time', async () => {
+    const { t, hub } = await setup();
+    const wgs = many(12, 'c');
+    const primary = await sealed(t, { body: { ...BODY, use: { wgs } } });
+    own(hub, OWN, primary, { primary: true });
+    own(hub, SECOND, await sealed(t, { id: SECOND, body: { ...BODY, login: 'octo-two' } }));
+    let stored: unknown = primary;
+    let puts = 0;
+    t.client.on('GET /v1/me/credentials/github', () => ({ record: stored }));
+    t.client.on('PUT /v1/me/credentials/github', (body) => {
+      puts += 1;
+      if (puts > 1) throw new HubError('forbidden', 403);
+      stored = (body as { record: unknown }).record;
+      return { version: 2 };
+    });
+    t.client.on(`PUT /v1/github-identities/${SECOND}/primary`, () => ({}));
+    settings(t);
+    const items = await screen.findAllByTestId('github.accounts.item');
+    fireEvent.click(within(items[1]!).getByTestId('github.accounts.make-primary'));
+    await screen.findByTestId('github.accounts.release-not-moved');
+    const named = () => wgs.filter((wg) => screen.queryByTestId(`github.accounts.release-not-moved.${wg}`) !== null);
+    expect(named()).toHaveLength(10);
+    const first = named();
+    fireEvent.click(screen.getByTestId('github.accounts.release-not-moved.next'));
+    expect(named()).toHaveLength(2);
+    expect([...first, ...named()].sort()).toEqual([...wgs].sort());
+  });
+
   it('sets no state of a view that closed before its load ended', async () => {
     const { t } = await setup();
     let release!: () => void;
@@ -366,7 +449,14 @@ const companyPage = (t: CredWorld) => mount(t, companyRoutes as never, `/o/${t.o
 describe('company accounts', () => {
   it('is in the navigation and shows members the accounts without controls', async () => {
     expect(nav).toEqual([
-      { id: 'github', order: 63, to: '/o/:org/github', labelKey: 'githubnav.nav', category: 'org' },
+      {
+        id: 'github',
+        order: 63,
+        to: '/o/:org/github',
+        also: ['/o/:org/github/all'],
+        labelKey: 'githubnav.nav',
+        category: 'org',
+      },
     ]);
     const { t, hub } = await setup({ member: true });
     company(hub, COMPANY);
@@ -379,6 +469,24 @@ describe('company accounts', () => {
     expect(within(item).getByTestId('company-github.default')).toBeVisible();
     expect(screen.queryByTestId('company-github.register')).toBeNull();
     expect(within(item).queryByTestId('company-github.remove')).toBeNull();
+  });
+
+  it('shows ten accounts and leads to the page of all of them, with the same row menu', async () => {
+    const { t, hub } = await setup();
+    const ids = many(12);
+    for (const [n, id] of ids.entries())
+      company(hub, id, { app: { app_id: n + 1, slug: `bot-${String(n).padStart(2, '0')}` } });
+    const { router } = companyPage(t);
+    await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(10));
+    fireEvent.click(screen.getByTestId('company-github.overview.show-all'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/github/all`));
+    await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(12));
+    expect(screen.getByTestId('company-github.all.back')).toHaveAttribute('href', `/o/${t.org}/github`);
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'bot-11' } });
+    await waitFor(() => expect(screen.getAllByTestId('company-github.item')).toHaveLength(1));
+    const item = screen.getByTestId('company-github.item');
+    fireEvent.click(within(menu(item)).getByTestId('company-github.app-key.open'));
+    expect(screen.getByTestId('company-github.app-key.command')).toHaveTextContent('--app-id 12 ');
   });
 
   it('shows admins how to register a GitHub App and offers no connection of a token (ADR-681)', async () => {

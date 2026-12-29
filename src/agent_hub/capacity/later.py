@@ -60,12 +60,13 @@ waits in it, so while single placements hold the lock for longer than that, the 
 The log above makes such a time visible, and the holder of the lock is what has to become shorter then.
 
 The final answer `impossible` belongs to the runner, and a ticket it closed would answer its next poll `closed` without
-the hub's words: the worker takes such a judgement back, writes only its reason and its time on the ticket and keeps
-the answer in memory (`Found`). The next poll is due at once: with a free lock it judges the ticket itself, else `left`
-delivers the kept answer and closes the ticket. It does so only while the ticket is as the worker left it (`retry_at` is
-the time of that judgement, which every later judgement, refusal or placement replaces) and for `starts.RETRY`, as long
-as every judgement of a ticket stands; an older one is made anew, since the devices may have changed. A hub that
-restarted has none and judges again. A run that used up its attempts needs no judgement: they never come back, so
+the hub's words: the worker takes such a judgement back, writes only its reason, its times and its record of room
+elsewhere on the ticket (`ENDS_SQL`) and keeps the answer in memory (`Found`). The next poll is due at once: with a
+free lock it judges the ticket itself, else `left` delivers the kept answer and closes the ticket. It does so only while
+the ticket is as the worker left it (`retry_at` is the time of that judgement, which every later judgement, refusal or
+placement replaces) and for `starts.RETRY`, as long as every judgement of a ticket stands; an older one is made anew,
+since the devices may have changed. A hub that restarted has none and judges again. A run that used up its attempts
+needs no judgement: they never come back, so
 `left` ends its ticket itself, after it settled an attempt whose lease ran out, as the poll without the lock does.
 
 Every result of a judgement reaches the runner although each of its polls meets the held lock. A result the hub wrote
@@ -187,11 +188,15 @@ ENDED_SQL = (
 )
 ENDS_SQL = (
     "UPDATE hub.work_start SET retry_at = %s, reason = COALESCE(%s, reason),"
-    " room_elsewhere = COALESCE(%s, room_elsewhere)"
+    " room_elsewhere = COALESCE(%s, room_elsewhere),"
+    " rollout_at = CASE WHEN reason = ANY(%s) THEN rollout_at ELSE %s END"
     " WHERE session_id = %s AND ticket = %s AND caller = %s AND kind = %s AND closed_at IS NULL"
 )
 """What the worker keeps of a final judgement it took back (`ENDED_SQL`): due at once, its reason, its record of room
-elsewhere."""
+elsewhere, and the time the backstop counts from. That stays only when the judgement before named a bounded reason too
+(`starts.BOUNDED`; `reason` in the `CASE` is still that one, as the rollback restored it), else the wait began with
+this judgement, as `starts._rollout` counts it: a hub that lost the kept answer never ends the start for a wait that
+was none."""
 VOID_SQL = "UPDATE hub.work_start SET target = NULL, granted_at = NULL WHERE seq = %s"
 """A lapsed grant is void once its ticket was judged, as on the judged path."""
 
@@ -391,8 +396,9 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         return starts._end(db, seq, reason, judged.answer, now)
     rollout, counted_from = starts._rollout(db, seq, since, now)
     if reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP + GRACE:
-        most = None if req.kind == "run" or placed else starts.source_max(db, device)
-        answer = starts.waited(most, disk_need, req.cpus, now - counted_from, reason)
+        source = None if req.kind == "run" or placed else starts.source_capacity(db, device)
+        most = None if source is None else source.optional.get(disk.MAX)
+        answer = starts.waited(most, disk_need, req.cpus, now - counted_from, reason, source=source)
         return starts._end(db, seq, reason, answer, now)
     db.execute(KEEP_SQL, (lease, seq))
     held_back = None if judged is None else judged.answer.get(HELD_BACK)
@@ -479,7 +485,7 @@ def judge(
             ended.append(db.execute(ENDED_SQL, key).fetchone() or (None, None))
             raise psycopg.Rollback(judgement)
     if ended:
-        db.execute(ENDS_SQL, (now, *ended[0], *key))
+        db.execute(ENDS_SQL, (now, *ended[0], sorted(starts.BOUNDED), now, *key))
         return Found(now, now, answer)
     return Found(now, now + starts.RETRY, answer) if HELD_BACK in answer else None
 

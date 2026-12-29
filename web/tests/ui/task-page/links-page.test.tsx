@@ -4,7 +4,10 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { setPage } from '../../../src/core/store/slices/pages';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import { titleList } from '../../../src/core/tasks/list';
+import { pagesKey } from '../../../src/core/tasks/pages';
 import { LinksScreen } from '../../../src/ui/screens/task/LinksScreen';
 import { taskRow } from '../../core/tasks/world';
 import { readOn, toEnd } from '../reach';
@@ -140,6 +143,61 @@ describe('the full list of the links of a task', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nowhere' } });
     expect(await screen.findByTestId('task.links.page.none')).toBeInTheDocument();
   });
+
+  /** A world whose title of the second link is not read yet; the title pages come from `answer`, by their `before`. */
+  async function untitled(
+    answer: (before: number, read: number, t: Awaited<ReturnType<typeof world>>) => number | null,
+  ) {
+    const t = await world();
+    putTasks(t.store, [taskRow(t, { task_id: other(1), number: 13 }) as TaskRow]);
+    let reads = 0;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
+      const next = answer(Number(new URLSearchParams(target.split('?')[1]).get('before')), (reads += 1), t);
+      if (next === null) meta(t, 12, other(1), { title: 'Beta payroll' });
+      return { events: [], next_before: next, head: 5000 };
+    });
+    t.client.on(LINKS, () => ({ links: [link('a', OTHER), link('b', other(1))], next_before: null, total: 2 }));
+    show(t);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    return { t, reads: () => reads };
+  }
+
+  it('reads the title pages on while a search misses a title, past what one pull reads', async () => {
+    const { reads } = await untitled((_before, read) => (read < 25 ? 5000 - read * 100 : null));
+    // without a search one pull is enough: ten pages
+    await waitFor(() => expect(reads()).toBe(10), { timeout: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(reads()).toBe(10);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'nowhere' } });
+    // the link stays while its title is not known, and goes once it is
+    await waitFor(() => expect(items().map((item) => item.dataset.task)).toEqual([other(1)]));
+    expect(await screen.findByTestId('task.links.page.none', {}, { timeout: 5000 })).toBeInTheDocument();
+    expect(reads()).toBe(25);
+    expect(screen.queryByTestId('task.links.page.titles-failed')).toBeNull();
+  }, 20_000);
+
+  it('says that a title is missing once the title pages get no further, and tries again', async () => {
+    let stuck = true;
+    const { reads } = await untitled((before, _read, t) => {
+      if (!stuck) return null;
+      // the store drops what this page brought: the next read starts above it again
+      const list = titleList(t.org, t.wg);
+      if (before === 4000)
+        setPage(t.store, pagesKey(list), { status: 'ready', list: { scope: t.wg, query: list.query }, before: 4500 });
+      return Math.min(before - 1, 4000);
+    });
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'payroll' } });
+    const failed = await screen.findByTestId('task.links.page.titles-failed', {}, { timeout: 5000 });
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(items().map((item) => item.dataset.task)).toEqual([other(1)]);
+    const before = reads();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(reads()).toBe(before);
+    stuck = false;
+    fireEvent.click(within(failed).getByTestId('task.links.page.titles-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.links.page.titles-failed')).toBeNull(), { timeout: 5000 });
+    await waitFor(() => expect(items()[0]).toHaveTextContent('#13 Beta payroll'));
+  }, 20_000);
 
   it('takes the failure back once another read brought the linked task', async () => {
     const t = await world();
