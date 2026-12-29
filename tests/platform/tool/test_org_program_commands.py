@@ -840,17 +840,25 @@ def test_a_login_that_went_after_the_comparison_leaves_nothing_to_compare(
     assert routes.ids() == {older}
 
 
-@BOTH_KINDS
-@pytest.mark.parametrize("change", ["other_account", "gone", "owner"])
-@pytest.mark.parametrize("read", [True, False], ids=["before_the_read", "after_the_read"])
+CHANGED_SINCE = [
+    pytest.param(form, kind, change, read, id=f"{form}-{kind}-{change}-{'before' if read else 'after'}_the_read")
+    for form in onelist.FORMS
+    for kind in (KIND, PROGRAM)
+    for change in ("other_account", "gone", "owner")
+    for read in (True, False)
+    if (read or form != "older-hub") and (change != "owner" or (kind == KIND and read))
+]
+"""The changes that are found: an older hub compares the record itself alone, so there only one before the client's own
+last read of the other record; the owner is in the client's read of the first program's record alone."""
+
+
+@pytest.mark.parametrize(("account", "kind", "change", "read"), CHANGED_SINCE, indirect=["account"])
 def test_a_login_stays_when_the_compared_record_changed_since(
     routes: Routes, done: None, monkeypatch: pytest.MonkeyPatch, kind: str, *, change: str, read: bool
 ) -> None:
     """The other record is logged in to another account, or goes, between the comparison and the way back: its account
     has no second login any more. An older hub compares the record itself alone, so there only a change before the
     client's own last read of the other one is found."""
-    if (not read and routes.hub.older) or (change == "owner" and (kind == PROGRAM or not read)):
-        pytest.skip("not compared there")
     found = routes.account
     other = routes.hold(_of(kind, "seat@example.com"), kind=kind, ts=EARLIER)
     new = routes.logins["r1"] = routes.hold(_of(kind, "seat@example.com"), kind=kind)
