@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-merge-managers.response.json",
   "title": "GET /v1/orgs/{org}/merge-managers response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/merge-managers (ADR-1660, owner decision of 2026-12-18): every live merge manager of the organization (at most 100) and its newest 100 ended ones, newest first; cut is true when older ended managers were left out (they stay, E-66); can_manage is true when the caller is a live merge manager and an active member of the organization. A request with a query parameter answers one page of at most 200 rows instead: cut is then false, next_before the cursor of the next page or null, and total stands on the first page.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/merge-managers (ADR-1660, owner decision of 2026-12-18): every live merge manager of the organization (at most 100) and its newest 100 ended ones, newest first; cut is true when older ended managers were left out (they stay, E-66); can_manage is true when the caller is an active admin of the organization (owner decision of 2026-12-29), whom the list does not name for it, or a live merge manager and an active member. A request with a query parameter answers one page of at most 200 rows instead: cut is then false, next_before the cursor of the next page or null, and total stands on the first page.",
   "type": "object",
   "properties": {
     "managers": {

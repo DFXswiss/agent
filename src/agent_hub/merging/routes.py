@@ -4,18 +4,17 @@
   the total, both of one snapshot (`pages`); the requests also with `repo` and `number`, those of one pull request,
   and the open grants with `person`, those of one person.
 - `GET /v1/workgroups/{wg}/merge-grants` (`wg:read`), `POST /v1/workgroups/{wg}/merge-grants` and
-  `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (`org:member` and a live merge manager, never a session):
-  `grants`.
+  `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` (an admin or a live merge manager, never a session): `grants`.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`), `POST /v1/workgroups/{wg}/merge-requests` and
   `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`, never a session; a session asks through its
   operation `github.merge`, `requests.for_task`, ADR-1905): `requests`.
 - `GET /v1/workgroups/{wg}/pulls/{owner}/{name}/{number}/merge-conditions` (`wg:read`): every condition of the hub's
   merge of a pull request as a tree, `conditions`.
-- `GET /v1/orgs/{org}/merge-freeze` (`org:member`) and `PUT /v1/orgs/{org}/merge-freeze` (`org:member` and a live
-  merge manager, never a session): `freeze`.
+- `GET /v1/orgs/{org}/merge-freeze` (`org:member`) and `PUT /v1/orgs/{org}/merge-freeze` (an admin or a live merge
+  manager, never a session): `freeze`.
 - `GET /v1/orgs/{org}/merge-managers` (`org:member`), `POST /v1/orgs/{org}/merge-managers` and
   `POST /v1/orgs/{org}/merge-managers/{manager}/end` (`org:admin`, never a session): `managers` (owner decision of
-  2026-12-18: a dedicated right to set grants and freeze merges).
+  2026-12-18: the right to set grants and freeze merges for a member who is no admin; every admin has it by the role).
 - `GET /v1/orgs/{org}/pr-intents` (`org:member`, feature `hub_pr_orchestration`, ADR-1661): the read-only view of the
   intents the hub's pull request orchestration recorded and their runs (`agent_hub.prflow.view`). It is served here
   because `agent_hub/prflow/routes.py` is the release chain the planner imports, not a router.
