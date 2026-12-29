@@ -903,6 +903,21 @@ def test_a_rerun_of_a_check_that_waits_after_a_restart_takes_the_next_key(tmp_pa
     assert first.isdisjoint(_lint_keys(link)[len(first) :])
 
 
+def test_a_rerun_of_a_check_whose_start_got_no_answer_keeps_its_key(tmp_path: Path) -> None:
+    """The runner may run the check already: the start is repeated under its key, so no second VM runs it."""
+    control, link, _github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    link.fail["check"] = [LinkDown("x")] * 20
+    _ticks(control, clock, 3)
+    (run,) = [run for run in control.heads[(REPO.lower(), 7)].runs if run.check.name == "lint"]
+    assert (run.state, run.unsure) == ("queued", True)
+    link.hub.starts[OTHER] = rerun()
+    _ticks(control, clock, 3)
+    del link.fail["check"]
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[OTHER][0], run.state, run.attempt) == ("taken", "running", 0)
+    assert len(set(_lint_keys(link))) == 1
+
+
 def test_a_rerun_of_a_release_counts_only_for_the_workgroup_of_its_repository(tmp_path: Path) -> None:
     """The hub cannot tell whose a release is, the controller can: another workgroup's rerun starts nothing."""
     control, link, _github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)

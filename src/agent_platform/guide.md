@@ -497,6 +497,7 @@ agent-platform task ci --task <task_id>                   # newest runs, each ch
 agent-platform task ci --task <task_id> --log             # and the failure tail of each red check
 agent-platform task ci --task <task_id> --job <check_id>  # one check (or --job <job_id>) with its tail
 agent-platform task ci --task <task_id> --run <run> --log # exactly this run, also an old one (the run= of its page)
+agent-platform task ci-rerun --task <task_id> --run <run> # its failed or aborted checks again on the same head
 ```
 
 A red check (`failed`, `timed_out`, `error`) keeps the last 8 KiB of its output with secrets masked (`tail`); the hub keeps no full log, so `log` names only the size of the whole output, which went with the check's VM.
