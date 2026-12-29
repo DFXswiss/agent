@@ -201,8 +201,8 @@ class Waiting(NamedTuple):
     """The highest mark written into it (rules 1 and 2): the mark of the pass that last settled it, a turn that pass
     took before its snapshot began - not the turn at which it settled (Review 1 of #4320 at 3eb9e02f) -, or, for one
     that pass handed an attempt of, the turn `_settle` takes after the hand-over's commit (rule 3, Review 1 of #4320 at
-    2fed9df8); 0: no pass
-    did. A pass with a lower mark leaves it as it is but for rule 3 (Review 1 of #4209 at 0d8224c9 and at ac436270)."""
+    2fed9df8); 0: no pass did. A pass with a lower mark leaves it as it is but for rule 3 (Review 1 of #4209 at
+    0d8224c9 and at ac436270)."""
     seen: int = 0
     """The highest mark of a read that found it finished (rule 2): a pass that read it, whether it reached it or not,
     and the windows that found it (`_enter`); never below `settled`. A pass with a lower mark that reads it no longer
