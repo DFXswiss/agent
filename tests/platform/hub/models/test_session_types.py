@@ -36,7 +36,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import load, reach, reschedule, settings
 from agent_hub.sessions import child_retry, model_kinds, model_retry, recovery, retry, rows
 from agent_hub.sessions.taskstate import lock_task
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, verified_only
 from tests.platform.hub.models.test_access import (
     CATALOG,
     DEEPSEEK,
@@ -45,6 +45,7 @@ from tests.platform.hub.models.test_access import (
     _child,
     _decide,
     _further,
+    _kind,
     _limit,
     _private_org,
     _read,
@@ -445,6 +446,25 @@ def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Ke
     assert _hosted(keys) == (None, None)
     _subscription(keys, not second, 60)
     assert _hosted(keys) == CHOSEN[not second]
+
+
+@EITHER
+@pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+def test_a_subscription_brings_its_program_only_for_a_device_whose_verdict_verifies_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, second: bool, there: bool
+) -> None:
+    """The walk judges with the verified platform state on a platform device and without it on every other one, and so
+    does this choice, for either program. Red before: it judged with the platform state alone."""
+    free = _subscription(keys, second, 0)
+    _subscription(keys, not second, 60)
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _grant_operator_subscriptions(keys)
+    assert _hosted(keys) == CHOSEN[second]
+    verified_only(monkeypatch, free, there=there)
+    for on_platform in (True, False):
+        for device in (keys.device, keys.issuer):
+            _kind(keys, device, "platform" if on_platform else "org")
+        assert _hosted(keys) == CHOSEN[second if on_platform is there else not second]
 
 
 @EITHER

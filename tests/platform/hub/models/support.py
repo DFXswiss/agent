@@ -12,8 +12,11 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+import pytest
+
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.models import jobs
+from agent_hub.subscriptions import verdict
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
@@ -139,3 +142,17 @@ class Keys:
         return self.bill.usage(
             session, device=device or self.device, access_origin="platform", tokens={"cost_micro_usd": micro_usd}
         )
+
+
+def verified_only(monkeypatch: pytest.MonkeyPatch, record: str, *, there: bool) -> None:
+    """The hub's verdict verifies `record` only with the verified platform state, as a platform device judges it, or
+    (`there` False) only without it, as every other device does (`verdict.where`); every other record as it is."""
+    asked = verdict.of_records
+
+    def of_records(connection: Any, records: Any, platform: Any, **kinds: Any) -> dict[UUID, str]:
+        found = asked(connection, records, platform, **kinds)
+        if UUID(record) in found and (platform is not None) is not there:
+            found[UUID(record)] = verdict.UNVERIFIABLE
+        return found
+
+    monkeypatch.setattr(verdict, "of_records", of_records)

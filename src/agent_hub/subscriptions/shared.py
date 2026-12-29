@@ -913,16 +913,27 @@ def taking_further(
 
 
 def startable(
-    connection: Connection, org: UUID | str, releases: Iterable[Release], *, wg: UUID | None = None
+    connection: Connection,
+    org: UUID | str,
+    releases: Iterable[Release],
+    *,
+    wg: UUID | None = None,
+    platform: bool | None = None,
 ) -> list[Release]:
     """Those of `releases` - read for `org` and the organizations it is served for - that some device of `org`, with
     `wg` of that workgroup, can run a session of it on, in their order: one that needs a feature only while a device
     announced it (`Release.needs`), one of the operator's pool alone only while a platform device is there
-    (`only_pooled`), as the decision on one device takes them. At most one statement for each such condition,
-    none for the releases every device opens."""
+    (`only_pooled`), as the decision on one device takes them. `platform`: only the platform devices count, with False
+    only the others, for releases judged for that kind of device (`verdict.where`); then even one every device opens
+    needs a device. At most one statement for each such condition, none for the releases every device opens."""
+
+    def taking(feature: str | None, pooled: bool) -> set[str]:
+        there = pooled or platform is True
+        return taking_further(connection, [org], feature, platform=there, elsewhere=platform is False, wg=wg)
+
     asked = [(release, (release.needs(), release.only_pooled())) for release in releases]
     held = {
-        need: need == (None, False) or bool(taking_further(connection, [org], need[0], platform=need[1], wg=wg))
+        need: (platform is None and need == (None, False)) or bool(taking(*need))
         for need in dict.fromkeys(need for _release, need in asked)
     }
     return [release for release, need in asked if held[need]]

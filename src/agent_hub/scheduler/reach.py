@@ -542,19 +542,27 @@ def _judged(
     """Those of `records` the decision would take on a device of `devices` by the hub's verdict: on a platform device by
     the verified platform state, whose excluded devices are no writers, on every other device without it
     (`agent_hub.models.access.Facts.platform`) - so a record only the operator's pool releases is asked for the platform
-    devices alone. Without `devices` (a view) a record of either verdict counts."""
+    devices alone (`agent_hub.subscriptions.verdict.where`). Without `devices` (a view) a record of either verdict
+    counts."""
+    from agent_hub.subscriptions import verdict  # noqa: PLC0415 - its imports reach the scheduler
+
     if not records:
         return _Judged([])
     on: frozenset[str] = frozenset()
     if platform is not None and devices is not None:
         on = frozenset(_on_platform(connection, devices))
-    named = [record for record in records if record.orgs]
-    there = _verified(connection, records, walk, platform) if platform is not None and (devices is None or on) else []
-    others = devices is None or any(device not in on for device in devices)
-    elsewhere = _verified(connection, named, walk, None) if others else []
-    first, second = (frozenset(record.id for record in found) for found in (there, elsewhere))
-    kept = [record for record in records if record.id in first or record.id in second]
-    return _Judged(kept, on, first, second, differ=bool(on) and others and first != second)
+
+    def verified(state: PlatformState | None) -> dict[str, _Record]:
+        asked = [record for record in records if record.orgs or state is not None]
+        return {record.id: record for record in _verified(connection, asked, walk, state)}
+
+    kinds = {True, False} if devices is None else {device in on for device in devices}
+    found = verdict.where(verified, platform, kinds)
+    there, elsewhere = (
+        frozenset(name for name, (_record, at) in found.items() if at.on(kind)) for kind in (True, False)
+    )
+    kept = [record for record in records if record.id in found]
+    return _Judged(kept, on, there, elsewhere, differ=len(kinds) > 1 and there != elsewhere)
 
 
 def _by_device(

@@ -43,7 +43,7 @@ from agent_hub.sessions import child_retry
 from agent_hub.tasks import requests
 from agent_hub.usage import binding
 from agent_runner.github import a38_models
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, verified_only
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
@@ -1221,6 +1221,71 @@ def test_the_operators_pool_takes_no_part_without_a_platform_device(keys: Keys, 
     assert _order(keys, session)[:3] == ("subscription", SHARED, held)
     _kind(keys, keys.device, "platform")
     assert _decided(keys) == (PROGRAM[kind], "subscription")
+
+
+WHERE = pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+"""A record that verifies only as a platform device judges it, or only as every other device does."""
+
+
+@both
+@WHERE
+@pytest.mark.parametrize("given", [_shared, _released], ids=["organization", "member"])
+def test_a_subscription_takes_part_only_on_a_device_whose_verdict_verifies_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, given: Any, there: bool
+) -> None:
+    """The walk judges with the verified platform state on a platform device and without it on every other one, and so
+    does the choice, for either program. Red before: the choice judged with the platform state alone, so a subscription
+    that serves on the other devices was dropped, and one that serves on platform devices counted for the others."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _features(keys, keys.device, *RUNS, PROGRAM_PERSONAL)
+    _grant_operator_subscriptions(keys)
+    best = given(keys, kind, 10)
+    _shared(keys, OTHER[kind], 60)
+    verified_only(monkeypatch, best, there=there)
+    for on_platform in (True, False):
+        _kind(keys, keys.device, "platform" if on_platform else "org")
+        assert _decided(keys) == (PROGRAM[kind if on_platform is there else OTHER[kind]], "subscription")
+
+
+@both
+@WHERE
+@pytest.mark.parametrize("given", [_shared, _released], ids=["organization", "member"])
+def test_the_next_attempt_of_a_subagent_goes_to_the_device_whose_verdict_verifies_its_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, given: Any, there: bool
+) -> None:
+    """Of a platform device and another one that both open the only subscription of the subagent's program."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    for device, on in ((keys.device, "platform"), (keys.issuer, "org")):
+        _features(keys, device, *RUNS, PROGRAM_PERSONAL)
+        _kind(keys, device, on)
+    _grant_operator_subscriptions(keys)
+    record = given(keys, kind, 10)
+    scene, root, now = keys.bill.scene, keys.hub.config.platform_root_key, keys.hub.clock()
+    asked = choice.Asked(UUID(scene.writer.id), UUID(keys.org), UUID(scene.wg), root, now, kind="subscription")
+    among = (keys.device.id, keys.issuer.id)
+    with keys.hub.pool.connection() as connection:
+        assert choice.again(connection, asked, PROGRAM[kind], among) == frozenset(among)
+        verified_only(monkeypatch, record, there=there)
+        found = choice.again(connection, asked, PROGRAM[kind], among)
+    assert found == {keys.device.id if there else keys.issuer.id}
+
+
+@both
+@WHERE
+def test_the_access_kind_counts_a_subscription_only_with_a_device_whose_verdict_verifies_it(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, there: bool
+) -> None:
+    """DFX access stays while the workgroup has only devices that could not run a session on the subscription."""
+    _dfx(keys)
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    _features(keys, keys.device, *RUNS)
+    _grant_operator_subscriptions(keys)
+    verified_only(monkeypatch, _shared(keys, kind, 10), there=there)
+    for on_platform in (True, False):
+        for device in (keys.device, keys.issuer):
+            _kind(keys, device, "platform" if on_platform else "org")
+        serves = on_platform is there
+        assert _decided(keys) == ((PROGRAM[kind], "subscription") if serves else (PROGRAM[FIRST], "platform"))
 
 
 @both

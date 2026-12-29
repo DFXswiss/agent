@@ -143,10 +143,10 @@ def _rule(
 ) -> list[Any]:
     """The release rule answers `releases`, the private organization `ORG` is served for `ADMINED` while the switch is
     on; None: before the first binding. The organizations `platforms` have a platform device, those of `others` another
-    one; the devices of the organizations `opening` open a person's released record of the second program. `only`: the sessions whose task is restricted to one
-    device, each with whether that is a platform device; the hub verifies every record but `refused`, and `judged` gets
-    each read of the verdicts: the records and the platform's state. Every read of the rule: its organizations, the
-    platform's state and the kinds."""
+    one; the devices of the organizations `opening` open a person's released record of the second program. `only`: the
+    sessions whose task is restricted to one device, each with whether that is a platform device; the hub verifies every
+    record but `refused`, and `judged` gets each read of the verdicts: the records and the platform's state. Every read
+    of the rule: its organizations, the platform's state and the kinds."""
     asked: list[Any] = []
 
     def taking_further(
