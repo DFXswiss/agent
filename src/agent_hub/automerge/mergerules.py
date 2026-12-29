@@ -152,6 +152,8 @@ rules are read once per statement, as `NAMED` reads them (`hubfacts._OWED`)."""
 def with_notice(facts: LiteralString, repo_id: LiteralString) -> LiteralString:
     """The kept `facts` (a column of the statement, null without kept facts) with `NOTICE_OWED` as it is now."""
     return f"({facts} || jsonb_build_object('{NOTICE_OWED}', " + owes_notice(repo_id) + "))"
+
+
 _RULES: LiteralString = (
     "SELECT repo, base, merge_after, pulls, repair_ignores, verified_rows, database_notice, set_by, set_at,"
     " count(*) OVER () FROM hub.core_merge_rule WHERE org_id = %s ORDER BY repo, base LIMIT %s"
