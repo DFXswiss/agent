@@ -234,7 +234,7 @@ from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import rate_pause
 from agent_platform.orgs import find_org
 from agent_platform.reader import excluded
-from agent_platform.resign import Resigner, left
+from agent_platform.resign import Resigner, left, time_of
 from agent_platform.sessions import metas
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json, parse_time
@@ -572,7 +572,7 @@ def _org_author_key(account: Account, org: str, author: object) -> bytes:
 
 def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | None, org: str | None = None) -> bytes:
     """The key of the user, the actor, any other active agent of the user (ADR-432) or an entitled device; with
-    `resigner` also of a replaced agent of the user within its history (`agent_platform.resign`); `author_not_writer`
+    `resigner` also of a replaced agent of the user (`agent_platform.resign`); `author_not_writer`
     otherwise. For an organization's subscription (`org`, ADR-1892) the readers of the organization's key."""
     author = header.get("author")
     if org is not None:
@@ -585,7 +585,7 @@ def _author_key(account: Account, header: dict[str, Any], resigner: Resigner | N
     found = device_keys(account, author) if isinstance(author, str) else None
     if found is not None:
         return found[1]
-    key = None if resigner is None else resigner.key(author, header.get("ts"), header.get("epoch"))
+    key = None if resigner is None else resigner.key(author, time_of(header), header.get("epoch"))
     if key is None:
         raise Unverifiable("author_not_writer")
     return key

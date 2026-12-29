@@ -15,14 +15,14 @@ from urllib.parse import urlencode
 import pytest
 
 from agent_hub.subscriptions import outcomes
-from agent_platform import cli, devicereq, errors, subaddresses, subscriptions, subsummary, upkeep
+from agent_platform import cli, credentials, devicereq, errors, subaddresses, subscriptions, subsummary, upkeep
 from agent_platform.account import Account
 from agent_platform.credentials import MAX_ORGS, put_record
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
-from agent_platform.resign import Resigner
+from agent_platform.resign import Replaced, Resigner
 from agent_platform.state import Home
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
-from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
+from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json, parse_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG as LOG_ORG
 from agent_runner.crypto.subaddress import open_owner_address, seal_address, seal_owner_address
@@ -1113,10 +1113,10 @@ def test_a_logout_whose_address_misses_an_organization_still_says_where_the_logi
     assert held(hub, account, kind) == {"email": "gpt@example.com", **left}
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@each_kind()
 @pytest.mark.parametrize("failing", ["organizations", "addresses"])
 def test_a_request_that_fails_after_a_stored_logout_never_hides_it(
-    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, kind: str, failing: str
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, subscription_kind: str, failing: str
 ) -> None:
     """Review 2 of #4258: the organizations are read before the write, and the command never asks for them after it.
     The catch-up wrapping that follows every writing command does (`upkeep.follow_up`), and its failure stands in
@@ -1125,7 +1125,7 @@ def test_a_request_that_fails_after_a_stored_logout_never_hides_it(
     one of the refused request."""
     monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
     acme, _beta = team(tool, "Acme"), team(tool, "Beta")
-    rid, found, key = own_login(hub, account, kind), state_of(hub), subaddresses.Opener.key
+    rid, found, key = own_login(hub, account, subscription_kind), state_of(hub), subaddresses.Opener.key
     refused = {"organizations": "/v1/me", "addresses": "/v1/me/subscriptions"}[failing]
     after: list[str] = []
     by_command: list[list[str]] = []
@@ -1149,7 +1149,7 @@ def test_a_request_that_fails_after_a_stored_logout_never_hides_it(
             subaddresses.Opener, "key", lambda opener, org, epoch: None if org == acme else key(opener, org, epoch)
         )
     code, out = tool.run("subscriptions", "logout", "--id", rid)
-    assert (out["status"], out["revoke_at"]) == ("not_logged_in", LOGGED_OUT[kind][1]), out
+    assert (out["status"], out["revoke_at"]) == ("not_logged_in", LOGGED_OUT[subscription_kind][1]), out
     assert (out["subscription_id"], out["version"]) == (rid, 2)
     [first] = [item["org_id"] for item in found.kind_puts[-1]["addresses"]]
     members = {org.id for org in hub.orgs.values() if org.log.state.member(account.id) is not None}
@@ -1280,10 +1280,19 @@ def test_a_change_is_never_signed_before_the_version_it_replaces(
 @pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("stored_as", ["ahead", "closed", "behind", "forged", "none"])
 def test_a_login_by_its_kind_is_never_signed_before_the_one_it_replaces(
-    tool: Tool, hub: HubFake, account: User, *, kind: str, stored_as: str
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, kind: str, stored_as: str
 ) -> None:
     """Also over a record whose author is known but which does not open here (`closed`). A time nobody signed counts for
-    nothing (`forged`), and a first login has the own time."""
+    nothing (`forged`), and a first login has the own time. The author's key is looked up once at most: a membership
+    that changes after it cannot take a verified time away (Review 2 of #4274)."""
+    known = credentials.author_key
+    asked: list[object] = []
+
+    def once(reader: Account, author: object) -> bytes | None:
+        asked.append(author)
+        return known(reader, author) if len(asked) == 1 else None
+
+    monkeypatch.setattr(credentials, "author_key", once)
     rid = own_login(hub, account, kind)
     login = held(hub, account, kind)
     key = b"w" * 32 if stored_as == "closed" else None
@@ -1302,6 +1311,7 @@ def test_a_login_by_its_kind_is_never_signed_before_the_one_it_replaces(
     assert written == {"stored": True, "version": 1 if stored_as == "none" else 2}
     signed = hub.credentials[(account.id, kind)]["record"]["header"]["ts"]
     assert signed == AHEAD if stored_as in {"ahead", "closed"} else BEHIND < signed <= now_ms_text()
+    assert len(asked) == (1 if stored_as in {"closed", "forged"} else 0)
 
 
 def test_a_pasted_login_whose_address_misses_an_organization_names_what_is_stored(
@@ -1376,6 +1386,28 @@ def test_the_re_seal_after_a_rotation_takes_a_further_login_of_either_provider(
     finally:
         opened.close()
     assert sorted(changed) == sorted(ids)
+
+
+@each_kind()
+def test_the_re_seal_takes_a_time_a_replaced_agent_carried_over(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """Review 1 of #4274: the agent signed its version with the time of the one it replaced, whose clock ran far ahead,
+    and was replaced itself. Its record is sealed again and keeps that time, so no login is lost."""
+    agent, login = uuid7(), login_of(subscription_kind, name="Team")
+    rid = add(hub, account.id, sealed(hub, account, login, kind=subscription_kind, author=agent, ts=AHEAD))
+    ended = Replaced(account.identity.sig_public(), parse_time(BEHIND))
+    monkeypatch.setattr(Resigner, "replaced", lambda _self: {agent: ended})
+    monkeypatch.setattr(Resigner, "vouched", lambda _self: {1})
+    writer = Account.open(Home.from_env(tool.env))
+    try:
+        assert subscriptions.resign_replaced(writer, Resigner(writer)) == 1
+        actor = writer.actor
+    finally:
+        writer.close()
+    header = state_of(hub).records[rid]["record"]["header"]
+    assert (header["author"], header["version"], header["ts"]) == (actor, 2, AHEAD)
+    assert stored(hub, account, rid) == login
 
 
 def test_the_help_of_a_list_of_both_programs_names_both() -> None:

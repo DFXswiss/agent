@@ -1,8 +1,9 @@
 """The closed list of error codes of the agent tool and their next steps (11-agent-access.md sections 8.1, 8.4).
 
 Every failure ends as `{"ok": false, "error": <code>, "next": <text>}`. The texts come from this module only, never
-from the hub. `PlatformError` may carry extra fields whose values are themselves codes of closed lists (a hub error
-code of `agent_runner.sync.codes`, a crypto code of `agent_runner.crypto.errors`), never free text.
+from the hub. `PlatformError` may carry extra fields: codes of closed lists (a hub error code of
+`agent_runner.sync.codes`, a crypto code of `agent_runner.crypto.errors`) and what the command knows of its own result,
+for example the IDs, versions and states of the records it stored (`addresses_incomplete`), never a text of the hub.
 """
 
 from __future__ import annotations
@@ -1533,8 +1534,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
 
 
 class PlatformError(Exception):
-    """A failure with a code of `CODES` and extra fields (codes of closed lists only); `detail` keeps the `detail` of a
-    hub refusal for the code that handles it (never printed)."""
+    """A failure with a code of `CODES` and extra fields, all of them printed (module docstring); `detail` keeps the
+    `detail` of a hub refusal for the code that handles it (never printed)."""
 
     def __init__(self, code: str, **fields: object) -> None:
         if code not in CODES:

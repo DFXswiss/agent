@@ -860,8 +860,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             email = subaddresses.record_address(account, held, body, None if target is None else org)
             if email is None:
                 # a record from before whose account nobody names: a login stores its address, then it can move
-                account.call("PUT", url, {"failed": subaddresses.UNKNOWN})
-                return {"id": record_id, "state": "failed", "reason": subaddresses.UNKNOWN}
+                return _failed_item(account, url, record_id, subaddresses.UNKNOWN)
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
             _seal_use(body, org, account.user_id, kind, back=target is not None)
@@ -1126,22 +1125,23 @@ def _unfinished(
 
 
 def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:
-    """`moved` with the reason the hub stored for each failed item (the job's final read): the hub leaves an item that
-    had already failed - for example released by a new start (`released`) - as it is when a late `PUT {failed}` names
-    another reason (`orgowned.fail_item`), so the local error of that late write is not the item's reason (Review 2
-    of #2266, finding 10). Each entry names its `provider` as the hub's item does (ADR-1882 as amended on 2026-12-27),
-    null when the hub names none: an older one, or a record that is gone."""
-    providers = {str(item.get("subscription_id")): item.get("provider") for item in items if isinstance(item, dict)}
-    reasons = {
-        str(item.get("subscription_id")): item.get("reason")
-        for item in items
-        if isinstance(item, dict) and item.get("state") == "failed" and isinstance(item.get("reason"), str)
-    }
+    """`moved` with what the hub stored for each item this command met as failed (the job's final read): the hub leaves
+    an item that had already ended as it is when a late `PUT {failed}` arrives (`orgowned.fail_item`). One another
+    transfer moved is `done`, and one that had failed - for example released by a new start (`released`) - has its
+    stored reason, never the local error of that late write (Review 2 of #2266, finding 10). Each entry names its
+    `provider` as the hub's item does (ADR-1882 as amended on 2026-12-27), null when the hub names none: an older one,
+    or a record that is gone."""
+    held = {str(item.get("subscription_id")): item for item in items if isinstance(item, dict)}
     found: list[dict[str, Any]] = []
     for entry in moved:
-        stored = reasons.get(entry["id"]) if entry.get("state") == "failed" else None
-        reason = {} if stored is None else {"reason": stored}
-        found.append({**entry, "provider": providers.get(entry["id"]), **reason})
+        item = held.get(entry["id"], {})
+        named = {**entry, "provider": item.get("provider")}
+        if entry.get("state") == "failed" and item.get("state") == "done":
+            named["state"] = "done"
+            del named["reason"]
+        elif entry.get("state") == item.get("state") == "failed" and isinstance(item.get("reason"), str):
+            named["reason"] = item["reason"]
+        found.append(named)
     return found
 
 
