@@ -16,11 +16,13 @@ from agent_runner.sync import outbox
 from agent_runner.sync import push as push_module
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import HEDGE_FACTOR, HEDGE_MIN_S, HEDGE_SPACING_S, HEDGE_WINDOW, Pusher, SyncFatal
+from tests.platform.kind_cases import each_kind
 
 from .conftest import Env, Harness, run
 from .fakehub import canonical
 from .test_outbox import fixture_body
 from .test_push import METRICS, Scope, adopt, enqueue_many, posts
+from .test_resync import fields_of, on_its_golden, rolled_back, set_nulls_aside, transition
 
 OUTBOX = "/v1/device/outbox"
 
@@ -214,6 +216,33 @@ def test_a_late_answer_is_hedged_and_the_hub_stores_every_item_once(harness: Har
             assert sorted(r.env.hub.stored) == [1, 2, 3]
             assert r.wire.cancelled == [0]  # the late request is given up
             assert f"runner.sync push_hedged after_ms={round(HEDGE_MIN_S * 1000)}\n" in r.env.log()
+
+    run(body)
+
+
+@each_kind()
+def test_a_refusal_hidden_by_the_copy_that_answers_first_loses_no_final_state(
+    harness: Harness, subscription_kind: str
+) -> None:
+    """The hub refuses the first request, whose answer hangs; the copy is answered `replayed` and counts."""
+    sent, known = fields_of(subscription_kind)
+
+    async def body() -> None:
+        async with rig(harness) as r:
+            await rolled_back(r.env, known=True)
+            session_id = await on_its_golden(r.env, subscription_kind, "stopped")
+            await r.env.enqueue("session_transition", transition(session_id, "stopped", **sent))
+            r.wire.hold[0] = asyncio.Event()
+            push = asyncio.ensure_future(r.pusher.push_once())
+            await r.wire.answered[0].wait()
+            r.fire.set()
+            assert (await push).more is True
+            await r.pusher.drain()
+            set_nulls_aside(r.env)
+            assert [item["body"] for item in r.env.hub.items()] == [
+                transition(session_id, "stopped", **sent),
+                transition(session_id, "stopped", **known),
+            ]
 
     run(body)
 

@@ -604,6 +604,7 @@ Steps (each idempotent):
   advances only on `acked_through`.
   A push of the loop writes once: `pushed_origin_seq` is stored in the transaction that seals the next batch, at most
   one interval after the answer, and the batch is taken after the wait of the interval, not before it as well.
+  An answer that needs a new item (a session's state after a refusal, below) is stored at once, `pushed_origin_seq` and the new items in one transaction.
   A runner that ends in between sends the items again (`replayed`).
   `409 origin_seq_gap` → resend from `detail.expected`; when `expected` lies below
   the stored items (they were pruned, the hub was restored from an older export) the runner confirms the hub's
@@ -637,9 +638,16 @@ Steps (each idempotent):
   `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
   session), which the hub takes from every state that has not begun to end.
   Like every transition it names null for `model_id` and `agent_version` only to a hub that takes it (`transition_resets`, §6).
-  A refused transition or report that named such a null is answered without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
-  While it still names the session's current state, the same body goes again without the null fields and without an added `resync`, also for a session that ended here: nothing else would report its `stopped` or `failed` again.
-  When the session has moved on, its full current state goes instead.
+  A refusal that names the hub's `state` comes from its state machine, so that hub reads null and the report keeps it.
+  A transition or report with such a null that was refused with `request_invalid` and without a `state` is followed by one without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
+  The same follows one that is answered `replayed`: the answer that got lost may have been that refusal.
+  A `stopped` or `failed` goes again as the same body without the null fields and without `resync`, since nothing else would report it again; a hub that had taken it is told the state it has, which changes nothing.
+  The `stopping` of a session cut for a move (`cut`, ADR-631) goes again in the same way.
+  For a live session the full current state goes; while the reported transition still names that state, its time, reason and wait stay as reported.
+  The hub takes such a wait only while its own did not change after that time (`session.wait_at`), so a repeated report never brings back a wait the hub changed or cleared since.
+  Model, access and version are always the present ones of the session and its golden image, never those of the refused transition when the session knows them.
+  A model or version the session no longer has is left out for a hub that takes no null, so a reset that an older hub refused stays visible there until the session's next real change of state.
+  A live state without a null whose refusal is lost and that is sent again is answered `replayed` and followed by nothing: the hub keeps its state until the session's next change of state.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
@@ -4124,6 +4132,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   current record decides: still the replaced refresh token, or the mark `relogin` that directly replaced the renewed version → merged into it; else dropped, `renewal.follows`).
   The row is dropped as well when the provider kept the refresh token and the record was renewed again since: it holds the row's refresh token, an access token that is not the replaced one, and a later `expires_at` (`renewal.outdated`, both programs).
   An equal, missing or unreadable expiry proves nothing, so the row is then written.
+  An answer that names more than 32 scopes, the limit of the contract and of the login, gives no scopes: the record keeps its own, and the new tokens are stored all the same.
   A refused login uses up one refresh token at most: once the renewed login is refused as well, no further `401` renews it until the usage endpoint took its token again or 24 h passed (`renewal.REFUSED_AGAIN_S`; §10.6a), and a `403` never renews.
   Meanwhile the record is read every 900 s and reported with its need; a renewal for a `401` that failed for a passing reason is tried with the next refused reading.
   Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the OpenAI renewer does the same, for primary and further records alike.

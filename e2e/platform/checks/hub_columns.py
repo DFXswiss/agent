@@ -406,7 +406,7 @@ mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time
 telegram_bot_use: credentials | id:uuid credential_id:uuid owner_id:uuid bot_id:number state:code refused:number
   blocked:number state_at:time device_id:uuid claimed:flag removed_at:time
-quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid
+quota_unreadable: metrics | owner_id:uuid since:time device_id:uuid refused_at:time
 quota_limit: metrics | owner_id:uuid at:time until:time readable:flag device_id:uuid fetched_at:time
 operator_quota: metrics | device_id:uuid at:time snapshot:json received_at:time
 subscription_sample: metrics | credential_id:uuid owner_id:uuid bucket:time at:time reading:json state:json

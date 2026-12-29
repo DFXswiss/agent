@@ -169,6 +169,8 @@
   "refusal.signature_hub_outdated": "The platform must be updated first: before that it could overwrite another subscription than this one. Nothing was changed. Try again after the next update.",
   "refusal.own_words_device_outdated": "Nothing was saved: one of your devices still runs an older version, on which your sessions would no longer find this login once it has a name or a note. Try again after the next release of the devices.",
   "refusal.use_changed": "The use was changed elsewhere meanwhile and releases the subscription further than you saw. Nothing was saved. Check the current use and choose again.",
+  "refusal.not_written_whole": "Nothing was changed: this subscription's own mailbox holds settings this page cannot save again. Reload the page and try again; if it stays, remove the subscription's own mailbox first and enter it again afterwards.",
+  "refusal.newer_record": "Nothing was changed: a newer version of the platform saved this subscription, and this page does not know all of its settings yet. Reload the page and try again; if it stays, try again after the next update.",
   "refusal.org_key_missing": "This browser does not have the organization's current key yet. An admin who has it opens the page or rotates the key.",
   "refusal.org_readers_unknown": "The organization's log is not loaded completely. Try again shortly.",
   "refusal.address_required": "The account's e-mail address is missing, and no subscription is stored without it. Log this subscription in again.",
