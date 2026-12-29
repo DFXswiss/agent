@@ -53,6 +53,10 @@ the workgroup's own as well (`RELEASE`): only the controller knows which workgro
 reads `wg_id` with the start and refuses one of another workgroup. And it is a `duplicate` only of an open rerun of the
 head by the same workgroup that names one of its checks. The device reads the reruns in a list of their own (`reruns`),
 never in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
+
+A session's rerun (`BySession`) starts no check for the first time, because a session never starts a heavy suite itself
+(ADR-889): it is refused `not_ended` when the hub keeps no end of a named check on the head (`ENDED`). The hub
+judges it from what it keeps, so the answer is the same after a restart of the controller, which forgets most ends.
 """
 
 from __future__ import annotations
@@ -105,7 +109,7 @@ of the controller. So ten starts no controller takes hide an eleventh for one tu
 number: with many waiting at once, or few places beside the members' starts, one may still expire unseen; the hub then
 orders it again."""
 HUB_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
-"""The reasons the hub judges from its own records (`409 conflict`)."""
+"""The reasons the hub judges from its own records (`409 conflict`); a session's rerun has `not_ended` as well."""
 CONTROLLER_REASONS = ("unknown_check",)
 """The reason only the controller judges (`EndRequest.reason`, the table's `CHECK`)."""
 DERIVED = ("not_open", "not_the_head", "expired")
@@ -165,6 +169,14 @@ OPEN_RERUN = (
 )
 """An open rerun of the head by the workgroup that names one of the checks, which makes another one of it a duplicate.
 One of another workgroup does not: the controller may refuse that one, and it would hold the check up until then."""
+ENDED = (
+    "SELECT c.name FROM hub.core_check c WHERE c.repo_id = (SELECT r.id FROM hub.core_repo r WHERE r.org_id = %(org)s"
+    " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated) AND c.head_sha = %(head)s"
+    " AND c.kind IN ('status', 'check_run') AND c.name = ANY(%(contexts)s::text[]) AND c.conclusion IS NOT NULL"
+)
+"""Those of the contexts `agent/<name>` of the named checks that ended on the head: a final commit status or a finished
+check run the hub keeps (`hub.core_check`, by its unique index). A heavy check has its context in every setting of the
+repository's `statuses` and gets it only once it was started; a light one has none where they are `aggregate`."""
 INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
     " rerun)"
@@ -419,6 +431,11 @@ def create(
     double = connection.execute(OPEN_RERUN, (*asked, names, wg)) if rerun else connection.execute(OPEN_HEAD, asked)
     if double.fetchone() is not None:
         raise refuse("duplicate")
+    if by is not None:
+        contexts = {f"agent/{check}" for check in names}
+        asked_of = {"org": org, "repo": name, "head": head_sha, "contexts": sorted(contexts)}
+        if contexts - {row[0] for row in connection.execute(ENDED, asked_of).fetchall()}:
+            raise refuse("not_ended")
     ident = UUID(uuid7(int(now.timestamp() * 1000))) if by is None else by.operation
     row = cast(
         tuple[Any, ...],

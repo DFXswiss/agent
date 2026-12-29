@@ -30,8 +30,27 @@ AUDITS = (
 def asking(ops: Ops) -> tuple[str, str]:
     """A session whose task is linked to the open pull request `NUMBER` at `HEAD`: the task and the session."""
     task, session = ops.session()
-    _ours(ops, _repo(ops), task)
+    repo = _ours(ops, _repo(ops), task)
+    ended(ops, repo, "agent/flow", "failure")
+    ended(ops, repo, "agent/coverage", "error")
     return task, session
+
+
+def ended(ops: Ops, repo: str, context: str, result: str | None, *, head: str = HEAD, kind: str = "status") -> None:
+    """What the hub keeps of a check's context on a head: its final `result`, or None while it is pending."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, heavy, read_at) VALUES (%s, %s, %s, %s, %s, '', %s, %s, %s, 1, false, %s)",
+        new_id(),
+        ops.desk.org,
+        repo,
+        head,
+        kind,
+        context,
+        "pending" if result is None else "completed",
+        result,
+        ops.hub.clock(),
+    )
 
 
 def _rerun(ops: Ops, session: str, **changed: Any) -> tuple[Json, Json]:
@@ -93,6 +112,25 @@ def test_an_open_rerun_of_a_named_check_makes_another_one_a_duplicate(ops: Ops, 
     assert _refused(ops, session, checks=["coverage"])["state"] == "open"
 
 
+def test_a_session_starts_no_check_that_has_not_ended_on_the_head(ops: Ops) -> None:
+    """A session never starts a heavy suite itself: without the end of every named check it is refused."""
+    task, session = ops.session()
+    repo = _ours(ops, _repo(ops), task)
+    ended(ops, repo, "agent/flow", "success")
+    ended(ops, repo, "agent/lint", "failure", kind="check_run")
+    ended(ops, repo, "agent/running", None)
+    ended(ops, repo, "agent/older", "failure", head=OTHER_HEAD)
+    ended(ops, repo, "foreign", "failure")
+    ended(ops, repo, "agent/suite", "failure", kind="check_suite")
+    refused = {"error": "params_invalid", "reason": "not_ended"}
+    for name in ("never-ran", "running", "older", "foreign", "suite"):
+        assert _refused(ops, session, checks=[name]) == refused, name
+        assert _refused(ops, session, checks=["flow", name]) == refused, name
+    assert ops.desk.rows(STARTS) == []
+    assert {(row[3], row[4], row[5]) for row in ops.desk.rows(AUDITS, task)} == {("denied", "refused", "not_ended")}
+    assert _refused(ops, session, checks=["flow", "lint"])["state"] == "open"
+
+
 def test_a_pull_request_no_task_of_the_workgroup_leads_is_not_found(ops: Ops) -> None:
     _task, session = ops.session()
     _repo(ops)
@@ -137,5 +175,5 @@ def test_hub_and_runner_name_the_same_type_fields_and_reasons() -> None:
         ci_rerun.ANSWER,
     )
     assert set(ci_operations.CiRerun.model_fields) == set(ci_rerun.NAMES)
-    assert set(ci_rerun.MESSAGES) == {"not_open", "not_the_head", "duplicate", "first_refused"}
+    assert set(ci_rerun.MESSAGES) == {"not_open", "not_the_head", "duplicate", "not_ended", "first_refused"}
     assert UUID(new_id()).version == 7  # the start takes the operation's ID, a UUIDv7 like its own would be

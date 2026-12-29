@@ -536,7 +536,7 @@
             },
             {
               "type": "object",
-              "description": "no start was stored: no open pull request of the workgroup and no release of the repository's own branches (not_found), an owner of the task without write rights (rights_denied), or params_invalid with its reason: the pull request is not open, the commit is not its head, an open rerun of the head names one of the checks, or on a repetition that the first registration was refused",
+              "description": "no start was stored: no open pull request of the workgroup and no release of the repository's own branches (not_found), an owner of the task without write rights (rights_denied), or params_invalid with its reason: the pull request is not open, the commit is not its head, an open rerun of the head names one of the checks, a named check has no final result on the head (not_ended: a session starts no check for the first time), or on a repetition that the first registration was refused",
               "properties": {
                 "error": {
                   "type": "string",
@@ -552,6 +552,7 @@
                     "not_open",
                     "not_the_head",
                     "duplicate",
+                    "not_ended",
                     "first_refused"
                   ]
                 }

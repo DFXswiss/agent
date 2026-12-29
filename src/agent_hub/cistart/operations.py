@@ -5,12 +5,13 @@ A session reads the platform's CI checks of a task with `get_task` and names tho
 carries `ci_rerun` (`CiRerun`): the pull request, its head and the names. The hub decides when it accepts the
 registration, by the rules of a member's rerun (`store.create` with `rerun`): the task's owner, for whom the session
 works, needs write rights in the task's workgroup, as GitHub asks for write access; the pull request is open, linked to
-a task of the workgroup or a release of the repository's own branches; the head is its current one; and no open rerun of
-the head names one of the checks. The start's ID is the operation's ID and its actor the owner; the audit row names the
-session as well.
+a task of the workgroup or a release of the repository's own branches; the head is its current one; no open rerun of the
+head names one of the checks; and, for a session alone, each of them ended on the head already. The start's ID is the
+operation's ID and its actor the owner; the audit row names the session as well.
 
 The answer (`ANSWER`) is the stored start, or the error of the work as in `agent_hub.records.operations`:
-`not_found`, `rights_denied`, or `params_invalid` with the reason `not_open`, `not_the_head` or `duplicate`. A repeated
+`not_found`, `rights_denied`, or `params_invalid` with the reason `not_open`, `not_the_head`, `duplicate` or
+`not_ended`. A repeated
 registration answers the start as it stands now and writes nothing; when there is none, the first registration was
 refused: `params_invalid`, reason `first_refused`.
 

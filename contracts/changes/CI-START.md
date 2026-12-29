@@ -75,6 +75,7 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - `ops/ci.rerun.params.json` and `ops/ci.rerun.result.json`: the new operation type `ci.rerun` with its entries in `ops/INDEX.json`, `ops/classes.json` (`write`), `ops/objects.json` and `events/objects.json`.
 - `api/device-operations.request.json`: new optional field `ci_rerun` (`{repo, number, head_sha, checks}`), exactly for a `ci.rerun` that passed the local checks.
 - `api/device-operations.response.json`: new optional field `ci_start` of an accepted `ci.rerun`: the stored start, or `{error, reason?}`.
+- `audit/pr.ci_start.json`: new `reason` `not_ended`: a session named a check without a final result `agent/<name>` on the head, which it may not start for the first time; a member's rerun is never refused for it.
 - Platform tool `get_task`: the optional input `ci_run` (the `run` of an entry of `ci`) reads the events of that run alone; the device route `GET /v1/device/tasks/{task}/ci` takes the run as `ref` for it.
   The runner checks the signed `ref` of each event itself, so an answer of a hub that does not know the parameter holds no event of another run.
 - An older runner refuses the type as unknown; an older hub refuses the registration, so the hub is deployed first.

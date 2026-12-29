@@ -21,6 +21,7 @@ MESSAGES = {
     "not_open": "The pull request is not open: its checks run again only while it is.",
     "not_the_head": "The commit is not the pull request's head the hub knows: name its current head.",
     "duplicate": "A rerun of one of these checks is waiting for the CI controller already.",
+    "not_ended": "One of these checks has no result on this head: a session runs ended checks again and starts none.",
     "first_refused": "The hub refused this rerun when it was first registered; request it again with a new operation.",
 }
 """The sentence of a refused rerun by its reason."""
