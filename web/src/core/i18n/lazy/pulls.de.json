@@ -243,6 +243,7 @@
   "auto-merge.reason.closed": "der Pull Request ist geschlossen",
   "auto-merge.reason.waits_for": "wartet auf eine Person, bis eine Person Auto-Merge einschaltet oder auf die Einstellung des Tasks stellt",
   "auto-merge.reason.earlier_open": "wartet auf einen früheren Pull Request aus der Zeile Merge order, der noch offen ist",
+  "auto-merge.reason.no_change_yet": "wartet auf eine erste Änderung: Der Stand ändert keine Datei gegenüber seiner Basis",
   "auto-merge.reason.draft": "der Pull Request ist ein Entwurf",
   "auto-merge.reason.fork": "Pull Request aus einem Fork, eine Person merget ihn",
   "auto-merge.reason.release_base": "Release-Branch, der Hub merget ihn nicht von selbst – oder der Hub konnte seine Freigaberegeln nicht laden",

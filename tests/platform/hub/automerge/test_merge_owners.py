@@ -151,6 +151,7 @@ def test_an_owner_lifts_exactly_the_three_holds() -> None:
     [
         ({"waits_for": True}, "waits_for"),
         ({"earlier_open": True}, "earlier_open"),
+        ({"no_change_yet": True}, "no_change_yet"),
         ({"draft": True}, "draft"),
         ({"fork": True}, "fork"),
         ({"base_release": True}, "release_base"),

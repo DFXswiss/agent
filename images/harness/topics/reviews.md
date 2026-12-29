@@ -33,8 +33,8 @@ branch brought over; answer a platform job that asks for one earlier with the st
 ## Run a review
 
 - Each run is a subagent of its own, never the author, with `profile` `review` and, unless a job differs, a `model_id`.
-- For Review 2 use the `review2_model` that `github.get_pull_request` answers.
-  When it is null, ask again later; when the field is absent, choose a model as for Review 1.
+- Review 2 uses the `review2_model` of `github.get_pull_request`; null: ask again later, absent: choose as for Review 1.
+- Order no review of a head without a changed file; the hub refuses its record, Ready and merge with `no_change_yet`.
 - Review 1 repeats until a pass finds no defect that holds the merge, at most five complete passes.
 
 ## Give a review

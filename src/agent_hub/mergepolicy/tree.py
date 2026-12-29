@@ -71,6 +71,7 @@ PLACES: Mapping[str, str] = {
     "not_open": "open",
     "waits_for": "no_person_wait",
     "earlier_open": "earlier_done",
+    "no_change_yet": "has_change",
     "draft": "no_draft",
     "draft_hold": "no_hold",
     "fork": "own_branch",
@@ -474,6 +475,7 @@ FOUND: frozenset[str] = frozenset(
         "unread", "part", "more", "checks_part",
         "open", "closed", "no_draft", "draft", "not_held", "held",
         "waits_for_nobody", "waits_for_person", "none_earlier", "earlier_open",
+        "change_there", "no_change",
         "own_branch", "fork", "base_allowed", "base_not_allowed", "no_release", "release", "on_path", "off_path",
         "head_allowed", "head_not_allowed",
         "no_conflict", "conflict", "conflict_unjudged", "method_merge", "method_squash", "no_method",
@@ -584,6 +586,7 @@ class Tree:
             found.append(self.rule("draft_hold", "not_held", "held", link=PULL))
             found.append(self.rule("waits_for", "waits_for_nobody", "waits_for_person", link=PULL))
             found.append(self.rule("earlier_open", "none_earlier", "earlier_open", link=PULL))
+            found.append(self.rule("no_change_yet", "change_there", "no_change", link=PULL))
         return group("ready", found)
 
     def target(self) -> Node:

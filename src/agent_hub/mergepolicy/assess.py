@@ -120,6 +120,7 @@ SOURCES: Mapping[str, tuple[str, str, str]] = {
         "ADR-695",
         "An earlier pull request the line Merge order names is still open.",
     ),
+    "no_change_yet": ("pull_request", "ADR-695", "The head changes no file against its base."),
     "draft": ("pull_request", "ADR-1298", "The pull request is a draft."),
     "fork": ("pull_request", "ADR-695", "The head is a branch of a fork."),
     "release_base": (

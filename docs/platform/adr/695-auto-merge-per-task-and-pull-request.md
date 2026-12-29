@@ -843,6 +843,24 @@ Reads: index probes on the rows of one pull request in the statements that decid
 Data: hub migration `20261228161500_org_merge_owner`; its seed takes the creator of each organization that is not private while that person is an active admin of it (a private organization and a creator who is no longer an active admin are skipped), and its rows have no `set_by` and no audit row.
 There is no new feature switch, since the owner asked for none; there is no web page in this order, the routes and the agent tool carry the setting.
 
+## Addendum of 2026-12-29: a head without a change is never set Ready and never merged
+
+On 2026-12-29 the hub took #4190 and #4195 out of draft and merged them although neither changed a file.
+Both held only the empty first commit of their branch; Review 1 of that commit named no blocker, and no condition asked for a change.
+
+`no_change_yet` is a condition of section 3 for a pull request into a base the hub merges into, right after `earlier_open` and before `draft`.
+It holds while the head changes no file against its base (`agent_hub.automerge.holds`).
+
+- The reader's count of the changed files of exactly the head decides, read live by the statement that decides (`agent_hub.pulls.unchanged`); the build of the facts names it as well.
+- An unknown count holds nothing by itself: the reader keeps no count while GitHub has not computed the merge state, and nothing is merged before the facts of the head are built.
+- No review, no green check, no merge order and no merge owner lifts it.
+- It holds every way `waits_for` and `earlier_open` hold, also a Ready a session asks for (`ready_rule=no_change_yet`), and no light checks start for such a head.
+- A merge on the release path and a direct merge into `main` keep their own rules, and what a person does through their own GitHub account ([ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md)) stays possible.
+- Outside the core repositories the hub's own read names it for Ready, and the build of the facts for the merge.
+
+The card of the link and the conditions of the merge name the reason, and the planner's status says `no_change_yet` also when a review of the head was recorded before.
+Data: hub migration `20261229023000_auto_merge_no_change_yet` adds the reason to the reason check; no row changes.
+
 ## Consequences
 
 - People no longer merge into `develop`; they watch the release pull requests and merge `develop` → `staging` →

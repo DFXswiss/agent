@@ -3184,6 +3184,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "closed",
                         "waits_for",
                         "earlier_open",
+                        "no_change_yet",
                         "draft",
                         "fork",
                         "release_base",

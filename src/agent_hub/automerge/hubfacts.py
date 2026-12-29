@@ -2073,6 +2073,9 @@ async def build(
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
         TEXT_CHECK: TEXT_VERSION,  # what judges `wording` and `summary_both` below
     }
+    if pull.get("changed_files") == 0 and isinstance(pull.get("mergeable"), bool):
+        # nothing to review or to merge; GitHub counts 0 as well while it has not computed the merge state yet
+        facts[holds.NO_CHANGE_YET] = True
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
     # the guard's reader counts a Review 2 of any model while the policy does not load (`rules.guard._model`): the
@@ -3739,7 +3742,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     # the key covers everything kept, the decision takes the fields of `Facts` (a kept value it does not know changes
     # the key, never the decision)
     known = {name for name in Facts.__dataclass_fields__ if name not in ("head_key", "facts_key", "head_sha")}
-    # a hold is part of the key only while it stands: without one the key is that of the same facts before the two holds
+    # a hold is part of the key only while it stands: without one the key is that of the same facts before the holds
     # existed, so an attempt refused then is not ordered again; who wrote the pull request is no fact of its head, and
     # the summary blocks decide no merge
     keyed = {
