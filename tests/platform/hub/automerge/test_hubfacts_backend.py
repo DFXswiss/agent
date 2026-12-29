@@ -830,7 +830,10 @@ LINK_ADDED = {"filename": "src/link.ts", "status": "added"}
         ([LINK_REMOVED, LINK_ADDED, LINK_REMOVED, LINK_ADDED], False),
         ([LINK_REMOVED, {**LINK_ADDED, "status": "modified"}], False),
         ([{**LINK_REMOVED, "status": "modified"}, LINK_ADDED], False),
-        ([LINK_REMOVED, {**LINK_ADDED, "status": "renamed", "previous_filename": "src/a.ts"}], False),
+        ([LINK_ADDED, {**LINK_ADDED, "status": "renamed", "previous_filename": "src/a.ts"}], False),
+        ([LINK_REMOVED, {**LINK_ADDED, "status": "renamed", "previous_filename": "src/a.ts"}, LINK_ADDED], False),
+        ([LINK_REMOVED, {**LINK_ADDED, "status": "renamed", "previous_filename": "src/a.ts"}], True),
+        ([LINK_REMOVED, {**LINK_ADDED, "status": "copied", "previous_filename": "src/a.ts"}], True),
         ([RENAMED, {"filename": "src/a.ts", "status": "added"}], True),
         ([{**FILE, "filename": "src/c.ts"}, RENAMED], True),
         ([LINK_REMOVED, LINK_ADDED], True),
@@ -838,14 +841,16 @@ LINK_ADDED = {"filename": "src/link.ts", "status": "added"}
     ],
     ids=["the same entry twice", "a path with two states", "a path with two old names", "two removals", "two additions",
          "three entries", "two pairs", "a removal and another state", "another state and an addition",
-         "a removal and a rename", "a new file at the old path", "two paths", "a type change",
+         "an addition and a rename", "a removal, a rename and an addition", "a removal and a rename",
+         "a removal and a copy", "a new file at the old path", "two paths", "a type change",
          "a type change among others"],
 )  # fmt: skip
 def test_a_list_that_names_a_path_twice_proves_no_file(files: list[Any], *, proves: bool) -> None:
-    """GitHub lists each path once (Review 2 of #4245), but a path whose type changed as one removal and one addition,
-    counted as one file (Review 1 of #4264): a list that names a path twice in any other way proves nothing and is
-    judged as cut, on both sides of the comparison as well. A new file at the old path of a renamed one is two paths, as
-    git names them, and proves its files. The comparison counts each path once, as GitHub's `changed_files` does."""
+    """GitHub lists each path once (Review 2 of #4245), but twice for a removal and an entry that makes the path anew:
+    an addition (a type change, Review 1 of #4264) or a rename or copy onto it (Review 1 of #4277). A list that names a
+    path twice in any other way proves nothing and is judged as cut, on both sides of the comparison as well. A new file
+    at the old path of a renamed one is two paths, as git names them, and proves its files. The comparison counts each
+    path once, which GitHub's `changed_files` may do."""
     count = len({item["filename"] for item in files})
     assert (hubfacts._judged_files(files) is not None) is proves
     assert files_moved(Compared(files), files, count=count) is not proves
@@ -856,37 +861,55 @@ def moved(name: str, old: str, state: str = "renamed") -> dict[str, Any]:
     return {"filename": name, "status": state, "previous_filename": old}
 
 
-@pytest.mark.parametrize(
-    ("files", "proves"),
-    [
-        ([RENAMED, moved("src/c.ts", "src/a.ts")], False),
-        ([RENAMED, {"filename": "src/a.ts", "status": "removed"}], False),
-        ([RENAMED, {"filename": "src/a.ts", "status": "modified"}], False),
-        ([RENAMED, {"filename": "src/a.ts", "status": "changed"}], False),
-        ([RENAMED, {"filename": "src/a.ts", "status": "unchanged"}], False),
-        ([RENAMED, {"filename": "src/a.ts", "status": "removed"}, {"filename": "src/a.ts", "status": "added"}], False),
-        ([RENAMED, {"filename": "src/a.ts", "status": "added"}], True),
-        ([RENAMED, moved("src/a.ts", "src/b.ts")], True),
-        ([RENAMED, moved("src/a.ts", "src/c.ts", "copied")], True),
-        ([moved("src/b.ts", "src/a.ts", "copied"), moved("src/c.ts", "src/a.ts", "copied")], True),
-        ([moved("src/b.ts", "src/a.ts", "copied"), {"filename": "src/a.ts", "status": "modified"}], True),
-        ([RENAMED, moved("src/c.ts", "src/a.ts", "copied")], True),
-        ([moved("src/b.ts", "src/a.ts", "copied"), {"filename": "src/a.ts", "status": "removed"}], True),
-        ([moved("src/b.ts", "src/a.ts", "copied"), {"filename": "src/a.ts", "status": "added"}], True),
-    ],
-    ids=["two renames from one path", "a rename and its old path removed", "a rename and its old path modified",
-         "a rename and its old path changed", "a rename and its old path unchanged",
-         "a rename and a type change of its old path", "a new file at the old path", "two paths swapped",
-         "a copy to the old path", "two copies of one source", "a copy of a modified file",
-         "a rename and a copy of one source", "a copy of a removed file", "a copy of an added file"],
-)  # fmt: skip
-def test_the_entries_of_a_list_hold_only_where_they_contradict_each_other(files: list[Any], *, proves: bool) -> None:
-    """Review 2 of #4264: git renames a path away at most once, and the head has nothing at a path renamed away but a
-    new file, so such a list proves no file. Lists git's detection of copies may give stay in form: both sides are
-    compared entry by entry, and the notice reads every name."""
-    count = len({item["filename"] for item in files})
-    assert (hubfacts._judged_files(files) is not None) is proves
-    assert files_moved(Compared(files), files, count=count) is not proves
+def placed(name: str, state: str) -> dict[str, Any]:
+    """An entry of the path `name` in the state `state`, without an old name."""
+    return {"filename": name, "status": state}
+
+
+SHAPES: list[tuple[str, Any]] = [
+    ("moved with a symbolic link left, copied",
+     lambda p: [placed(p[0], "removed"), placed(p[0], "added"), moved(p[1], p[0], "copied")]),
+    ("moved with a symbolic link left, renamed", lambda p: [placed(p[0], "added"), moved(p[1], p[0])]),
+    ("new content at the old path, added", lambda p: [placed(p[0], "modified"), placed(p[1], "added")]),
+    ("new content at the old path, copied", lambda p: [placed(p[0], "modified"), moved(p[1], p[0], "copied")]),
+    ("split in two by renames", lambda p: [moved(p[1], p[0]), moved(p[2], p[0])]),
+    ("split in two by a copy and a rename", lambda p: [moved(p[1], p[0], "copied"), moved(p[2], p[0])]),
+    ("two files swapped", lambda p: [moved(p[1], p[0]), moved(p[0], p[1])]),
+    ("a chain", lambda p: [moved(p[1], p[0]), moved(p[2], p[1])]),
+    ("a rename of case only", lambda p: [moved(p[0].upper(), p[0])]),
+    ("a type change with a rename", lambda p: [placed(p[0], "removed"), moved(p[0], p[3])]),
+]  # fmt: skip
+"""The lists git 2.43 and libgit2 with the detection of renames and copies give for these changes (Review 1 of #4277),
+of the paths `p[0]` to `p[3]`: all in form."""
+PLAIN = ("src/a.ts", "src/b.ts", "src/c.ts", "src/d.ts")
+MIGRATIONS = tuple(f"migration/170000000000{index}-{name}.js" for index, name in enumerate("abcd"))
+
+
+@pytest.mark.parametrize("shape", [shape for _, shape in SHAPES], ids=[name for name, _ in SHAPES])
+def test_the_lists_git_gives_for_moved_files_are_in_form_and_a_migration_in_them_needs_the_notice(shape: Any) -> None:
+    """Review 1 of #4277: the entries of a list are not judged against each other. Every shape git lists for moved
+    files proves its files, keeps a build whose moved base names the same entries, and a migration in it still needs
+    the notice, since the notice reads every name."""
+    for names, migration in ((PLAIN, False), (MIGRATIONS, True)):
+        files = shape(names)
+        count = len({item["filename"] for item in files})
+        assert hubfacts._judged_files(files) == files
+        assert files_moved(Compared(files), files, count=count) is False
+        assert database_notice.evaluate("Summary", files)[0] is migration
+
+
+def test_a_removal_with_a_rename_onto_its_path_counts_as_one_or_two_files() -> None:
+    """Review 1 of #4277: how GitHub counts a removal and a rename or copy onto the same path is not observed. The read
+    of the list counts it as two, so neither answer makes the complete list look cut; the comparison of a moved base
+    accepts one or two, and a count beyond both moves the build."""
+    pair = [LINK_REMOVED, moved("src/link.ts", "src/a.ts")]
+    read = Answers(answers={f"/repos/{JUDGED}/pulls/{NUMBER}/files": pair})
+    for changed in (1, 2):
+        assert asyncio.run(hubfacts.changed_files(read, JUDGED, NUMBER, changed)) == pair
+        assert files_moved(Compared(pair), pair, count=changed) is False
+    assert asyncio.run(hubfacts.changed_files(read, JUDGED, NUMBER, 3)) is None
+    assert files_moved(Compared(pair), pair, count=3) is True
+    assert files_moved(Compared(pair), pair, count=0) is True
 
 
 def test_github_counts_the_two_entries_of_a_type_change_as_one_file() -> None:
