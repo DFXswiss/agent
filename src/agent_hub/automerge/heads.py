@@ -9,8 +9,8 @@ succeeded push to its repository, branch, head and the head's boundary commits w
 transition (`written`, `agent_runner.contexts.involvement.written`), and the hub keeps it here in the same transaction
 as the operation's end (`published`):
 
-- `{repo, branch, head_sha, before_sha, boundaries}` of a push for a listed core repository of the operation's
-  organization: a row with the boundaries (`agent_runner.github.push.boundaries`: walking all parents from the head
+- `{repo, branch, head_sha, before_sha, boundaries, base_sha}` of a push for a listed core repository of the
+  operation's organization: a row with the boundaries (`agent_runner.github.push.boundaries`: walking all parents from the head
   down to the default branch as GitHub has it, the device passes over the task's own commits, `results.own_commits`,
   and names every commit where that stops, at most four);
 - the same without `boundaries` (a device that cannot name them, a rebase, a creation of a branch): a row without
@@ -28,6 +28,14 @@ proof only until the owner's task pushes again: its own commits are passed over 
 boundary for good: a push or GitHub's "Update branch" merge made on GitHub, or the hub's write path for employees.
 A row is decided at once: after the commit the hub has auto-merge decide the pull requests of its repository again
 (`decide_again`, `hubdecide.again`), without a person or a device.
+
+The boundaries are measured against the default branch as it was at the push, so the device also names the head of
+the default branch its walk passed over (`base_sha`). The hub keeps the line of the default branch from GitHub's push
+deliveries (`default_pushed`, table `hub.core_default_head`): a forced push, a deleted branch, a lost or late delivery
+and the first push after the default branch changed begin a new line. `hub.core_head_chain` counts a row only while
+its `base_sha` lies on the current line, so a rewind or a new default branch ends every proof measured against the old
+one, also one whose report arrives after the rewrite (the row's time decides nothing), and the owner's task's next
+push proves the head anew. A row without `base_sha` proves nothing.
 
 A member's modified runner can name any branch or boundaries in `written`: the row stays under that member's task,
 so naming the owner's branch only adds a write of somebody else there, which fails closed.

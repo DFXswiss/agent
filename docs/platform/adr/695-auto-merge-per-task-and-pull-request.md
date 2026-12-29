@@ -901,6 +901,16 @@ The merge is written for exactly the decided head (`sha` of GitHub's merge), so 
 The hub cannot compare a row with the operation's own parameters: they reach it sealed; the device takes repository, branch and head from exactly those parameters and the result, and the hub keeps a row only for a listed core repository of the operation's own organization and under the operation's own task.
 Outside the core repositories the exemption never holds: the hub keeps no record of the heads a branch had there (`hub.pull_record_pull` names only the newest head and the task of its registered write), so it cannot prove that nobody else committed below the present head.
 
+**A rewound or replaced default branch ends the proofs measured against it** (finding 3 of Review 2 of #4172, table `hub.core_default_head`).
+The boundaries are measured against the default branch as it was at the push; a forced update or a new default branch can take commits out of it that the walk passed over.
+So the walk names the default branch's head it passed over (`base_sha`, the push result's `base`), and the hub keeps the line of the default branch from GitHub's push deliveries.
+A forced push, a deleted branch, a lost delivery or one out of order, and the first push after the default branch changed begin a new line; within a line every head is an ancestor of the newest one.
+A row counts as proof only while its `base_sha` lies on the current line, so the exemption breaks (fail closed) and the owner's task's next push proves the head anew.
+The time of a row decides nothing: a walk against the old branch whose report reaches the hub after the rewrite was delivered (an offline device, a stalled outbox) stays outside the line.
+A comparison of times could not tell that case, since the hub learns of the walk only from that report, so the head the walk was measured against is needed.
+A head of the default branch whose delivery has not arrived yet counts from its delivery on; a row without `base_sha` (a runner from before, every row of before) proves nothing.
+A rewrite whose delivery is lost is seen at the next delivered push of the default branch, which then does not start at the kept head.
+
 Cost for the owner's pull requests: none for one whose branch carries only the owner's tasks' commits besides the default branch, including merges of the default branch and the coordinator's merges of a conflict by the task.
 These heal with the owner's task's next push, because its own commits are passed over: a lost report of the task's own earlier push (the late report heals it too), a push repeated after a restart of the runner, and a push of a runner from before this change.
 So do an operation that ended `failed` after GitHub moved the branch and a pull request open at the rollout, whose task's commits the hub's attested results name.
@@ -923,6 +933,8 @@ Reads: the proof is one PL/pgSQL function, a probe of an index that carries the 
 The branch is one range of an index that carries the task, each distinct task by its keys; one probe of the request's key and one of the pull request's keys in the executor's checks (ADR-1191, `test_merge_owners_timing.py`, which also measures every other statement that asks it, and `test_outside_hub_timing.py`).
 `hubfacts.kept_many` and `attention.pulls.lacks_sent` read without JIT compilation, since these probes raise their estimate over `jit_above_cost`.
 Data: hub migration `20261229120000_owner_head_writes`, additive: the table `hub.core_head_write`, the function `hub.core_head_chain` and the column `hub.merge_request.owner_exempt` with the default false.
+Hub migration `20261229160000_core_default_head` adds `hub.core_head_write.base_sha`, the table `hub.core_default_head`, seeded from the listed default branches' last delivered heads, and the line in `hub.core_head_chain`; the rows of before have no `base_sha` and prove nothing until the owner's task's next push.
+The line costs one insert per delivered push to a default branch and, per proof, one probe of the newest row and one range of the line (`test_merge_owners_timing.py`).
 There is no new feature switch; the owner asked for none.
 
 ## Addendum of 2026-12-29: a head without a change is never set Ready and never merged
