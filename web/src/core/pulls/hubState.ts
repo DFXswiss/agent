@@ -7,7 +7,7 @@ import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
 import type { TasksContext } from '../tasks/pull';
-import { type PullRef, pullKey } from './address';
+import { hubPullPath, type PullRef, pullKey } from './address';
 import { fromHub, type HubReader, isHubPull, type PullState } from './checks';
 import type { StatusTarget } from './status';
 
@@ -67,11 +67,9 @@ function withReader(read: PullState | string, reader: HubReader | null): PullSta
 
 /** The hub's row of `ref` in the view's form, or the failure code of its read (module comment). */
 async function readOne(context: TasksContext, org: string, ref: PullRef): Promise<PullState | string> {
-  const [owner, name] = ref.repo.split('/') as [string, string];
-  const path = `/v1/orgs/${encodeURIComponent(org)}/pulls/${encodeURIComponent(owner)}/${encodeURIComponent(name)}/${ref.number}`;
   let row: unknown;
   try {
-    row = await context.client.request('GET', path);
+    row = await context.client.request('GET', hubPullPath(org, ref.repo, ref.number));
   } catch (error) {
     if (error instanceof HubError && error.code === 'not_found') return NO_ROW;
     return requestErrorCode(error);

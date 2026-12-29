@@ -198,9 +198,10 @@ def test_every_lock_of_the_page_is_a_condition_the_person_passes(checkpoints: Ch
     assert (answer["state"], answer["act"]["head_sha"], answer["act"]["method"]) == ("write", HEAD, "merge")
 
 
-def test_the_overview_in_short_holds_the_first_conditions_and_their_stored_number(checkpoints: Checkpoints) -> None:
-    """contracts/changes/LISTS-CONDITIONS.md. Red without the change: the overview in short held every condition and
-    named no number."""
+def test_only_a_request_for_the_first_conditions_gets_them_with_their_number(checkpoints: Checkpoints) -> None:
+    """contracts/changes/LISTS-CONDITIONS.md. A client sends the conditions it read with the approval, so an answer it
+    did not ask to shorten names them all: red while `limit` shortened them, for an open page of the version before then
+    passed over checks its person never saw."""
     release = Release(checkpoints)
     red_checks(checkpoints)
     for n in range(12):
@@ -210,22 +211,36 @@ def test_the_overview_in_short_holds_the_first_conditions_and_their_stored_numbe
     count = len(whole["conditions"])
     assert count > 12
     assert "conditions_total" not in whole
-    short = release.own(limit="10")
+    # the requests of the version before, on the page of the pull request, of the right and of the approval
+    assert release.own(limit="10") == whole
+    assert release.own(limit="1") == whole
+    assert release.own(part="checks", limit="1") == whole
+    short = release.own(limit="10", conditions="10")
     assert len(short["conditions"]) == 10
     assert short == {**whole, "conditions": whole["conditions"][:10], "conditions_total": count}
     # the draft comes first, so a reader of the shortest list still sees that the merge marks it ready
-    assert release.own(limit="1")["conditions"] == ["draft"]
-    # the approval is confirmed with the whole list, which every page of the checks names
-    assert release.own(part="checks", limit="1") == whole
+    assert release.own(limit="1", conditions="1")["conditions"] == ["draft"]
+    # what names every condition says so with the number
+    every = release.own(conditions="80")
+    assert every == {**whole, "conditions_total": count}
+
+
+@pytest.mark.parametrize("conditions", ["0", "81", "x", ""])
+def test_a_number_of_conditions_out_of_bounds_is_refused(checkpoints: Checkpoints, conditions: str) -> None:
+    release = Release(checkpoints)
+    asked = {"repo": "DFXswiss/agent", "number": NUMBER, "conditions": conditions}
+    target = f"/v1/workgroups/{checkpoints.scene.wg}/release-overview"
+    status, body = error(release.writer.browser.get(target, params=asked, extensions={"contract": False}))
+    assert (status, body["error"]) == (400, "request_invalid")
 
 
 def test_the_number_of_conditions_is_kept_when_an_offer_is_stored(checkpoints: Checkpoints) -> None:
     """KONZEPT E-101, migration 20261229050500_condition_totals: the row holds the number, whatever a writer sends for
     it, and the page shows the row's number."""
     release = Release(checkpoints)
-    unread = release.own(fresh=False, limit="10")
+    unread = release.own(fresh=False, conditions="10")
     assert (unread["refusal"], unread["conditions"], unread["conditions_total"]) == ("facts_missing", [], 0)
-    free = release.own(limit="10")
+    free = release.own(conditions="10")
     assert (free["refusal"], free["conditions"], free["conditions_total"]) == (None, [], 0)
     kept = "SELECT conditions_total FROM hub.release_own"
     assert release.desk.rows(kept) == [(0,)]

@@ -4,9 +4,9 @@
 import {
   type Checks,
   checksOf,
-  conditionsTotal,
   type Context,
   invalid,
+  isWhole,
   loadOverview,
   ownOf,
   pairOf,
@@ -34,7 +34,7 @@ export async function loadChecks(context: Context, wg: string, number: number): 
 export async function loadSigned(context: Context, wg: string, number: number, limit: number): Promise<ShownOverview> {
   const overview = await loadOverview(context, wg, number, limit);
   const { own } = overview;
-  if (own === null || conditionsTotal(own) === own.conditions.length) return overview;
+  if (own === null || isWhole(own)) return overview;
   const { answer, head } = await checksPage(context, wg, number, 1);
   return head === overview.head ? { ...overview, own: ownOf(answer.own) } : invalid();
 }

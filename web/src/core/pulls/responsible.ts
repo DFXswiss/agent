@@ -11,7 +11,9 @@
 //   left out.
 // - `readPull` reads the first page over every workgroup (the deep link), `lookupPull` serves "Who worked on a pull
 //   request?" of a workgroup's view: one page of the view's workgroup, whose tasks are the list of who worked on it, and
-//   one of all others, both with what decides who is responsible. `readOthers` reads the pages of the list of all tasks.
+//   one of all others, both with what decides who is responsible. Both read every epoch, in several requests where one
+//   does not take them all (`readEveryPart`), so no link and no task that made the pull request is missed.
+//   `readOthers` reads the pages of the list of all tasks.
 // - The responsible task: the one whose session created (or adopted) the pull request, else the task of a device's
 //   link, else of a person's link. A pull request without such a task says so (`linked` false). Of the others that took
 //   part the first page follows, in the hub's order, with the hub's total of the list (`others`).
@@ -39,6 +41,7 @@ import {
   type Place,
   placeKey,
   placesOf,
+  readEveryPart,
   readTookPart,
   type TookPart,
 } from './involvement';
@@ -82,7 +85,7 @@ export interface OtherTasks {
   readonly total: number | null;
   /** The `before` of the next page, null at the end. */
   readonly next: string | null;
-  /** The oldest epochs were left out: more of them than one request takes. */
+  /** Tasks may be missing: there are more epochs than one request takes (`TookPart.cut`). */
   readonly truncated: boolean;
 }
 
@@ -198,7 +201,7 @@ export interface PullRead {
  *  without the route (`404`). */
 export async function readPull(context: TasksContext, org: string, ref: PullRef): Promise<PullRead | null> {
   const places = await everyPlace(context, org, ref, null);
-  const page = await readTookPart(context, places, null, true);
+  const page = await readEveryPart(context, places, true);
   return page === null ? null : { places, page };
 }
 
@@ -311,10 +314,7 @@ export interface PullLookup {
  */
 export async function lookupPull(context: TasksContext, org: string, wg: string, ref: PullRef): Promise<PullLookup> {
   const [own, rest] = await Promise.all([placesOf(context, org, wg, { ref }), everyPlace(context, org, ref, wg)]);
-  const [mine, theirs] = await Promise.all([
-    readTookPart(context, own, null, true),
-    readTookPart(context, rest, null, true),
-  ]);
+  const [mine, theirs] = await Promise.all([readEveryPart(context, own, true), readEveryPart(context, rest, true)]);
   const involvement = await involvementOf(context, org, own, mine);
   if (mine === null || theirs === null) return { responsible: null, involvement };
   const others = { places: rest, page: theirs };

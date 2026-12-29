@@ -1655,7 +1655,7 @@ describe('what the release brings and what locks the click', () => {
     expect(screen.getByTestId('release.overview.pulls')).toHaveAttribute('data-count', '300');
     // the page reads ten of each part; one link with the hub's total leads to the list of all of them
     const asked = made.t.client.of(`GET /v1/workgroups/${made.t.wg}/release-overview`).map((call) => call.target);
-    expect(asked.every((target) => target.endsWith('&limit=10'))).toBe(true);
+    expect(asked.every((target) => target.endsWith('&limit=10&conditions=10'))).toBe(true);
     const list = `/github/DFXswiss/agent/pull/2274/release/${made.t.org}/${made.t.wg}`;
     const all = screen.getByTestId('release.overview.pulls.first.show-all');
     expect(all).toHaveAttribute('href', `${list}?part=pulls`);
@@ -2086,7 +2086,7 @@ describe("the person's own act (ADR-3726)", () => {
       made.t.client
         .of(`GET /v1/workgroups/${made.t.wg}/release-overview`)
         .map((call) => call.target.split('&number=')[1]);
-    expect(new Set(asked())).toEqual(new Set(['2274&limit=10']));
+    expect(new Set(asked())).toEqual(new Set(['2274&limit=10&conditions=10']));
     const all = screen.getByTestId('release.own.conditions.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
     fireEvent.click(all);
@@ -2356,7 +2356,7 @@ describe("the person's own act (ADR-3726)", () => {
           new Promise((resolve, reject) => {
             settle = () =>
               end === 'answered'
-                ? resolve(limited(releaseOverview({ own: own() }), 1))
+                ? resolve(limited(releaseOverview({ own: own() }), 1, '1'))
                 : reject(new HubError('unavailable', 503));
           }),
       );

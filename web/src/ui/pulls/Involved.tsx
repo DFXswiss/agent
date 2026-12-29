@@ -24,10 +24,10 @@ import { lookupPull, type PullLookup } from '../../core/pulls/responsible';
 import type { I18n } from '../../core/i18n';
 import {
   type Entry,
+  firstInvolved,
   type Involvement,
   type InvolvedTask,
   type LinkPlace,
-  readInvolvement,
   type Target,
 } from '../../core/pulls/involvement';
 import type { PullLink } from '../../core/pulls/state';
@@ -131,7 +131,7 @@ export function InvolvedRow({ item }: RowProps<InvolvedItem>) {
   );
 }
 
-/** What the answer says of itself: more entries of a task than shown, or rows that could not be verified. */
+/** What the answer says of itself: tasks, entries or sessions left out, or rows that could not be verified. */
 export function InvolvedNotes({ found }: { readonly found: Pick<Involvement, 'unverified' | 'truncated'> }) {
   const { t, locale } = useI18n();
   const { unverified, truncated } = found;
@@ -170,10 +170,13 @@ function Found({ org, wg, target, found, own }: Omit<ReadingProps, 'status'> & {
       data-testid="pulls.involved"
     >
       <h3 className="font-semibold">{t('pulls.involved.title')}</h3>
+      {/* where tasks are missing nobody knows that none took part: the note below says so alone */}
       {tasks.length === 0 && found.next === null ? (
-        <p className="text-gray-700" data-testid="pulls.involved.none" data-older={found.older ? 'yes' : 'no'}>
-          {t(found.older ? 'pulls.involved.older' : 'pulls.involved.none')}
-        </p>
+        !found.truncated && (
+          <p className="text-gray-700" data-testid="pulls.involved.none" data-older={found.older ? 'yes' : 'no'}>
+            {t(found.older ? 'pulls.involved.older' : 'pulls.involved.none')}
+          </p>
+        )
       ) : (
         <Overview
           total={found.total}
@@ -204,7 +207,7 @@ function useInvolvement(org: string, wg: string) {
   const read = async (target: Target) => {
     setStatus({ kind: 'loading' });
     try {
-      setStatus({ kind: 'ready', found: await readInvolvement(app.tasks, org, wg, target) });
+      setStatus({ kind: 'ready', found: await firstInvolved(app.tasks, org, wg, target) });
     } catch (failure) {
       setStatus({ kind: 'error', code: sendErrorCode(failure) });
     }

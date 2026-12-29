@@ -59,8 +59,12 @@ const STATES = ['failed', 'missing', 'running', 'skipped', 'passed'];
 const unpassed = (check: Row) => !['skipped', 'passed'].includes(check.state);
 
 /** The answer of the hub to `?limit=`: at most that many entries of each list, the checks that did not pass first, then
- *  the ones an exception must name, and how many there are. */
-export function limited(answer: Record<string, unknown>, limit: number): Record<string, unknown> {
+ *  the ones an exception must name, and how many there are. The person's own act stays whole without `conditions`. */
+export function limited(
+  answer: Record<string, unknown>,
+  limit: number,
+  conditions: string | null = null,
+): Record<string, unknown> {
   const checks = answer.checks as Row[];
   const named = answer.open as string[];
   const rank = (check: Row) => (unpassed(check) ? 0 : named.includes(check.name) ? 1 : 2);
@@ -70,9 +74,14 @@ export function limited(answer: Record<string, unknown>, limit: number): Record<
   let left = limit;
   return {
     ...answer,
-    ...(own && {
-      own: { ...own, conditions: own.conditions.slice(0, limit), conditions_total: own.conditions.length },
-    }),
+    ...(own &&
+      conditions !== null && {
+        own: {
+          ...own,
+          conditions: own.conditions.slice(0, Number(conditions)),
+          conditions_total: own.conditions.length,
+        },
+      }),
     checks: [...checks].sort((a, b) => rank(a) - rank(b)).slice(0, limit),
     checks_total: checks.length,
     checks_not_passed: checks.filter(unpassed).length,
@@ -200,7 +209,7 @@ export class TargetsHub {
       const query = new URLSearchParams(target.split('?')[1] ?? '');
       const limit = query.get('limit');
       if (query.has('part')) return paged(this.overview(), query);
-      return limit === null ? this.overview() : limited(this.overview(), Number(limit));
+      return limit === null ? this.overview() : limited(this.overview(), Number(limit), query.get('conditions'));
     });
     client.on(`POST /v1/workgroups/${wg}/release-approvals`, (body) => this.approve(body as Record<string, unknown>));
   }

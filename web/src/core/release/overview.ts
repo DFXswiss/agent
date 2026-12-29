@@ -1,10 +1,11 @@
 // What the release pull request `staging` -> `main` of DFXswiss/agent brings, as the hub answers it, and the one
 // function that decides whether its page offers the approval (ADR-1821 section 12).
 //
-// - `loadOverview`: `GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=` in its strict form, from the Agent
-//   API alone: at most `limit` entries of each list and how many there are (`totals`). The short list of the checks
-//   begins with those that did not pass, then those an exception must name; of the conditions of the person's own act it
-//   holds the first ones too (`conditionsTotal`), and only `loadSigned` (`confirm.ts`) reads all of them. The hub answers what it read of exactly the
+// - `loadOverview`: `GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=&conditions=` in its strict form, from
+//   the Agent API alone: at most `limit` entries of each list and how many there are (`totals`). The short list of the
+//   checks begins with those that did not pass, then those an exception must name; of the conditions of the person's own
+//   act it asks for the first ones too (`conditionsTotal`). Such a list is shown and never signed (`isWhole`): only
+//   `loadSigned` (`confirm.ts`) reads all of them. The hub answers what it read of exactly the
 //   current head and the current head of `main`, or nothing (`brings` null) - never what belongs to another head.
 // - `loadPart`: one page of one list of it (`?part=&before=`), in the order of the overview; `loadEntries` reads the
 //   lists of the list page one after the other. A page of the checks also says whole what a person confirms
@@ -208,7 +209,12 @@ export function ownOf(value: unknown): OwnRelease | null {
 }
 
 /** How many conditions the person's own act passes over, as the hub counts them. */
-export const conditionsTotal = (own: OwnRelease): number => own.conditions_total ?? own.conditions.length;
+export const conditionsTotal = (own: Pick<OwnRelease, 'conditions' | 'conditions_total'>): number =>
+  own.conditions_total ?? own.conditions.length;
+
+/** Whether the act names every condition: only then a person may confirm it. */
+export const isWhole = (own: Pick<OwnRelease, 'conditions' | 'conditions_total'>): boolean =>
+  conditionsTotal(own) === own.conditions.length;
 
 /** The strict form of the hub's answer for pull request `number`; `unavailable` for any other form. */
 export function overviewOf(value: unknown, number: number): ReleaseOverview {
@@ -239,14 +245,14 @@ export const read = (context: Context, wg: string, number: number, page: Page): 
   return context.client.request('GET', `/v1/workgroups/${encodeURIComponent(wg)}/release-overview?${query.toString()}`);
 };
 
-/** The first `limit` entries of each list with the totals. */
+/** The first `limit` entries of each list, also of the conditions of the person's own act, with the totals. */
 export async function loadOverview(
   context: Context,
   wg: string,
   number: number,
   limit: number,
 ): Promise<ShownOverview> {
-  const answer = await read(context, wg, number, { limit: String(limit) });
+  const answer = await read(context, wg, number, { limit: String(limit), conditions: String(limit) });
   const overview = overviewOf(answer, number);
   return { ...overview, totals: totalsOf(answer as Record<string, unknown>, overview) };
 }

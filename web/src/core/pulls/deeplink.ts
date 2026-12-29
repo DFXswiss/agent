@@ -18,7 +18,8 @@
 //   guard that holds even if that binding changes. A link that does not open, has no body (`legacy`) or names another
 //   pull request is counted as unverified and never shown.
 //   The responsible task and person and the first of the other tasks that took part come from the same read
-//   (`responsibleOf`); every link stands on it, whatever tasks it holds.
+//   (`responsibleOf`); every link stands on it, whatever tasks it holds and however many epochs there are. An
+//   organization with further tasks than the read holds is named also when none of those it holds verified.
 //   A hub without the one read (`404`) is asked workgroup by workgroup (`findLinks`) and names no responsible part.
 //   An organization whose log is not verified yet is verified first (`refreshLog`); one that stays unverified, is
 //   blocked or whose read fails is named in `unchecked` with its code, and the others are still shown.
@@ -97,7 +98,8 @@ export interface DeepLinkUnchecked {
 export interface DeepLinkFound {
   /** Every verified link, newest first. */
   readonly hits: readonly DeepLinkHit[];
-  /** Per organization whose answer names a task of the pull request: who is responsible, who else took part. */
+  /** Per organization whose answer names a task of the pull request, or more tasks than were read: who is responsible, who
+   *  else took part. */
   readonly tasks: readonly DeepLinkTasks[];
   /** Links and rows that did not verify (never shown). */
   readonly unverified: number;
@@ -195,7 +197,10 @@ export async function findPull(context: TasksContext, ref: PullRef, orgs: readon
     unverified += found.unverified;
     locked += found.locked;
     const named = found.responsible;
-    if (named !== null && (named.task !== null || named.others.tasks.length > 0)) {
+    if (named === null) continue;
+    const { task, others } = named;
+    // where tasks are missing the page says so: without one that verified it is not known that none took part
+    if (task !== null || others.tasks.length > 0 || others.next !== null || others.truncated) {
       tasks.push({ org, responsible: named });
     }
   }

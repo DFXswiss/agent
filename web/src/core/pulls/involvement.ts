@@ -6,9 +6,11 @@
 //   request under every epoch of the workgroup the browser holds (LISTS-TOOK-PART; a link whose body does not open, and
 //   one named by its place alone, is read under its own epoch and tag only), so a task under several epochs is one
 //   entry and counts once. More tags than an address carries (`PLACES_MAX`) go in the body of the `POST` of the same
-//   path, never in several requests: only one answer has an order and a total. Past `PLACES_POSTED` the oldest epochs are
-//   left out, which `truncated` says, and there is no total. The tasks stand in the hub's order, the one that took part last first, with the hub's total
-//   (null: more than it counts) and `next`, the `before` of the page after it. Every row is opened with the workgroup
+//   path: only one answer has an order and a total. Past `PLACES_POSTED` the list page leaves the oldest epochs out,
+//   which `truncated` says, and there is no total; what a row (`firstInvolved`), the lookup and the deep link show, and
+//   who made the pull request, is read under every epoch, in several requests (`readEveryPart`). The tasks stand in the
+//   hub's order, the one that took part last first, with the hub's total (null: more than it counts) and `next`, the
+//   `before` of the page after it. Every row is opened with the workgroup
 //   key of the epoch, bound to the row's workgroup, epoch, tag, task and origin (`device:<session>` or, for `asked`,
 //   `user:<person>`) with its tag recomputed (`openPrLink`): a row that does not open or does not fit the row shape is
 //   left out and counted (`unverified`). A link is an entry of its task too, on the page that task stands on
@@ -99,7 +101,7 @@ export interface Involvement {
   /** The `before` of the next page, null at the end. */
   readonly next: string | null;
   readonly unverified: number;
-  /** The hub left out rows or sessions of a task of the page. */
+  /** The hub left out rows or sessions of a task of the page, or tasks are missing (`TookPart.cut`). */
   readonly truncated: boolean;
   /** The read was answered `404`: a hub without the route, which records no involvement. */
   readonly older: boolean;
@@ -189,7 +191,8 @@ export interface TookPart {
    *  tasks that may answer for it, whatever the page. */
   readonly made: readonly Record<string, unknown>[];
   readonly madeTasks: readonly Record<string, unknown>[];
-  /** More places than one request takes: the last of them were not asked for. */
+  /** Tasks may be missing: more places than one request takes, the last of them not asked for, or the answers of several
+   *  requests that name more tasks than one page (`readEveryPart`). */
   readonly cut: boolean;
 }
 
@@ -262,6 +265,47 @@ export async function readTookPart(
   };
 }
 
+/** An answer of one of several requests: the hub numbers the reviews among the places it was asked for, so its numbers
+ *  say nothing of all of them and are left out. */
+const unnumbered = (answer: Record<string, unknown>): Record<string, unknown> => ({
+  ...answer,
+  involved: listOf(answer.involved)
+    .filter(isRecord)
+    .map((row) => ({ ...row, review: undefined })),
+});
+
+/** The first tasks that took part under all of `held`, however many places: past the bound of one request several are
+ *  read, so no epoch is left out. Each answer has an order of its own; the one with the newest epochs leads. A task may
+ *  stand in several of them, so there is a total only where every task of each stands on its page and all of them on
+ *  this one. Else `cut` says that tasks are missing, and `next` only that there are more. */
+export async function readEveryPart(
+  context: TasksContext,
+  held: readonly Place[],
+  made: boolean,
+): Promise<TookPart | null> {
+  if (held.length <= PLACES_POSTED) return readTookPart(context, held, null, made);
+  const pages: TookPart[] = [];
+  for (let from = 0; from < held.length; from += PLACES_POSTED) {
+    const page = await readTookPart(context, held.slice(from, from + PLACES_POSTED), null, made);
+    if (page === null) return null;
+    pages.push(page);
+  }
+  const rows = new Map(pages.flatMap(({ tasks }) => tasks.map((row) => [row.task_id, row] as const)));
+  const next = pages.find((page) => page.next !== null)?.next ?? null;
+  const cut = next !== null || rows.size > TASKS_PAGE || pages.some(({ total }) => total === null);
+  const reviews = pages.flatMap(({ firstReviewAt }) => (firstReviewAt === null ? [] : [firstReviewAt]));
+  return {
+    answers: new Map(pages.flatMap(({ answers }) => [...answers].map(([key, answer]) => [key, unnumbered(answer)]))),
+    tasks: [...rows.values()].slice(0, TASKS_PAGE),
+    total: cut ? null : rows.size,
+    next,
+    firstReviewAt: reviews.sort()[0] ?? null,
+    made: pages.flatMap((page) => page.made),
+    madeTasks: pages.flatMap((page) => page.madeTasks),
+    cut,
+  };
+}
+
 /** The tags to read: every held epoch of the pull request, the newest first, or the link's own tag when its body did
  *  not open or only its place is known. */
 export async function placesOf(context: TasksContext, org: string, wg: string, target: Target): Promise<Place[]> {
@@ -307,20 +351,33 @@ function linkEntry(link: PullLink, entries: readonly Entry[]): Entry | null {
   return { taskId: link.taskId, sessionId: link.sessionId, userId: null, role, at: link.createdAt };
 }
 
+/** The tasks of `target` in `wg` as `read` asks for them under the places of the pull request. */
+async function involvedIn(
+  context: TasksContext,
+  org: string,
+  wg: string,
+  target: Target,
+  read: (held: readonly Place[]) => Promise<TookPart | null>,
+): Promise<Involvement> {
+  const held = await placesOf(context, org, wg, target);
+  // without the key of its epoch a link's own entry cannot be verified either
+  if (held.length === 0) return { ...NOTHING, unverified: 'link' in target ? 1 : 0 };
+  return involvementOf(context, org, held, await read(held));
+}
+
 /** The page behind `before` (null: the first one) of the tasks involved in the pull request of `target` in `wg` (module
- *  comment). */
-export async function readInvolvement(
+ *  comment): the list page. */
+export const readInvolvement = (
   context: TasksContext,
   org: string,
   wg: string,
   target: Target,
   before: string | null = null,
-): Promise<Involvement> {
-  const held = await placesOf(context, org, wg, target);
-  // without the key of its epoch a link's own entry cannot be verified either
-  if (held.length === 0) return { ...NOTHING, unverified: 'link' in target ? 1 : 0 };
-  return involvementOf(context, org, held, await readTookPart(context, held, before, false));
-}
+): Promise<Involvement> => involvedIn(context, org, wg, target, (held) => readTookPart(context, held, before, false));
+
+/** The first of these tasks under every epoch (`readEveryPart`): what an opened row shows. */
+export const firstInvolved = (context: TasksContext, org: string, wg: string, target: Target): Promise<Involvement> =>
+  involvedIn(context, org, wg, target, (held) => readEveryPart(context, held, false));
 
 const NOTHING: Involvement = { tasks: [], total: null, next: null, unverified: 0, truncated: false, older: false };
 

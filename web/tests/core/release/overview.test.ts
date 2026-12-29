@@ -9,6 +9,7 @@ import {
   covers,
   type ExceptedCheck,
   type Exception,
+  isWhole,
   loadEntries,
   loadOverview,
   loadPart,
@@ -57,7 +58,7 @@ describe('the answer', () => {
   it('reads the first entries of what the release brings, with the number of all of them', async () => {
     const { asked, context } = hubOf(releaseOverview());
     const first = await loadOverview(context, 'w g', 2274, 1);
-    expect(asked).toEqual([`${PATH}&limit=1`]);
+    expect(asked).toEqual([`${PATH}&limit=1&conditions=1`]);
     expect(first.brings!.pulls).toHaveLength(1);
     expect(first.brings!.migrations).toEqual([{ series: 'hub', name: '20261219080000_release' }]);
     expect(first.totals).toEqual({ checks: 1, notPassed: 0, open: 0, required: 0, migrations: 1, switches: 1 });
@@ -320,7 +321,9 @@ describe("the person's own act", () => {
       asked.push(target);
       const query = new URLSearchParams(target.split('?')[1]);
       return Promise.resolve(
-        query.has('part') ? { ...paged(answer, query), ...change } : limited(answer, Number(query.get('limit'))),
+        query.has('part')
+          ? { ...paged(answer, query), ...change }
+          : limited(answer, Number(query.get('limit')), query.get('conditions')),
       );
     };
     return { asked, context: { client: { request } } as never };
@@ -329,10 +332,11 @@ describe("the person's own act", () => {
   it('is read with the first of its conditions and the number of all, which is never below them', async () => {
     const { asked, context } = hub(many);
     const found = (await loadOverview(context, 'w', 2274, 10)).own!;
-    expect([found.conditions, conditionsTotal(found)]).toEqual([many.slice(0, 10), 12]);
-    expect(asked).toEqual([`${PATH}&limit=10`]);
+    expect([found.conditions, conditionsTotal(found), isWhole(found)]).toEqual([many.slice(0, 10), 12, false]);
+    expect(asked).toEqual([`${PATH}&limit=10&conditions=10`]);
     // without a number the list is whole
-    expect(conditionsTotal(read({ own: own() }).own!)).toBe(1);
+    const all = read({ own: own() }).own!;
+    expect([conditionsTotal(all), isWhole(all)]).toEqual([1, true]);
     for (const total of [0, null, '1'])
       expect(() => read({ own: own({ conditions_total: total }) })).toThrow('unavailable');
   });
@@ -340,7 +344,7 @@ describe("the person's own act", () => {
   it('is signed with every condition: a longer list is read whole, of the same head alone', async () => {
     const long = hub(many);
     expect((await loadSigned(long.context, 'w', 2274, 10)).own!.conditions).toEqual(many);
-    expect(long.asked).toEqual([`${PATH}&limit=10`, `${PATH}&part=checks&limit=1`]);
+    expect(long.asked).toEqual([`${PATH}&limit=10&conditions=10`, `${PATH}&part=checks&limit=1`]);
     // what the first answer lists whole is not read twice, nor is anything read where no act is offered
     const short = hub(many.slice(0, 10));
     expect((await loadSigned(short.context, 'w', 2274, 10)).own!.conditions).toHaveLength(10);

@@ -4048,7 +4048,10 @@ Until the setting names a task no run can start, and the page says so.
   is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from two pages of
   ten tasks of `/v1/me/pr-involvement`, one of this workgroup and one of all others of the organization the user reads.
   Each names, whatever its tasks, who may answer for the pull request (`made=1`, contracts/changes/LISTS-TOOK-PART-MADE.md).
-  More than 200 key epochs go in the body of the `POST` of the same path, up to 1000, so none of them is missing from a list or its total; past that the oldest are left out, the list says so and names no total.
+  More than 200 key epochs go in the body of the `POST` of the same path, up to 1000, so none of them is missing from a list or its total.
+  Past that the lookup, the deep link of a pull request and an opened row read all epochs in several requests, so no link and no task that made it is missed (`readEveryPart`).
+  They name a total only where every task of each answer is known, and otherwise say that some may be missing.
+  A list page then leaves the oldest epochs out, says so and names no total, because the answers of several requests have no common order.
   The part shows the responsible task (number, title, link; the one that created the pull request, else a device's link,
   else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
@@ -4219,6 +4222,9 @@ Until the setting names a task no run can start, and the page says so.
 - A malformed address (a name GitHub would not allow, a number with a leading zero or beyond the tag's bound) shows "This is not a pull request address" in the frame of the error pages (§12.6) with the way into the app of "not available" and reads nothing.
 - Sign-in: the route needs the unlocked identity (`ui/shell/guard.ts`); a locked or anonymous browser goes to `/login?next=<the address>` and comes back to it after the sign-in or the unlock.
 - Lookup: per organization of the user, independent of the selected one, one page of `/v1/me/pr-involvement` (ADR-930, LISTS-TOOK-PART-MADE) names the pull request's tag under every held epoch of every workgroup the user reads (`core/pulls/deeplink.ts`); every link stands on it, whatever its tasks.
+  More than 1000 epochs are read in several requests (§5.6).
+  Where tasks are missing, the page says so instead of naming the pull request one nobody took part in.
+- Every read of the pull request itself on this page asks for the first ten blockers of its stored decision (`?blockers=10`); only their list page reads all.
 - An organization whose log is not verified yet is verified first; one that stays unverified, is blocked or whose read fails is counted in one line with "Try again", and the other organizations are still shown.
 - Every link of an answer is opened with the key of its epoch and counts only when its sealed body names exactly this repository and number; a link that does not open, has no body or names another pull request is counted as unverified and never shown.
 - While the hub has `merge_requests` on, the card "Merge by the hub" of each workgroup that links the pull request is the first card of the page, above the links.
@@ -4228,7 +4234,7 @@ Until the setting names a task no run can start, and the page says so.
   While the hub has more, one link with their number leads to their list page `/github/:owner/:repo/pull/:number/merge-history/:org/:wg` (list `merge.history`).
   The hub counts them up to 1,000 (`total` of the audit); above that the link says "Show all, more than 1,000", and it names no number where the hub names none.
   That page reads on while scrolling and stays with the merge it began with, also when a new one starts meanwhile.
-- On the release pull request `staging` -> `main` the card of the release shows at most ten entries of each part - its pull requests, checks, migrations and feature switches (`GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=10`) - and at most the newest ten steps of its rollout.
+- On the release pull request `staging` -> `main` the card of the release shows at most ten entries of each part - its pull requests, checks, migrations and feature switches (`GET /v1/workgroups/{wg}/release-overview?repo=&number=&limit=10&conditions=10`) - and at most the newest ten steps of its rollout.
   Each part with more has one link with its total to the list page `/github/:owner/:repo/pull/:number/release/:org/:wg?part=` (list `release.brings`), the steps one to `/github/:owner/:repo/pull/:number/release-steps/:org/:wg` (list `release.steps`).
   Both show the steps in the order of the rollout, because they are numbered and each follows from the one before; the list page offers the newest step first as well (`?sort=newest`).
   Nothing is signed or confirmed on the card: a person signs and confirms only a list they see as a whole.
@@ -4237,6 +4243,7 @@ Until the setting names a task no run can start, and the page says so.
   Its steps `?step=required`, `?step=approvals` and `?step=conditions` show every check GitHub requires, every approval given for the request and every open condition the person's own act passes over, whose first ten the card shows.
   The card reads only those ten conditions, with the number of all as the hub stored it (`own.conditions_total`).
   The page of the approval reads every one of them once more from the first page of the checks (`part=checks`) where there are more, because the person signs exactly that list; an answer for another head is refused.
+  A list with fewer conditions than its total is never signed or sent: the approval refuses it before it asks for the key.
   The step `?step=conditions` says "No condition holds this release" only for an open request that nothing locks.
   Without an act of the person it names the state of the request with the reason that locks it, and without a request it says why there is none and that the conditions are not known.
 - The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).

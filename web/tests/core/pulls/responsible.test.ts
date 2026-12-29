@@ -412,7 +412,7 @@ describe('many places', () => {
     expect(t.client.of(ROUTE)).toEqual([]);
   });
 
-  it('leaves the oldest epochs of every workgroup out past the bound of a body, and names no total then', async () => {
+  it('reads every epoch of every workgroup past the bound of a body, in several requests, for who made it', async () => {
     const t = await taskWorld({ member: true });
     const other = await idOf('second wg');
     await t.world.batch(t.ada, [
@@ -426,16 +426,56 @@ describe('many places', () => {
       (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const,
     );
     addKeys(t.store, t.org, new Map(extra));
-    let named: string[] = [];
-    t.client.on('POST /v1/me/pr-involvement', (body) => {
-      named = (body as { at: string[] }).at;
-      return { places: [], tasks: [], ...PAGE, total: 7 };
-    });
-    expect((await responsible(t)).others).toEqual({ tasks: [], total: null, next: null, truncated: true });
-    expect(named).toHaveLength(PLACES_POSTED);
+    const link = await sealedRow(t, { task: TASK, ref: REF });
+    const oldest = `${t.wg}.1.${link.tag}`;
+    const named: string[][] = [];
+    let page: Record<string, unknown> = {};
+    const read = (at: string[]) => {
+      named.push(at);
+      if (!at.includes(oldest)) return { places: [], tasks: [], ...PAGE, ...page };
+      const place = { wg_id: t.wg, org_id: t.org, epoch: 1, tag: link.tag };
+      return {
+        ...PAGE,
+        places: [{ ...place, answer: { link, involved: [], tasks: [] } }],
+        tasks: [{ task_id: TASK }],
+        total: 1,
+      };
+    };
+    t.client.on('POST /v1/me/pr-involvement', (body) => read((body as { at: string[] }).at));
+    t.client.on(ROUTE, (_body, target) => read(new URLSearchParams(target.split('?')[1]).getAll('at')));
+    const found = await responsible(t);
+    // the link that stands under the oldest epoch alone names the task, and every task of each answer is known
+    expect(found.task?.taskId).toBe(TASK);
+    expect(found.others).toEqual({ tasks: [], total: 1, next: null, truncated: false });
+    expect(named.map((at) => at.length)).toEqual([PLACES_POSTED, 2]);
+    expect(new Set(named.flat()).size).toBe(PLACES_POSTED + 2);
     // the one epoch of the other workgroup stands among the first
-    expect(named.slice(0, 2).some((place) => place.startsWith(other))).toBe(true);
-    expect(named.some((place) => place.startsWith(`${t.wg}.1.`))).toBe(false);
+    expect(named[0]!.slice(0, 2).some((place) => place.startsWith(other))).toBe(true);
+    // where the hub names more than one page there is no total, and that is said
+    page = { total: 40, next_before: 'behind' };
+    expect((await responsible(t)).others).toEqual({ tasks: [], total: null, next: 'behind', truncated: true });
+    // the lookup of the view reads the epochs of its own workgroup whole as well
+    named.length = 0;
+    page = {};
+    const looked = await lookupPull(t.context, t.org, t.wg, REF);
+    expect(looked.responsible?.task?.taskId).toBe(TASK);
+    expect(looked.involvement).toMatchObject({ total: 1, truncated: false, tasks: [{ taskId: TASK }] });
+    expect(named.map((at) => at.length).sort((a, b) => a - b)).toEqual([1, 1, PLACES_POSTED]);
+  });
+
+  it('finds a creator no link names under the oldest epoch, and answers nobody once a request meets no route', async () => {
+    const t = await held(PLACES_POSTED + 1);
+    const { tag } = await sealedRow(t, { task: TASK, ref: REF });
+    const row = await involved(t, tag, TASK, 'created');
+    const empty = { places: [], tasks: [], ...PAGE };
+    t.client.on('POST /v1/me/pr-involvement', () => empty);
+    const made = [{ wg_id: t.wg, epoch: 1, tag, row }];
+    t.client.on(ROUTE, () => ({ ...empty, made, made_tasks: [{ task_id: TASK }] }));
+    expect(await responsible(t)).toMatchObject({ linked: true, task: { taskId: TASK } });
+    t.client.on(ROUTE, () => {
+      throw new HubError('not_found', 404);
+    });
+    expect(await readPull(t.context, t.org, REF)).toBeNull();
   });
 });
 

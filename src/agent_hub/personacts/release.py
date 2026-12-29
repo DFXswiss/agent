@@ -224,9 +224,10 @@ def _offer(
     return {"act": act, "conditions": list(held), "refusals": refusals, "node_id": node, "head": head}
 
 
-def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID, limit: int | None = None) -> dict[str, Any]:
+def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID, first: int | None = None) -> dict[str, Any]:
     """`own` of the overview: the stored offer (`offer`, KONZEPT E-101) for the asking person's kind; `facts_missing`
-    until the first one of the present head is stored. With `limit` it holds only so many of its conditions, the draft
+    until the first one of the present head is stored. It names every condition the person passes over, for a client
+    sends this list with the approval; only for a request that asks for the `first` ones it holds so many, the draft
     always first (`conditions`), and says how many are stored (`conditions_total`, kept by a trigger: migration
     `20261229050500_condition_totals`)."""
     right = rights.shown(connection, scope.person, scope.org, REPO)
@@ -240,8 +241,8 @@ def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID, limi
     return {
         "act": stored["act"],
         "refusal": "facts_missing" if refusals is None else refusals[kind],
-        "conditions": stored["conditions"][:limit],
-        **({} if limit is None else {"conditions_total": total}),
+        "conditions": stored["conditions"][:first],
+        **({} if first is None else {"conditions_total": total}),
         "right": store.shown_right(right),
         "node_id": stored["node_id"],
     }

@@ -647,6 +647,26 @@ describe('one approval', () => {
     expect(counted(rollout, merge('merged'))).toBe(true);
   });
 
+  it('never takes a shortened list of conditions: no gesture, no entry and no order', async () => {
+    const { client, context, proposal: shown, auth, first } = await ready();
+    const many = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
+    const whole = { act: 'merge', conditions: many, node_id: null, right: { account_id: 7 } } as const;
+    // what the hub answers to `conditions=10`: one named check would cover the two that are not
+    const short = { ...whole, conditions: many.slice(0, 10), conditions_total: 12 };
+    const input = { wg: WG, proposal: shown, key: first, rpId: RP, origin: ORIGIN };
+    expect(await failure(() => sign(context, auth.credentials, { ...input, own: short }))).toBe('unavailable');
+    expect(auth.state.gestures).toBe(0);
+    const signed = await sign(context, auth.credentials, { ...input, own: { ...whole, conditions_total: 12 } });
+    const seal = async () => ({ header: { id: '1' } }) as never;
+    const before = client.calls.length;
+    const refused = (await send(context, { ...signed, own: short }, seal).catch(
+      (caught: unknown) => caught,
+    )) as SendFailed;
+    expect(refused).toBeInstanceOf(SendFailed);
+    expect(refused.failure).toMatchObject({ code: 'unavailable' });
+    expect(client.calls).toHaveLength(before);
+  });
+
   it('knows a request that may be approved again, by which key, and that it did not count that approval yet', async () => {
     const { context, proposal: shown, auth, first, second } = await ready();
     const signed = await sign(context, auth.credentials, {

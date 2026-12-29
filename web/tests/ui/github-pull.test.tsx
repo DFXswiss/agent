@@ -195,7 +195,7 @@ describe('the responsible part without a workgroup of the view', () => {
     const rest = screen.getByTestId('pulls.responsible.others.overview.show-all');
     expect(rest).not.toHaveAttribute('data-total');
     expect(rest).toHaveAttribute('href', `${PATH}/all?list=tasks&org=${t.org}&without=another`);
-    expect(screen.getByTestId('pulls.responsible.truncated')).toHaveTextContent('mehr Einträge');
+    expect(screen.getByTestId('pulls.responsible.truncated')).toHaveTextContent('Hier fehlen möglicherweise');
   });
 });
 
@@ -396,15 +396,63 @@ describe('the reviews of a release', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => none);
     t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
     const own = { act: 'merge', refusal: null, conditions: ['checks_unread'], right: right(), node_id: null };
-    t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) =>
-      limited(
-        releaseOverview({ pull: EXAMPLE.number, own }),
-        Number(new URLSearchParams(target.split('?')[1]).get('limit')),
-      ),
-    );
+    t.client.on(`GET /v1/workgroups/${t.wg}/release-overview`, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      const answered = releaseOverview({ pull: EXAMPLE.number, own });
+      return limited(answered, Number(query.get('limit')), query.get('conditions'));
+    });
     mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
     expect(await screen.findByTestId('release.approve')).toHaveAttribute('data-wg', t.wg);
     expect(screen.getByTestId('acts')).toHaveAttribute('data-org', t.org);
+  });
+
+  it('ask for at most ten of every list: every request of the whole page, not only the one that shows it', async () => {
+    const t = await taskWorld();
+    await connectAccount(t);
+    profile(t);
+    base(t, [t.wg]);
+    const features = { merge_requests: true, pull_records: true, pull_notes: true, task_todos: true };
+    act(() => setConfig(t.store, { features } as unknown as PlatformConfig));
+    oneRead(t, [[t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)]]);
+    const pull = `GET ${pullPath(t.org, EXAMPLE)}`;
+    t.client.on(pull, () => ({ ...pullAnswer({ number: EXAMPLE.number }), ...RELEASE, state: 'open' }));
+    t.client.on(`GET /v1/orgs/${t.org}/release-reviews`, () => kept(t));
+    const grants = { grants: [], cut: false, can_manage: false };
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => grants);
+    const conditions = Array.from({ length: 12 }, (_, at) => `failed: platform / job-${at}`);
+    const own = { act: 'merge', refusal: null, conditions, right: right(), node_id: null };
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ ...EXAMPLE, repo: 'dfxswiss/agent', release_wg: t.wg }));
+    const overview = `GET /v1/workgroups/${t.wg}/release-overview`;
+    t.client.on(overview, (_body, target) => {
+      const query = new URLSearchParams(target.split('?')[1]);
+      const answered = releaseOverview({ pull: EXAMPLE.number, own });
+      return limited(answered, Number(query.get('limit')), query.get('conditions'));
+    });
+    mount(t, SCREEN, PATH, 'en', undefined, undefined, { userId: t.me.id });
+    await screen.findByTestId('release.approve');
+    await screen.findByTestId('deeplink.hit');
+    const asked = (route: string) =>
+      t.client.of(route).map(({ target }) => new URLSearchParams(target.split('?')[1] ?? ''));
+    // the records, the merge, the release and the row each read the pull request
+    await waitFor(() => expect(asked(pull).length).toBeGreaterThan(2));
+    await waitFor(() => expect(asked(overview)).not.toHaveLength(0));
+    await act(async () => undefined);
+    for (const query of asked(pull)) expect(query.get('blockers')).toBe('10');
+    for (const query of asked(overview)) {
+      expect(Number(query.get('limit'))).toBeLessThanOrEqual(10);
+      expect(query.get('conditions')).toBe(query.get('limit'));
+    }
+    for (const query of asked(`GET ${actsRoute(t)}`)) expect(query.get('conditions')).toBe('10');
+    for (const query of asked('GET /v1/me/pr-involvement')) expect(query.get('limit')).toBe('10');
+    // whatever else the page asks for: no request names a number above ten. The sealed events are no list of the page:
+    // the browser opens the names of the organization, its workgroups and its members from them
+    const above = t.client.calls.flatMap(({ target }) => {
+      const [path, search] = target.split('?');
+      const query = new URLSearchParams(search);
+      const most = ['limit', 'blockers', 'conditions', 'people'].map((name) => Number(query.get(name) ?? '0'));
+      return Math.max(...most) > 10 && !/^\/v1\/scopes\/[^/]+\/events$/.test(path!) ? [target] : [];
+    });
+    expect(above).toEqual([]);
   });
 
   it('bring at most ten workgroups to the page and every one to its list, the granted ones first', async () => {
@@ -587,6 +635,28 @@ describe('the overview of one pull request', () => {
     // a click on the workgroup stays in the app
     fireEvent.click(place);
     expect(await screen.findByTestId('wg-pulls')).toBeInTheDocument();
+  });
+
+  it('finds the link of the oldest of 1,001 epochs, and never says "none" alone where tasks are missing', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    const epochs = Array.from({ length: 1000 }, (_, at) => [epochKey(WG, t.wg, at + 2), key] as const);
+    addKeys(t.store, t.org, new Map(epochs));
+    const none = { places: [], tasks: [], ...PAGE };
+    t.client.on('POST /v1/me/pr-involvement', () => none);
+    const link = await linkIn(t, t.wg, TASK, EXAMPLE);
+    oneRead(t, [[t.wg, link]]);
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('deeplink.hit')).toHaveAttribute('data-task', TASK);
+    expect(screen.queryByTestId('pulls.responsible.truncated')).toBeNull();
+    cleanup();
+    oneRead(t, []);
+    t.client.on('POST /v1/me/pr-involvement', () => ({ ...none, total: null }));
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('pulls.responsible.truncated')).toHaveTextContent('may be missing');
+    expect(screen.queryByTestId('deeplink.none')).toBeNull();
   });
 
   it('leads to every pull request of the workgroup: the link names both filters of the one page as all', async () => {

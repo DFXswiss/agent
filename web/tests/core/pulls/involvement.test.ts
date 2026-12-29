@@ -8,7 +8,14 @@ import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../../src/co
 import { Secret } from '../../../src/core/crypto/secret';
 import { epochKey, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { PLACES_MAX, PLACES_POSTED, readInvolvement, recordAsk, TASKS_PAGE } from '../../../src/core/pulls/involvement';
+import {
+  firstInvolved,
+  PLACES_MAX,
+  PLACES_POSTED,
+  readInvolvement,
+  recordAsk,
+  TASKS_PAGE,
+} from '../../../src/core/pulls/involvement';
 import { openLink } from '../../../src/core/pulls/links';
 import type { PullLink } from '../../../src/core/pulls/state';
 import { addKeys } from '../../../src/core/store/slices/orgs';
@@ -381,6 +388,37 @@ describe('the pages of the tasks', () => {
     hold(PLACES_POSTED + 1);
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ total: null, truncated: true });
     expect((t.client.of(POST)[1]!.body as { at: string[] }).at).toHaveLength(PLACES_POSTED);
+  });
+
+  it('reads every epoch for an opened row, so what stands under the oldest one alone is there', async () => {
+    const t = await taskWorld();
+    const extra = Array.from(
+      { length: PLACES_POSTED },
+      (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const,
+    );
+    addKeys(t.store, t.org, new Map(extra));
+    const link = await linkRow(t);
+    const POST = 'POST /v1/me/pr-involvement';
+    // a task stands in both answers: it is one entry of the list
+    const later = await involved(t, { task: OTHER, session: FIXER, minute: 5, epoch: 2 });
+    const reviewed = await involved(t, { task: OTHER, session: REVIEW_1, role: 'reviewed', minute: 3, review: 1 });
+    const newest = tookPart(t, [{ tag: link.tag, epoch: 2, answer: { involved: [later] } }]);
+    const oldest = tookPart(t, [{ tag: link.tag, answer: { link, involved: [reviewed] } }]);
+    t.client.on(POST, () => newest).on(ROUTE, () => oldest);
+    const found = await firstInvolved(t.context, t.org, t.wg, { ref: REF });
+    expect([t.client.of(POST).length, t.client.of(ROUTE).length]).toEqual([1, 1]);
+    expect([...found.tasks.map((task) => task.taskId)].sort()).toEqual([TASK, OTHER].sort());
+    expect(found).toMatchObject({ total: 2, next: null, truncated: false, unverified: 0 });
+    // the first review stands in the other answer, and a number counted within one of them is left out
+    const other = found.tasks.find((task) => task.taskId === OTHER)!.unplaced;
+    expect(other.map(({ role, afterReview, review }) => [role, afterReview, review])).toEqual([
+      ['reviewed', undefined, undefined],
+      ['pushed', true, undefined],
+    ]);
+    // more tasks than the page of one answer holds: that is said, without a total
+    t.client.on(POST, () => ({ ...newest, total: 11, next_before: 'behind' }));
+    const cut = await firstInvolved(t.context, t.org, t.wg, { ref: REF });
+    expect(cut).toMatchObject({ total: null, next: 'behind', truncated: true });
   });
 });
 

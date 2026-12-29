@@ -331,6 +331,30 @@ describe('the lookup of the deep link (findPull)', () => {
     expect(found.tasks[0]!.responsible.others.tasks.map((task) => task.taskId)).toEqual([OTHER]);
   });
 
+  it('finds a link that stands under the oldest of 1,001 epochs alone', async () => {
+    const t = await taskWorld();
+    const epochs = Array.from({ length: 1000 }, (_, at) => [epochKey(WG, t.wg, at + 2), wgKey(t)] as const);
+    addKeys(t.store, t.org, new Map(epochs));
+    const link = await sealedRow(t, { task: TASK, ref: EXAMPLE });
+    const none = { places: [], tasks: [], ...PAGE };
+    t.client.on('POST /v1/me/pr-involvement', () => none);
+    const asked = oneRead(t, [{ wg: t.wg, org: t.org, tag: link.tag, link }], [{ task_id: TASK }]);
+    const found = await findPull(t.context, EXAMPLE, [t.org]);
+    expect(asked.map(atOf)).toEqual([[`${t.wg}.1.${link.tag}`]]);
+    expect(found.hits.map((hit) => hit.link.taskId)).toEqual([TASK]);
+    expect(found.tasks[0]!.responsible.task?.taskId).toBe(TASK);
+    // tasks are missing and none that was read verifies: the organization stays, for its part says so
+    const broken = { ...link, sealed: 'AAAA' };
+    oneRead(t, [{ wg: t.wg, org: t.org, tag: link.tag, link: broken }], [{ task_id: TASK }]);
+    const crowd = Array.from({ length: 10 }, (_, at) => ({ task_id: `${OTHER.slice(0, -2)}1${at}` }));
+    t.client.on('POST /v1/me/pr-involvement', () => ({ ...none, tasks: crowd, total: 10 }));
+    const missed = await findPull(t.context, EXAMPLE, [t.org]);
+    expect([missed.hits, missed.unverified]).toEqual([[], 1]);
+    expect(missed.tasks.map(({ org, responsible }) => [org, responsible.others])).toEqual([
+      [t.org, { tasks: [], total: null, next: null, truncated: true }],
+    ]);
+  });
+
   it('asks a hub without the one read workgroup by workgroup and names no responsible part', async () => {
     const t = await taskWorld();
     const link = await sealedRow(t, { task: TASK, ref: EXAMPLE });

@@ -360,7 +360,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 80,
-          "description": "only with limit and no part (contracts/changes/LISTS-CONDITIONS.md): the stored number of the conditions, of which conditions holds the first limit ones, a draft always among them; every page of the checks holds all of them"
+          "description": "only for a request with conditions (contracts/changes/LISTS-CONDITIONS.md): the stored number of the conditions, of which conditions holds the first ones, a draft always among them; a list with fewer entries than this number is no base of an approval"
         },
         "right": {
           "$ref": "objects.json#/$defs/github_right"
