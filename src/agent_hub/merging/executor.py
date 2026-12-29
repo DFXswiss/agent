@@ -357,6 +357,15 @@ def blockers_of(reason: str | None, reasons: tuple[str, ...] = ()) -> list[str] 
     return found[: requests.BLOCKERS_MAX] or None
 
 
+def said(written: Written) -> dict[str, int | str] | None:
+    """What GitHub said when it refused the write (`Written.status`, `Written.cause`) as the request's audit row keeps
+    it (`github_status`, `github_cause`; `contracts/audit/pr.merge_request.json`); None for every other answer. Shown
+    only: no decision of the executor reads it, and GitHub's text is never kept."""
+    if written.status is None or written.cause is None:
+        return None
+    return {"github_status": written.status, "github_cause": written.cause}
+
+
 def _end(
     connection: Connection,
     row: tuple[Any, ...],
@@ -365,18 +374,29 @@ def _end(
     now: datetime,
     *,
     reasons: tuple[str, ...] = (),
+    told: dict[str, int | str] | None = None,
 ) -> bool:
     """End the claimed request; False when its claim no longer runs it (fenced: nothing written, nothing audited). A
-    refused request keeps every blocker (`blockers_of`): `reasons`, the assessment's failing rules, else `reason`."""
+    refused request keeps every blocker (`blockers_of`): `reasons`, the assessment's failing rules, else `reason`; its
+    audit row what GitHub said (`told`, `said`)."""
     blockers = blockers_of(reason, reasons) if state == "refused" else None
     done = _update(connection, row, END_SETS, (state, reason, blockers, now, now))
     if done is None:
         return False
-    requests.audit(connection, done, state, now=now, actor=None, result="ok" if state == "merged" else "denied")
+    result = "ok" if state == "merged" else "denied"
+    requests.audit(connection, done, state, now=now, actor=None, result=result, said=told)
     return True
 
 
-def _requeue(connection: Connection, row: tuple[Any, ...], reason: str, now: datetime, *, attempt: bool) -> None:
+def _requeue(
+    connection: Connection,
+    row: tuple[Any, ...],
+    reason: str,
+    now: datetime,
+    *,
+    attempt: bool,
+    told: dict[str, int | str] | None = None,
+) -> None:
     """Return the claimed request to the queue; every caller holds the row of its claim locked (`_fresh`)."""
     done = _update(
         connection,
@@ -385,7 +405,7 @@ def _requeue(connection: Connection, row: tuple[Any, ...], reason: str, now: dat
         " attempts = least(attempts + %s, 10)",
         (reason, now, 1 if attempt else 0),
     )
-    requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
+    requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None, said=told)
 
 
 def _opted_out(connection: Connection, row: tuple[Any, ...]) -> bool:
@@ -1147,7 +1167,8 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
     """Record the writer's answer: `merged`; a refusal with no read of GitHub (module docstring, "One write"): at once
     where it cannot hide a merge - `refused` (`github_refused`, or `policy.WORKFLOWS_REFUSED` when the permission
     `workflows` is missing) -, else by the hub's own facts alone, `merged` or `failed` (`_conclude`); back to `queued`
-    after an unclear one (one more attempt: `_retried`) and after an enqueue (`ENQUEUED`, none)."""
+    after an unclear one (one more attempt: `_retried`) and after an enqueue (`ENQUEUED`, none). Every audit row of a
+    refusal of GitHub keeps its status and class (`said`); the decision is the same without them."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
     with pool.connection() as connection, connection.transaction():
@@ -1158,7 +1179,8 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
             # ADR-1778: outside the known scope; ADR-1759: the permission `workflows` is missing, named as such
             out_of_scope = written.code == SCOPE_REFUSED
             reason = SCOPE_REFUSED if out_of_scope else _refusal_reason(written)
-            return _refused(connection, fresh, reason, clock(), released=not out_of_scope, code=written.code)
+            told = said(written)
+            return _refused(connection, fresh, reason, clock(), released=not out_of_scope, code=written.code, told=told)
         return _back(connection, fresh, written, clock())
 
 
@@ -1176,13 +1198,14 @@ def _refused(
     *,
     released: bool,
     code: str | None = None,
+    told: dict[str, int | str] | None = None,
 ) -> str:
-    """End the claimed request `refused` with `reason` (`_conclude`, with the writer's `code`); a release whose GitHub
-    approval never came (`released`, its origin) with that failure first."""
+    """End the claimed request `refused` with `reason` (`_conclude`, with the writer's `code` and what GitHub said,
+    `told`); a release whose GitHub approval never came (`released`, its origin) with that failure first."""
     missing = release_review.of_merge(connection, fresh[ID]).failure if released and _released(fresh) else None
     if missing is not None:  # the GitHub approval of the release never came
-        return _conclude(connection, fresh, "refused", missing, now, reasons=(missing, reason), code=code)
-    return _conclude(connection, fresh, "refused", reason, now, code=code)
+        return _conclude(connection, fresh, "refused", missing, now, reasons=(missing, reason), code=code, told=told)
+    return _conclude(connection, fresh, "refused", reason, now, code=code, told=told)
 
 
 def _released(row: tuple[Any, ...]) -> bool:
@@ -1207,39 +1230,55 @@ def _conclude(
     *,
     reasons: tuple[str, ...] = (),
     code: str | None = None,
+    told: dict[str, int | str] | None = None,
 ) -> str:
     """The one place that ends a claimed request other than `merged` (the table of ADR-1660 section 4): a refusal that
     may hide a merge (`_hides`) - of a check right before the write, of the scope, of the release's review or of GitHub
     - is never recorded, it is settled by the hub's facts alone (`_unsettled_end`); every other end as asked. What it
-    came to: `reason`, or what `_unsettled_end` made of it."""
+    came to: `reason`, or what `_unsettled_end` made of it. Its audit row keeps what GitHub said (`told`, `said`)."""
     if state == "refused" and _hides(fresh, code):
         waiting = fresh[REASON] if fresh[REASON] in UNCONFIRMED_WAITING else UNCONFIRMED.get(reason, MERGE_UNCONFIRMED)
-        return _unsettled_end(connection, fresh, now, cast(str, waiting))
-    _end(connection, fresh, state, reason, now, reasons=reasons)
+        return _unsettled_end(connection, fresh, now, cast(str, waiting), told=told)
+    _end(connection, fresh, state, reason, now, reasons=reasons, told=told)
     return reason
 
 
-def _unsettled_end(connection: Connection, fresh: tuple[Any, ...], now: datetime, waiting: str) -> str:
+def _unsettled_end(
+    connection: Connection,
+    fresh: tuple[Any, ...],
+    now: datetime,
+    waiting: str,
+    *,
+    told: dict[str, int | str] | None = None,
+) -> str:
     """Settle a claimed request that may hide a merge without a read or a write at GitHub, where the hub's facts do not
     show the merge with its commit (the caller ends it `merged` where they do): `cancelled` on a cancel; `failed` with
     `MERGE_UNCONFIRMED` once `CONFIRM_SECONDS` passed since its wait began (`_waited_out`), whatever the facts show,
-    never `refused` (Review 1 of #4332 at c75779de); else it waits `queued` with `waiting` (`_wait_unconfirmed`)."""
+    never `refused` (Review 1 of #4332 at c75779de); else it waits `queued` with `waiting` (`_wait_unconfirmed`). Its
+    audit row keeps what GitHub said, when it refused just now (`told`)."""
     if fresh[CANCEL]:
-        _end(connection, fresh, "cancelled", "cancelled", now)
+        _end(connection, fresh, "cancelled", "cancelled", now, told=told)
         return "cancelled"
     if _waited_out(connection, fresh, now):
-        _end(connection, fresh, "failed", MERGE_UNCONFIRMED, now)
+        _end(connection, fresh, "failed", MERGE_UNCONFIRMED, now, told=told)
         return MERGE_UNCONFIRMED
-    return _wait_unconfirmed(connection, fresh, waiting, now)
+    return _wait_unconfirmed(connection, fresh, waiting, now, told=told)
 
 
-def _wait_unconfirmed(connection: Connection, fresh: tuple[Any, ...], waiting: str, now: datetime) -> str:
+def _wait_unconfirmed(
+    connection: Connection,
+    fresh: tuple[Any, ...],
+    waiting: str,
+    now: datetime,
+    *,
+    told: dict[str, int | str] | None = None,
+) -> str:
     """Back to `queued` with `waiting` (`UNCONFIRMED`), no attempt, looked at again in the executor's passes, as
     `_wait_queued` puts it back; its wait begins now unless it began before (`unconfirmed_at`, kept)."""
     looked = now - timedelta(seconds=RECHECK_SECONDS - FACTS_RECHECK_SECONDS)
     done = _update(connection, fresh, WAIT_SETS, (waiting, now, looked, now))
     if done is not None and fresh[REASON] != waiting:
-        requests.audit(connection, done, "requeued", now=now, actor=None)
+        requests.audit(connection, done, "requeued", now=now, actor=None, said=told)
     return waiting
 
 
@@ -1284,7 +1323,7 @@ def _back(connection: Connection, fresh: tuple[Any, ...], written: Written, now:
         )
         requests.audit(connection, cast(tuple[Any, ...], done), "requeued", now=now, actor=None)
         return UNWRITTEN
-    _requeue(connection, fresh, "unclear", now, attempt=True)
+    _requeue(connection, fresh, "unclear", now, attempt=True, told=said(written))  # e.g. GitHub's moved base
     return "unclear"
 
 

@@ -115,6 +115,10 @@ class Written:
     outcome: str
     merge_sha: str | None = None
     code: str | None = None
+    status: int | None = None
+    """GitHub's HTTP status of a refusal of the merge or the enqueue (`github_writer.refusal_cause`), None otherwise."""
+    cause: str | None = None
+    """The class of that refusal (`github_writer.CAUSES`): kept in the audit row only, no decision reads it."""
 
 
 class Assessor(Protocol):
