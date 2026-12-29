@@ -304,9 +304,7 @@ OUTDATED = (
 """The open starts that read one of `DERIVED` (`state_of`). It walks the index of the open starts (`ci_start_open`) in
 its order and stops at the limit; the pull request is a scalar subquery, asked only for a start of the last
 `OPEN_FOR_S`, so the planner reads no table whole (ADR-1191)."""
-LOCKED = (
-    f"SELECT {S_COLUMNS}, p.state, p.head_sha, {WAITS} FROM hub.ci_start s{FACTS} WHERE s.id = %s FOR UPDATE OF s"
-)
+LOCKED = f"SELECT {S_COLUMNS}, p.state, p.head_sha, {WAITS} FROM hub.ci_start s{FACTS} WHERE s.id = %s FOR UPDATE OF s"
 END_OUTDATED = "UPDATE hub.ci_start SET state = %s, ended_at = %s WHERE id = %s AND state = 'open'"
 
 

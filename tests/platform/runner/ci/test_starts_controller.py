@@ -1936,6 +1936,7 @@ def test_the_ledger_keeps_an_exemption_and_drops_one_that_does_not_fit() -> None
     kept = Exemption(SHA, WG, {"lint", ALL_HEAVY}, {"unit"})
     entry = kept.entry(KEY)
     assert exemption_of(entry) == (KEY, kept)
+    broken: dict[str, Any]
     for broken in (
         *({name: None} for name in ("repo", "sha", "wg", "given", "begun")),
         *({"wg": "x"}, {"given": ["!lint"]}, {"begun": ["-lint"]}, {"given": [ALL_LIGHT]}),

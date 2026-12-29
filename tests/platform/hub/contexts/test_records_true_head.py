@@ -286,7 +286,8 @@ def test_a_verdict_does_not_wait_for_a_read_that_does_not_come(ops: Ops, why: st
 
 def test_the_wait_is_three_minutes() -> None:
     """The bound ADR-4405 states: the runner sends a registration again for ten minutes."""
-    assert (review_records.WAIT, review_records.AGAIN_S) == (timedelta(minutes=3), 15)
+    assert review_records.WAIT == timedelta(minutes=3)
+    assert review_records.AGAIN_S == 15
 
 
 def test_a_clean_record_the_hub_had_not_seen_starts_the_light_checks_once_it_keeps_the_head(ops: Ops) -> None:
