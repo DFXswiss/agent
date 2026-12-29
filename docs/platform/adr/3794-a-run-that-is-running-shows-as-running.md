@@ -71,6 +71,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    The push step (`agent run`) and the coordinator take the displays from the hub, which leaves out every name another check it knows carries.
    What is left is a check the hub does not know yet, since the mirror may be five seconds behind: only GitHub's list shows it.
    So an entry of that list is a display only when its kind, its name and its time are those of one the hub knows, and no more entries claim it; `gh` prints no ID, and the time is the end of a check run, else its start.
+   Every entry of the list claims a display, a passed one too, so a failed check never takes the place of a passed display.
    Every other entry counts, so a display whose change the hub has not read yet holds the head for that moment.
    A passed entry without a workflow proves no run to the coordinator unless the hub keeps its name as a check, also while the hub says nothing; commit statuses other than `agent/light-checks` are no displays and prove it.
    `gh pr checks` lists of one name, workflow and event only the newest entry, so the step judges those without a workflow in `statusCheckRollup`, which drops none.

@@ -90,7 +90,8 @@ def _display_of(entry: Mapping[str, object]) -> Display | None:
 def without_displays(rollup: Iterable[object], displays: Mapping[Display, int]) -> list[object]:
     """The entries of ``statusCheckRollup`` but those that are proven displays: kind, name and time are the ones of a
     display the hub knows, and no more entries claim it than it knows. Everything else stays and counts, also an entry
-    whose delivery the hub has not read yet."""
+    whose delivery the hub has not read yet. ``rollup`` is the whole one: a passed entry left out claims nothing, and a
+    failed check could then take its display."""
     entries = list(rollup)
     keys = [_display_of(entry) if isinstance(entry, Mapping) else None for entry in entries]
     claims = Counter(key for key in keys if key is not None)
@@ -189,6 +190,13 @@ def _name(entry: object) -> str:
 def _rollup_state(entry: Mapping[str, object]) -> object:
     """The state `gh pr checks` would give an entry of the rollup: a check run that has not ended has no conclusion."""
     return entry.get("state") or entry.get("conclusion") or entry.get("status")
+
+
+def _unproven(entry: object) -> bool:
+    """Whether an entry of the rollup without a workflow did not pass, so that only a known display explains it."""
+    if not isinstance(entry, Mapping) or entry.get("workflowName"):
+        return False
+    return str(_rollup_state(entry) or "").upper() != "SUCCESS"
 
 
 def measure_mergeable(
@@ -291,22 +299,20 @@ def measure_mergeable(
     # Two entries without a workflow and with one name can come from two Apps, and `gh pr checks` lists only the
     # newer one: the rollup of the head has both. An older run of a workflow stays replaced by its newer one.
     seen: set[tuple[object, ...]] = set()
-    unproven: list[Mapping[str, object]] = []
     for item in rollup:
         name, check_state = _name(item), _rollup_state(item)
         if item.get("workflowName"):
             continue
         seen.add((name, str(check_state or "").upper(), item.get("detailsUrl") or item.get("targetUrl") or ""))
-        if str(check_state or "").upper() != "SUCCESS":
-            unproven.append(item)
     for item in checks:
         name, state = _name(item), str(item.get("state") or "").upper()
         # an entry the rollup had is judged there, by its kind and time; a newer one is no known display
         if state != "SUCCESS" and (item.get("workflow") or (name, state, item.get("link") or "") not in seen):
             raise GitActError(f"check {name} is {item.get('state')}")
-    if unproven:
+    # the hub is asked only when an entry needs it (E-93); then the whole rollup claims its displays, passed ones too
+    if any(_unproven(item) for item in rollup):
         known = known_displays(target_repo, view_number, oid)
-        for item in without_displays(unproven, known.displays):
+        for item in filter(_unproven, without_displays(rollup, known.displays)):
             why = f" ({known.unknown})" if known.unknown else ""
             raise GitActError(f"check {_name(item)} is {_rollup_state(item)}{why}")
 

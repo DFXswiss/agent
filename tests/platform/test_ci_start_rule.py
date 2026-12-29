@@ -4306,7 +4306,7 @@ def test_a_dispatch_posts_no_status(tmp_path: Path) -> None:
     calls = run_gate(tmp_path, comments=[review_comment()], writes=writes)
     assert _dispatched(calls) == sorted(LIGHT_FILES)
     assert writes == calls
-    # platform-static names no context since ADR-2775: the part `platform` of platform-pr-check posts it
+    # platform-static names no context since ADR-2775: the job `check` of platform-pr-check posts it
     assert sorted(REPORTING) == ["platform-pr-check.yml"]
 
 

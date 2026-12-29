@@ -735,6 +735,18 @@ def test_a_red_status_whose_delivery_is_late_never_hides_behind_displays(monkeyp
     assert _measure(monkeypatch, [PASSED, shown, status], known)[0] == "check due tests is FAILURE"
 
 
+@pytest.mark.parametrize("newest", ["the display", "the check"])
+def test_a_red_check_never_takes_the_place_of_a_passed_display(monkeypatch: pytest.MonkeyPatch, newest: str) -> None:
+    """A red check of another App has the kind, the name and the end of a passed display, and the hub has not read it
+    yet. Red before: only entries that did not pass claimed a display, so the red one took it."""
+    shown, red = {**SHOWN, "state": "SUCCESS"}, {**SHOWN, "state": "FAILURE", "link": "https://scan.example/1"}
+    both = [red, shown] if newest == "the display" else [shown, red]
+    assert _measure(monkeypatch, [PASSED, *both], _shows(shown)) == ("check due tests is FAILURE", 1)
+    # two displays the hub knows are no checks, and what passed asks the hub nothing (E-93)
+    assert _measure(monkeypatch, [PASSED, *both], _shows(shown, red)) == ("mergeable number=9 checks=ok", 1)
+    assert _measure(monkeypatch, [PASSED, shown], _shows(shown)) == ("mergeable number=9 checks=ok", 0)
+
+
 def test_an_entry_that_came_after_the_rollup_is_a_check() -> None:
     """``gh pr checks`` is read last: what it alone has, no kind and no time prove a display."""
 

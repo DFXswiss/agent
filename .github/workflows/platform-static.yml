@@ -6,7 +6,7 @@
 # database (scripts/check_migrations.py) and the Markdown check, `make platform-types platform-lint`
 # (docs/platform/spec/07-testing.md section 8) - run in the part `platform tests` of platform-pr-check.yml, on the same
 # events, with the setup that part makes anyway: a failure of them fails that part and so the required check `check`,
-# and on a dispatch that part posts their commit status `platform-static / static (workflow_dispatch)`. So this job
+# which posts their commit status `platform-static / static (workflow_dispatch)` on a dispatch. So this job
 # keeps its triggers, its condition, its fail-closed first step and its name, so that every reader finds a run of it on
 # each head, checks out nothing, posts no status and ends within seconds. It is the required A38 job `platform-static`
 # of .github/a38.json, whose executor runs the commands of that job itself (`agent a38 run` of a private adopter); here,
