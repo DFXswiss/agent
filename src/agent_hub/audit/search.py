@@ -7,7 +7,8 @@ other workgroup searched can have a row above it. So once all are searched the r
 workgroups and the member's own actions, whatever the number of workgroups.
 
 A number says something only within the same list, so `of` is a digest of it: once a right was given or withdrawn, the
-search begins anew where the list stands, and no row of a workgroup that came in is left out.
+search begins anew where the list stands, below the same `bound`, and no row of a workgroup that came in is left out
+that is not newer than this bound.
 
 `bound` is the sealed place every page of the search reads down from (`agent_hub.audit.bound`). Only the search a list
 begins with needs one: a later one begins below a row the list has shown, where no row is written any more. Whether a
