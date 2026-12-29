@@ -3753,8 +3753,10 @@ Otherwise the runner provisions the direct form:
   stays live; a guest that does not confirm the withdrawal either is never paused - the session fails, its guest stops.
   Without a stamp in the daemon (after its restart, or while a delivery that changed the holder is not confirmed) the
   holder the session's row keeps decides: `runner.session.held_holder` (runner migration
-  `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with a further
-  family's record, never a secret.
+  `20261223180457_session_held_holder`, `model.access.keep_held`), as the pool's entry, or the owner with the
+  record the guest holds, `owner:<owner>:<record>`, for both programs and every access kind, never a secret.
+  A release before kept `owner:<owner>` without the record for the first program's family; such a row says nothing about the record and counts as the owner's record a delivery names (`model.access.same_holder`), until the guest took the next delivery and the row names its record.
+  So a switch of a subagent in place between its owner's own subscription and API key changes the holder, as it always did for the second program: a refused or lost delivery withdraws the access.
   Every delivery - the start's, the resume's, a renewal, a reprovisioning - writes ahead
   (`model.access.before_delivery`): a delivery of the same holder and kind leaves it, one while the guest provably holds
   nothing (empty, after a withdrawal it took) keeps the new holder, and every other change keeps none known (NULL) and
@@ -3840,7 +3842,7 @@ Otherwise the runner provisions the direct form:
   Under that lock it also reads whether the record its provisioning was opened from (`Stamp.record`) is still the one
   this device caches (`model.access.record_present`): a record purged after its opening - whose purge may have found
   the session without that stamp - fails the session with `model_access_unavailable`, and nothing is delivered.
-  A provisioning of the owner's own record that names no record ID (the own Claude subscription and API key) is checked there on the record it opened from (`Stamp.opened`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
+  Every provisioning of an owner's own record names the record it opened from, for both programs and also for an API key (`Stamp.record`, the ID of `credentials.cache.opened_header`): exactly that record must still be cached.
   So a resume onto it from a pool entry, an empty holder or another access kind, whose purge the listener skips, never delivers a record purged while the guest created its session, also when another record of that kind was cached after the purge at any version (Review 2 of #2349, finding 1, and of #2365).
   An order of `platform` or of a shared API key is `order_invalid` as well, and so is one of a token file, which only a hub from before 2026-12-27 gives.
   A start makes no check of production logs: the family `openai` is a permitted provider family like the first
@@ -4186,6 +4188,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
 - A record removed and stored again has the same ID and begins at version 1 again (`quota/replaced.py`): the signature tells the two logins apart, for every poller of both programs.
   Nothing kept of the former login holds for the next one - its refusals (`runner.login_refusal`), its need, the wait after its failed renewal, its account, its unknown address, its failures to open -, and it is read at once or once the wait a `429` demanded is over.
   No item judged of the former login is sent once the next one is cached, also in only one of the two places a primary record is kept in (`credentials/subscriptions.py`, `stands`).
+  This holds as well once the next one has left that place again (`cache.outlived`).
+  The comparison and the item are one transaction under the lock of the record that every change of the two places takes first (`cache.lock_record`), so no login enters an empty place in between.
   A device that missed the removal holds the former login at a higher version.
   It takes the next one in its place, for both programs and for primary and further records, only when the signed header names a later time (`ts`) than the cached one (`credentials/cache.py`, `stored_again`); any other lower version stays refused as a rollback.
   The time that login was signed is the start of the record's present generation (`cache.former`, `runner.subscription_generation`): any version signed before it is refused as a rollback, also a higher one, for example version 4 of the former login after a reset from version 5 to 1.
@@ -4194,7 +4198,10 @@ An entry under `models` opens no access: Codex's models are listed there with th
   It ends when the record is really gone: neither cache has held it, and the hub has served no former version of it, for 90 days (`cache.prune_generations`, task `retention`).
   A record that was never stored again has none, so different clocks refuse nothing there.
   This device signs no version of a record earlier than a login of it that it knows or the start of its generation (`cache.sealer`, `signed_last`), so none it replaced looks like one stored again.
+  When its version is not above every version of the present generation it knows, it stores a deleted record again: it signs at least one millisecond after the latest login it knows, because an equal time begins no generation at any reader.
   A login a person asks for over a version of a primary record this device refused as a rollback keeps the words of the login the device holds, and none without one; of the use it keeps only what both name, so it signs no withdrawn release anew (`credentials/program_records.py`, `_previous`).
+  The login it holds is the newer one of the copy under the owner and the copy by the ID, never one this device knows a newer login of, also when that one has left its cache (`_present`); a use that is missing or out of form on either side releases nothing.
+  The write names the signature of the refused version, so the hub refuses it when another login was stored since, and the next attempt reads that login and keeps its words.
   A login over a refused version of a further record fails instead.
   When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
   A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
@@ -4241,7 +4248,7 @@ pool VMs are deleted), so no session is placed on it; the work VMs of scope `log
 logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
 device state and the stored platform log.
 Every runner of this release announces the features `central.requests` and
-`central.measurement` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
+`central.measurement`, and that it takes a handed-over renewal of a ChatGPT login too, `central.program_renewal` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
 Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
@@ -4254,25 +4261,27 @@ or before the certificate's `seq` (04-crypto.md §4.15a).
 The executor's keys come from that log.
 
 **A runner device hands its pending renewals over** (`central.renewals.hand`): while `functions` names `measurement`
-and no valid certificate names this installation, the `quota` task does not write a row of
-`runner.subscription_renewal` itself.
+and no valid certificate names this installation, the `quota` task does not write the pending renewal of a further subscription itself, a row of
+`runner.subscription_renewal` (Claude) or `runner.program_renewal` (ChatGPT).
+Both kinds go the same way; a renewal of a primary record is not handed over.
 On every tick (30 s) it seals each row for every central executor it confirmed
 (at most 8, by device ID; 04-crypto.md §4.15c), signs it and sends `POST /v1/device/renewal-handovers`.
 The hub's
 answer is carried out: `handed: false` - the device writes the row itself as before (§10.6); `handed: true` - the row
 stays and is handed again with the next tick; `confirmed: true` - the row is deleted (`runner.renewal pending_dropped
-… reason=handed_over_<outcome>`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
+… reason=handed_over_<outcome>`, for a ChatGPT login `program_pending_dropped`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
 newest copy of every executor is `refused`; while one copy is refused and another - of another executor or of the same
 executor's newer certification - is still open it is `confirmed: false` and the row stays.
 No confirmed executor, a refusal or a transport error: the row stays, the log says
 so (`runner.central handover_waiting`, `handover_failed`), and the next tick tries again.
 The device never writes a
 renewal the hub did not hand back to it.
+A renewal of a ChatGPT login goes only to an executor that announced `central.program_renewal`: the hub stores no copy for an older one, which would keep the row as a Claude one, and answers `handed: false` while no other executor takes it.
 
 **A central executor takes them** (`central.renewals.take`, only while a valid certificate names the installation):
 for each entry of `central.renewals` it checks the sender's signature with the sender's key from its own verified
-platform log, opens the seal with its device key and checks that the two records name the record, the owner and the
-versions `base_version` and `base_version + 1`; then the row is kept as its own pending renewal and written by
+platform log, opens the seal with its device key and checks that the two records name the record, the owner, the
+versions `base_version` and `base_version + 1` and one subscription kind this release knows; then the row is kept as its own pending renewal, in the table of that kind, and written by
 §10.6 (which also settles a record that changed meanwhile).
 When the row is gone it confirms with how it ended -
 `written`, `gone`, `superseded` - (`POST /v1/device/renewal-handovers/confirm`).
@@ -5131,9 +5140,11 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 (`identity_id`: reconnect a listed account of the requesting user); without it the device updates the primary record
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
 record (`PUT /v1/device/github-identities/{id}`).
+The primary record it read when it decided this is the only one it replaces: when another connection stored another record there meanwhile, the first write is refused already (`upstream_error`) and that record stays (`credentials.cache.ReadFirst`).
 `release_wg` (ADR-636: a connection made in the waiting card of a
 task or with `agent-platform github connect --release-wg`) adds that workgroup to the stored record's release `use.wgs`, next to the release a
 reconnect of the same account carries over (`connect_store._release`, at most 50 workgroups).
+A reconnect over a version this device refuses, for example one older than the version it holds, carries over neither the release nor the signing key: the owner may have withdrawn that release since (`cache.replaceable`, the same read as a login of a subscription).
 With `org_id` (only accepted by the hub from an admin of that
 organization; the device checks the admin role in the verified log again) only the operator's organization is
 served (`OPERATOR_GITHUB_ORG`, below): for any other organization the device ends the request

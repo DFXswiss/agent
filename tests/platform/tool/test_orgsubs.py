@@ -744,8 +744,10 @@ def test_a_refused_address_does_not_stop_a_move_back(
     account: Account, monkeypatch: pytest.MonkeyPatch, *, stopped: bool
 ) -> None:
     """Review 1 of #4243: the other subscriptions move first, then the refusal names the one whose address is still due
-    and the command that stores it. A failure that stops the job names it as well."""
+    and the command that stores it. A failure that stops the job names it as well. A record that moved still says that
+    it left the person's own sessions without a login, also when its address is due (Review 1 of #4261)."""
     other = _beyond(account, monkeypatch)
+    account.hub.older_device = True
     first, second = sorted([account.own("a@example.com"), account.own("b@example.com")])
     moved = orgsubs.transfer(account, _domain_args(account), None)  # type: ignore[arg-type]
     call = account.hub.call
@@ -765,6 +767,7 @@ def test_a_refused_address_does_not_stop_a_move_back(
     assert not {"orgs", "cause", "failed"} & set(fields)
     named = [(item["id"], item["state"]) for item in cast(Any, fields["moved"])]
     assert named == [(record_id, "done") for record_id in ([first] if stopped else [first, second])]
+    assert all(item["own_sessions"] is False for item in cast(Any, fields["moved"]))
     assert _own_ids(account) == ({first} if stopped else {first, second})
     assert [rid for rid, _body in account.hub.address_puts] == ([] if stopped else [second])
     if stopped:

@@ -386,6 +386,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "No subscription is stored without its account's e-mail address, and nothing names it here: run the command "
         "again with `--email <address>`, the address the account signs in with. Nothing was sent."
     ),
+    ("invalid_argument", "token_expiry"): (
+        "A token of a Claude subscription names no expiry: run the command again without `--expires-at`. Nothing was "
+        "sent."
+    ),
     ("invalid_argument", "login_unnamed"): (
         "Neither the provider nor this computer's Claude Code names the e-mail address of its login, and no "
         "subscription is stored without it: sign Claude Code in again (`claude`, then `/login`), then run the command "

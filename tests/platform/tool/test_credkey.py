@@ -19,8 +19,9 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.subaddress import open_owner_address
 from agent_runner.crypto.wrap import unwrap_key
+from agent_runner.model import operator
 from agent_runner.quota import program_account
-from agent_runner.subscription_kinds import SUBSCRIPTIONS
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from tests.platform.kind_cases import ROOT, body_of, each_kind, own_mailboxes
 
 from .conftest import Tool, pair_user
@@ -253,6 +254,66 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     for text in (*stored().values(), json.dumps(after)):
         assert REFUSED_TOKEN not in text
         assert REFUSED_KEY not in text
+
+
+@each_kind()
+def test_a_token_entered_by_hand_is_the_primary_login(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """`credentials set-subscription --family <provider>` for every provider: a token that names no address needs
+    `--email`, else nothing is sent (ADR-1892 section 6e), and the stored one replaces the login under its ID."""
+    family = BY_KIND[subscription_kind].family
+    argv = ("credentials", "set-subscription", "--family", family)
+    for named, reason in (((), "email_required"), (("--email", "nobody"), "email")):
+        code, refused = tool.run(*argv, *named, stdin=STORED_TOKEN)
+        assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", reason)
+    named = ("--email", "seat@example.com")
+    assert tool.run(*argv, *named, stdin="has space")[1]["error"] == "invalid_argument"
+    assert hub.credentials == {}
+    code, answer = tool.run(*argv, *named, stdin=STORED_TOKEN)
+    assert (code, answer["kind"], answer["stored"], answer["version"]) == (0, subscription_kind, True, 1), answer
+    record = hub.credentials[(account.id, subscription_kind)]["record"]
+    body = parse_json(open_credential(account.cred_keys[1], record, account.identity.sig_public()))
+    assert isinstance(body, dict)
+    assert (body["token"], body["email"], "expires_at" in body) == (STORED_TOKEN, "seat@example.com", False)
+    assert credentials.valid_body(subscription_kind, body)
+    again = tool.run(*argv, *named, stdin=STORED_TOKEN + "b")[1]
+    assert again["version"] == 2
+    assert hub.credentials[(account.id, subscription_kind)]["record"]["header"]["id"] == record["header"]["id"]
+    assert STORED_TOKEN not in json.dumps([answer, again])
+
+
+@each_kind()
+@pytest.mark.parametrize("sealed", [True, False])
+def test_a_token_entered_by_hand_keeps_whom_a_named_login_serves(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, *, sealed: bool
+) -> None:
+    """The token takes over the name, the note and the use of the login it replaces, so the owner's sessions get it as
+    before. A named record without a use may be one its owner only measures: the token releases it to nobody."""
+    use = {"use": {"pool": False, "orgs": [account.id]}} if sealed else {}
+    held = {**{name: value for name, value in primary_body(subscription_kind).items() if name != "use"}, **use}
+    seal(hub, account, subscription_kind, held)
+    before = operator.serves_owner(account.id, subscription_kind, held)
+    family = BY_KIND[subscription_kind].family
+    argv = ("credentials", "set-subscription", "--family", family, "--email", "seat@example.com")
+    code, answer = tool.run(*argv, stdin=STORED_TOKEN)
+    assert (code, answer["version"]) == (0, 2), answer
+    record = hub.credentials[(account.id, subscription_kind)]["record"]
+    body = parse_json(open_credential(account.cred_keys[1], record, account.identity.sig_public()))
+    assert isinstance(body, dict)
+    kept = {name: body[name] for name in credentials.KEPT if name in body}
+    assert kept == {name: held[name] for name in credentials.KEPT if name in held}
+    assert (body["token"], "use" in body) == (STORED_TOKEN, sealed)
+    assert operator.serves_owner(account.id, subscription_kind, body) is before
+    assert before or not sealed
+
+
+def test_a_token_that_names_no_expiry_takes_none(tool: Tool, hub: HubFake, account: User) -> None:
+    argv = ("credentials", "set-subscription", "--family", "claude", "--email", "seat@example.com")
+    code, refused = tool.run(*argv, "--expires-at", "2026-12-31T12:00:00.000Z", stdin=STORED_TOKEN)
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "token_expiry")
+    assert "without `--expires-at`" in refused["next"]
+    assert hub.credentials == {}
 
 
 @pytest.mark.parametrize("token", [None, STORED_TOKEN])

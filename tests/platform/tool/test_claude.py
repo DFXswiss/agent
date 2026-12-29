@@ -940,6 +940,25 @@ def test_an_own_record_removed_meanwhile_is_compared_again(
     assert stored_body(hub, account)["token"] == TOKEN + "b"
 
 
+def test_a_primary_record_stored_meanwhile_is_not_written_over(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first comparison found no primary record: one that is there at the next was never the one this login was
+    meant for, so nothing is written over it (`credentials.ReadFirst`, shared by the comparisons)."""
+    held = _own(hub, account)
+    other = {"token": "other-" + "o" * 30, "email": "other@example.com", "kind": "login_token"}
+
+    def write() -> None:
+        if state_of(hub).records.pop(held, None) is not None:
+            seal(hub, account, claude.KIND, other)
+
+    _meanwhile(monkeypatch, write)
+    tool.claude_keychain(login(token=TOKEN + "b"))
+    code, document = tool.run("claude", "sync")
+    assert (code, document["error"], document["hub_error"]) == (1, "hub_refused", "version_conflict")
+    assert stored_body(hub, account) == other
+
+
 def test_an_own_record_that_keeps_changing_ends_with_the_conflict(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1342,6 +1361,40 @@ def test_the_address_of_a_deleted_record_does_not_name_the_one_created_again(
     assert (state_of(hub).puts, state_of(hub).address_puts) == ([], [])
     assert stored_body(hub, account)["token"] == TOKEN
     assert len(lists) == (2 if moment[0] == 1 else 4)  # a changed record is compared again from the start
+
+
+@pytest.mark.parametrize("same", [False, True])
+def test_a_primary_record_stored_while_an_own_one_moved_is_not_written_over(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch, *, same: bool
+) -> None:
+    """The first comparison found no primary record and ended early, because an own record changed while its address
+    was read. Another device stored a primary one meanwhile: the next comparison writes nothing over it, and says that
+    the login is unchanged when that record holds the same one."""
+    held = _known_by_the_hub(hub, account, "login_token")
+    renewed = {"token": "another-" + "a" * 30, "email": None, "kind": "login_token"}
+    moved = sealed(hub, account, renewed, record_id=held)
+    primary = {"token": TOKEN if same else "other-" + "o" * 30, "email": "other@example.com", "kind": "login_token"}
+    lists: list[int] = []
+    read = subscriptions.listing
+
+    def listing(*args: Any, **options: Any) -> Any:
+        lists.append(len(lists) + 1)
+        answer = read(*args, **options)
+        if len(lists) == 2:  # the one the addresses are read from, after the own records were opened
+            state_of(hub).records[held]["record"] = moved
+            seal(hub, account, claude.KIND, primary)
+        return answer
+
+    monkeypatch.setattr(subscriptions, "listing", listing)
+    tool.claude_keychain(login())
+    code, document = tool.run("claude", "sync")
+    if same:
+        assert (code, document["stored"], document["reason"]) == (0, False, "unchanged"), document
+    else:
+        assert (code, document["error"], document["hub_error"]) == (1, "hub_refused", "version_conflict"), document
+    assert len(lists) == 2  # compared again, now with the primary record
+    assert stored_body(hub, account) == primary
+    assert state_of(hub).records[held]["record"] == moved
 
 
 def test_a_hub_that_does_not_compare_the_signature_stores_nothing(

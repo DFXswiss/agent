@@ -358,13 +358,16 @@ PLACED_CHECK = "ci.placed_check"
 MEASURING = "ci.measuring"
 """Announced by a device with a CI area: it hosts the VMs of the measuring runs the hub places on it (ADR-2852,
 `features`; `agent_runner.ci.measuring.FEATURE`)."""
-CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.revocation")
+CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.program_renewal", "central.revocation")
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
 `agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
-`mailbox.check`), the measurement and renewal of subscriptions, and the revocation of the GitHub tokens the runner
-devices minted (`agent_runner.central.minted`). A capability of the release, announced by every runner of it: the hub
-gives a device those functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so
-the announcement alone makes no device a central executor (ADR-820 section 3)."""
+`mailbox.check`), the measurement and renewal of subscriptions, the pending renewals of either kind a runner device
+hands over (`agent_runner.central.renewals`; an executor without `central.program_renewal` takes every one for the
+first kind, so the hub hands it none of the second, `agent_hub.central.renewals`), and the revocation of the GitHub
+tokens the runner devices minted (`agent_runner.central.minted`). A capability of the release, announced by every
+runner of it: the hub gives a device those functions only while a valid central certificate names it
+(`agent_hub.central.store.serving`), so the announcement alone makes no device a central executor (ADR-820 section
+3)."""
 RELAY_FEATURES = ("central.relay", "central.secrets")
 """The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
 by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and
