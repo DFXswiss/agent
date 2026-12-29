@@ -39,4 +39,3 @@ shard-times.json
 # an entry before it is whole (`scripts/list_entries.py`)
 docs/platform/test-results/*.new
 docs/platform/measurements/response-times/*.new
-/runs/
