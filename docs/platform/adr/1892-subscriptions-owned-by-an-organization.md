@@ -118,6 +118,7 @@ Their only readers are the organization's devices; an admin wraps each epoch but
 ### 4. Transfer
 
 - `POST /v1/orgs/{org}/subscription-transfers` (admin of `org`, switch on) records a job with the IDs of the caller's own further subscriptions it moves and the filter text, for example `domain=dfx.ag`; it moves nothing itself.
+  *Amended 2026-12-29 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "The login of the own sessions moves for both programs (2026-12-29)"): the caller's primary record of either program moves by its ID and comes back the same way.*
 - The caller's client (`agent-platform subscriptions transfer --org <org> --domain dfx.ag`) opens each of its own further subscriptions, keeps those whose address ends in the domain, and for each one seals the same body again under the organization's current `OCK` epoch with the same record ID and the next version.
 - `PUT /v1/orgs/{org}/subscription-transfers/{job}/items/{id}` stores one such record in one transaction: the row of `hub.credential` changes owner and kind of owner, the mirrors that name the owner change with it, the item becomes `done`, and the change notices reach the organization's holders.
 - No new login is needed: the tokens and the mailbox are the same bytes under another key.
