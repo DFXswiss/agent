@@ -244,7 +244,7 @@ def register(tree: Tree) -> None:
         writes=True,
         example="agent-platform workflow-run start --repo <owner>/<name> --workflow platform-web.yml --branch develop",
         words=WORDS,
-        then="agent-platform workflow-run show <request>",
+        then="agent-platform workflow-run show <request_id>",
     )
     asked.add_argument("--repo", required=True, help="the repository, <owner>/<name>")
     asked.add_argument("--workflow", required=True, help="the workflow's file name below .github/workflows")
@@ -258,7 +258,7 @@ def register(tree: Tree) -> None:
         writes=True,
         example="agent-platform workflow-run rerun --repo <owner>/<name> --run <run_id>",
         words=WORDS,
-        then="agent-platform workflow-run show <request>",
+        then="agent-platform workflow-run show <request_id>",
     )
     again.add_argument("--repo", required=True, help="the repository, <owner>/<name>")
     again.add_argument("--run", required=True, help="the ID of the run (`workflow-run list` shows it)")
@@ -287,7 +287,7 @@ def register(tree: Tree) -> None:
         "show",
         _show,
         "one request: queued, claimed, sent, refused or unsettled, its reason and the run it made",
-        example="agent-platform workflow-run show <request>",
+        example="agent-platform workflow-run show <request_id>",
         words=WORDS,
     )
     shown.add_argument("request", help="the ID of the request")
