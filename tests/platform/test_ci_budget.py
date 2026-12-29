@@ -844,12 +844,12 @@ def budget_step(files: dict[str, Any]) -> dict[str, Any]:
 
 def test_the_figures_of_the_budget_step_follow_from_the_inventory(files: dict[str, Any]) -> None:
     """The limit is 600 s less the margin; the other work is 13 s for a dispatch and the merge queue (the gate's
-    dispatch) and 71 s for a push (10 + 29 + 32 on staging); static counts its figure where its run cannot be read, 2 s
+    dispatch) and 79 s for a push (10 + 29 + 40 on staging); static counts its figure where its run cannot be read, 2 s
     measured for a dispatch, the same figure applied to the merge queue, which is off and so has no measurement of its
     own, and its estimate of 5 s for a push. A new measurement moves them, each event kind on its own line."""
     dispatch = (other_work(("pull_request",)), static_work(("pull_request",)))
     push = (other_work(PUSHES), static_work(PUSHES))
-    assert (LIMIT_SECONDS, dispatch, push) == (540, (13, 2), (71, 5))
+    assert (LIMIT_SECONDS, dispatch, push) == (540, (13, 2), (79, 5))
     step = budget_step(files)
     assert step["run"].startswith(
         f"limit={LIMIT_SECONDS}\nother={dispatch[0]}\nstatic={dispatch[1]}\n"
@@ -937,12 +937,12 @@ def _run_budget_step(
 @pytest.mark.parametrize(
     ("event", "own", "static", "total", "warns"),
     [
-        # 13 s of other work for a dispatch and the merge queue, 71 s for a push; static read from its run
+        # 13 s of other work for a dispatch and the merge queue, 79 s for a push; static read from its run
         ("workflow_dispatch", "427", "100", 540, False),
         ("workflow_dispatch", "428", "100", 541, True),
         ("merge_group", "428", "100", 541, True),
-        ("push", "369", "100", 540, False),
-        ("push", "370", "100", 541, True),
+        ("push", "361", "100", 540, False),
+        ("push", "362", "100", 541, True),
         # the longest measurement of each job of an update, 511 s of this run, 2 s of static and 13 s of the gate: 526 s
         ("workflow_dispatch", "511", "2", 526, False),
     ],
@@ -977,7 +977,7 @@ def test_an_unread_static_run_counts_with_its_figure(
     assert f"platform-static {figure} s (its figure of the inventory; its run of this head could not be read)" in (
         result.stdout
     )
-    other = 71 if event == "push" else 13
+    other = 79 if event == "push" else 13
     assert f": {300 + figure + other} s of the 600 s of the event" in result.stdout
 
 

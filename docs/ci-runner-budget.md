@@ -36,7 +36,7 @@ They also did not have the check of the subscription kinds ([ADR-3383](platform/
 Counted in full with its estimate it takes the sum over the warning of `check`, but not over the budget.
 With the longest cold run of `web checks and release build` since that job uses the cached environment, the sum stays below the warning too.
 The figure of `web checks and release build` in it comes from a run before that job used the cached environment, and it stays because a shorter measurement lowers a figure only when the job itself changed in kind.
-The figure of `gate` comes from a run its former time limit of 32 s ended before a verdict, so a run that judges to the end can replace it.
+The figure of `gate` comes from the second attempt of its run, which the gate's former time limit ended before a verdict, so a run that judges to the end can replace it.
 The sum of a push is partly estimated, because its jobs changed after their last measured push run ([ADR-2775](platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 
 ## Seconds per job
