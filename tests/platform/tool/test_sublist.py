@@ -502,11 +502,11 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
 
 
 @pytest.mark.parametrize("unknown", [("compared", "expected_sig"), ("compared",)])
-def test_a_write_over_one_state_alone_goes_without_what_an_older_hub_does_not_know(unknown: tuple[str, ...]) -> None:
-    """The newest field goes first: a hub that compares the signature but no other record still compares it."""
+def test_a_write_over_one_state_alone_never_goes_without_the_signature(unknown: tuple[str, ...]) -> None:
+    """A hub that compares the signature but no other record still compares it; one that does not compare the signature
+    either could replace another record of the same ID and version, so nothing is asked of it without."""
     signed = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c"}
     put = {**signed, "compared": {"id": RECORD, "version": 1, "sig": "d"}}
-    bare = {"record": put["record"], "expected_version": 3}
     account = at({("PUT", BY_ID): {"version": 4}})
     assert sublist.store(account, RECORD, put) == {"version": 4}
     assert account.bodies == [put]
@@ -519,8 +519,14 @@ def test_a_write_over_one_state_alone_goes_without_what_an_older_hub_does_not_kn
             return answer
 
     older = cast(Any, Before({("PUT", BY_ID): {"version": 4}}))
-    assert sublist.store(older, RECORD, put) == {"version": 4}
-    assert older.bodies == ([put, signed, bare] if "expected_sig" in unknown else [put, signed])
+    if "expected_sig" in unknown:
+        with pytest.raises(PlatformError) as outdated:
+            sublist.store(older, RECORD, put)
+        assert outdated.value.fields == {"reason": sublist.SIGNATURE_OUTDATED}
+        assert ("hub_refused", sublist.SIGNATURE_OUTDATED) in NEXT_FOR_REASON
+    else:
+        assert sublist.store(older, RECORD, put) == {"version": 4}
+    assert older.bodies == [put, signed]
 
 
 def test_a_removal_names_the_kind_the_hub_names() -> None:
