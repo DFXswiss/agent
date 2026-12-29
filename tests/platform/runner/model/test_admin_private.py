@@ -27,6 +27,8 @@ from ..credentials.subscription_kit import without_program_records
 
 OWNER = "01a269d0-0000-7000-8000-000000000006"
 OTHER = "01a269d0-0000-7000-8000-000000000016"
+OWN = operator.own(OWNER)
+"""The own sessions of the owner, which every session of that person is served for (ADR-1882)."""
 PRIVATE = "01a269d0-0000-7000-8000-000000000007"
 ADMINED = "01a269d0-0000-7000-8000-000000000008"
 MEMBER_ONLY = "01a269d0-0000-7000-8000-000000000009"
@@ -97,8 +99,8 @@ def test_only_with_the_hubs_switch() -> None:
         )
 
     # every session of the private organization, a subagent as well - not only the hosted orchestrator's main session
-    assert asyncio.run(served(ON, 1)) == {PRIVATE, ADMINED}
-    assert asyncio.run(served({"subscriptions": {"api": 8}}, 1)) == {PRIVATE}
+    assert asyncio.run(served(ON, 1)) == {OWN, PRIVATE, ADMINED}
+    assert asyncio.run(served({"subscriptions": {"api": 8}}, 1)) == {OWN, PRIVATE}
 
 
 # --- the central relay ---
@@ -327,12 +329,12 @@ def test_the_daemons_desired_state_is_read_when_none_is_given(monkeypatch: pytes
     context = _daemon(monkeypatch, ON)
     assert hosted.private_served(context, PRIVATE, OWNER) == {ADMINED}
     session = SimpleNamespace(id="s", parent_id="p", depth=1, org_id=PRIVATE, owner_id=OWNER)
-    assert asyncio.run(hosted.of_session(context, session)) == {PRIVATE, ADMINED}
+    assert asyncio.run(hosted.of_session(context, session)) == {OWN, PRIVATE, ADMINED}
     item = SimpleNamespace(session_id="s", parent_session_id="p", depth=1, org_id=PRIVATE, owner_id=OWNER)
     # the environment's desired state wins over the daemon's: off there, nothing is added
     env = SimpleNamespace(context=context, desired={"subscriptions": {"api": 8}})
-    assert asyncio.run(hosted.of_desired(env, item)) == {PRIVATE}
-    assert asyncio.run(hosted.of_desired(SimpleNamespace(context=context, desired=ON), item)) == {PRIVATE, ADMINED}
+    assert asyncio.run(hosted.of_desired(env, item)) == {OWN, PRIVATE}
+    assert asyncio.run(hosted.of_desired(SimpleNamespace(context=context, desired=ON), item)) == {OWN, PRIVATE, ADMINED}
 
 
 def test_without_a_verified_log_nothing_is_added() -> None:

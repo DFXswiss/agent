@@ -78,7 +78,7 @@ import {
   sealingKey,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
-import { hasWords, isUseOf, MAX_ORGS, soleUse, type SubscriptionUse } from './use';
+import { hasWords, isUseOf, MAX_ORGS, servesOwn, soleUse, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -1050,12 +1050,14 @@ async function changeKeys(
 }
 
 /** The mirror of the sealed use a write sends: the use the body names; a person's record without one serves nobody (the
- *  empty use), an organization's without one keeps the mirror the hub holds. */
+ *  empty use), an organization's without one keeps the mirror the hub holds. `own`: this write newly gives the record
+ *  the own sessions, which a hub from before that use then refuses instead of storing it. */
 export function mirrorOfUse(
   body: Readonly<Record<string, unknown>>,
   org: string | undefined,
-): { readonly use?: SubscriptionUse } {
-  if (isUse(body.use)) return { use: body.use };
+  own = false,
+): { readonly use?: SubscriptionUse & { readonly own?: true } } {
+  if (isUse(body.use)) return { use: own ? { ...body.use, own: true } : body.use };
   return org === undefined ? { use: { pool: false, orgs: [] } } : {};
 }
 
@@ -1131,6 +1133,7 @@ async function changeOnce(
   // from the same step, and a use that is set again also stores it for the ones it was released to before
   // - the user itself, the use for the own sessions, is no organization
   const added = use.orgs.filter((item) => !before.includes(item) && item !== userId);
+  const own = org === undefined && servesOwn(use, userId) && !before.includes(userId);
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
   // the user's primary record of either provider: a changed login is a new one to the hub (`writePrimary`)
@@ -1155,7 +1158,10 @@ async function changeOnce(
     // only over the record that was opened: one deleted and created again may have its ID and its version
     const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
     if (byKind) await writePrimary(context, kindOfProvider(provider), put, sig, same);
-    else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, same, { version, sig, ...compared(only) });
+    else {
+      const mirror = mirrorOfUse(body, org, own);
+      await writeById(context, id, { ...put, ...mirror }, same, { version, sig, ...compared(only) });
+    }
     return true;
   } catch (error) {
     if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
