@@ -72,7 +72,7 @@ CARRIED = object()
 def time_of(header: Mapping[str, Any]) -> object:
     """The time `Resigner.key` compares for the record of `header`: its `ts`, `CARRIED` for a subscription (module
     docstring)."""
-    return CARRIED if header.get("kind") in SUBSCRIPTION_KINDS else header.get("ts")
+    return CARRIED if str(header.get("kind")) in SUBSCRIPTION_KINDS else header.get("ts")
 
 
 def left(error: PlatformError) -> bool:
