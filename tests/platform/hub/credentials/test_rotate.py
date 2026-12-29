@@ -17,6 +17,7 @@ from agent_hub.models import candidate_rows
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.credentials.support import Desk, Json
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.kind_cases import each_kind
 
 NO_CONTRACT = {"contract": False}
 ROOT = Path(__file__).resolve().parents[4]
@@ -130,22 +131,25 @@ def test_rotation_replaces_epoch_wraps_and_records(desk: Desk, published: Memory
     assert desk.put(writer, later, 1).json() == {"error": "epoch_stale"}
 
 
-def test_a_record_stored_again_is_not_replaced(desk: Desk) -> None:
-    """A record deleted and created again has the same ID and version: a rotation that names the signature it opened is
-    refused as a whole, one that names the stored signature passes."""
+@each_kind()
+@pytest.mark.parametrize("same_id", [True, False], ids=["same-id", "another-id"])
+def test_a_login_stored_again_is_not_replaced(desk: Desk, subscription_kind: str, same_id: bool) -> None:
+    """A login deleted and stored again has the same version, and may have the same ID: a rotation that names the
+    signature it opened is refused as a whole, one that names the stored signature passes."""
     writer = desk.scene.writer
-    opened = desk.record(writer, "github")
+    opened = desk.record(writer, subscription_kind)
     assert desk.put(writer, opened, 0).status_code == 200
-    assert writer.browser.delete("/v1/me/credentials/github").status_code == 200
-    again = desk.record(writer, "github", record_id=opened["header"]["id"])
+    assert writer.browser.delete(f"/v1/me/credentials/{subscription_kind}").status_code == 200
+    again = desk.record(writer, subscription_kind, record_id=opened["header"]["id"] if same_id else None)
     assert desk.put(writer, again, 0).status_code == 200
-    assert (again["header"]["id"], again["header"]["version"]) == (opened["header"]["id"], opened["header"]["version"])
+    assert (again["header"]["id"] == opened["header"]["id"], again["header"]["version"]) == (same_id, 1)
     assert again["sig"] != opened["sig"]
-    body = {"epoch": 2, "wraps": _wraps(desk, writer), "records": _rotated(desk, writer, {"github": opened})}
     path, before = "/v1/me/credentials/rotate", _snapshot(desk, writer)
 
     def named(record: Json) -> Json:
-        return {**body, "replaced": [{"id": record["header"]["id"], "sig": record["sig"]}]}
+        rotated = _rotated(desk, writer, {subscription_kind: record})
+        replaced = [{"id": record["header"]["id"], "sig": record["sig"]}]
+        return {"epoch": 2, "wraps": _wraps(desk, writer), "records": rotated, "replaced": replaced}
 
     refused = writer.browser.post(path, json=named(opened))
     assert (refused.status_code, refused.json()) == (409, {"error": "version_conflict"})

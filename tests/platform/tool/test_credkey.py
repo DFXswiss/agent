@@ -70,9 +70,7 @@ def seal(
     """A stored record of `user` (by default written by the user under `CK_1`, now)."""
     signed = ts or now_ms_text()
     named = record_id or uuid7()
-    header = new_header(
-        id=named, owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=signed
-    )
+    header = new_header(id=named, owner=user.id, kind=kind, version=1, epoch=epoch, author=author or user.id, ts=signed)
     record = seal_credential(key or user.cred_keys[1], header, body_json(body), (signer or user.identity).sig)
     hub.credentials[(user.id, kind)] = {"record": record, "version": 1}
 

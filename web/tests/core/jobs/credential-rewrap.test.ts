@@ -439,30 +439,37 @@ describe('rotateCredentialKey', () => {
     expect(parseJson(await openCredential(key, record!, t.me.identity.sigPublic()))).toEqual(LOGIN_TOKEN);
   });
 
-  it('never writes over a login stored again meanwhile, and rotates at a hub that does not compare', async () => {
-    const t = await credWorld();
-    const first = await seed(t, 'openai_subscription', PROGRAM_LOGIN);
+  it.each([
+    ['claude_subscription', SUBSCRIPTION],
+    ['openai_subscription', PROGRAM_LOGIN],
+  ])('never writes over a login stored again meanwhile, and rotates at an older hub (%s)', async (kind, login) => {
+    const served = async () => {
+      const world = await credWorld();
+      world.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: world.hub.records.get(kind)!.record }));
+      return world;
+    };
+    const t = await served();
+    const first = await seed(t, kind, login);
     await unassign(t);
-    const next = { ...PROGRAM_LOGIN, token: 'test-program-login-not-real-0203' };
+    const next = { ...login, token: 'test-program-login-not-real-0203' };
     let again: unknown = null;
     t.client.on('POST /v1/me/credentials/rotate', async (body) => {
       // deleted and stored again since it was read: the same ID and the same version, another login
-      again ??= await seed(t, 'openai_subscription', next);
+      again ??= await seed(t, kind, next);
       const { replaced } = body as { replaced: { sig: string }[] };
-      if (replaced[0]!.sig !== t.hub.records.get('openai_subscription')!.record.sig)
-        throw new HubError('version_conflict', 409);
+      if (replaced[0]!.sig !== t.hub.records.get(kind)!.record.sig) throw new HubError('version_conflict', 409);
       return t.hub.rotate(body as never);
     });
     await expect(rotateCredentialKey(t.context)).rejects.toMatchObject({ code: 'version_conflict' });
-    expect(t.hub.records.get('openai_subscription')!.record).toBe(again);
+    expect(t.hub.records.get(kind)!.record).toBe(again);
     expect(await rotateCredentialKey(t.context)).toMatchObject({ status: 'rotated', records: 1 });
     const sent = t.client.of('POST /v1/me/credentials/rotate').map((call) => call.body as { replaced?: unknown });
     expect(sent.map((body) => body.replaced)).toEqual([
       [{ id: (first.header as { id: string }).id, sig: first.sig }],
       [{ id: (first.header as { id: string }).id, sig: (again as unknown as { sig: string }).sig }],
     ]);
-    const u = await credWorld();
-    await seed(u, 'openai_subscription', PROGRAM_LOGIN);
+    const u = await served();
+    await seed(u, kind, login);
     await unassign(u);
     u.client.on('POST /v1/me/credentials/rotate', (body) => {
       if ('replaced' in (body as object)) throw new HubError('request_invalid', 400, { pointers: [''] });

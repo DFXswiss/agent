@@ -1143,8 +1143,8 @@ def rotate(
     """Rotate the owner's `CK` and re-encrypt every record atomically (module docstring); `author` signs the records
     and the wraps when it is not the owner (the owner's own-identity agent, ADR-082 section 9.5). `replaced`: the
     signature of each stored record the caller opened, by the record's ID: a record deleted and created again
-    meanwhile has the same ID and may have the same version, and is `version_conflict`. A record it does not name is
-    compared by its version alone (a client from before the field)."""
+    meanwhile has the same ID and may have the same version, and is `version_conflict`, as is one stored again under
+    another ID. A record it does not name is compared by its version alone (a client from before the field)."""
     from agent_hub.subscriptions import accounts  # noqa: PLC0415 - the subscriptions area imports this module
 
     writer = author or owner
@@ -1176,6 +1176,8 @@ def rotate(
         if previous is None or checked["version"] != previous[1] + 1:
             raise HubError("version_conflict")
         if checked["id"] != str(previous[0]):
+            if checked["id"] in opened:  # it was opened, and stored again under another ID since
+                raise HubError("version_conflict")
             raise HubError("request_invalid", detail={"pointers": ["/records"]})
         if another(opened.get(str(previous[0])), previous[2]):
             raise HubError("version_conflict")
