@@ -67,7 +67,7 @@ from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, outcome, refusals, renewal, unopened
+from agent_runner.quota import account, need, outcome, reading, refusals, renewal, unopened
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import (
     MAX_RETRY_AFTER_S,
@@ -145,6 +145,8 @@ class SubscriptionPoller:
     """Owner -> (record version, `account_ref` of its token), HOT-39."""
     facts: dict[str, tuple[int, str, need.Facts]] = field(default_factory=dict)
     """Owner -> (record version, record ID, what the judgement of its need reads)."""
+    copies: dict[str, tuple[int, Mapping[str, Any]]] = field(default_factory=dict)
+    """Owner -> (record version, the sealed record the last read was made of), which every item names (`reading`)."""
     renewer: renewal.Renewer | None = None
 
     def line(self, text: str) -> None:
@@ -216,11 +218,13 @@ class SubscriptionPoller:
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.desired = desired
+        reading.begin_round(self.context, now)
         polled = await self.eligible(desired, now)
         for owner in [name for name in self.owners if name not in {o for o, _ in polled}]:
             del self.owners[owner]
             self.refs.pop(owner, None)
             self.facts.pop(owner, None)
+            self.copies.pop(owner, None)
         need.watch_for(self.context, "primary").keep({known[1] for known in self.facts.values()})
         await self.write_moved({owner for owner, _ in polled}, now)
         for owner, version in polled:
@@ -232,6 +236,7 @@ class SubscriptionPoller:
                 continue  # measured once the address round judged this version
             if state.polled_version is None and now < state.limited_until:  # another record within the demanded wait
                 state.polled_version, state.next_at = version, state.limited_until
+                await self._begin(owner)
                 await self.failed(owner, outcome.RATE_LIMITED, now, version)
                 continue
             known = state.polled_version == version or now < state.limited_until  # else a new login: read at once
@@ -291,13 +296,24 @@ class SubscriptionPoller:
         """Another version or record than `item` is cached now (the renewal read it at the hub)."""
         return await self._login(item.owner) != (item.id, item.version)
 
+    async def _begin(self, owner: str) -> None:
+        """The read of the owner's cached record begins (`quota.reading`)."""
+        reading.begin(self.context)
+        current = await self._cached(owner)
+        if current is None:
+            self.copies.pop(owner, None)
+        else:
+            self.copies[owner] = (current.version, current.record)
+
     async def _token(self, owner: str) -> tuple[int, str | None]:
         """The version of the opened record, which a login may have made newer than the one this read began with, and
         its token. What the judgement of its need reads is taken from the same body, so an answer about this token
         never lacks its need."""
         try:
-            async with cache.opened_header(self.context, owner, KIND) as (header, body):
+            async with cache.opened_copy(self.context, owner, KIND) as (record, body):
+                header = record["header"]
                 version = int(header["version"])
+                self.copies[owner] = (version, record)
                 self.facts[owner] = (version, str(header["id"]), need.facts(body, {"header": header}))
                 return version, owner_secret(KIND, body)
         except cache.CredentialUnavailable as exc:
@@ -313,6 +329,7 @@ class SubscriptionPoller:
     async def poll(self, owner: str, state: OwnerState, now: float, version: int) -> None:
         state.next_at = now + POLL_S
         self._begins(state, version)
+        await self._begin(owner)
         try:
             version, token = await self._token(owner)
         except cache.CredentialUnavailable:
@@ -331,6 +348,8 @@ class SubscriptionPoller:
                 state.refused_version, state.tries = None, 0
                 await self.poll(owner, state, now, version)
                 return
+            again = None if state.record_id is None else need.again_at(self.context, state.record_id, version, now)
+            state.next_at = state.next_at if again is None else min(state.next_at, again)
             await self.failed(owner, outcome.NO_LOGIN, now, version)
             return
         headers = {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA, "Accept": "application/json"}
@@ -424,7 +443,8 @@ class SubscriptionPoller:
     async def failed(self, owner: str, cause: str, now: float, version: int) -> None:
         """Tell a hub that takes it why this read of the record at `version` gave no reading (`quota.outcome`)."""
         if outcome.accepted(self.desired):
-            await self.enqueue(outcome.failure({"owner_id": owner}, cause, now), version)
+            at = reading.at(self.context, now)
+            await self.enqueue(outcome.failure({"owner_id": owner}, cause, at), version)
 
     async def refused(self, owner: str, state: OwnerState, status: int, now: float, *, version: int) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "need" and "renewal")."""
@@ -467,7 +487,8 @@ class SubscriptionPoller:
 
     async def unavailable(self, owner: str, state: OwnerState, now: float, version: int, *, refused: bool) -> None:
         state.settled_at, state.tries = now, 0
-        item = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
+        at = time_text(reading.at(self.context, now))
+        item = {"owner_id": owner, "unavailable": True, "fetched_at": at}
         await self.enqueue(await self.with_need(owner, version, item, now, refused=refused, read=False), version)
 
     async def report(
@@ -478,7 +499,8 @@ class SubscriptionPoller:
         account_ref: str | None = None,
         version: int | None = None,
     ) -> None:
-        item: dict[str, Any] = {"owner_id": owner, "windows": windows, "fetched_at": time_text(now)}
+        at = time_text(reading.at(self.context, now))
+        item: dict[str, Any] = {"owner_id": owner, "windows": windows, "fetched_at": at}
         if account_ref is not None and version is not None:
             item.update(account.naming(self.desired, account_ref, version))
         if version is not None:
@@ -531,8 +553,10 @@ class SubscriptionPoller:
             if not read[1].empty:
                 self.facts[owner] = (opened, record_id, read[1])
                 return True
+            self.copies[owner] = (opened, read[0].record)
         if wanted is not None:
-            report = {"owner_id": owner, "unavailable": True, "fetched_at": time_text(now)}
+            at = time_text(reading.at(self.context, now))
+            report = {"owner_id": owner, "unavailable": True, "fetched_at": at}
             if await self.enqueue(report | self._named(wanted, record_id), opened):
                 self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
         return False
@@ -571,6 +595,9 @@ class SubscriptionPoller:
         if sync is None:
             return False
         owner = str(item["owner_id"])
+        copied = self.copies.get(owner)
+        if copied is not None and version in (None, copied[0]):
+            item = {**item, **reading.copy_of(self.desired, copied[1])}
         state = self.owners.get(owner)
         read = None if version is None or state is None or state.record_id is None else (state.record_id, version)
         async with store_session(self.context.pool) as conn, conn.transaction():

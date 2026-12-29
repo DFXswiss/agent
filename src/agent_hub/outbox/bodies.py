@@ -620,6 +620,14 @@ class QuotaNeed(Strict):
         return self
 
 
+class QuotaCopy(Strict):
+    """The very record a device measured (ADR-1892 section 6d): its ID and its signature, which no other stored version
+    of any record has (`agent_hub.subscriptions.outcomes.of_former`)."""
+
+    id: Uuid7
+    sig: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]
+
+
 class QuotaBody(Strict):
     """`quota`: the windows of one owner as fetched by the device (each window at most once), or `unavailable: true`
     without windows when the usage endpoint refused the owner's token (KOR-05); either form may carry the latest
@@ -655,11 +663,16 @@ class QuotaBody(Strict):
     """A subscription login of the second agent program (owner decision of 2026-12-14, only towards
     `subscriptions.api >= 8`): with `subscription_id` (only towards `subscriptions.api >= 10`) exactly that record of
     the owner, without it the one record a runner before that level reads; absent: the first program's records."""
+    read_copy: QuotaCopy | None = None
+    """The record the device measured (only towards `subscriptions.read_copies`), of either program."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
         optional = ("subscription_id", "unavailable", "failure", "unopened", "limited", "account_ref", "need", "family")
-        _absent_not_null(self, (*optional, "record_version"))
+        _absent_not_null(self, (*optional, "record_version", "read_copy"))
+        named = self.subscription_id
+        if self.read_copy is not None and named is not None and self.read_copy.id != named:
+            raise ValueError("the copy that was read is one of the record the item names")
         if self.unopened is not None:
             if self.model_fields_set != {"owner_id", "subscription_id", "unopened", "fetched_at"}:
                 raise ValueError("an unopened record names itself, its version and the time alone")

@@ -78,6 +78,7 @@ from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import account, need, outcome, refusals, renewal, unopened
+from agent_runner.quota import reading as read_of
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
@@ -202,6 +203,7 @@ class FurtherPoller(OwnLogins):
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.desired, self.began = desired, self.clock()
+        read_of.begin_round(self.context, now)
         named = owners(desired) if api(desired) else []
         self.handed.clear()
         if api(desired):
@@ -223,6 +225,7 @@ class FurtherPoller(OwnLogins):
                 found = [item for item in await subscriptions.cached_of(conn, owner) if not item.primary]
             for item in found:
                 seen.add(item.id)
+                read_of.begin(self.context)
                 if now >= self.reseal_after.get(item.id, float("-inf")):
                     if await subscriptions.reseal(self.context, item):
                         continue  # measured at the next tick, with the re-sealed version
@@ -346,9 +349,11 @@ class FurtherPoller(OwnLogins):
             read = await need.reread(self.context, item, now)
             if read is None or not read[1].empty:
                 return item if read is None else self.stored_again(*read)
+            item = read[0]
         if wanted is not None:
             base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
-            if not await self.enqueue(item, {**base, "fetched_at": time_text(now), "need": wanted.body()}):
+            at = time_text(read_of.at(self.context, now))
+            if not await self.enqueue(item, {**base, "fetched_at": at, "need": wanted.body()}):
                 return item  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
             self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
         self.sent[item.id] = (item.version, wanted, now)  # only now: one that could not be stored is reported again
@@ -411,6 +416,7 @@ class FurtherPoller(OwnLogins):
 
     async def poll(self, item: subscriptions.Subscription, state: OwnerState, now: float) -> None:
         state.next_at = now + POLL_S
+        read_of.begin(self.context)
         if self.polled.get(item.id) != item.version:
             self.early[item.id] = (item.version, 0)  # the early reading of a new version (module docstring)
         token = await self._token(item, now)
@@ -501,7 +507,7 @@ class FurtherPoller(OwnLogins):
         """Tell a hub that takes it why this read of the record gave no reading (`quota.outcome`)."""
         if outcome.accepted(self.desired):
             base = {"owner_id": item.owner, "subscription_id": item.id}
-            await self.enqueue(item, outcome.failure(base, cause, now))
+            await self.enqueue(item, outcome.failure(base, cause, read_of.at(self.context, now)))
 
     async def refused(self, item: subscriptions.Subscription, state: OwnerState, status: int, now: float) -> None:
         """The endpoint refused the token (`401`) or its reading (`403`; module docstring, "renewal" and "need")."""
@@ -537,7 +543,7 @@ class FurtherPoller(OwnLogins):
     ) -> dict[str, Any]:
         """The item with its `fetched_at` and, towards a hub that takes it, the record's need (module docstring);
         `refused`: the endpoint answered `401` for this version, `read`: it answered with windows."""
-        found = {**reading, "fetched_at": time_text(now)}
+        found = {**reading, "fetched_at": time_text(read_of.at(self.context, now))}
         if not need.api(self.desired):
             return found
         wanted = await self.need_of(item, now, refused=refused)
@@ -561,6 +567,6 @@ class FurtherPoller(OwnLogins):
             if not await subscriptions.stands(conn, item.owner, item.id, item.version):
                 self.line(f"item_dropped id={item.id}")
                 return False
-            await sync.enqueue(conn, "quota", reading)
+            await sync.enqueue(conn, "quota", {**reading, **read_of.copy_of(self.desired, item.record)})
         sync.pusher.notify()
         return True

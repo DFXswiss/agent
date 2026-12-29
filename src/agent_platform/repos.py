@@ -30,7 +30,9 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   `--pulls` `all` or `admins`; the hub's next decision follows it. For `--base main` the value is `release_gate`: a
   release waits for the status `release gate` of its head, from the next build of its facts on; `both` takes that back.
   `--repair-ignores on` lets the hub merge a pull request that ignores a test run only when its entry names the repair
-  or the overrun (ADR-3374), never for `main`; without the option that value stays.
+  or the overrun (ADR-3374), never for `main`. `--verified-rows on` holds every head of the repository, whatever its
+  base, until its light checks gave their own verdict on its heavy test rows (ADR-3478), never set on `main`. Without
+  its option each value stays.
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -495,6 +497,8 @@ def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
     rule = {"repo": args.repo, "base": args.base, "merge_after": args.merge_after, "pulls": args.pulls}
     if args.repair_ignores is not None:
         rule["repair_ignores"] = args.repair_ignores == "on"
+    if args.verified_rows is not None:
+        rule["verified_rows"] = args.verified_rows == "on"
     return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
 
 
@@ -634,4 +638,9 @@ def register(tree: Tree) -> None:
         "--repair-ignores",
         choices=("on", "off"),
         help="whether an ignored test run must name its repair task or overrun (without: as stored)",
+    )
+    sub.add_argument(
+        "--verified-rows",
+        choices=("on", "off"),
+        help="whether every head of the repository needs its light checks' own verdict on its test rows (as stored)",
     )

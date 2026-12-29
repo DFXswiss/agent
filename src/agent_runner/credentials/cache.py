@@ -588,6 +588,13 @@ async def opened(context: Any, owner: str, kind: str) -> AsyncIterator[dict[str,
 async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
     """`(header, body)` of the owner's credential for the duration of the block: the header of the very record the body
     was opened from (its ID and version), never a second read of the cache that a fetch may have moved."""
+    async with opened_copy(context, owner, kind) as (record, body):
+        yield cast(dict[str, Any], record["header"]), body
+
+
+@asynccontextmanager
+async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tuple[dict[str, Any], dict[str, Any]]]:
+    """`opened_header` with the whole sealed record, `(record, body)`."""
     async with session(context.pool) as conn:
         found = await cached(conn, owner, kind)
     try:
@@ -598,7 +605,7 @@ async def opened_header(context: Any, owner: str, kind: str) -> AsyncIterator[tu
         raise CredentialUnavailable("missing")
     body = await _open(context, owner, kind, record)
     try:
-        yield cast(dict[str, Any], record["header"]), body
+        yield record, body
     finally:
         body.clear()
 

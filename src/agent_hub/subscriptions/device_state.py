@@ -46,6 +46,8 @@ whatever the switches - so it is no level of `api`, which stays 6 while `multi_a
 `quota_version: true` tells the runner that this hub takes `record_version` beside `account_ref` of a `quota` item, the
 record version that was measured (`accounts.NAME`), for both programs and whatever the switches, so no level of `api`
 either; a runner names it only towards such a hub.
+`read_copies: true` tells the runner that this hub takes the record a device measured (`quota.read_copy`,
+`agent_hub.subscriptions.outcomes.of_former`), on every hub since the field, whatever the switches.
 `admin_private: true` is named only while the switch `admin_private_accesses` is on (ADR-1907): then the runner and the
 central relay admit an order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`);
@@ -123,6 +125,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "primary_renewal": True,
         "quota_version": True,
         "renewal_claims": True,
+        "read_copies": True,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
         # named only while the switch is on: while it is off the section is the former one (ADR-1907)

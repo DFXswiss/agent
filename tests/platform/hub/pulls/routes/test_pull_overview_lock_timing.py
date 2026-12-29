@@ -26,8 +26,9 @@ verifies, no row waits any more, and the reader's list holds the setting's repos
 Every figure is printed before it is checked, so a run of the code before the fix shows its figures too.
 
 The test of every run (ADR-3753) walks the same phases with `PLANNED_CALLS` saves each and judges no time: each lock is
-held from before the first save of its phase until after the last (`HELD_SECONDS`), so a save that waited for it would
-end after the hold. The holder says when a hold ends, and none has when the last save of the phase is answered."""
+held from before the first save of its phase until the last is answered, by no clock of its own (`PhaseHolder`). The
+holder lets go before only when a transaction waits for the lock or its look for one fails, and counts it: no hold has
+ended when the last save of the phase is answered."""
 
 from __future__ import annotations
 
@@ -60,9 +61,15 @@ GAP_SECONDS = 0.020
 """How long the holder lets go between two holds."""
 CALLS = 20
 """Saves per kind and phase."""
-HELD_SECONDS = 60.0
 PLANNED_CALLS = 2
-"""`HOLD_SECONDS` and `CALLS` in the test of every run: one hold for a whole phase, one save to nine and one back."""
+"""`CALLS` in the test of every run: one save to nine and one back."""
+LOOK_SECONDS = 0.020
+"""The pause between two looks of `PhaseHolder` for a transaction that waits; no bound of anything."""
+WAITED_FOR = (
+    "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_locks WHERE NOT granted"
+    " AND pg_catalog.pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(pid)))"
+)
+"""Whether another transaction waits for a lock of this connection."""
 ROUTE = "/v1/orgs/{org}/pull-overview"
 OWNER = f"PUT {ROUTE}"
 BACKGROUND = ("job pulls.sync_overview", "task read_log")
@@ -95,21 +102,39 @@ class Holder:
                     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (self.key,))
                     self.holds += 1
                     self.holding.set()
-                    self.stopped.wait(HOLD_SECONDS)
-                    self.ends += 1
+                    try:
+                        self._hold(connection)
+                    finally:  # a hold that ends by an error ends too, and counts
+                        self.ends += 1
                 time.sleep(GAP_SECONDS)
+
+    def _hold(self, _connection: psycopg.Connection[Any]) -> None:
+        """Return when the hold ends."""
+        self.stopped.wait(HOLD_SECONDS)
 
     @contextmanager
     def holds_running(self) -> Iterator[None]:
         self.running.set()
         self.thread.start()
-        assert self.holding.wait(10), "the holder never took the lock"
         try:
+            assert self.holding.wait(10), "the holder never took the lock"
             yield
         finally:
             self.running.clear()
             self.stopped.set()
             self.thread.join(30)
+            assert not self.thread.is_alive(), "the holder's thread did not end"
+
+
+class PhaseHolder(Holder):
+    """A holder whose hold ends with the block, without a clock, so a slow save ends none. Only when another transaction
+    waits for the lock does it end before: a save that waits is then answered and `ends` tells, instead of the test
+    running into the time limit of every test (`tests/platform/pytest.ini`)."""
+
+    def _hold(self, connection: psycopg.Connection[Any]) -> None:
+        while not self.stopped.wait(LOOK_SECONDS):
+            if connection.execute(WAITED_FOR).fetchone() == (True,):
+                return
 
 
 @dataclass
@@ -338,9 +363,9 @@ def test_a_save_of_the_overview_is_answered_under_the_locks_of_others_and_audite
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     module = sys.modules[__name__]
-    monkeypatch.setattr(module, "HOLD_SECONDS", HELD_SECONDS)
+    monkeypatch.setattr(module, "Holder", PhaseHolder)
     monkeypatch.setattr(module, "CALLS", PLANNED_CALLS)
-    # one hold of each lock, not ended when the last save under it was answered: no save waited for its end
+    # one hold of each lock, not ended when the last save under it was answered: no save waited for the lock
     assert _phases(desk, migrated_db, monkeypatch).holds == [(1, 0), (1, 0)]
 
 

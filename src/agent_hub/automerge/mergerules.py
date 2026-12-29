@@ -9,6 +9,11 @@ of 2026-12-26), never a constant of the code.
   `repair_ignores` (ADR-3374) says whether a test run a pull request ignores must name its repair or its overrun; the
   build of the facts reads it once (`repairing`, `agent_hub.automerge.ignores`). Without a row it is false, and a save
   that does not name it leaves it as it is. A rule of `main` never has it: a release carries what its source took.
+  `verified_rows` (ADR-3478, amendment of 2026-12-28) says that the repository names the verdict on the rows of its
+  heavy runs in an annotation of its light workflow (`agent_hub.automerge.heavyrows`), and that a head without a green
+  one becomes neither Ready nor merged. The verdict belongs to the head, whatever its base, so one rule with it holds
+  for every pull request of the repository (`verified_rows`). It is stored and refused like `repair_ignores`; the build
+  of the facts reads it, so a change counts with the next build.
 - For the base `main` a rule is `release_gate` (ADR-1153, amendment of 2026-12-27): the hub merges a release only once
   the status `release gate` passed on its head. The reader takes the rule into the facts (`gated`,
   `agent_hub.mergepolicy.inputs`), so a change counts with the next build of the facts. `both` takes it back.
@@ -92,8 +97,8 @@ REPAIRING: LiteralString = (
     " ORDER BY base LIMIT %s"
 )
 _RULES: LiteralString = (
-    "SELECT repo, base, merge_after, pulls, repair_ignores, set_by, set_at, count(*) OVER () FROM hub.core_merge_rule"
-    " WHERE org_id = %s ORDER BY repo, base LIMIT %s"
+    "SELECT repo, base, merge_after, pulls, repair_ignores, verified_rows, set_by, set_at, count(*) OVER ()"
+    " FROM hub.core_merge_rule WHERE org_id = %s ORDER BY repo, base LIMIT %s"
 )
 _REPOS: LiteralString = (
     "SELECT lower(full_name) FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND coordinated"
@@ -104,7 +109,7 @@ _LISTED: LiteralString = (
     " AND coordinated)"
 )
 _LOCKED: LiteralString = (
-    "SELECT merge_after, pulls, repair_ignores FROM hub.core_merge_rule"
+    "SELECT merge_after, pulls, repair_ignores, verified_rows FROM hub.core_merge_rule"
     " WHERE org_id = %s AND repo = %s AND base = %s FOR UPDATE"
 )
 """The rule, locked for this save: a save of the same rule waits for this one's commit."""
@@ -114,14 +119,19 @@ first saves of the organization meet here: the second one sees the first one's r
 (as the open merge orders of a workgroup, `agent_hub.automerge.orders`)."""
 _COUNT: LiteralString = "SELECT count(*) FROM hub.core_merge_rule WHERE org_id = %s"
 _FIRST: LiteralString = (
-    "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, repair_ignores, set_by, set_at)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)"
+    "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, repair_ignores, verified_rows,"
+    " set_by, set_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 """The first row of a rule, only under `_NEW`."""
 _CHANGE: LiteralString = (
-    "UPDATE hub.core_merge_rule SET merge_after = %s, pulls = %s, repair_ignores = %s, set_by = %s,"
-    " set_at = %s WHERE org_id = %s AND repo = %s AND base = %s"
+    "UPDATE hub.core_merge_rule SET merge_after = %s, pulls = %s, repair_ignores = %s, verified_rows = %s,"
+    " set_by = %s, set_at = %s WHERE org_id = %s AND repo = %s AND base = %s"
 )
+VERIFIED: LiteralString = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_merge_rule WHERE org_id = %s AND repo = %s AND verified_rows)"
+)
+"""Whether a rule of the repository, of any base, asks for the verified verdict on its rows: a range of the primary
+key."""
 
 
 @dataclass(frozen=True)
@@ -133,18 +143,26 @@ class Rule:
     merge_after: str
     pulls: str
     repair_ignores: bool | None = None
-    """None: as it is stored."""
+    verified_rows: bool | None = None
+    """None, as `repair_ignores`: as it is stored."""
 
 
-Stored = tuple[str, str, bool]
-"""`merge_after`, `pulls` and `repair_ignores` of a rule."""
-DEFAULT: Stored = (BOTH, ALL, False)
+Stored = tuple[str, str, bool, bool]
+"""`merge_after`, `pulls`, `repair_ignores` and `verified_rows` of a rule."""
+DEFAULT: Stored = (BOTH, ALL, False, False)
 """The values without a row."""
 
 
 def follows(facts: Mapping[str, Any] | None, base: str) -> bool:
     """Whether the facts read with `FACT` say that Review 2 follows the merge into `base`; none and unknown say no."""
     return facts is not None and facts.get(KEY) == base
+
+
+def verified_rows(connection: Connection, org_id: UUID, repo: str) -> bool:
+    """Whether every head of the repository owes the verified verdict on the rows of its heavy runs (module
+    docstring)."""
+    row = connection.execute(VERIFIED, (org_id, repo.lower())).fetchone()
+    return row is not None and row[0] is True
 
 
 def for_all_read(org_id: UUID | str) -> kept.Read:
@@ -182,12 +200,13 @@ def answer(connection: Connection, org_id: UUID, limit: int = RULES_MAX) -> dict
                 "merge_after": merge_after,
                 "pulls": pulls,
                 "repair_ignores": repairs,
+                "verified_rows": verified,
                 "set_by": None if set_by is None else str(set_by),
                 "set_at": format_time(set_at),
             }
-            for repo, base, merge_after, pulls, repairs, set_by, set_at, _total in rules
+            for repo, base, merge_after, pulls, repairs, verified, set_by, set_at, _total in rules
         ],
-        "total": rules[0][7] if rules else 0,
+        "total": rules[0][8] if rules else 0,
         "repos": [str(row[0]) for row in repos],
     }
 
@@ -199,8 +218,8 @@ def _refused(pointer: str) -> HubError:
 def _check(connection: Connection, org_id: UUID, rule: Rule) -> None:
     """`400 params_invalid` at the field a rule cannot take: a release branch as its base, but for the release gate of
     `main` and taking that back, the release gate for another base, admins alone with a value that holds for everybody,
-    the repair of ignored test runs for `main`, or a repository that is no listed, coordinated one of the
-    organization."""
+    the repair of ignored test runs or the verified rows for `main`, or a repository that is no listed, coordinated one
+    of the organization."""
     if rule.base == GATED_BASE:
         fits = rule.merge_after != REVIEW1
     else:
@@ -211,6 +230,8 @@ def _check(connection: Connection, org_id: UUID, rule: Rule) -> None:
         raise _refused("/pulls")
     if rule.base == GATED_BASE and rule.repair_ignores is True:
         raise _refused("/repair_ignores")
+    if rule.base == GATED_BASE and rule.verified_rows is True:
+        raise _refused("/verified_rows")
     listed = connection.execute(_LISTED, (org_id, rule.repo)).fetchone()
     if listed is None or listed[0] is not True:
         raise _refused("/repo")
@@ -221,7 +242,7 @@ def _write(connection: Connection, org_id: UUID, user: UUID, rule: Rule, now: da
     key = (org_id, rule.repo, rule.base)
     row = connection.execute(_LOCKED, key).fetchone()
     if row is None:
-        wanted: Stored = (rule.merge_after, rule.pulls, rule.repair_ignores is True)
+        wanted: Stored = (rule.merge_after, rule.pulls, rule.repair_ignores is True, rule.verified_rows is True)
         if wanted == DEFAULT:
             return None  # the default needs no row
         connection.execute(_NEW, (str(org_id),))
@@ -232,8 +253,10 @@ def _write(connection: Connection, org_id: UUID, user: UUID, rule: Rule, now: da
             raise _refused("")
         connection.execute(_FIRST, (*key, *wanted, user, now))
         return DEFAULT, wanted
-    before: Stored = (str(row[0]), str(row[1]), row[2] is True)
-    wanted = (rule.merge_after, rule.pulls, before[2] if rule.repair_ignores is None else rule.repair_ignores)
+    before: Stored = (str(row[0]), str(row[1]), row[2] is True, row[3] is True)
+    repairs = before[2] if rule.repair_ignores is None else rule.repair_ignores
+    verified = before[3] if rule.verified_rows is None else rule.verified_rows
+    wanted = (rule.merge_after, rule.pulls, repairs, verified)
     if before == wanted:
         return None
     connection.execute(_CHANGE, (*wanted, user, now, *key))
@@ -267,9 +290,11 @@ def put(connection: Connection, org_id: UUID, user: UUID, rule: Rule, *, now: da
                 "before_merge_after": before[0],
                 "before_pulls": before[1],
                 "before_repair_ignores": before[2],
+                "before_verified_rows": before[3],
                 "merge_after": after[0],
                 "pulls": after[1],
                 "repair_ignores": after[2],
+                "verified_rows": after[3],
             },
         ),
     )

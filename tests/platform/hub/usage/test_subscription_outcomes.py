@@ -11,10 +11,12 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.central import store as central_store
+from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.subscriptions import addresses, hours, outcomes, store, summary, usage
 from agent_hub.subscriptions import history as samples
 from agent_hub.subscriptions.shared import Shared, usable_by
@@ -83,14 +85,41 @@ def test_a_record_is_listed_only_with_an_outcome(meter: Meter) -> None:
     assert _pending(meter, own, read, failed) == set()
 
 
-@pytest.mark.parametrize("gone", ["removed", "moved"])
+def copy_of(meter: Meter, record: str) -> dict[str, Any]:
+    """The field of an item whose device read the stored version of `record`."""
+    [(sig,)] = meter.rows("SELECT sig FROM hub.credential WHERE id = %s", record)
+    return {"read_copy": {"id": record, "sig": b64u_encode(bytes(sig))}}
+
+
+def _ended(meter: Meter, former: str, gone: str) -> None:
+    """One second later the owner removed the record, moved it to another owner or chose its use, which ends its mark as
+    the primary one alone."""
+    meter.hub.clock.advance(1)
+    if gone == "removed":
+        meter.execute("DELETE FROM hub.credential WHERE id = %s", former)
+    elif gone == "moved":
+        meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", meter.scene.reader.id, former)
+    else:
+        meter.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", former)
+
+
+def _replaced(meter: Meter, former: str, kind: str, gone: str) -> str:
+    """The former record ended (`_ended`) and the owner logged in again a second later: the new primary record."""
+    _ended(meter, former, gone)
+    meter.hub.clock.advance(1)
+    return _record(meter, meter.scene.writer, kind, primary=True)
+
+
+GONE = pytest.mark.parametrize("gone", ["removed", "moved", "unmarked"])
+
+
+@GONE
 @pytest.mark.parametrize("late", ["windows", "unavailable", "failure"])
 @pytest.mark.parametrize(("kind", "family"), PROGRAMS)
 def test_a_measurement_of_the_record_before_says_nothing_about_the_new_one(
     meter: Meter, kind: str, family: str | None, late: str, gone: str
 ) -> None:
-    """The report names no record and waited in the outbox of its device while the owner removed that record, or moved
-    it to another owner, and logged in again."""
+    """The report names no record and waited in the outbox of its device while the owner replaced it (`_replaced`)."""
     writer = meter.scene.writer
     former, before = _record(meter, writer, kind, primary=True), meter.time()
     said: dict[str, dict[str, Any]] = {
@@ -99,18 +128,145 @@ def test_a_measurement_of_the_record_before_says_nothing_about_the_new_one(
         "failure": {"failure": "unreachable"},
     }
     body = {"owner_id": writer.id, **({} if family is None else {"family": family}), **said[late]}
-    meter.hub.clock.advance(1)
-    if gone == "removed":
-        meter.execute("DELETE FROM hub.credential WHERE id = %s", former)
-    else:
-        meter.execute("UPDATE hub.credential SET owner_id = %s WHERE id = %s", meter.scene.reader.id, former)
-    meter.hub.clock.advance(1)
-    record = _record(meter, writer, kind, primary=True)
+    record = _replaced(meter, former, kind, gone)
     assert meter.status("quota", {**body, "fetched_at": before}, meter.low) == ("ok", None)
     assert _pending(meter, record) == {record}
     assert meter.rows("SELECT 1 FROM hub.subscription_need") == []
     assert meter.status("quota", {**body, "fetched_at": meter.time()}, meter.low) == ("ok", None)
     assert _pending(meter, record) == set()
+
+
+@GONE
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_report_that_names_the_record_it_read_counts_by_that_and_not_by_its_time(
+    meter: Meter, kind: str, family: str | None, gone: str
+) -> None:
+    """Without `subscription_id`: the round began, or the device's clock ran, before the new login was stored."""
+    writer = meter.scene.writer
+    former, before = _record(meter, writer, kind, primary=True), meter.time()
+    read = copy_of(meter, former)
+    record = _replaced(meter, former, kind, gone)
+    named = {} if family is None else {"family": family}
+    late = {**_failure(writer, "unreachable", meter.time()), **named, **read}
+    assert meter.status("quota", late, meter.low) == ("ok", None)
+    assert _pending(meter, record) == {record}
+    first = {**_failure(writer, "unreachable", before), **named, **copy_of(meter, record)}
+    assert meter.status("quota", first, meter.low) == ("ok", None)
+    assert _pending(meter, record) == set()
+
+
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_reading_of_the_account_of_the_stored_login_counts_whatever_its_time(
+    meter: Meter, kind: str, family: str | None
+) -> None:
+    """An older runner names no copy: the account of the reading tells of whom it is."""
+    writer = meter.scene.writer
+    former, before = _record(meter, writer, kind, primary=True), meter.time()
+    record = _replaced(meter, former, kind, "removed")
+    meter.execute(
+        "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
+        " VALUES (%s, %s, %s, %s, 'upload')",
+        record, writer.id, "a" * 64, meter.hub.clock(),
+    )  # fmt: skip
+    body = meter.quota_body(writer.id, window("seven_day", 12), fetched=before)
+    body |= {} if family is None else {"family": family}
+    for account, counts in (("b" * 64, False), ("a" * 64, True)):
+        assert meter.status("quota", {**body, "account_ref": account}, meter.low) == ("ok", None)
+        assert _pending(meter, record) == (set() if counts else {record})
+
+
+@GONE
+@pytest.mark.parametrize("late", ["windows", "unavailable", "failure"])
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_report_of_a_record_that_is_gone_leaves_nothing_for_the_login_stored_next(
+    meter: Meter, kind: str, family: str | None, late: str, gone: str
+) -> None:
+    """The hub finds no record to lock, so the next login may be stored before the report is kept: what it left with the
+    owner would be the outcome of that login. An owner who never held one has none before it."""
+    writer = meter.scene.writer
+    names: dict[str, Any] = {"owner": UUID(str(writer.id)), "kind": kind, "at": meter.hub.clock()}
+
+    def former_of(record: UUID | None) -> bool:
+        with meter.hub.pool.connection() as connection:
+            return outcomes.of_former(connection, record=record, **names)
+
+    _record(meter, writer)  # a further one: the device still measures the owner
+    assert not former_of(None)
+    former = _record(meter, writer, kind, primary=True)
+    _ended(meter, former, gone)
+    assert former_of(None)
+    assert former_of(UUID(former)) is (gone != "unmarked")  # by its ID it is still the owner's
+    said: dict[str, dict[str, Any]] = {
+        "windows": {"windows": [window("seven_day", 12)]},
+        "unavailable": {"unavailable": True},
+        "failure": {"failure": "unreachable"},
+    }
+    body = {"owner_id": writer.id, **({} if family is None else {"family": family}), **said[late]}
+    assert meter.status("quota", {**body, "fetched_at": meter.time()}, meter.low) == ("ok", None)
+    record = _record(meter, writer, kind, primary=True)
+    assert _pending(meter, record) == {record}
+
+
+@pytest.mark.parametrize("names", ["copy", "account"])
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_late_reading_of_the_record_before_never_replaces_the_one_of_the_new_login(
+    meter: Meter, kind: str, family: str | None, names: str
+) -> None:
+    """The clock of the device that read the former record runs fast, so its reading looks newer than the new login and
+    than its reading. `account`: an older runner, which names the account of a reading and no copy."""
+    writer = meter.scene.writer
+    former = _record(meter, writer, kind, primary=True)
+    before = copy_of(meter, former) if names == "copy" else {"account_ref": "b" * 64}
+    record = _replaced(meter, former, kind, "removed")
+    now = copy_of(meter, record) if names == "copy" else {"account_ref": "a" * 64}
+    meter.hub.clock.advance(20)
+
+    def shown_with(at: str, named: dict[str, Any]) -> str:
+        body = meter.quota_body(writer.id, window("seven_day", 12), fetched=at)
+        body |= named | ({} if family is None else {"family": family})
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+        answer = writer.browser.get("/v1/me/subscriptions", params={"list": "one"})
+        [row] = [row for row in answer.json()["subscriptions"] if row["id"] == record]
+        return str(row["reading"]["fetched_at"])
+
+    first, late, second = (meter.time(seconds) for seconds in (-15, -8, -3))  # the clock of the scene moves on
+    assert shown_with(first, now) == first
+    assert shown_with(late, before) == first
+    assert shown_with(second, now) == second
+
+
+def test_a_removed_further_record_is_none_a_report_without_an_id_may_be_about(meter: Meter) -> None:
+    """So the first reading of the first own login counts, also from a device whose clock runs behind."""
+    writer = meter.scene.writer
+    further, before = _record(meter, writer), meter.time()
+    meter.hub.clock.advance(1)
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", further)
+    record = _record(meter, writer, primary=True)
+    assert meter.status("quota", _failure(writer, "unreachable", before), meter.low) == ("ok", None)
+    assert _pending(meter, record) == set()
+
+
+@pytest.mark.parametrize("kind", [CLAUDE, PROGRAM])
+def test_the_question_for_the_record_before_reads_no_row_of_a_renewal(
+    meter: Meter, owner: psycopg.Connection[Any], kind: str
+) -> None:
+    """Every renewal keeps a row of its owner; both questions of `of_former` read an index none of them is found in."""
+    writer = meter.scene.writer
+    owner.execute(
+        "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
+        " SELECT 'credential', 'update', jsonb_build_object('id', gen_random_uuid()),"
+        " jsonb_build_object('version', n, 'sig', '\\x' || md5(n::text)), 'user', %s FROM generate_series(1, 5000) n",
+        (writer.id,),
+    )
+    owner.execute("ANALYZE hub.row_history")
+    names = {"owner": writer.id, "kind": kind, "stored": new_id(), "id": new_id(), "sig": "\\x00"}
+    asked = {"former": outcomes.FORMER_PRIMARY, "sig": outcomes.KEPT_COPY}
+    with meter.hub.pool.connection() as connection:
+        for index, query in asked.items():
+            plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {query}", names).fetchall())
+            assert f"row_history_credential_{index}" in plan
+            assert "row_history_sel" not in plan
+            assert "Seq Scan on row_history" not in plan
 
 
 def test_the_reading_ends_a_failure_and_a_later_failure_stands_beside_the_reading(meter: Meter) -> None:
