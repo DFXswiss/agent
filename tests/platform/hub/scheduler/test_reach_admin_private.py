@@ -21,7 +21,7 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_RECORDS
+from agent_hub.device.features import ADMIN_PRIVATE, PROGRAM_PERSONAL, PROGRAM_RECORDS
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, FEATURES, Switches
 from agent_hub.scheduler import load, reach, settings
 from agent_hub.scheduler.core import NO_SUBSCRIPTION, Placement
@@ -39,6 +39,7 @@ from tests.platform.hub.scheduler.test_reach import (
     refuse,
     released,
 )
+from tests.platform.hub.scheduler.test_reach_pool import granting, pooled
 from tests.platform.hub.tasks.support import Desk
 
 pytestmark = pytest.mark.usefixtures("unsigned_records")
@@ -361,6 +362,30 @@ def test_a_view_without_a_device_counts_what_some_device_serves(scene: Desk, wal
 
 
 @JUDGED
+def test_a_view_without_a_device_counts_only_what_one_device_serves_alone(scene: Desk, walk: reach.Walk) -> None:
+    """X is granted the operator's pool, which reaches a platform device alone. The private-only device is one and opens
+    the pool's records, the device that serves X is none: each meets a part of the conditions and no session could start
+    on either, so the view counts nothing. Red before: it asked for each condition whether some device meets it. Once
+    the device that serves X is a platform device too, the record counts."""
+    org, operator = admin_org(scene), scene.scene.admin.id
+    record = pooled(scene, operator, walk)
+    device, other_device = scene.scene.device.id, scene.scene.other_device.id
+    features(scene, PROGRAM_PERSONAL, device, other_device)
+    platform_device = "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s"
+
+    def seen() -> list[str]:
+        writer, now, state = scene.scene.writer.id, scene.hub.clock(), granting(org, operator)
+        with scene.hub.pool.connection() as connection:
+            found = reach.subscriptions(connection, scene.org, writer, walk, now=now, private=True, platform=state)
+        return [item for item, _owner in found.released]
+
+    scene.execute(platform_device, device)
+    assert seen() == []
+    scene.execute(platform_device, other_device)
+    assert seen() == [record]
+
+
+@JUDGED
 def test_a_leftover_snapshot_of_token_files_serves_neither_program(scene: Desk, walk: reach.Walk) -> None:
     """A token file is no subscription (ADR-538, amended 2026-12-27): a snapshot an earlier hub kept of the private-only
     device serves a session of neither program."""
@@ -388,6 +413,10 @@ def test_a_further_record_of_an_admin_organization_counts_where_the_runner_opens
         with scene.hub.pool.connection() as connection:
             return reach.subscriptions(connection, scene.org, writer, SECOND, now=now, private=True).released
 
+    assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset()}
+    assert viewed() == ()
+    # the private-only device opens further records but does not serve X: no single device could start the session
+    features(scene, PROGRAM_RECORDS, scene.scene.device.id)
     assert judged(scene, SECOND).served == {scene.scene.device.id: frozenset(), other_device: frozenset()}
     assert viewed() == ()
     features(scene, PROGRAM_RECORDS, other_device)
