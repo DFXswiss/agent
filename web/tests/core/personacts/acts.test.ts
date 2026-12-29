@@ -33,6 +33,7 @@ import {
 import type { Signed } from '../../../src/core/release/releaseApproval';
 import { sealRelease } from '../../../src/core/release/releaseOwn';
 import { checkResponseBody, validRequestBody } from '../../../src/core/requests/bodies';
+import { devicesFor } from '../../../src/core/requests/client';
 import { WEB_DIR } from '../../helpers';
 import { taskWorld } from '../tasks/world';
 import {
@@ -463,6 +464,47 @@ describe('the proof of the account', () => {
     await withExecutor(t, { online: false });
     expect(await proveAccount(t.context, { org: t.org })).toBe(false);
     expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+  });
+
+  /** An executor the verified logs do not know, which the hub orders first; it lists it in two organizations. */
+  const UNCONFIRMED = '00000000-0000-7000-8000-000000000001';
+  const besides = (t: Awaited<ReturnType<typeof taskWorld>>, row: Record<string, unknown>) => {
+    const first = { ...row, device_id: UNCONFIRMED, online: true };
+    t.client.on('GET /v1/me/devices', () => ({
+      devices: [first, first, row],
+      central: [UNCONFIRMED, row.device_id],
+    }));
+  };
+
+  it('asks the next online executor when the keys of the preferred one are not confirmed', async () => {
+    const t = await taskWorld();
+    const { device, row } = await withExecutor(t);
+    besides(t, row);
+    expect((await devicesFor(t.context, 'person_act', { org: t.org })).preferred).toBe(UNCONFIRMED);
+    withProof(t, device, true);
+    expect(await proven(t)).toBe(true);
+    const sent = t.client.of('POST /v1/device-requests').map((call) => (call.body as { envelope: Envelope }).envelope);
+    expect(sent).toHaveLength(1);
+    const plain = await openRequest(device.identity.kem, sent[0]!, t.me.identity.sigPublic());
+    expect(JSON.parse(fromUtf8(plain))).toEqual({ kind: 'github' });
+  });
+
+  it('is none when the next executor is offline, and nothing is sent', async () => {
+    const t = await taskWorld();
+    const { row } = await withExecutor(t, { online: false });
+    besides(t, row);
+    expect(await proveAccount(t.context, { org: t.org })).toBe(false);
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
+  });
+
+  it('asks no second executor after an answer of the preferred one', async () => {
+    const t = await taskWorld();
+    const { device, row } = await withExecutor(t);
+    const next = { ...row, device_id: 'ffffffff-ffff-7fff-bfff-ffffffffffff' };
+    t.client.on('GET /v1/me/devices', () => ({ devices: [row, next], central: [device.id, next.device_id] }));
+    withProof(t, device, false);
+    expect(await proven(t)).toBe(false);
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(1);
   });
 });
 

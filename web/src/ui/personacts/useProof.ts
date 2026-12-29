@@ -1,6 +1,7 @@
 // Has GitHub itself say whose account the person connected (ADR-3819), one check at a time and only where the hub needs
 // it: for a pull request of a repository it does not keep, and for the rollout of a release that was merged on GitHub. The
-// number in the person's record proves nothing (`proveAccount`).
+// number in the person's record proves nothing. `proveAccount` chooses the central executor that asks: the hub's preferred
+// one, or the next online one while the keys of that one are not confirmed.
 //
 // The account is the person's, not an organization's: every section of the page that needs the proof waits for the one
 // check that runs, however many organizations it shows. Only the running check is shared: what came of it is kept

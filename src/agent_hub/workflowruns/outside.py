@@ -19,7 +19,7 @@ E-102): one its organization's GitHub installation reaches, listed by nobody or 
   who asked for an attempt. Even the one right after the attempt it followed can be somebody else's, whose delivery came
   late. The list shows the run at its newest attempt.
 - **The list** (`whole`): the mirror holds only what GitHub's deliveries named, so the list is current only while the
-  ledger of the deliveries proves that none of them is missing.
+  ledger compared every webhook the hub expects a moment ago and knows of none of them that is missing.
 
 A stored request is judged once more at its claim and right before the write (`judged`): the right and the reach
 (`rights_lost`), and the attempt the mirror held when it was asked: `run_changed` once it holds a newer one, so a run
@@ -30,6 +30,7 @@ rules hold there now, and the request was never judged by them.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -63,15 +64,20 @@ COMPARED_FOR = timedelta(seconds=90)
 EVER = datetime.min.replace(tzinfo=UTC)
 """A time before every delivery."""
 WHOLE = (
-    "SELECT COALESCE((SELECT bool_and(COALESCE(h.compared_at >= %(compared)s"
-    " AND COALESCE(h.unlisted_until < %(since)s, true), false)) FROM hub.gh_hook_health h WHERE h.compared_at >"
-    " (SELECT max(m.compared_at) - interval '1 day' FROM hub.gh_hook_health m)), false) AND COALESCE("
+    "SELECT COALESCE((SELECT bool_and(COALESCE(h.unlisted_until < %(since)s, true) AND COALESCE("
+    "h.compared_at >= %(compared)s OR (h.error = 'hook_missing' AND h.error_at >= %(compared)s), false))"
+    " AND bool_or(COALESCE(h.compared_at >= %(compared)s, false))"
+    " FROM unnest(%(hooks)s::text[]) AS e (hook) LEFT JOIN hub.gh_hook_health h ON h.hook = e.hook), false)"
+    " AND COALESCE("
     + losses.newest("%(github)s", "'workflow_run'")
     + " < %(since)s, true)"
 )
-"""Whether every webhook was compared with GitHub's list a moment ago and none has missed a run's delivery of the
-repository since a time: no gap (`ghmirror.losses.newest`, four entries of the index `gh_delivery_gap_lost`) and no time
-GitHub no longer listed. A former webhook, a day behind the others, does not count (`losses.COMPARED`)."""
+"""Whether every webhook the hub expects was compared with GitHub's list a moment ago and none has missed a run's
+delivery of the repository since a time: no gap (`ghmirror.losses.newest`, four entries of the index
+`gh_delivery_gap_lost`) and no time GitHub no longer listed. Each expected webhook is looked up by the primary key, so
+one that was never compared, or not for a day, counts as not compared. An App of which GitHub said a moment ago that it
+has no webhook (`hook_missing`) sends nothing and holds nothing up, but at least one webhook must be compared. A former
+webhook the hub does not expect any more does not count."""
 TABLE = "hub.workflow_run_outside"
 COLUMNS = (
     "id, org_id, repo, 'rerun'::text, workflow, branch, NULL::integer, head_sha, false, run_id, run_attempt,"
@@ -159,10 +165,20 @@ def judged(connection: Connection, row: tuple[Any, ...], *, attempt: int | None)
     return Rerun(org, repo, int(run_id), bool(failed_only), newest if attempt is None else attempt)
 
 
-def whole(connection: Connection, found: target.Mirrored, *, since: datetime, now: datetime) -> bool:
-    """Whether the ledger proves that the hub missed no delivery of a run of the repository that GitHub sent after
-    `since` (`EVER`: ever), by its last comparison (`WHOLE`). A delivery lost since that one shows in the next, about 30
-    seconds later; what GitHub sent before the ledger began, or while the hub did not serve the owner, no gap tells."""
-    values = {"github": found.github_id, "since": since, "compared": now - COMPARED_FOR}
+def whole(
+    connection: Connection, found: target.Mirrored, *, hooks: Iterable[str], since: datetime, now: datetime
+) -> bool:
+    """Whether the ledger names no delivery of a run of the repository that GitHub sent after `since` (`EVER`: ever) and
+    the hub missed, by its last comparison of each of `hooks`, the webhooks the hub expects (`WHOLE`;
+    `deliveryledger.ledger.expected_hooks`, none while the ledger is off: never whole).
+
+    A delivery lost since that comparison shows in the next, about 30 seconds later. What the ledger cannot tell:
+
+    - a delivery GitHub lists late: more than about a minute late the next sweep of the list finds it, up to about 5
+      minutes later; more than 10 minutes late possibly none does;
+    - one GitHub never lists, or lists in a form the hub does not read;
+    - one lost between the last comparison of a webhook and its removal at GitHub;
+    - what GitHub sent before the ledger began, or while the hub did not serve the owner."""
+    values = {"github": found.github_id, "since": since, "compared": now - COMPARED_FOR, "hooks": sorted(hooks)}
     [(complete,)] = connection.execute(WHOLE, values).fetchall()
     return bool(complete)

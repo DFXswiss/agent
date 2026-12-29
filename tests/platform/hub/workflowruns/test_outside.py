@@ -17,7 +17,7 @@ import psycopg
 import pytest
 
 from agent_hub.db import migrate
-from agent_hub.deliveryledger import ledger
+from agent_hub.deliveryledger import ledger, listing, sources
 from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.workflowruns import jobs, outside, store
 from agent_hub.workflowruns.outside import Rerun
@@ -27,6 +27,7 @@ from tests.platform.hub.merging.support import hosted_client, local_client, repo
 from .support import (
     AGENT,
     FORK,
+    HOOK,
     IDS,
     LEAD,
     OUTSIDE,
@@ -381,8 +382,83 @@ def test_a_comparison_that_proves_nothing_is_not_current(reached: Estate, health
     assert not current(reached)
 
 
+@pytest.fixture
+def other(reached: Estate, monkeypatch: pytest.MonkeyPatch) -> str:
+    """A second webhook the hub expects beside `HOOK`, which was compared a moment ago."""
+    monkeypatch.setattr(sources, "expected", lambda config: frozenset({HOOK, "app:2"}))
+    compared(reached)
+    return "app:2"
+
+
+def looked(estate: Estate, hook: str, *, error: str | None = None, ago: float = 0) -> None:
+    """The ledger asked GitHub for the list of `hook` `ago` seconds ago: compared, or failed with `error`."""
+    at = estate.hub.clock() - timedelta(seconds=ago)
+    if error is None:
+        change = "UPDATE hub.gh_hook_health SET compared_at = %s, error = NULL, error_at = NULL WHERE hook = %s"
+        estate.desk.execute(change, at, hook)
+    else:
+        change = "UPDATE hub.gh_hook_health SET error_at = %s, error = %s WHERE hook = %s"
+        estate.desk.execute(change, at, error, hook)
+
+
+def never(estate: Estate, hook: str) -> None:
+    """The ledger holds a row of `hook` and never compared its list."""
+    compared(estate, hook)
+    estate.desk.execute("UPDATE hub.gh_hook_health SET compared_at = NULL WHERE hook = %s", hook)
+
+
+def test_an_expected_webhook_that_was_never_compared_holds_the_list_back(reached: Estate, other: str) -> None:
+    """Red on the old state: only the webhooks compared within a day of the newest comparison were asked for."""
+    assert not current(reached)  # the ledger holds no row of it
+    never(reached, other)
+    assert not current(reached)
+    looked(reached, other, error="unauthorized")
+    assert not current(reached)
+    looked(reached, other)
+    assert current(reached)
+
+
+def test_an_expected_webhook_a_day_behind_holds_the_list_back_until_it_is_compared(reached: Estate, other: str) -> None:
+    """Red on the old state: a webhook a day behind the others was taken for a former one."""
+    compared(reached, other, ago=2 * 86_400, floor=3 * 86_400)
+    assert not current(reached)
+    looked(reached, other)
+    assert current(reached)
+
+
+def test_an_app_without_a_webhook_holds_nothing_back(reached: Estate, other: str) -> None:
+    never(reached, other)
+    looked(reached, other, error="hook_missing", ago=95)
+    assert not current(reached)  # GitHub said so too long ago
+    looked(reached, other, error="hook_missing")
+    assert current(reached)
+    looked(reached, HOOK, error="hook_missing")
+    assert current(reached)  # it was compared a moment ago all the same
+    reached.desk.execute("UPDATE hub.gh_hook_health SET compared_at = compared_at - interval '95 seconds'")
+    assert not current(reached)  # no webhook is compared, so nothing is proven
+
+
+def test_an_app_that_lost_its_webhook_after_a_hole_in_its_list_holds_the_list_back(reached: Estate, other: str) -> None:
+    compared(reached, other, ago=3600, unlisted=7200)
+    looked(reached, other, error="hook_missing")
+    assert not current(reached)
+
+
+def test_a_former_webhook_does_not_count(reached: Estate) -> None:
+    compared(reached)
+    compared(reached, "app:3", ago=3600)  # the hub does not expect it any more
+    assert current(reached)
+
+
+def test_without_an_expected_webhook_nothing_is_proven(reached: Estate, monkeypatch: pytest.MonkeyPatch) -> None:
+    compared(reached)
+    monkeypatch.setattr(sources, "expected", lambda config: frozenset())
+    assert not current(reached)
+
+
 def test_the_ledger_calls_a_webhook_compared_as_long() -> None:
     assert outside.COMPARED_FOR.total_seconds() == ledger.COMPARED_SECONDS
+    assert "hook_missing" in listing.CODES  # the code `outside.WHOLE` names
 
 
 # --- the table, and the hub code before it ---
