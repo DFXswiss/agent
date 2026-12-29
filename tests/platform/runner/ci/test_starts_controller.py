@@ -26,6 +26,7 @@ from agent_runner.ci.controller import (
     ALL_HEAVY,
     ALL_LIGHT,
     LEDGER,
+    LEFT_KEEP_S,
     Controller,
     StartIntent,
     command_of,
@@ -1072,11 +1073,132 @@ def test_the_hub_s_own_retry_fulfils_an_unanswered_start(tmp_path: Path) -> None
     assert not control.pending
 
 
+def test_the_retry_of_one_check_leaves_the_order_of_another_and_runs_on_a_draft(tmp_path: Path) -> None:
+    """A start names two light checks while the runner does not answer: the schedule queues one again, and the pull
+    request becomes a draft without the label `ci`. Both were ordered, so both run on, each once."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    link.schedule = {"attempts": 3, "backoff_s": [30], "reasons": ["vm_lost"]}
+    _ticks(control, clock, 3)
+    assert sorted(name for _number, _sha, name in _started(link)) == ["lint", "unit"]
+    _end_lint(link, "error", reason="vm_lost")
+    link.fail["result"] = [LinkDown("x")] * 50
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint", "unit"))
+    _ticks(control, clock, 1)
+    assert link.hub.ended[THIRD][0] == "taken"
+    del link.fail["result"]
+    _tick(control, poll=False)
+    assert control.pending[(REPO.lower(), 7)][1] == {"lint", "unit", "-lint"}
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    _ticks(control, clock, 6)
+    assert sorted(name for _number, _sha, name in _started(link)) == ["lint", "lint", "unit"]
+    assert link.ops("cancel") == []
+    assert not control.pending
+
+
+@pytest.mark.parametrize(
+    "asked",
+    [start(THIRD, checks=("lint",)), start(THIRD), rerun(THIRD)],
+    ids=["named", "every heavy check", "rerun"],
+)
+@pytest.mark.parametrize("changed", [False, True], ids=["same definition", "changed definition"])
+def test_a_start_is_fulfilled_by_the_queued_check_that_begins_after_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, asked: dict[str, Any], changed: bool
+) -> None:
+    """Review 2 of #4296: a tick between two pull requests of a poll starts the queued check and sees it fail before the
+    poll applies the waiting start. The start came before that run, so no other one follows - except under a changed
+    definition of the base, where a plain start still orders the check."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    github.open = [Pull(8, NEW, "develop"), Pull(7, SHA, "develop")]
+    link.fits = dict.fromkeys((1, 2, 4, 8, 12, 16), False)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    assert _lints(link) == 0
+    link.hub.starts[THIRD] = asked
+    link.fits = {}
+    ticked: list[int] = []
+
+    async def between() -> None:
+        if not ticked:
+            await control.advance()
+            _end_lint(link, "failed")
+            clock[0] += 10.0
+            await control.advance()
+        ticked.append(1)
+
+    monkeypatch.setattr(control, "_between", between)
+    if changed:
+        github.files["develop"] = HEAVY_DEFINITION.replace(b'"unit"', b'"unit-new"')
+    _ticks(control, clock, 1)
+    assert link.hub.ended[THIRD][0] == "taken"
+    _ticks(control, clock, 5)
+    for number in range(2, 4):
+        if f"ck-{number:012x}" in link.results:
+            link.finish(f"ck-{number:012x}")
+            _ticks(control, clock, 2)
+    assert _lints(link) == (2 if changed and "wg_id" not in asked else 1)
+    assert not control.pending
+
+
+def _pushed_away(control: Controller, github: Any, clock: list[float]) -> None:
+    github.open = [Pull(7, NEW, "develop")]
+    _ticks(control, clock, 2)
+    github.open = [Pull(7, SHA, "develop")]
+
+
+def _defined_away(control: Controller, github: Any, clock: list[float]) -> None:
+    github.files["develop"] = HEAVY_DEFINITION.replace(b'"unit"', b'"unit-new"')
+    _ticks(control, clock, 2)
+    github.files["develop"] = HEAVY_DEFINITION
+
+
+@pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
+@pytest.mark.parametrize("away", [_pushed_away, _defined_away])
+@pytest.mark.parametrize("state", ["failed", "passed"])
+def test_a_start_after_the_head_or_definition_came_back_never_gets_the_old_failure(
+    tmp_path: Path, state: str, away: Any, restart: bool
+) -> None:
+    """The runner keeps the end of the first key for an hour and joins it; a check that passed is not run again."""
+    control, link, github, clock, _logs = _ended(tmp_path, state, HEAVY_DEFINITION)
+    away(control, github, clock)
+    if restart:
+        control, _link, _github, clock, _logs = _controller(tmp_path)
+        control.link, control.github = link, github
+    _ticks(control, clock, 2)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    _ticks(control, clock, 5)
+    assert link.hub.ended[THIRD][0] == "taken"
+    assert len(set(_lint_keys(link))) == (2 if state == "failed" else 1)
+
+
+def test_the_ledger_forgets_the_runs_of_a_left_head_and_drops_an_entry_that_does_not_fit(tmp_path: Path) -> None:
+    control, _link, github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
+    _pushed_away(control, github, clock)
+    _ticks(control, clock, 1)
+    ((key, found),) = control.left_runs.items()
+    assert (key[:3], key[4], found[:2]) == ((REPO.lower(), 7, SHA), "lint", (0, "failed"))
+    good = [*key, *found]
+    path = tmp_path / "spool" / LEDGER
+    wrong: list[list[Any]] = [[-1, "failed", 1.0], [0, "running", 1.0], [0, ["x"], 1.0], [0, "failed"]]
+    bad = [[*good[:5], *change] for change in wrong]
+    path.write_text(json.dumps({**_ledger(tmp_path), "left": [*bad, "x", good]}), encoding="utf-8")
+    again, _relink, _github, _clock, _logs = _controller(tmp_path)
+    again._load_ledger()
+    assert again.left_runs == {key: found}
+    again.left_runs[key] = (0, "failed", again.wall() - LEFT_KEEP_S)
+    again._save_ledger()
+    assert "left" not in _ledger(tmp_path)
+
+
+@pytest.mark.parametrize("asked", [start(THIRD, checks=("lint",)), rerun(THIRD)], ids=["start", "rerun"])
+@pytest.mark.parametrize("restart", [False, True], ids=["same run", "after a restart"])
 @pytest.mark.parametrize("ended", [True, False], ids=["ended there", "still runs"])
-def test_a_plain_start_waits_for_a_start_whose_answer_was_lost(tmp_path: Path, ended: bool) -> None:
+def test_an_order_waits_for_a_start_whose_answer_was_lost(
+    tmp_path: Path, ended: bool, restart: bool, asked: dict[str, Any]
+) -> None:
     """The runner took the first start, its answer was lost, and the check may have failed there already: then the new
-    start runs it again under its next key; one that still runs goes on alone."""
-    control, link, _github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
+    order runs it again under its next key; one that still runs goes on alone. Also when the controller restarts
+    meanwhile, which keeps that the start is open (`unsure`)."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=HEAVY_DEFINITION)
     link.lose_check = True
     link.hub.starts[START] = start(checks=("lint",))
     _ticks(control, clock, 3)
@@ -1085,9 +1207,12 @@ def test_a_plain_start_waits_for_a_start_whose_answer_was_lost(tmp_path: Path, e
     assert (run.state, run.unsure) == ("queued", True)
     if ended:
         link.finish(first, "failed")
-    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    link.hub.starts[THIRD] = asked
     _ticks(control, clock, 2)
     assert link.hub.ended[THIRD][0] == "taken"
+    if restart:
+        control, _link, _github, clock, _logs = _controller(tmp_path)
+        control.link, control.github = link, github
     link.lose_check = False
     _ticks(control, clock, 5)
     assert len(link.keys) == (2 if ended else 1)
@@ -1285,9 +1410,9 @@ def test_a_rerun_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path
 
 def test_the_ledger_keeps_a_pending_name_with_its_mark() -> None:
     entry = {"repo": REPO, "number": 7, "sha": SHA}
-    for name in ("lint", "!lint", "+lint", "*lint", ALL_LIGHT, ALL_HEAVY):
+    for name in ("lint", "!lint", "+lint", "*lint", "-lint", ALL_LIGHT, ALL_HEAVY):
         assert command_of({**entry, "names": [name]}) == (REPO.lower(), 7, SHA, (name,))
-    for name in ("!", "!!lint", "++", "++lint", "!+lint", "+!lint", "**lint"):
+    for name in ("!", "!!lint", "++", "++lint", "!+lint", "+!lint", "**lint", "-", "--lint"):
         assert command_of({**entry, "names": [name]}) is None
 
 

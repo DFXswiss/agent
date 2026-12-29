@@ -452,6 +452,11 @@ Until now a check that failed or passed never ran again on its head: only an `er
    So the controller asks the runner for the state of every running check it names before it judges the order, for a plain start and the comment command as for a rerun.
    Without an answer the order stays pending and is asked again on the next poll, so none is shown as `taken` and then lost.
    It is then judged by the end the runner answers, so a heavy check that fails in that time runs once more.
-   A check whose start got no answer waits in the same way, because the runner may have run it to its end already.
-   When the hub's retry schedule queues the check again first, that run is the one the order waited for, and no other follows.
+   A check whose start got no answer waits in the same way, because the runner may have run it to its end already; the ledger keeps that, so a restart of the controller changes nothing.
+   When a run of the check begins before the order is judged, because the hub's retry schedule queues it again or because it was queued and now starts, that run is the one the order waited for, and no other follows.
+   Only when the base's definition changes before the order is judged does the order still start the check under the new one.
    An order without names keeps its kind meanwhile: the hub's own starts light checks alone and a member's heavy ones alone, so a check whose kind the base changes does not start by it.
+10. A head that is pushed back, or a definition of the base that comes back, brings the checks back that ran under it.
+    The runner joins an ended check of the same key for a while, so the controller remembers the keys of the runs it left for longer than that, in its ledger too.
+    A new order of a check that ended red there runs it under a key none of them used, instead of showing the old failure again.
+    A check that passed keeps its end, as in point 7.
