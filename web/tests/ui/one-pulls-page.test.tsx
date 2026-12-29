@@ -37,9 +37,7 @@ afterEach(() => cleanup());
 /** The hub's switches as a test sets them: `pulls_one_page`, the breakdown per person and, with `aged`, the age filter. */
 function switches(t: TaskWorld, on: boolean, aged = false) {
   const features = { pulls_one_page: on, pulls_stale_by_person: true, pulls_age_filter: aged };
-  act(() =>
-    t.store.update('config', (config) => ({ ...config, config: { ...config.config, features } as never })),
-  );
+  act(() => t.store.update('config', (config) => ({ ...config, config: { ...config.config, features } as never })));
 }
 
 const queryIn = (target: string) => new URL(target, 'https://hub.example').searchParams;
@@ -209,7 +207,15 @@ describe('the overview "Pull Requests" (switch on)', () => {
       waiting: '1',
       ready: '2',
     });
-    expect(card('next')).toEqual({ session: '8', person: '0', author: '0', merge: '0', ci: '0', hub: '6', release: '0' });
+    expect(card('next')).toEqual({
+      session: '8',
+      person: '0',
+      author: '0',
+      merge: '0',
+      ci: '0',
+      hub: '6',
+      release: '0',
+    });
     expect(card('kinds')).toEqual({ feature: '77', release: '4', 'no-task': '5', repos: '14' });
     for (const id of ['holds', 'next', 'kinds'])
       expect(screen.getByTestId(`pulls.one.${id}.age`)).toHaveTextContent('Older than 3 days');

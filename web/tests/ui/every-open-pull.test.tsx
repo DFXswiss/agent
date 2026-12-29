@@ -9,15 +9,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { queryOf, STATE_TONE, WORK_TONE } from '../../src/ui/screens/open-pulls/EveryOpenPull';
 import { routes as entryRoutes } from '../../src/ui/screens/open-pulls/routes';
 import { routes as workgroupRoutes } from '../../src/ui/screens/pulls/routes';
-import {
-  BLOCKERS,
-  KINDS,
-  NEXT,
-  STATES,
-  WORK_ACTORS,
-  WORK_KINDS,
-  WORK_STEPS,
-} from '../../src/core/repos/openAll';
+import { BLOCKERS, KINDS, NEXT, STATES, WORK_ACTORS, WORK_KINDS, WORK_STEPS } from '../../src/core/repos/openAll';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 

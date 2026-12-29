@@ -223,9 +223,7 @@ function Responsible({
 function NextActor({ item }: { readonly item: OpenAllPull }) {
   const { t } = useI18n();
   const text =
-    item.next === 'author'
-      ? t('pulls.every.next.author', { author: item.author })
-      : t(`pulls.every.next.${item.next}`);
+    item.next === 'author' ? t('pulls.every.next.author', { author: item.author }) : t(`pulls.every.next.${item.next}`);
   return (
     <span
       className="min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]"

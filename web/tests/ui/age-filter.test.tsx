@@ -110,9 +110,7 @@ function scene(t: TaskWorld) {
 const reads = (t: TaskWorld, part: string) =>
   t.client.calls.filter((call) => call.target.includes(part)).map((call) => call.target);
 const choose = (choice: string) =>
-  fireEvent.click(
-    within(screen.getByTestId('open-pulls.age.choice')).getByTestId(`open-pulls.age.choice.${choice}`),
-  );
+  fireEvent.click(within(screen.getByTestId('open-pulls.age.choice')).getByTestId(`open-pulls.age.choice.${choice}`));
 
 /** From the filter on: the chart directly below it, then the figures. */
 function expectOrder() {

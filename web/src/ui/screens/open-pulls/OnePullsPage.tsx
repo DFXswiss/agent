@@ -145,9 +145,7 @@ function Complete() {
   // the workgroups lead to this page of another one with the chosen person and age
   const search = withPerson('', named.person, named.age);
   const scope =
-    found.kind === 'ready'
-      ? { ...found.scope, path: (id: string) => onePageAddress(org, id, search, '', null) }
-      : null;
+    found.kind === 'ready' ? { ...found.scope, path: (id: string) => onePageAddress(org, id, search, '', null) } : null;
   return (
     <Page
       testId="open-pulls"
@@ -241,8 +239,7 @@ function useAges(
 ): OrgRead<readonly OpenCounts[]> {
   const ages = aged ? AGES : AGES.slice(0, 1);
   // one repository of each answer is read, and none shown: the figures and the number of all count
-  const load = (tasks: TasksContext) =>
-    Promise.all(ages.map((age) => loadOpenCounts(tasks, org, person, age, 1, wg)));
+  const load = (tasks: TasksContext) => Promise.all(ages.map((age) => loadOpenCounts(tasks, org, person, age, 1, wg)));
   const place = person === null ? '' : `${person} ${wg}`;
   return useOrgRead<readonly OpenCounts[]>(org, `figures ${place} ${String(aged)}`, ready ? load : null);
 }

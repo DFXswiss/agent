@@ -394,11 +394,7 @@ export function PullRow({
       )}
       {display.kind === 'kept' && display.failed !== null && (
         // the state beside it stays the hub's: only the newest details are missing
-        <span
-          className="min-w-0 [overflow-wrap:anywhere]"
-          data-testid="pulls.kept-failed"
-          data-code={display.failed}
-        >
+        <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.kept-failed" data-code={display.failed}>
           {t('pulls.kept.failed', { reason: reason(display.failed) })}
         </span>
       )}
