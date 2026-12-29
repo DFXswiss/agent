@@ -512,12 +512,18 @@ class ProgramRenewer(OwnLogins):
     async def renew(self, owner: str, now: float, *, force: bool = False) -> bool:
         """Renew the owner's primary login when it is due (module docstring); True when a new version was written."""
         slot = Slot(owner)
-        if self._waits(slot, now):
+        # the cached login is read only while a wait runs: one made for a login before it does not hold it back
+        if self._waits(slot, now) and self._waits(slot, now, await self._cached_login(owner)):
             return False
         waiting = await pending(self.context, owner)
         if waiting is not None:
             return await self._flush(waiting, now)
         return await self._renew(slot, now, force=force)
+
+    async def _cached_login(self, owner: str) -> Login | None:
+        """The login of the owner's cached primary record."""
+        async with store_session(self.context.pool) as conn:
+            return await cache.login_of(conn, owner, KIND)
 
     def _waits(self, slot: Slot | Step, now: float, login: Login | None = None) -> bool:
         """A failed try holds the next one back; one at the token endpoint not for another `login` than it was for."""

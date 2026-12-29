@@ -7400,7 +7400,9 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A reading, an `unavailable` report or a failure about the record before the stored one changes nothing (ADR-1892 §6d).
     Each of the three may name the record the device read, `read_copy:{id,sig}` (only to a hub whose state carries `subscriptions.read_copies`; `id` equals `subscription_id` where that is given), and then this decides, whatever `fetched_at` says.
     Without it an item whose `fetched_at` is before the creation of the stored record is dropped when there was a record before it: one of the same ID, or, without `subscription_id`, a primary one of the owner and the program that was removed, moved to another owner or given a use.
-    An item with the `account_ref` of the stored login counts all the same; one with another `account_ref` than the known one of the stored login is dropped up to 120 s after the creation, too.
+    Without `subscription_id` a primary record that was moved to the owner counts from its move, not from its creation, here and in the next sentence.
+    An item with the `account_ref` the upload of the stored login named counts all the same; one with another `account_ref` than the one that upload named is dropped up to 120 s after the creation, too.
+    When no upload named an account, an account only a measurement named drops nothing: the newer item counts.
     A moved record that was a further one before the move is no such record.
     An item about a record the owner no longer holds, by its ID or as the primary one, changes nothing.
     An item dropped for any of these reasons ends no limit of the access either and leaves no decision (ADR-818 §6).

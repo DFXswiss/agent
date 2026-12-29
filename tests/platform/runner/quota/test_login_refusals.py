@@ -191,6 +191,29 @@ def test_a_refused_renewal_does_not_hold_back_the_renewal_of_the_next_login(
 
 
 @EVERY_LOGIN
+@pytest.mark.parametrize("version", [1, 2], ids=["stored-again", "newer"])
+def test_a_login_that_is_due_is_renewed_within_the_wait_of_the_one_before_it(
+    store_dsn: str, kind: str, owner: str, version: int
+) -> None:
+    """The endpoint takes the new login, so no `401` asks for its renewal: only its own end does."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(httpx.ConnectError)
+        await scene.tick(NOW)
+        assert (provider.asked, await scene.items()) == (1, [])
+        scene.store_login({**login_of(kind, "new"), "expires_at": time_text(NOW + RETRY_S)}, version)
+        await scene.notice()
+        await scene.tick(NOW + 1)
+        assert provider.asked == 2
+        assert scene.hub.opened(scene.id)["token"] == "access-1"
+        await scene.tick(NOW + 2)
+        assert (provider.reads[-1], provider.asked) == ("access-1", 2)
+        assert (await scene.causes(), (True, None) in await scene.items()) == ([], True)
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
 @RESTART
 @pytest.mark.parametrize("write", ["refused", "answer-lost"])
 def test_a_renewal_the_hub_takes_late_is_the_only_one_after_a_401(
