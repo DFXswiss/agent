@@ -31,7 +31,9 @@ from agent_runner.crypto.log.state import ORG, WG
 from agent_runner.crypto.log.wraps import WrapSlot
 
 from .conftest import Tool, browser_confirms, make_tool, pair_user, post_form, start_pair
+from .fakes.subscriptions import add, state_of
 from .hubfake import HubFake, User
+from .test_subscriptions import sealed
 
 
 def private_org(hub: HubFake, user: User) -> str:
@@ -785,12 +787,62 @@ def test_diagnose_unreadable_and_auto(tool: Tool, hub: HubFake, account: User) -
     hub.devices[account.id] = [{"device_id": "d", "online": True}]
     tool.run("credentials", "set-api-key", stdin="key-" + "x" * 10)
     assert tool.run("diagnose")[1]["healthy"] is True  # auto with an API key
-    hub.credentials[(account.id, "claude_subscription")] = {
-        "record": {"header": {"epoch": 1}, "ct": "x", "sig": "y"},
-        "version": 1,
-    }
+    hub.credentials[(account.id, "claude_subscription")] = UNREADABLE
     tool.run("settings", "set", "--model-access", "subscription")
     assert [f["reason"] for f in tool.run("diagnose")[1]["findings"]] == ["claude_unreadable"]
+
+
+FOREVER = "2999-01-01T00:00:00.000Z"
+OVER = "2000-01-01T00:00:00.000Z"
+SERVING = {"pool": False, "orgs": ["01930001-0000-7000-8000-0000000000aa"]}
+OWN = {"token": "t", "email": "claude@example.com", "kind": "login_token", "expires_at": FOREVER, "use": SERVING}
+
+
+def _own(hub: HubFake, account: User, body: dict[str, Any], kind: str = "claude_subscription") -> str:
+    """An own record that is not the primary one; a field of `body` that is None is left out."""
+    content = {name: value for name, value in body.items() if value is not None}
+    return add(hub, account.id, sealed(hub, account, content, kind=kind))
+
+
+@pytest.mark.parametrize(
+    ("changed", "reason"),
+    [
+        ({}, None),
+        ({"use": {"pool": True, "orgs": []}}, None),
+        ({"use": {"pool": False, "orgs": []}}, "claude_unused"),
+        ({"use": None}, "claude_unused"),
+        ({"expires_at": OVER}, "claude_expired"),
+        ({"token": None}, "claude_missing"),
+    ],
+    ids=["an organization", "the pool", "only measured", "no use", "expired", "logged out"],
+)
+def test_diagnose_judges_an_own_record_that_is_not_the_primary_one(
+    tool: Tool, hub: HubFake, account: User, changed: dict[str, Any], reason: str | None
+) -> None:
+    """ADR-1882: once its owner chose whom a subscription serves it is no primary one any more, and it is still the
+    user's access."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    _own(hub, account, {**OWN, **changed})
+    findings = tool.run("diagnose")[1]["findings"]
+    assert [item["reason"] for item in findings] == ([] if reason is None else [reason])
+    if reason == "claude_unused":
+        assert "agent-platform subscriptions use --id <id> --org <org_id>" in findings[0]["next"]
+
+
+def test_diagnose_takes_any_own_record_that_serves(tool: Tool, hub: HubFake, account: User) -> None:
+    """One usable record is enough, also one the hub does not list yet; without one the closest reason is named."""
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    _own(hub, account, {**OWN, "expires_at": OVER})
+    _own(hub, account, {**OWN, "use": None})
+    assert [item["reason"] for item in tool.run("diagnose")[1]["findings"]] == ["claude_unused"]
+    held = _own(hub, account, OWN)
+    state_of(hub).unlisted.add(held)
+    assert [item["reason"] for item in tool.run("diagnose")[1]["findings"]] == ["claude_unused"]
+    entry = {"id": held, "kind": "claude_subscription", "version": 1, "address": None, "owner_due": True}
+    state_of(hub).own_addresses = [{**entry, "sealed": [], "due": []}]
+    assert tool.run("diagnose")[1]["healthy"] is True
 
 
 @pytest.mark.parametrize(
@@ -823,7 +875,19 @@ def test_diagnose_unknown_task_and_no_org(tool: Tool, hub: HubFake) -> None:
 
 
 LOGIN = {"token": "t", "email": None, "kind": "login_token"}
-UNREADABLE = {"record": {"header": {"epoch": 1}, "ct": "x", "sig": "y"}, "version": 1}
+UNREADABLE = {
+    "record": {
+        "header": {
+            "id": "01a1ee56-5e00-7242-9e24-f87629ad2979",
+            "kind": "claude_subscription",
+            "version": 1,
+            "epoch": 1,
+        },
+        "ct": "x",
+        "sig": "y",
+    },
+    "version": 1,
+}
 
 
 @pytest.mark.parametrize("access", ["subscription", "auto"])
@@ -1210,7 +1274,27 @@ def test_record_signed_by_the_user_for_another_author_is_unreadable(tool: Tool, 
     record = seal_credential(account.cred_keys[1], header, body, account.identity.sig)
     hub.credentials[(account.id, "claude_subscription")] = {"record": record, "version": 1}
     row = tool.run("status")[1]["credentials"][0]
-    assert (row["kind"], row["token_kind"]) == ("claude_subscription", None)
+    assert (row["kind"], row["token_kind"], row["use"]) == ("claude_subscription", None, None)
+
+
+def test_status_shows_every_own_subscription(tool: Tool, hub: HubFake, account: User) -> None:
+    """The subscriptions of both programs by their ID, with their login and whom they serve; the other credentials as
+    before."""
+    tool.run("credentials", "set-api-key", stdin="key-" + "x" * 10)
+    login = {"token": "t", "expires_at": FOREVER, "kind": "oauth_login"}
+    first, program = _own(hub, account, OWN), _own(hub, account, login, "openai_subscription")
+    state_of(hub).unlisted.add(first)
+    entry = {"id": first, "kind": "claude_subscription", "version": 1, "address": None, "owner_due": True}
+    state_of(hub).own_addresses = [{**entry, "sealed": [], "due": []}]
+    rows = tool.run("status")[1]["credentials"]
+    assert set(rows[0]) == {"kind", "version", "epoch", "updated_at"}
+    assert [row["kind"] for row in rows] == ["anthropic_api_key", "openai_subscription", "claude_subscription"]
+    shown = {row["id"]: (row["token_kind"], row["expires_at"], row["use"]) for row in rows[1:]}
+    assert shown == {
+        first: ("login_token", FOREVER, SERVING),
+        program: ("oauth_login", FOREVER, {"pool": False, "orgs": []}),
+    }
+    assert rows[2]["updated_at"] is None  # only the list names the time
 
 
 def test_join_a_device_invitation_is_refused(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:

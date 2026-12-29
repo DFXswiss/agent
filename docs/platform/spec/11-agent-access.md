@@ -669,6 +669,7 @@ commands and options as `agent-platform <group> --help` lists them):
     Expired: `pairing_timeout`; a handover that does not open or a wrong code: `pairing_failed`
 - Command: `status [--steps]`
   - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices.
+    Every own subscription of either program is a row with its `id`, also one the hub does not list yet: `token_kind`, `expires_at` and `use` (whom it serves; `own_sessions` until its owner chose), each null when the record does not open.
     `--steps` lists the tasks assigned to the user across all their organizations instead, the most urgent and oldest first (ADR-2911)
 - Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg]` **(ADR-904 S2c)**
   - Effect: the owner's one-time sign-in of a mailbox whose provider allows only its own sign-in (`agent_platform.mailsignin`): OAuth 2.0 authorization code with PKCE (`S256`) through a loopback redirect without a path (RFC 8252): `http://localhost:<free port>` for `--provider microsoft` (Entra ignores the port only of `localhost`;
@@ -683,6 +684,7 @@ commands and options as `agent-platform <group> --help` lists them):
   - Effect: read the local Claude Code login (§8.5) and store it as `login_token`
     The record carries the address of its account (`email`): the one the provider's profile endpoint names for the token, else that of the local login (`oauthAccount.emailAddress` of `.claude.json`) when the endpoint refused the token or names the same account; the result names it (`email`).
     When neither names one, nothing is stored (`invalid_argument` `login_unnamed`; ADR-1892 §6e).
+    The result names the record that holds the login (`subscription_id`), whom it serves (`use`) and as `next` the command that changes that: `agent-platform subscriptions use --id <id> --org <org_id>`; so do `claude sync` and `claude setup-token`.
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
     An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
@@ -691,9 +693,12 @@ commands and options as `agent-platform <group> --help` lists them):
     A record of the same token that names no address gets the login's, and the same write brings it sealed (`address`, `addresses`; ADR-1892 §6e); `sync` writes an unchanged token for that by the rule above.
     Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
     A record that names no address is known by the one the hub keeps beside it; of several of one address the one of the same kind of login is written, a full login only when no other names the address.
+    The own records are those the hub lists and those only `own_addresses` names (a record before its first measurement, or one whose account nobody names).
+    Only the same token settles that nothing is stored before the provider is asked for the account; an address is compared after it, because the local login's may be the one of another account.
     When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
-  - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`
+  - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`.
+    It asks the provider for the account once per token and again after an hour, and says once on stderr that the login waits for an own record of an unknown account (`own_unreadable`)
 - Command: `claude setup-token --email`
   - Effect: run `claude setup-token` locally (browser approval only), store as `setup_token`
     A setup token names no account at the profile endpoint, so the user names its address: without `--email` the command is `invalid_argument` `email_required` before the program starts, and the record carries that address (ADR-1892 §6e)
@@ -1108,6 +1113,7 @@ commands and options as `agent-platform <group> --help` lists them):
     The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
 - Command: `diagnose [--task <id>]`
   - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists;
+    the own Claude login is judged over every own record, listed or not: one with a valid login that serves a session (as the one of the own sessions or by its use) leaves no finding, a login whose record is only measured is `claude_unused`, whose `next` is `subscriptions use`;
     a running task is `session_start_stuck` while its newest session has waited more than ten minutes in its start,
     and `prompt_undelivered` while its queue (`GET /v1/tasks/{task}/queue`) holds a prompt for a session that runs no turn (`idle`, `suspended` or `resuming`, by the row's `session_id` among the task's sessions)
     that the hub marks `undelivered` for the reason `not_taken` or `session_paused`,

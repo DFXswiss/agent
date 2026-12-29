@@ -4163,7 +4163,7 @@ attempts are created waiting and placed right after the answer (§4.6.2, ADR-243
 itself, oldest failure first, and the hub creates the others right after the answer by the same rules, or within 15 s
 when its process ended before (the job `scheduler.reschedule`).
 A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}` with a request, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
-A login a person stores in an own record by its ID (`PUT /v1/subscriptions/{id}` without `same_login`) continues the person's tasks the record serves by its use, all of them right after the answer.
+A login stored in a person's own record by its ID, by the person (`PUT /v1/subscriptions/{id}` without `same_login`) or by a device (`PUT /v1/device/subscriptions/{id}` with a request), continues the person's tasks the record serves by its use, all of them right after the answer.
 The task row of a hosted orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);

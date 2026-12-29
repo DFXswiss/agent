@@ -6,7 +6,12 @@ always created and waits `scheduling` with a reason of `WAITING`) and its last t
 of `REASONS` with its fixed `next` step; nothing the hub sends is printed as text (unknown hub reasons become
 `task_waiting`).
 
-A missing, expired or unreadable own Claude login (`CLAUDE_REASONS`) is no finding while the user's setting
+The own Claude login is judged over every own record (`subscriptions.own_records`): one that serves a session, by its
+use or as the one of the own sessions, with a login that has not expired leaves no finding. Without one the finding is
+the reason closest to it (`CLAUDE_ORDER`); `claude_unused` is a login whose record is only measured. That is no check
+of one organization: a record may serve another one than the task's.
+
+A missing, expired, unreadable or unused own Claude login (`CLAUDE_REASONS`) is no finding while the user's setting
 `fallback.own_to_dfx` is on (ADR-081 section 1: a task of the preference `auto` or `subscription` then uses DFX access
 when the own access cannot be used; read with `agent_platform.modelaccess.fallback_body`, defaults when the hub sends
 none). A missing API key stays one: an explicit `api_key` preference has no fallback (ADR-081 section 1).
@@ -48,7 +53,6 @@ from typing import Any, cast
 from agent_platform.account import Account
 from agent_platform.claude import KIND as CLAUDE_KIND
 from agent_platform.claude import LOGIN_TOKEN
-from agent_platform.credentials import read_record
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_platform.modelaccess import FALLBACK_DEFAULTS, fallback_body
@@ -65,6 +69,11 @@ REASONS: dict[str, str] = {
     "claude_unreadable": (
         "Store the Claude login again (`agent-platform claude connect` or `agent-platform claude setup-token --email "
         "<address>`)."
+    ),
+    "claude_unused": (
+        "The Claude login is stored in a subscription that is only measured, so no session uses it. `agent-platform"
+        " subscriptions list` names its ID; `agent-platform subscriptions use --id <id> --org <org_id>` releases it to"
+        " an organization."
     ),
     "api_key_missing": "Store an API key (`agent-platform credentials set-api-key`) or change the model access.",
 }
@@ -237,8 +246,10 @@ the watchdog's `MAX_SECONDS` of these states (900 s, and 1200 s also for `resumi
 session as `stalled` and starts it again (a resumed one only when a prompt or an instruction of it is open).
 That window has another job - ending the session - and this package may not import the hub
 (tests/platform/test_import_boundaries.py); diagnose tells the user in between, while the session may still go on."""
-CLAUDE_REASONS = frozenset({"claude_missing", "claude_expired", "claude_unreadable"})
-"""The findings of the own Claude login, which `fallback.own_to_dfx` covers (ADR-081 section 1)."""
+CLAUDE_ORDER = ("claude_unused", "claude_expired", "claude_unreadable", "claude_missing")
+"""The findings of the own Claude login, the one closest to a usable login first (`_claude`)."""
+CLAUDE_REASONS = frozenset(CLAUDE_ORDER)
+"""The same as a set: `fallback.own_to_dfx` covers them (ADR-081 section 1)."""
 
 
 def _without_access(row: dict[str, Any], session: dict[str, Any] | None = None) -> bool:
@@ -295,29 +306,44 @@ def finding(check: str, reason: str) -> dict[str, str]:
     return {"check": check, "reason": reason, "next": REASONS[reason]}
 
 
+def _login_reason(body: dict[str, Any] | None, serves: bool) -> str | None:
+    """What keeps the login of one own record from serving a session, None when nothing does."""
+    if body is None:
+        return "claude_unreadable"
+    if not body.get("token"):  # logged out: the record keeps its name and use and holds no login
+        return "claude_missing"
+    if body.get("kind") == LOGIN_TOKEN:
+        expires = _time(body.get("expires_at"))
+        if expires is None or expires <= datetime.now(UTC):
+            return "claude_expired"
+    return None if serves else "claude_unused"
+
+
+def _claude(account: Account) -> str | None:
+    """The finding of the own Claude logins: None when one of the user's records, whichever it is, serves a session;
+    else the reason closest to one that does (`CLAUDE_ORDER`)."""
+    from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+    reasons = {"claude_missing"}
+    for record in subscriptions.own_records(account, (CLAUDE_KIND,)):
+        reason = _login_reason(record.body, record.serves())
+        if record.body is not None:
+            record.body.clear()
+        if reason is None:
+            return None
+        reasons.add(reason)
+    return next(reason for reason in CLAUDE_ORDER if reason in reasons)
+
+
 def _credentials(account: Account, access: object, kinds: set[str]) -> list[dict[str, str]]:
-    found: list[dict[str, str]] = []
-    claude = None
-    if CLAUDE_KIND in kinds:
-        record, body = read_record(account, CLAUDE_KIND)
-        if body is None:
-            claude = "claude_unreadable" if record is not None else "claude_missing"
-        elif body.get("kind") == LOGIN_TOKEN:
-            try:
-                expired = parse_time(body.get("expires_at")) <= datetime.now(UTC)
-            except CryptoError:
-                expired = True
-            claude = "claude_expired" if expired else None
-    else:
-        claude = "claude_missing"
-    api_key = None if "anthropic_api_key" in kinds else "api_key_missing"
-    if access == "subscription" and claude is not None:
-        found.append(finding("credentials", claude))
-    elif access == "api_key" and api_key is not None:
-        found.append(finding("credentials", api_key))
-    elif access == "auto" and claude is not None and api_key is not None:
-        found.append(finding("credentials", claude))
-    return found
+    """The finding of the model access the user's setting walks; the own records are opened only when it needs them."""
+    has_key = "anthropic_api_key" in kinds
+    if access == "api_key":
+        return [] if has_key else [finding("credentials", "api_key_missing")]
+    if access != "subscription" and (access != "auto" or has_key):
+        return []
+    claude = _claude(account)
+    return [] if claude is None else [finding("credentials", claude)]
 
 
 def _devices(account: Account) -> list[dict[str, str]]:

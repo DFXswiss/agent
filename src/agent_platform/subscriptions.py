@@ -188,11 +188,12 @@ subscriptions do not replace each other:
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import re
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -645,6 +646,74 @@ def open_own(
     if not isinstance(body, dict) or not valid(body):
         raise Unverifiable("params_invalid")
     return checked, body
+
+
+OWN_SESSIONS = "own_sessions"
+"""What `OwnRecord.shown` names for the record that serves the user's own sessions until its owner chooses a use."""
+
+
+@dataclass(frozen=True)
+class OwnRecord:
+    """One of the user's own records as the hub serves it by its ID (`own_records`): its row of the list (None: the
+    list leaves it out), its entry of `own_addresses` and what it holds; `header` and `body` are None when it does not
+    open."""
+
+    id: str
+    kind: str
+    primary: bool
+    row: dict[str, Any] | None
+    entry: dict[str, Any] | None
+    seen: sublist.Seen | None
+    header: dict[str, Any] | None
+    body: dict[str, Any] | None
+
+    def use(self) -> dict[str, Any]:
+        """Whom the record serves by its use: the sealed one, else the hub's mirror of it, else nobody."""
+        for found in (self.body, self.row):
+            use: Any = None if found is None else found.get("use")
+            if valid_use(use):
+                return dict(use)
+        return {"pool": False, "orgs": []}
+
+    def serves(self) -> bool:
+        """Whether any session may use the record; one that is only measured serves none."""
+        use = self.use()
+        return self.primary or bool(use["pool"] or use["orgs"])
+
+    def shown(self, account: Account) -> object:
+        """The use as the tool shows it (`shown_use`), `OWN_SESSIONS` for a record without a chosen one."""
+        return OWN_SESSIONS if self.primary else shown_use(account, self.use())
+
+
+def own_records(account: Account, kinds: Collection[str]) -> Iterator[OwnRecord]:
+    """Every own record of `kinds`, opened one after the other: those of the list and those only `own_addresses` names,
+    because the list leaves out a record before its first measurement and one of an unknown account. Whether a record
+    is the primary one says the hub's answer for it. One removed since the list is passed over; the caller clears the
+    body."""
+    entries: dict[str, dict[str, Any]] = {}
+    listed_rows, _shared = listing(account, entries)
+    rows = {str(row["id"]): row for row in listed_rows if row["kind"] in kinds}
+    found = {record_id: str(row["kind"]) for record_id, row in rows.items()}
+    found.update({key: str(entry["kind"]) for key, entry in entries.items() if entry.get("kind") in kinds})
+    keys = account.cred_keys() if found else {}
+    for record_id, kind in found.items():
+        answer = fetch(account, record_id)
+        if answer is None:
+            continue
+        header: dict[str, Any] | None = None
+        body: dict[str, Any] | None = None
+        with contextlib.suppress(Unverifiable):
+            header, body = open_own(account, record_id, answer, keys, kind=kind)
+        yield OwnRecord(
+            id=record_id,
+            kind=kind,
+            primary=answer.get("primary") is True,
+            row=rows.get(record_id),
+            entry=entries.get(record_id),
+            seen=sublist.seen(answer.get("record")),
+            header=header,
+            body=body,
+        )
 
 
 def explain(error: PlatformError) -> None:
