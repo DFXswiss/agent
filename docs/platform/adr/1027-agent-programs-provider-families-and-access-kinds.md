@@ -912,7 +912,7 @@ Decided by the pull request, each with its reason:
 
 1. **A login of either program continues it.**
    That holds for a task whose program the hub chose (`hub.task_combination.by_hub`), whose model no person chose and none of whose sessions ever worked, while its access kind is not DFX access.
-   The owner's preference still decides the kind: a stored API key continues it only where the preference takes one.
+   The owner's preference still decides the kind: a stored API key continues it only where the preference takes one and the choice does not leave it out beside a logged-out own subscription (point 2; `rechoice.takes`).
    Reason: with such a task nobody decided for a program and no conversation belongs to one.
 2. **The next attempt chooses the program again.**
    Before the next main session is created, the hub makes the choice of a new task (section 5) and stores the combination that wins, and with it the role model of the task's handling (`agent_hub.sessions.rechoice`).

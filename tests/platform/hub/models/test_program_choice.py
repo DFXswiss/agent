@@ -48,7 +48,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import health, load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Placement
-from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice, recovery
+from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks import requests
@@ -2373,11 +2373,11 @@ def _old_key(keys: Keys, kind: str) -> None:
 @CROSSES
 @LOGIN
 def test_no_ordinary_task_runs_on_an_own_api_key_beside_a_logged_out_own_subscription(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str
+    keys: Keys, kind: str, crossing: bool, login: str
 ) -> None:
-    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, and
-    a login of either program continues the task on it. The platform's own bounded attempts are left out here."""
-    monkeypatch.setattr(recovery, "planned", lambda *_args, **_options: None)
+    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, the
+    platform makes no attempt of its own, and a login of either program continues the task on it. Red before: the keys
+    counted for the platform's own attempts, which found no access either."""
     _settings(keys, own_to_dfx=crossing)
     ended = _own(keys, kind, 10)
     _logged_out(keys, ended)
@@ -2393,6 +2393,31 @@ def test_no_ordinary_task_runs_on_an_own_api_key_beside_a_logged_out_own_subscri
     [_failed, second] = _mains(keys, task)
     assert _pin(keys, task) == (PROGRAM[login], "subscription", True)
     assert _order(keys, second)[:2] == ("subscription", "own")
+
+
+@both
+@pytest.mark.parametrize("key", KINDS)
+@pytest.mark.parametrize("hosted", [False, True])
+@pytest.mark.parametrize("ended", [False, True])
+@pytest.mark.parametrize("when", ["older", "meanwhile", "later"])
+def test_an_own_api_key_starts_no_ordinary_task_beside_a_logged_out_own_subscription(
+    keys: Keys, kind: str, *, key: str, hosted: bool, ended: bool, when: str
+) -> None:
+    """A key older than the session (`recovery.planned`), one stored while it started (`model_retry.planned`) and one
+    stored after it failed. A hosted orchestrator takes the key in the place of that subscription, and without such a
+    one every task does. Red before: an ordinary task got attempts that found no access."""
+    task, first = _waits(keys, hosted)
+    if ended:
+        _logged_out(keys, _own(keys, kind, 10))
+    if when == "older":
+        _old_key(keys, key)
+    elif when == "meanwhile":
+        _record(keys, keys.bill.scene.writer.id, KEYS[key])
+    _finds_nothing(keys, first)
+    if when == "later":
+        assert _mains(keys, task) == [first]
+        assert _connected(keys, key, "api_key") == 0
+    assert len(_mains(keys, task)) == 1 + (hosted or not ended)
 
 
 def _paid(keys: Keys, task: str) -> bool:
