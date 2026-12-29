@@ -277,7 +277,7 @@ describe('platform overview: the gate', () => {
     await waitFor(() => expect(none.context.refreshLog).toHaveBeenCalledWith(none.org));
     expect(screen.queryByTestId('shell.nav.platform')).toBeNull();
     const one = `/platform/fleet/${DEVICE}`;
-    for (const path of ['/platform/fleet', '/platform/fleet/all', one, `${one}/vms`]) {
+    for (const path of ['/platform/fleet', '/platform/fleet/all', one, `${one}/vms`, `${one}/orgs`]) {
       const w = await orgWorld();
       role(w, 'support');
       const view = mount(w, at, path);
@@ -1899,6 +1899,63 @@ describe('platform overview: one device', () => {
     fireEvent.click(screen.getByTestId('platform-fleet.vms.reload'));
     expect(await screen.findByTestId('platform-fleet.vm')).toBeVisible();
     expect(screen.queryByTestId('platform-fleet.vms.failed')).toBeNull();
+  });
+
+  it('finds a VM by the person of its private organization, and reads the VMs again once the page is shown', async () => {
+    const w = await adminWorld();
+    const vms = [vmJson('vm-00000001', { org_id: PRIVATE }), vmJson('vm-00000002', { org_id: TEAM })];
+    w.client.on(GET, () => ({
+      part: 'vms',
+      vms: [...vms],
+      orgs: [
+        { org_id: PRIVATE, private: true, owner_id: OWNER },
+        { org_id: TEAM, private: false, owner_id: null },
+      ],
+      images: [],
+      ci_pulls: [],
+      next_before: null,
+      total: vms.length,
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}/vms`);
+    const shown = () => screen.getAllByTestId('platform-fleet.vm').map((node) => node.dataset.vm);
+    await waitFor(() => expect(shown()).toEqual(['vm-00000001', 'vm-00000002']));
+    // a VM started meanwhile
+    vms.push(vmJson('vm-00000003', { org_id: PRIVATE }));
+    act(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await waitFor(() => expect(shown()).toEqual(['vm-00000001', 'vm-00000002', 'vm-00000003']));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search VMs' }), { target: { value: 'grace' } });
+    await waitFor(() => expect(shown()).toEqual(['vm-00000001', 'vm-00000003']));
+  });
+
+  it('reads the organizations again after a failure, and finds one by its person or by its ID', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(w, at, `/platform/fleet/${DEVICE}/orgs`);
+    expect(await screen.findByTestId('platform-fleet.orgs.failed')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.orgs.none')).toBeNull();
+    w.client.on(GET, () => ({
+      part: 'orgs',
+      orgs: [
+        { org_id: PRIVATE, private: true, owner_id: OWNER },
+        { org_id: TEAM, private: false, owner_id: null },
+      ],
+      next_before: null,
+      total: 2,
+    }));
+    fireEvent.click(screen.getByTestId('platform-fleet.orgs.reload'));
+    const rows = () => screen.getAllByTestId('platform-fleet.org-row');
+    await waitFor(() => expect(rows()).toHaveLength(2));
+    expect(screen.queryByTestId('platform-fleet.orgs.failed')).toBeNull();
+    const search = screen.getByRole('searchbox', { name: 'Search organizations' });
+    fireEvent.change(search, { target: { value: 'grace' } });
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0]).toHaveTextContent('Private – Grace Hopper');
+    // an organization without a name for this admin is found by its ID alone
+    fireEvent.change(search, { target: { value: TEAM } });
+    await waitFor(() => expect(rows()[0]).not.toHaveTextContent('Grace Hopper'));
+    expect(rows()).toHaveLength(1);
   });
 
   it('shows a device the admin cannot name, owned by a private organization, never seen and without values', async () => {

@@ -106,6 +106,13 @@ describe('organization lists at volume', () => {
     expect(screen.queryByTestId('members.first.show-all')).toBeNull();
   });
 
+  it('says that there is no member and asks for the figures of nobody', () => {
+    const onShown = vi.fn();
+    show(<MemberList rows={[]} admin directory={directory} onOpen={vi.fn()} allTo="/all" onShown={onShown} />);
+    expect(screen.getByTestId('members.list.card')).toHaveTextContent('No members yet.');
+    expect(onShown.mock.calls).toEqual([[[]]]);
+  });
+
   it("shows the hub's waiting tasks per member as it counts them, nothing added up", () => {
     const rows = ids('u', 2).map(member);
     const states = (waiting: number, merge: number) => ({ merge, waiting, working: 0, noagent: 0, done: 0 });
@@ -276,5 +283,48 @@ describe('a hub list read page by page', () => {
     act(() => result.current.paging.loadMore());
     await answer('b', 1, page('b2'));
     expect(result.current).toMatchObject({ rows: ['b1', 'b2'], total: null });
+  });
+
+  it('drops the failure of a further page that a newer read of the list overtook', async () => {
+    const first: ListPage<string> = { rows: ['first'], nextBefore: 'second', truncated: false };
+    let fail: (reason: unknown) => void = () => undefined;
+    const read = vi.fn((before: string | null) =>
+      before === null
+        ? Promise.resolve(first)
+        : new Promise<ListPage<string>>((_resolve, reject) => {
+            fail = reject;
+          }),
+    );
+    const { result, rerender } = renderHook(({ version }) => usePagedList(read, id, version), {
+      initialProps: { version: 0 },
+    });
+    await waitFor(() => expect(result.current.rows).toEqual(['first']));
+    act(() => result.current.paging.loadMore());
+    rerender({ version: 1 });
+    await waitFor(() => expect(result.current.answered).toBe(1));
+    await act(async () => fail(new HubError('unavailable', 503)));
+    expect(result.current).toMatchObject({ rows: ['first'], code: null });
+    expect(result.current.paging).toMatchObject({ hasMore: true, failed: false, loading: false });
+  });
+
+  it.each(['answered', 'failed'])('changes nothing by a further page %s after the page was left', async (end) => {
+    let settle: () => void = () => undefined;
+    const read = (before: string | null): Promise<ListPage<string>> =>
+      before === null
+        ? Promise.resolve({ rows: ['first'], nextBefore: 'second', truncated: false })
+        : new Promise((resolve, reject) => {
+            settle = () =>
+              end === 'answered'
+                ? resolve({ rows: ['second'], nextBefore: null, truncated: false })
+                : reject(new HubError('unavailable', 503));
+          });
+    const { result, unmount } = renderHook(() => usePagedList(read, id, 0));
+    await waitFor(() => expect(result.current.rows).toEqual(['first']));
+    act(() => result.current.paging.loadMore());
+    expect(result.current.paging.loading).toBe(true);
+    unmount();
+    await act(async () => settle());
+    expect(result.current).toMatchObject({ rows: ['first'], code: null });
+    expect(result.current.paging).toMatchObject({ hasMore: true, failed: false, loading: true });
   });
 });

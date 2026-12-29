@@ -33,7 +33,8 @@ export function HomeElsewhereScreen() {
   const names = useOrgNames(useMemo(() => items.map((item) => item.org), [items]));
   const text = useMemo(() => {
     const known = new Map(names);
-    return (item: Elsewhere): string => known.get(item.org) ?? '';
+    // `useOrgNames` names every organization it is asked for, '' while the name is not known
+    return (item: Elsewhere): string => known.get(item.org)!;
   }, [names]);
   const sorts = useMemo<readonly SortDef<Elsewhere>[]>(
     () => [

@@ -2,14 +2,15 @@
 // number of the open deploy requests that wait for the person, read with the smallest page, as the link to their list;
 // a dash until the first answer, 0 while none waits, and a failed read said with "Reload". The rows of the list are
 // tested with its page (`deploys-screen.test.tsx`).
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
 import { createStore } from '../../src/core/store';
 import { putPage } from '../../src/core/store/slices/notifications';
 import { I18nProvider } from '../../src/ui/i18n';
-import { DeployTile } from '../../src/ui/screens/home/DeployApprovals';
+import { DeployTile, useDeployEntries } from '../../src/ui/screens/home/DeployApprovals';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { notification } from '../core/notifications/rows';
 import { appStandIn } from './app-stand-in';
@@ -38,8 +39,8 @@ const page = (total: number) => ({
   total,
 });
 
-/** The tile over a hub that answers `answer`, with the requests it was asked for. */
-function show(answer: () => unknown, locale: 'en' | 'de' = 'en') {
+/** An app over a hub that answers `answer`, with the requests it was asked for. */
+function hub(answer: () => unknown, locale: 'en' | 'de' = 'en') {
   const asked: string[] = [];
   const client = {
     request: async (_method: string, target: string) => {
@@ -49,16 +50,22 @@ function show(answer: () => unknown, locale: 'en' | 'de' = 'en') {
   };
   const store = createStore();
   const app = appStandIn({ store, tasks: { store, client, now: () => 0 }, userId: 'me', config: {} });
-  const view = render(
-    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
-      <I18nProvider value={createI18n(locale)}>
-        <MemoryRouter>
-          <DeployTile org={ORG} />
-        </MemoryRouter>
+  const env = { app, credentials: {} as never, origin: 'https://hub.example' };
+  const i18n = createI18n(locale);
+  const wrapper = ({ children }: { readonly children: ReactNode }) => (
+    <AppEnvProvider value={env}>
+      <I18nProvider value={i18n}>
+        <MemoryRouter>{children}</MemoryRouter>
       </I18nProvider>
-    </AppEnvProvider>,
+    </AppEnvProvider>
   );
-  return { ...view, asked, store };
+  return { wrapper, asked, store };
+}
+
+/** The tile over the hub (`hub`). */
+function show(answer: () => unknown, locale: 'en' | 'de' = 'en') {
+  const { wrapper, asked, store } = hub(answer, locale);
+  return { ...render(<DeployTile org={ORG} />, { wrapper }), asked, store };
 }
 
 const tile = () => screen.getByTestId('home.deploys');
@@ -122,5 +129,23 @@ describe('the tile of the open deploy requests of the user', () => {
       await act(async () => undefined);
       expect(container).toBeEmptyDOMElement();
     }
+  });
+});
+
+describe('the read of the open deploy requests', () => {
+  it('asks for no further page before the first answer, nor after the last page', async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const { wrapper, asked } = hub(() => new Promise((resolve) => (answer = resolve)));
+    const wgName = () => 'Core';
+    const { result } = renderHook(() => useDeployEntries(ORG, wgName, 50), { wrapper });
+    await waitFor(() => expect(asked).toHaveLength(1));
+    act(() => result.current.further());
+    expect(asked).toHaveLength(1);
+    expect(result.current).toMatchObject({ entries: null, loading: false, more: false });
+    await act(async () => answer(page(1)));
+    await waitFor(() => expect(result.current.entries).toHaveLength(1));
+    act(() => result.current.further());
+    expect(asked).toHaveLength(1);
+    expect(result.current).toMatchObject({ total: 1, loading: false, more: false });
   });
 });
