@@ -428,6 +428,40 @@ describe('the pages of the tasks', () => {
     expect(await firstInvolved(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], older: true });
   });
 
+  it('knows every session of a task two answers name, whichever of them names it', async () => {
+    const t = await taskWorld();
+    const extra = Array.from(
+      { length: PLACES_POSTED },
+      (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const,
+    );
+    addKeys(t.store, t.org, new Map(extra));
+    const { tag } = await linkRow(t);
+    const begun = (id: string, minute: number, parent: string | null = SESSION) => ({
+      ...session(id, parent),
+      created_at: at(minute),
+    });
+    /** The answer for `epoch`: the oldest session of the task and the ones its own rows name. */
+    const page = async (epoch: number, acting: readonly (readonly [string, number])[], state: string) => {
+      const rows = acting.map(([id, minute]) => involved(t, { session: id, role: 'pushed', minute, epoch }));
+      const sessions = [begun(SESSION, 0, null), ...acting.map(([id, minute]) => begun(id, minute))];
+      const task = { task_id: TASK, state, sessions, sessions_truncated: true };
+      const answer = { ...EMPTY, involved: await Promise.all(rows), tasks: [task] };
+      return tookPart(t, [{ tag, epoch, answer }]);
+    };
+    // the newer answer alone names the fixer, the older one alone the first review, and both the second one
+    const newer = await page(2, [[REVIEW_2, 20], [FIXER, 30]], 'working'); // prettier-ignore
+    const older = await page(1, [[REVIEW_1, 10], [REVIEW_2, 15]], 'idle'); // prettier-ignore
+    t.client.on('POST /v1/me/pr-involvement', () => newer).on(ROUTE, () => older);
+    const [task] = (await firstInvolved(t.context, t.org, t.wg, { ref: REF })).tasks;
+    expect(task).toMatchObject({ taskId: TASK, state: 'working', sessionsCut: true, unplaced: [] });
+    expect(task!.sessions.map((s) => [s.sessionId, s.kind, s.modelLabel, s.roles.length])).toEqual([
+      [SESSION, 'main', 'Claude Opus 5.5', 0],
+      [REVIEW_1, 'subagent', 'Claude Opus 5.5', 1],
+      [REVIEW_2, 'subagent', 'Claude Opus 5.5', 2],
+      [FIXER, 'subagent', 'Claude Opus 5.5', 1],
+    ]);
+  });
+
   it('never receives more than ten tasks for an opened row, whatever its 1,001 epochs hold', async () => {
     const t = await taskWorld();
     const extra = Array.from(

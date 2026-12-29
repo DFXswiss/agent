@@ -43,6 +43,7 @@ import {
   placesOf,
   readEveryPart,
   readTookPart,
+  TASKS_PAGE,
   type TookPart,
 } from './involvement';
 import { isLinkRow, openLink } from './links';
@@ -359,16 +360,18 @@ export interface OthersPage extends OtherTasks {
 }
 
 /** The page behind `before` (null: the first one) of the tasks that took part in every readable workgroup but
- *  `without`: the list the preview of `responsibleOf` leads to, the responsible task in its place. */
+ *  `without`: the list the preview of `responsibleOf` leads to, the responsible task in its place; with `oldest` in the
+ *  hub's other order. */
 export async function readOthers(
   context: TasksContext,
   org: string,
   ref: PullRef,
   without: string | null,
   before: string | null = null,
+  oldest = false,
 ): Promise<OthersPage> {
   const places = await everyPlace(context, org, ref, without);
-  const page = await readTookPart(context, places, before, false);
+  const page = await readTookPart(context, places, before, false, TASKS_PAGE, oldest);
   if (page === null) return { tasks: [], total: null, next: null, truncated: false, unverified: 0, older: true };
   const { wgs, unverified } = await openRead(context, org, ref, { places, page }, false);
   return { ...(await tasksOf(context, org, page, wgs, null)), unverified, older: false };

@@ -128,10 +128,12 @@ def test_a_pull_request_of_many_reviews_and_epochs_stays_below_100_ms(
             "the reviews of every epoch": f"{ROUTE}?{named}&limit={limit}&made=1",
             "the reviews among a thousand epochs": {"at": every, "limit": limit, "made": True},
             "the most tasks among a thousand epochs": {"at": counted, "limit": limit, "made": True},
+            "the same, the oldest first": {"at": counted, "limit": limit, "sort": "oldest"},
+            "who made it alone": {"at": counted, "limit": 0, "made": True},
         },
         "pr-involvement",
     )
-    assert [answer["total"] for answer in found.values()] == [*[volume.REVIEWING] * 3, volume.COUNTED]
+    assert [answer["total"] for answer in found.values()] == [*[volume.REVIEWING] * 3, *[volume.COUNTED] * 3]
     # the reviews of one tag are more than the hub reads of it
     (most,) = owner.execute(
         "SELECT count(*) FROM hub.pr_involvement WHERE wg_id = %s AND epoch = 1 AND tag = %s AND role = 'reviewed'",

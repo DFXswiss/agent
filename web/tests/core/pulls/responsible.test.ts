@@ -478,26 +478,67 @@ describe('many places', () => {
     expect(await readPull(t.context, t.org, REF)).toBeNull();
   });
 
-  it('hands at most ten tasks to a list of the page, whatever the answers of all epochs hold', async () => {
+  it('receives at most ten tasks from all epochs together, and still finds who made it under the oldest', async () => {
     const t = await held(PLACES_POSTED + 1);
-    const { tag } = await sealedRow(t, { task: TASK, ref: REF });
-    /** Ten tasks of their own under `epoch`. */
-    const page = async (epoch: number) => {
-      const tasks = Array.from({ length: 10 }, (_, index) => `0190f000-0000-7000-8000-0000000005${epoch}${index}`);
+    const link = await sealedRow(t, { task: TASK, ref: REF });
+    const { tag } = link;
+    const created = { wg_id: t.wg, epoch: 1, tag, row: await involved(t, tag, TASK, 'created') };
+    let asked: number[] = [];
+    let brought = 0;
+    /** The hub's page of at most `limit` of `count` tasks of their own under `epoch`; the oldest names who made it. */
+    const page = async (epoch: number, count: number, limit: number) => {
+      const all = Array.from({ length: count }, (_, index) => `0190f000-0000-7000-8000-0000000005${epoch}${index}`);
+      const tasks = all.slice(0, limit);
+      asked.push(limit);
+      brought += tasks.length;
       const rows = await Promise.all(tasks.map((task) => involved(t, tag, task, 'pushed', epoch)));
-      const answered = { link: null, involved: rows, truncated: false, tasks: [] };
+      const answered = { link: epoch === 1 ? link : null, involved: rows, truncated: false, tasks: [] };
       return {
         ...PAGE,
         places: [{ wg_id: t.wg, org_id: t.org, epoch, tag, answer: answered }],
         tasks: tasks.map((task_id) => ({ task_id })),
-        total: 10,
+        total: count,
+        next_before: limit > 0 && count > limit ? 'behind' : null,
+        ...(epoch === 1 && { made: [created], made_tasks: [{ task_id: TASK }] }),
       };
     };
-    t.client.on('POST /v1/me/pr-involvement', () => page(2)).on(ROUTE, () => page(1));
-    const { others } = await responsible(t);
-    expect([others.tasks.length, others.total, others.next, others.truncated]).toEqual([10, null, null, true]);
-    const { involvement } = await lookupPull(t.context, t.org, t.wg, REF);
-    expect([involvement.tasks.length, involvement.total, involvement.more]).toEqual([10, null, true]);
+    // before, the oldest epoch brought ten more, which no list showed
+    for (const [newest, limits, next] of [
+      [10, [10, 0], null],
+      [9, [10, 1], 'behind'],
+    ] as const) {
+      t.client.on('POST /v1/me/pr-involvement', (body) => page(2, newest, (body as { limit: number }).limit));
+      t.client.on(ROUTE, (_body, target) =>
+        page(1, 10, Number(new URLSearchParams(target.split('?')[1]).get('limit'))),
+      );
+      [asked, brought] = [[], 0];
+      const { task, others, unverified } = await responsible(t);
+      expect([asked, brought, task?.taskId, unverified]).toEqual([limits, 10, TASK, 0]);
+      expect([others.tasks.length, others.total, others.next, others.truncated]).toEqual([10, null, next, true]);
+      [asked, brought] = [[], 0];
+      const found = await lookupPull(t.context, t.org, t.wg, REF);
+      expect([asked, brought, found.responsible?.task?.taskId]).toEqual([limits, 10, TASK]);
+      const { involvement } = found;
+      expect([involvement.tasks.length, involvement.total, involvement.more]).toEqual([10, null, true]);
+    }
+  });
+
+  it('asks for the other order in the address and in the body, and names none for the first one', async () => {
+    const t = await held(PLACES_MAX);
+    const POST = 'POST /v1/me/pr-involvement';
+    const empty = { places: [], tasks: [], ...PAGE };
+    t.client.on(ROUTE, () => empty).on(POST, () => empty);
+    await readOthers(t.context, t.org, REF, null, 'behind', true);
+    await readOthers(t.context, t.org, REF, null);
+    const [oldest, newest] = t.client.of(ROUTE).map(({ target }) => target);
+    expect(oldest).toMatch(/&limit=10&before=behind&sort=oldest$/);
+    expect(newest).toMatch(/&limit=10$/);
+    addKeys(t.store, t.org, new Map([[epochKey(WG, t.wg, PLACES_MAX + 1), wgKey(t)]]));
+    await readOthers(t.context, t.org, REF, null, 'behind', true);
+    await readOthers(t.context, t.org, REF, null);
+    const [first, second] = t.client.of(POST).map(({ body }) => body as object);
+    expect(first).toMatchObject({ limit: 10, before: 'behind', sort: 'oldest' });
+    expect(second).not.toHaveProperty('sort');
   });
 });
 

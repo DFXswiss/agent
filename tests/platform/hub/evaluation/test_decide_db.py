@@ -219,6 +219,32 @@ def test_the_ready_head_stays_only_while_the_same_head_waits_for_github(owner: p
     assert _ready_sha(owner, repo) is None
 
 
+def test_the_number_of_blockers_is_kept_with_every_write_of_a_decision(owner: psycopg.Connection[Any]) -> None:
+    """KONZEPT E-101, migration 20261229125830_decision_blockers_total: the row holds the number, also after a write of
+    the previous hub code, which names no number; the fill of the rows of before the migration keeps no version, because
+    `replay` takes the time of a version as the time the hub decided."""
+    repo = _seed(owner)
+
+    def kept(number: int) -> Any:
+        query = "SELECT blockers_total FROM hub.core_pull_decision WHERE repo_id = %s AND number = %s"
+        return owner.execute(query, (repo, number)).fetchall()
+
+    def decided(*blockers: str) -> Any:
+        computed = (HEAD, HEAD, "blocked", list(blockers), NOW - timedelta(minutes=1), _changed_at(owner, repo))
+        assert _write(owner, repo, computed) == 1
+        return kept(OPEN_WITH_FACTS)
+
+    assert kept(CLOSED) == [(1,)]
+    assert decided("checks", "review2") == [(2,)]
+    assert decided("checks", "review2", "draft") == [(3,)]
+    before = _versions(owner, OPEN_WITH_FACTS)
+    for sent in (None, 9):
+        owner.execute("UPDATE hub.core_pull_decision SET blockers_total = %s", (sent,))
+        assert (kept(OPEN_WITH_FACTS), _versions(owner, OPEN_WITH_FACTS)) == ([(3,)], before)
+    owner.execute(decide._END, (NOW, decide.ENDED_BATCH))
+    assert kept(CLOSED) == [(0,)]
+
+
 def _waiting(watch: psycopg.Connection[Any], backend: list[int]) -> None:
     """Wait until the backend in `backend` waits on a lock (`pg_stat_activity.wait_event_type` `Lock`; `watch` is of
     the same role, so it sees the wait); fails when it never waits within ten seconds. Each look is a transaction of its

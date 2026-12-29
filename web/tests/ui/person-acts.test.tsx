@@ -317,7 +317,21 @@ describe('a pull request whose repository the hub does not keep', () => {
     // the card of an organization that keeps the pull request says it, so no other one does
     const t = await shown(actsPage({ right: unknown, acts: [] }), { orgs: 2, account: null, before });
     await waitFor(() => expect(screen.getByTestId('acts')).toHaveAttribute('data-org', t.org));
+    await waitFor(() => expect(t.client.of(`GET ${second}`)).toHaveLength(1));
+    await act(async () => undefined);
+    expect(screen.getAllByTestId('acts')).toHaveLength(1);
     expect(screen.getAllByTestId('acts.connect')).toHaveLength(1);
+  });
+
+  it('says on the card of each organization that keeps the pull request that no account is connected', async () => {
+    const kept = actsPage({
+      right: right({ account_id: null, role: null, read_at: null, reason: 'account_unknown' }),
+      acts: [],
+    });
+    const before = (world: TaskWorld) => world.client.on(`GET /v1/orgs/${SECOND}/person-acts`, () => kept);
+    const t = await shown(kept, { orgs: 2, account: null, before });
+    await waitFor(() => expect(screen.getAllByTestId('acts.connect')).toHaveLength(2));
+    expect(screen.getAllByTestId('acts').map((card) => card.dataset.org)).toEqual([t.org, SECOND]);
   });
 
   it('names the way that works for every act on a pull request into a release base', async () => {
