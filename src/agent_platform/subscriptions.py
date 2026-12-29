@@ -745,7 +745,7 @@ def open_shown(
 
 
 OWN_SESSIONS = "own_sessions"
-"""What `OwnRecord.shown` names for the record that serves the user's own sessions until its owner chooses a use."""
+"""What the tool names as the use of a record that serves the user's own sessions and nobody else (`shown_own`)."""
 
 
 @dataclass(frozen=True)
@@ -784,11 +784,18 @@ class OwnRecord:
     def serves(self) -> bool:
         """Whether any session may use the record; one that is only measured serves none."""
         use = self.use()
-        return self.primary or bool(use["pool"] or use["orgs"])
+        return self._marked() or bool(use["pool"] or use["orgs"])
 
     def shown(self, account: Account) -> object:
-        """The use as the tool shows it (`shown_use`), `OWN_SESSIONS` for a record without a chosen one."""
-        return OWN_SESSIONS if self.primary else shown_use(account, self.use())
+        """The use as the tool shows it (`shown_own`)."""
+        return shown_own(account, self.use(), marked=self._marked())
+
+    def _marked(self) -> bool:
+        """The record is the primary one and serves the own sessions (`serves_own`); one that does not open is taken for
+        one that does."""
+        if self.body is None or self.header is None:
+            return self.primary
+        return self.primary and serves_own(self.kind, str(self.header["owner"]), self.body)
 
 
 def _serves(use: object) -> bool:
@@ -975,7 +982,7 @@ def _entry(
         note=body.get("note"),
         email=subaddresses.program_address(body) if second else body["email"],
         status=status,
-        use="own_sessions" if primary else shown_use(account, use or {"pool": False, "orgs": []}),
+        use=shown_own(account, use, marked=primary and serves_own(meta["kind"], account.user_id, body)),
         login=body.get("kind"),
         expires_at=body.get("expires_at"),
         plan=_plan(meta["kind"], body),
@@ -1322,6 +1329,14 @@ def shown_use(account: Account, use: dict[str, Any]) -> dict[str, Any]:
     if account.user_id not in use["orgs"]:
         return use
     return {**use, "own": True, "orgs": [org for org in use["orgs"] if org != account.user_id]}
+
+
+def shown_own(account: Account, use: dict[str, Any] | None, *, marked: bool) -> object:
+    """The use of one of the user's records as the tool shows it: `OWN_SESSIONS` for a primary one that serves the own
+    sessions (`marked`) and nobody else; every other one names whom it serves (`shown_use`), so nobody who names its use
+    anew ends a release the tool did not show."""
+    shown = shown_use(account, use or {"pool": False, "orgs": []})
+    return OWN_SESSIONS if marked and not (shown["pool"] or shown["orgs"]) else shown
 
 
 def _only_organizations(account: Account, orgs: list[str]) -> None:

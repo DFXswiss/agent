@@ -876,6 +876,26 @@ describe('changes', () => {
     }
   });
 
+  it.each(KINDS)('of a $kind are shown as the record says once its mark ended after the list', async (one) => {
+    const { t, hub } = await world();
+    const mark = (primary: boolean) => {
+      const list = hub.list();
+      const subscriptions = (list.subscriptions as object[]).map((row) => ({ ...row, primary }));
+      t.client.on('GET /v1/me/subscriptions', () => ({ ...list, subscriptions }));
+    };
+    // another device chose "Only measure" between the list and the record
+    await hub.add(A, one.login({ use: NOBODY }), { kind: one.kind });
+    mark(true);
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: false, use: NOBODY });
+    // the record of an older hub says nothing of it: the list counts
+    hub.rows.clear();
+    await hub.add(A, one.login({}), { kind: one.kind, primary: true });
+    mark(true);
+    const { record } = hub.rows.get(A)!;
+    t.client.on(`GET /v1/subscriptions/${A}`, () => ({ owner_id: t.me.id, record }));
+    expect((await loadSubscriptions(t.context))[0]).toMatchObject({ primary: true, use: null });
+  });
+
   it("seals no change the contract of the record's program refuses", async () => {
     const { t, hub } = await world();
     await hub.add(A, programBody({ email: 'team@example.com' }), { kind: 'openai_subscription' });

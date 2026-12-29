@@ -1773,6 +1773,78 @@ def test_a_withdrawal_that_leaves_with_a_cancelled_read_lets_no_older_release_se
 
 
 @EVERY_KIND
+@EITHER_CACHE
+def test_a_withdrawal_stays_while_the_release_it_ended_cannot_leave(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool
+) -> None:
+    """As above, and version 5 cannot be deleted: version 6 stays as well, because only its presence keeps the release
+    of version 5 from serving."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record, purge_login = uuid7(), cache._purge_login
+
+        async def failing(context: Any, header: Any, sig: str, *, primary: bool) -> bool:
+            if header["version"] == 5:
+                raise OSError("the table is locked")
+            return await purge_login(context, header, sig, primary=primary)
+
+        async def cut_short() -> None:
+            async with cache.storing(env.context) as held:
+                asked = cache.asking(env.context)
+                held.append((await _take_login(env, hub, record, kind, WITHDRAWN, at=(6, 5, primary)), asked))
+                cache.listed(env.context, ALICE, kind, [], proven=False)
+                raise asyncio.CancelledError
+
+        await _take_login(env, hub, record, kind, RELEASED, at=(5, 10, not primary))
+        monkeypatch.setattr(cache, "_purge_login", failing)
+        with pytest.raises(asyncio.CancelledError):
+            await cut_short()
+        assert await _held(env, record, kind, primary=primary) == 6
+        assert (await _serving(env, record, kind, primary=primary))["header"]["version"] == 6
+        assert f"recall_failed id={record} error=OSError" in env.log()
+        assert ALICE in cache.unread(env.context)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
+def test_a_write_the_hub_refused_takes_no_login_out_of_a_cache(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool
+) -> None:
+    """The deletion this device learnt while the hub answered `version_conflict` says nothing about the refused login:
+    the hub never stored it, and the login a cache holds may be the one that was stored again."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        record, recalled = uuid7(), list[str]()
+        held = await _take_login(env, hub, record, kind, RELEASED, at=(4, 0, primary))
+        sealed = await cache.seal(env.context, ALICE, kind, record, version=4, body=RELEASED, over=str(held["sig"]))
+
+        async def refused(*_args: Any, **_options: Any) -> Any:
+            cache.dropped(env.context, record, kind)
+            raise HubRefusal(409, "version_conflict")
+
+        async def recall(_context: Any, login: Any) -> list[bool]:
+            recalled.append(str(login["sig"]))
+            return []
+
+        monkeypatch.setattr(cache, "send_expecting", refused)
+        monkeypatch.setattr(cache, "recall", recall)
+        over = str(held["sig"])
+        if primary:
+            assert await cache.put_renewal(env.context, ALICE, kind, sealed, 4, sig=over) is None
+        else:
+            assert await subscriptions.put_sealed(env.context, ALICE, record, 4, sealed, sig=over, kind=kind) is None
+        assert recalled == []
+        assert await _held(env, record, kind, primary=primary) == 4
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
 @pytest.mark.parametrize("proof", ["later", "never"])
 def test_an_answer_confirms_no_login_while_an_empty_list_waits_for_its_proof(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, proof: str

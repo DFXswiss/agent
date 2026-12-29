@@ -1241,7 +1241,8 @@ Held = list[tuple[Mapping[str, Any], Asked]]
 async def storing(context: Any, *, own: bool = False) -> AsyncIterator[Held]:
     """Around a fetch, or a write of this device's `own`, and outside its locks: the block names each login right before
     it is cached. A deletion this device learnt while the hub answered or the transaction ended saw no copy of that
-    login, so it leaves again here (`_left_behind`), also when the block is cancelled at any place. After a fetch that
+    login, so it leaves again here (`_left_behind`), also when the block is cancelled at any place. A write the hub
+    refused as `version_conflict` stored no login, so the block takes its name back. After a fetch that
     ends without an error nothing is left to do: it asked `left_out`."""
     held: Held = []
     try:
@@ -1702,6 +1703,7 @@ async def put_renewal(
             return None
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
+                held.clear()  # the hub stored nothing: a login stored again meanwhile stays (`recall`)
                 return None
             raise CredentialUnavailable("refused", refusal.code) from None
         stored = answer.get("version")
@@ -2043,6 +2045,7 @@ async def put(
             except HubRefusal as refusal:
                 if refusal.code != "version_conflict":
                     raise CredentialUnavailable("refused", refusal.code) from None
+                held.clear()  # the hub stored nothing: a login stored again meanwhile stays (`recall`)
                 answer = None
             if answer is not None:
                 found = answer.get("version")

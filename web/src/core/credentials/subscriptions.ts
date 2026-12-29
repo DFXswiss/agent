@@ -484,9 +484,13 @@ export async function entryFrom(
   if (email === null && holdsNone(held, meta.id)) return null;
   // an organization's subscription serves its own sessions, a primary one the user's own unless its record leaves them
   // out: no device then gives it to them, and its use is the one it holds
-  const servesMark = meta.primary && !leavesOwnOut(kindOfProvider(opened.provider), body, owner);
+  // whether it has the mark the record says, which was read after the list: another device may have ended it between
+  // the two; the list counts only where an older hub's record says nothing
+  const primary = (answer as { readonly primary?: unknown }).primary === undefined ? meta.primary : opened.primary;
+  const servesMark = primary && !leavesOwnOut(kindOfProvider(opened.provider), body, owner);
   const item = {
     ...base,
+    primary,
     // the signed kind of an opened record names its provider
     provider: opened.provider,
     status,
