@@ -240,8 +240,6 @@ export const isUse = (value: unknown): value is SubscriptionUse =>
   value.orgs.every((org) => typeof org === 'string' && UUID_RE.test(org)) &&
   new Set(value.orgs).size === value.orgs.length;
 
-/** The length of a text as JSON Schema counts it (code points). */
-const chars = (value: string): number => [...value].length;
 /** A body of `contracts/credentials/claude_subscription.json` (also of a further subscription), every constraint of
  *  it (`isSubscriptionBody`): the writers of the addresses admit only such a body. */
 export const isSubscriptionRecord = (value: unknown): value is Record<string, unknown> => isSubscriptionBody(value);
@@ -810,6 +808,11 @@ export async function orgLoginDevices(
   return { devices, preselected, ...abilities(chosen, program), cause };
 }
 
+const readsOwnMailbox = (input: LoginInput): boolean => input.ownMailbox === true || input.mailbox !== undefined;
+
+/** The mode a login of `input` runs in: one that reads the subscription's own mailbox is automatic whatever it names. */
+export const loginMode = (input: LoginInput): LoginMode => (readsOwnMailbox(input) ? 'automatic' : input.mode);
+
 /** Seals and posts the login of a further subscription of either program to `device` (module comment); with `org` the
  *  login of that organization's subscription by an active admin (ADR-1892: the request names the organization, its
  *  device holds the organization's key). No record is written here: a new `subscriptionId` is a new subscription, which
@@ -826,10 +829,10 @@ export async function startSubscriptionLogin(
   if (input.mailbox !== undefined && !isMailbox(input.mailbox)) refuse('invalid_argument');
   // a subscription with its own mailbox and a registration need a device that reads them, a stored one a device that
   // keeps what its record holds
-  const own = input.ownMailbox === true || input.mailbox !== undefined;
+  const mode = loginMode(input);
+  const own = readsOwnMailbox(input);
   const needs = own || input.account !== undefined || input.stored === true || input.plain === true;
   if (needs && !parallel) refuse('no_device_available');
-  const mode: LoginMode = own ? 'automatic' : input.mode;
   if (input.program === 'openai') return startSecondLogin(context, device, { ...input, mode }, parallel, org);
   const body: Record<string, unknown> = { mode, subscription_id: input.subscriptionId };
   if (parallel) body.extended = true;

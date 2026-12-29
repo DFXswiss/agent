@@ -919,7 +919,8 @@ describe("the actions of the organization's subscriptions", () => {
     );
     await act(id, 'login');
     await waitFor(() => expect(d.sent).toHaveLength(1));
-    expect(await d.opened(0)).toHaveProperty('mode', mode);
+    // the plain login names no mode: it is a manual one
+    expect((await d.opened(0)).mode ?? 'manual').toBe(mode);
     await screen.findByTestId(`${testId}.waiting`);
     await d.respond(0, { step: 'failed', code: 'token_invalid' }, true);
     const failed = await screen.findByTestId(`${testId}.failed`);

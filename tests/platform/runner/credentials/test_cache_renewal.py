@@ -20,7 +20,6 @@ from agent_runner.credentials import cache
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto.ids import uuid7
 from agent_runner.sync.http import HubRefusal
-
 from tests.platform.kind_cases import each_kind
 
 from .kit import ALICE, Env, kit_env, make_record, pid
