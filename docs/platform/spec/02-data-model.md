@@ -661,10 +661,11 @@ Size limits from `04-crypto.md` E8.
     for a session whose task is pinned to a further program's family (`hub.task_combination`, ADR-1027) its own subscription is `own:<family>:<owner>`, for example `own:openai:<owner>`, and `own:<owner>` stays the first program's (`agent_hub.models.limits.own_key`, `ACCESS_KEY`);
     NULL: none), `effect` what the hub made of it (`deferred`, `counted`, `blocked`, `exhausted`, `refused_model`, `grace`, `limited`, `none`, `success`); append-only by its grants and never deleted (E-66); exported with the org
 - Table: `access_limit`
-  - Columns: `id` PK, `access_key`, `kind` CHECK in (`exhausted`,`blocked`,`deferred`,`refused_model`,`runner_refused`), `model` NULL (set exactly for `refused_model`), `identity` NULL (the record version the limit was found for), `at`, `until` NULL, `ended_at` NULL, `org_id`, `session_id`, `device_id` (no FK), `created_at`, `reason` NULL (for `runner_refused` the reason the runner gave,
+  - Columns: `id` PK, `access_key`, `kind` CHECK in (`exhausted`,`blocked`,`deferred`,`refused_model`,`runner_refused`), `model` NULL (set exactly for `refused_model`), `identity` NULL (the record version the limit was found for), `at`, `until` NULL, `ended_at` NULL, `org_id`, `session_id` NULL, `device_id` (no FK), `created_at`, `reason` NULL (for `runner_refused` the reason the runner gave,
     outbox item `access_refused`, hub migration 20261210100511_access_orders; for `exhausted` only `retry_after`, a mark from a provider's `Retry-After` of at most 8 days that a free reading ends, hub migration 20261210235036_retry_wait),
     `ended_by` NULL (the newer fact that set `ended_at`: `reading`, `success` or `version`, hub migration 20261214163844_access_limit_ended_by); indexes (`access_key`,`at`), (`org_id`,`created_at`) (hub migration 20261210100510_access_limits)
   - Partial index `access_limit_open` (`access_key`) WHERE `ended_at` IS NULL AND `kind` <> `deferred` (rule E-87, hub migration `20261215134311_session_live`): the limits that can still hold, which `agent_hub.models.limits._UNDECIDED` probes for each live session, not every limit ever kept under a key.
+  - `session_id` is null only for an `exhausted` mark made from a limit an older runner reported of an own subscription (`quota_limit`), which no session observed (`limits.carry_reported`, hub migration `20261229033535_access_limit_without_session`).
   - Notes: the limits the hub keeps centrally (ADR-818 §6, `agent_hub.models.limits`): a limit holds from `at` until `until`, a new version of its record or `ended_at` (set by a newer reading, or for the block of a record by an answered request after it);
     an `exhausted` mark of an own subscription also ends by a new version of it that is no login of the same account (a device's renewal, or an upload naming the account the current version's upload named), with `ended_at` set, never before the mark's `at`, and `ended_by` `version` (ADR-818 §6 amendment 2026-12-17);
     a `blocked` limit of a record carries in `identity` the version the observation named (`record_version`, ADR-818 §6 amendment 2026-12-14), else the record's version when the hub made the limit;
@@ -3012,7 +3013,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
     `version` is the login the claim is for: a write that keeps the login moves it on with the record, every other one leaves it behind, which ends the claim.
     For 15 minutes no other device gets one on the record, for 24 hours none while the claim did not end; for 7 days the device may write the renewal it claimed.
-    While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer).
+    While it may, the record moves to no other owner (`409 conflict`, `in_use`, at the item of a transfer); the claim of a device that may not write for the owner any more holds no move.
+    A write that says `renewed` leaves the older claims of the other devices behind as well.
     `claim_id` is new with every claim and stays while a write moves the claim on; a return ends only the claim it names, and one without an ID, of an older runner, the row's.
     The ID (UUIDv7) has the millisecond of `claimed_at` and names the claim only while it does: a hub of a release from before the column moves `claimed_at` alone.
     A claim given back has the epoch as `claimed_at`; replaced in place, never deleted by the writer
@@ -3066,6 +3068,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `quota_limit`
   - Columns: `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`
   - Notes: the latest observed limit of an owner's own subscription (`quota.limited`, ADR-081 §6, KOR-50)
+    When the primary record it is about becomes a further one or leaves its owner, a limit that holds goes with it as an `exhausted` mark of `access_limit` under the record's ID, and the row ends (`until`).
+    It ends as well when another record comes back as the primary one (`subscriptions.store.carry`, `carry_back`).
 - Table: `operator_quota`
   - Columns: `device_id` PK, `at`, `snapshot` jsonb (array), `received_at`
   - Notes: empty since the hub migration `20261227165119_no_token_files`: a token file is no subscription any more, and the hub drops the item `operator_quota` (ADR-538 §5a); its last rows are in `row_history`, and the table stays for a rollback to the hub code before

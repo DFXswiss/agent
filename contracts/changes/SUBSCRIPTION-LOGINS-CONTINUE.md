@@ -15,7 +15,7 @@ ADR-027 section 2: no schema changes; the same requests do more, on top of [PR-4
   Its `quota.need` of such a record names the blockers of every other record (`mailbox_missing`, `human_check`, `login_failed`) instead of always `manual`.
 - `POST /v1/orgs/{org}/subscription-transfers` and its item take the caller's primary `claude_subscription` record as they take the `openai_subscription` one.
   It becomes a further record of the organization; back at the person a record of either kind is the primary one while the person holds none of its kind.
-  It stays a further one when the item's `use` names the pool or anybody in `orgs`, when the item names no `use`, and while a device of the person has not announced `subscriptions.own_words`.
+  It stays a further one when the item's `use` names the pool or anybody in `orgs`, when the item names no `use`, and, for a `claude_subscription` record, while a device of the person has not announced `subscriptions.own_words` ([SUBSCRIPTION-WAY-BACK-SAID](SUBSCRIPTION-WAY-BACK-SAID.md)).
   The marks of a used-up quota and the reading of a primary record go with it both ways.
 - The item of a `claude_subscription` record is `409 conflict` with the reason `in_use` while the former owner has an open `claude.login`, as that of an `openai_subscription` record with an open `program.login`.
 - The item of a record of either kind is `409 conflict` with the reason `in_use` as well while a device may still write a renewal it claimed for the stored version, in both directions.

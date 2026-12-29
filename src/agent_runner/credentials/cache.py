@@ -294,20 +294,27 @@ def signature(record: object) -> str | None:
 
 
 async def send_expecting(
-    send: Callable[[dict[str, Any]], Awaitable[Mapping[str, Any]]], body: dict[str, Any], sig: str | None
+    send: Callable[[dict[str, Any]], Awaitable[Mapping[str, Any]]],
+    body: dict[str, Any],
+    sig: str | None,
+    *,
+    renewed: bool = False,
 ) -> Mapping[str, Any]:
     """`send(body)` that replaces only the record with the signature `sig` (`expected_sig`; None: there is none yet):
     the hub compares it under the owner's lock and answers `version_conflict` for another record of the same version. A
     hub from before the field refuses it, points at the body and is asked once more without it; `expected_version` still
-    holds then."""
-    if sig is None:
-        return await send(body)
-    try:
-        return await send({**body, "expected_sig": sig})
-    except HubRefusal as refusal:
-        if refusal.code != "request_invalid" or refusal.detail.get("pointers") != [""]:
-            raise
-    return await send(body)
+    holds then. `renewed`: the provider gave this device the login of `body` for the refresh token of the stored one,
+    which the hub is told (`renewed`, ADR-092 section 2) and an older one, asked once more without the word, is not."""
+    forms = [body] if sig is None else [{**body, "expected_sig": sig}, body]
+    if renewed:
+        forms.insert(0, {**forms[0], "renewed": True})
+    for form in forms[:-1]:
+        try:
+            return await send(form)
+        except HubRefusal as refusal:
+            if refusal.code != "request_invalid" or refusal.detail.get("pointers") != [""]:
+                raise
+    return await send(forms[-1])
 
 
 async def _written(context: Any, owner: str, kind: str, version: int, record: Mapping[str, Any]) -> None:
@@ -644,6 +651,7 @@ async def put_renewal(
     *,
     sig: str | None,
     sealed: Mapping[str, object] | None = None,
+    renewed: bool = False,
 ) -> int | None:
     """Write `record` - sealed by the caller as version `expected_version + 1` - as the renewal of the owner's
     subscription login by the one renewing device, without a request: `PUT /v1/device/credentials/{owner}/{kind}`
@@ -654,7 +662,8 @@ async def put_renewal(
     `version_conflict` (the caller reads the current record and decides); any other refusal is
     `CredentialUnavailable("refused", code)`, transport errors propagate. `sig`: the signature of the record it replaces
     (`send_expecting`). `sealed`: the address fields (`addresses.sealed`) of a login the platform made itself
-    (`login.unattended`), by which the hub tells it from a renewal, as at a further record."""
+    (`login.unattended`), by which the hub tells it from a renewal, as at a further record. `renewed`: the provider
+    gave this login (`send_expecting`); a mark of a refused renewal goes without it."""
     from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
 
     body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True, **(sealed or {})}
@@ -663,7 +672,8 @@ async def put_renewal(
     # before this write never caches its answer after it
     async with _fetch_lock(context, owner, kind):
         try:
-            answer = await send_expecting(functools.partial(addresses.write, send, owner=owner), body_out, sig)
+            write = functools.partial(addresses.write, send, owner=owner)
+            answer = await send_expecting(write, body_out, sig, renewed=renewed)
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
                 return None

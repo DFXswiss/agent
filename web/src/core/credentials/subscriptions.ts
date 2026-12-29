@@ -15,7 +15,8 @@
 //   (a fresh organization gets a device first) the hub says can serve it (`can`), in its order, its preferred one
 //   preselected (E-58). `loginDevices`: the same with the cause when none can (`noDeviceCause`: `login_cli_missing`
 //   when a device announced that its login program is missing, `device_outdated` when no device can run it), for
-//   the primary login of the settings and the flows of "My subscriptions".
+//   the flows of "My subscriptions"; `primaryLoginDevices`: those the primary login of the settings may go to, which
+//   names no record, so the device has to keep what the stored one holds.
 // - The owner's order of 2026-12-27: both programs log in alike. Every function of a login takes the program
 //   (`LoginInput.program`, `subscriptionDevices(context, program)`); `PURPOSES` names each one's capabilities. Of
 //   neither is a record written before its login: the login names what the record holds, its device stores it once the
@@ -29,7 +30,8 @@
 //   `CK` (version + 1, author the user), `PUT /v1/subscriptions/{id}` with the mirror of its sealed use
 //   (`mirrorOfUse`); one retry after a concurrent write. The user's primary record of either provider is written by
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
-//   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
+//   when the edit left the login alone (`same_login`) or ended it (`logout`), so neither a new name or note nor a
+//   logout ever counts as a new login.
 //   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
 //   what the person changed, onto the use the record holds then) build on it. A primary record whose use is set is
 //   written by its ID with that use, and the hub ends its mark: it is a subscription like any other from then on
@@ -37,8 +39,8 @@
 // - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`) and none is created here: a
 //   new one is stored by the device that ran its complete login, with the address the account itself names, never a
 //   typed one. A new use brings the address sealed for the organizations it is released to; a changed login of the
-//   user's primary record (a logout) brings the account's address again, because the hub takes
-//   it for a new login; every other change keeps the stored ones. Without an address, or without the key of such an
+//   user's primary record (a logout) brings the account's address again, because a hub from before `logout` takes it for
+//   a new login; every other change keeps the stored ones. Without an address, or without the key of such an
 //   organization, nothing is sent (`address_required`, `address_key_missing`). A record from before whose body names
 //   none is written with the stored one; one without any is in no list (`holdsNone`).
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
@@ -86,6 +88,7 @@ import { type Consent, isLabel } from '../requests/bodies';
 import {
   type Capability,
   devicesFor,
+  type EligibleDevice,
   eligibleDevices,
   type PreparedRequest,
   prepareRequest,
@@ -109,6 +112,7 @@ import { SUBSCRIPTIONS } from '../subscriptions/kinds';
 import {
   type FirstRows,
   isSeen,
+  LOGOUT,
   NEED_LOADING,
   type NeedFound,
   needIn,
@@ -117,13 +121,15 @@ import {
   ownList,
   readById,
   removeById,
+  type Said,
+  SAME_LOGIN,
   writeById,
   writePrimary,
 } from '../subscriptions/onelist';
 import { refusalOf } from '../subscriptions/refusals';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from './address';
-import { type LoginMode, startProgramLogin } from './login';
+import { keepsPrimary, type LoginMode, OWN_WORDS, startProgramLogin } from './login';
 
 export { MAX_ORGS, type SubscriptionUse };
 export const KIND = 'claude_subscription';
@@ -211,13 +217,16 @@ interface Purposes {
   readonly login: Capability;
   readonly parallel: Capability;
   readonly screen: Capability;
+  /** Which of them also keep what the primary record holds, whose login names no record; null: all that take the
+   *  options. */
+  readonly keeps: ((item: EligibleDevice) => boolean) | null;
 }
 
 /** What a device must be able to do for a login of each program: a plain one, one with the options (own mailbox,
  *  registration, several side by side), and one whose screen a person can take over. */
 export const PURPOSES: Readonly<Record<Program, Purposes>> = {
-  claude: { login: LOGIN, parallel: PARALLEL, screen: SCREEN },
-  openai: { login: PROGRAM_LOGIN, parallel: PROGRAM_PARALLEL, screen: PROGRAM_SCREEN },
+  claude: { login: LOGIN, parallel: PARALLEL, screen: SCREEN, keeps: keepsPrimary },
+  openai: { login: PROGRAM_LOGIN, parallel: PROGRAM_PARALLEL, screen: PROGRAM_SCREEN, keeps: null },
 };
 
 export interface OrgOwned {
@@ -698,7 +707,7 @@ const missingCause = (
 
 /** The devices that may run a login of `program` (`subscriptionDevices`: never a device whose login program is missing;
  *  the agent tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then); `parallel` as
- *  there. The primary login of the settings and the login of a further subscription use it. */
+ *  there. The login of a subscription by its ID uses it, the primary one of the settings `primaryLoginDevices`. */
 export async function loginDevices(
   context: TasksContext,
   program: Program,
@@ -714,6 +723,26 @@ export async function loginDevices(
   const purpose = PURPOSES[program][parallel ? 'parallel' : 'login'];
   const cause = found.preselected === null ? await noDeviceCause(context, purpose) : null;
   return { ...found, cause };
+}
+
+/** `loginDevices` of the user's primary subscription of `program`, whose login names no record: only devices that keep
+ *  what the record holds (`PURPOSES[program].parallel` and `keeps`). When the one the hub prefers does not,
+ *  the first online one in the hub's order is preselected. */
+export async function primaryLoginDevices(
+  context: TasksContext,
+  program: Program,
+): Promise<Awaited<ReturnType<typeof loginDevices>>> {
+  const found = await loginDevices(context, program, true);
+  const { keeps } = PURPOSES[program];
+  if (keeps === null) return found;
+  const listed = await eligibleDevices(context);
+  const keeping = new Set(listed.filter(keeps).map((item) => item.device_id));
+  const devices = found.devices.filter((item) => keeping.has(item.device));
+  const chosen = devices.find((item) => item.device === found.preselected) ?? devices.find((item) => item.online);
+  // none: every one that could take it is offline (no cause), or a runner is too old for it
+  const outdated = listed.length > 0 && keeping.size === 0 ? 'device_outdated' : null;
+  const cause = chosen === undefined ? (found.cause ?? outdated) : null;
+  return { devices, preselected: chosen?.device ?? null, ...abilities(chosen, program), cause };
 }
 
 /** `startProgramLogin` of the user's primary subscription of the second program, only on a device that takes the options
@@ -1060,10 +1089,6 @@ const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 const loginOf = (body: Readonly<Record<string, unknown>>): string =>
   JSON.stringify(Object.entries(body).filter(([name]) => !OWNERS_WORDS.includes(name)));
 
-/** The runner takes a named primary record of the first provider for the login of the own sessions, and keeps its name,
- *  note, use and mailbox at a login (`agent_runner.sync.ws.FEATURES`). */
-const OWN_WORDS = 'subscriptions.own_words';
-
 /** The first name or note of the user's primary record of the first provider waits until every device of the user knows
  *  it: an older runner takes a record with a name, note or use for a further one, so the own sessions would find no
  *  access there. The twin of `agent_platform.subscriptions._own_words`. */
@@ -1118,7 +1143,8 @@ async function changeOnce(
   const added = use.orgs.filter((item) => !before.includes(item) && item !== userId);
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
-  // the user's primary record of either provider: a changed login is a new one to the hub (`writePrimary`)
+  // the user's primary record of either provider: a changed login is a new one to the hub unless the write says that it
+  // ended (`writePrimary`)
   const byKind = org === undefined && primary;
   const same = loginOf(body) === login;
   const addresses =
@@ -1139,7 +1165,7 @@ async function changeOnce(
   try {
     // only over the record that was opened: one deleted and created again may have its ID and its version
     const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
-    if (byKind) await writePrimary(context, kindOfProvider(provider), put, sig, same);
+    if (byKind) await writePrimary(context, kindOfProvider(provider), put, sig, same ? SAME_LOGIN : ended(edit));
     else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, same, { version, sig, ...compared(only) });
     return true;
   } catch (error) {
@@ -1226,6 +1252,11 @@ export const loggedOut: Edit = (body, provider) => {
 function wordsOnly(body: Record<string, unknown>): void {
   for (const key of Object.keys(body)) if (!OWNERS_WORDS.includes(key)) delete body[key];
   body.relogin = 'logged_out';
+}
+
+/** What the write of the primary record says of an edit that changed the login: only a logout ended it. */
+function ended(edit: Edit): Said | undefined {
+  return edit === loggedOut ? LOGOUT : undefined;
 }
 
 export function logoutSubscription(context: RequestsContext, id: string, org?: string): Promise<void> {

@@ -126,6 +126,11 @@ def test_a_new_child_goes_to_a_device_that_opens_its_access(monkeypatch: pytest.
     stranger = str(UUID(int=9))
     assert opening.serving(NONE, machines, {Opening(stranger, pooled=True)}) == frozenset({PLATFORM})
     assert opening.serving(NONE, machines[:2], {pooled}) is None
+    # a record judged per kind of device serves only where it verifies
+    own, central = verdict.Where(there=False), verdict.Where(elsewhere=False)
+    assert opening.serving(NONE, machines, {Opening(member, where=own)}) == frozenset({A})
+    assert opening.serving(NONE, machines, {Opening(member, where=central)}) == frozenset({PLATFORM})
+    assert opening.serving(NONE, machines, {Opening(member, where=own), pooled}) == frozenset({A, PLATFORM})
 
 
 def test_the_opening_of_a_release_is_the_one_of_its_rule() -> None:

@@ -556,10 +556,12 @@ describe('changes', () => {
       [true, undefined, false],
       [true, undefined, false],
     ]);
-    // a logout is one, and names the account again
+    expect(hub.puts.some(({ body: sent }) => 'logout' in sent)).toBe(false);
+    // a logout is none either: the hub is told so, and an older one, which takes it for a login, gets the account again
     await logoutSubscription(t.context, A);
     expect(await hub.opened(A)).toEqual({ ...one.out, name: 'New', note: 'for reviews', mailbox });
     expect(hub.puts.at(-1)!.body).not.toHaveProperty('same_login');
+    expect(hub.puts.at(-1)!.body.logout).toBe(true);
     expect(hub.puts.at(-1)!.body.address).toBeDefined();
     expect(hub.rows.get(A)!.primary).toBe(true);
     const writes = t.client.calls.filter(({ method }) => method === 'PUT').map(({ target }) => target);

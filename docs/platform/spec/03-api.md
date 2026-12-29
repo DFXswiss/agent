@@ -3678,7 +3678,7 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
   - Request → Response: → record (`04-crypto.md` §4.4)
 - Endpoint: `PUT /v1/me/credentials/{kind}`
   - Right: user
-  - Request → Response: `{record,expected_version,expected_sig?,account_ref?,bot_id?,same_login?,address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` (0 = create) → `{version}`; `409 version_conflict`.
+  - Request → Response: `{record,expected_version,expected_sig?,account_ref?,bot_id?,same_login?,logout?,address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` (0 = create) → `{version}`; `409 version_conflict`.
     `expected_sig` as in `PUT /v1/subscriptions/{id}`.
     `bot_id` (ADR-706) is required for `telegram_bot` and refused for every other kind (`400 request_invalid`, pointer `/bot_id`, also when it is missing).
     It is the bot's numeric ID in plaintext, kept in `hub.telegram_bot_use`;
@@ -3689,7 +3689,8 @@ with transitions and the IDs of the `operation.params` / `operation.result` even
     `address` and `addresses` only for the two subscription kinds (ADR-1892 §6e, as for `PUT /v1/subscriptions/{id}`): `address` is required (not with `same_login`), else `400 request_invalid` at `/address` with `detail.reason` `address_required`, and `addresses` for the owning organization of an organization's record;
     `same_login` (PR-3381, only `true`) only for a new version of a `claude_subscription` or `openai_subscription` (else `400 params_invalid`): only the owner's words changed, says the owner's client, so the write ends no used-up mark and no block, keeps the stored addresses, names none itself and decides no access again;
     such a write without `account_ref` leaves the account the last upload named;
-    without it every new version is a new login, except an upload that names the account of the stored one;
+    `logout` (ADR-1882 as amended on 2026-12-29, only `true`) only for a new version of the same two kinds, never with `same_login` or `account_ref` (else `400 params_invalid`): the record holds no login any more, says the owner's client, so the write continues no task and ends no used-up mark, no block and no stored address, and the hub decides the access of the live sessions again;
+    without either every new version is a new login, except an upload that names the account of the stored one;
     kind `kas` while both switches `org_kas` and `org_subscriptions` are on: `403 forbidden` with `detail.reason` `org_owned` (the KAS login is the organization's, `PUT /v1/orgs/{org}/kas`; a stored own record stays readable, deletable and rotated, ADR-418 as amended on 2026-12-23)
 - Endpoint: `DELETE /v1/me/credentials/{kind}`
   - Right: user
@@ -4018,21 +4019,25 @@ The caller's primary `claude_subscription` record moves too and becomes a furthe
 A further one of the caller moves alike for either provider.
 While the switch `org_program_subscriptions` is off, a move to an organization that holds one is `409 conflict` with reason `exists`.
 The way back takes the primary record and a further one alike and by the same rule: the caller's primary record while there is none, else a further one (ADR-1882 as amended on 2026-12-27; before, a second one was refused with `exists`).
-It stays a further one for either provider when the item's `use` names the pool or anybody in `orgs`, when the item names no `use`, and while a device of the caller has not announced `subscriptions.own_words` (ADR-1882 as amended on 2026-12-29).
+It stays a further one for either provider when the item's `use` names the pool or anybody in `orgs` and when the item names no `use`; a `claude_subscription` record also while a device of the caller has not announced `subscriptions.own_words`, unless the item says `own_words` false (ADR-1882 as amended on 2026-12-29).
 While a pending item of another job reserves the login: `409 conflict` with reason `duplicate` and that job's `transfer_id` (the caller goes on with it).
 A start releases a reservation that cannot finish any more - the item older than an hour (`orgowned.RESERVATION_S`), its job's starter no active admin of its organization, or its job towards another organization -: the item ends `failed` with reason `released`; audit `subscription.transfer_start` (a release `subscription.transfer_item`) |
 | `GET /v1/orgs/{org}/subscription-transfers` **(ADR-1892)** | org:admin | → `{transfers}`: the 20 newest jobs without items; read log `read.org.subscription_transfers` |
 | `GET /v1/orgs/{org}/subscription-transfers/{id}` **(ADR-1892)** | org:admin | → `{transfer,items}`: one job with every item (`pending`, `done`, `failed` with the client's reason) and its `provider` (SUB-PROVIDER; null when the record is gone); read log `read.org.subscription_transfer` |
-| `PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}` **(ADR-1892)** | org:admin, the job's starter | `{record,expected_version,expected_sig?,address,addresses,use?}`
-    (§6e: both name the account for the new owner, `400 request_invalid` with `address_required` without) or `{failed}` → `{state,version?}`: stores the record sealed for the new owner under its current epoch (same ID, the next version, author the caller or its own-identity agent).
+| `PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}` **(ADR-1892)** | org:admin, the job's starter | `{record,expected_version,expected_sig?,address,addresses,use?,own_words?}`
+    (§6e: both name the account for the new owner, `400 request_invalid` with `address_required` without) or `{failed}` → `{state,version?,own_sessions?}`: stores the record sealed for the new owner under its current epoch (same ID, the next version, author the caller or its own-identity agent).
 The record moves with its mirrors to the new owner; `use` replaces the mirror of its sealed use, only beside `record` (else `400 request_invalid`, `/use`).
+`own_words` says whether the sealed body holds a name, a note or a use, only beside `record` (else `400 request_invalid`, `/own_words`).
+The answer says `own_sessions` false when a record came back to a person as a further one and the person holds no other login of its kind, so the person's own sessions have none.
 Without `use` a ChatGPT record that comes to an organization without a mirror serves that organization, a Claude one is measured only, and one of either provider that comes back to a person serves nobody else.
 `{failed}` ends a pending item `failed` instead and answers the state of one that is no longer pending (`done` or `failed`), which stays; an item the job does not have is `404 not_found` (also for a record).
 A done item answers its version again; a record that changed owner since, one that is gone and an item a start released `409 conflict` with reason `transfer_item_moved`.
 For an `openai_subscription` record a former owner with an active `program.login`, bound or not, is `409 conflict` with reason `in_use` (the previous hub code may still serve its write).
 A `claude_subscription` record is refused in the same way while its former owner has a `claude.login` that did not end, the person's own or one an active admin sent for the organization.
 A record of either kind is refused in the same way, in both directions, while a device may still write a renewal it claimed for the stored version (`renewal_claim`, at most 7 days): it may hold the only new refresh token.
-The claim ends with its device's write or return and with a login of the person.
+Only the claim of a device that may write for the owner now counts, not one of a removed device or of one without the owner's credential key.
+The claim ends with its device's write or return, with a login of the person, and with a newer claim of another device whose renewal is stored (`renewed`).
+A move after which the record serves someone it did not serve before (its use, or its person as the primary record) continues the tasks it then serves, as a use does that releases it further; a repeat of a done item continues none.
 What that record becomes is judged here again by what the new owner holds now, with the refusals `exists` and `second_program_full` of the start.
 A renewal stored since is `409 version_conflict` (the client seals the renewed version); audit `subscription.transfer_item` |
 | `POST /v1/orgs/{org}/credentials/rotate` **(ADR-1892)** | org:admin | `{epoch,wraps,records}` → `{epoch,records}`: the next epoch of the organization's credential key with a wrap for every reader (assigned devices, active admins, their agents) and every record of the organization sealed again under it.
@@ -4183,8 +4188,7 @@ A login of a person's further subscription, of either agent program (`PUT /v1/su
 A login of an organization's own subscription, of either agent program (`PUT /v1/device/credentials/{owner}/{kind}`, `PUT /v1/device/subscriptions/{id}`, `PUT /v1/subscriptions/{id}`), continues the hosted orchestrators of its members that failed for want of an access in the same way, all of them right after the answer.
 A device's write is a login when it answers a request or, made by the platform itself, names the account's `address` without one; a write by the owner's client (`PUT /v1/subscriptions/{id}`) is one unless it says `same_login`.
 A write by ID whose `use` releases the subscription to the pool, an organization or its person that the stored use does not name continues the same tasks, also with `same_login`; a person's primary record serves its person already.
-A renewal, a re-seal, a repeat of the stored bytes that releases it no further and a new name, note or mailbox (`same_login`) continue nothing.
-The hub does not see a logout by ID apart from a login; the worker judges for each task whether the record serves it.
+A renewal, a re-seal, a repeat of the stored bytes that releases it no further, a new name, note or mailbox and a logout (by ID without `address`, by kind with `logout`) continue nothing.
 The task row of a hosted orchestrator names in `serving_org_id` the organization whose subscriptions serve it; the field is absent for every other task.
 
 Other notification rules: `task.idle` to the task owner when the main session goes `working → idle` after at least 10 s of `working`, unless the task's attention record is `needs_decision` or `blocked`; `task.failed` to the owner when the task becomes `failed`, unless its attention record is `needs_decision` (then `task.attention` says more);
@@ -6387,7 +6391,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `PUT /v1/device/credentials/{owner}/{kind}`
   - Right: same, only while answering a device request of `owner` (`request_id`), or for the renewal of a primary subscription login of either program (`renewal: true`) by the rule of the further subscriptions (`agent_hub.credentials.renewal.may_renew`, `PUT /v1/device/subscriptions/{id}` below):
     the device the hub elects to measure the owner (`quota_poll_owners`), or the device that wrote the stored version and finishes its renewal after the election moved
-  - Request → Response: `{record,expected_version,expected_sig?,request_id,bot_id?,address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` or `{record,expected_version,expected_sig?,renewal:true}` → `{version}`;
+  - Request → Response: `{record,expected_version,expected_sig?,request_id,bot_id?,address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` or `{record,expected_version,expected_sig?,renewal:true,renewed?}` → `{version}`;
+    `renewed` (only `true`, and only with `renewal` and without `address`, else `400 request_invalid`, `/renewed`): the provider gave the device this login for the refresh token of the stored one, so the older claims of other devices end (ADR-092 §2); a mark of a refused renewal goes without it
     `bot_id` (ADR-706) required for `telegram_bot` (a `telegram.link`: the stored `bot_id` of `hub.telegram_bot_use`, unchanged), refused for every other kind (`400 request_invalid`, `/bot_id`)
     `address` and `addresses` only for the two subscription kinds (ADR-1892 §6e, as for `PUT /v1/subscriptions/{id}`): `address` is required with `request_id`, else `400 request_invalid` at `/address` with `detail.reason` `address_required`, and `addresses` for the owning organization of an organization's record
   - A write answering a `program.login` binds the request to its record (`requests.store.bind_record`, `hub.request_binding`) without a lock on the request's row: a repeat that names another record is `400 request_invalid` with the pointer `/record/header/id`, and nothing is stored.
@@ -6489,7 +6494,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
 - Endpoint: `PUT /v1/device/subscriptions/{id}`
   - Right: as above, while answering a `claude.login` of that user (`request_id`), or without `request_id` to re-seal a further subscription whose stored epoch is older than the owner's current one, or to renew one (ADR-092 §2: the device measures the owner now – `quota_poll_owners` – or wrote the stored version itself;
     the latter no longer for a platform device once a central executor that takes the measurement is eligible for the owner, §4.16a, ADR-538 step P2: it hands its renewal over instead; a central executor that takes the measurement writes such a renewal also when another executor measures - one handed to it, or its own after the duty moved, `expected_version` keeping a stale write out)
-  - Request → Response: `{owner_id,record,expected_version,expected_sig?,request_id?,address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` → `{version}`; never the primary record (`403 forbidden`)
+  - Request → Response: `{owner_id,record,expected_version,expected_sig?,request_id?,renewed?,address?:{epoch,sealed},addresses?:[{org_id,epoch,sealed}]}` → `{version}`; never the primary record (`403 forbidden`)
+    `renewed` as in `PUT /v1/device/credentials/{owner}/{kind}`, only without `request_id` and `address` (else `400 request_invalid`, `/renewed`).
     `expected_sig` as in `PUT /v1/subscriptions/{id}`: a login or a renewal never replaces a record deleted and created again under its ID.
     `address` and `addresses` only for the two subscription kinds (ADR-1892 §6e, as for `PUT /v1/subscriptions/{id}`): `address` is required with `request_id`, else `400 request_invalid` at `/address` with `detail.reason` `address_required`, and `addresses` for the owning organization of an organization's record
   - A login never creates a removed record again, of either program and also when it was open at the removal: `403 forbidden`.
@@ -7545,7 +7551,7 @@ The limits of an
 access are the hub's own (`hub.access_limit`), made from `access_observation` and the readings.
 
 ADR-081 also adds the optional `limited:{at,until,readable}` to `quota` (stored in `hub.quota_limit`; only a runner
-before ADR-818 sends it, above), the optional
+before ADR-818 sends it, above; it goes with a primary record that becomes a further one or leaves its owner), the optional
 `wait_until` and `dfx_choice` to `session_transition` (not `failed`) with the reason `model_quota_exhausted`, and the
 outbox audit action `session.model_switched` `{from_access,to_access,from_model,to_model,cause,until}` (access values
 `subscription`, `operator`, `api_key`, `platform`); the hub then notifies the task's owner with the notification kind

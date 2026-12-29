@@ -38,6 +38,10 @@
       ],
       "additionalProperties": false
     },
+    "own_words": {
+      "type": "boolean",
+      "description": "whether the sealed body holds a name, a note or a use; only with record (400 request_invalid, pointer /own_words). Where a runner without subscriptions.own_words takes a record with one for a further record, it stays one on the way back to a person who has such a device; false: the body holds none of them, and the devices do not matter. Absent, from a client before 2026-12-29: it may hold one"
+    },
     "failed": {
       "type": "string",
       "pattern": "^[a-z0-9_]{1,64}$"

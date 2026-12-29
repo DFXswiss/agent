@@ -97,6 +97,8 @@ class Hub:
         self.further: dict[str, Json] = {}
         """The user's further records of that kind, which only a hub with the one list names."""
         self.knows_use = True
+        self.older_device = False
+        self.said: list[object] = []
         """False: a hub from before 2026-12-27, which refuses the field `use` of an item."""
         self.uses: dict[str, Json | None] = {}
         """The `use` the last write of an item named, by record; None for an item without one."""
@@ -304,11 +306,14 @@ class Hub:
             return {"state": "failed"}
         header = body["record"]["header"]
         assert (header["owner"], header["version"]) == (item["to_owner"], body["expected_version"] + 1)
-        if "use" in body and not self.knows_use:
+        to_org = item["to_owner"] == self.org
+        assert to_org or not self.knows_use or isinstance(body.get("own_words"), bool)
+        if (body.keys() & {"use", "own_words"}) and not self.knows_use:
             refused = PlatformError("hub_refused", hub_error="request_invalid", status=400)
             refused.detail = {"pointers": _older_pointers(body)}
             raise refused
         self.uses[rid] = body.get("use")
+        self.said.append(body.get("own_words"))
         # a transfer names the account for the new owner and its members (ADR-1892 section 6e), else the hub refuses it
         assert body["address"]["epoch"] == header["epoch"]
         assert [address["org_id"] for address in body["addresses"]] == [self.org]
@@ -320,7 +325,10 @@ class Hub:
             raise PlatformError("hub_refused", hub_error="version_conflict")
         self.records[rid], self.owners[rid] = body["record"], item["to_owner"]
         item["state"] = "done"
-        return {"state": "done", "version": header["version"]}
+        done = {"state": "done", "version": header["version"]}
+        # a device with an older runner misreads a record of the first program with words of its owner
+        misread = not to_org and self.older_device and body.get("own_words") is not False
+        return {**done, "own_sessions": False} if misread else done
 
     def _program_item(self, item: Json, body: Json) -> Json:
         """The item of the program login (`orgowned.put_item`): one record, moved in place; a renewal stored meanwhile
@@ -695,6 +703,20 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.uses == {rid: use if pool else {"pool": False, "orgs": []}}
     assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
+
+
+@pytest.mark.parametrize("words", [{}, {"name": "Mine"}, {"note": "seat"}, {"use": {"pool": True, "orgs": []}}])
+def test_the_way_back_says_whether_the_record_holds_words_of_its_owner(account: Account, words: Json) -> None:
+    """The hub cannot read the sealed body: the item of the way back says whether it holds a name, a note or a use, the
+    one to the organization says nothing. What the hub answers for the own sessions is in the entry."""
+    _with_key(account)
+    account.hub.older_device = True
+    rid = account.own("seat@example.com", **words)
+    moved = orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert account.hub.said == [None, bool(words)]
+    assert "own_sessions" not in moved["moved"][0]
+    assert back["moved"][0].get("own_sessions") is (False if words else None)
 
 
 def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:

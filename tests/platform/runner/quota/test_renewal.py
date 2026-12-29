@@ -115,7 +115,7 @@ def test_the_measuring_device_renews_before_the_expiry_and_measures_with_the_new
             "scopes": ["user:inference", "user:profile"],
         }
         assert SCHEMAS.errors("credentials/claude_subscription.json", stored) == []
-        assert [put.get("request_id") for put in hub.puts] == [None]
+        assert [(put.get("request_id"), put.get("renewed")) for put in hub.puts] == [(None, True)]
         assert await pending_rows(env) == []
         assert REFRESH not in auth.run.refresh  # the provider rotated it
         # measured again with the new token at the next tick, nothing renewed twice
@@ -286,6 +286,7 @@ def test_a_refused_refresh_token_marks_the_record_log_in_again(store_dsn: str) -
         assert "refresh_token" not in marked
         assert marked["relogin"] == "renewal_refused"
         assert marked["name"] == "Team"
+        assert "renewed" not in hub.puts[-1]  # the mark of a refused renewal ends no claim of another device
         assert SCHEMAS.errors("credentials/claude_subscription.json", marked) == []
         await polls.tick(DESIRED, DUE + 900)  # no token: neither renewed nor measured
         assert auth.run.counters.get("refresh", 0) == 0

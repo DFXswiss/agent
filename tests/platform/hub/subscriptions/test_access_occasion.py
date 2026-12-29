@@ -21,7 +21,8 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.credentials import records
 from agent_hub.models import limits, occasions
-from agent_hub.subscriptions import accounts
+from agent_hub.sessions import model_retry
+from agent_hub.subscriptions import accounts, addresses
 from tests.platform.hub.central.test_renewals import online, polls
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.credentials.test_device import (
@@ -276,6 +277,71 @@ def test_only_a_stored_subscription_can_be_the_same_login(desk: Desk, kind: str,
     if expected:
         assert desk.put(writer, desk.record(writer, kind, record_id=record["header"]["id"]), 0).status_code == 200
     body = {"record": record, "expected_version": expected, "same_login": True}
+    answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=body)
+    assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
+    assert [row[1] for row in desk.stored(writer, kind)] == ([1] if expected else [])
+
+
+@each_kind()
+def test_a_logout_of_the_own_login_is_no_new_login(
+    desk: Desk, calls: list[Call], monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """The owner's client says that the new version holds no login any more (`logout`), since the hub cannot open the
+    record: it continues no waiting task and keeps the used-up marks and the stored addresses, and the sessions are
+    decided again as after a removal, which ends no block. The same write without the word is a login, as an older
+    client's logout is."""
+    kind, writer = subscription_kind, desk.scene.writer
+    key = limits.own_key(writer.id, None if kind == KIND else "openai")
+    continued: list[str] = []
+    monkeypatch.setattr(model_retry, "after_credential", lambda _c, _owner, stored, *_rest: continued.append(stored))
+    replaced: list[bool] = []
+    with_record = addresses.with_record
+
+    def stored_with(*arguments: Any, **options: Any) -> None:
+        replaced.append(options["replace"])
+        with_record(*arguments, **options)
+
+    monkeypatch.setattr(addresses, "with_record", stored_with)
+    first = desk.record(writer, kind)
+    assert desk.put(writer, first, 0).status_code == 200
+    _mark(desk, key)
+
+    def write(version: int, **said: Any) -> int:
+        record = desk.record(writer, kind, version=version, record_id=first["header"]["id"])
+        sent = {"record": record, "expected_version": version - 1, **said}
+        answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=sent)
+        assert (answer.status_code, answer.json()) == (200, {"version": version})
+        return _marks_open(desk, key)
+
+    assert write(2, logout=True) == 1
+    assert (continued, replaced) == ([kind], [True, False])
+    assert calls == [(writer.id, kind, None, False), (writer.id, kind, None, True)]
+    assert write(3) == 0
+    assert (continued, replaced) == ([kind, kind], [True, False, True])
+    assert calls[2:] == [(writer.id, kind, None, False)]
+
+
+@pytest.mark.parametrize(
+    ("kind", "expected", "said"),
+    [
+        (KIND, 0, {}),
+        ("openai_subscription", 0, {}),
+        ("anthropic_api_key", 1, {}),
+        ("openai_api_key", 1, {}),
+        (KIND, 1, {"same_login": True}),
+        ("openai_subscription", 1, {"same_login": True}),
+        (KIND, 1, {"account_ref": "a" * 64}),
+        ("openai_subscription", 1, {"account_ref": "a" * 64}),
+    ],
+)
+def test_only_a_stored_subscription_is_logged_out(desk: Desk, kind: str, expected: int, said: dict[str, Any]) -> None:
+    """`logout` for a kind that is no subscription, for a write that creates the record, beside `same_login` and with an
+    account, which only a login names, is refused and stores nothing."""
+    writer = desk.scene.writer
+    record = desk.record(writer, kind, version=expected + 1)
+    if expected:
+        assert desk.put(writer, desk.record(writer, kind, record_id=record["header"]["id"]), 0).status_code == 200
+    body = {"record": record, "expected_version": expected, "logout": True, **said}
     answer = writer.browser.put(f"/v1/me/credentials/{kind}", json=body)
     assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
     assert [row[1] for row in desk.stored(writer, kind)] == ([1] if expected else [])

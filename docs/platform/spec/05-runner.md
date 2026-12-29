@@ -4104,6 +4104,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the OpenAI renewer does the same, for primary and further records alike.
   It asks the provider only within 60 s of a granted claim; without one it reports nothing of the login and tries again after 60 s (log `runner.renewal renewal_not_claimed`).
   A request that ended without a new login, or was not made, gives the claim back by the `claim_id` the hub granted it with (`claims.give_back`; a failure of that only logs `claim_not_returned`); a renewal that is stored and waits for its write keeps it.
+  The write of a renewal the provider gave says `renewed: true` (`cache.send_expecting`), so the hub ends the older claims of other devices; the mark of a refused one does not say it, and a hub from before the word is asked once more without it.
   Towards a hub without `subscriptions.renewal_claims` it reads its device state anew instead and renews only while that answer names it for the owner; when that answer announces the claims, it claims.
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the same record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the

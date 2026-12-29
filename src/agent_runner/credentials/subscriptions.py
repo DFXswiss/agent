@@ -524,13 +524,14 @@ async def put_sealed(
     kind: str = KIND,
     request_id: str | None = None,
     sealed: Mapping[str, object] | None = None,
+    renewed: bool = False,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int | None:
     """Write `record`, sealed as version `version + 1`, and cache it: the stored version, None after a
     `version_conflict`; any other refusal is `CredentialUnavailable("refused", code)`, transport errors propagate.
     `sig`: the signature of the record it replaces, None for a new one (`cache.send_expecting`). `sealed`: the address
-    fields of a login (`addresses.sealed`)."""
+    fields of a login (`addresses.sealed`). `renewed`: the login a renewal brought (`cache.send_expecting`)."""
     out: dict[str, Any] = {
         "owner_id": owner,
         "record": dict(record),
@@ -540,7 +541,8 @@ async def put_sealed(
     if request_id is not None:
         out["request_id"] = request_id
     send = functools.partial(cache._sync(context).client.request, "PUT", _target(record_id))
-    call = functools.partial(cache.send_expecting, functools.partial(addresses.write, send, owner=owner), out, sig)
+    write = functools.partial(addresses.write, send, owner=owner)
+    call = functools.partial(cache.send_expecting, write, out, sig, renewed=renewed)
     # the write and its caching under the record's lock, as a fetch: the answer of an earlier read never replaces it
     async with cache._fetch_lock(context, record_id, kind):
         try:
@@ -568,6 +570,7 @@ async def _put(
     request_id: str | None,
     kind: str = KIND,
     login: bool = False,
+    renewed: bool = False,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int | None:
@@ -587,6 +590,7 @@ async def _put(
         kind=kind,
         request_id=request_id,
         sealed=sealed,
+        renewed=renewed,
         delays=delays,
         sleep=sleep,
     )

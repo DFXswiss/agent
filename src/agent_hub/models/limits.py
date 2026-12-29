@@ -543,6 +543,38 @@ def carry(connection: Connection, key: str, record: UUID, now: datetime) -> int:
     return int(connection.execute(_CARRIED, {"record": str(record), "key": key, "now": now}).rowcount)
 
 
+_REPORTED = (
+    "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at, reason)"
+    " SELECT gen_random_uuid(), %(record)s, %(kind)s, LEAST(q.at, %(now)s), q.until, q.org_id, NULL, q.device_id,"
+    " %(now)s, %(reason)s FROM (SELECT l.at, l.until, l.device_id, COALESCE(%(org)s::uuid, (SELECT m.org_id"
+    " FROM hub.org_member m WHERE m.principal_id IN (l.device_id, l.owner_id)"
+    " ORDER BY m.principal_id = l.device_id DESC, m.removed_seq IS NULL DESC, m.org_id LIMIT 1)) AS org_id"
+    " FROM hub.quota_limit l WHERE l.owner_id = %(owner)s AND (l.until IS NULL OR l.until > %(now)s)) q"
+    " WHERE q.org_id IS NOT NULL"
+)
+_END_REPORTED = (
+    "UPDATE hub.quota_limit SET until = %(now)s WHERE owner_id = %(owner)s AND (until IS NULL OR until > %(now)s)"
+)
+
+
+def carry_reported(
+    connection: Connection, owner: UUID, record: UUID, now: datetime, *, org: UUID | None = None
+) -> int:
+    """The limit an older runner reported of the owner's own subscription (`hub.quota_limit`) that still holds, kept as
+    an `exhausted` mark under its record's ID (`agent_hub.subscriptions.store.carry`). It is what a runner said, as a
+    provider's `retry_after`, so a reading that shows the record free ends it as well (`read`). It names no session, and
+    as organization `org`, the record's new owner, else one of the device that reported it or of the owner. The number
+    of marks."""
+    values = {"record": str(record), "owner": owner, "now": now, "org": org, "kind": EXHAUSTED, "reason": RETRY_AFTER}
+    return int(connection.execute(_REPORTED, values).rowcount)
+
+
+def end_reported(connection: Connection, owner: UUID, now: datetime) -> None:
+    """The limit an older runner reported of the owner's own subscription is about a record that is the own one no more:
+    it ends now, its row stays."""
+    connection.execute(_END_REPORTED, {"owner": owner, "now": now})
+
+
 def carry_back(connection: Connection, record: UUID, key: str, now: datetime) -> int:
     """The other way of `carry`: the record is its owner's own subscription from now on and limited under `key`. The
     marks an earlier own subscription left there end, those of the record that still hold are kept there, and they end

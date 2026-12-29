@@ -111,6 +111,7 @@
     "credentials.list.unverifiable": "error",
     "credentials.login.authorize.paste": "action",
     "credentials.login.authorize.show": "action",
+    "credentials.login.choose-use": "action",
     "credentials.login.mode.paste": "label",
     "credentials.login.mode.show": "label",
     "credentials.model.intro": "consent",

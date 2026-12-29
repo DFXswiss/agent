@@ -1,0 +1,12 @@
+-- 20261229033535_access_limit_without_session: A limit of a model access the hub keeps without a session: what an older runner reported of a person's own subscription goes with its record (ADR-1882)
+-- requires: 20261210100510_access_limits
+-- requires: 20261210235036_retry_wait
+--
+-- `hub.quota_limit` holds what a runner of before the central limits reported of a person's own subscription, without
+-- the session it saw. When that record stops being the own one, the hub keeps the limit under the record's ID as every
+-- other one (`agent_hub.models.limits.carry_reported`), so the row has no session to name. Every reader takes a NULL:
+-- the list of a record's limits names no session, and a block or a runner's refusal always has one.
+--
+-- The change is additive: the previous hub code writes a session into every row, and it reads such a row as one whose
+-- session is gone.
+ALTER TABLE hub.access_limit ALTER COLUMN session_id DROP NOT NULL;

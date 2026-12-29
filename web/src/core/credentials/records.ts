@@ -55,7 +55,7 @@ import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kind
 import { putKnown } from '../subscriptions/newer';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
-import { isContractUse, type SubscriptionUse } from './use';
+import { isContractUse, servesOwn, type SubscriptionUse } from './use';
 
 export type CredentialKind =
   | 'github'
@@ -556,6 +556,8 @@ export type Summary =
       readonly relogin: NonNullable<ProgramSubscriptionBody['relogin']> | null;
       /** The record holds its own mailbox; absent without one. */
       readonly mailbox?: true;
+      /** Its stored use does not name its person, so no device gives it to the person's own sessions; else absent. */
+      readonly ownSessions?: false;
     }
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
@@ -569,8 +571,8 @@ export type Summary =
   | { readonly kind: 'orchestrator_mission' | 'orchestrator_state'; readonly characters: number }
   | { readonly kind: 'orchestrator_repositories' | 'orchestrator_instructions'; readonly entries: number };
 
-/** The non-secret part of a checked body (`validBody`). */
-export function summarize(kind: CredentialKind, body: unknown): Summary {
+/** The non-secret part of a checked body (`validBody`) of a record of `owner`. */
+export function summarize(kind: CredentialKind, body: unknown, owner: string | null = null): Summary {
   const value = body as Record<string, unknown>;
   switch (kind) {
     case 'github':
@@ -590,6 +592,7 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
         expiresAt: login.expires_at ?? null,
         relogin,
         ...(value.mailbox !== undefined && { mailbox: true }),
+        ...(owner !== null && login.use !== undefined && !servesOwn(login.use, owner) && { ownSessions: false }),
       };
     }
     case 'mailbox':
@@ -763,7 +766,7 @@ export async function openRecord(
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
   if (!validBody(kind, body)) refuse('params_invalid');
-  return { header: checked, body, summary: summarize(kind, body) };
+  return { header: checked, body, summary: summarize(kind, body, userId) };
 }
 
 /** An item of `GET /v1/me/credentials`. */

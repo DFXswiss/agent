@@ -235,17 +235,26 @@ def fetch(account: Account, record_id: str) -> dict[str, Any] | None:
 
 
 def store(
-    account: Account, record_id: str, put: dict[str, Any], *, own_kind: str | None = None, same_login: bool = False
+    account: Account,
+    record_id: str,
+    put: dict[str, Any],
+    *,
+    own_kind: str | None = None,
+    same_login: bool = False,
+    logout: bool = False,
 ) -> dict[str, Any]:
     """`PUT /v1/subscriptions/{id}`; the user's own primary login of either provider by its kind (`own_kind`). The hub
     cannot open the record, so the write says `same_login` when its login is the stored one: only the owner's words or
-    the use changed. `put_known` carries what an older hub does not know."""
+    the use changed. By the kind, where every other version is a new login, it says `logout` when the login ended; by
+    the ID a logout is known by the `address` it leaves out. `put_known` carries what an older hub does not know."""
     path = f"/v1/subscriptions/{segment(record_id)}" if own_kind is None else f"{CREDENTIALS}/{segment(own_kind)}"
     said = {**put, "same_login": True} if same_login and "address" not in put else put
+    if logout and own_kind is not None and not same_login:
+        said = {**put, "logout": True}
     return put_known(account, path, said, NEWER_BY_ID if own_kind is None else NEWER)
 
 
-NEWER = ("compared", "expected_sig", "same_login")
+NEWER = ("logout", "compared", "expected_sig", "same_login")
 """The fields of a write an older hub may not know, the newest one first."""
 NEWER_BY_ID = ("same_login", "compared", "expected_sig")
 """The same of a write by the record's ID, which takes `same_login` last (PR-4098): a hub that knows the others keeps

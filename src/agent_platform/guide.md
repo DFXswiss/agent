@@ -1946,6 +1946,8 @@ agent-platform program login           # your ChatGPT subscription on a device (
 agent-platform program login --org <org_id>  # admins: the organization's ChatGPT subscription, stored under
                                              # the organization's key by a device that holds it (as `claude login` of
                                              # the organization), for every session; only its quota is read centrally
+                                             # `own_sessions` false after a login of either (`done`): the use kept in it
+                                             # leaves your user's own sessions out; `next` says what your user does
 agent-platform subscriptions login --request <request_id> --wait 120  # follows a login of either until it is done; one of
                                              # an account the organization has already is taken back (`same_account_login`)
 agent-platform github status
@@ -2910,8 +2912,11 @@ starts: one of an account that is there already stays yours (`same_account_as`),
 The dry run names this in each entry, and the answer lists in `left_out` what stayed, with its `reason`.
 `subscriptions transfer --org <org> --id <subscription>` moves exactly one of your own subscriptions the same way, of
 either agent program, the one of your own sessions too, and `--back --id <subscription>` brings one back that you moved
-there, also from the web; it is the one of your own sessions again while you hold no other, it has no use of its own
-(one set to `use --measure` stays a further one) and every device of yours runs a current runner, else a further one.
+there, also from the web; it is the one of your own sessions again while you hold no other and it has no use of its own
+(one set to `use --measure` stays a further one), else a further one.
+A Claude subscription with a name or a note also stays a further one while a device of yours runs an older runner.
+`own_sessions` false in an entry of `moved`: your own sessions have no login of that program now; log in with
+`claude login` or `program login`, or, once your devices are updated, move it there and back again.
 It waits for a due renewal (`renewal_due`) as below, and `hub_refused` with `in_use` means that a login of it still runs
 or that a device may still store a renewal of it: finish the login or wait until it ended, then go on with
 `--job <transfer_id>`.

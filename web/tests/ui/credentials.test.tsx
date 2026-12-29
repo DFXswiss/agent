@@ -143,8 +143,11 @@ function device(t: CredWorld) {
   };
 }
 
-/** What a device that runs the first program's login announces; every login needs the address (ADR-1892 section 6e). */
-const LOGINS = ['subscriptions', 'subscriptions.addresses'];
+/** What an older device announces that runs the first program's login with its options, but would store it without the
+ *  name and the note of the record it replaces; every login needs the address (ADR-1892 section 6e). */
+const OLDER_LOGINS = ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'];
+/** ... and one that keeps them. */
+const LOGINS = [...OLDER_LOGINS, 'subscriptions.own_words'];
 /** What a device that runs the second program's login alone announces. */
 const PROGRAM_ONLY = ['login.program', 'subscriptions.addresses'];
 /** ... and one that takes its options and keeps the mailbox of the record it replaces. */
@@ -892,7 +895,7 @@ const PROVIDER_LOGIN: Readonly<Record<SubscriptionKind, ProviderLogin>> = {
     open: 'claude.authorize.open',
     manual: 'Manual: confirm in your browser and paste the code shown there',
     intro: 'Open the login page and confirm the login there. Then paste the code shown there.',
-    automatic: { mode: 'automatic' },
+    automatic: { mode: 'automatic', extended: true },
     foreign: PROGRAM_ONLY,
     lacking: ['login.cli_missing', 'login.program_options'],
     typed: 'claude@example.com',
@@ -1062,6 +1065,31 @@ describe.each(SUBSCRIPTIONS)('the login of a $kind on a device', ({ kind, family
     },
   );
 
+  it.each([
+    { state: 'leaves the own sessions out', own: false },
+    { state: 'names the own sessions', own: true },
+  ])('says that its use must be chosen again when the kept one $state', async ({ own }) => {
+    const t = await programWorld();
+    const d = device(t);
+    credentialsPage(t);
+    await open();
+    await start();
+    // the device keeps the use the record had
+    const use = { pool: false, orgs: own ? [t.me.id] : [] };
+    await seed(t, kind, { ...body, use }, { author: t.device });
+    await d.respond(0, { step: 'done', email }, true);
+    expect(await screen.findByTestId(at('connected'))).toBeVisible();
+    expect(await screen.findByTestId(`credentials.item.${kind}`)).toBeVisible();
+    if (own) expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+    else
+      expect(await screen.findByTestId(at('choose-use'))).toHaveTextContent(
+        'Your own sessions do not use this subscription yet',
+      );
+    // the next login ends what was said of this one
+    await open();
+    expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+  });
+
   it('says that it is connected without an address no one names', async () => {
     const t = await programWorld();
     const d = device(t);
@@ -1178,6 +1206,39 @@ describe('the code of a login', () => {
     expect(screen.queryByTestId('claude.code.failed')).toBeNull();
     await d.respond(1, { step: 'failed', code: 'code_invalid' }, true);
     expect(await screen.findByTestId('claude.failed')).toHaveTextContent('The code was not accepted.');
+  });
+
+  it('offers only a device that keeps the record’s mailbox, name and note, also when the hub prefers another', async () => {
+    const t = await world();
+    const older = t.devices[0]!;
+    await t.world.batch(t.me, [
+      { type: 'device_assign', device: older.id, wg: t.wg, platform_seq: t.platform.seqs.get(older.id)! },
+    ]);
+    (await import('../../src/core/store/slices/orgs')).setLog(t.store, t.org, t.world.log!);
+    const d = device(t);
+    const old = { ...deviceRow(t, OLDER_LOGINS), device_id: older.id, kind: 'platform' };
+    // alone it cannot run this login, although it serves the purpose
+    t.client.on('GET /v1/me/devices', () => ({ devices: [old], preferred: older.id }));
+    credentialsPage(t);
+    fireEvent.click(await screen.findByTestId('claude.connect'));
+    expect(await screen.findByTestId('claude.devices.failed')).toHaveAttribute('data-code', 'device_outdated');
+    t.client.on('GET /v1/me/devices', () => ({ devices: [old, deviceRow(t)], preferred: older.id }));
+    fireEvent.click(screen.getByTestId('claude.devices.retry'));
+    const select = await screen.findByTestId('claude.devices.select');
+    expect(select).toHaveValue(t.device.id);
+    expect(within(select).getAllByRole('option')).toHaveLength(1);
+    fireEvent.change(screen.getByTestId('claude.email'), { target: { value: 'claude@example.com' } });
+    fireEvent.click(screen.getByTestId('claude.start'));
+    await screen.findByTestId('claude.waiting');
+    expect(await d.opened(0)).toEqual({ mode: 'manual', email: 'claude@example.com' });
+    // one that lost its runner's word since the choice is asked nothing
+    fireEvent.click(screen.getByTestId('claude.close'));
+    fireEvent.click(screen.getByTestId('claude.connect'));
+    fireEvent.change(await screen.findByTestId('claude.email'), { target: { value: 'claude@example.com' } });
+    t.client.on('GET /v1/me/devices', () => ({ devices: [deviceRow(t, OLDER_LOGINS)] }));
+    fireEvent.click(screen.getByTestId('claude.start'));
+    expect(await screen.findByTestId('claude.failed')).toHaveAttribute('data-code', 'no_device_available');
+    expect(d.sent).toHaveLength(1);
   });
 
   it('is shown for ChatGPT, and the login page alone where the program shows none', async () => {
