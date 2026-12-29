@@ -110,6 +110,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
+from types import ModuleType
 from typing import Any
 from uuid import UUID
 
@@ -123,7 +124,14 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db import kept as kept_reads
 from agent_hub.db.arrays import uuid_array
 from agent_hub.device import runner_version
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_SESSIONS, TASK_MODEL, outdated_devices
+from agent_hub.device.features import (
+    AGENT_CODEX,
+    OWN_RECORDS,
+    PROGRAM_SESSIONS,
+    TASK_MODEL,
+    announced,
+    outdated_devices,
+)
 from agent_hub.features import (
     ADMIN_PRIVATE_ACCESSES,
     CHILD_ANYWHERE,
@@ -456,15 +464,19 @@ def structural_sql(*, run: bool = False) -> str:
     )
 
 
-def other_structural_sql() -> str:
+def other_structural_sql(*, own: bool = False) -> str:
     """The statement of `other_structural`: named parameters `wg`, `device` and `features`. One probe of the
     workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped
-    at the first device found (`EXISTS`) that announced every one of `features`."""
+    at the first device found (`EXISTS`) that announced every one of `features`; with `own` one that takes the records
+    of the own sessions (`shared.TAKES_OWN`)."""
     return (
         "SELECT EXISTS (SELECT 1"
         + ASSIGNED
         + " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id <> %(device)s"
-        " AND d.features @> %(features)s::text[]" + structural_sql() + ")"
+        " AND d.features @> %(features)s::text[]"
+        + (" AND " + _shared().TAKES_OWN.format(dv="d") if own else "")
+        + structural_sql()
+        + ")"
     )
 
 
@@ -476,8 +488,9 @@ def other_structural(connection: Connection, wg_id: UUID | str, device_id: UUID 
     without keys or full now and still take work once that passes, while a device those conditions leave out never does
     (a class that does not offer the workgroup's session VM size, a central certificate, a self-joined device without
     platform access, a device that does not run the program). One statement (`other_structural_sql`)."""
-    params = {"wg": wg_id, "device": device_id, "features": list(features)}
-    row = connection.execute(other_structural_sql(), params).fetchone()
+    asked = list(features)
+    params = {"wg": wg_id, "device": device_id, "features": asked}
+    row = connection.execute(other_structural_sql(own=OWN_RECORDS in asked), params).fetchone()
     return bool(row is not None and row[0])
 
 
@@ -869,21 +882,37 @@ def runtime_of(connection: Connection, task_id: UUID | str | None, session_id: U
     return None if row is None else RUNTIME_FEATURES.get(row[0])
 
 
+def _shared() -> ModuleType:
+    from agent_hub.subscriptions import shared  # noqa: PLC0415 - its imports reach the scheduler
+
+    return shared
+
+
+def takes(connection: Connection, device: UUID | str, feature: str) -> bool:
+    """Whether the one device `device` has what a child asks of it, as `with_runtime` judges the candidates."""
+    if feature == OWN_RECORDS:
+        return bool(_shared().takes_own(connection, [device]))
+    return announced(connection, device, feature)
+
+
 def with_runtime(connection: Connection, found: list[Candidate], runtime: str | None) -> list[Candidate]:
     """The candidates that announced `runtime` (all of them for None): the devices that run the task's program, or the
     child's own. Each then stands for a session of that program, which decides the VMs it may join
-    (`Candidate.program`, ADR-3028); a feature that is no program's runtime leaves the program as it is."""
+    (`Candidate.program`, ADR-3028); a feature that is no program's runtime leaves the program as it is. For the records
+    of the own sessions (`OWN_RECORDS`) the announcement is not enough: `shared.takes_own` also asks the central relay
+    that may serve the device's sessions."""
     if runtime is None or not found:
         return found
-    announced = {
-        str(row[0])
-        for row in connection.execute(
-            "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)",
-            ([item.device_id for item in found], runtime),
+    ids = [item.device_id for item in found]
+    if runtime == OWN_RECORDS:
+        able = _shared().takes_own(connection, ids)
+    else:
+        rows = connection.execute(
+            "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)", (ids, runtime)
         )
-    }
+        able = {str(row[0]) for row in rows}
     program = _PROGRAM_OF.get(runtime)
-    kept = [item for item in found if item.device_id in announced]
+    kept = [item for item in found if item.device_id in able]
     return kept if program is None else [replace(item, program=program) for item in kept]
 
 
