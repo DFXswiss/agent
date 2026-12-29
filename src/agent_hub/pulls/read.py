@@ -82,7 +82,7 @@ of `core_review_number` per pull request, over every open one for the summary's 
 repositories of 1,000 open pull requests on one core, which put both reads over 100 ms (ADR-1191; as
 `overview.NO_JIT`, `agent_hub.monitoring.capacity._no_jit` and `agent_hub.models.access.NO_JIT` found for theirs)."""
 PREPARE = False
-"""The statement of `summary` and of `pulls` is never prepared (as `overview._prepare`): PostgreSQL plans it with its
+"""The statement of `summary` and of `pulls` is never prepared (as `agent_hub.scheduler.reach`): PostgreSQL plans it with its
 parameters each time, in less than 1 ms, and never keeps a generic plan. Prepared, a connection changed to the generic
 plan after some calls: at 50 repositories of 1,000 open pull requests the list with `task=none` then took 17.5 ms where
 the plan for its parameters takes 5.2 ms (ADR-1191)."""

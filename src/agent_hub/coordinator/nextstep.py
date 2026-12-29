@@ -23,6 +23,8 @@ nobody works on is ordered again is the machine's (`machine.again_at`, ADR-3364;
    (`agent_hub.personwaits`), which holds none of the jobs before (ADR-3398). The step says what is missing. An order
    or a wait whose time ran out is `idle` as well, never shown as if it still held.
 
+`actor` reads who acts next off that answer, the field `next` of the row (ADR-1516 section 13).
+
 `hidden` stands for a pull request whose task or merge request lies in a workgroup the caller does not read. What a
 caller reads depends on that alone, so each pull request has two answers (`Shown`): the full one, and the one for a
 caller who does not read each of those workgroups.
@@ -47,6 +49,7 @@ import psycopg
 from agent_hub import personwaits
 from agent_hub.crypto.encoding import format_time
 from agent_hub.mergepolicy.contract import BY_A_PERSON
+from agent_hub.pulls.shown import Facts
 from agent_hub.supervision.rules import DELIVERY_BOUND
 
 from . import hubleads, machine, store
@@ -231,6 +234,8 @@ class Pull:
     request: Request | None = None
     held: bool = False
     """It waits for a person by the hub's row (`agent_hub.personwaits`)."""
+    finished: bool = False
+    """Nothing of the work is missing on its head (`agent_hub.pulls.shown.Facts.finished`)."""
     changed: datetime | None = None
     """The newest change of the pull request the reader saw: since when the hub's decision holds."""
 
@@ -575,14 +580,16 @@ def _merging(pull: Pull) -> Next | None:
 
 
 def _unled(pull: Pull) -> Next | None:
-    """What a pull request the machine does not lead lacks, None for one it leads."""
+    """What a pull request the machine does not lead lacks, None for one it leads. Its wait for a person holds only a
+    finished head, as it does where the machine leads (ADR-3398): with a defect, a missing review or a red check it is
+    the work that is missing, not the person (defect 8 of ADR-1516 section 13)."""
     if pull.release and pull.verdict == "person":
         return Next(IDLE, RELEASE_MERGE)
     if pull.task and pull.leads:
         return None
     if pull.verdict == "merge":
         return Next(WAITING, machine.MERGE_PENDING, HUB, None, pull.changed, _after(pull.changed, machine.HUB_WAIT))
-    if pull.held:
+    if pull.held and pull.finished:
         return Next(IDLE, machine.PERSON_WAIT)
     return Next(IDLE, NOT_LED if pull.task else NO_TASK)
 
@@ -629,6 +636,41 @@ def derive(
         return found
     waits = _wait(kept, main, around)
     return replace(waits, until=None) if kept.endless else waits
+
+
+BY_PERSON = frozenset({machine.PERSON_WAIT, machine.PERSON_ASKED, machine.PERSON_MERGE})
+"""The steps only a person ends."""
+MERGING = frozenset({MERGE, MERGE_QUEUED, machine.MERGE_PENDING, machine.READY_PENDING})
+"""The steps of the merge itself, and the Ready before it."""
+
+
+def actor(work: Json, *, state: str, release: bool, running: bool, task: bool) -> str:
+    """Who acts next, one of `agent_hub.pulls.shown.NEXT`: read off the full field `work` of the pull request, so the
+    two never contradict each other, with the facts `work` does not say - its `state`, whether it is a release pull
+    request, whether only checks or GitHub are awaited (`running`) and whether a task is responsible. The first that
+    holds:
+
+    1. `release`: a release pull request, merged by an agent into `staging` and by a person into `main`;
+    2. `person`: the owner's merge, or a step only a person ends (`BY_PERSON`);
+    3. `merge`: it is ready, or its merge is queued, runs or is due (`MERGING`);
+    4. `session`: a session, a review, an operation or a test run has the step;
+    5. `ci`: its checks or GitHub have it, also for a `waiting` one nobody works on;
+    6. `hub`: the hub has it, for example the auto-fix of a conflict, a job on its way or the read of a new head;
+    7. nobody does: `session`, the responsible task has the work, or `author` where no open task is responsible."""
+    step, by = work["step"], None if work["by"] is None else work["by"]["kind"]
+    if release:
+        return "release"
+    if work["kind"] == OWNER or step in BY_PERSON:
+        return "person"
+    if state == "ready" or step in MERGING:
+        return "merge"
+    if by in (SESSION, REVIEW, OPERATION, TEST_RUN):
+        return "session"
+    if by in (CHECKS, GITHUB) or (state == "waiting" and running):
+        return "ci"
+    if by == HUB:
+        return "hub"
+    return "session" if task and step != NO_TASK else "author"
 
 
 # ---------------------------------------------------------------------------------------------------- the statements
@@ -973,7 +1015,7 @@ class Shown:
     """The answer for a caller who does not read each of `wgs`: `hidden`, but for a merge that lies with the owner."""
 
 
-def _pull(row: Sequence[Any], ready: bool) -> Pull:
+def _pull(row: Sequence[Any], ready: bool, finished: bool) -> Pull:
     """The pull request of a row of `_LEADS`."""
     _id, _repo, _number, head, base, release, task, _wg, leads, hub, changed, held, verdict, codes, *request = row
     return Pull(
@@ -988,6 +1030,7 @@ def _pull(row: Sequence[Any], ready: bool) -> Pull:
         codes=frozenset(codes or ()),
         request=None if request[1] is None else Request(request[1], request[2], request[3]),
         held=bool(held),
+        finished=finished,
         changed=changed,
     )
 
@@ -998,9 +1041,9 @@ def _shown(wgs: set[UUID], pull: Pull, work: Next, now: datetime) -> Shown:
     return Shown(tuple(sorted(wgs)), work.json(now), outside.json(now))
 
 
-def read(connection: Connection, pulls: Mapping[UUID, bool], now: datetime) -> dict[UUID, Shown]:
-    """What happens next on each of the pull requests (module docstring), by its ID: `pulls` names each with whether the
-    list shows it `ready`."""
+def read(connection: Connection, pulls: Mapping[UUID, Facts], now: datetime) -> dict[UUID, Shown]:
+    """What happens next on each of the pull requests (module docstring), by its ID: `pulls` names each with its stored
+    facts, of which this takes whether the list shows it `ready` and whether its head is `finished`."""
     if not pulls:
         return {}
     rows = connection.execute(_LEADS, {"ids": list(pulls), "roles": list(store.WRITING_ROLES)}).fetchall()
@@ -1012,7 +1055,7 @@ def read(connection: Connection, pulls: Mapping[UUID, bool], now: datetime) -> d
     found: dict[UUID, Shown] = {}
     for row in rows:
         ident, repo, number, task_id, state = row[0], row[1], row[2], row[6], kept.get(row[0])
-        pull = _pull(row, pulls[ident])
+        pull = _pull(row, pulls[ident].ready, pulls[ident].finished)
         live, given, main, around = None, None, None, NOTHING
         if task_id is not None:
             task, works = tasks[task_id], lives[task_id]

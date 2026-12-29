@@ -2,76 +2,78 @@
 
 The owner's order of 2026-12-19: the page shows how many pull requests were open at each time - an absolute stock,
 never creations, merges, throughput or net changes - over exactly the repositories and the pull requests that
-`GET /v1/orgs/{org}/pulls/open-counts` counts (ADR-1516 section 3, `agent_hub.pulls.overview.counts`), for everyone or
-for the responsible person a reader chose.
+`GET /v1/orgs/{org}/pulls/open-counts` counts (ADR-1516 section 3, `agent_hub.pulls.overview.counts`), for everyone, for
+a workgroup or for a responsible person in a workgroup.
 
 The hub holds no reliable history of that stock (migration `20261219191842_core_pull_open_history`), so it is taken from
-the activation on and never rebuilt from the past:
+the activation on and never rebuilt from the past. The job `pulls.open_history` (`run_job`) writes all of it every
+`PASS_SECONDS`, for every organization with a setting:
 
-- `snapshot(connection, org, now)`, run by the job `pulls.open_history` (`run_job`) every `PASS_SECONDS` for every
-  organization with a setting: at most one row per organization and slot of `SLOT_SECONDS`. One transaction of
-  REPEATABLE READ reads the counts with `overview.counts` - the same function and statement as the endpoint, so a
-  complete row equals the page's total at the same database state - and, for a complete row only, the open pull
-  requests per responsible person and workgroup, page by page of `PAGE` open pull requests per repository
-  (`PERSONS`). The person is the one of the pull request's responsible task (ADR-1137 section 6,
-  `agent_hub.pulls.tasks.responsible_join`): the task's `assignee_id`, else its owner, in the task's workgroup - at
-  the time of the row, so a later change never rewrites a point; never GitHub's author. The pull requests without a
-  responsible task are `unattributed`. A row is `complete` when the setting names a repository and the hub held a
-  current count of every one; else it is partial.
-- `history(connection, org, user, days, person, now)`: `GET /v1/orgs/{org}/pulls/open-history` (a member). One point
-  per slot from the first slot the window and the organization's history share up to the newest slot: `complete` with
-  its count, `partial` (some count was missing) or `missing` (no row: the hub did not take one) - both with a null
-  count, so the chart breaks its line there and never draws a zero or a line across the gap. Without `person` the count
-  is the row's `total`; with it, the sum of that person's rows in the workgroups the reader reads (`READABLE`), 0 on a
-  complete row without one. The person's own agent accounts (`hub.agent.user_id`) count as the person, as the
-  responsible-person filter of the page's table reads them (`agent_hub.pulls.overview.candidates` of the unified
-  page). Bounded indexed reads only: the rows of the window by the unique key `(org_id, slot)`, the person's by
-  `core_pull_open_person_read`, at most `days * 86400 / SLOT_SECONDS` of each.
+- `snapshot`: at most one row per organization and slot of `SLOT_SECONDS` in `hub.core_pull_open_snapshot`, and for a
+  complete one a row per responsible person and workgroup in `hub.core_pull_open_person`. It copies the stored figures
+  (`hub.core_pull_figure`, `agent_hub.pulls.shown`), so a complete row equals the page's total at the same database
+  state, and a later change of a task's person never rewrites a point. The person is a user; a row from before migration
+  `20261229140500_pull_figures` may name one of the user's agents. The pull requests without a responsible task are
+  `unattributed`. A row is `complete` when the setting names a repository, the hub held a current count of every one and
+  checked the figures within `FRESH_SECONDS`; else it is partial.
+- `settle`: what the chart shows, for a request to answer as it is stored (ADR-1516 section 13, KONZEPT E-101): each slot
+  up to the newest settled one as `complete`, `partial` or `missing` (`hub.core_pull_open_slot`), the points of a
+  complete slot per scope (`hub.core_pull_open_point`: the setting, each workgroup, each person in it), and per window
+  of `DAYS` and age what the chart says beside its line (`hub.core_pull_open_window`): its slots, those with a count,
+  its gaps, those older than the figures by age, and whether the newest snapshot is older than `STALE_SLOTS` slots.
+
+`history(connection, org, scope, days, older)` is `GET /v1/orgs/{org}/pulls/open-history` (a member): one point per slot of
+the stored window: `complete` with its count, `partial` (some count was missing) or `missing` (the hub took no snapshot)
+- both with a null count, so the chart breaks its line there and never draws a zero or a line across the gap. The count
+of a complete slot without a point of the scope is 0.
 
 `first_at` is the first slot of the organization's history (its coverage), `latest_at` the hub's time of its newest row
 (its freshness); both null without a row.
 
-The age filter (ADR-1516 section 11, the feature `pulls_age_filter`): every complete row also counts, from the very rows
-`PERSONS` reads for it, the open pull requests GitHub opened more than 24 hours, 3 days and 7 days before the row's
-time (`Tally`, the columns `older_24h`, `older_3d`, `older_7d` of the snapshot and of each person row, migration
-`20261222132551_core_pull_open_history_age`), whatever the switch, so the chart has the figures once it is switched on.
-`history` with `older` draws those figures - the pull requests that were open and older than the age at that time,
-never today's old ones projected back -, and a complete row written before the migration holds none: its point is
+The age filter (ADR-1516 section 11, the feature `pulls_age_filter`): every complete row also counts the open pull
+requests GitHub opened more than 24 hours, 3 days and 7 days before (the columns `older_24h`, `older_3d`, `older_7d`,
+migration `20261222132551_core_pull_open_history_age`), whatever the switch, so the chart has the figures once it is
+switched on. `history` with `older` draws those figures - the pull requests that were open and older than the age at that
+time, never today's old ones projected back -, and a complete row written before the migration holds none: its point is
 `absent`, and `age_since` names the first slot that holds them.
 """
 
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.read import READABLE
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import age, overview
-from agent_hub.pulls.tasks import responsible_join
+from agent_hub.pulls import age, overview, shown
 
 Connection = psycopg.Connection[Any]
 LOG = logging.getLogger(__name__)
 
 SLOT_SECONDS = 1800
 """One snapshot per organization and 30 minutes: 1,440 points for the longest window of 30 days."""
+SLOT = timedelta(seconds=SLOT_SECONDS)
 PASS_SECONDS = 60.0
 """How often the job looks for a slot without a row: a slot gets its row within a minute of its start."""
 LAST_TRY_SECONDS = 3 * PASS_SECONDS
 """A slot whose counts are not all current is written as partial only in its last minutes: until then a later pass of
 the same slot may still find every count current and write a complete row."""
+FRESH_SECONDS = 60.0
+"""The oldest check of the figures (`shown.Counted.counted_at`) a complete snapshot copies."""
+STALE_SLOTS = 2
 DAYS = (1, 7, 30)
 """The windows of the chart, in days; 30 is the page's default."""
 DEFAULT_DAYS = 30
 ORGS_MAX = 1000
 """The organizations one pass looks at (every organization with a setting; a bound, never reached in practice)."""
+SETTLED = 48
+"""The slots one transaction settles: a day, so also the first pass over a long history keeps each statement short."""
 
 STATES = ("complete", "partial", "missing", "absent")
 """The states of a point; `absent` only with the query `age` (`history`)."""
@@ -79,44 +81,11 @@ MINE = "mine"
 """`person` of the query for the caller, as the page's responsible-person filter writes it (the answer names the
 caller's ID)."""
 
-REPO_IDS: LiteralString = (
-    "SELECT r.id FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) AS s(name)"
-    " JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"
-    " WHERE o.org_id = %(org)s"
+OPEN: LiteralString = (
+    "SELECT f.wg_id, f.person_id, f.age, f.value FROM hub.core_pull_figure f"
+    " WHERE f.org_id = %s AND f.kind = 'all' AND f.name = 'open' AND f.value > 0"
 )
-"""The listed repositories of the setting (the rows `overview.COUNTS` counts; read only for a complete row, where every
-one has its current count)."""
-
-PAGE = 250
-"""The open pull requests of one statement of `PERSONS`."""
-PERSONS: LiteralString = (
-    "SELECT p.number, COALESCE(tt.assignee_id, tt.owner_id), tt.wg_id, p.created_at FROM (SELECT q.repo_id, q.number,"
-    " q.title, q.created_at FROM hub.core_pull q WHERE q.repo_id = %(repo)s AND q.state = 'open'"
-    " AND q.number > %(after)s ORDER BY q.number LIMIT %(page)s) p"
-    + responsible_join(repo="p.repo_id", number="p.number", title="p.title")
-    + " LEFT JOIN hub.task tt ON tt.id = t.id ORDER BY p.number"
-)
-"""One page of the open pull requests of a repository after the number `after`, each with the person and workgroup of
-its responsible task (module docstring), both null without one, and GitHub's time of its opening (the age of
-`agent_hub.pulls.age`): the partial index `core_pull_open_number`, and per pull request the probes of
-`responsible_join` and one of the primary key of `hub.task`."""
-
-
-@dataclass
-class Tally:
-    """The open pull requests of one person and workgroup, or of the whole snapshot, a snapshot counts: all of them and
-    those older than each bound of `age.AGES` at the snapshot's time (`older`, in the order of `age.AGES`)."""
-
-    open: int = 0
-    older: list[int] = field(default_factory=lambda: [0] * len(age.AGES))
-
-    def add(self, opened: datetime, now: datetime) -> None:
-        """Count one open pull request GitHub opened at `opened`, at the snapshot's time `now`: older than a bound when
-        it was opened before `now` minus the bound (`age.OLDER`, strictly)."""
-        self.open += 1
-        for index, hours in enumerate(age.AGES.values()):
-            if opened < now - timedelta(hours=hours):
-                self.older[index] += 1
+"""The open pull requests of every scope and age."""
 
 
 def slot_of(now: datetime) -> datetime:
@@ -132,78 +101,145 @@ def snapshot(connection: Connection, org_id: UUID, now: datetime) -> bool:
     taken = connection.execute(
         "SELECT 1 FROM hub.core_pull_open_snapshot WHERE org_id = %s AND slot = %s", (org_id, slot)
     ).fetchone()
-    if taken is not None:
+    counted = shown.counted(connection, org_id)
+    if taken is not None or not counted.repos:
         return False
-    setting = overview.setting(connection, org_id)
-    if not setting:
-        return False
-    counts = overview.counts(connection, org_id, now)
-    total, uncounted = counts["total"], counts["uncounted"]
-    complete = uncounted == 0 and total is not None
+    checked = counted.counted_at is not None and counted.counted_at >= now - timedelta(seconds=FRESH_SECONDS)
+    complete = checked and counted.uncounted == 0
     if not complete and now < slot + timedelta(seconds=SLOT_SECONDS - LAST_TRY_SECONDS):
         return False  # a count may come back within the slot: a partial row only from its last passes
-    persons: dict[tuple[UUID, UUID], Tally] = {}
-    every = Tally()
-    if complete:
-        for (repo_id,) in connection.execute(REPO_IDS, {"org": org_id}).fetchall():
-            _attribute(connection, org_id, repo_id, now=now, persons=persons, every=every)
-    seen = every.open
-    attributed = sum(tally.open for tally in persons.values())
-    if complete and (seen != total or attributed > total):
-        # every open pull request once, as the count has it: anything else would draw a false stock, so no row
-        raise RuntimeError(f"open history of {org_id}: {seen} read, {attributed} attributed, {total} counted")
+    figures: dict[tuple[UUID | None, UUID | None], dict[str, int]] = {}
+    for wg, person, older, value in connection.execute(OPEN, (org_id,)).fetchall():
+        figures.setdefault((wg, person), {})[older] = value
+
+    def values(found: dict[str, int]) -> list[int]:
+        return [found.get(older, 0) for older in shown.AGES]
+
+    total, *aged = values(figures.get((None, None), {}))
+    persons = [(person, wg, *values(found)) for (wg, person), found in figures.items() if person is not None]
     snapshot_id = uuid7(int(now.timestamp() * 1000))
-    unattributed = total - attributed if complete else None
-    # the open pull requests older than each bound, counted from the very rows read: only for a complete row
-    older = every.older if complete else [None] * len(age.AGES)
     # a pass of another hub process that wrote the slot meanwhile makes this insert fail (the unique key, or a
     # serialization failure of REPEATABLE READ): the transaction rolls back and `run_job` logs it; the slot keeps the
     # other pass's row
     connection.execute(
         "INSERT INTO hub.core_pull_open_snapshot (id, org_id, slot, at, repos, total, uncounted, complete,"
         " unattributed, older_24h, older_3d, older_7d) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
-        (snapshot_id, org_id, slot, now, setting, total, uncounted, complete, unattributed, *older),
+        (
+            snapshot_id,
+            org_id,
+            slot,
+            now,
+            [repo["name"] for repo in counted.repos],
+            total if counted.known else None,
+            counted.uncounted,
+            complete,
+            total - sum(row[2] for row in persons) if complete else None,
+            *(aged if complete else [None] * len(aged)),
+        ),
     )
-    if persons:
+    if complete and persons:
         with connection.cursor() as cursor:
             cursor.executemany(
                 "INSERT INTO hub.core_pull_open_person (snapshot_id, org_id, slot, person_id, wg_id, open, older_24h,"
                 " older_3d, older_7d) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-                [
-                    (snapshot_id, org_id, slot, person, wg, tally.open, *tally.older)
-                    for (person, wg), tally in sorted(persons.items())
-                ],
+                [(snapshot_id, org_id, slot, *row) for row in sorted(persons)],
             )
     return True
 
 
-def _attribute(
-    connection: Connection,
-    org_id: UUID,
-    repo_id: UUID,
-    *,
-    now: datetime,
-    persons: dict[tuple[UUID, UUID], Tally],
-    every: Tally,
-) -> None:
-    """Add the open pull requests of one repository by `PERSONS`, page by page, to `every` and to the tally of the
-    person and workgroup of each one's responsible task in `persons`, with their ages at the snapshot's time `now`."""
-    after = 0
-    while True:
-        page = connection.execute(PERSONS, {"repo": repo_id, "org": org_id, "after": after, "page": PAGE}).fetchall()
-        for number, person, wg, opened in page:
-            every.add(opened, now)
-            if person is not None:
-                persons.setdefault((person, wg), Tally()).add(opened, now)
-            after = int(number)
-        if len(page) < PAGE:
-            return
+# -------------------------------------------------------------------------------------------- what the chart shows
+
+_RANGE: LiteralString = " WHERE s.org_id = %(org)s AND s.slot >= %(begin)s AND s.slot <= %(end)s"
+SLOTS: LiteralString = (
+    "INSERT INTO hub.core_pull_open_slot (org_id, slot, state, aged)"
+    " SELECT %(org)s, g.slot, CASE WHEN s.id IS NULL THEN 'missing' WHEN s.complete THEN 'complete' ELSE 'partial' END,"
+    " s.older_24h IS NOT NULL"
+    " FROM generate_series(%(begin)s::timestamptz, %(end)s::timestamptz, make_interval(secs => %(step)s)) AS g(slot)"
+    " LEFT JOIN hub.core_pull_open_snapshot s ON s.org_id = %(org)s AND s.slot = g.slot"
+    " ON CONFLICT (org_id, slot) DO NOTHING"
+)
+_INTO: LiteralString = (
+    "INSERT INTO hub.core_pull_open_point (org_id, wg_id, person_id, slot, open, older_24h, older_3d, older_7d) "
+)
+_ONCE: LiteralString = " ON CONFLICT ON CONSTRAINT core_pull_open_point_once DO NOTHING"
+WHOLE: LiteralString = (
+    _INTO
+    + "SELECT s.org_id, NULL, NULL, s.slot, s.total, s.older_24h, s.older_3d, s.older_7d"
+    + " FROM hub.core_pull_open_snapshot s"
+    + _RANGE
+    + " AND s.complete AND s.total > 0"
+    + _ONCE
+)
+SCOPED: LiteralString = (
+    _INTO
+    + "SELECT x.org_id, x.wg_id, x.person_id, x.slot, sum(x.open), sum(x.older_24h), sum(x.older_3d), sum(x.older_7d)"
+    " FROM (SELECT s.org_id, s.wg_id, COALESCE(g.user_id, s.person_id) AS person_id, s.slot, s.open, s.older_24h,"
+    " s.older_3d, s.older_7d FROM hub.core_pull_open_person s LEFT JOIN hub.agent g ON g.id = s.person_id"
+    + _RANGE
+    + ") x GROUP BY GROUPING SETS ((x.org_id, x.wg_id, x.slot), (x.org_id, x.wg_id, x.person_id, x.slot))"
+    + _ONCE
+)
+"""The points of the slots from `begin` to `end`: of the setting, and of each workgroup and each person in it."""
+ENDS: LiteralString = (
+    "SELECT (SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot LIMIT 1),"
+    " (SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1),"
+    " (SELECT s.at FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1),"
+    " (SELECT s.slot FROM hub.core_pull_open_slot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1)"
+)
+"""The first and the newest snapshot of the organization and its newest settled slot, by the ends of the indexes."""
+WINDOW: LiteralString = (
+    "INSERT INTO hub.core_pull_open_window AS w (org_id, days, age, first_at, latest_at, begins, ends, slots, complete,"
+    " gaps, absent, stale, age_since) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " ON CONFLICT (org_id, days, age) DO UPDATE SET first_at = EXCLUDED.first_at, latest_at = EXCLUDED.latest_at,"
+    " begins = EXCLUDED.begins, ends = EXCLUDED.ends, slots = EXCLUDED.slots, complete = EXCLUDED.complete,"
+    " gaps = EXCLUDED.gaps, absent = EXCLUDED.absent, stale = EXCLUDED.stale, age_since = EXCLUDED.age_since"
+    " WHERE (w.first_at, w.latest_at, w.begins, w.ends, w.slots, w.complete, w.gaps, w.absent, w.stale, w.age_since)"
+    " IS DISTINCT FROM (EXCLUDED.first_at, EXCLUDED.latest_at, EXCLUDED.begins, EXCLUDED.ends, EXCLUDED.slots,"
+    " EXCLUDED.complete, EXCLUDED.gaps, EXCLUDED.absent, EXCLUDED.stale, EXCLUDED.age_since)"
+)
+
+
+def settle(connection: Connection, org_id: UUID, now: datetime) -> bool:
+    """Settle at most `SETTLED` more slots of the organization and, once none is left, its windows; True while slots
+    are left. A slot is settled by its snapshot, or as `missing` once it is over without one."""
+    ends = connection.execute(ENDS, {"org": org_id}).fetchone()
+    assert ends is not None  # a select of scalar subqueries always answers one row
+    first, newest, latest_at, settled = ends
+    if first is None:
+        return False
+    begin = first if settled is None else settled + SLOT
+    last = max(newest, slot_of(now) - SLOT)
+    if begin <= last:
+        end = min(last, begin + (SETTLED - 1) * SLOT)
+        for statement in (SLOTS, WHOLE, SCOPED):
+            connection.execute(statement, {"org": org_id, "begin": begin, "end": end, "step": SLOT_SECONDS})
+        if end < last:
+            return True
+    rows = connection.execute(
+        "SELECT s.slot, s.state = 'complete', s.aged FROM hub.core_pull_open_slot s" + _RANGE + " ORDER BY s.slot",
+        {"org": org_id, "begin": last - timedelta(days=max(DAYS)) + SLOT, "end": last},
+    ).fetchall()
+    since = connection.execute(
+        "SELECT s.slot FROM hub.core_pull_open_slot s WHERE s.org_id = %s AND s.aged ORDER BY s.slot LIMIT 1", (org_id,)
+    ).fetchone()
+    stale = latest_at < now - STALE_SLOTS * SLOT
+    for days in DAYS:
+        begins = max(last - timedelta(days=days) + SLOT, first)
+        found = [row for row in rows if row[0] >= begins]
+        whole = sum(complete for _slot, complete, _aged in found)
+        aged = sum(aged for _slot, _complete, aged in found)
+        for older in shown.AGES:
+            drawn = whole if older == shown.ALL else aged
+            figures = (len(found), drawn, len(found) - drawn, whole - drawn, stale)
+            age_since = None if older == shown.ALL or since is None else since[0]
+            connection.execute(WINDOW, (org_id, days, older, first, latest_at, begins, last, *figures, age_since))
+    return False
 
 
 def run_job(context: Any) -> int:
-    """One pass of the job `pulls.open_history`: the row of the current slot for every organization with a setting,
-    each in its own transaction of REPEATABLE READ; the number of rows written. A failure of one organization (its
-    transaction rolls back, no row) is logged and leaves the others' snapshots of the pass untouched."""
+    """One pass of the job `pulls.open_history`: the row of the current slot for every organization with a setting, in
+    a transaction of REPEATABLE READ, then what the chart shows of it; the number of snapshots written. A failure of one
+    organization (its transaction rolls back) is logged and leaves the others' of the pass untouched."""
     with transaction(context.pool) as connection:
         orgs = [
             row[0]
@@ -218,137 +254,73 @@ def run_job(context: Any) -> int:
             with transaction(context.pool) as connection:
                 connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
                 written += snapshot(connection, org_id, now)
+            left = True
+            while left:
+                with transaction(context.pool) as connection:
+                    left = settle(connection, org_id, now)
         except Exception:
-            LOG.exception("open pull request history: the snapshot of organization %s failed", org_id)
+            LOG.exception("open pull request history: the pass of organization %s failed", org_id)
     if written:
         LOG.info("open pull request history: %d snapshots written", written)
     return written
 
 
-def _window(days: int, now: datetime) -> tuple[datetime, datetime]:
-    """The slots of the window: from the slot `days` before the newest one (exclusive) up to the newest one."""
-    newest = slot_of(now)
-    return newest - timedelta(days=days) + timedelta(seconds=SLOT_SECONDS), newest
+# ---------------------------------------------------------------------------------------------------------- the read
+
+_COLUMNS: dict[str | None, LiteralString] = {None: "open", **age.SNAPSHOT_COLUMNS}
+_NOTHING: tuple[Any, ...] = (None, None, None, None, 0, 0, 0, 0, False, None)
+"""The window of an organization without a snapshot."""
 
 
-_ROWS: dict[str | None, LiteralString] = {
-    None: "SELECT slot, complete, total FROM hub.core_pull_open_snapshot"
-    " WHERE org_id = %s AND slot >= %s AND slot <= %s ORDER BY slot LIMIT %s",
-    **{
-        choice: "SELECT slot, complete, " + column + " FROM hub.core_pull_open_snapshot"
-        " WHERE org_id = %s AND slot >= %s AND slot <= %s ORDER BY slot LIMIT %s"
-        for choice, column in age.SNAPSHOT_COLUMNS.items()
-    },
-}
-"""The snapshots of the window by the unique key `(org_id, slot)`, each with its figure: the open total, or with an age
-the open pull requests older than it (null in a snapshot written before the figures by age existed)."""
-_PERSON_COLUMNS: list[tuple[str | None, LiteralString]] = [(None, "open"), *age.SNAPSHOT_COLUMNS.items()]
-_MINE: dict[str | None, LiteralString] = {
-    choice: "SELECT slot, sum(" + column + ") FROM hub.core_pull_open_person WHERE org_id = %s"
-    " AND person_id = ANY(ARRAY(SELECT %s::uuid UNION SELECT g.id FROM hub.agent g WHERE g.user_id = %s))"
-    " AND slot >= %s AND slot <= %s AND wg_id = ANY(%s::uuid[]) GROUP BY slot"
-    for choice, column in _PERSON_COLUMNS
-}
-"""The person's figure per slot of the window over the rows of the workgroups the reader reads (module docstring), by
-the index `core_pull_open_person_read`: the open pull requests, or with an age those older than it."""
-_AGE_SINCE: dict[str, LiteralString] = {
-    choice: "SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %s AND s." + column + " IS NOT NULL"
-    " ORDER BY s.slot LIMIT 1"
-    for choice, column in age.SNAPSHOT_COLUMNS.items()
-}
-"""The first slot whose snapshot holds the figures by age (`age_since`): the unique key `(org_id, slot)` from the first
-slot on, past the snapshots written before the migration `20261222132551_core_pull_open_history_age` (a fixed number,
-which no later snapshot adds to but the partial ones, which hold no figure)."""
+def _points(rows: Sequence[Sequence[Any]], older: str | None) -> list[dict[str, Any]]:
+    """The points `{at, open, state}` of the stored slots."""
+    answer: list[dict[str, Any]] = []
+    for slot, state, aged, count in rows:
+        drawn = state == "complete" and (older is None or aged)
+        shown_state = "absent" if state == "complete" and not drawn else state
+        answer.append({"at": format_time(slot), "open": (count or 0) if drawn else None, "state": shown_state})
+    return answer
 
 
 def history(
-    connection: Connection,
-    org_id: UUID,
-    user: UUID,
-    *,
-    days: int,
-    person: UUID | None,
-    now: datetime,
-    older: str | None = None,
+    connection: Connection, org_id: UUID, *, scope: shown.Scope = shown.WHOLE, days: int, older: str | None = None
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/pulls/open-history` (module docstring) at the hub's time `now`. With `older`
-    (the query `age` of the feature `pulls_age_filter`, one of `age.AGES`) each point counts only the open pull requests
-    that were older than that at the snapshot's time, and the answer names the choice (`age`) and the first slot whose
-    snapshot holds the figures by age (`age_since`, null while none does): a complete snapshot of an earlier slot holds
-    none, so its point is `absent` with a null count - a gap of the chart, never a zero and never an estimate."""
-    start, newest = _window(days, now)
-    # the first and the newest row by the two ends of the unique index (org_id, slot): one row per slot, so the newest
-    # slot holds the newest snapshot; never a scan of the organization's whole history
-    # a select of two scalar subqueries always answers one row
-    first, latest = connection.execute(
-        "SELECT (SELECT s.slot FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot LIMIT 1),"
-        " (SELECT s.at FROM hub.core_pull_open_snapshot s WHERE s.org_id = %(org)s ORDER BY s.slot DESC LIMIT 1)",
-        {"org": org_id},
-    ).fetchone() or (None, None)
-    answer: dict[str, Any] = {
+    """The answer of `GET /v1/orgs/{org}/pulls/open-history` (module docstring) for the pull requests of `scope`. With
+    `older` (the query `age` of the feature `pulls_age_filter`, one of `age.AGES`) each point counts only the open pull
+    requests that were older than that at the snapshot's time, and the answer names the choice (`age`) and the first
+    slot whose snapshot holds the figures by age (`age_since`, null while none does)."""
+    window = connection.execute(
+        "SELECT first_at, latest_at, begins, ends, slots, complete, gaps, absent, stale, age_since"
+        " FROM hub.core_pull_open_window WHERE org_id = %s AND days = %s AND age = %s",
+        (org_id, days, older or shown.ALL),
+    ).fetchone()
+    first, latest, begins, ends, slots, complete, gaps, absent, stale, since = window or _NOTHING
+    rows: list[Any] = []
+    if window is not None:
+        query: LiteralString = (
+            "SELECT s.slot, s.state, s.aged, p." + _COLUMNS[older] + " FROM hub.core_pull_open_slot s"
+            " LEFT JOIN hub.core_pull_open_point p ON p.org_id = %(org)s AND p.slot = s.slot"
+            " AND p.slot >= %(begin)s AND p.slot <= %(end)s" + scope.where("p") + _RANGE + " ORDER BY s.slot"
+        )
+        connection.execute(overview.NO_JIT)
+        asked = {"org": org_id, "begin": begins, "end": ends, **scope.params()}
+        rows = connection.execute(query, asked, prepare=False).fetchall()
+    person, wg = None if scope.person is None else str(scope.person), None if scope.wg is None else str(scope.wg)
+    return {
         "slot_seconds": SLOT_SECONDS,
         "days": days,
-        "person": None if person is None else str(person),
-        "first_at": None if first is None else format_time(first),
-        "latest_at": None if latest is None else format_time(latest),
-        "points": [],
+        "person": person,
+        "counts": {"wg": wg, "person": person, "age": older},
+        "first_at": overview.time_of(first),
+        "latest_at": overview.time_of(latest),
+        "slots": slots,
+        "complete": complete,
+        "gaps": gaps,
+        "absent": absent,
+        "stale": stale,
+        "points": _points(rows, older),
+        **({} if older is None else {"age": older, "age_since": overview.time_of(since)}),
     }
-    if older is not None:
-        answer["age"] = older
-        answer["age_since"] = None
-    if first is None:
-        return answer
-    if older is not None:
-        since = connection.execute(_AGE_SINCE[older], (org_id,)).fetchone()
-        answer["age_since"] = None if since is None else format_time(since[0])
-    begin = max(start, first)
-    rows = connection.execute(_ROWS[older], (org_id, begin, newest, _slots(days))).fetchall()
-    found = {row[0]: (bool(row[1]), row[2]) for row in rows}
-    # a complete snapshot without the figure of the age: written before the figures by age existed
-    absent = frozenset(slot for slot, (complete, count) in found.items() if complete and count is None)
-    mine: dict[datetime, int] = {}
-    if person is not None:
-        # a reader of no workgroup reads no person's row (an empty list matches none): zero on a complete slot
-        wgs = [row[0] for row in connection.execute(READABLE, (org_id, user)).fetchall()]
-        mine = {
-            row[0]: int(row[1])
-            for row in connection.execute(_MINE[older], (org_id, person, person, begin, newest, wgs)).fetchall()
-            if row[1] is not None
-        }
-    answer["points"] = points(begin, newest, found, mine, person is not None, absent=absent)
-    return answer
-
-
-def _slots(days: int) -> int:
-    return days * 86_400 // SLOT_SECONDS
-
-
-def points(
-    begin: datetime,
-    newest: datetime,
-    found: dict[datetime, tuple[bool, int | None]],
-    mine: dict[datetime, int],
-    by_person: bool,
-    *,
-    absent: frozenset[datetime] = frozenset(),
-) -> list[dict[str, Any]]:
-    """One point `{at, open, state}` per slot from `begin` to `newest` (module docstring); a slot of `absent` (a
-    complete snapshot without the figure by age the read asked for, `history`) is `absent` with a null count."""
-    answer: list[dict[str, Any]] = []
-    slot = begin
-    while slot <= newest:
-        row = found.get(slot)
-        at = format_time(slot)
-        if row is None:
-            answer.append({"at": at, "open": None, "state": "missing"})
-        elif not row[0]:
-            answer.append({"at": at, "open": None, "state": "partial"})
-        elif slot in absent:
-            answer.append({"at": at, "open": None, "state": "absent"})
-        else:
-            answer.append({"at": at, "open": mine.get(slot, 0) if by_person else row[1], "state": "complete"})
-        slot += timedelta(seconds=SLOT_SECONDS)
-    return answer
 
 
 def check_days(value: str | None) -> int | None:

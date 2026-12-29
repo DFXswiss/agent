@@ -915,6 +915,30 @@ EXCLUDED: Mapping[str, str] = {
         "the next step of every open pull request as the list shows it (migration 20261228113748_core_pull_next),"
         " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
     ),
+    "core_pull_shown": (
+        "what a list shows of every open pull request (migration 20261229140500_pull_figures), derived: the restored"
+        " hub's job coordinator.next_steps works it out again within seconds"
+    ),
+    "core_pull_counted": (
+        "which repositories of the overview setting have a current read (migration 20261229140500_pull_figures),"
+        " derived: the restored hub's job coordinator.next_steps works it out again within seconds"
+    ),
+    "core_pull_figure": (
+        "the figures of the page Pull Requests (migration 20261229140500_pull_figures), derived: the restored hub's job"
+        " coordinator.next_steps counts them again within seconds"
+    ),
+    "core_pull_open_slot": (
+        "the slots of the chart of open pull requests (migration 20261229140500_pull_figures), derived: the restored"
+        " hub's job pulls.open_history settles them again from the restored snapshots"
+    ),
+    "core_pull_open_point": (
+        "the points of that chart per workgroup and person (migration 20261229140500_pull_figures), derived: the"
+        " restored hub's job pulls.open_history settles them again from the restored snapshots"
+    ),
+    "core_pull_open_window": (
+        "what that chart says beside its line (migration 20261229140500_pull_figures), derived: the restored hub's job"
+        " pulls.open_history works it out again from the restored snapshots"
+    ),
     "core_pull_acts": (
         "what a person may do on each pull request as its page shows it (migration 20261228164000_person_offers),"
         " derived: the restored hub's job personacts.offers works it out again within seconds"

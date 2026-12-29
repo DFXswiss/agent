@@ -2,9 +2,10 @@
 `pulls_age_filter`, contracts/changes/PULLS-AGE-FILTER.md).
 
 The owner chose the choices: "> 24h", "> 3d" and "> 7d". The query `age` of the page's reads names one of `AGES`, and a
-read then keeps only the pull requests that are open for longer than that: those GitHub opened before the hub's time of
-the request minus the bound (`older`). A pull request opened exactly 24 hours (3 days, 7 days) before is not older and
-stays out.
+read then keeps only the pull requests that are open for longer than that. A pull request opened exactly 24 hours (3
+days, 7 days) before is not older and stays out. The hub stores the class of each open pull request (`bound`, KONZEPT
+E-101) and changes it with the first pass of `coordinator.next_steps` after a bound was crossed; a read compares the
+stored class, never a time.
 
 The age of a pull request is the one definition of the page: the time since GitHub opened it, the stored
 `hub.core_pull.created_at` of the central synchronizer (ADR-1137, KONZEPT E-93). A sealed link of a workgroup
@@ -17,6 +18,7 @@ The module holds no state and imports nothing of the hub, so the contexts area a
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from typing import LiteralString
 
 AGES = {"24h": 24, "3d": 72, "7d": 168}
@@ -24,9 +26,21 @@ AGES = {"24h": 24, "3d": 72, "7d": 168}
 SNAPSHOT_COLUMNS: dict[str, LiteralString] = {"24h": "older_24h", "3d": "older_3d", "7d": "older_7d"}
 """The column of a snapshot of the open history (`agent_hub.pulls.history`) that counts the pull requests older than a
 bound (migration `20261222132551_core_pull_open_history_age`)."""
-OLDER: LiteralString = "%(now)s - make_interval(hours => %(age_hours)s)"
-"""The time before which a pull request was opened to be older than the bound: `%(now)s` is the hub's time of the
-request, `%(age_hours)s` the bound of `AGES`."""
+BOUNDS = (*AGES.values(), 720)
+"""The bounds in hours of the stored age class (`bound`): those of `AGES`, and the 30 days of the list's own filter
+`month` (`agent_hub.pulls.every`)."""
+
+
+def bound(opened: datetime, now: datetime) -> int:
+    """The age class of a pull request GitHub opened at `opened`, at the hub's time `now`: the largest of `BOUNDS` it is
+    open for longer than (strictly), 0 within the first 24 hours. The hub stores it (`agent_hub.pulls.shown`), so no
+    request compares a time (KONZEPT E-101)."""
+    return max((hours for hours in BOUNDS if opened < now - timedelta(hours=hours)), default=0)
+
+
+def name(hours: int) -> str | None:
+    """The age class `hours` as an answer names it: the largest choice of `AGES` it reaches, None below 24 hours."""
+    return next((choice for choice, least in reversed(AGES.items()) if hours >= least), None)
 
 
 def check(value: str | None) -> str | None:
