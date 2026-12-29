@@ -792,6 +792,7 @@ class DfxAppProvider:
                 raise DfxAppError("unavailable" if status >= 500 else "invalid_answer", status)
             if app.get("id") != identity.app_id or app.get("slug") != identity.slug:
                 raise self._refuse("identity_mismatch", status)
+            asked = self._clock()  # the verification's time: before GitHub is asked for the permissions (`Verified.at`)
             status, found = self._app_get(f"/app/installations/{self._app.installation_id}")
             if status == 404:
                 raise self._refuse("installation_missing", status)
@@ -810,7 +811,7 @@ class DfxAppProvider:
                 raise self._refuse("installation_mismatch", status)
             if found.get("suspended_at") is not None:
                 raise self._refuse("installation_suspended", status)
-            verified = Verified(self._clock(), {str(k): str(v) for k, v in permissions.items()})
+            verified = Verified(asked, {str(k): str(v) for k, v in permissions.items()})
             self._account, self._verified, self._refusal = account, verified, None
             return verified
 
@@ -1264,11 +1265,11 @@ class DfxAppProvider:
                 ask = self._further_asks[installation_id] = self._further_asks.get(installation_id, 0) + 1
             result: Further | str
             try:
-                account, granted = self._named("further", installation_id, account_id)
+                account, granted, asked = self._named("further", installation_id, account_id)
                 repos = self._installed(installation_id, account.login)
                 if repos is None:
                     raise DfxAppError("invalid_answer")
-                result = Further(installation_id, account, granted, repos, self._clock())
+                result = Further(installation_id, account, granted, repos, asked)  # the time of the permissions' read
             except DfxAppError as error:
                 result = error.code
             with self._lock:  # no `_refuse` falls between the check and the store (as `verify_head_read`)
@@ -1344,7 +1345,7 @@ class DfxAppProvider:
     def _head_checked(self, installation_id: int, account_id: int) -> HeadRead:
         """The checks of `verify_head_read` at GitHub (module docstring, "Head read installation"); any failure is the
         `DfxAppError` of its code, which the caller turns into the refusal of the head read installation."""
-        other, granted = self._named("head_read", installation_id, account_id)
+        other, granted, asked = self._named("head_read", installation_id, account_id)
         operation = self.identity.operations.get(HEAD_OPERATION)
         if operation is None:
             raise DfxAppError("unknown_operation")
@@ -1353,12 +1354,14 @@ class DfxAppProvider:
         repos = self._installed(installation_id, other.login)
         if repos is None:
             raise DfxAppError("invalid_answer")
-        return HeadRead(installation_id, other, granted, repos, self._clock())
+        return HeadRead(installation_id, other, granted, repos, asked)
 
-    def _named(self, use: str, installation_id: int, account_id: int) -> tuple[Account, dict[str, str]]:
+    def _named(self, use: str, installation_id: int, account_id: int) -> tuple[Account, dict[str, str], float]:
         """The account and the permissions of another installation of the App than the provider's own, as GitHub names
         them: of this App, on exactly the account `account_id` of type Organization, not suspended; any failure is the
-        `DfxAppError` of its code, a refusal named after its `use` (`head_read`, `further`)."""
+        `DfxAppError` of its code, a refusal named after its `use` (`head_read`, `further`). The third value is the
+        verification's time (`HeadRead.at`, `Further.at`): taken right before GitHub is asked for the permissions, so a
+        refusal GitHub gave after a revocation during the rest of the check (the listing) never looks older than it."""
         identity = self.identity
         self._fresh()  # the organization's binding of the App and its own installation hold first
         with self._lock:
@@ -1368,6 +1371,7 @@ class DfxAppProvider:
         if installation_id == self._app.installation_id or account_id == account.id:
             # never a second way to the provider's own installation or account: they stay bound as they are
             raise DfxAppError(f"{use}_same_as_primary")
+        asked = self._clock()
         status, found = self._app_get(f"/app/installations/{installation_id}", installation_id)
         if status == 404:
             raise DfxAppError(f"{use}_installation_missing", status)
@@ -1386,7 +1390,7 @@ class DfxAppProvider:
             raise DfxAppError(f"{use}_mismatch", status)
         if found.get("suspended_at") is not None:
             raise DfxAppError(f"{use}_suspended", status)
-        return other, {str(k): str(v) for k, v in permissions.items()}
+        return other, {str(k): str(v) for k, v in permissions.items()}, asked
 
     def head_read_installation(self) -> tuple[int, int] | None:
         """The verified head read installation and the ID of its account, from memory; None without a fresh one. A

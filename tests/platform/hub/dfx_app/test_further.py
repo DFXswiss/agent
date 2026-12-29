@@ -674,12 +674,10 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
                 asks[event[0]] = made._further_asks[installation_id] = made._further_asks.get(installation_id, 0) + 1
         elif event[1] == "E":
             try:
-                account, permissions = made._named("further", installation_id, account_id)
+                account, permissions, asked = made._named("further", installation_id, account_id)
                 repos = made._installed(installation_id, account.login)
                 results[event[0]] = (
-                    "invalid_answer"
-                    if repos is None
-                    else Further(installation_id, account, permissions, repos, made._clock())
+                    "invalid_answer" if repos is None else Further(installation_id, account, permissions, repos, asked)
                 )
             except DfxAppError as error:
                 results[event[0]] = error.code

@@ -179,7 +179,7 @@ def test_a_lost_or_odd_answer_is_unclear(answer: httpx.Response | Exception) -> 
 
 def test_a_401_drops_that_token_at_the_provider_and_asks_once_more() -> None:
     github, tokens = GitHub(), Tokens()
-    github.on("PUT", MERGE, httpx.Response(401), httpx.Response(200, json={"sha": MERGED}))
+    github.on("PUT", MERGE, httpx.Response(401), httpx.Response(200, json={"merged": True, "sha": MERGED}))
     found = writer(github, tokens).merge(REQUEST, "squash")
     assert found.outcome == "merged"
     assert tokens.dropped == [("dfxswiss/agent", dict(WRITE), "t2")]
@@ -413,7 +413,7 @@ def test_every_answer_and_every_rate_limit_of_the_writer_is_in_the_hub_meter(mon
     graphql = taken[("installation:6080269", "graphql")]  # a `200` with `RATE_LIMITED`: counted, and a hold
     assert (dict(graphql.counted), dict(graphql.held)) == ({"write": 1}, {"write": 1})
     # a token source without an installation (a test's fake) is measured nowhere
-    github.on("PUT", MERGE, httpx.Response(200, json={"sha": MERGED}))
+    github.on("PUT", MERGE, httpx.Response(200, json={"merged": True, "sha": MERGED}))
     writer(github).merge(REQUEST, "squash")
     assert meter.drain() == []
 
@@ -440,7 +440,8 @@ def test_each_request_is_metered_under_the_installation_of_its_repository(monkey
         writer(github, TwoInstallations()).queued(gift)
     taken = {(item.identity, item.resource): dict(item.held) for item in meter.drain()}
     assert taken == {("installation:7373", "core"): {"write": 1}, ("installation:7373", "graphql"): {"write": 1}}
-    github.on("PUT", MERGE, httpx.Response(200, headers={"x-ratelimit-remaining": "9"}, json={"sha": MERGED}))
+    merged = httpx.Response(200, headers={"x-ratelimit-remaining": "9"}, json={"merged": True, "sha": MERGED})
+    github.on("PUT", MERGE, merged)
     writer(github, TwoInstallations()).merge(REQUEST, "squash")
     assert {item.identity for item in meter.drain()} == {"installation:6080269"}
 

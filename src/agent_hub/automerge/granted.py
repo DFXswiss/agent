@@ -20,13 +20,17 @@ such a request (the hub's decision has not taken the refusal over yet) is report
 it waiting. Nothing else is touched: no other refusal, no attempt that is open or handed over (its request stays in the
 queue), no stopped link, no facts key of any other state, no request a person made (origin `api`) and no request of the
 merge coordinator (origin `coordinator`).
-The refusals stay counted (`State.refusals`): a new refusal of the ordered attempt counts towards `store.MAX_REFUSALS`.
+A refusal for the missing permission `workflows` says something about the installation, not about the head: it counts
+nothing towards `store.MAX_REFUSALS` (`store.Outcome.lacking`, Review 2 of #4187 at 0e71c55e), so it never stops a
+link - GitHub may revoke the grant while a verification lists the repositories and grant it again later.
 
 At most once per verification, without any memory of the job: a cleared state no longer matches, and the next attempt
 is ordered only after the run that cleared it, so its refusal ends after the verification the run used and waits for a
-newer one. A refusal GitHub repeats while the verifications say `write` is so decided again at most once per pass of the
-job (`jobs.INTERVAL_SECONDS`) and stops the link after `store.MAX_REFUSALS` refusals of its head; each attempt is a new
-request the executor writes at most once, and a refusal wrote nothing. A start of the hub, a failed or partial pass, a
+newer one. The time of a verification is the moment before GitHub was asked for the installation's permissions
+(`Verified.at`, `Further.at`), so a refusal after a revocation during the rest of that check never looks older than it.
+A refusal GitHub repeats while the verifications say `write` is so decided again at most once per pass of the job
+(`jobs.INTERVAL_SECONDS`, 12 per hour), which is the pause; each attempt is a new request the executor writes at most
+once, and a refusal wrote nothing. A start of the hub, a failed or partial pass, a
 failed later page or a revocation and grant between two passes need nothing of their own: the next verification that
 shows the grant decides every refusal before it.
 

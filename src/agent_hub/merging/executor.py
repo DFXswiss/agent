@@ -48,7 +48,9 @@
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
   without a write. After `MAX_ATTEMPTS` the request ends `failed` (`attempts_exhausted`), and only after that read too.
-  A refusal of GitHub is recorded `refused` only after the same read, since a late earlier write is refused again.
+  A refusal of GitHub is recorded `refused` only after the same read, on the first attempt too, since a late earlier
+  write is refused again and an enqueue GitHub merged before the writer's settling read looks refused; a read that
+  fails leaves it unclear.
   The write carries the kept fact whether exactly the pinned head changes a workflow file (`scoped`: yes, no or not
   known): the writer asks for the permission `workflows` for yes and not known, and a merge that lacks it ends
   `refused` with `policy.WORKFLOWS_REFUSED`, never put back without end (ADR-1759 section 3).
@@ -982,15 +984,20 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
 
 
 def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, written: Written) -> str:
-    """Record the writer's answer: `merged`; for a refusal first the read whether an earlier unclear write of this
-    request merged it after all (GitHub refuses a second write of a merged pull request), else `refused`
-    (`github_refused`, or `policy.WORKFLOWS_REFUSED` when the permission `workflows` is missing); back to `queued`
-    after an unclear one (one more attempt) and after an enqueue (`ENQUEUED`, none)."""
+    """Record the writer's answer: `merged`; for a refusal first the read of the pull request's merge state, on the
+    first attempt too - an earlier unclear write of this request, or an enqueue GitHub took and merged before the
+    writer's settling read (Review 2 of #4187 at 0e71c55e), may have merged it; a read that fails makes it unclear -,
+    else `refused` (`github_refused`, `queue_refused`, or `policy.WORKFLOWS_REFUSED` when the permission `workflows`
+    is missing); back to `queued` after an unclear one (one more attempt, read before the next write: `_retried`) and
+    after an enqueue (`ENQUEUED`, none)."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
     out_of_scope = written.outcome == "refused" and written.code == SCOPE_REFUSED
-    if written.outcome == "refused" and int(row[ATTEMPTS]) > 0 and not out_of_scope:
-        sha = writer.merged_at(pinned(row))  # only an earlier write of it can have merged it
+    if written.outcome == "refused" and not out_of_scope:
+        try:
+            sha = writer.merged_at(pinned(row))  # never a refusal recorded for a pull request GitHub merged
+        except WriterError as error:  # the state is not known: no refusal recorded, read again before any write
+            sha, written = None, Written("unclear", code=error.code)
         if sha is not None:
             return _merged(pool, clock, row, sha)
     with pool.connection() as connection, connection.transaction():

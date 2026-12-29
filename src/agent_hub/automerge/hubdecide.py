@@ -33,19 +33,21 @@ Now the hub also decides a link whose pull request may be finished by its own re
   (`_outcome_only`: the notice of that outcome is no reason to leave the outcome to a device - the decision keeps it
   with the link's state, `store.State.untold`, the link stays assigned, and the device's next report hands it to the
   session once, `store._handed_tell`; an order on new facts may follow it in the same decision). A refusal keeps its
-  facts and `MAX_REFUSALS` of one head stop the link (`store._against_head`), so the same head is never ordered again
-  in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695 section 7). Any
-  other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it alone
-  delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939) the hub
-  writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the task, while
-  this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch `hub_self_merge` is on
-  (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts (`_FINISHED_DRAFTS`) and the pull
-  requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's Ready of a draft (`_readied_only`),
-  so a finished draft needs no device's report, nor does the next attempt after a hub Ready that ended without the write
-  (`store._ready_failed`, at most `readying.MAX_ATTEMPTS` per head). A link decided without an order is left alone by
-  the sweep on the same build of its facts for `TRIED_SECONDS` (`TRIED`); a build that names its pull request decides it
-  at once, also when it kept the facts of the build before (`hubfacts._carry`, ADR-3487). A Ready or a notice about it
-  that is rolled back leaves no audit row, so the hub's log names it (`_dropped`).
+  facts and `MAX_REFUSALS` of one head stop the link (`store._against_head`; a refusal for the missing permission
+  `workflows` counts nothing and waits for a newer verification instead, `automerge.granted`), so the same head is
+  never ordered again in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695 section 7).
+  Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
+  alone delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
+  the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
+  task, while this pass keeps no Ready (its intent is rolled back with the decision) - but while the switch
+  `hub_self_merge` is on (`agent_hub.automerge.selfmerge`): then the pass also takes the finished drafts
+  (`_FINISHED_DRAFTS`) and the pull requests whose Review 2 follows the merge (`_REVIEWED_ONCE`), and keeps the hub's
+  Ready of a draft (`_readied_only`), so a finished draft needs no device's report, nor does the next attempt after a
+  hub Ready that ended without the write (`store._ready_failed`, at most `readying.MAX_ATTEMPTS` per head). A link
+  decided without an order is left alone by the sweep on the same build of its facts for `TRIED_SECONDS` (`TRIED`); a
+  build that names its pull request decides it at once, also when it kept the facts of the build before
+  (`hubfacts._carry`, ADR-3487). A Ready or a notice about it that is rolled back leaves no audit row, so the hub's log
+  names it (`_dropped`).
 - **Decided again at once** (`again`): a write that may let a waiting link pass without a new build of its facts - a
   freeze ended, a person's setting of a link (also the end of a wait for a person), the workgroup switch, a merge
   order made or ended, a merge rule saved, and an earlier pull request of the repository that is no longer open
@@ -289,7 +291,8 @@ _ENDED_ATTEMPT = (
 of the hub's requests `merge_request_key_hub`, one probe per link): its outcome is the executor's, so the hub takes it
 without waiting for a device's report and orders again at once where the outcome lets it - a refusal of a head that was
 pushed over meanwhile (`stale_head`) and a new finished head. A refusal of the same facts orders nothing again
-(`store._facts`), and `MAX_REFUSALS` of one head stop the link (`store._against_head`)."""
+(`store._facts`), and `MAX_REFUSALS` of one head stop the link (`store._against_head`), a refusal for `workflows`
+aside (`store.Outcome.lacking`)."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, max(d.built) AS built,"
     " (array_agg(d.repo ORDER BY d.built DESC, d.repo, d.number))[1] AS repo,"
