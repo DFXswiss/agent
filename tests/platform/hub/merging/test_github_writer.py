@@ -1073,6 +1073,80 @@ def test_the_words_of_the_workflows_refusal(message: str | None, named: bool) ->
     assert workflows_refusal(message) is named
 
 
+GRAPHQL_WORDS = f"Pull request {WORKFLOW_WORDS}"
+"""GitHub's refusal of the enqueue mutation for the missing permission `workflows` in its GraphQL form."""
+
+
+@pytest.mark.parametrize(
+    ("message", "graphql", "rest"),
+    [
+        (WORKFLOW_WORDS, True, True),
+        (GRAPHQL_WORDS, True, False),
+        (f"pull request {WORKFLOW_WORDS}", False, False),
+        (f"Pull request Pull request {WORKFLOW_WORDS}", False, False),
+        (f"Pull request{WORKFLOW_WORDS}", False, False),
+        (f"Pull  request {WORKFLOW_WORDS}", False, False),
+        (f"Error: Pull request {WORKFLOW_WORDS}", False, False),
+        (f" {GRAPHQL_WORDS}", False, False),
+        (f"{GRAPHQL_WORDS}; and more", False, False),
+        (f"{GRAPHQL_WORDS}\n", False, False),
+        ("Pull request ", False, False),
+        ("Pull request is in clean status", False, False),
+    ],
+)
+def test_the_graphql_form_of_the_workflows_refusal_counts_only_for_the_enqueue(
+    message: str, graphql: bool, rest: bool
+) -> None:
+    """Review 1 of #4187 at 3a67f86b: GitHub's GraphQL API may put `Pull request ` before its words. An error of the
+    enqueue counts with that prefix exactly once, as GitHub writes it, still as the whole message; the merge call's REST
+    answer never takes the prefix. Red at 3a67f86b for the GraphQL form: the enqueue's refusal was read once and never
+    written with `merge.workflows`."""
+    assert workflows_refusal(message, graphql=True) is graphql
+    assert workflows_refusal(message) is rest
+    item = {**REFUSAL_ITEM, "message": message}
+    assert enqueue_refused_for_workflows({"data": {"enqueuePullRequest": None}, "errors": [item]}) is graphql
+
+
+def test_an_enqueue_refused_in_the_graphql_form_leads_to_the_one_enqueue_more() -> None:
+    """Through the writer: GitHub's refusal of the enqueue with `merge` in its GraphQL form leads to exactly one enqueue
+    more with `merge.workflows`, with no read after it; its second refusal in that form ends by name. The same words on
+    the dequeue's field stay no refusal of the enqueue."""
+    prefixed = {"data": {"enqueuePullRequest": None}, "errors": [{**REFUSAL_ITEM, "message": GRAPHQL_WORDS}]}
+    done = {"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), prefixed, done)))
+    assert writer(github, tokens).merge(REQUEST, "merge").outcome == "enqueued"
+    assert tokens_of(enqueues(github), tokens) == [dict(WRITE), dict(WORKFLOWS)]
+    assert reads(github) == 1
+    github, tokens = GitHub(), Tokens()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on("POST", "/graphql", *(httpx.Response(200, json=found) for found in (pull(), prefixed, prefixed)))
+    found = writer(github, tokens).merge(REQUEST, "merge")
+    assert (found.outcome, found.code) == ("refused", WORKFLOWS_REFUSED)
+    assert reads(github) == 1
+    dequeue = {"errors": [{"type": "FORBIDDEN", "path": ["dequeuePullRequest"], "message": GRAPHQL_WORDS}]}
+    assert enqueue_refused_for_workflows(dequeue) is False
+
+
+def test_a_403_to_the_exchange_of_the_workflows_token_ends_nothing() -> None:
+    """ADR-1759 section 3 as amended after Review 1 of #4187 at 3a67f86b: only GitHub's `422` to the exchange
+    (`not_granted`) and the provider's `permission_missing` end the request by name. A `403` (`forbidden`, a suspended
+    installation) writes nothing and ends nothing: before any write it raises, so the executor puts the request back
+    unwritten (`executor._run`); for the one write more after GitHub's refusal it is `unclear`, one attempt, read before
+    the next write - never `policy.WORKFLOWS_REFUSED`."""
+    for request in (WORKFLOW_HEAD, UNKNOWN_HEAD):
+        github = GitHub()
+        with pytest.raises(WriterError, match="token_forbidden"):
+            writer(github, WithoutWorkflows("forbidden")).merge(request, "squash")
+        assert github.seen == []
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(403, json={"message": WORKFLOW_WORDS}))
+    found = writer(github, WithoutWorkflows("forbidden")).merge(REQUEST, "merge")
+    assert (found.outcome, found.code) == ("unclear", "token_forbidden")
+    assert len(github.seen) == 1
+
+
 @pytest.mark.parametrize("status", [405, 409])
 def test_a_moved_base_is_unclear_not_refused(status: int) -> None:
     github = GitHub()

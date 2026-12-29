@@ -7,15 +7,15 @@ provider, records its code (`shared.refusal`: `delivery_unavailable`, `delivery_
 verifies the identity binding (`DfxAppProvider.verify`) in the background, so no token is ever minted on a stale binding
 and no Agent API request waits for GitHub or for the socket (ADR-1191). The key is taken once per process: a new key
 takes effect with the next start of the hub. Without the App's settings the job does nothing. Its lines name the App,
-the installation, the key's fingerprint or a refusal's code; never a key or a token. A pass that finds a new grant of
-the permission `workflows` has auto-merge decide again its refusals for the lack of it (`_granted`,
-`automerge.granted`).
+the installation, the key's fingerprint or a refusal's code; never a key or a token. Each pass has auto-merge decide
+again its refusals for the lack of the permission `workflows` that ended before a kept verification showing the grant
+(`_granted`, `automerge.granted`).
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta
+from datetime import UTC, datetime
 from typing import Any
 
 from agent_hub.dfx_app import shared
@@ -27,23 +27,9 @@ LOG = logging.getLogger("agent_hub.dfx_app")
 INTERVAL_SECONDS = 300.0
 DELAY_SECONDS = 20.0
 WORKFLOWS = "workflows"
-"""The permission whose new grant decides auto-merge's refusals for its lack again (`_granted`)."""
+"""The permission whose grant decides auto-merge's refusals for its lack again (`_granted`)."""
 GRANTED = "write"
 """The level of `WORKFLOWS` that lets the App change a workflow file."""
-_PENDING: dict[str, datetime] = {}
-"""The accounts whose grant of `WORKFLOWS` is new and whose refusals were not decided again yet, with the time of the
-verification that found the grant (`_granted`): kept until the run passed and no link of the account is still `merging`
-with a refused request (`granted.Run.transit`), so a failed statement and a refusal the hub takes over later are decided
-again at the next pass; a link still `merging` keeps it at most `PENDING_FOR` after that verification."""
-PENDING_FOR = timedelta(hours=1)
-"""How long after the verification that found a grant a link still `merging` on a refusal before it keeps the grant
-pending (`_granted`): the hub's decision takes a refusal over within a minute (`hubdecide.TRIED_SECONDS`), so a link
-`merging` for longer - its pull request closed, the workgroup switched off - ends the wait; its refusal is decided again
-by the next grant or start of the hub, bounded by `MAX_REFUSALS` per head. A failed statement keeps the grant pending
-without this end, since the pass that repeats it needs nothing but the database."""
-_SEEN: dict[str, str | None] = {}
-"""The level of `WORKFLOWS` per account at the end of this job's last pass (`_granted`): a pass compares with what the
-job itself saw, so a grant another path's verification kept between two passes still counts as new."""
 
 
 def verify(context: Any) -> int:
@@ -65,8 +51,6 @@ def verify(context: Any) -> int:
     except DfxAppError as error:
         LOG.warning("dfx_app.verify refused code=%s status=%s", error.code, error.status)
         return 0
-    # the time of the verification that found a grant, taken at once: a refusal after it is no refusal before the grant
-    own, verified_at = provider.granted_levels(WORKFLOWS), context.clock()
     LOG.info(
         "dfx_app.verify ok app_id=%d installation_id=%d key=%s",
         provider.identity.app_id,
@@ -74,53 +58,36 @@ def verify(context: Any) -> int:
         provider.key_fingerprint,
     )
     _further(provider)
-    after, further_at = provider.granted_levels(WORKFLOWS), context.clock()
-    found = {account: verified_at if own.get(account) == GRANTED else further_at for account in after}
     _head_read(context, provider)
     try:
-        _granted(context, dict(_SEEN), after, found)
-    except Exception:  # the verification stands; a pending grant is decided again at the next pass
-        LOG.warning("dfx_app.verify workflows_granted failed pending=%d", len(_PENDING), exc_info=True)
+        _granted(context, provider.granted_at(WORKFLOWS, GRANTED))
+    except Exception:  # the verification stands; the next pass decides what this one left
+        LOG.warning("dfx_app.verify workflows_granted failed", exc_info=True)
     return 1
 
 
-def _granted(
-    context: Any, before: dict[str, str | None], after: dict[str, str | None], found: dict[str, datetime]
-) -> None:
-    """An installation whose level of `workflows` became `write` in this pass - also the first pass after a start that
-    finds it, since the hub cannot tell whether it came while the hub was down -: auto-merge's refusals for the missing
-    permission in its repositories that ended before the grant (`found`) are decided again, once (`automerge.granted`,
-    ADR-1759 section 3), and the hub's decisions are woken (`hubdecide.again`). `found` is per account the time of the
-    verification that found its grant (`verify`): the provider's own right after `DfxAppProvider.verify`, a further
-    one's right after `verify_further`, so a refusal that ends later in the pass is no refusal before this grant. A pass
-    that finds no new grant does nothing, so no refusal is ordered again while the permission stays missing; an account
-    whose grant is gone again before its statement passed is dropped, and one whose link stays `merging` on a refusal
-    longer than `PENDING_FOR` after that verification as well. From memory, no call to GitHub (KONZEPT E-93)."""
-    new = [account for account, level in after.items() if level == GRANTED and before.get(account) != GRANTED]
-    _SEEN.clear()
-    _SEEN.update(after)
-    for account in new:
-        _PENDING.setdefault(account, found[account])
-    for account in [account for account in _PENDING if after.get(account) != GRANTED]:
-        del _PENDING[account]
-    if not _PENDING:
+def _granted(context: Any, grants: dict[str, float]) -> None:
+    """Every account whose kept verification shows `workflows: write` (`grants`, the time of that verification): its
+    auto-merge refusals for the missing permission that ended before that verification are decided again
+    (`automerge.granted`, ADR-1759 section 3), and the hub's decisions are woken (`hubdecide.again`) for every state the
+    run changed - also when a later statement of the run failed (`granted.Interrupted`). It compares with nothing the
+    job saw before, so neither a revocation and grant between two passes, a refused token exchange between two
+    verifications that both show the grant, a start of the hub nor a failed pass leaves a refusal undecided: the next
+    verification that shows the grant decides it, at most once per verification (`automerge.granted`). While no
+    verification shows the grant nothing runs. From memory and the database, no call to GitHub (KONZEPT E-93)."""
+    if not grants:
         return
     # auto-merge's own modules; the provider's module stays light
     from agent_hub.automerge import granted, hubdecide  # noqa: PLC0415
 
-    changed, ended, now = 0, 0, context.clock()
+    since = {account: datetime.fromtimestamp(at, UTC) for account, at in grants.items()}
+    changed = 0
     try:
-        for account, since in sorted(_PENDING.items()):
-            run = granted.decide_again(context.pool, [account], since)
-            changed += run.changed
-            if run.transit and now - since < PENDING_FOR:
-                continue  # a link still `merging` keeps the grant for the next pass
-            if run.transit:
-                ended += 1  # `merging` for longer than the hub takes to take a refusal over: its wait ends
-            del _PENDING[account]
-    finally:  # also when a later account failed: the links already changed are decided at once
-        if ended:
-            LOG.warning("dfx_app.verify workflows_granted transit_ended=%d", ended)
+        changed = granted.decide_again(context.pool, since).changed
+    except granted.Interrupted as cut:
+        changed = cut.changed
+        raise
+    finally:  # also when a later statement failed: the states already changed are decided at once
         if changed:
             LOG.info("dfx_app.verify workflows_granted decided_again=%d", changed)
             hubdecide.again(every=True)

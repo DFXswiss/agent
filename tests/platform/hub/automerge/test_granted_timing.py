@@ -1,5 +1,6 @@
 """U-HUB-automerge (timing, ADR-1759 section 3, ADR-1191): the statement that decides again auto-merge's refusals for
-the missing permission `workflows` after a new grant (`automerge.granted._REFUSED`), measured on every single call,
+the missing permission `workflows` at each pass whose verification shows the grant (`automerge.granted._REFUSED`; it
+runs at every such pass, Review 2 of #4187 at 3a67f86b), measured on every single call,
 also the first cold one after the seed, on a real PostgreSQL, over the volume of the hub decision's own timing
 test (`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull requests each and about 303,000 task links), with
 an auto-merge state for every link, every 50th of them waiting `refused` (about 6,000, far more than ever wait at once),
@@ -175,7 +176,8 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
 ) -> None:
     hub, wg = checkpoints.outbox.hub, str(checkpoints.scene.wg)
     lacking, refusals = seeded(checkpoints, owner, migrated_db)
-    asked = {"granted": hub.clock(), "accounts": ["dfxswiss"], "limit": granted.PER_STATEMENT}
+    # every call names one account, paired by position with the time of its verification (`granted.decide_again`)
+    asked = {"granted": [hub.clock()], "accounts": ["dfxswiss"], "limit": granted.PER_STATEMENT}
     planned(owner, asked, wg)
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:

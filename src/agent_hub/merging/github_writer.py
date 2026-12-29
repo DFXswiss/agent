@@ -104,8 +104,11 @@ WORKFLOWS_TOKEN_REFUSALS = frozenset({"token_permission_missing", "token_not_gra
 """The writer's codes of a token the source refuses for good for its scope: the shared provider's `permission_missing`
 (the installation lacks a permission of the operation) and `not_granted` (GitHub's `422` to the exchange), which the
 organization's own installation answers too (`github_access.InstallationTokens`). Never `scope_refused`, which the
-latter also answers to a `5xx`, a rate limit or a malformed answer. For `WORKFLOWS` such a refusal decides only when a
-token of `WRITE` is given (`AppWriter._granted`): then the permission `workflows` is the one missing (`_chosen`)."""
+latter also answers to a `5xx`, a rate limit or a malformed answer, and never `token_forbidden` (GitHub's `403` to the
+exchange, a suspended installation): nothing is written, and the executor puts the request back - `unwritten` before
+any write, `unclear` for the one write more (`_again`) - so only the `422` ends it (ADR-1759 section 3). For `WORKFLOWS`
+such a refusal decides only when a token of `WRITE` is given (`AppWriter._granted`): then the permission `workflows` is
+the one missing (`_chosen`)."""
 _WORKFLOWS_WORDS = re.compile(
     r"refusing to allow a GitHub App to create or update workflow `\.github/workflows/[^`\n]+` without `workflows`"
     r" permission"
@@ -114,6 +117,10 @@ _WORKFLOWS_WORDS = re.compile(
 GitHub App to create or update workflow `.github/workflows/<name>` without `workflows` permission". Compared with the
 whole message (`fullmatch`, case and backticks as GitHub writes them): a message that only quotes or embeds these words,
 carries more text before or after them, or words them otherwise is no such refusal (Review 2 of #4101)."""
+_WORKFLOWS_GRAPHQL = re.compile(r"(?:Pull request )?" + _WORKFLOWS_WORDS.pattern)
+"""The same words as an error of the enqueue mutation (`_enqueue_refusal`): GitHub's GraphQL API may put `Pull request `
+before them (Review 1 of #4187 at 3a67f86b). Still compared with the whole message: the prefix exactly once, as GitHub
+writes it, and nothing else before or after; never for the merge call's REST answer."""
 BASE_MOVED = "base branch was modified"
 """The words of GitHub's refusal of a merge whose base moved meanwhile: a second try may pass, so it is unclear."""
 SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
@@ -565,10 +572,12 @@ class AppWriter:
         return Written("refused", code="queue_refused")
 
 
-def workflows_refusal(message: object) -> bool:
+def workflows_refusal(message: object, *, graphql: bool = False) -> bool:
     """Whether GitHub's `message` as a whole is its refusal of a write for the missing permission `workflows`
-    (`_WORKFLOWS_WORDS`)."""
-    return isinstance(message, str) and _WORKFLOWS_WORDS.fullmatch(message) is not None
+    (`_WORKFLOWS_WORDS`; with `graphql`, an error of the enqueue mutation, also in GitHub's GraphQL form with the prefix
+    `Pull request `, `_WORKFLOWS_GRAPHQL`)."""
+    words = _WORKFLOWS_GRAPHQL if graphql else _WORKFLOWS_WORDS
+    return isinstance(message, str) and words.fullmatch(message) is not None
 
 
 def enqueue_refused_for_workflows(done: Mapping[str, Any]) -> bool:
@@ -592,11 +601,11 @@ def enqueue_refused_for_workflows(done: Mapping[str, Any]) -> bool:
 
 def _enqueue_refusal(item: object) -> bool:
     """Whether one GraphQL error is wholly GitHub's refusal of the enqueue for the missing permission `workflows`: an
-    object whose `message` is that refusal (`workflows_refusal`), that names no path or exactly the field
-    `enqueuePullRequest` (`ENQUEUE_PATHS`), and whose `type`, when it names one, is a refusal's (`REFUSAL_TYPES`). An
-    error of another field (`dequeuePullRequest`), of a type that says something else (`NOT_FOUND`, `RATE_LIMITED`) or
-    with a malformed path is not, whatever its message."""
-    if not isinstance(item, dict) or not workflows_refusal(item.get("message")):
+    object whose `message` is that refusal as a whole, bare or in GitHub's GraphQL form (`workflows_refusal` with
+    `graphql`), that names no path or exactly the field `enqueuePullRequest` (`ENQUEUE_PATHS`), and whose `type`, when
+    it names one, is a refusal's (`REFUSAL_TYPES`). An error of another field (`dequeuePullRequest`), of a type that
+    says something else (`NOT_FOUND`, `RATE_LIMITED`) or with a malformed path is not, whatever its message."""
+    if not isinstance(item, dict) or not workflows_refusal(item.get("message"), graphql=True):
         return False
     return item.get("path") in ENQUEUE_PATHS and item.get("type") in REFUSAL_TYPES
 

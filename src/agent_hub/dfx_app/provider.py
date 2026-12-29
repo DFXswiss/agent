@@ -36,7 +36,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   name `workflows: write` (`UNKEPT`, the operation `merge.workflows`) is never kept: it is minted for each use - the
   one write that needs it, every request of a client made before - and forgotten, so GitHub judges the installation's
   present grant at that moment (`422`, a permission it no longer grants: `not_granted`; `403`, a suspended
-  installation: `forbidden`), whatever the provider's own verifications said meanwhile (ADR-1759 section 3).
+  installation: `forbidden`), whatever the provider's own verifications said meanwhile (ADR-1759 section 3). Only
+  `not_granted` ends a merge `workflows_permission_missing`; `forbidden` puts it back (`merging.github_writer`).
 - **No raw token leaves the provider**: a caller gets a `ScopedClient`, which sends requests with the token but has no
   attribute, repr or error that holds it. The client sends only below `/repos/<owner>/<name>/` of its repository
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
@@ -1133,15 +1134,22 @@ class DfxAppProvider:
         wanted = owner.lower()
         return next((found for found in self._further.values() if found.account.login.lower() == wanted), None)
 
-    def granted_levels(self, permission: str) -> dict[str, str | None]:
-        """The level of `permission` per account (its login in lower case) of every installation whose verification is
-        kept, the provider's own (`verify`) and the further ones (`verify_further`), from memory, without the provider's
-        lock and without a call to GitHub (KONZEPT E-93): the job `dfx_app.verify` compares it before and after its
-        pass, so a new grant decides again exactly the refusals that depend on it (`automerge.granted`)."""
+    def granted_at(self, permission: str, level: str) -> dict[str, float]:
+        """Per account (its login in lower case) whose kept verification grants `permission` at `level`, the time of
+        that verification (`Verified.at`, `Further.at`), for the provider's own installation (`verify`) and the further
+        ones (`verify_further`), from memory, without the provider's lock and without a call to GitHub (KONZEPT E-93):
+        the job `dfx_app.verify` decides again every refusal for its lack that ended before it (`automerge.granted`)."""
         account, verified = self._account, self._verified
-        found = {item.account.login.lower(): item.permissions.get(permission) for item in self._further.values()}
+        found = {
+            item.account.login.lower(): item.at
+            for item in self._further.values()
+            if item.permissions.get(permission) == level
+        }
         if account is not None and verified is not None:
-            found[account.login.lower()] = verified.permissions.get(permission)
+            if verified.permissions.get(permission) == level:
+                found[account.login.lower()] = verified.at
+            else:
+                found.pop(account.login.lower(), None)
         return found
 
     def further_pending(self) -> bool:

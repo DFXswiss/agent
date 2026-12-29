@@ -585,40 +585,39 @@ def test_a_grant_whose_listing_times_out_is_decided_at_the_next_good_check(
 ) -> None:
     """Finding 3 of Review 2 of #4187 at 1b96196d: GitHub grants the further installation `workflows: write`, and the
     listing of its repositories times out. The check has no definite result, so the installation's last verification
-    stays (`TRANSIENT`): the job sees no grant yet, as the writer gets none (`permission_missing`). The next good check
-    brings the grant, and the job decides the refusals again then. Red at 1b96196d: the job took the grant up from the
-    combined level at the timeout while the writer still refused, and the next good check showed no change, so a head
-    refused meanwhile stayed refused."""
+    stays (`TRANSIENT`): the job decides nothing for it yet, as the writer gets no token (`permission_missing`). The
+    next good check brings the grant, and the job decides the account's refusals again then, before that check. Red at
+    1b96196d: the job took the grant up from the combined level at the timeout while the writer still refused, and the
+    next good check showed no change, so a head refused meanwhile stayed refused."""
     from agent_hub.automerge import granted  # noqa: PLC0415 - auto-merge's own module, as the job imports it
 
     world.gifts.installation["permissions"]["workflows"] = "read"
     decided: list[list[str]] = []
 
-    def decide_again(_pool: object, accounts: list[str], _since: object) -> granted.Run:
-        decided.append(list(accounts))
+    def decide_again(_pool: object, grants: dict[str, datetime]) -> granted.Run:
+        decided.append(sorted(grants))
         return granted.Run(0, False)
 
     monkeypatch.setattr(granted, "decide_again", decide_again)
-    monkeypatch.setattr(verify_jobs, "_SEEN", {})
-    monkeypatch.setattr(verify_jobs, "_PENDING", {})
     shared.configure(_provider(world, key))
     context: Any = SimpleNamespace(config=SimpleNamespace(), pool=None, clock=lambda: datetime.now(UTC))
     try:
         assert verify_jobs.verify(context) == 1
         made = shared.current()
         assert made is not None
-        assert decided == [["dfxswiss"]]  # the own installation's grant, new to the job's first pass after a start
+        assert decided == [["dfxswiss"]]  # only the own installation's verification shows the grant
         decided.clear()
         world.gifts.installation["permissions"]["workflows"] = "write"
         world.failing.append("listing")
         assert verify_jobs.verify(context) == 1
-        assert made.granted_levels("workflows")["gift-org"] == "read"
-        assert not _workflows_handed(made)  # what the job sees and what the writer gets agree
-        assert decided == []
+        assert "gift-org" not in made.granted_at("workflows", "write")
+        assert not _workflows_handed(made)  # what the job decides on and what the writer gets agree
+        assert decided == [["dfxswiss"]]
+        decided.clear()
         world.failing.clear()
         assert verify_jobs.verify(context) == 1
-        assert made.granted_levels("workflows")["gift-org"] == "write"
-        assert decided == [["gift-org"]]
+        assert "gift-org" in made.granted_at("workflows", "write")
+        assert decided == [["dfxswiss", "gift-org"]]
         assert _workflows_handed(made)
     finally:
         shared.configure(None)
@@ -665,7 +664,6 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
     asks: dict[str, int] = {}
     results: dict[str, Further | str] = {}
     granted_now = change != "grant"
-    seen = made.granted_levels("workflows").get("gift-org")
     found: list[str] = []
     for event in order:
         if event == "C":
@@ -693,11 +691,11 @@ def _violations(world: World, made: DfxAppProvider, order: tuple[str, ...], chan
         if (handed and not granted_now) or kept:
             found.append(f"{' '.join(order)}: after {event} handed={handed} kept={len(kept)}")
     made.verify_further()  # the next check, which no other check overlaps
-    level = made.granted_levels("workflows").get("gift-org")
+    shown = "gift-org" in made.granted_at("workflows", "write")
     if _workflows_handed(made) != (change == "grant"):
         found.append(f"{' '.join(order)}: after the next check the scope is not GitHub's")
-    if change == "grant" and (seen, level) != ("read", "write"):
-        found.append(f"{' '.join(order)}: the job would not see the grant ({seen} -> {level})")
+    if shown != (change == "grant"):
+        found.append(f"{' '.join(order)}: after the next check the job's grant is not GitHub's ({shown})")
     return found
 
 
@@ -709,9 +707,9 @@ def test_no_order_of_two_overlapping_checks_lets_a_write_carry_a_scope_github_to
     the merge scope's `reach`) are evaluated by GitHub in any order around one revocation, one suspension or one grant
     of `workflows`. Over every order of sending, GitHub's evaluation, taking and the change (`ORDERS`), with a write
     after every step: no write after the revocation or the suspension carries `workflows: write`, no token of that
-    scope is kept, and after the next check that nothing overlaps the scope is GitHub's and a real grant is a change
-    the job sees (`granted_levels`), so the refused head is decided again. Red at 1b96196d: the kept token was handed
-    out after the change."""
+    scope is kept, and after the next check that nothing overlaps the scope is GitHub's and so is the grant the job
+    decides on (`granted_at`), so the refused head is decided again after a real grant. Red at 1b96196d: the kept token
+    was handed out after the change."""
     found: list[str] = []
     for order in ORDERS:
         world = World()
