@@ -628,15 +628,40 @@ describe('putCredential', () => {
     for (const former of formers) {
       await seed(t, kind, { ...login, ...former });
       const before = await serves();
-      expect(await storeCredential(t.context, kind, login)).toEqual({ version: 2, ownSessions: before });
+      const said = { version: 2, ownSessions: before, replacedLogin: false };
+      expect(await storeCredential(t.context, kind, login)).toEqual(said);
       expect(await serves()).toBe(before);
       // one with a name or a note that serves its owner without a use says so from now on; any other stays without
-      const said = 'use' in former || Object.keys(former).length === 0 || !before ? {} : { use: own };
-      expect((await stored()).body).toEqual({ ...login, ...former, ...said });
+      const named = 'use' in former || Object.keys(former).length === 0 || !before ? {} : { use: own };
+      expect((await stored()).body).toEqual({ ...login, ...former, ...named });
     }
     // the request itself names none: it would end the mark of the primary record
     const sent = t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body as object);
     expect(sent.some((item) => 'use' in item)).toBe(false);
+  });
+
+  it.each(SUBSCRIPTION_KINDS)('says when a token replaces a login that renewed itself (%s)', async (kind) => {
+    const t = await credWorld();
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => {
+      const found = t.hub.records.get(kind);
+      if (found === undefined) throw new HubError('not_found', 404);
+      return { record: found.record };
+    });
+    t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+    const token = NEW_LOGIN[kind];
+    const full = { ...token, token: 'full-login', kind: 'oauth_login', refresh_token: 'renews-it' };
+    const { refresh_token: _refresh, token: _token, ...ended } = full;
+    const replaced = async (body: object) => (await storeCredential(t.context, kind, body)).replacedLogin;
+    expect(await replaced(token)).toBe(false); // the first login of the account
+    for (const [former, body, said] of [
+      [full, token, true],
+      [full, full, false],
+      [{ ...ended, relogin: 'renewal_refused' }, token, false], // it did not renew itself any more
+      [token, token, false],
+    ] as const) {
+      await seed(t, kind, former);
+      expect(await replaced(body)).toBe(said);
+    }
   });
 
   it.each(SUBSCRIPTION_KINDS)(

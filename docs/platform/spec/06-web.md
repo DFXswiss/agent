@@ -5391,6 +5391,7 @@ German addresses the person as "du" and says "Session".
   Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser with the address the token names.
   A token that names none is not stored: the field says so and points to the login on a device.
   Both keep the name, the note and the use of the record they replace (PR-3381), and so does a pasted Claude token; the address of a pasted token replaces the stored one.
+  When a pasted token of either provider replaced a login that renewed itself, the section says so after the save and names the login on a device as the way back (`credentials.program-subscription.replaced`), by the body the save opened to replace it (ADR-1882).
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).
