@@ -20,8 +20,9 @@ Measured, `CALLS` calls each, by the auto-fix timing test's timer around the hub
 the owner's connection before the call and outside the timer (`Bench.resets`):
 
 - `POST /v1/workgroups/{wg}/ci-starts`: a new start and a rerun stored (the head's earlier start ended by the reset),
-  an admin's start past the missing Review 1 of a head without one (`past_review`, ADR-4405), a start of a pull
-  request outside the core repositories (`outside`, judged by its row among `KEPT` of `hub.pull_record_pull`), and the
+  an admin's start past the missing Review 1 of a head without one (`past_review`, ADR-4405), a start of a head the
+  hub does not keep yet, judged by its Review 1 record (`awaits_head`), a start of a pull request outside the core
+  repositories (`outside`, judged by its row among `KEPT` of `hub.pull_record_pull`), and the
   `duplicate` refusal with its audit row in a transaction of its own;
 - `GET /v1/workgroups/{wg}/ci-starts`: the newest starts of the measured pull request (`cut`), a page `before` one of
   them deep in its history and the largest page (`limit`), each with the total of its starts;
@@ -119,6 +120,7 @@ ROUTES = {
     "POST /v1/workgroups/{wg}/ci-starts (rerun)": ("rerun", "ended_open"),
     "POST /v1/workgroups/{wg}/ci-starts (duplicate)": ("duplicate", "opened"),
     "POST /v1/workgroups/{wg}/ci-starts (past_review)": ("past_review", "unreviewed"),
+    "POST /v1/workgroups/{wg}/ci-starts (awaits_head)": ("awaits_head", "unreviewed"),
     "POST /v1/workgroups/{wg}/ci-starts (outside)": ("outside", "ended_open"),
     "GET /v1/workgroups/{wg}/ci-starts": ("listed", "ended_open"),
     "GET /v1/workgroups/{wg}/ci-starts (before)": ("listed_before", "ended_open"),
@@ -231,7 +233,8 @@ def calls(checkpoints: Checkpoints, owner: psycopg.Connection[Any], start: str) 
 
 
 def other_starts(checkpoints: Checkpoints) -> tuple[Callable[[], Any], ...]:
-    """The starts of ADR-4405: an admin's one past the missing Review 1 and one outside the core repositories."""
+    """The starts of ADR-4405: an admin's one past the missing Review 1, one of a reviewed head the hub does not keep
+    and one outside the core repositories."""
     clock, scene_ = checkpoints.outbox.hub.clock, checkpoints.scene
     path = f"/v1/workgroups/{scene_.wg}/ci-starts"
     bare = {**BODY, "head_sha": BARE, "past_review": True}
@@ -240,11 +243,15 @@ def other_starts(checkpoints: Checkpoints) -> tuple[Callable[[], Any], ...]:
         clock.advance(1)
         assert ok(scene_.admin.browser.post(path, json=bare))["past_review"] is True
 
+    def awaits_head() -> Any:
+        clock.advance(1)
+        assert ok(scene_.writer.browser.post(path, json=BODY))["awaits_head"] is True
+
     def outside() -> Any:
         clock.advance(1)
         assert ok(scene_.writer.browser.post(path, json=OUTSIDE))["repo"] == OUTSIDE["repo"]
 
-    return past_review, outside
+    return past_review, awaits_head, outside
 
 
 def resets(

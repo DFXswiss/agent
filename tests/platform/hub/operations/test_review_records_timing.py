@@ -34,8 +34,8 @@ keeps: an accepted record, whose `task_todo` finding opens a to-do of the sessio
 repetition, the same verdict under a new operation ID (`duplicate`), a second record of the same run and head
 (`review_recorded`), the repetition of that refusal, an accepted Review 2 of the head without a merge blocker that
 opens the round's to-do again once it is done (marked done, not measured), which writes the Review 2 columns (defect 8
-of Review 2 of #2293), a record of an earlier head, which waits for the reader's next read (`503`, ADR-4405) and is
-`stale_head` after it, one of a pull request the hub keeps no row of (`not_kept`, accepted without a record), a Review
+of Review 2 of #2293), a record of an earlier head, which waits for the reader's next reconciliation (`503`, ADR-4405)
+and is `stale_head` after it, one of a pull request the hub keeps no row of (`not_kept`, accepted without a record), a Review
 1 comment of the measured pull request, which check H3b refuses while the record decides
 (`agent_hub.operations.reviews.ended`, one probe `RECORDED_PULL`), one of a pull request the workgroup does not watch,
 accepted and claimed (the probe twice) and, on a clean head of its own with fresh kept facts, an accepted Review 1
@@ -354,16 +354,15 @@ def _measured_round(ops: Ops, session: str, round_: int, owner: psycopg.Connecti
 
 
 def another_head(ops: Ops, body: dict[str, Any], owner: psycopg.Connection[Any], repo: Any) -> dict[str, float]:
-    """`body`, a verdict of an earlier head: it waits for the reader's next read (`503`, ADR-4405), and a read after
-    the verdict first came that left the row at its head decides it `stale_head`."""
-    read_at = "UPDATE hub.core_pull SET read_at = %s WHERE repo_id = %s AND number = 7"
-    owner.execute(read_at, (ops.hub.clock(), repo))
+    """`body`, a verdict of an earlier head: it waits for the reader's next reconciliation (`503`, ADR-4405), and one
+    that began after the verdict first came and left the row at its head decides it `stale_head`."""
+    reconciled = "UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s"
+    owner.execute(reconciled, (ops.hub.clock() - timedelta(minutes=1), repo))
     start = time.perf_counter()
     waiting = ops.register(body)
     took = {"stale_head waits": (time.perf_counter() - start) * 1000}
     assert waiting.status_code == 503, waiting.text
-    read = ops.hub.clock() + timedelta(minutes=1)
-    owner.execute(read_at, (read, repo))
+    owner.execute(reconciled, (ops.hub.clock() + timedelta(minutes=1), repo))
     answer, took["stale_head"] = _timed(ops, body)
     assert answer == refused("stale_head")
     return took

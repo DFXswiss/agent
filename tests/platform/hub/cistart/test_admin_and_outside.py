@@ -178,6 +178,7 @@ def test_a_reader_keeps_the_starts_of_their_own_archived_workgroup(checkpoints: 
 def _reconciled(checkpoints: Checkpoints) -> None:
     """The reader completes a reconciliation of the repository now, on its own schedule."""
     clock = checkpoints.outbox.hub.clock
+    clock.advance(1)
     query = "UPDATE hub.core_repo SET reconciled_at = %s WHERE id = %s"
     checkpoints.outbox.desk.execute(query, clock(), repo_id(checkpoints))
     clock.advance(1)
@@ -286,6 +287,7 @@ def test_a_start_outside_waits_for_the_hubs_own_read_of_the_row(checkpoints: Che
     status, made = ask(checkpoints, writer, 547, repo=OUTSIDE, head_sha=NEWER)
     assert (status, made["awaits_head"]) == (200, True), made
     assert device_open(checkpoints)[1]["starts"] == []
+    checkpoints.outbox.hub.clock.advance(1)
     now = checkpoints.outbox.hub.clock()
     desk.execute("UPDATE hub.pull_record_pull SET head_read_at = %s WHERE id = %s", now, row)
     assert listed(checkpoints, writer, 547, repo=OUTSIDE)[1]["starts"][0]["state"] == "not_the_head"

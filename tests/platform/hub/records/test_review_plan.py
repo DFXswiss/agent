@@ -383,6 +383,13 @@ def test_a_pull_request_without_a_responsible_task_keeps_its_todo_findings() -> 
     assert decided.record.findings == (Finding("task_todo"), Finding("hint"))
 
 
+def outside_row(
+    head: str = HEAD, task: UUID = TASK, *, unchanged: bool = False, named: str = HEAD, state: str | None = None
+) -> tuple[Any, ...]:
+    """A row as `outside.HELD` reads it, whose newest read by the hub named `named` (`unchanged`: without a change)."""
+    return (OUTSIDE_PULL, head, task, unchanged, None, named, state, None, NOW, NOW, None)
+
+
 def decide_outside(
     connection: Connection, record: review_records.RecordFacts, *, todos: bool, held: UUID | None = TASK
 ) -> review_records.Decision:
@@ -406,7 +413,7 @@ def test_outside_the_core_repositories_a_todo_to_open_again_is_refused_while_fin
     todos: bool, reason: str | None
 ) -> None:
     """The row's task holds no done to-do the finding names (its count of open to-dos is read, `DONE` finds none)."""
-    connection = Connection({outside.HELD: (OUTSIDE_PULL, HEAD, TASK, False)})
+    connection = Connection({outside.HELD: outside_row()})
     decided = decide_outside(connection, facts(REOPEN), todos=todos)
     assert decided.reason == reason
     assert (decided.record is None) is todos
@@ -417,7 +424,7 @@ def test_outside_the_core_repositories_a_todo_to_open_again_is_refused_while_fin
 def test_outside_the_core_repositories_a_todo_opens_for_the_task_of_the_row() -> None:
     """#2434, D5: the path of a core repository - the row's task held (`held`), its facts read before the row, the row
     held after them - and the record names it as the task of its to-dos."""
-    row = (OUTSIDE_PULL, HEAD, TASK, False)
+    row = outside_row()
     connection = Connection({review.OPEN_TODOS: (0,), review.DONE: (1,), outside.HELD: row})
     decided = decide_outside(connection, facts(REOPEN, TODO, BLOCKER), todos=True)
     assert (decided.reason, decided.todo_task) == (None, TASK)
@@ -428,7 +435,7 @@ def test_outside_the_core_repositories_a_todo_opens_for_the_task_of_the_row() ->
 
 
 def test_outside_the_core_repositories_the_full_list_of_the_row_s_task_refuses_the_record() -> None:
-    row = (OUTSIDE_PULL, HEAD, TASK, False)
+    row = outside_row()
     connection = Connection({review.OPEN_TODOS: (lists.MAX_OPEN_TODOS,), outside.HELD: row})
     decided = decide_outside(connection, facts(TODO), todos=True)
     assert (decided.reason, decided.record) == ("open_todos_limit", None)
@@ -438,7 +445,7 @@ def test_outside_the_core_repositories_the_full_list_of_the_row_s_task_refuses_t
 def test_outside_a_row_whose_task_moved_after_it_was_read_writes_nothing_and_is_sent_again(named: UUID | None) -> None:
     """The held row names another task than the one read and held (a push of another task in between, or no row any
     more): `errors.busy`, before any reason or write, as on a core repository."""
-    answers = {review.OPEN_TODOS: (0,), outside.HELD: None if named is None else (OUTSIDE_PULL, HEAD, named, False)}
+    answers = {review.OPEN_TODOS: (0,), outside.HELD: None if named is None else outside_row(task=named)}
     connection = Connection(answers)
     with pytest.raises(HubError) as raised:
         decide_outside(connection, facts(TODO), todos=True)
@@ -450,23 +457,32 @@ def test_outside_a_row_whose_task_moved_after_it_was_read_writes_nothing_and_is_
     ("row", "reason"),
     [
         (None, "not_core"),  # D1: no row of the pull request
-        ((OUTSIDE_PULL, HEAD, RESPONSIBLE, False), "other_task"),  # D2: a session of another task than the row's
-        ((OUTSIDE_PULL, "b" * 40, TASK, False), "stale_head"),  # D3: another head than the row's
-        ((OUTSIDE_PULL, "b" * 40, TASK, True), "stale_head"),
-        ((OUTSIDE_PULL, HEAD, TASK, True), "no_change_yet"),  # the head changes no file: nothing to review
+        (outside_row(task=RESPONSIBLE), "other_task"),  # D2: a session of another task than the row's
+        (outside_row("b" * 40, named="b" * 40, state="merged"), "stale_head"),  # D3: merged at another head
+        (outside_row(unchanged=True), "no_change_yet"),  # the head changes no file: nothing to review
+        (outside_row("b" * 40, unchanged=True), "no_change_yet"),  # also before the row keeps that head
     ],
 )
 def test_outside_the_reasons_of_the_row(row: Any, reason: str) -> None:
     """#2434, ADR-4405: without a row (`not_core`) and for a session of another task whose owner is no admin
-    (`other_task`) the verdict is accepted without a record (`ACCEPTING`), another head is refused where the hub reads
-    no pull request outside the core repositories (`stale_head`, the switch off), as is a head without a change
-    (`no_change_yet`); none of them probes a review record."""
+    (`other_task`) the verdict is accepted without a record (`ACCEPTING`), another head than the one the hub read the
+    pull request merged at is refused (`stale_head`), as is a head without a change (`no_change_yet`); none of them
+    probes a review record."""
     connection = Connection({outside.HELD: row})
     decided = decide_outside(connection, facts(HINT), todos=True, held=None)
     assert (decided.reason, decided.record) == (reason, None)
     accepting = reason in review_records.ACCEPTING
     assert review_records.refusal(decided) == (None if accepting else ("rejected", "params_invalid"))
     assert connection.sent == [outside.HELD, *([admins.OWNER] if reason == "other_task" else [])]
+
+
+def test_outside_a_head_nobody_reads_is_stored_where_the_verdict_names_it() -> None:
+    """The switch off, the hub reads no pull request outside the core repositories: no wait could decide the head."""
+    connection = Connection({outside.HELD: outside_row("b" * 40, named="b" * 40)})
+    decided = decide_outside(connection, facts(HINT), todos=True, held=None)
+    assert (decided.reason, decided.again, decided.moved, decided.unseen) == (None, None, None, "b" * 40)
+    assert decided.record is not None
+    assert decided.record.head == HEAD
 
 
 OUTSIDE_ON = Switches(

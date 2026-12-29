@@ -13,7 +13,7 @@ activation"); the plans are held to their indexes by `tests/platform/hub/automer
 
 Measured, `ROUNDS` times, each on a new head: an accepted visual record (`decides`), its repetition, the same verdict
 under a new operation ID (`duplicate`), a later rejection of the same head, a record of an earlier head, which
-waits for the reader's next read (`503`, ADR-4405) and is `stale_head` after it,
+waits for the reader's next reconciliation (`503`, ADR-4405) and is `stale_head` after it,
 one out of the rules (`visual_facts`), the visual review comment (`visual_recorded`) and a plain comment - every single
 request from the client's call to its answer, and at the hub every request and every statement of the route held to
 the bound (ADR-1191 section 2). Beside them, timed in the test's own call: the visual records of the measured pull

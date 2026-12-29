@@ -182,7 +182,9 @@ def test_the_time_of_a_read_is_the_hubs_and_not_the_devices(ops: Ops) -> None:
     assert noted(ops, session, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
     ops.hub.clock.advance(GRACE_S - 60)
     ahead = format_time(ops.hub.clock() + timedelta(seconds=100))
-    operation, _answer = ops.decide(session, READ, requested_at=ahead)
+    asked = ops.request(session, READ) | {"requested_at": ahead}
+    assert ops.register(asked).json() == {"state": "accepted"}
+    operation = str(asked["operation_id"])
     ops.finish(operation)
     assert involve(ops, session, operation, "read") == (200, {"replayed": False})
     read = {"operation_id": operation, "head_sha": HEAD}
@@ -286,7 +288,7 @@ def test_a_verdict_does_not_wait_for_a_read_that_does_not_come(ops: Ops, why: st
 
 def test_the_wait_is_three_minutes() -> None:
     """The bound ADR-4405 states: the runner sends a registration again for ten minutes."""
-    assert review_records.WAIT == timedelta(minutes=3)
+    assert review_records.WAIT.total_seconds() == 180
     assert review_records.AGAIN_S == 15
 
 

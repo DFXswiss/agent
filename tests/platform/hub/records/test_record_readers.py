@@ -50,6 +50,9 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
       review records is on (`tests/platform/hub/contexts/test_core_reviews_read.py`); the due facts builds take a
       head with a review record by `review_columns.RECORDED` only while `records_decide` is on (`automerge/hubfacts.py`,
       `due`; `tests/platform/hub/automerge/test_hubfacts_recorded_due.py`).
+    - A start of the checks of a head the hub does not keep yet reads the Review 1 record of that head
+      (`cistart/store.py`, `NAMED_REVIEW`, ADR-4405) only while `records_decide` is on
+      (`tests/platform/hub/cistart/test_admin_and_outside.py`).
     - The local CI records are read by the registration's duplicate check (`operations/local_ci_records.py`) and the
       device read (`records/device_local_ci.py`), each only while `pull_records` and `pull_records_local_ci` are on
       (`tests/platform/hub/operations/test_local_ci_records.py`,
@@ -85,6 +88,7 @@ def test_nothing_but_the_storage_names_the_new_tables() -> None:
     )
     assert found == [
         "automerge/review_columns.py",
+        "cistart/store.py",
         "coordinator/basehold.py",
         "coordinator/carry.py",
         "coordinator/scope.py",

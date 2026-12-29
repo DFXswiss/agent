@@ -3108,6 +3108,9 @@
    "CLOCK_SKEW_LIMIT": "time",
    "LIMIT": "page"
   },
+  "src/agent_hub/records/awaited.py": {
+   "KEPT_MAX": "rate"
+  },
   "src/agent_hub/records/outside_read.py": {
    "EVENTS_MAX": "answer",
    "HOUR_MAX": "rate",

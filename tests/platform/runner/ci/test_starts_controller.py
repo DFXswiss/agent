@@ -1936,11 +1936,9 @@ def test_the_ledger_keeps_an_exemption_and_drops_one_that_does_not_fit() -> None
     kept = Exemption(SHA, WG, {"lint", ALL_HEAVY}, {"unit"})
     entry = kept.entry(KEY)
     assert exemption_of(entry) == (KEY, kept)
-    broken: dict[str, Any]
-    for broken in (
-        *({name: None} for name in ("repo", "sha", "wg", "given", "begun")),
-        *({"wg": "x"}, {"given": ["!lint"]}, {"begun": ["-lint"]}, {"given": [ALL_LIGHT]}),
-    ):
+    changes: list[dict[str, Any]] = [{name: None} for name in ("repo", "sha", "wg", "given", "begun")]
+    changes += [{"wg": "x"}, {"given": ["!lint"]}, {"begun": ["-lint"]}, {"given": [ALL_LIGHT]}]
+    for broken in changes:
         assert exemption_of({**entry, **broken}) is None
     assert exemption_of([KEY[0], 7, SHA]) is None  # the form of the ledger before the checks and the workgroup
 

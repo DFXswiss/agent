@@ -213,7 +213,10 @@ def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: di
         waiting, ms = _timed(partial(ops.register, body))
         assert waiting.status_code == 503, waiting.text
         took.setdefault("record that waits", []).append(ms)
-        read = {"operation_id": done(ops, session, "github.get_pull_request"), "head_sha": named["head_sha"]}
+        # a finished read registered for the same pull request, whose tag the hub compares (`outside.READ`)
+        shown = done(ops, session, "github.get_pull_request")
+        assert involve(ops, session, shown, "read") == (200, {"replayed": False})
+        read = {"operation_id": shown, "head_sha": named["head_sha"]}
         body = verdict(ops, session, **named, read=read, details=True)
         moved, ms = _timed(partial(ops.register, body))
         assert told(moved.json()) == ACCEPTED
