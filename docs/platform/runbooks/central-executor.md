@@ -317,6 +317,7 @@ Plan a second executor before the first one is the only way.
   ```
 
   A row with `can_open` and `compares` ends within a few minutes while its executor runs.
+  Does it not, the executor's runner is one of #4350 or was set back: it does not name its abilities in its requests (`Agent-Renewal-Features`), and the row waits for the update of that runner as well.
   Without `compares` it waits for the update of the executor's runner; do that before `claims_wait_until`, because until
   then no device asks the provider with the replaced refresh token.
   Without `can_open` it ends only with another copy of the same renewal, which the sender hands over while it still

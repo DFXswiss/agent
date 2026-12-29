@@ -377,6 +377,12 @@ tokens the runner devices minted (`agent_runner.central.minted`). A capability o
 runner of it: the hub gives a device those functions only while a valid central certificate names it
 (`agent_hub.central.store.serving`), so the announcement alone makes no device a central executor (ADR-820 section
 3)."""
+RENEWAL_HEADER = "Agent-Renewal-Features"
+RENEWAL_FEATURES = ("central.program_renewal", "central.renewal_freshness")
+"""What this runner names in every request of its hub client (`sync.runtime.build`): the hub decides by the request
+which handed renewals it lists and which one a sender may write itself (`agent_hub.device.features.asking`). The live
+channel alone does not tell it: after a rollback the older runner asks before its channel announces what it takes.
+An older hub ignores the header."""
 RELAY_FEATURES = ("central.relay", "central.secrets")
 """The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
 by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and

@@ -26,7 +26,7 @@ from agent_hub.central import device_state, renewals, store
 from agent_hub.credentials.claims import CLAIM_S, FINISH, UNANSWERED
 from agent_hub.crypto import central as crypto
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device.features import PROGRAM_RENEWAL, RENEWAL_FRESHNESS
+from agent_hub.device.features import PROGRAM_RENEWAL, RENEWAL_ABILITIES, RENEWAL_FRESHNESS, RENEWAL_HEADER
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
 from agent_hub.platformjoin import store as join_store
@@ -125,7 +125,24 @@ def sealed(desk: Desk, sender: Actor, recipient: Actor, record: Json, base_versi
     return {"device": recipient.id, "seq": max(seq, 0), **made}
 
 
-def hand(desk: Desk, sender: Actor, record: Json, items: list[Json], base_version: int = 1) -> Any:
+def named(desk: Desk, device: Actor) -> dict[str, str]:
+    """The header with which the runner that announced the device's features asks: one of this release names its
+    abilities in every request, one of before `RENEWAL_FRESHNESS` names nothing."""
+    [(announced,)] = desk.world.rows("SELECT features FROM hub.device WHERE id = %s", device.id)
+    if RENEWAL_FRESHNESS not in announced:
+        return {}
+    return {RENEWAL_HEADER: ",".join(sorted(RENEWAL_ABILITIES.intersection(announced)))}
+
+
+def hand(
+    desk: Desk,
+    sender: Actor,
+    record: Json,
+    items: list[Json],
+    base_version: int = 1,
+    *,
+    headers: dict[str, str] | None = None,
+) -> Any:
     body = {
         "subscription_id": record["header"]["id"],
         "owner_id": record["header"]["owner"],
@@ -134,7 +151,8 @@ def hand(desk: Desk, sender: Actor, record: Json, items: list[Json], base_versio
     }
     if all("generation_sig" in item for item in items):
         body["generation"] = crypto.renewal_generation(record)
-    return desk.client(sender).post(HANDOVERS, json=body)
+    asks = named(desk, sender) if headers is None else headers
+    return desk.client(sender).post(HANDOVERS, json=body, headers=asks)
 
 
 def removed(desk: Desk, owner: Actor, record: Json) -> None:
@@ -503,7 +521,11 @@ def test_every_executor_of_the_owner_gets_its_copy_and_one_confirmation_ends_all
     other = central_state(desk, executor)["renewals"][0]["handover_id"]
     refused = {"handover_id": other, "outcome": "refused"}
     assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=refused).status_code == 200
-    answer = hand(desk, runner, record, [sealed(desk, runner, executor, record, 2)], 2).json()
+    items = [sealed(desk, runner, device, record, 2) for device in (executor, second)]
+    assert hand(desk, runner, record, items[:1], 2).json() == WAITING  # `second` has no copy of it yet
+    assert hand(desk, runner, record, items, 2).json() == WAITING
+    confirmed_by(desk, second, central_state(desk, second)["renewals"][0]["handover_id"], "refused")
+    answer = hand(desk, runner, record, items, 2).json()
     assert answer == {"handed": True, "confirmed": True, "outcome": "refused"}
 
 
@@ -1290,11 +1312,11 @@ def without_the_proof(owner: psycopg.Connection[Any]) -> None:
 def newly_handed(desk: Desk, runner: Actor, executor: Actor, record: Json, *, legacy: bool = False) -> str:
     """Hand the renewal of `record` over; the ID of its new copy."""
     desk.hub.clock.advance(1)
-    seen = {found["handover_id"] for found in central_state(desk, executor)["renewals"]}
+    seen = set(rows_listed(desk, executor))
     items = [sealed(desk, runner, executor, record, legacy=legacy)]
     assert hand(desk, runner, record, items).json()["handed"] is True
-    [new] = {found["handover_id"] for found in central_state(desk, executor)["renewals"]} - seen
-    return str(new)
+    [new] = set(rows_listed(desk, executor)) - seen
+    return new
 
 
 @EVERY_KIND
@@ -1547,8 +1569,9 @@ def every_migration(owner: psycopg.Connection[Any]) -> None:
             owner.execute(migration)
 
 
-def rows_listed(desk: Desk, executor: Actor) -> list[str]:
-    return [str(found["handover_id"]) for found in central_state(desk, executor)["renewals"]]
+def rows_listed(desk: Desk, executor: Actor, headers: dict[str, str] | None = None) -> list[str]:
+    asks = named(desk, executor) if headers is None else headers
+    return [str(found["handover_id"]) for found in central_state(desk, executor, asks)["renewals"]]
 
 
 @EVERY_KIND
@@ -1720,7 +1743,7 @@ def test_a_later_copy_the_former_hub_code_stored_is_marked_by_the_migration(
 
 
 @EVERY_KIND
-@pytest.mark.parametrize("migration", [REOPENED_ENDED, REOPENED], ids=["ended", "reopened"])
+@pytest.mark.parametrize("migration", [REOPENED_ENDED, REOPENED, REOPENED_AT], ids=["ended", "reopened", "at"])
 def test_the_migration_computes_the_generation_as_the_code_does(desk: Desk, kind: str, migration: str) -> None:
     found = re.search(r"encode\(sha256\(.*c\.sig\), 'hex'\)", migration)
     assert found is not None
@@ -1956,6 +1979,131 @@ def test_a_copy_stored_beside_a_confirmation_ends_with_it(
     assert [row[4] for row in stored(desk)] == (["written"] if confirmed_first else ["written", "written"])
     assert hand(desk, runner, record, items).json() == {"handed": True, "confirmed": True, "outcome": "written"}
     assert rows_listed(desk, second) == []
+
+
+# -- who asks, who may get it, and what is gone (Review 2 of pull request #4350) ---------------------------------------
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("asks", [{}, {RENEWAL_HEADER: ""}], ids=["no-header", "no-ability"])
+def test_a_runner_set_back_is_listed_nothing_by_the_word_of_the_one_before(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str, asks: dict[str, str]
+) -> None:
+    """The finding: the capable runner disconnects, an older one with the same certificate reads the state before its
+    channel announces what it takes, and got the renewals only the one before could write."""
+    runner, executor = pair
+    _present, copy = opened_again(desk, pair, owner, kind)
+    normal = newly_handed(desk, runner, executor, further(desk, desk.scene.writer, kind))
+    features(desk, executor, *COMPARES)
+    assert rows_listed(desk, executor) == [copy, normal]
+    assert rows_listed(desk, executor, asks) == ([normal] if kind == KIND else [])
+    # the request names what its runner has, whatever was announced last
+    features(desk, executor, MEASUREMENT)
+    every = {RENEWAL_HEADER: ",".join(sorted(RENEWAL_ABILITIES))}
+    assert rows_listed(desk, executor, every) == [copy, normal]
+    # a runner of a release that announces the second kind and names nothing yet takes it as before
+    features(desk, executor, MEASUREMENT, PROGRAM_RENEWAL)
+    assert rows_listed(desk, executor, {}) == [normal]
+
+
+@EVERY_KIND
+def test_a_sender_set_back_never_writes_a_renewal_opened_again_itself(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str
+) -> None:
+    runner, executor = pair
+    present, _copy = opened_again(desk, pair, owner, kind)
+    items = [sealed(desk, runner, executor, present)]
+    features(desk, executor)
+    features(desk, runner, *COMPARES)
+    assert hand(desk, runner, present, items).json() == NOT_HANDED
+    assert hand(desk, runner, present, items, headers={}).json() == WAITING
+
+
+@EVERY_KIND
+def test_a_renewal_opened_again_waits_while_its_executors_take_neither_ability(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str
+) -> None:
+    """The finding: without `central.program_renewal` no executor was left for the second kind, which was taken for an
+    owner nobody measures, so the sender was told to write the renewal itself. Both kinds wait."""
+    runner, executor = pair
+    present, _copy = opened_again(desk, pair, owner, kind)
+    features(desk, runner, *COMPARES)
+    items = [sealed(desk, runner, executor, present)]
+    before = stored(desk)
+    for announced in ((MEASUREMENT,), (MEASUREMENT, RENEWAL_FRESHNESS)):
+        features(desk, executor, *announced)
+        taken = kind == KIND and len(announced) == 2
+        assert hand(desk, runner, present, items).json() == WAITING
+        assert (stored(desk) == before, rows_listed(desk, executor) == []) == (True, not taken)
+    features(desk, executor)  # nobody measures the owner any more
+    assert hand(desk, runner, present, items).json() == NOT_HANDED
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("legacy", [False, True], ids=["generation", "no-generation"])
+def test_a_renewal_is_not_refused_while_an_executor_that_may_open_it_has_no_copy(
+    desk: Desk, pair: tuple[Actor, Actor], kind: str, legacy: bool
+) -> None:
+    """A request names a part of the executors: the sender keeps its row until every one of them had its turn."""
+    runner, executor = pair
+    record = further(desk, desk.scene.writer, kind)
+    name(desk, executor)
+    second = another_executor(desk)
+    items = [sealed(desk, runner, device, record, legacy=legacy) for device in (executor, second)]
+    assert hand(desk, runner, record, items[:1]).json() == WAITING
+    confirmed_by(desk, executor, rows_listed(desk, executor)[0], "refused")
+    assert hand(desk, runner, record, items[:1]).json() == WAITING
+    assert hand(desk, runner, record, items[1:]).json() == WAITING
+    confirmed_by(desk, second, rows_listed(desk, second)[0], "refused")
+    refused = {"handed": True, "confirmed": True, "outcome": "refused"}
+    assert [hand(desk, runner, record, [item]).json() for item in items] == [refused, refused]
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("reused", [False, True], ids=["gone", "another-login"])
+@pytest.mark.parametrize("refused", [False, True], ids=["as-marked", "after-a-refusal"])
+def test_the_migration_ends_a_marked_copy_whose_record_was_removed_since(
+    desk: Desk, pair: tuple[Actor, Actor], owner: psycopg.Connection[Any], kind: str, *, reused: bool, refused: bool
+) -> None:
+    """The finding: `20261229123000_renewal_reopened` marked a row that was still open without asking whether its record
+    is there and its ID was not removed since. The row ends with what it held, and holds no claim back."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    name(desk, executor)
+    without_the_proof(owner)
+    present, _, stale = two_logins(desk, pair, kind, "superseded")
+    lasting, _, waits = two_logins(desk, pair, kind, "superseded")
+    with owner.transaction():
+        without_the_mark(owner)
+        for migration in (PROOF, REOPENED_ENDED):
+            owner.execute(migration)
+    assert confirmations(desk)[stale][0] is None
+    removed(desk, writer, present)
+    if reused:
+        further(desk, writer, kind, present["header"]["id"])
+    with owner.transaction():
+        owner.execute(REOPENED)
+    rows = desk.world.rows("SELECT id::text FROM hub.renewal_handover WHERE reopened ORDER BY created_at, id")
+    assert rows == [(stale,), (waits,)]
+    if refused:  # its marked copy took the refusal of a sibling
+        desk.world.rows("UPDATE hub.renewal_handover SET outcome = 'refused' WHERE id = %s RETURNING id", stale)
+    before = confirmations(desk)
+    with owner.transaction():
+        owner.execute(REOPENED_AT)
+    after = confirmations(desk)
+    assert after == {**before, stale: (*before[stale][:2], "gone" if refused else "superseded")}
+    marks = desk.world.rows("SELECT id::text, reopened FROM hub.renewal_handover WHERE reopened_at IS NOT NULL")
+    assert dict(marks) == {stale: False, waits: True}
+    kept = desk.world.rows(
+        "SELECT old_values FROM hub.row_history WHERE table_name = 'renewal_handover' AND row_key ->> 'id' = %s"
+        " AND old_values -> 'reopened' = 'true'::jsonb",
+        stale,
+    )
+    assert kept == [({"reopened": True, "outcome": before[stale][2]},)]
+    features(desk, executor, *COMPARES)
+    assert rows_listed(desk, executor) == [waits]
+    assert stored_by_the_former_code(desk, runner, another_executor(desk), present) == []
+    assert lasting["header"]["id"] != present["header"]["id"]
 
 
 # -- a claim while a renewal opened again waits ------------------------------------------------------------------------

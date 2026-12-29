@@ -28,7 +28,13 @@
 -- The rows there are: every copy of a renewal that 20261229123000_renewal_reopened marked gets the origin, found by the
 -- entry that migration left in `hub.row_history` and by the mark itself. An open copy of a renewal that ended gets the
 -- end of its sibling, and an open one without the mark of a renewal opened again gets the mark: both were stored after
--- the end or the refusal of the marked copy. What they held is kept in `hub.row_history` (rule E-66). The ALTER TABLE
+-- the end or the refusal of the marked copy.
+--
+-- 20261229123000_renewal_reopened asked only for the rows it opened itself whether their record is there and its ID was
+-- not removed since; one that was still open it marked without that question. The login of such a row is gone, and an
+-- executor would hold it against another login under the same ID. So the same question is asked for every marked copy
+-- now, and one that fails it ends with the confirmation it holds, or as `gone` where that is a refusal, which ends no
+-- renewal. What the rows held is kept in `hub.row_history` (rule E-66). The ALTER TABLE
 -- holds the table until the end, so no confirmation comes in between; the rows are locked in the order of their ID.
 
 ALTER TABLE hub.renewal_handover ADD COLUMN reopened_at timestamptz NULL;
@@ -78,6 +84,35 @@ UPDATE hub.renewal_handover h
    SET confirmed_at = l.confirmed_at, confirmed_by = l.confirmed_by, outcome = l.outcome,
        confirmed_generation = h.generation, reopened = l.reopened
   FROM late l WHERE h.id = l.id;
+
+WITH stale AS (
+  SELECT h.id, h.outcome FROM hub.renewal_handover h
+   WHERE h.reopened
+     AND NOT EXISTS (SELECT 1 FROM hub.credential c
+       WHERE c.id = h.subscription_id
+         AND (encode(sha256(convert_to('agent.dfx.swiss/v1/central-renewal-generation', 'UTF8') || '\x00'::bytea || c.sig), 'hex')
+             = h.generation
+           OR EXISTS (SELECT 1 FROM hub.row_history v
+             WHERE v.table_name = 'credential' AND v.op = 'update' AND v.row_key ->> 'id' = c.id::text
+               AND v.sel_kind IN ('user', 'org') AND v.sel_id = h.owner_id
+               AND encode(sha256(convert_to('agent.dfx.swiss/v1/central-renewal-generation', 'UTF8') || '\x00'::bytea
+                   || (v.old_values ->> 'sig')::bytea), 'hex') = h.generation
+               AND NOT EXISTS (SELECT 1 FROM hub.row_history d
+                 WHERE d.table_name = 'credential' AND d.op = 'delete' AND d.row_key ->> 'id' = c.id::text
+                   AND d.changed_at >= v.changed_at))
+           OR NOT EXISTS (SELECT 1 FROM hub.row_history d
+             WHERE d.table_name = 'credential' AND d.op = 'delete' AND d.row_key ->> 'id' = c.id::text)))
+   ORDER BY h.id
+     FOR UPDATE OF h
+), kept AS (
+  INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)
+    SELECT 'renewal_handover', 'update', jsonb_build_object('id', s.id),
+        jsonb_build_object('reopened', true, 'outcome', s.outcome), 'hub', NULL
+      FROM stale s
+)
+UPDATE hub.renewal_handover h
+   SET reopened = false, outcome = CASE WHEN s.outcome = 'refused' THEN 'gone' ELSE s.outcome END
+  FROM stale s WHERE h.id = s.id;
 
 ALTER TABLE hub.renewal_handover
   ADD CONSTRAINT renewal_handover_reopened_at CHECK (NOT reopened OR reopened_at IS NOT NULL);
