@@ -45,7 +45,7 @@ Each session brings its usage, its totals and its reservations: 25 tasks of 200 
 statement, and with an empty page cache 250 sessions still took over 100 ms."""
 TOTALS = 300
 """The most folded totals of one statement of a task read in parts: one row per session and work VM."""
-AT_WORK = 300
+AT_WORK = 100
 """The most sessions of one statement that looks for the tasks at work: with an empty page cache the disk decides, and
 one statement over 35,900 sessions once took 132 ms."""
 WALK = 1000
