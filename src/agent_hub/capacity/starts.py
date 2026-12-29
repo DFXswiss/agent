@@ -1191,23 +1191,23 @@ def opened(
     now: datetime,
     reason: str | None = None,
 ) -> int | None:
-    """Write the row of the new ticket `key` and return its `seq`, or None when another request opened the ticket or is
-    opening it, or is opening another ticket of the same run operation, right now.
+    """Write the row of the new ticket `key` and return its `seq`, or None when the ticket is there, or another request
+    is opening it, or another ticket of the same run operation, right now.
 
     The first polls of one ticket, and the first tickets of one operation, may arrive at once, and only a judged one
     holds the placement lock (`agent_hub.capacity.later`). Each opener holds the ticket's lock, and its operation's,
     until its commit, so the insert never waits for the row another opener has not committed and never violates the
-    unique key. It would wait for a transaction that has written the row of a ticket that is there, such as a
-    judgement, so a request looks for that row without a lock first (`later._unseen`). With the operation's
-    lock held no other ticket can bind the operation, so the check before the insert (`runplace.check_bound`, a
-    statement of its own that sees every ticket committed until then) holds until the commit: of two
-    tickets with different cores, another model access or other vault items the second is `409 id_conflict`. Who opens
-    a run's ticket binds its model access next (`first_access`)."""
+    unique key. The insert would also wait for a transaction that has written the row of a ticket that is there, such
+    as a judgement, so the ticket is looked for first, by an unlocked read under the ticket's lock: it sees the row of
+    every opener before. With the operation's lock held no other ticket can bind the operation, so the check before the
+    insert (`runplace.check_bound`, a statement of its own that sees every ticket committed until then) holds until the
+    commit: of two tickets with different cores, another model access or other vault items the second is
+    `409 id_conflict`. Who opens a run's ticket binds its model access next (`first_access`)."""
     names = [_opening(key)]
     if req.operation_id is not None:
         names.append(str(req.operation_id))
     free = db.execute(OPENING_SQL, (TICKET_LOCK, names)).fetchone()
-    if free is None or not free[0]:
+    if free is None or not free[0] or db.execute(EXISTS_SQL, key).fetchone() is not None:
         return None
     if req.operation_id is not None:
         runplace.check_bound(

@@ -307,8 +307,8 @@ def _left(
         answer = _unseen(db, req, key, now, need=need, disk_need=disk_need, placed=placed)
         if answer is not None:
             return answer
-        # another request opened the ticket meanwhile: its row is checked like every ticket that is there
-        row = db.execute(TICKET_SQL, key).fetchone()
+        # its row is held, or another request opened it meanwhile: then it is checked like every ticket that is there
+        row =db.execute(TICKET_SQL, key).fetchone()
     if row is None:
         # held or not committed yet by the other request: the worker judges it. Not written because
         # another ticket of the same operation is being opened: the next poll opens it, or is refused
@@ -326,15 +326,11 @@ def _unseen(
     disk_need: int,
     placed: bool,
 ) -> dict[str, Any] | None:
-    """The answer to a request that got no row of its ticket: the ticket is held, or it is a new one, which a poll opens
-    and a refusal does not (a placed start takes that one as a poll). None when another request opened it meanwhile.
-    The unlocked read comes first: the insert would wait for a transaction that has written the held row, as a
-    judgement has before its commit."""
-    held = _unlocked(db, req, key, now, need)
-    if held is not None:
-        return held
+    """The answer to a request that got no row of its ticket, when the ticket is a new one: a poll opens it, a refusal
+    does not (a placed start takes that one as a poll). None when the ticket is there, held or opened meanwhile, or is
+    being opened."""
     if req.action == "refuse" and not placed:
-        return {"state": "closed"}
+        return _unlocked(db, req, key, now, need) or {"state": "closed"}
     reason = starts.TURN if req.kind == "run" else None  # an open run ticket without a reason is a placed one
     seq = starts.opened(db, req, key, need=need, disk_need=disk_need, now=now, reason=reason)
     return None if seq is None else _opened(db, req, seq, now)
@@ -458,7 +454,16 @@ def told(
     db: room.Connection, device: UUID, req: starts.Request, answer: dict[str, Any], now: datetime
 ) -> dict[str, Any]:
     """The answer `waiting` of a poll before its ticket's retry time with the `held_back` of the judgement that stands:
-    the worker made it after an answer, so none named it yet. Any other answer as it is."""
+    the worker made it after an answer, so none named it yet. Any other answer as it is. One that says the ticket is
+    `moving` ends the wait kept before it: the runner dropped its reason, also where a held row kept this request from
+    writing the ticket (`starts._unjudged`)."""
+    if answer["state"] == starts.MOVING:
+        key = _key(device, req)
+        with _lock:
+            before = _found.get(key)
+            if before is not None and not before.final and before.at <= now:
+                del _found[key]
+        return answer
     kept = _standing(db, device, req, answer, now)
     return answer if kept is None else {**answer, HELD_BACK: kept.answer[HELD_BACK]}
 
