@@ -16,7 +16,7 @@ from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode, canonical, format_time
 from agent_hub.crypto.keys import Identity
 from agent_hub.db.arrays import uuid_array
-from agent_hub.device.features import AGENT_CODEX, PROGRAM_PERSONAL
+from agent_hub.device.features import AGENT_CODEX, OWN_RECORDS, PROGRAM_PERSONAL
 from tests.platform.hub.conftest import admin_params
 from tests.platform.hub.orgs.support import REGISTERED, new_id
 from tests.platform.hub.tasks.support import Desk
@@ -69,28 +69,32 @@ def stored(desk: Desk, owner: str, kind: str, at: datetime) -> None:
     )
 
 
-RELEASES = {"to nobody": None, "to another organization": "other", "to the task's organization": "own"}
-"""To whom a further subscription of the owner is released (`further`); only the last serves the owner's tasks."""
+RELEASES = {
+    "to nobody": None,
+    "to another organization": "other",
+    "to the task's organization": "own",
+    "to the own sessions": "person",
+}
+"""To whom a further subscription of the owner is released (`further`); only the last two serve the owner's tasks."""
 WALKS = {"first program": FIRST_SUBSCRIPTION, "first program, pinned": FIRST_PINNED, "second program": SECOND}
 
 
 def walked(release: str | None) -> bool:
     """Whether the access decision gives a session of either program the owner's further subscription (`further`):
-    released to the task's organization, whose devices open it."""
-    return release == "own"
+    released to the task's organization, whose devices open it, or used for the owner's own sessions."""
+    return release in ("own", "person")
 
 
 def further(desk: Desk, case: Case, owner: str, at: datetime, release: str | None, *, forged: bool = False) -> str:
     """A further subscription of the owner of the case's program (never the owner's own access) and its release
     (`RELEASES`), sealed under the owner's `CK` epoch 1 and signed by the owner, so the hub's verdict verifies it
     (`agent_hub.subscriptions.verdict`); `forged`: signed by a stranger instead. Every device opens a
-    person's released one of the second program too."""
+    person's released one of the second program and those of the own sessions too."""
     record = new_id()
-    desk.execute(
-        "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features)",
-        PROGRAM_PERSONAL,
-        PROGRAM_PERSONAL,
-    )
+    for feature in (PROGRAM_PERSONAL, OWN_RECORDS):
+        desk.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE NOT %s = ANY(features)", feature, feature
+        )
     desk.execute(
         "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)"
         " ON CONFLICT DO NOTHING",
@@ -120,7 +124,7 @@ def further(desk: Desk, case: Case, owner: str, at: datetime, release: str | Non
             " VALUES (%s, %s, false, %s, %s)",
             record,
             owner,
-            Jsonb([desk.org if release == "own" else new_id()]),
+            Jsonb([{"own": desk.org, "person": owner}.get(release) or new_id()]),
             at,
         )
     return record
