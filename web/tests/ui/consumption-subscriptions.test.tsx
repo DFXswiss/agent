@@ -47,15 +47,40 @@ const served = (id: string, owner: string, tokens: number, share: number, primar
   address: wire[id] ?? { sealed: { org_id: owner, epoch: 1, sealed: 'x' } },
 });
 
+/** The object `subscriptions` of a session. */
+interface Use {
+  readonly access: string | null;
+  readonly current: unknown;
+  readonly served: readonly { readonly requests: number; readonly tokens: number }[];
+  readonly unattributed_tokens: number;
+}
+
+/** The row of a session with its subscriptions: its own figures are those of its subscriptions and the tokens without
+ *  one, and a session on a subscription with none in use now has ended, as the hub answers. */
+function rowOf(session: Record<string, unknown>, use: Use | undefined): Record<string, unknown> {
+  if (use === undefined) return session;
+  const tokens = use.served.reduce((sum, entry) => sum + entry.tokens, use.unattributed_tokens);
+  const requests = use.served.reduce((sum, entry) => sum + entry.requests, use.unattributed_tokens > 0 ? 1 : 0);
+  const ended = use.access === 'subscription' && use.current === null;
+  return {
+    ...session,
+    ...(ended && { state: 'stopped', ended_at: '2026-12-04T11:55:00.000Z' }),
+    requests,
+    input_tokens: tokens,
+    output_tokens: 0,
+    cache_read_tokens: 0,
+    cache_write_tokens: 0,
+    thinking_tokens: 0,
+    tokens,
+    subscriptions: use,
+  };
+}
+
 /** The answer with the subscriptions of the main session and of the subagent (undefined: none sent, an older hub). */
-function body(main: unknown, child: unknown): Record<string, unknown> {
+function body(main: Use | undefined, child: Use | undefined): Record<string, unknown> {
   const found = consumptionBody(TASK);
-  const [first, second] = found.sessions as Record<string, unknown>[];
-  const rows = [
-    child === undefined ? first : { ...first, subscriptions: child },
-    main === undefined ? second : { ...second, subscriptions: main },
-  ];
-  return { ...found, sessions: rows };
+  const [first, second] = found.sessions as [Record<string, unknown>, Record<string, unknown>];
+  return { ...found, sessions: [rowOf(first, child), rowOf(second, main)] };
 }
 
 async function world(answer: (t: CredWorld) => unknown): Promise<CredWorld> {
@@ -119,7 +144,7 @@ describe('the subscriptions of every session', () => {
           current: { subscription_id: SUB, owner_id: w.me.id, primary: false },
           served: [
             { ...served(SUB, w.me.id, 4_000, 0.615), provider: 'claude' },
-            { ...served(OTHER, STRANGER, 2_000, 0.3), provider: 'openai' },
+            { ...served(OTHER, STRANGER, 2_000, 0.308), provider: 'openai' },
           ],
           unattributed_tokens: 500,
         },
@@ -135,7 +160,7 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).not.toHaveTextContent(SUB);
     expect(line(MAIN)).toHaveAttribute('data-current', SUB);
     // another owner's further subscription: by its sealed address, never by its owner (owner order of 2026-12-23)
-    expect(line(MAIN)).toHaveTextContent('other-team@example.com: 2,000 tokens (30%;');
+    expect(line(MAIN)).toHaveTextContent('other-team@example.com: 2,000 tokens (30.8%;');
     // each with its provider
     expect(line(MAIN)).toHaveTextContent(/\(Team\).*provider: Claude,.*other-team@example\.com.*provider: ChatGPT,/);
     expect(line(MAIN)).toHaveTextContent('500 tokens without a subscription');
@@ -171,7 +196,9 @@ describe('the subscriptions of every session', () => {
         {
           access: 'subscription',
           current: null,
-          served: [served(OTHER, STRANGER, 10, 0.5), ...(own ? [served(SUB, w.me.id, 10, 0.5)] : [])],
+          served: own
+            ? [served(SUB, w.me.id, 10, 0.5), served(OTHER, STRANGER, 10, 0.5)]
+            : [served(OTHER, STRANGER, 10, 1)],
           unattributed_tokens: 0,
         },
         undefined,
@@ -246,7 +273,7 @@ describe('the subscriptions of every session', () => {
         {
           access: 'subscription',
           current: null,
-          served: [{ ...served(OTHER, owner(w), 10, 1), address: undefined }],
+          served: [{ ...served(OTHER, owner(w), 10, 0.667), address: undefined }],
           unattributed_tokens: 5,
         },
         undefined,
@@ -262,12 +289,18 @@ describe('the subscriptions of every session', () => {
       throw new Error('offline');
     });
     putTasks(t.store, [taskRow(t, { task_id: TASK, state: 'stopped' }) as TaskRow]);
-    const own = { access: null, current: null, served: [served(SUB, t.me.id, 10, 1)], unattributed_tokens: 0 };
-    t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => body(own, undefined));
+    const own = {
+      access: 'subscription',
+      current: null,
+      served: [served(SUB, t.me.id, 10, 1)],
+      unattributed_tokens: 0,
+    };
+    const unstarted = { access: null, current: null, served: [], unattributed_tokens: 0 };
+    t.client.on(`GET /v1/tasks/${TASK}/consumption`, () => body(own, unstarted));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/', element: <ConsumptionTab orgId={t.org} taskId={TASK} /> }], '/');
     await waitFor(() => expect(line(MAIN)).toHaveTextContent(`Subscriptions: ${SUB}: 10 tokens (100%;`));
-    expect(line(MAIN)).toHaveTextContent('now on no subscription (not started)');
+    expect(line(CHILD)).toHaveTextContent('now on no subscription (not started)');
   });
 
   it('moves a session’s relative "last" with the clock within one day (the session rows are not day-frozen)', async () => {
