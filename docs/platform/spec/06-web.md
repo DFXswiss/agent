@@ -5216,7 +5216,7 @@ The same holds while the list is read again after a change: its rows stay, and t
 All of this holds for the list of an organization as well: its rows stay while it is read again and beside a failure, and no number of it is stated until it is read.
 A subscription is one line: its name and address, its provider, its state in one word
 with a tone (the long explanation, the code of a record that does not verify, the note and the own mailbox are a
-detail that opens below the line on request) and its use in one word (own sessions, shared with sessions, only
+detail that opens below the line on request) and its use in one word (own sessions, own sessions and shared, shared with sessions, only
 measured).
 Its actions are one group: one primary button "Log in now" where a login is needed; "Log in again", "Name
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
@@ -5270,12 +5270,11 @@ After a save that failed, the focus is where it was when the save was sent.
 A failure names what was not done, of a save the name and the note that are not stored, because it can appear below a form opened after it.
 A mailbox that could not be stored or removed is said in its form, and on the row when that form was closed before, each failed write in a line of its own.
 The form "Use" stays open with what the person chose there when the record cannot be read again; the row says "Not checked yet" until it is read.
-Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with nothing chosen and saves nothing before a choice is made.
-It says that the own sessions use the subscription now, and afterwards only where the chosen use releases it; a release needs at least one place, the pool or an organization, else only "Only measure" can be saved.
-It says that of the own sessions only while the record on the screen does and no other save of the use may have changed it since; the form stays without a choice all the same, and why it cannot be saved stays visible.
-After that save it is a subscription like any other, and its form stays open too when the record cannot be read or opened again.
-Of a subscription whose use names the person itself (ADR-1882, "Built: the clients name the own sessions in a use") the form shows "Your own sessions" as a chosen place, never the person as an organization, and only the person's own choice there ends it.
-The card and the filter name a use of the person alone "own sessions"; one that also names an organization or the pool is "shared with sessions" there, as without the person.
+Every own subscription has it, the one of the own sessions too, of either provider (ADR-1882 as amended on 2026-12-28): there the form opens with the place "Your own sessions" chosen and saves nothing before another place or "Only measure" is chosen.
+It says that the own sessions use the subscription now only while the record on the screen does and no other save of the use may have changed it since; why it cannot be saved stays visible all the same.
+A place that is added there leaves the own sessions as they are, and after that save it is a subscription like any other; its form stays open too when the record cannot be read or opened again.
+"Your own sessions" is a place of every own subscription, beside the pool and the organizations, and any number of them can have it (ADR-1882, "Built: the own sessions as a use"); the form never shows the person as an organization, and only the person's own choice there ends it.
+The card and the lists name such a use "own sessions", and with other places "own sessions and shared".
 Saving it writes only what the person toggled there onto the use the record holds then: a release another device withdrew meanwhile is not given again, and one it added stays, unless the person toggled that choice; the form then shows the result.
 "Only measure" is refused with its reason when another device released the subscription further meanwhile; nothing is written, and the form shows the current use.
 A save that would release it to more than 50 organizations, because another device added one meanwhile, is refused with that reason; nothing is written, the choices stay, and the form opens with the current use the next time.
