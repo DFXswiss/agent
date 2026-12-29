@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import { afterEach, describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { loadLinks, loadQuery, setAssignee } from '../../src/core/pulls/links';
-import { linkSearch, queryKey, watchQuery } from '../../src/core/pulls/queries';
+import { linkSearch, queryKey, rereadQueries, watchQuery } from '../../src/core/pulls/queries';
 import { linkList, listKey } from '../../src/core/pulls/state';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
@@ -633,6 +633,18 @@ describe('the states of the overview', () => {
 });
 
 describe('the reads of the linked lists', () => {
+  it('reads the figures of the overview again after a change of a link', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    mount(t, ROUTES, `/o/${t.org}/pulls?person=all`);
+    await waitFor(() => expect(screen.getByTestId('pulls.summary.link.open')).toHaveTextContent('22'));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ ...NONE, counts: { ...NONE.counts, open: 21 } }));
+    await act(() => rereadQueries(t.store, t.wg));
+    expect(screen.getByTestId('pulls.summary.link.open')).toHaveTextContent('21');
+    expect(linkReads(t)).toHaveLength(2);
+  });
+
   it('reads the lists on the screen again after a change of a link person', async () => {
     const t = await taskWorld();
     await scene(t);
