@@ -4736,9 +4736,9 @@ The measured values open by themselves only for the warnings of the host beside 
   no device) – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known.
   An admin's client writes the proposal once as the label of every device without one
-  when it opens this page (no dialog; only after every page of the org's `device.profile` events was read –
+  when it opens the full device list `/o/:org/devices/all` (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in).
-  No other page of the organization starts it, because it reads the whole device list and a page asks the hub only for what it shows (ADR-796); until then every list shows the proposal.
+  No other page of the organization starts it, neither the page "Devices" nor the page of one device, because it reads the whole device list and a page asks the hub only for what it shows (ADR-796); until then every list shows the proposal.
   A label a person
   set is never replaced: a device counts as labelled when any `device.profile` event names it in its unchecked header
   (`ref`), whatever the reader made of it – verified, unverifiable or still pending.

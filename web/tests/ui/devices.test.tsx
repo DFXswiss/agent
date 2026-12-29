@@ -25,8 +25,8 @@ import { deviceCard, deviceRow } from './device-detail';
 import { infoTexts } from './explained';
 import { cardValuesOpen, mount as mountWorld, names } from './org-world';
 
-// the labelling job the screen starts (its own tests: `tests/core/org/device-names.test.ts`): a double, so that the
-// requests below are the screen's alone
+// the labelling job of the full list (its own tests: `tests/core/org/device-names.test.ts`): a double that records a
+// start, which this screen must not cause
 const labelling = vi.hoisted(() => ({ orgs: [] as string[] }));
 vi.mock('../../src/core/org/device-names', () => ({
   labelUnnamedDevicesOnce: async (_context: unknown, org: string) => {
@@ -338,8 +338,8 @@ describe('device list', () => {
     // the device profiles are pulled once
     const pulls = w.client.of(`GET /v1/scopes/${w.org}/events`).map((call) => call.target);
     expect(pulls.some((target) => target.includes('kinds=device.profile'))).toBe(true);
-    // and the job that labels the devices without a label is started here (an admin's client alone writes)
-    expect(labelling.orgs).toEqual([w.org]);
+    // the job that labels the devices without a label reads the whole list: only the full list starts it
+    expect(labelling.orgs).toEqual([]);
   });
 
   it('marks decertified platform devices and says when there are no devices', async () => {

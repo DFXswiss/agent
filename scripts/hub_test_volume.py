@@ -157,6 +157,7 @@ COUNTS: dict[str, int] = {
     "fleet_devices": 4,
     "fleet_vms": 235,
     "fleet_orgs": 6,
+    "fleet_device_orgs": 12,
     "vault_items": 24,
     "direct_messages": 40,
     "monitors": 120,
@@ -204,6 +205,8 @@ COUNTS: dict[str, int] = {
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
 with about 3 300 membership-log entries does not finish within 5 minutes (decisions/KOR-35.md section 7). The
 subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20).
+`fleet_device_orgs`: the foreign organizations the volume device serves beside its own, more than the ten the page of a
+device names.
 `subscription_limits`: the limits of the joined user's first own subscription (SUB-LIMITS), several pages of its page
 "Refusals and limits". `vault_items`: the items of the joined user's personal vault collection (ADR-904 S1e), more
 than the landing page and the first window of its full list show; they are sealed under the user's credential key,
@@ -3096,11 +3099,12 @@ class Seeder:
 
     def fleet(self, counts: Mapping[str, int]) -> None:
         """Once per hub: `fleet_devices` further platform devices (`FLEET_ONLINE` of them online), `fleet_orgs` foreign
-        organizations and `fleet_vms` VMs over the devices in five of the six groups of the platform overview
-        (`agent_hub.platform.fleet.GROUPS`): of 20 VMs 10 run for a workgroup, 3 wait in the pool, 4 are work VMs of
-        sessions (on the online devices: the hub lists a work VM only while it is sampled), 2 are stopped and 1 is
-        broken. No runner reports a CI VM (the group `ci` is reserved), so the data set has none. Every device has
-        central work starts that wait for it (`work_starts`)."""
+        organizations with VMs, `fleet_device_orgs` that the volume device serves, and `fleet_vms` VMs over the devices
+        in five of the six groups of the platform overview (`agent_hub.platform.fleet.GROUPS`): of 20 VMs
+        10 run for a workgroup, 3 wait in the pool, 4 are work VMs of sessions (on the online devices: the hub lists a
+        work VM only while it is sampled), 2 are stopped and 1 is broken. No runner reports a CI
+        VM (the group `ci` is reserved), so the data set has none. Every device has central work starts that wait for
+        it (`work_starts`)."""
         org, own = self.org, self.device
         if org is None or own is None:
             raise RuntimeError("the volume data set is not seeded")
@@ -3112,7 +3116,9 @@ class Seeder:
         for index in range(counts["fleet_devices"]):
             devices.append(self.director.create_device(index < FLEET_ONLINE, 2, 0, exclusive=False))
         online = devices[1 : 1 + FLEET_ONLINE]
-        wgs = [org.wg, *self.foreign_orgs(counts["fleet_orgs"])]
+        foreign = self.foreign_orgs(max(counts["fleet_orgs"], counts["fleet_device_orgs"]))
+        self.serve(own.id, foreign[: counts["fleet_device_orgs"]])
+        wgs = [org.wg, *(other.wg for other in foreign[: counts["fleet_orgs"]])]
         at = now()
         vms: list[tuple[str, str, str | None, str, datetime, datetime]] = []
         samples: list[Sample] = [("device", device, device, None, 3.2, 96 * GIB, "ready", 16, []) for device in devices]
@@ -3227,11 +3233,23 @@ class Seeder:
                 )
         return rows
 
-    def foreign_orgs(self, count: int) -> list[str]:
+    def serve(self, device: str, orgs: Sequence[Org]) -> None:
+        """`device` as an active member of `orgs`: the rows the hub keeps of it, without the entries of their logs,
+        which no client of the volume run reads. The volume device, never the fleet device with the most VMs: the
+        height of that one's page is measured, and the page lists ten organizations while its device needs
+        attention."""
+        with self.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+            cursor.executemany(
+                "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+                " VALUES (%s, %s, 'device', 'device', 0)",
+                [(org.id, device) for org in orgs],
+            )
+
+    def foreign_orgs(self, count: int) -> list[Org]:
         """`count` organizations the volume user is no member of, each with a founder of its own; two of three are
         private (the platform overview names such an org by its founder): the founder's platform invitation is appended
-        like the open ones (`platform_invites`) and bound to the founder by `genesis`. Their default workgroups."""
-        wgs = []
+        like the open ones (`platform_invites`) and bound to the founder by `genesis`."""
+        found = []
         for index in range(count):
             founder = Actor(str(uuid7()), "user", Identity.generate())
             other = Org(str(uuid7()), str(uuid7()), founder)
@@ -3245,8 +3263,8 @@ class Seeder:
                     {"type": "user_invite", "invite_id": invite, "pk_inv": code.pk_inv, "expires": expires}
                 )
             self.genesis(founder, other, f"Fleet org {index:02d}", private_invite=invite)
-            wgs.append(other.wg)
-        return wgs
+            found.append(other)
+        return found
 
     def sample(self, samples: Sequence[Sample], at: datetime) -> None:
         """One metric sample of each entity at `at` (rows without content, as the outbox stores them)."""

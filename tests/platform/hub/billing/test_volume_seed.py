@@ -1,6 +1,7 @@
 """The lists of an account and an organization the volume data set fills (`scripts/hub_test_volume.py`): the credit and
-usage of the billing, the passkeys of a member, the ended agents and push devices of the joined user, and the action
-record of a browser. The hub's own routes answer them in pages, so the volume specs measure lists that go on."""
+usage of the billing, the passkeys of a member, the ended agents and push devices of the joined user, the
+organizations of the volume device, and the action record of a browser. The hub's own routes
+answer them in pages, so the volume specs measure lists that go on."""
 
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from agent_guest.schema import SchemaSet
 from agent_hub.agents import listing
 from agent_hub.crypto.agent import open_label
 from agent_hub.crypto.keys import Identity
+from agent_hub.platform import fleet_pages
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.test_volume_cache import Director, script
@@ -76,6 +78,23 @@ def test_the_joined_user_has_ended_agents_and_push_devices(bill: Bill, seeder: A
     assert bill.rows(
         "SELECT count(*) FROM hub.push_subscription WHERE endpoint NOT LIKE 'https://push.invalid/%%'"
     ) == [(0,)]
+
+
+def test_the_volume_device_serves_more_organizations_than_its_page_names(bill: Bill, seeder: Any, volume: Any) -> None:
+    """Read with the statement of the list page `/platform/fleet/:device/orgs`."""
+    orgs = []
+    for index in range(volume.COUNTS["fleet_device_orgs"]):
+        founder = volume.Actor(str(volume.uuid7()), "user", Identity.generate())
+        other = volume.Org(str(volume.uuid7()), str(volume.uuid7()), founder)
+        other.keys = {("org", other.id, 1): b"o" * 32, ("wg", other.wg, 1): b"w" * 32}
+        seeder.genesis(founder, other, f"Fleet org {index:02d}")
+        orgs.append(other)
+    seeder.serve(seeder.device.id, orgs)
+    with bill.hub.pool.connection() as connection:
+        asked = {"device": seeder.device.id, "after": None, "limit": 100}
+        served = [row[0] for row in connection.execute(fleet_pages.ORGS_SQL, asked).fetchall()]
+    assert served == sorted([bill.org, *(org.id for org in orgs)])
+    assert len(served) > fleet_pages.ORGS_SHOWN
 
 
 def test_the_record_of_a_browser_keeps_to_its_contract(volume: Any) -> None:
