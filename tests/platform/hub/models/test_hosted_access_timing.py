@@ -110,7 +110,7 @@ def test_the_reads_about_hosted_orchestrators_without_an_access_stay_within_100_
         calls: dict[str, tuple[Callable[[], Any], object]] = {
             "the failure": (lambda: model_retry.planned(connection, row, first, case.reason, now), attempt),
             "the platform's attempt": (
-                lambda: recovery._model_credential(connection, row, first, case.reason),
+                lambda: recovery._model_credential(connection, row, first, case.reason, now),
                 True,
             ),
             "the write": (
