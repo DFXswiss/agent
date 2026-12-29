@@ -582,6 +582,24 @@ describe('AppSession', () => {
     expect(app.store.getState().session.phase).toBe('anonymous');
   });
 
+  it('installs no org into a store that was signed out while the pin was saved', async () => {
+    const context = await setup();
+    const { app, store, persist, storage } = context;
+    const { registration, prepared } = await onboarded(context);
+    const lastOrg = `agent-platform.last-org.${registration.userId}`;
+    storage.removeItem(lastOrg);
+    const save = persist.savePinned.bind(persist);
+    const spy = vi.spyOn(persist, 'savePinned').mockImplementation(async (...args) => {
+      const other = await save(...args);
+      store.reset();
+      return other;
+    });
+    await expect(app.installOrg(prepared)).rejects.toThrow('decrypt_failed');
+    expect(spy).toHaveBeenCalledTimes(1);
+    expect(store.getState().orgs.byId).toEqual({});
+    expect(storage.getItem(lastOrg)).toBeNull();
+  });
+
   it('registers, unlocks, creates the private org and restores a locked session after a reload', async () => {
     const context = await setup();
     const { app, store, hub, persist } = context;
