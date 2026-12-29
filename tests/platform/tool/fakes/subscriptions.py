@@ -10,10 +10,11 @@
 - `PUT /v1/me/credentials/{kind}`: as `HubFake` runs it, each body in `kind_puts`; an `older` hub refuses the field
   `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record, also one of `unlisted`, which the list leaves out, else `404`;
-- `PUT /v1/subscriptions/{id}`: an own further record (the primary one is `403 forbidden`) signed by the caller under
-  the current `CK` epoch (`409 epoch_stale`), at the stored version (`409 version_conflict`), a new one only with its
-  `address` (`400 request_invalid`, reason `address_required`; ADR-1892 section 6e), and only over the record whose
-  signature it names; a write that brings `address` ends the addresses stored before (`sealed`), as in the hub;
+- `PUT /v1/subscriptions/{id}`: an own record (the primary one only with its `use`, which ends its mark; `403 forbidden`
+  without it) signed by the caller under the current `CK` epoch (`409 epoch_stale`), at the stored version
+  (`409 version_conflict`), a new one only with its `address` (`400 request_invalid`, reason `address_required`;
+  ADR-1892 section 6e), and only over the record whose signature it names; a write that brings `address` ends the
+  addresses stored before (`sealed`), as in the hub;
 - `PUT /v1/subscriptions/{id}/addresses`: the addresses of an own record in the state named (`409 version_conflict` for
   another one), at most 50 in one request; none stored before ends;
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;

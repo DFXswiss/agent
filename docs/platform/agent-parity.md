@@ -348,7 +348,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: subscriptions-use
   - Screen: settings/subscription-logins (use per subscription: only measured, organizations, the operator's pool; ADR-090 §3)
-  - Command: `subscriptions use --id --measure --pool --org`
+  - Command: `subscriptions use --id --measure --own --no-own --pool --org`
   - State: done
 - Action: subscriptions-remove
   - Screen: settings/subscription-logins (remove a subscription and its readings)
