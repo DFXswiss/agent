@@ -1347,6 +1347,13 @@ CHANGES = {
     "100 to 101": (100, "given"),
 }
 """How many workgroups the member reads when a list begins, and which right changes behind its first page."""
+RIGHTS = {
+    "given": "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq)"
+    " VALUES (%(given)s, %(member)s, 'read', 99)",
+    "withdrawn": "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %(withdrawn)s AND user_id = %(member)s",
+    "admin": "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %(org)s AND principal_id = %(member)s",
+}
+"""The statement of each change of `CHANGES`."""
 
 
 @pytest.mark.parametrize("written", ["searched", "not searched", "given", "own"])
@@ -1370,11 +1377,10 @@ def test_a_right_changed_within_a_search_shows_no_row_written_after_its_start(
     The list of 100 workgroups needs no bound, since its first page ends below its newest row: it holds on the old
     state as well."""
     monkeypatch.setattr(walk, "PAGE_SECONDS", 0)
-    wgs = sorted(UUID(new_id()) for _ in range(workgroups))  # with the default one and without the first `workgroups`
-    given, withdrawn = wgs[0], wgs[1]
+    wgs = sorted(UUID(new_id()) for _ in range(workgroups))  # all but the first one and the default one are readable
+    given, withdrawn, last = wgs[0], wgs[1], BASE + workgroups + 9
     admit(watch, owner, wgs, wgs[1:])
     org, member, admin = UUID(watch.mine.id), UUID(watch.member.id), change == "admin"
-    last = BASE + workgroups + 9
 
     def write(seq: int, wg: UUID | str | None, actor: str) -> None:
         with owner.cursor() as cursor:
@@ -1395,17 +1401,11 @@ def test_a_right_changed_within_a_search_shows_no_row_written_after_its_start(
         searched = decode_place(before)[1]
         assert searched is not None
         assert 3 < searched.searched < workgroups
-    if "given" in change:
-        grant = "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'read', 99)"
-        owner.execute(grant, (given, member))
-        readable.add(given)
-    if "withdrawn" in change:
-        revoke = "UPDATE hub.wg_access SET revoked_seq = 99 WHERE wg_id = %s AND user_id = %s"
-        owner.execute(revoke, (withdrawn, member))
-        readable.remove(withdrawn)
-    if admin:
-        role = "UPDATE hub.org_member SET role = 'admin' WHERE org_id = %s AND principal_id = %s"
-        owner.execute(role, (org, member))
+    for name, statement in RIGHTS.items():
+        if name in change:
+            owner.execute(statement, {"org": org, "member": member, "given": given, "withdrawn": withdrawn})
+    readable |= {given} if "given" in change else set()
+    readable -= {withdrawn} if "withdrawn" in change else set()
     place = {"searched": wgs[2], "not searched": wgs[-1], "given": given, "own": None}[written]
     pages = 1
     while before is not None:
@@ -1422,8 +1422,11 @@ def test_a_right_changed_within_a_search_shows_no_row_written_after_its_start(
     readable.add(UUID(watch.mine.default_wg))
     table = [row for row in owner.execute(READ).fetchall() if row[4] == org]
     assert not any(row[3] == "task.rank" for row in table)  # none the list hides
-    table = [row for row in table if not asked or row[10] == asked["target"]]
-    mine = [row[0] for row in table if admin or row[5] in readable or row[2] == member]
+    mine = [
+        row[0]
+        for row in table
+        if (admin or row[5] in readable or row[2] == member) and (not asked or row[10] == asked["target"])
+    ]
     assert found == [seq for seq in mine if seq <= begun]
     monkeypatch.setattr(walk, "PAGE_SECONDS", 60)
     assert listed(None)["rows"][0]["seq"] == mine[0]

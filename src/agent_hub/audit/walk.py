@@ -975,7 +975,7 @@ def _down_to(step: Stepping, floor: int) -> Stepping:
 
 
 def _begun(
-    connection: Connection, asked: Asked, at: int, searched: Search | None, newest: int | None, key: bytes
+    connection: Connection, asked: Asked, at: int, searched: Search | None, *, newest: int | None, key: bytes
 ) -> tuple[int, Search]:
     """The place a page of many workgroups reads down from and its search: `searched` when it goes on, else a new one.
     While the list has not reached a row the place is the bound of the search (`agent_hub.audit.bound`), which only
@@ -1013,7 +1013,7 @@ def _searched(
     assert asked.reader is not None  # a member's workgroups alone are many
     member, records, wgs = asked.reader[0], list[tuple[Any, ...]](), asked.workgroups or []
     while True:
-        start, searched = _begun(connection, asked, at, searched, newest, key)
+        start, searched = _begun(connection, asked, at, searched, newest=newest, key=key)
         first = searched.searched
         if first < len(wgs):
             entries = Entries(connection, asked)
