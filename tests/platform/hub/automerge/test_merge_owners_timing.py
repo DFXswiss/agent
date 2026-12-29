@@ -113,9 +113,9 @@ SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.re
   repeat('b', 40), %(now)s - make_interval(mins => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %(org)s;
-INSERT INTO hub.core_default_head (id, repo_id, branch, sha, line, at)
-SELECT s.id, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo), %(now)s FROM (
-  SELECT nextval('hub.core_default_head_id_seq') AS id, r.id AS repo,
+INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)
+SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo), %(now)s FROM (
+  SELECT nextval('hub.core_default_head_id_seq') AS id, r.org_id AS org, r.id AS repo,
     CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END AS sha
   FROM hub.core_repo r CROSS JOIN generate_series(1, {DEFAULT_PUSHES}) g WHERE r.org_id = %(org)s
 ) s

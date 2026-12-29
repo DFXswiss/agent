@@ -72,8 +72,8 @@ _HEAD = (
     " ON CONFLICT (operation_id) DO NOTHING"
 )
 _DEFAULT_HEAD = (
-    "INSERT INTO hub.core_default_head (id, repo_id, branch, sha, line, at)"
-    " SELECT n.id, r.id, %(branch)s, %(after)s,"
+    "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)"
+    " SELECT n.id, r.org_id, r.id, %(branch)s, %(after)s,"
     " CASE WHEN %(plain)s AND c.sha = %(before)s AND c.branch = %(branch)s THEN c.line ELSE n.id END, %(now)s"
     " FROM hub.core_repo r LEFT JOIN LATERAL (SELECT d.branch, d.sha, d.line FROM hub.core_default_head d"
     " WHERE d.repo_id = r.id ORDER BY d.id DESC LIMIT 1) c ON true"

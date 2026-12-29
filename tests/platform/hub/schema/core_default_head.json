@@ -1,6 +1,7 @@
 {
   "columns": [
     ["id", "bigint"],
+    ["org_id", "uuid"],
     ["repo_id", "uuid"],
     ["branch", "text"],
     ["sha", "text"],
@@ -21,7 +22,8 @@
     "columns": [
       "the heads the delivered pushes left on a listed core repository's default branch, each with its line: the row",
       "that began the run of pushes that were not forced and each started where the one before ended (ADR-695,",
-      "addendum of 2026-12-29, migration 20261229160000_core_default_head)"
+      "addendum of 2026-12-29, migration 20261229160000_core_default_head); the repository's organization, as every",
+      "core table names it (ADR-1137), by which the backup selects the rows"
     ],
     "primary_key": [
       "one per delivered push, in the order the hub kept them"

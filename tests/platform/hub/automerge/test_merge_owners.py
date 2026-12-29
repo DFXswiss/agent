@@ -144,8 +144,8 @@ def on_line(checkpoints: Checkpoints, *, number: int = NUMBER, sha: str = BASE, 
         number,
     )
     desk.execute(
-        "INSERT INTO hub.core_default_head (id, repo_id, branch, sha, line, at)"
-        " SELECT n.id, r.id, r.default_branch, %s,"
+        "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)"
+        " SELECT n.id, r.org_id, r.id, r.default_branch, %s,"
         " CASE WHEN %s THEN n.id ELSE COALESCE((SELECT d.line FROM hub.core_default_head d"
         "   WHERE d.repo_id = r.id AND d.branch = r.default_branch ORDER BY d.id DESC LIMIT 1), n.id) END,"
         " now()"

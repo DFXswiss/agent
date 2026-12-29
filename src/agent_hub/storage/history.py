@@ -1650,6 +1650,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
             " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
         ),
+        "core_default_head": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per delivered push to a listed core"
+            " repository's default branch with the head it left and its line (ADR-695 addendum of 2026-12-29,"
+            " 20261229160000_core_default_head, automerge/heads.py)",
+        ),
         "audit_read_wait": (
             "kept",
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"

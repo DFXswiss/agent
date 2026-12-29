@@ -2010,7 +2010,7 @@ The backup exports none of them: a restored hub projects its audit again.
     A row is never changed or deleted.
     `repo_id` and `branch` are plain text as in the involvement rows of a core repository (ADR-1137 section 6)
 - Table: `core_default_head`
-  - Columns: PK `id` bigint (identity), `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex; null for a deleted branch), `line` bigint (at most `id`), `at` timestamptz
+  - Columns: PK `id` bigint (identity), `org_id` (the repository's organization), `repo_id` → `core_repo`, `branch` text (1 to 255 characters), `sha` text NULL (40 or 64 hex; null for a deleted branch), `line` bigint (at most `id`), `at` timestamptz
   - Indexes: (`repo_id`, `id` DESC) INCLUDE (`branch`, `sha`, `line`), (`repo_id`, `line`) INCLUDE (`branch`, `sha`)
   - Notes: one row per delivered push to a listed core repository's default branch (ADR-695 addendum of 2026-12-29, hub migration `20261229160000_core_default_head`, `agent_hub.automerge.heads.default_pushed` from `agent_hub.pulls.handoff`).
     `line` is the `id` of the row that began the run of pushes that were not forced and each started where the one before ended, as `core_branch.linear_since` keeps it by time.
@@ -2018,7 +2018,8 @@ The backup exports none of them: a restored hub projects its audit again.
     The order is the `id`, never a clock; within a line every head is an ancestor of the newest one.
     The current line is the line of the repository's newest row while that row names the branch `core_repo` names as default.
     The migration seeds the line from `core_branch.pushed_sha` where the default branch is a listed branch; any other repository begins one with its next push to the default branch.
-    A row is never changed or deleted; `repo_id` and `branch` are plain text as GitHub's push delivery names them
+    A row is never changed or deleted; `repo_id` and `branch` are plain text as GitHub's push delivery names them.
+    The backup carries the rows of the organization with those of `core_head_write`; without them no proof counts
 - Table: `step_confirmation`
   - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL,
     `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3819) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);
