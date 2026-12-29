@@ -7657,6 +7657,8 @@ A `session_transition` the session state
 machine refuses also names the hub's state of the session (`state`, HOT-44); the runner logs both states and then
 reports the session's full current state, a `session_transition` with `resync:true`, which the hub takes from every
 state that has not begun to end (not `stopping`, `stopped`, `failed`).
+A `session_transition` the hub cannot read, for example one with a null for a hub without `transition_resets`, is `rejected` with `request_invalid` and names no `state`; a resent item is answered `replayed` also when it was rejected.
+After either answer to a transition with a null the runner reports the state once more without the null (`05-runner.md` §2.3).
 Hub and runner allow the same transitions,
 the table of `contracts/enums/session-states.json`.
 The runner never sends an event it

@@ -604,6 +604,7 @@ Steps (each idempotent):
   advances only on `acked_through`.
   A push of the loop writes once: `pushed_origin_seq` is stored in the transaction that seals the next batch, at most
   one interval after the answer, and the batch is taken after the wait of the interval, not before it as well.
+  An answer that needs a new item (a session's state after a refusal, below) is stored at once, `pushed_origin_seq` and the new items in one transaction.
   A runner that ends in between sends the items again (`replayed`).
   `409 origin_seq_gap` → resend from `detail.expected`; when `expected` lies below
   the stored items (they were pruned, the hub was restored from an older export) the runner confirms the hub's
@@ -637,9 +638,12 @@ Steps (each idempotent):
   `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
   session), which the hub takes from every state that has not begun to end.
   Like every transition it names null for `model_id` and `agent_version` only to a hub that takes it (`transition_resets`, §6).
-  A refused transition or report that named such a null is answered without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
-  While it still names the session's current state, the same body goes again without the null fields and without an added `resync`, also for a session that ended here: nothing else would report its `stopped` or `failed` again.
-  When the session has moved on, its full current state goes instead.
+  A refusal that names the hub's `state` comes from its state machine, so that hub reads null and the report keeps it.
+  A transition or report with such a null that was refused with `request_invalid` and without a `state` is followed by one without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
+  The same follows one that is answered `replayed`: the answer that got lost may have been that refusal.
+  A `stopped` or `failed` goes again as the same body without the null fields and without `resync`, since nothing else would report it again; a hub that had taken it is told the state it has, which changes nothing.
+  For a live session the full current state goes; while a refused transition still names that state, its time, reason and wait stay as reported.
+  Model, access and version are always the present ones of the session and its golden image, never those of the refused transition when the session knows them.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item

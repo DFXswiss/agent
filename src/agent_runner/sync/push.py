@@ -17,6 +17,10 @@ acknowledgement. Nothing is confirmed before it is durable: the position only sa
 that ends before it is written sends those items again, the hub answers `replayed`, and the position is stored then. A
 direct call (`push_once`, `drain`) stores it before it returns, and so does the end of the loop.
 
+An answer that needs a new item (`sync.resync`, `_follow_ups`) is stored at once, the position and the new items in one
+transaction: never one without the other. While that transaction fails both stay in memory and the next push stores
+them first; when the runner ends before it, the items go again and `replayed` leads to the same new items.
+
 Hedged push (ACC-FINAL, ADR-050): a push still unanswered `hedge_after` seconds after it left is sent once more, with
 the same body and a new signature, on another connection of the pool (the first one is busy). The first verified
 answer of the two counts and the other request is cancelled; when one of them fails, the other one's answer is
@@ -38,8 +42,9 @@ Answer handling:
   `session_transition` also with `from=<the hub's state> to=<the reported state>` (states of the closed list and codes
   only, never content), raises `runner.alert outbox_item_rejected …` or `runner.alert session_transition_rejected …`
   and counts in `rejected` (the metric `agent_runner_device_outbox_rejected_total` and its alert). For a refused
-  `session_transition` the session's full current state follows as a new item, or the refused body without its nulls
-  (`sync.resync`), so a refusal never leaves the hub's state wrong for good.
+  `session_transition` the session's full current state follows as a new item, or a refused final one without its nulls
+  (`sync.resync`), so a refusal never leaves the hub's state wrong for good. The same follows a `replayed` one that
+  names a null: the answer that got lost may have been a refusal.
 - The answer to a session's `vm_ready` releases or ends the start that waits for it (`sync.confirm`, ADR-2928).
 - `409 origin_seq_gap` rewinds to `detail.expected` and resends from there. When the outbox no longer holds
   `expected` (a hub restored from an export older than the retention of acknowledged items, KOR-10) and the hub's
@@ -218,6 +223,8 @@ class Pusher:
         self._last_start: float | None = None
         # the position the hub acknowledged that the store does not have yet (`run`; module docstring)
         self._acked: int | None = None
+        # session -> (its transition, the hub's answer) that a new item follows; stored with `_acked`, never without
+        self._follow_ups: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         # (scope, scope_id) -> clock time the waiting queue was last logged
         self._waiting_logged: dict[tuple[str, str], float] = {}
 
@@ -314,6 +321,8 @@ class Pusher:
         return batch
 
     async def _prepare(self) -> tuple[int, _Batch]:
+        if self._follow_ups:
+            await self._store_acked()  # an earlier try failed: the position never goes without them
         async with self.pool.connection() as conn:
             fatal = await outbox.sync_fatal(conn)
             if fatal is not None:
@@ -345,12 +354,45 @@ class Pusher:
         self._acked = None  # committed with the batch
         return pushed, batch
 
-    async def _store_acked(self) -> None:
-        """Store the acknowledged position now, when one waits for the next push's transaction (module docstring)."""
-        if self._acked is not None:
-            async with self.pool.connection() as conn:
-                await outbox.acknowledge(conn, self._acked)
-            self._acked = None
+    async def _store_acked(self) -> bool:
+        """Store the acknowledged position now, when one waits for the next push's transaction, together with the items
+        that follow from the answer (module docstring); True when an item was written. A store failure keeps both in
+        memory and propagates."""
+        if self._acked is None:
+            return False
+        lines: list[str] = []
+        written = False
+        async with self.pool.connection() as conn:
+            if self._follow_ups:
+                # before the session rows are read: a transition written meanwhile is never followed by an older state
+                await outbox.order_lock(conn)
+            await outbox.acknowledge(conn, self._acked)
+            for session_id, (sent, result) in self._follow_ups.items():
+                line, wrote = await self._follow_up(conn, session_id, sent, result)
+                lines.append(line)
+                written = written or wrote
+        self._acked = None
+        self._follow_ups = {}
+        for line in lines:
+            self.line(line)
+        return written
+
+    async def _follow_up(
+        self, conn: Any, session_id: str, sent: dict[str, Any], result: dict[str, Any]
+    ) -> tuple[str, bool]:
+        """Write what follows the hub's answer to one session's transition (`sync.resync`) in the transaction of the
+        acknowledgement: `(log line, whether an item was written)`. Data that can never be stored (an ID out of form)
+        costs only this session its report, or it would hold the outbox back for good."""
+        try:
+            async with conn.transaction():
+                found = await resync.body(conn, sent, result, self.wall(), self.transition_resets)
+                if found is not None:
+                    await outbox.enqueue(conn, self.storage_key, resync.SESSION_TRANSITION, found)
+        except (psycopg.DataError, ValueError) as error:
+            return f"resync_failed session_id={session_id} error={type(error).__name__}", False
+        if found is None:
+            return f"resync_skipped session_id={session_id}", False
+        return f"resync session_id={session_id} state={_state(found['state'])}", True
 
     async def _rate_limit(self) -> bool:
         """Wait until `min_interval` after the start of the previous push (nothing when that has passed: a push that
@@ -564,7 +606,7 @@ class Pusher:
         # a power cut (HOT-25); only the batch counts as acknowledged
         acked = min(acked, last)
         resealed = False
-        refused: dict[str, dict[str, Any]] = {}
+        follow_ups: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
         for result in results:
             seq = _int(result.get("origin_seq")) if isinstance(result, dict) else None
             if seq is None or not first <= seq <= last:
@@ -572,9 +614,12 @@ class Pusher:
             status = result.get("status")
             if status not in STATUSES or (status == "reseal" and seq != acked + 1):
                 raise HubTransportError("response_invalid")
-            self._confirm(batch.wire[seq - first], result)
+            entry = batch.wire[seq - first]
+            self._confirm(entry, result)
+            if entry["item_kind"] == resync.SESSION_TRANSITION and seq <= acked:
+                self._keep(follow_ups, entry["body"], result)
             if status == "rejected":
-                self._rejected(seq, batch.wire[seq - first], result, refused)
+                self._rejected(seq, entry, result)
             elif status == "reseal" and seq in batch.epochs:
                 self.reseal[seq] = batch.epochs[seq]
                 resealed = True
@@ -583,10 +628,8 @@ class Pusher:
             # the hub stored something of this process: a later conflict is real; single items end
             self.conflict_repairable = self.probe = False
         self._acked = acked if acked > pushed else None
-        reported = False
-        if refused:
-            await self._store_acked()
-            reported = await self._resync(refused)
+        self._follow_ups = follow_ups
+        reported = await self._store_acked() if follow_ups else False
         more = resealed or reported or (acked > pushed and batch.waiting is None)
         return PushOutcome(sent=len(batch.wire), acked_through=acked, more=more)
 
@@ -596,12 +639,20 @@ class Pusher:
         if entry["item_kind"] == resync.SESSION_TRANSITION and body.get("state") == CONFIRMED_BY:
             self.confirmations.answered(str(body.get("session_id")), str(result["status"]), result.get("state"))
 
-    def _rejected(
-        self, seq: int, entry: dict[str, Any], result: dict[str, Any], refused: dict[str, dict[str, Any]]
+    @staticmethod
+    def _keep(
+        follow_ups: dict[str, tuple[dict[str, Any], dict[str, Any]]], sent: dict[str, Any], result: dict[str, Any]
     ) -> None:
+        """Keep a transition whose answer a new item follows (`sync.resync`): one per session, the newest, except that a
+        final one with a null stays (`resync.body` checks the ID)."""
+        session_id = str(sent.get("session_id"))
+        kept = follow_ups.get(session_id)
+        if resync.follows(sent, result) and (kept is None or not resync.stays(kept[0])):
+            follow_ups[session_id] = (sent, result)
+
+    def _rejected(self, seq: int, entry: dict[str, Any], result: dict[str, Any]) -> None:
         """Log a rejected item with its kind and code - a session transition also with the hub's state (`from`) and
-        the reported one (`to`), states and codes only - raise the alert and keep a refused transition for its
-        session's full state (HOT-44)."""
+        the reported one (`to`), states and codes only - and raise the alert (HOT-44)."""
         self.rejected += 1
         kind = entry["item_kind"]
         error = result.get("error")
@@ -614,33 +665,10 @@ class Pusher:
         hub_state, state = _state(result.get("state")), _state(body.get("state"))
         self.line(f"item_rejected origin_seq={seq} item_kind={kind} error={code} from={hub_state} to={state}")
         self._alert(f"session_transition_rejected origin_seq={seq} from={hub_state} to={state} error={code}")
-        # one report per session (`sync.resync.body` checks the ID)
-        refused[str(body.get("session_id"))] = body
 
     def _alert(self, text: str) -> None:
         self.log.write(f"runner.alert {text}\n")
         self.log.flush()
-
-    async def _resync(self, refused: dict[str, dict[str, Any]]) -> bool:
-        """Report the full current state of every session with a refused transition (`sync.resync`), each in its own
-        transaction after the acknowledgement was committed; True when an item was written. A store failure is
-        logged and leaves the push as it is (the next refusal of the session tries again)."""
-        written = False
-        for session_id, body in refused.items():
-            try:
-                async with self.pool.connection() as conn, conn.transaction():
-                    found = await resync.body(conn, body, self.wall(), self.transition_resets)
-                    if found is not None:
-                        await outbox.enqueue(conn, self.storage_key, resync.SESSION_TRANSITION, found)
-            except (psycopg.Error, ValueError) as error:
-                self.line(f"resync_failed session_id={session_id} error={type(error).__name__}")
-                continue
-            if found is None:
-                self.line(f"resync_skipped session_id={session_id}")
-                continue
-            written = True
-            self.line(f"resync session_id={session_id} state={_state(found['state'])}")
-        return written
 
     # --- loop ----------------------------------------------------------------------------------------------------
 

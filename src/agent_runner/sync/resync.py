@@ -1,4 +1,4 @@
-"""The full current state of a session after the hub refused one of its transitions (HOT-44).
+"""The full current state of a session after the hub refused one of its transitions (HOT-44), or may have refused it.
 
 A `session_transition` the hub refuses (`rejected`, for example `request_invalid` when its state machine does not
 allow the step) leaves the hub with a state the session no longer has: the web shows a wrong state and the task looks
@@ -6,23 +6,32 @@ stuck. The runner therefore reports the session's **full current state** once mo
 `resync: true` behind the items already written. The hub takes it from every state that has not begun to end
 (`agent_hub.sessions.derive.resync_step`), so a refused transition never leaves the hub's state wrong for good.
 
-`body(...)` builds that item from the local row (`runner.session`), in the caller's transaction:
+A hub answers a resent item `replayed`, whatever it answered the first time. For a transition that names null for one
+of `RESET_FIELDS` that may hide a refusal: a hub rolled back to one that takes no null refuses such a transition as a
+whole, also a queued `stopped` or `failed`, which nothing else would report again. `follows` names the answers the
+runner follows up: every refusal, and `replayed` for a transition with a null. At a hub that took the first one the
+follow-up reports the state it has already, which changes nothing.
 
-- a refused body that names null for one of `RESET_FIELDS` and still names the session's current state, a final one
-  included: the same body without those fields and with no `resync` added. A hub rolled back to one that does not take
-  null refuses such a transition as a whole, also a queued `stopped` or `failed`, which nothing else would report
-  again, and before the next device state says so (`RESETS`): what the hub said last does not count here;
-- otherwise nothing for an unknown session, for a refused item that already was such a report (no loop: the hub refused
-  the full state itself, for example because it ends the session; one refused with a null is sent once more without
-  it), and for a session that has ended here (`stopped`, `failed`): its final transition is in the outbox already and
-  the hub takes it from every state that has not ended;
-- the refused body itself with `resync` when it still names the session's current state (its reason, wait and model
-  fields stay as reported); otherwise the current state with the device time now and no reason;
-- null for the model and the agent version only to a hub that takes it (`RESETS`), as in every other transition
-  (`sessions.records.transition_body`), and never in answer to a refused null. So a refusal is answered at most once
-  with a null and the answers end.
+Two refusals look alike by their code (`request_invalid`). One by the state machine names the hub's state of the
+session (`state`), so that hub read the body and takes null. One without a state, of a body with a null, may be about
+the null: what follows names none, whatever the hub said last (`RESETS`), because the device learns of a rollback only
+with its next device state.
 
-Several refusals of one session in a push give one report (`Pusher` keeps the sessions of the push).
+`body(...)` builds the item that follows, in the caller's transaction, which also stores the acknowledgement:
+
+- **a final transition** (`stopped`, `failed`) with a null that was refused for it or is `replayed`: the same body
+  without the null and with no `resync`, which every hub takes from every state that has not ended. Any other one:
+  nothing, the hub ended the session itself;
+- **a full-state report** that was refused or is `replayed` with a null: once more without it. Any other one: nothing
+  (no loop: the hub refused the full state itself, for example because it ends the session);
+- **any other transition**: the session's current state from its row, with `resync`. While the refused body still names
+  that state its time, reason and wait stay as reported; otherwise, and after `replayed`, it goes with the device time
+  now and no reason. Model, access, version, conversation and VM are the present ones (`sessions.records.state_body`),
+  never those of the refused body when the session knows them. Nothing for a session unknown or ended here: its final
+  transition is in the outbox already.
+
+Null is named only to a hub that takes it (`RESETS`), and never in answer to a transition whose null may be the reason.
+So one transition is followed by at most two reports, the second without a null, and the answers end.
 """
 
 from __future__ import annotations
@@ -33,6 +42,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from agent_runner.sessions import records
+
 SESSION_TRANSITION = "session_transition"
 FINAL = frozenset({"stopped", "failed"})
 RESETS = "transition_resets"
@@ -40,6 +51,10 @@ RESETS = "transition_resets"
 `session_transition` means "none any more"; a field left out always means "unchanged". A hub that does not send it
 refuses such a transition (`request_invalid`), so the runner leaves the fields out for it."""
 RESET_FIELDS = ("agent_version", "model_id")
+REPLAYED = "replayed"
+REJECTED = "rejected"
+SCHEMA_REFUSAL = "request_invalid"
+"""The code of a body the hub cannot read; its state machine refuses with the same code and names its `state`."""
 
 
 def time_text(seconds: float) -> str:
@@ -53,39 +68,53 @@ def without_nulls(found: Mapping[str, Any]) -> dict[str, Any]:
     return {name: value for name, value in found.items() if value is not None or name not in RESET_FIELDS}
 
 
+def names_null(sent: Mapping[str, Any]) -> bool:
+    """Whether a transition says that the session has no model or no version any more."""
+    return any(name in sent and sent[name] is None for name in RESET_FIELDS)
+
+
+def follows(sent: Mapping[str, Any], result: Mapping[str, Any]) -> bool:
+    """Whether the hub's answer to a `session_transition` is followed up (module docstring)."""
+    return result.get("status") == REJECTED or (result.get("status") == REPLAYED and names_null(sent))
+
+
+def stays(sent: Mapping[str, Any]) -> bool:
+    """Whether a transition's follow-up is kept when a later item of the same session needs one as well: a final one
+    with a null is the only word of the session's end, and whatever comes behind it reports nothing."""
+    return sent.get("state") in FINAL and names_null(sent)
+
+
+def null_in_doubt(sent: Mapping[str, Any], result: Mapping[str, Any]) -> bool:
+    """Whether the hub may have refused the transition for its null (module docstring)."""
+    if not names_null(sent):
+        return False
+    return result.get("status") == REPLAYED or (result.get("error") == SCHEMA_REFUSAL and result.get("state") is None)
+
+
 async def body(
-    conn: AsyncConnection[Any], refused: Mapping[str, Any], wall: float, resets: bool = False
+    conn: AsyncConnection[Any],
+    sent: Mapping[str, Any],
+    result: Mapping[str, Any],
+    wall: float,
+    resets: bool = False,
 ) -> dict[str, Any] | None:
-    """The `session_transition` body that follows the refused one, None when there is nothing to report (module
-    docstring). `resets`: the hub said last that it takes null for `RESET_FIELDS` (`RESETS`)."""
-    session_id = refused.get("session_id")
-    plain = without_nulls(refused)
-    null = len(plain) < len(refused)
-    if not isinstance(session_id, str) or (refused.get("resync") is True and not null):
+    """The `session_transition` body that follows the hub's answer `result` to `sent`, None when there is nothing to
+    report (module docstring). `resets`: the hub said last that it takes null for `RESET_FIELDS` (`RESETS`)."""
+    session_id = sent.get("session_id")
+    doubt = null_in_doubt(sent, result)
+    if not isinstance(session_id, str):
         return None
-    cur = await conn.execute(
-        "SELECT state, vm_id, model_access, model_id, claude_session_id IS NOT NULL FROM runner.session WHERE id = %s",
-        (session_id,),
-    )
-    row = await cur.fetchone()
-    if row is not None and null and refused.get("state") == row[0]:
-        return plain
-    if row is None or row[0] in FINAL:
+    if sent.get("state") in FINAL:
+        return without_nulls(sent) if doubt else None
+    if sent.get("resync") is True and not doubt:
         return None
-    state, vm_id, model_access, model_id, has_claude = row
-    if refused.get("state") == state:
-        found = dict(refused)
-    else:
-        found = {"session_id": session_id, "state": state, "reason": None, "at": time_text(wall)}
-        if model_access is not None:
-            found |= {"model_access": model_access, "model_id": model_id}
-        if has_claude:
-            found["claude_session_id_present"] = True
-        if "agent_version" in refused:
-            found["agent_version"] = refused["agent_version"]
-    if null or not resets:
-        found = without_nulls(found)
-    if vm_id is not None:
-        found["vm_id"] = vm_id
+    session = await records.get(conn, session_id)
+    if session is None or session.state in FINAL:
+        return None
+    now = time_text(wall)
+    found = await records.state_body(conn, session, session.state, None, at=now, resets=resets and not doubt)
+    if sent.get("state") == session.state and result.get("status") != REPLAYED:
+        reported = {name: value for name, value in without_nulls(sent).items() if name not in found}
+        found |= {**reported, "at": sent.get("at", now), "reason": sent.get("reason")}
     found["resync"] = True
     return found

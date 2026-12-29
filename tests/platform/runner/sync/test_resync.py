@@ -9,8 +9,9 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_runner.subscription_kinds import SUBSCRIPTIONS
-from agent_runner.sync import push, resync
+from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
+from agent_runner.sync import outbox, push, resync
+from agent_runner.sync.http import HubTransportError
 from tests.platform.kind_cases import each_kind
 
 from .conftest import Env, Harness, run, uuid
@@ -18,6 +19,7 @@ from .test_push import METRICS, adopt
 
 VM = "vm-0a1b2c3d"
 AT = "2026-12-01T12:00:00.000Z"
+REFUSED = {"status": "rejected", "error": "request_invalid"}
 
 
 async def add_session(env: Env, state: str, **columns: Any) -> str:
@@ -76,7 +78,8 @@ def test_a_refused_transition_is_logged_alerted_counted_and_followed_by_the_full
 
 def test_a_session_that_moved_on_reports_its_current_state_once(harness: Harness) -> None:
     """Two refused transitions of one session in one push give one report: the state the session has now, with the
-    device time and its model, VM and conversation fields; the hub that names no state is logged `unknown`."""
+    device time and its model, VM and conversation fields, without the version only the refused one knew; the hub that
+    names no state is logged `unknown`."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -100,7 +103,6 @@ def test_a_session_that_moved_on_reports_its_current_state_once(harness: Harness
                 "model_access": "platform",
                 "model_id": "m-1",
                 "claude_session_id_present": True,
-                "agent_version": "2.1.0",
                 "vm_id": VM,
                 "resync": True,
             }
@@ -135,23 +137,22 @@ def test_no_report_for_a_refused_report_an_ended_or_an_unknown_session(harness: 
     run(body)
 
 
-def test_a_store_failure_of_the_report_is_logged_and_the_push_goes_on(
-    harness: Harness, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    async def failing(*_args: Any) -> None:
-        raise psycopg.OperationalError("store gone")
+def test_data_that_can_never_be_stored_costs_only_its_own_report(harness: Harness) -> None:
+    """An ID the store refuses would fail again with every try: the position is stored, the other session reports."""
 
     async def body() -> None:
         async with harness.env() as env:
             await adopt(env)
             session_id = await add_session(env, "idle")
             refuse_transitions(env)
-            await env.enqueue("session_transition", transition(session_id, "suspended"))
+            for named in ("no-session", session_id):
+                await env.enqueue("session_transition", transition(named, "suspended"))
             await env.sync.pusher.drain()
-            assert f"runner.sync resync_failed session_id={session_id} error=OperationalError\n" in env.log()
-            assert len(env.hub.items()) == 1
+            env.hub.violations = [found for found in env.hub.violations if "session_id" not in found]
+            assert "runner.sync resync_failed session_id=no-session error=InvalidTextRepresentation\n" in env.log()
+            assert [item["body"]["state"] for item in env.hub.items()] == ["suspended", "suspended", "idle"]
+            assert await position(env) == 3
 
-    monkeypatch.setattr(resync, "body", failing)
     run(body)
 
 
@@ -186,10 +187,10 @@ def test_the_full_state_names_null_only_to_a_hub_that_takes_it(harness: Harness)
             session_id = await add_session(env, "idle", model_access="api_key", model_id=None)
             refused = transition(session_id, "working", model_access="api_key")
             async with env.pool.connection() as conn:
-                taken = await resync.body(conn, refused, env.wall(), True)
-                older = await resync.body(conn, refused, env.wall())
+                taken = await resync.body(conn, refused, REFUSED, env.wall(), True)
+                older = await resync.body(conn, refused, REFUSED, env.wall())
             assert older is not None
-            assert taken == {**older, "model_id": None}  # the refused transition did not know the version
+            assert taken == {**older, "model_id": None}  # no golden image yet, so no version is known
             assert not set(resync.RESET_FIELDS) & set(older)
             assert (older["state"], older["model_access"], older["resync"]) == ("idle", "api_key", True)
 
@@ -204,10 +205,53 @@ def fields_of(subscription_kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
     return {**known, "model_id": None, **({"agent_version": None} if further else {})}, known
 
 
-async def rolled_back(env: Env, *, refuse_steps: bool = False) -> None:
+async def on_its_golden(env: Env, subscription_kind: str, state: str) -> str:
+    """A session of the kind on its program's default model, in a VM whose golden image has the versions of
+    `fields_of`: one for the first program, none for a further one."""
+    async with env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.golden (version, lima_name, claude_version, guest_version, image_digest, state)"
+            " VALUES ('g-1', 'golden-1', '2.1.330', '0.1.0', 'sha256:x', 'ready') ON CONFLICT DO NOTHING"
+        )
+        await conn.execute(
+            "INSERT INTO runner.vm (id, lima_name, golden_version, state, control_token_hash, cpus, memory_mib)"
+            " VALUES (%s, 'vm-1', 'g-1', 'running', 'x', 1, 1024) ON CONFLICT DO NOTHING",
+            (VM,),
+        )
+    program = BY_KIND[subscription_kind].program
+    return await add_session(env, state, vm_id=VM, model_access="subscription", agent_program=program)
+
+
+async def position(env: Env) -> int | None:
+    """The position the hub acknowledged, as stored."""
+    async with env.pool.connection() as conn:
+        return await outbox.pushed_origin_seq(conn)
+
+
+def restarted(env: Env) -> push.Pusher:
+    """The push loop of a new process on the same store: nothing the old one kept in memory is left."""
+    old = env.sync.pusher
+    fresh = push.Pusher(
+        pool=env.pool,
+        client=old.client,
+        storage_key=old.storage_key,
+        sealer=old.sealer,
+        log=old.log,
+        clock=env.clock,
+        sleep=env.clock.sleep,
+        wall=env.wall,
+        hedge_min=None,
+    )
+    fresh.transition_resets = old.transition_resets
+    return fresh
+
+
+async def rolled_back(env: Env, *, refuse_steps: bool = False, known: bool = False) -> None:
     """The hub said that it takes null and was rolled back since: it refuses every transition with a null, and the
-    device has not read its device state yet. `refuse_steps`: also every transition that is no full-state report."""
-    await adopt(env)
+    device has not read its device state yet. `refuse_steps`: also every transition that is no full-state report.
+    `known`: the position is known already."""
+    if not known:
+        await adopt(env)
     env.sync.take({resync.RESETS: True})
 
     def reject(item: dict[str, Any]) -> str | None:
@@ -231,8 +275,9 @@ def test_a_refused_null_goes_again_without_it_before_the_next_device_state(
     harness: Harness, subscription_kind: str, state: str
 ) -> None:
     """A hub rolled back to one that takes no null refuses the whole transition. A final one is never reported by
-    anything else, so without its repetition the hub would keep the session open for good; a live session's report
-    would repeat the null, since the device still believes that the hub takes it."""
+    anything else, so without its repetition the hub would keep the session open for good; a live session's full state
+    goes without the null as well, although the device still believes that the hub takes it."""
+    report = {} if state in resync.FINAL else {"resync": True}
     sent, known = fields_of(subscription_kind)
 
     async def body() -> None:
@@ -246,7 +291,7 @@ def test_a_refused_null_goes_again_without_it_before_the_next_device_state(
             assert env.sync.transition_resets is True
             assert [item["body"] for item in env.hub.items()] == [
                 transition(session_id, state, reason, vm_id=VM, **sent),
-                transition(session_id, state, reason, vm_id=VM, **known),
+                transition(session_id, state, reason, vm_id=VM, **known, **report),
             ]
             assert env.sync.pusher.rejected == 1
 
@@ -264,13 +309,13 @@ def test_a_refused_null_of_a_session_that_moved_on_is_followed_by_its_current_st
     async def body() -> None:
         async with harness.env() as env:
             await rolled_back(env)
-            live = await add_session(env, "idle", model_access="subscription")
-            ended = await add_session(env, "stopped", model_access="subscription")
+            live = await on_its_golden(env, subscription_kind, "idle")
+            ended = await on_its_golden(env, subscription_kind, "stopped")
             for session_id in (live, ended):
                 await env.enqueue("session_transition", transition(session_id, "working", **sent))
             await env.sync.pusher.drain()
             set_nulls_aside(env)
-            now = {"at": resync.time_text(env.wall()), "resync": True}
+            now = {"at": resync.time_text(env.wall()), "vm_id": VM, "resync": True}
             (_first, _second, report) = [item["body"] for item in env.hub.items()]
             assert report == {**transition(live, "idle"), **known, **now}
             assert f"runner.sync resync_skipped session_id={ended}\n" in env.log()
@@ -321,13 +366,196 @@ def test_a_refused_report_that_named_null_goes_once_more_without_it(harness: Har
             assert (report["model_id"], report["resync"]) == (None, True)
             assert again == {name: value for name, value in report.items() if name != "model_id"}
             async with env.pool.connection() as conn:
-                assert await resync.body(conn, again, env.wall(), True) is None
+                assert await resync.body(conn, again, REFUSED, env.wall(), True) is None
 
     run(body)
 
 
 def test_a_refused_body_without_a_session_id_has_nothing_to_report() -> None:
     async def body() -> None:
-        assert await resync.body(None, {"state": "idle"}, 0.0) is None  # type: ignore[arg-type]
+        assert await resync.body(None, {"state": "idle"}, REFUSED, 0.0) is None  # type: ignore[arg-type]
+
+    run(body)
+
+
+ENDS = pytest.mark.parametrize(("state", "reason"), [("stopped", None), ("failed", "agent_exited")])
+
+
+@each_kind()
+@ENDS
+@pytest.mark.parametrize("accepts", [False, True], ids=["refusing-hub", "accepting-hub"])
+def test_a_final_state_whose_answer_was_lost_goes_once_more_without_the_null(
+    harness: Harness, subscription_kind: str, state: str, reason: str | None, accepts: bool
+) -> None:
+    """The resent item is answered `replayed`, which does not say whether the hub refused it. The same end follows
+    once, without the null and without `resync`: a hub that refused the first one learns of the end, one that took it
+    is told the state it has. Neither is asked a third time."""
+    sent, known = fields_of(subscription_kind)
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await rolled_back(env)
+            if accepts:
+                env.hub.reject = lambda item: None
+            session_id = await on_its_golden(env, subscription_kind, state)
+            await env.enqueue("session_transition", transition(session_id, state, reason, vm_id=VM, **sent))
+            env.hub.tamper = ["unsigned"]  # the hub stored the item, its answer does not arrive
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.drain()
+            await env.sync.pusher.drain()
+            await env.sync.pusher.drain()
+            set_nulls_aside(env)
+            assert [item["body"] for item in env.hub.items()] == [
+                transition(session_id, state, reason, vm_id=VM, **sent),
+                transition(session_id, state, reason, vm_id=VM, **known),
+            ]
+            assert env.sync.pusher.rejected == 0  # the refusal itself never arrived
+
+    run(body)
+
+
+@each_kind()
+@pytest.mark.parametrize("moved", [False, True], ids=["same-state", "moved-on"])
+def test_a_live_state_whose_answer_was_lost_is_followed_by_the_present_one(
+    harness: Harness, subscription_kind: str, moved: bool
+) -> None:
+    """The reason of the first one is not repeated: a hub that took it would begin that wait anew."""
+    sent, known = fields_of(subscription_kind)
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await rolled_back(env)
+            session_id = await on_its_golden(env, subscription_kind, "idle" if moved else "suspended")
+            await env.enqueue("session_transition", transition(session_id, "suspended", "credit_exhausted", **sent))
+            env.hub.tamper = ["unsigned"]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.drain()
+            await env.sync.pusher.drain()
+            set_nulls_aside(env)
+            (_lost, report) = [item["body"] for item in env.hub.items()]
+            now = {"at": resync.time_text(env.wall()), "vm_id": VM, "resync": True}
+            assert report == {**transition(session_id, "idle" if moved else "suspended"), **known, **now}
+
+    run(body)
+
+
+def test_a_replayed_transition_without_a_null_is_followed_by_nothing(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            session_id = await add_session(env, "stopped")
+            await env.enqueue("session_transition", transition(session_id, "stopped"))
+            env.hub.tamper = ["unsigned"]
+            with pytest.raises(HubTransportError):
+                await env.sync.pusher.drain()
+            await env.sync.pusher.drain()
+            assert (len(env.hub.items()), await position(env)) == (1, 1)
+            assert "resync" not in env.log()
+
+    run(body)
+
+
+@each_kind()
+@ENDS
+@pytest.mark.parametrize("restart", [False, True], ids=["same-process", "restarted"])
+def test_the_acknowledgement_is_never_stored_without_the_final_state_that_follows(
+    harness: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    subscription_kind: str,
+    state: str,
+    reason: str | None,
+    restart: bool,
+) -> None:
+    """The store fails between the two: neither is stored. The same process stores both with its next push; a new one
+    sends the item again and takes the way of a lost answer."""
+    sent, known = fields_of(subscription_kind)
+
+    async def failing(*_args: Any, **_options: Any) -> int:
+        raise psycopg.OperationalError("store gone")
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await rolled_back(env)
+            session_id = await on_its_golden(env, subscription_kind, state)
+            await env.enqueue("session_transition", transition(session_id, state, reason, vm_id=VM, **sent))
+            with monkeypatch.context() as patch:
+                patch.setattr(outbox, "enqueue", failing)
+                with pytest.raises(psycopg.OperationalError):
+                    await env.sync.pusher.drain()
+            assert await position(env) == 0
+            await (restarted(env) if restart else env.sync.pusher).drain()
+            set_nulls_aside(env)
+            assert [item["body"] for item in env.hub.items()] == [
+                transition(session_id, state, reason, vm_id=VM, **sent),
+                transition(session_id, state, reason, vm_id=VM, **known),
+            ]
+            assert await position(env) == 2
+
+    run(body)
+
+
+@each_kind()
+def test_a_later_refusal_does_not_replace_the_final_state(harness: Harness, subscription_kind: str) -> None:
+    """Behind the end waits another item of the session, refused by the state machine in the same push."""
+    sent, known = fields_of(subscription_kind)
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await rolled_back(env)
+            env.hub.reject = lambda item: "request_invalid" if item["origin_seq"] < 3 else None
+            env.hub.hub_state = lambda item: "working" if item["origin_seq"] == 2 else None
+            session_id = await on_its_golden(env, subscription_kind, "stopped")
+            await env.enqueue("session_transition", transition(session_id, "stopped", **sent))
+            await env.enqueue("session_transition", transition(session_id, "stopped"))
+            await env.sync.pusher.drain()
+            set_nulls_aside(env)
+            assert [item["body"] for item in env.hub.items()][2:] == [transition(session_id, "stopped", **known)]
+
+    run(body)
+
+
+@each_kind()
+@pytest.mark.parametrize("moved", [False, True], ids=["same-state", "moved-on"])
+def test_a_refusal_by_the_state_machine_keeps_the_resets_and_takes_the_present_version(
+    harness: Harness, subscription_kind: str, moved: bool
+) -> None:
+    """The hub names its state, so it read the body: null stays "none any more". The refused transition still named a
+    model and a version the session no longer has; the report names what the session has now."""
+    present, _known = fields_of(subscription_kind)
+    old = {"model_access": "subscription", "model_id": "model-before", "agent_version": "0.9.0"}
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            env.sync.take({resync.RESETS: True})
+            refuse_transitions(env)
+            session_id = await on_its_golden(env, subscription_kind, "idle" if moved else "suspended")
+            await env.enqueue("session_transition", transition(session_id, "suspended", "credit_exhausted", **old))
+            await env.sync.pusher.drain()
+            (_refused, report) = [item["body"] for item in env.hub.items()]
+            told = {"at": resync.time_text(env.wall())} if moved else {"reason": "credit_exhausted"}
+            expected = transition(session_id, "idle" if moved else "suspended")
+            assert report == {**expected, **present, **told, "vm_id": VM, "resync": True}
+
+    run(body)
+
+
+@each_kind()
+def test_a_null_the_state_machine_refused_with_goes_again_as_null(harness: Harness, subscription_kind: str) -> None:
+    present, _known = fields_of(subscription_kind)
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            env.sync.take({resync.RESETS: True})
+            refuse_transitions(env)
+            live = await on_its_golden(env, subscription_kind, "suspended")
+            ended = await on_its_golden(env, subscription_kind, "stopped")
+            await env.enqueue("session_transition", transition(live, "suspended", **present))
+            await env.enqueue("session_transition", transition(ended, "stopped", **present))
+            await env.sync.pusher.drain()
+            (_first, _second, report) = [item["body"] for item in env.hub.items()]
+            assert report == {**transition(live, "suspended"), **present, "vm_id": VM, "resync": True}
+            assert f"runner.sync resync_skipped session_id={ended}\n" in env.log()  # the hub ended it itself
 
     run(body)
