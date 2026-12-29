@@ -1,7 +1,0 @@
-4e0d0898,2026-12-29T16:17:43.741Z,3.5,,GET /v1/device/ci-starts
-4e0d0898,2026-12-29T16:19:03.157Z,12.5,,GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records
-4e0d0898,2026-12-29T16:16:41.433Z,4.0,,GET /v1/workgroups/{wg}/ci-starts
-4e0d0898,2026-12-29T16:18:51.224Z,5.7,,POST /v1/device/ci-starts/{start}
-4e0d0898,2026-12-29T16:14:28.650Z,6.5,,POST /v1/device/operations
-4e0d0898,2026-12-29T16:19:19.032Z,13.3,,POST /v1/device/pr-involvement
-4e0d0898,2026-12-29T16:15:23.148Z,10.7,,POST /v1/workgroups/{wg}/ci-starts
