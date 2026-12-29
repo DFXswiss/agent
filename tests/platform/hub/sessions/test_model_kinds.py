@@ -135,22 +135,27 @@ def _rule(
     *releases: Release,
     admin_on: bool | None = False,
     opening: frozenset[str] = frozenset({ORG, POOLED}),
+    others: frozenset[str] = frozenset({ORG, POOLED}),
     platforms: frozenset[str] = frozenset({POOLED}),
     only: dict[UUID, bool] | None = None,
     refused: tuple[UUID, ...] = (),
     judged: list[Any] | None = None,
 ) -> list[Any]:
     """The release rule answers `releases`, the private organization `ORG` is served for `ADMINED` while the switch is
-    on; None: before the first binding. The organizations `opening` have a device that opens a person's released record
-    of the second program, those of `platforms` a platform device. `only`: the sessions whose task is restricted to one
+    on; None: before the first binding. The organizations `platforms` have a platform device, those of `others` another
+    one; the devices of the organizations `opening` open a person's released record of the second program. `only`: the sessions whose task is restricted to one
     device, each with whether that is a platform device; the hub verifies every record but `refused`, and `judged` gets
     each read of the verdicts: the records and the platform's state. Every read of the rule: its organizations, the
     platform's state and the kinds."""
     asked: list[Any] = []
 
-    def taking_further(_connection: Any, orgs: set[str], feature: str | None, *, platform: bool = False) -> set[str]:
-        assert feature == PROGRAM_PERSONAL or (feature is None and platform)
-        return set(orgs) & (platforms if platform else opening)
+    def taking_further(
+        _connection: Any, orgs: set[str], feature: str | None, *, platform: bool, elsewhere: bool
+    ) -> set[str]:
+        assert feature in (PROGRAM_PERSONAL, None)
+        assert elsewhere is not platform  # each verdict asks for a device of its own kind
+        there = platforms if platform else others
+        return set(orgs) & (there if feature is None else there & opening)
 
     def released_in(_connection: Any, orgs: list[str], platform: Any, *, kinds: list[str]) -> list[Release]:
         asked.append((orgs, platform, kinds))
@@ -277,6 +282,33 @@ def test_the_operators_pool_counts_only_while_the_organization_has_a_platform_de
     connection: Any = _Records((pooled, pooled), (both, both), kind=subscription_kind)
     waiting = {session: _waiting(POOLED, frozenset({subscription_kind})) for session in (pooled, both)}
     assert model_kinds.released(connection, waiting) == ({pooled, both} if on_platform else {both})
+
+
+@each_kind()
+@pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
+@pytest.mark.parametrize("devices", ["platform", "other", "both"])
+def test_a_verdict_counts_only_while_the_organization_has_a_device_it_is_for(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str, devices: str, there: bool
+) -> None:
+    """A record that verifies only with the platform state counts for a platform device alone, one that verifies only
+    without it for every other device alone: without such a device no attempt could open it."""
+    record, has = uuid4(), frozenset({ORG})
+    _rule(
+        monkeypatch,
+        _release(record, ORG, kind=subscription_kind),
+        platforms=has if devices != "other" else frozenset(),
+        others=has if devices != "platform" else frozenset(),
+    )
+
+    def of_records(_connection: Any, records: Any, platform: Any, *, kinds: Any) -> dict[UUID, str]:
+        state = verdict.VERIFIED if (platform is not None) is there else verdict.UNVERIFIABLE
+        return {record: state for record, _owner in records}
+
+    monkeypatch.setattr(verdict, "of_records", of_records)
+    connection: Any = _Records((record, record), kind=subscription_kind)
+    waiting = {record: _waiting(kinds=frozenset({subscription_kind}))}
+    matched = devices == "both" or (devices == "platform") is there
+    assert model_kinds.released(connection, waiting) == ({record} if matched else set())
 
 
 @each_kind()
