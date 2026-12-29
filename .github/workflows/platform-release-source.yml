@@ -12,7 +12,7 @@
 # that branch. GitHub does not evaluate the check run of a dispatched run for a required check, so a dispatched run
 # reports its result in its last step as the commit status `release source branch` on the commit it checked, which the
 # rulesets of staging and main evaluate (integration 15368, GitHub Actions, as for the status `release gate`); a
-# `pull_request` run reports through its check run alone. Marking the draft ready for review starts no run: the result
+# `pull_request` run reports through its check run alone, but for a replaced head (below). Marking the draft ready for review starts no run: the result
 # of its head stands already. A status belongs to the commit, like a check run, not to one pull request: another pull
 # request with exactly the release head carries the release's own commit, and its own `pull_request` run fails it where
 # GitHub starts one (a check run and a status of one name must both pass).
@@ -21,7 +21,9 @@
 # head repository, head branch, head commit and author. It fails unless the pull request is open, its head is develop
 # or staging of this repository before the base on the release path, the automation opened it, and its head is still
 # the commit this run checks (`HEAD_SHA`: the event's head, or the dispatched commit); a dispatch must also run on the
-# head branch itself. A run whose head moved on fails on its own, older head only; the run of the newer head decides.
+# head branch itself. A run whose head a newer one replaced (the current head contains it) is outdated, not failed
+# (owner, 2026-12-28; addendum of ADR-943): it judges nothing, posts the commit status `release source branch` as
+# `pending` on its own, older head, on either event, and ends without a red result; the run of the newer head decides.
 # Only after the first step passed does the job check out that head without credentials and run the release ancestry
 # check of scripts/release-ancestry.sh from it: GitHub judges a pull request against one merge base, and with two (a
 # criss-cross, for example after staging was recreated from main while releases still went develop -> main) it may
@@ -72,7 +74,7 @@ permissions:
 jobs:
   source:
     name: release source branch
-    # statuses: write for the commit status of a dispatched run (its last step)
+    # statuses: write for the commit status of a dispatched run (its last step) and of a replaced head
     permissions:
       contents: read
       pull-requests: read
@@ -106,10 +108,6 @@ jobs:
           fi
           STATE="${fact[0]}" BASE_REF="${fact[1]}" HEAD_REPO="${fact[2]}" HEAD_REF="${fact[3]}"
           CURRENT_SHA="${fact[4]}" AUTHOR="${fact[5]}"
-          if [ "$STATE" != open ]; then
-            echo "release source: pull request #$PR is $STATE, not open"
-            exit 1
-          fi
           case "$BASE_REF" in
             staging) want=develop ;;
             main) want=staging ;;
@@ -128,13 +126,45 @@ jobs:
             exit 1
           fi
           if [ "$CURRENT_SHA" != "$HEAD_SHA" ]; then
+            # replaced only when the current head contains this commit; any other difference fails
+            relation=$(gh api "repos/$REPO/compare/$HEAD_SHA...$CURRENT_SHA?per_page=1" --jq .status)
+            if [ "$relation" != ahead ]; then
+              echo "release source: this run checks $HEAD_SHA, but the head of #$PR is $CURRENT_SHA, which does not replace it ($relation)"
+              exit 1
+            fi
+            echo "outdated=yes" >> "$GITHUB_OUTPUT"
             echo "release source: this run checks $HEAD_SHA, but the head of #$PR is $CURRENT_SHA now; the run of that head decides"
+            exit 0
+          fi
+          if [ "$STATE" != open ]; then
+            echo "release source: pull request #$PR is $STATE, not open"
             exit 1
           fi
           echo "base=$BASE_REF" >> "$GITHUB_OUTPUT"
           echo "release source: $want -> $BASE_REF of $REPO at $HEAD_SHA, opened by $AUTOMATION"
 
+      # A replaced head is outdated, not failed: `pending` under the required name on that commit, so the green end of
+      # this job never passes for a result, also when the commit becomes a head again. A post that fails fails the job.
+      - name: Show the replaced head as not judged
+        if: steps.source.outputs.outdated == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTEXT: release source branch
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          for try in 1 2 3; do
+            if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state=pending -f context="$CONTEXT" \
+              -f description="outdated: a newer head replaced this one" -f target_url="$url" > /dev/null; then
+              exit 0
+            fi
+            if [ "$try" -lt 3 ]; then sleep 2; fi
+          done
+          echo "::error::the commit status ${CONTEXT} (pending) was not posted"
+          exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.source.outputs.outdated != 'yes'
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
@@ -143,6 +173,7 @@ jobs:
           persist-credentials: false
 
       - name: The head has one merge base with the base branch
+        if: steps.source.outputs.outdated != 'yes'
         env:
           BASE_REF: ${{ steps.source.outputs.base }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -156,7 +187,7 @@ jobs:
       # a commit status of the workflow token. Pinned whole by tests/platform/dispatch_status.py; it runs no code of the
       # head, and a failed post fails the job.
       - name: Report the result of the dispatched run as a commit status
-        if: always() && github.event_name == 'workflow_dispatch'
+        if: always() && steps.source.outputs.outdated != 'yes' && github.event_name == 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           CONTEXT: release source branch

@@ -65,10 +65,10 @@ waiting run.
 GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the `opened` run of `release source branch` waited, and without a newer commit no result stood on the head until a person marked the draft ready for review, which started the check once more.
 So the job dispatches `platform-release-source.yml` on the head branch with the number of each release pull request it opened; the workflow token may start a dispatch, with the permission `actions: write`.
 A dispatch that fails fails the run, after the other pair, and the run names how to start the check by hand.
-The dispatched run reads the facts of the pull request fresh from GitHub and fails when the pull request's head is no longer the commit it checks.
+The dispatched run reads the facts of the pull request fresh from GitHub and judges nothing when a newer head replaced the commit it checks (the next addendum).
 GitHub does not evaluate the check run of a `workflow_dispatch` run for a required check, even a green one on the head (GitHub's "Troubleshooting required status checks", section "Checks from some workflow jobs are not evaluated").
 So the dispatched run posts its result in its last step as the commit status `release source branch` on the commit it checked: `success` only when every step before passed, `failure` otherwise, `error` when the run was cancelled.
-The rulesets of `staging` and `main` require that context from GitHub Actions (integration 15368), which a status of the workflow token is, as for the status `release gate`; a `pull_request` run posts nothing and reports through its check run.
+The rulesets of `staging` and `main` require that context from GitHub Actions (integration 15368), which a status of the workflow token is, as for the status `release gate`; a `pull_request` run posts nothing for a head it judges and reports through its check run.
 The job holds `statuses: write` for it besides `contents: read` and `pull-requests: read`.
 This amends [ADR-2111](2111-dispatched-runs-report-a-commit-status.md) point 6 for this one status: its context is the required check's name on purpose, and the step is the pinned final step of ADR-2111, pinned in `tests/platform/dispatch_status.py`.
 A status, like a check run, belongs to the commit; where a check run and a status of the required name both stand on a head, GitHub requires both to pass.
@@ -77,3 +77,19 @@ No action is added: the dispatch is one more `gh` call of the same step, and the
 
 Amended on 2026-12-28: the job also dispatches `platform-release-gate.yml` on `staging` for the pull request `staging` -> `main` it opened, for the same reason, and opens that pull request ready, not as a draft ([ADR-1821](1821-one-step-production-release-of-dfxswiss-agent.md) section 15).
 Each of the two starts that fails fails the run, after both were tried, and the run names each start by hand.
+
+## Addendum of 2026-12-29: a run for a replaced head is outdated, not failed
+
+A merge into `develop` replaces the head of the open release pull request while the run of the head before it may still wait for a runner.
+That run failed then: five times between 23:26 and 00:14 UTC in the night to 2026-12-29 (for example run 52415198498 on 6d6b01e6, #4115), and commits of `develop` looked red although nothing was wrong.
+The owner's requirement of 2026-12-28 that outdated heads are cancelled automatically ([ADR-957](957-fewer-ci-runs-per-head.md)) holds for them too: such a run has no result, and it is not red.
+
+1. When the head of the pull request is another commit that contains the one the run checks, the run is outdated: it checks out nothing, judges nothing and ends without a red result.
+   It says so also when that pull request is merged or closed by then.
+2. It posts the commit status `release source branch` as `pending` on its own, older head, on either event, and fails when it cannot post it.
+   So its green check run never passes for a result: where a check run and a status of the required name both stand on a head, both must pass, and for the hub a `pending` status is not green.
+   When that commit becomes the head of a release pull request again, the status holds the merge until a dispatched run judges it.
+3. Every other refusal stays red: another base, head branch, repository or author, a dispatch on another branch, a closed pull request at the same head, an incomplete answer, and a head that does not contain the commit the run checks.
+
+Rejected: a concurrency group that cancels the older run, because the hub and GitHub show a cancelled check run as red, and the group also cancelled runs of the current head (#1997, #2001).
+Rejected: a skipped job or a green end alone, because GitHub takes both as passed for a required check.

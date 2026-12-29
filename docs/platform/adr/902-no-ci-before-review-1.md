@@ -367,7 +367,7 @@ The CI controller uses the guard's count, which compares numeric user IDs, so it
    gated or skipped, the required job would report success and let such a pull request pass into STG or production.
    Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
    GitHub holds the `pull_request` run of a pull request the workflow token opened until a person approves it, so the release automation starts the check right after it opened a release pull request, by a dispatch on the head branch with the pull request's number;
-   the dispatched run fails when the pull request's head is no longer the commit it checks.
+   a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source branch` as `pending` on its older head and ends without a red result, and only the run of the current head decides.
    GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` evaluate.
    Marking a release pull request ready for review starts no run of the check: the result of its head stands already.
 2. `platform-guest-linux.yml` has no group of its own: `platform-runner` calls it (a called workflow runs in the
