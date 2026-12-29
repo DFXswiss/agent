@@ -247,11 +247,12 @@ async def child_model(env: SessionEnv, desired: Desired) -> Desired:
     model. That is the model the hub decided for it, kept with its first instruction
     (`instructions.requested_model`): the request's own, or the one the hub put in its place (the base's model of
     Review 2, ADR-1882 amendment of 2026-12-23), never the request's when the hub decided another; for a child started
-    before the start kept it, its request's `model_id` (HOT-31, ADR-641 section 2). One that asked for none keeps what
-    `desired_of` found: the task's model as a required
-    model (ADR-641 section 2), else its parent's model for a child whose parent runs on another device (ADR-631 section
-    7), or the owner's default - and the binding the hub lists, for such a child its parent's (ADR-791 section 2;
-    `requested` drops it for a child with a model of its own)."""
+    before the start kept it, its request's `model_id` (HOT-31, ADR-641 section 2). Where the hub named no model for it,
+    the start kept the empty text: the program's default, so the request's model never comes back and the child keeps
+    what `desired_of` found, no model of its own. One that asked for none keeps what `desired_of` found too: the task's
+    model as a required model (ADR-641 section 2), else its parent's model for a child whose parent runs on another
+    device (ADR-631 section 7), or the owner's default - and the binding the hub lists, for such a child its parent's
+    (ADR-791 section 2; `requested` drops it for a child with a model of its own)."""
     if desired.depth == 0:
         return desired
     entry = _own_entry(env, desired.session_id, (desired.task_id, desired.org_id, desired.wg_id))

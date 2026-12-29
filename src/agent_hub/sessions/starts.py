@@ -15,7 +15,7 @@ and the pins of a person (a pinned task is listed first).
   card) its listed tasks - distinct task IDs, never main sessions - and per group its tasks (`groups` null while a
   task of the creator has no group), null in a cut read (`more` or `sessions_cut`); `sessions` lists the sessions of
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
-  (with its name in the model catalog, `rows.model_label`) and start time (`start_session`), at most `SESSIONS_MAX`,
+  (with its name, `agent_hub.models.names`) and start time (`start_session`), at most `SESSIONS_MAX`,
   taken task by task in the order of the list, so a cut (`sessions_cut`) leaves out the sessions of the last tasks,
   never of the pinned or most active ones.
   `limit` lists fewer tasks (1 to `TASKS_MAX`, the default) and `before`, the `next_before` of the page before, the
@@ -69,6 +69,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.device.tasks import CURSOR_MAX, EPOCH
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.models.names import label_sql
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.taskstate import Actor, audit
@@ -95,7 +96,7 @@ GROUP_OF_STATE = {
 """The group of each task state of the design DFX Work (`agent_hub.attention.derive.WORK_STATES`), every one named:
 "Waiting" what needs somebody, "Running", "No agent" (also a paused, a stuck task and one with a result, the words of
 the row's ring) and "Finished"."""
-_SESSION_COLUMNS = "s.id, s.task_id, s.parent_session_id, s.model_id, s.created_at"
+_SESSION_COLUMNS = f"s.id, s.task_id, s.parent_session_id, s.model_id, s.created_at, {label_sql('s.model_id')}"
 _REQUEST = "LEFT JOIN hub.operation o ON o.id = t.request_operation_id"
 """The `person.request` or `task.capture` that captured a task, with the asking session (module docstring)."""
 _CREATOR = (
@@ -107,8 +108,8 @@ _CREATOR = (
 workgroup (`scope_seq` counts per scope, so another scope's events never decide it); not looked up for a captured
 task."""
 _SESSIONS = (
-    "SELECT s.id::text, s.task_id::text, s.parent_session_id::text, s.model_id, s.created_at"
-    " FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
+    "SELECT s.id::text, s.task_id::text, s.parent_session_id::text, s.model_id, s.created_at,"
+    f" {label_sql('s.model_id')} FROM unnest(%s::uuid[]) WITH ORDINALITY AS l(task_id, rank)"
     " JOIN hub.session s ON s.task_id = l.task_id ORDER BY l.rank, s.created_at, s.id LIMIT %s"
 )
 """The sessions of the listed tasks task by task in the order of the list (a cut leaves out the last tasks'); the IDs
@@ -166,13 +167,13 @@ Creator = tuple[UUID, str, UUID | None]
 
 def start_session(row: tuple[Any, ...]) -> dict[str, Any]:
     """A session row (`_SESSION_COLUMNS`) in the API form (`start_session`)."""
-    session_id, task_id, parent, model, created = row
+    session_id, task_id, parent, model, created, label = row
     return {
         "session_id": str(session_id),
         "task_id": str(task_id),
         "parent_session_id": None if parent is None else str(parent),
         "model_id": model,
-        "model_label": rows.model_label(model),
+        "model_label": label,
         "created_at": format_time(created),
     }
 
@@ -330,13 +331,14 @@ def starts(
     by_model: list[Any]
     if cut:
         by_model = connection.execute(
-            "SELECT s.model_id, count(*) FROM hub.session s WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.model_id",
+            f"SELECT s.model_id, {label_sql('s.model_id')}, count(*) FROM hub.session s"
+            " WHERE s.task_id = ANY(%s::uuid[]) GROUP BY s.model_id",
             (listed,),
         ).fetchall()
     else:
-        by_model = list(Counter(row[3] for row in taken).items())
+        by_model = [(*named, count) for named, count in Counter((row[3], row[5]) for row in taken).items()]
     models = sorted(
-        ({"model": m, "model_label": rows.model_label(m), "count": int(count)} for m, count in by_model),
+        ({"model": m, "model_label": label, "count": int(count)} for m, label, count in by_model),
         key=lambda item: (-item["count"], item["model"] or ""),
     )
     tasks = [

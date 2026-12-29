@@ -13,6 +13,7 @@
 // without a valid organization, workgroup or link finds nobody.
 import '../../core/i18n/lazy/pulls';
 import { useCallback, useMemo } from 'react';
+import { rowModel } from '../../core/chat/claude';
 import { type PullRef, pullLabel } from '../../core/pulls/address';
 import { deepLinkPath, EPOCH_KEY, TAG_KEY } from '../../core/pulls/deeplink';
 import { type Involvement, linkPlace, readInvolvement, type Target } from '../../core/pulls/involvement';
@@ -90,7 +91,11 @@ function InvolvedList({ org, wg, target, held, title: heading, back }: ListProps
       getKey={involvedKey}
       Row={InvolvedRow}
       rowAttributes={involvedAttributes}
-      text={(item) => [title(item), ...item.task.sessions.map((session) => session.modelId ?? '')].join(' ')}
+      text={(item) =>
+        [title(item), ...item.task.sessions.map((session) => `${rowModel(session, '')} ${session.modelId ?? ''}`)].join(
+          ' ',
+        )
+      }
       searchLabel={t('pulls.involved.all.search')}
       searchPlaceholder={t('pulls.involved.all.search')}
       ready={read.status === 'ready'}

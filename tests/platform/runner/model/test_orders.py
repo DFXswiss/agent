@@ -3233,9 +3233,10 @@ def test_a_subagent_runs_on_the_tasks_model_unless_it_names_its_own(store_dsn: s
         answered(5, on_entry("b"), orders.ChildModel(OPUS, False))
         plain = wanted(5)
         assert (plain.model_id_pref, plain.model_required) == (OPUS, False)
-        # neither the request, the task nor the owner names a model: the model its parent runs on, a preference
+        # the hub names no model: its program's default, whatever the request named (ADR-1027 amendment of 2026-12-29)
         answered(6, on_entry("b"), orders.ChildModel(None, False))
-        assert (wanted(6).model_id_pref, wanted(6).model_required) == (SONNET, False)
+        for asked in (None, OPUS):
+            assert (wanted(6, asked).model_id_pref, wanted(6, asked).model_required) == (None, False)
         # once the hub lists the child, its entry there names the model
         found.set_desired(obeying(listed(2, on_entry("b"), model_id_pref=SONNET, model_required=True)))
         assert desired_of(env, row).model_required is True
@@ -3265,10 +3266,11 @@ def test_the_model_of_a_child_is_parsed_strictly_and_kept_with_its_order() -> No
     for wrong in malformed:
         with pytest.raises(ValueError, match="model"):
             orders.parse_model(wrong)
-    # what a child the device state does not list starts on: the decided model, else the fallback as a preference
+    # what a child the device state does not list starts on: what the hub answered, none (the program's default)
+    # included, and only without an answer the fallback as a preference
     assert orders.model_pref(orders.ChildModel(SONNET, True), OPUS) == (SONNET, True)
     assert orders.model_pref(orders.ChildModel(SONNET, False), OPUS) == (SONNET, False)
-    assert orders.model_pref(orders.ChildModel(None, True), OPUS) == (OPUS, False)
+    assert orders.model_pref(orders.ChildModel(None, True), OPUS) == (None, False)
     assert orders.model_pref(None, OPUS) == (OPUS, False)
     assert orders.model_pref(None, None) == (None, False)
     # kept and dropped with the order: by the next answer, with the operation, once the state lists the child, and

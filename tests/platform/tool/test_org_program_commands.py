@@ -23,6 +23,7 @@ from agent_runner.crypto.encoding import body_json, format_time
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.request import open_request
+from tests.platform.kind_cases import own_mailboxes
 
 from .fakes import onelist
 from .test_orgsubs import (  # noqa: F401 - `account` is the fixture
@@ -295,6 +296,19 @@ def test_the_takeover_of_mailboxes_from_the_mail_provider_takes_the_records(rout
     assert kas_mailbox._still_candidate(found, entry, found.org) is not None
     _run(found, "logout", "--id", rid)
     assert routes.opened(rid)["mailbox"] == BOX  # the login's end changes nothing of it
+
+
+@BOTH_KINDS
+def test_the_takeover_reads_a_record_with_any_stored_mailbox(routes: Routes, kind: str) -> None:
+    """None of them stops the others of the organization as a record that does not open; one this version cannot write
+    is no candidate."""
+    found: Any = routes.account
+    boxed = {routes.hold(_of(kind, "boxed@example.com", mailbox=box), kind=kind) for box in own_mailboxes().values()}
+    later = {"pool": False, "orgs": [], "added_later": 1}
+    grown = routes.hold(_of(kind, "later@example.com", use=later), kind=kind)
+    seat = routes.hold(_of(kind, "seat@example.com"), kind=kind)
+    skipped = {entry["id"]: kas_mailbox._skip(entry) for entry in kas_mailbox._org_entries(found, found.org)}
+    assert skipped == {**dict.fromkeys(boxed, "mailbox_present"), grown: "shown_only", seat: None}
 
 
 @pytest.mark.parametrize("kind", [PROGRAM, None])

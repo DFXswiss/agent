@@ -424,9 +424,10 @@ The hub is operated as exactly one process
 - Endpoint: `GET /v1/me/quotas`
   - Right: user
   - Request → Response: → `{quotas,unreadable:{since}|null,providers:[{provider,windows,unreadable:{since}|null,limited:{at,until,readable}|null}]}`:
-    `providers` has one entry per registered kind of subscription (`contracts/subscriptions/kinds.json`), with the same fields for each: the windows of the user's primary record of that kind, since when the provider refuses the reading and the limit that holds now, null once it passed.
+    `providers` has one entry per registered kind of subscription (`contracts/subscriptions/kinds.json`), with the same fields for each: the windows of the user's primary record of that kind, since when the provider refuses the reading - the first refusal in a row, for every kind - and the limit that holds now, null once it passed.
     No windows = "not available" (no subscription, never polled, or the polling device reported `unavailable`).
-    `quotas` (the `quota_snapshot` rows of the user) and `unreadable` are the entry of the one kind whose reading is kept with its owner, for older clients (`agent_hub.models.own_quotas`, contracts/changes/SUBSCRIPTION-DISPLAY-PARITY.md).
+    Once the user deleted the primary record of a kind, its entry has no window and two nulls, wherever its last reading was kept.
+    `quotas` (the `quota_snapshot` rows of the user) and `unreadable` name what is kept with the owner of the one kind whose reading is kept there, also after a deletion, for older clients (`agent_hub.models.own_quotas`, contracts/changes/SUBSCRIPTION-DISPLAY-PARITY.md).
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the windows in `quotas`; `providers` is whole on every page; without them the answer is the whole list as before.
 - Endpoint: `GET /v1/users/{user}/identity` **(ADR-060)**
   - Right: user
@@ -1140,7 +1141,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:read
   - Request → Response: → `{link,involved,truncated,tasks,tasks_truncated}`: who took part in the pull request of the opaque tag - `link` as `GET .../pr-links/{epoch}/{tag}` answers it or null; `involved` every `pr_involvement_row` `{id,task_id,session_id,user_id,role,sealed,at}` oldest first (at most 1000;
     exactly one of `session_id` - the acting session of a succeeded operation, `id` the operation - and `user_id` - a person who asked, role `asked`; `sealed` the body of `04-crypto.md` §4.11a bound to the row's task and origin);
-    `tasks` every task named, the link's task first (at most 100), `{task_id,state,created_at,sessions,sessions_truncated}` with its sessions oldest first (at most 200: `{session_id,parent_session_id,depth,state,model_id,created_at,ended_at}`, main sessions and the subagents under them);
+    `tasks` every task named, the link's task first (at most 100), `{task_id,state,created_at,sessions,sessions_truncated}` with its sessions oldest first (at most 200: `{session_id,parent_session_id,depth,state,model_id,model_label?,created_at,ended_at}`, main sessions and the subagents under them);
     neither link nor row: the empty form (`link` null, no rows, no tasks), so a `404` means a hub without this route; the clients show `truncated`, `tasks_truncated` and `sessions_truncated` as an incomplete list; read audit `read.workgroup.pr_involvement`.
     With `?before=&limit=` (LISTS-TOOK-PART; `limit` default 10, max 20) one page of the tasks, the one that took part last first, with `next_before` and `total` (every task once; null: more than 1000, not counted): `involved` holds at most 10 rows of each task of the page, `sessions` its 20 oldest and those the rows name, `link` stands on every page;
     `first_review_at` is the time of the first review of the pull request or null, and a row with the role `reviewed` carries `review`, the number of its reviewing session within the task (absent behind the 1000 oldest reviews of a tag)
@@ -4537,7 +4538,7 @@ Follow-up requests
   - Request → Response: `?before=&action=&actor=&task=&session=&wg=&on_behalf_of=&target=&from=&to=` → audit rows newest first; `actor` may name a session; `from`/`to` (header times, each optional) is the time window, applied by the hub: rows at or after `from` and at or before `to`, both inclusive to the millisecond a row's `at` is shown with (rule E-58;
     a malformed one `400 request_invalid` with its pointer; `from` after `to` an empty page; found by the UTC day through the index `audit_org_day`);
     a request reads a bounded part of the audit whatever its filters (`agent_hub.audit.walk`), so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on, and `next_before` null is the end;
-    for an admin a page of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
+    for an admin a page without `total=true` of an action, of a dotted group of at most 100 actions, of a workgroup, a task, a session, an actor or `on_behalf_of` alone is full while there are rows, and stays short only when the database reads slowly;
     a request reads only rows its reader may read, so its rows, `next_before` and `total` are the same whether or not others exist: a workgroup, a task, a session, a target, an actor or a person of another organization answers like an unknown one;
     a cursor may name any place, also one its reader was never given: the newest place of the whole audit bounds none and shows in no answer;
     a cursor of a member who is no admin names only rows this member may read, that of an admin only rows of the organization, or the place directly above one;
@@ -4549,21 +4550,25 @@ Follow-up requests
     a right given or withdrawn meanwhile, or a new role, changes only whose rows are listed: the search begun again keeps this start, also for a reader left with 100 workgroups or fewer or made an admin;
     for that such a `next_before` holds the newest place of the whole audit at the start, sealed with a key only the hub has (`agent_hub.audit.bound`): it tells the reader nothing, and one that does not open begins the search anew;
     `target` (printable ASCII, 1 to 128 characters, only while the switch `merge_requests` is on, ADR-1660 amendment of 2026-12-18) keeps the rows whose `target_id` equals it (for an admin the indexes of migration `20261218203702_audit_target_action`, for a member those of `20261228204042_audit_target_ranges`);
-    with `target` an admin's request reads at most 250 of the target's newest rows, a member's goes down the target's rows this member may read in bounded steps, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
-    a page (`before` or `limit`) of `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, also names `total`, every row of that history the reader may read;
-    it is bounded: 1001 means more than 1000, and absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 of them, whatever the rows behind these are; it does not depend on the cursor, but may change between two requests;
-    for a member only the rows of the target this member may read count for these 5000, so rows of others never take the `total` away;
-    for a member of more than 100 workgroups it is also absent when the request has no time left to count them, and may be when more than 100 of these hold rows of the target;
+    with `target` a request reads a bounded part of the target's rows, so a page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on (`next_before` null is still the end);
     rows of a main agent or subagent (`actor_kind` `main_agent`/`subagent`, KOR-52, ADR-095 §4) carry `on_behalf_of` when known, and the response adds `actors` {session ID → `{task_id,number,agent_path,parent_session_id,handle,main_handle}`} for them (outside the hashed rows; `handle` `#<number>` or `#<number>.<agent_path>` and `main_handle` `#<number>` computed by the hub, rule E-58)
-  - Number of the rows of one task (contracts/changes/LISTS-ADMIN.md): `total=true` with `task`, without `target` and `before` (else `400 request_invalid`, pointer `/total`), also names `total`, the rows of the task the other filters keep, bounded: 201 means more than 200.
-    Such a request reads the newest 250 rows of the task before any other filter, those no list answers among them, so its page may hold fewer rows than `limit`, even none, with `next_before` set where the next page goes on.
-    From these rows `total` is absent when the task has 250 rows or more and these hold at most 200 of those asked for: a client then shows no number.
-    For a reader who is no admin only the rows this reader may read count as rows of the task, for the 250 as well: a task the reader cannot read answers like an unknown one, apart from the reader's own actions.
-    In two cases the request goes down the rows asked for themselves in bounded steps instead, whatever the newest 250 rows of the task are:
-    always for an admin when the rows of the task name more than 100 workgroups, also with `wg`, and for a member who reads more than 100 workgroups when these 250 are not found within the time of a page.
-    When it reaches the end of the rows asked for, or more than 200 of them, `total` is named and right, also where the newest 250 rows of the task would not have settled it; one step may be enough where few rows are asked for, such as those of one workgroup or a member's own actions.
-    Otherwise `total` is absent and `next_before` set: the first page may be full, partial or without a row although the task has some, and the next pages, asked for without `total`, hold the rest.
-    With `from` after `to` nothing is read and `total` is 0.
+  - Number of the rows (`total`; contracts/changes/LISTS-ADMIN.md, contracts/changes/LISTS-INVITES-LOGS-AUDIT.md): two lists may name it.
+    A page (`before` or `limit`) of a merge request's history, `action=pr.merge_request` and `target`, filtered by nothing else than `wg`, `from` and `to`, may name it by itself.
+    The first page of the rows of a `task` may name it when the request asks with `total=true`, without `target` and `before` (else `400 request_invalid`, pointer `/total`).
+    - It counts every row the list answers this reader for the filters, `from` and `to` of the request, whatever `limit` and `before`, and may change between two requests.
+    - It is exact up to its cap: 1001 means more than 1000 rows of a history, 201 more than 200 rows of a task.
+      With `from` after `to` nothing is read and it is 0.
+    - It is absent whenever the hub cannot settle it within its bounds of rows and time.
+      A client then shows no number and concludes nothing from it, neither that there are no rows nor that there are many.
+    - With or without it a page may hold fewer rows than `limit`, even none, and `next_before` alone says whether the list goes on.
+    - A task the reader cannot read answers like an unknown one, apart from the reader's own actions.
+    - Examples of the bounds, not a complete list; they are the hub's own and may change:
+      - A history is counted among a bounded number of rows, mostly the newest 5000: for an admin those of the whole history, also with `wg`; for a member those of the target this member may read, whatever their action.
+        With a `wg` the member reads these are the rows of the target there, with another one the member's own actions on the target.
+        So a long history may have a `total` for one reader and none for another.
+      - Over more than 100 workgroups a member's history without `wg` may also stay without one because the time of the request or the 10,000 entries such a count passes at most ran out.
+      - For a task the hub mostly looks at the newest 250 rows the reader may read, before any other filter and with the rows no list answers (`task.rank`, below) among them; they settle no `total` when there are 250 and at most 200 of them are rows asked for.
+      - Over more than 100 workgroups it may go down the rows asked for instead, and name a `total` these 250 would not settle; with `wg` also after the time of a page has ended.
 - Endpoint: `GET /v1/me/audit`
   - Right: user
   - Request → Response: `?before=&limit=&from=&to=&credential=` → the caller's account audit (KOR-24) in the same form and paging, without `actors`; `from`/`to` as for the org audit;
@@ -4807,10 +4812,11 @@ Usage billing and prepaid credit (KOR-31) are specified in `12-billing.md`: the 
 what the task has consumed → `{task_id, at, measured_at|null, sample_seconds: 15, total: {sessions, workvms, requests,
 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, thinking_tokens, tokens, cache_tokens,
 context_share|null, value_micro_usd, value_bases, charged_micro_usd, runtime_ms, workvm_measured_ms, cpu|null,
-memory|null}, models: [{model_id|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
-depth, role: main|subagent, state, model_id, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
+memory|null}, models: [{model_id|null, model_label?|null, …the AI counters, value_micro_usd}], sessions: [{session_id, parent_session_id,
+depth, role: main|subagent, state, model_id, model_label?|null, created_at, ended_at, runtime_ms, …the AI counters, value_micro_usd,
 cost_basis, charged_micro_usd, cpu, memory}], workvms: [{workvm_id, session_id, measured_ms, first_at, last_at, cpu,
 memory}], sizes: {standard|large|xlarge: {cpus, memory_mib, disk_gib}}, truncated?}`.
+`model_label` is the name of the model in the hub's catalog, of every provider alike, null for one it does not name.
 The summary carries the figures
 of the chat's usage strip (06-web.md §5.2), computed by the hub: `cache_tokens` (cache read + cache write) and
 `context_share` (the share of its context window the last request of the current main session - the newest session
@@ -4937,7 +4943,7 @@ the day before, so `from` is the next whole hour (`to` = `from` until then), and
                   unpriced_quantity } ],             # largest amount first; unit as market_price, tokens: "tokens"
     real:     [ { type: tokens|runtime, amount_micro_usd, share, quantity, unit } ] },   # tokens / "hour"
                                                      # both list only the types with a quantity or an amount
-  models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
+  models: [ { model_id|null, model_label?|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
                                                     # at most 1000 (MODELS_MAX)
   models_truncated?,                                # true when the span has more models; absent otherwise
   models_count,                                     # the models with tokens or a charge in the span, before the cut
@@ -6209,6 +6215,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     else - for a child whose parent runs on another device and for which neither a person chose the task's model (a role model of ADR-1012 §4 counts as none)
     nor its `subagent.request` (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (ADR-1032) named a model - its parent's binding (ADR-791 §2;
     the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
+    a session of a further agent program is bound by its first transition alone, and its binding here names `program.model_id`, so no field of the entry names another model than the hub's decision;
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?` (the VM an operator chose, else the running session VM the hub named with the placement, `session.join_vm_id`, ADR-3028:
     a preference, the runner measures the VM before it takes it; none in a test workgroup)`,vm_new_allowed?` (no longer sent, ADR-075 addendum 2)`,vm_dedicated?,vm_cpus` (the size of the workgroup's session VM in packages, `session_vm_cpus` of §4.5;
     a new workgroup VM gets exactly that many cores, a running one keeps its size until it is replaced, ADR-1085 D5)`,vm_class` (the class of the device, M6 or M5;
@@ -6237,6 +6244,7 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the checkpoint a main session must not restore because a start from it failed, or - `reason: "model_family"`, ADR-791 - because its conversation crossed provider families, or - `reason: "context_overflow"`, ADR-064 §1a - because its own session failed `context_overflow` (the runner starts a new conversation, emergency path `context_overflow`);
     `overflowed_sessions` (ADR-064 §1a, main sessions only, whatever is offered or refused): the task's sessions that failed `context_overflow`, none of whose checkpoints the runner restores, cached ones included;
     `context.family` (ADR-791): the provider family of the checkpoint's conversation, so the runner starts a new conversation (`model_family_changed`) when the restoring session is bound to the other family; `restore_reports: true`: this hub reads `restored_object` of a failed `session_transition` (outbox object below), and a runner sends that field only to a hub that sends this one;
+    `transition_resets: true`: this hub takes null for `agent_version` and `model_id` of a `session_transition`, and a runner sends null only to a hub that sends this one;
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
@@ -7413,6 +7421,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - Effect: append (E1–E9)
 - `item_kind`: `session_transition`
   - Body: `{session_id,state,reason,at,agent_version?,model_access?,model_id?,claude_session_id_present?,vm_id?,restored_object?}`
+  - `agent_version` and `model_id`: a value replaces the stored one, null (only to a hub whose device state sends `transition_resets`) clears it - the session has none any more - and a field left out keeps it; `bound_model_id` keeps the model of the first report.
   - Effect: session row + transition + task derivation + SSE; `vm_id` (from `vm_ready` on, ADR-075) sets `session.vm_id`; `restored_object` (only with state `failed` and reason `sandbox_failed` or `agent_start_failed`, only to a hub whose device state sends `restore_reports`):
     the checkpoint the failed start had restored before the restored agent ran - the hub records it in `context_start_failure` (`agent_hub.contexts.start_failures`).
     A failure at the step `model` (`details.step` of its `session.status` event) names none, also after a start set up again: it is decided before the request reaches the guest (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
@@ -8373,8 +8382,9 @@ the hub made no decision), because the child starts before the next device state
 (`agent_hub.models.access.model_of`).
 For a review subagent of a preferred Review 2 model the hub cannot use it decides for the base's `review2_model`
 instead (ADR-1882 amendment of 2026-12-23): `session.requested_model` and `child_model` then name that model, required,
-and the runner starts the child on `child_model`, not on the request's `model_id`; the request's `model_id` counts at
-the runner only for an answer whose `child_model` names no model (ADR-818 §5, amendment of 2026-12-23).
+and the runner starts the child on `child_model`, not on the request's `model_id` (ADR-818 §5, amendment of 2026-12-23).
+A `child_model` with `model_id` null is the hub's decision too: the runner starts the child on its program's default, also when the request named a model (rule E-76, ADR-1027 amendment of 2026-12-29).
+The request's `model_id` counts at the runner only for an answer without `child_model` (an older hub).
 The hub decides the access for the registration's `child_model`, else the
 model of the task owner's setting for subagents, else the task's (the request's and the task's required when a person
 chose them, a preference when the hub chose them as an executor or role model, ADR-1012 §4; the setting's always

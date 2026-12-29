@@ -456,22 +456,62 @@ def test_a_stalled_child_on_the_decided_model_is_set_up_again_on_it(rig: Rig) ->
     run(rig, body)
 
 
-def test_without_a_decided_model_the_requested_one_still_counts(rig: Rig) -> None:
-    """An answer whose `child_model` names no model: the request's model counts as before - here one the ordered access
-    does not serve, refused as before (an answer without `child_model` at all: the first test of this file on a
-    requested model, and `model/test_child_decided_model.py`); a request equal to the decided model starts on it as
-    before."""
+@each_kind()
+@pytest.mark.parametrize("replaced", [True, False], ids=["another model", "the default"])
+def test_a_child_whose_requested_model_ended_starts_on_what_the_hub_answered(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, subscription_kind: str, *, replaced: bool
+) -> None:
+    """The request of a child on its parent's own device names a model its provider retired: the hub answers another
+    one, not required, or none - the program's default (rule E-76, ADR-1027 amendment of 2026-12-29). The child starts
+    on that, and no later start goes back to the retired one, after the answer is forgotten either."""
+    entry = BY_KIND[subscription_kind]
+    further = entry.program != SUBSCRIPTIONS[0].program
+    other = OTHER_MODEL[entry.family] if further else DECIDED
+    model = other if replaced else None
+    order = PLATFORM if replaced and not further else OWN_ORDERS["api_key"]
+
+    async def opened(_env: Any, _owner: str, _kind: str) -> access.Opened:
+        return access.Opened("test-own-key-not-real", 1)
+
+    monkeypatch.setattr(access, "owner_opened", opened)
 
     async def body(env: Any) -> None:
         found = await setup(env)
         parent = await found.parent()
-        unnamed = uuid7()
-        op = await found.subagent(parent, child=unnamed, decision=fell_back(unnamed, None), model_id=PREFERRED)
+        child = uuid7()
+        decision: dict[str, Any] = {
+            "state": "accepted",
+            "child_session_id": child,
+            "child_access": order_wire(order),
+            "child_model": {"model_id": model, "required": False},
+        }
+        if further:
+            runs = Program(model, ((other, 400_000),), (), ())
+            named = wire(desired(agent_program=entry.program, program=runs))
+            decision["child_program"] = {"agent_program": entry.program, "program": named["program"]}
+        op = await found.subagent(parent, child=child, decision=decision, model_id="a-model-its-provider-retired")
         assert op.state == "succeeded"
-        assert (await found.ops.kit.transitions(unnamed))[-1] == ("failed", "model_access_unavailable")
-        assert f"order_refused session_id={unnamed} seq=1 reason=model_not_served" in "\n".join(found.lines)
+        (request,) = creates(found)
+        assert (request["model"]["model_id"], request.get("agent_program")) == (
+            model,
+            entry.program if further else None,
+        )
+        assert (await found.stored(child)).model_id == model
+        senv = found.ops.kit.session_env
+        for _again in range(2):
+            kept = await child_model(senv, desired_of(senv, await found.stored(child)))
+            assert kept.model_id_pref == model
+            orders.drop(senv.context, child)  # a restarted daemon: nothing of the answer is remembered
+
+    run(rig, body)
+
+
+def test_a_request_equal_to_the_decided_model_starts_on_it(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
         same = uuid7()
-        op = await found.subagent(parent, child=same, decision=fell_back(same), model_id=DECIDED, prompt="again")
+        op = await found.subagent(parent, child=same, decision=fell_back(same), model_id=DECIDED)
         assert op.state == "succeeded"
         assert (await found.stored(same)).model_id == DECIDED
         senv = found.ops.kit.session_env

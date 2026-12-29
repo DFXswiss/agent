@@ -16,7 +16,7 @@
 //   preselected (E-58). `loginDevices`: the same with the cause when none can (`noDeviceCause`: `login_cli_missing`
 //   when a device announced that its login program is missing, `device_outdated` when no device can run it), for
 //   the flows of "My subscriptions"; `primaryLoginDevices`: those the primary login of the settings may go to, which
-//   names no record, so the device has to keep what the stored one holds.
+//   names no record, so by one rule for both programs only a device that keeps what the stored one holds.
 // - The owner's order of 2026-12-27: both programs log in alike. Every function of a login takes the program
 //   (`LoginInput.program`, `subscriptionDevices(context, program)`); `PURPOSES` names each one's capabilities. Of
 //   neither is a record written before its login: the login names what the record holds, its device stores it once the
@@ -90,7 +90,6 @@ import { type Consent, isLabel } from '../requests/bodies';
 import {
   type Capability,
   devicesFor,
-  type EligibleDevice,
   eligibleDevices,
   type PreparedRequest,
   prepareRequest,
@@ -132,7 +131,7 @@ import { refusalOf } from '../subscriptions/refusals';
 import { checkContinues, type Held, heldOf, loginOf, OWNERS_WORDS, signedAt } from '../subscriptions/replaced';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from './address';
-import { keepsPrimary, type LoginMode, OWN_WORDS, startProgramLogin } from './login';
+import { type LoginMode, OWN_WORDS, startProgramLogin } from './login';
 
 export { MAX_ORGS, type SubscriptionUse };
 export const KIND = 'claude_subscription';
@@ -220,16 +219,22 @@ interface Purposes {
   readonly login: Capability;
   readonly parallel: Capability;
   readonly screen: Capability;
-  /** Which of them also keep what the primary record holds, whose login names no record; null: all that take the
-   *  options. */
-  readonly keeps: ((item: EligibleDevice) => boolean) | null;
 }
 
 /** What a device must be able to do for a login of each program: a plain one, one with the options (own mailbox,
  *  registration, several side by side), and one whose screen a person can take over. */
 export const PURPOSES: Readonly<Record<Program, Purposes>> = {
-  claude: { login: LOGIN, parallel: PARALLEL, screen: SCREEN, keeps: keepsPrimary },
-  openai: { login: PROGRAM_LOGIN, parallel: PROGRAM_PARALLEL, screen: PROGRAM_SCREEN, keeps: null },
+  claude: { login: LOGIN, parallel: PARALLEL, screen: SCREEN },
+  openai: { login: PROGRAM_LOGIN, parallel: PROGRAM_PARALLEL, screen: PROGRAM_SCREEN },
+};
+
+/** The feature of a runner that keeps the name, note, use and mailbox of the user's primary record of each program at a
+ *  login that names no ID; an older one stores that login without them. The purpose `parallel` says so for the second
+ *  program alone: a runner from before `OWN_WORDS` serves the one of the first too (the agent tool's `claude login` and
+ *  `program login`, ADR-1882 as amended on 2026-12-29). */
+const KEEPS_RECORD: Readonly<Record<Program, string>> = {
+  claude: OWN_WORDS,
+  openai: 'login.program_options',
 };
 
 export interface OrgOwned {
@@ -649,12 +654,22 @@ export const byRoom = (a: Subscription, b: Subscription): number =>
 
 // --- the login on a device ---
 
+/** Whether a device serves `purpose` and, where one is named, announced `feature`. */
+const serves = (
+  item: { readonly can: readonly Capability[]; readonly features?: readonly string[] | undefined },
+  purpose: Capability,
+  feature?: string,
+): boolean => item.can.includes(purpose) && (feature === undefined || item.features?.includes(feature) === true);
+
 /** The devices that may log a further subscription of `program` in (module comment) and the preselected one; with
- *  `parallel` only those that take a login's options (`PURPOSES`). */
+ *  `parallel` only those that take a login's options (`PURPOSES`), with `feature` only those that announced it. The hub
+ *  does not know that feature: when its preferred device lacks it, the first online one in the hub's order is
+ *  preselected (the twin of the agent tool's `devicereq.serving_device`). */
 export async function subscriptionDevices(
   context: TasksContext,
   program: Program,
   parallel = false,
+  feature?: string,
 ): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
@@ -665,9 +680,10 @@ export async function subscriptionDevices(
 }> {
   const purpose = PURPOSES[program][parallel ? 'parallel' : 'login'];
   const found = await connectDevices(context, purpose);
-  const devices = found.devices.filter((item) => item.can.includes(purpose));
-  const chosen = devices.find((item) => item.device === found.preselected);
-  return { devices, preselected: found.preselected, ...abilities(chosen, program) };
+  const devices = found.devices.filter((item) => serves(item, purpose, feature));
+  const preferred = devices.find((item) => item.device === found.preselected);
+  const chosen = preferred ?? (feature === undefined ? undefined : devices.find((item) => item.online));
+  return { devices, preselected: chosen?.device ?? null, ...abilities(chosen, program) };
 }
 
 const abilities = (chosen: DeviceChoice | undefined, program: Program) => ({
@@ -685,10 +701,14 @@ export type NoDeviceCause = 'login_cli_missing' | 'device_outdated' | null;
 /** Why no online device serves `purpose`, read with `GET /v1/me/devices`: null when a device can serve it (none of them
  *  is online now) or the user has no device at all; `login_cli_missing` when a login program is missing on a device
  *  (install the login program there); else `device_outdated` (no device can serve it, an older one among them, which
- *  announces nothing of its login program). */
-export async function noDeviceCause(context: RequestsContext, purpose: Capability): Promise<NoDeviceCause> {
+ *  announces nothing of its login program); with `feature` only a device that announced it can serve. */
+export async function noDeviceCause(
+  context: RequestsContext,
+  purpose: Capability,
+  feature?: string,
+): Promise<NoDeviceCause> {
   const listed = await eligibleDevices(context);
-  if (listed.length === 0 || listed.some((item) => item.can.includes(purpose))) return null;
+  if (listed.length === 0 || listed.some((item) => serves(item, purpose, feature))) return null;
   return missingCause(listed, purpose);
 }
 
@@ -710,12 +730,14 @@ const missingCause = (
   devices.some((item) => lacksProgram(item.features ?? [], purpose)) ? 'login_cli_missing' : 'device_outdated';
 
 /** The devices that may run a login of `program` (`subscriptionDevices`: never a device whose login program is missing;
- *  the agent tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then); `parallel` as
- *  there. The login of a subscription by its ID uses it, the primary one of the settings `primaryLoginDevices`. */
+ *  the agent tool chooses alike) and, when none is preselected, why (`noDeviceCause`; read only then); `parallel` and
+ *  `feature` as there. The login of a subscription by its ID uses it, the primary one of the settings
+ *  `primaryLoginDevices`. */
 export async function loginDevices(
   context: TasksContext,
   program: Program,
   parallel = false,
+  feature?: string,
 ): Promise<{
   readonly devices: readonly DeviceChoice[];
   readonly preselected: string | null;
@@ -723,45 +745,32 @@ export async function loginDevices(
   readonly screen: boolean;
   readonly cause: NoDeviceCause;
 }> {
-  const found = await subscriptionDevices(context, program, parallel);
+  const found = await subscriptionDevices(context, program, parallel, feature);
   const purpose = PURPOSES[program][parallel ? 'parallel' : 'login'];
-  const cause = found.preselected === null ? await noDeviceCause(context, purpose) : null;
+  const cause = found.preselected === null ? await noDeviceCause(context, purpose, feature) : null;
   return { ...found, cause };
 }
 
-/** `loginDevices` of the user's primary subscription of `program`, whose login names no record: only devices that keep
- *  what the record holds (`PURPOSES[program].parallel` and `keeps`). When the one the hub prefers does not,
- *  the first online one in the hub's order is preselected. */
-export async function primaryLoginDevices(
-  context: TasksContext,
-  program: Program,
-): Promise<Awaited<ReturnType<typeof loginDevices>>> {
-  const found = await loginDevices(context, program, true);
-  const { keeps } = PURPOSES[program];
-  if (keeps === null) return found;
-  const listed = await eligibleDevices(context);
-  const keeping = new Set(listed.filter(keeps).map((item) => item.device_id));
-  const devices = found.devices.filter((item) => keeping.has(item.device));
-  const chosen = devices.find((item) => item.device === found.preselected) ?? devices.find((item) => item.online);
-  // none: every one that could take it is offline (no cause), or a runner is too old for it
-  const outdated = listed.length > 0 && keeping.size === 0 ? 'device_outdated' : null;
-  const cause = chosen === undefined ? (found.cause ?? outdated) : null;
-  return { devices, preselected: chosen?.device ?? null, ...abilities(chosen, program), cause };
-}
+/** `loginDevices` of the user's primary subscription of `program`, whose login names no ID: only devices that keep the
+ *  name, note, use and mailbox of its record (`KEEPS_RECORD`), also while none is stored, because it may get them while
+ *  the login runs. */
+export const primaryLoginDevices = (context: TasksContext, program: Program): ReturnType<typeof loginDevices> =>
+  loginDevices(context, program, true, KEEPS_RECORD[program]);
 
-/** `startProgramLogin` of the user's primary subscription of the second program, only on a device that takes the options
- *  (`no_device_available` for another one): an older one stores the login without the mailbox its record holds, also one
- *  that is set while the login runs. A check for humans of the automatic one waits for the person, with the login's
- *  screen where the device can offer it. */
+/** `startProgramLogin` of the user's primary subscription of the second program, only on a device that keeps what its
+ *  record holds, by the rule of `primaryLoginDevices` (`no_device_available` for another one, before anything is sent),
+ *  as `startLogin` does it for the first one. A check for humans of the automatic one waits for the person, with the
+ *  login's screen where the device can offer it. */
 export async function startPrimaryProgramLogin(
   context: RequestsContext,
   device: string,
   mode: LoginMode,
 ): Promise<PreparedRequest> {
-  const able = (await eligibleDevices(context)).find((item) => item.device_id === device)?.can ?? [];
-  if (!able.includes(PROGRAM_PARALLEL)) refuse('no_device_available');
+  const found = (await eligibleDevices(context)).find((item) => item.device_id === device);
+  if (found === undefined || !serves(found, PROGRAM_PARALLEL, KEEPS_RECORD.openai))
+    return refuse('no_device_available');
   if (mode === 'manual') return startProgramLogin(context, device);
-  const vnc = able.includes(PURPOSES.openai.screen);
+  const vnc = found.can.includes(PURPOSES.openai.screen);
   return startProgramLogin(context, device, { mode, extended: true, ...(vnc && { vnc }) });
 }
 

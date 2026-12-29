@@ -35,7 +35,7 @@ from psycopg import AsyncConnection
 from agent_runner import hardware, registry
 from agent_runner.crypto.storage import storage_key
 from agent_runner.encoding import b64u_decode
-from agent_runner.sync import extensions, outbox
+from agent_runner.sync import extensions, outbox, resync
 from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubClient, HubEvent, LaneStats
 from agent_runner.sync.push import Pusher
@@ -73,6 +73,16 @@ class SyncRuntime:
     async def enqueue(self, conn: AsyncConnection[Any], item_kind: str, body: Mapping[str, object]) -> int:
         """Append an outbox item in the caller's transaction (`outbox.enqueue`; 0 when it joined a scope queue)."""
         return await outbox.enqueue(conn, self.storage_key, item_kind, body)
+
+    @property
+    def transition_resets(self) -> bool:
+        """Whether the hub of the last device state takes null for `model_id` and `agent_version` of a
+        `session_transition` as "none any more" (`take`); an older hub refuses the transition."""
+        return self.pusher.transition_resets
+
+    def take(self, desired: Mapping[str, Any]) -> None:
+        """Keep what the hub of this device state says it takes from the outbox (`resync.RESETS`)."""
+        self.pusher.transition_resets = desired.get(resync.RESETS) is True
 
     async def close(self) -> None:
         await self.client.aclose()
