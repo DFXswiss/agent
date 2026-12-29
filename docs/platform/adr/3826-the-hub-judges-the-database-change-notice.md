@@ -144,7 +144,7 @@ Points 1, 2 and 3 of the amendment above change as follows; the rest stands.
 
 ## Third amendment of 2026-12-29: the states of a changed file, and the view of the conditions
 
-On the findings of Review 2 of #4245.
+On the findings of Review 2 of #4245 and Review 1 of #4264.
 Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
 
 1. **A file proves itself only in a form GitHub sends (amends point 2).**
@@ -153,9 +153,15 @@ Points 2, 3 and 4 of the second amendment change as follows; the rest stands.
    A renamed or copied file without its old name (absent, null, empty or of another kind) may hide a migration renamed away, since the notice reads the old name too; before, a missing key read as an old name and both sides of the comparison proved the files.
    An old name on another state, and an unknown state, say what GitHub does not and prove nothing either; the hub keeps a key of a file only where GitHub sent it, so a form GitHub sends is never held.
    A list that names a path twice proves no file, since GitHub lists each path once (`_formed_files`); a new file at the old path of a renamed one is two paths and proves its files.
+   The one exception is a type change (a regular file to a symbolic link or back): git splits it into a removal and an addition of the same path, and GitHub lists both entries while `changed_files` counts the path once (`TYPE_CHANGED`).
+   No text of GitHub documents this; the rule rests on observed answers, reported alike by several public projects.
+   So exactly one `removed` and one `added` entry of a path are in form; every other repetition (the same state twice, three entries, a pair with another state) stays out of form.
+   Wherever the hub sets a list against `changed_files` it counts such a pair as one file (`_listed`): the read of `GET /pulls/{n}/files`, the comparison that stands in for it, and the comparison of a moved base (`_files_moved`), where the same pair keeps the build and a file more or less moves it.
+   The notice judges both entries, so a type change of a migration needs the line.
    A build whose own list is out of form judges the notice as for a cut list and compares nothing at its last read, as before, so it never loops.
 2. **The view reads the facts as the enforcement does (amends point 3).**
    The view of the merge conditions takes each key of the kept facts it reads (`merging.conditions.VIEWED`) exactly as the facts have it: absent where they lack it, a JSON null as null.
    The enforcement reads a key with null as present, so dropped nulls showed constraints as held that the enforcement refuses.
 3. **A new version (amends point 4).**
    The judgement accepts less than before, so the version is new (`login-form-file-states` after `login-form-formed-files`): facts marked with the earlier one are due at once and decide nothing until they are rebuilt.
+   The type change of point 1 takes one more (`login-form-type-changes`): a list one file short behind the second entry of a type change was read before and is cut now, so the judgement accepts less there as well.
