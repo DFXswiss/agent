@@ -520,8 +520,11 @@ class TestBuild:
         source = dataclasses.replace(source, guest_changes=("HOT-1", "HOT-2"))
         result = builder.build(source, BuildOptions(cpus=2, memory_mib=4096, disk_gib=30))
         with psycopg.connect(store_dsn, autocommit=True) as conn:
-            recorded = conn.execute("SELECT guest_changes FROM runner.golden WHERE version = %s", (VERSION,)).fetchone()
-        assert recorded == (["HOT-1", "HOT-2"],)  # the changes of the guest, for the gates (ADR-491)
+            recorded = conn.execute(
+                "SELECT guest_changes, program_versions FROM runner.golden WHERE version = %s", (VERSION,)
+            ).fetchone()
+        # the changes of the guest, for the gates (ADR-491), and the versions the further programs' sessions report
+        assert recorded == (["HOT-1", "HOT-2"], {"codex-app-server": CODEX, "antigravity-cli": AGY})
         final = f"{PREFIX}golden-{VERSION}"
         build_name = f"{PREFIX}golden-build-abababab"
         assert result.golden.version == VERSION

@@ -612,7 +612,7 @@ subagent of a task handled by an orchestrator session prefers when its request n
 subagent below one that named its own model follows that one, unless a person chose the task's model, which it then
 runs on; each only where the task's agent combination runs that model; `default_handling`: the preselection; `default_modes`: the working modes a new task starts with).
 An
-orchestrator session runs on the first and on the second agent program alike; only the third runs none: `task create
+orchestrator session runs on Claude and on OpenAI alike; only Google runs none: `task create
 --handling orchestrator` with it is refused (`/agent_program`), and `task handling --handling orchestrator` for a task
 pinned to it ends with `hub_error: combination_unavailable` (`reason: profile`); `session` and `todo` work with any
 program.
@@ -2619,7 +2619,7 @@ queries).
 The hub sends one `GET` of the store's `query_range` and answers `{result_type, entries: [{ts, labels, line}],
 series, rows_total, truncated}`: the lines of every stream merged and ordered by time (each cut to 2000 characters), or
 the series of a metric query; `truncated` when the answer would exceed 200 KiB.
-Only a session that runs on an own model access of the first or the second agent program reads logs (not DFX access
+Only a session that runs on an own model access of Anthropic or OpenAI reads logs (not DFX access
 or another provider), and only while every running session of its task does; once a task read logs, its sessions stay
 on such accesses.
 A LogQL error is `params_invalid` with the store's message; a workgroup that is not released is
@@ -2645,7 +2645,7 @@ agent-platform notifications read --all                          # or --id <id> 
 agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
-agent-platform quotas                                            # unreadable_since: the login may not read them
+agent-platform quotas                                            # providers: your own subscription of each provider; unreadable_since: the login may not read them
 agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
 agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
 agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
@@ -3516,7 +3516,7 @@ A pause begins and ends right after the hub's answer to the call that made it du
 Raising the urgency lifts the pause at once when the figure reaches the new threshold at that moment, and always with `urgent`: `agent-platform task edit --task <task_id> --urgency urgent`.
 A figure that reaches the threshold only after the raise lifts it after the 15 minutes, and lowering the urgency never lifts it.
 Raise it only on your user's order: the pause protects the quota every task of the organization shares.
-`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the second agent program), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
+`task show` names the hold as `urgency_hold` (`session_id`, the task's current `urgency` and its `threshold`, the one that decides the release, `variant` `general`, `fable` or `openai` (the ChatGPT subscriptions), `held_since`, the `figure` with `free_percent` and `measured_at` or null without one, `raise`: the command, and `text`).
 The `figure` is the one the hub keeps, every 60 seconds, and the one the rule judges by: at most about a minute old, and null when the kept one is five minutes old or older.
 `subscriptions summary` names `urgency_holds`: the `thresholds` and per organization that holds a task now in the workgroups your user reads, the most held first, how many of those tasks the rule holds (`held`), the figure of each variant and its `line`.
 Without these fields the rule holds nothing and the tool prints nothing of it.
@@ -3597,7 +3597,7 @@ agent-platform diagnose --task <task_id>
 ```
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
-the Claude login expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
+the login of a subscription expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended.

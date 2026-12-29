@@ -57,12 +57,9 @@ import { NEED_LOADING, needIn, ownList, readById } from './onelist';
 /** The platform role `operator` (its one definition is `core/platform/admin.ts`). */
 export { OPERATOR_ROLE } from '../platform/admin';
 
-/** A provider (driver) by ID: its display name. A further provider is one more entry; unknown IDs show themselves. */
-export const PROVIDERS: Readonly<Record<string, { readonly name: string }>> = {
-  claude: { name: 'Claude' },
-  openai: { name: 'ChatGPT' },
-};
-export const providerName = (provider: string): string => PROVIDERS[provider]?.name ?? provider;
+/** A provider (driver) by ID: the name of its subscriptions, from the registry; unknown IDs show themselves. */
+export const providerName = (provider: string): string =>
+  SUBSCRIPTIONS.find((entry) => entry.family === provider)?.name ?? provider;
 
 export interface QuotaWindow {
   /** `five_hour`, `seven_day` or `weekly:<model>`. */
@@ -806,6 +803,10 @@ export const RENEW_PARAM = 'renew';
 
 /** The value of `RENEW_PARAM` that opens the own ChatGPT login; every other value opens the own Claude one. */
 export const RENEW_OPENAI = 'openai';
+
+/** The program whose own login a value of `RENEW_PARAM` asks for: the one of that provider, else the first one. */
+export const renewProgram = (value: string): Program =>
+  (SUBSCRIPTIONS.find((entry) => entry.family === value) ?? SUBSCRIPTIONS[0]).family;
 
 /** Where one click starts a login (an action, a notification): `loginPath`, for the own subscription of either provider
  *  with `RENEW_PARAM`, so its login opens at once on "Model access" (its way to manage it stays `loginPath`). Of a

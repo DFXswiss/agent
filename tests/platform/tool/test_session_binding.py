@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from agent_platform.sessions import binding_of
+from agent_runner.subscription_kinds import SUBSCRIPTIONS
 
 from .conftest import Tool
 from .fakes.sessions import add_session
@@ -44,6 +45,11 @@ def test_session_show_names_the_binding(tool: Tool, hub: HubFake, account: User)
             "model_id": "model-2",
             "text": f"model-2 on {access}, for the whole session",
         }
+    # the name the hub sends with a model, of every provider alike
+    for entry in SUBSCRIPTIONS:
+        row["binding"] = {"family": entry.family, "model_id": "model-2", "model_label": "Model 2"}
+        shown = tool.run("session", "show", "--session", session)[1]["binding"]
+        assert (shown["model_id"], shown["text"].split(" on ")[0]) == ("model-2", "Model 2")
     del row["binding"]  # an older hub, or a session not bound yet
     assert tool.run("session", "show", "--session", session)[1]["binding"] is None
 

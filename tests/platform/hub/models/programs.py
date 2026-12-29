@@ -27,6 +27,7 @@ from tests.platform.hub.models.test_access import OPUS, T0, _further, _session, 
 from tests.platform.hub.models.test_choice import _quota, _record
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.usage.support import window
+from tests.platform.kind_cases import KINDS
 
 
 def windows(five: float, week: float, now: datetime) -> list[Json]:
@@ -162,5 +163,7 @@ def holds_key(keys: Keys) -> None:
 
 FIRST = Program("claude_subscription", None, OPUS)
 SECOND = Program("openai_subscription", "openai", "gpt-6.3-astra")
-both = pytest.mark.parametrize("program", [FIRST, SECOND], ids=["first-program", "second-program"])
+PROGRAMS = [{program.kind: program for program in (FIRST, SECOND)}[kind] for kind in KINDS]
+"""One entry for every registered kind (`tests/platform/kind_cases.py`): a kind without one fails every test here."""
+both = pytest.mark.parametrize("program", PROGRAMS, ids=KINDS)
 """The test runs once for each kind of subscription."""

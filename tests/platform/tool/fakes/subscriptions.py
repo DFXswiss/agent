@@ -70,9 +70,11 @@ class Subscriptions:
     screens: set[str] = field(default_factory=set)
     """Devices that announce `vnc` (ADR-106 section 6)."""
     programs: set[str] = field(default_factory=set)
-    """Devices that announce `login.program`: they run the second agent program's login (`program.login`)."""
+    """Devices that announce `login.program`: they run the second agent program's login (`program.login`), never beside
+    a missing login program of the first (`cli_missing`), as the runner."""
     options: set[str] = field(default_factory=set)
-    """Devices that announce `login.program_options`: they take the options of that login."""
+    """Devices that announce `login.program_options`: they take the options of that login; one outside `programs` lacks
+    its login program."""
     puts: list[Json] = field(default_factory=list)
     kind_puts: list[Json] = field(default_factory=list)
     """The bodies of `PUT /v1/me/credentials/{kind}`, refused ones too."""
@@ -354,7 +356,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                         row["features"].append("subscriptions.parallel")
                     if device in found.screens:
                         row["features"].append("vnc")
-                    if device in found.programs:
+                    if device in found.programs and device not in found.cli_missing:
                         row["features"].append("login.program")
                     if device in found.options:
                         row["features"].append("login.program_options")

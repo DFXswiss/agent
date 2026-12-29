@@ -6,8 +6,8 @@
   `models` (sessions per model, most used first), `more` (tasks the hub left out), `sessions_cut`, and `nodes` depth
   first, each with its `level`. A node is the creator of tasks at the top (`kind` `creator`: `creator` `user`,
   `agent` or `unknown` with `id` and `name`, the verified name of the member) or a session (`kind` `session`:
-  `session_id`, `short_id`, `model_id`, `model`, `started_at` and `started`, the rows directly below it: its subagents
-  and the main sessions of tasks it created). A node
+  `session_id`, `short_id`, `model_id`, `model` (its name in the hub's model catalog, `shown_model`), `started_at` and
+  `started`, the rows directly below it: its subagents and the main sessions of tasks it created). A node
   at the top names the hub's figures of its card (`creators` of the read): `started` its distinct tasks and `groups`
   its tasks per group (`waiting`, `running`, `noagent`, `finished`; null while a task has no group) - both null in a
   cut read and from an older hub, never counted here. On a node at the top `started` meant the number of rows below it
@@ -52,11 +52,19 @@ MODEL = re.compile(r"^claude-([a-z]+)-(\d+)-(\d+)$")
 
 
 def model_name(model: str | None) -> str | None:
-    """Claude Code's name of a model (`claude-opus-5-5` -> `Opus 5.5`), another model its ID, none without one."""
+    """The name of a model the hub sends no name with: Claude Code's (`claude-opus-5-5` -> `Opus 5.5`), another model
+    its ID, none without one."""
     if model is None:
         return None
     match = MODEL.match(model)
     return model if match is None else f"{match[1].capitalize()} {match[2]}.{match[3]}"
+
+
+def shown_model(model: str | None, label: object) -> str | None:
+    """The name of a session's model: the one the hub sends with it (`model_label`), for a model of every provider
+    alike; without one (an older hub, a model its catalog does not name) `model_name`, as the web
+    client's `modelLabel`."""
+    return label if model is not None and isinstance(label, str) and label else model_name(model)
 
 
 def short_id(session: str) -> str:
@@ -212,6 +220,7 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
     counts: dict[str | None, int] = {}
     for node in shown:
         counts[node["model_id"]] = counts.get(node["model_id"], 0) + 1
+    labels = {item["model_id"]: item["model_label"] for item in sessions if isinstance(item.get("model_label"), str)}
     more = answer.get("more")
     return {
         "org_id": org,
@@ -220,7 +229,7 @@ def starts(account: Account, org: str, task: str | None) -> dict[str, Any]:
         "generated_at": answer.get("generated_at"),
         "sessions": len(shown),
         "models": [
-            {"model_id": model, "model": model_name(model), "sessions": count}
+            {"model_id": model, "model": shown_model(model, labels.get(model)), "sessions": count}
             for model, count in sorted(counts.items(), key=lambda item: (-item[1], item[0] or ""))
         ],
         "more": more if isinstance(more, int) and more >= 0 else 0,
@@ -281,7 +290,7 @@ def _tree(
             "session_id": item["session_id"],
             "short_id": short_id(item["session_id"]),
             "model_id": item["model_id"],
-            "model": model_name(item["model_id"]),
+            "model": shown_model(item["model_id"], item.get("model_label")),
             "started_at": item["created_at"],
             "started": 0,
         }

@@ -1,5 +1,5 @@
 {
-  "description": "The one registry of the kinds of subscriptions (ADR-3383): the only place of the platform that names a kind. Every kind is treated the same in every part of the platform; what differs between two providers is a value of an entry here, never a condition in the code. kind: the kind of the credential record. family: the provider family of its models (model-catalog.json). program: the agent program its sessions run. agent: the name of that program inside a VM. api_key_kind: the kind of the record that holds an API key of the same provider. name: the provider's name as a person reads it. Every entry has every field. A new provider is a new entry here and nothing else in the list of kinds: the check scripts/subscription_kinds.py and the tests parametrised over the registry then cover it. The hub and the runner ship byte copies of this file, the web client a typed twin; checks keep them equal.",
+  "description": "The one registry of the kinds of subscriptions (ADR-3383): the only place of the platform that names a kind. Every kind is treated the same in every part of the platform; what differs between two providers is a value of an entry here, never a condition in the code. kind: the kind of the credential record. family: the provider family of its models (model-catalog.json). program: the agent program its sessions run. agent: the name of that program inside a VM. api_key_kind: the kind of the record that holds an API key of the same provider. name: the subscription's name as a person reads it. company: the provider behind it, by whose name its API keys go. Every entry has every field. A new provider is a new entry here and nothing else in the list of kinds: the check scripts/subscription_kinds.py and the tests parametrised over the registry then cover it. The hub and the runner ship byte copies of this file, the web client a typed twin; checks keep them equal.",
   "kinds": [
     {
       "kind": "claude_subscription",
@@ -7,7 +7,8 @@
       "program": "claude-code",
       "agent": "claude",
       "api_key_kind": "anthropic_api_key",
-      "name": "Claude"
+      "name": "Claude",
+      "company": "Anthropic"
     },
     {
       "kind": "openai_subscription",
@@ -15,7 +16,8 @@
       "program": "codex-app-server",
       "agent": "codex",
       "api_key_kind": "openai_api_key",
-      "name": "OpenAI"
+      "name": "ChatGPT",
+      "company": "OpenAI"
     }
   ]
 }
