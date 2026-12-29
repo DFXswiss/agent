@@ -2657,17 +2657,20 @@ The backup exports none of them: a restored hub projects its audit again.
     index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC); index (`created_at`) where `state` is `waiting`
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
     A request that has a `written_at` gets no second permission; the outcome is set once, for a `rollout` with its order; never deleted (E-66), every update kept in `row_history`
-- Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`)
-  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL, `proven_account` bigint NULL; index (`account_id`)
+- Table: `github_account` (ADR-3726, migration `20261228123000_person_acts`; ADR-3819, migration `20261228231500_person_proof_record`)
+  - Columns: `user_id` PK, `account_id` bigint, `named_at`, `confirmed_at` timestamptz NULL, `proof_account` bigint NULL, `proof_record` uuid NULL and `proof_sig` bytea NULL (all or none),
+    `proven_account` bigint NULL (dead: the trigger `github_account_proof` keeps it null, whoever writes); index (`account_id`)
   - Notes: the GitHub account of a person: named by the person's own client from the sealed `github` record, and confirmed by the central executor, which opens that record before a write (`agent_hub.personacts.rights`).
     A name proves nothing and decides only what the page offers; another account named later clears `confirmed_at`; every update kept in `row_history`.
-    `proven_account` (ADR-3819) is the account GitHub named for the person's token to the central executor; it counts only while it equals `account_id`
+    `proof_account` (ADR-3819) is the account GitHub named for the person's token to the central executor, `proof_record` the ID and `proof_sig` the signature of the record that token came from;
+    the proof counts only while `proof_account` equals `account_id` and the person's primary `github` record in `credential` has exactly this ID and signature.
+    Every write of that record clears the proof in its own commit (triggers `credential_ends_proof_*` on `credential`), and so does another account (trigger `github_account_proof`)
 - Table: `github_right` (ADR-3726, migration `20261228123000_person_acts`)
   - Columns: (`repo_id` → `core_repo`, `account_id`) PK, `org_id`, `role` (as in `person_act`), `read_at` (a bump column of its row history), `expired_at` NULL (since when the right is too old to be shown, set by the job `personacts.settle`; migration `20261228164000_person_offers`)
   - Notes: the right GitHub gives a named account in a coordinated repository, read by the job `personacts.rights` every two minutes; it counts for 15 minutes after its read (`rights.MAX_AGE`), and an account GitHub does not list has the role `none`
 - Table: `person_pull` (ADR-3819, migration `20261228191500_person_acts_any_repository`)
   - Columns: (`person_id`, `org_id`, `repo`, `number`) PK, `asked_at`, `read_at` NULL (both bump columns of its row history), `outcome` NULL (`read`, `unread`, `unknown`), `account_id` bigint NULL and `role` NULL (as in `person_act`; the account the read judged),
-    `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`), `author_id`, `methods` (the merge methods allowed there) and `method` (the proposed one), null unless the outcome is `read`,
+    `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`), `author_id`, `methods` (the merge methods the repository's settings allow), `ruled` (those of them a rule of the base excludes, migration `20261228231500_person_proof_record`) and `method` (the proposed one), null unless the outcome is `read`,
     `waiting`, `stale`, `frozen` and `acts` jsonb (the state the page shows, as the job judged it); partial indexes of the rows that wait for a read and of those that count
   - Notes: a pull request of a repository the hub does not keep, as the hub last read it for the person who named it (`agent_hub.personacts.outside`, job `personacts.pulls`).
     Read and shown only for the person's proven account; only that person's acts are judged from it, and never one in a kept repository; never deleted (E-66), every update kept in `row_history`

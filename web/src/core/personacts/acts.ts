@@ -313,10 +313,17 @@ export interface Outside {
   readonly waiting: boolean;
   readonly asked_at: string;
   readonly read_at: string | null;
-  /** The merge methods GitHub allows there, and the one the hub proposes; null while they are not known. */
+  /** The merge methods the repository allows, and the one the hub proposes; null while they are not known. */
   readonly methods: readonly Method[] | null;
   readonly method: Method | null;
+  /** Those of them a rule of the base excludes: such a merge passes over `METHOD_RULED`, and GitHub decides. */
+  readonly ruled: readonly Method[];
 }
+
+/** The condition of a merge with a method that only a rule of the base excludes. */
+export const METHOD_RULED = 'method_ruled';
+/** The condition of a re-run in a repository the hub does not keep: it knows neither the run nor the right. */
+export const RUN_UNREAD = 'run_unread';
 
 /** What is known of the pull request itself. */
 export interface Facts {
@@ -355,7 +362,9 @@ const isOutside = (value: unknown): value is Outside =>
   isTime(value.asked_at) &&
   orNull(value.read_at, isTime) &&
   orNull(value.methods, areMethods) &&
-  orNull(value.method, oneOf(METHODS));
+  orNull(value.method, oneOf(METHODS)) &&
+  Array.isArray(value.ruled) &&
+  value.ruled.every(oneOf(METHODS));
 
 const areFacts = (value: Record<string, unknown>): boolean =>
   oneOf(STATES)(value.state) &&
@@ -382,10 +391,13 @@ const isPage = (value: unknown, repo: string, number: number): value is PersonAc
   Array.isArray(value.newest) &&
   value.newest.every(isPersonAct);
 
-/** The page in the hub's answer. An older hub, still there during a rollout, does not know `outside`: it reads no pull
- *  request of a repository it does not keep, so that is null. */
+/** An older hub, still there during a rollout, does not know `outside`: it reads no pull request of a repository it does
+ *  not keep, so that is null. One that does not know `ruled` refuses every method a rule excludes, so none is named. */
+const outsideOf = (value: unknown): unknown => (isRecord(value) ? { ruled: [], ...value } : (value ?? null));
+
+/** The page in the hub's answer. */
 const pageOf = (answer: unknown, repo: string, number: number): PersonActs => {
-  const page: unknown = isRecord(answer) ? { outside: null, ...answer } : answer;
+  const page: unknown = isRecord(answer) ? { ...answer, outside: outsideOf(answer.outside) } : answer;
   return isPage(page, repo, number) ? page : invalid();
 };
 
@@ -442,6 +454,14 @@ export async function orderAct(
   return isPersonAct(made) && made.act === order.act ? made : invalid();
 }
 
+/** One act of the person themselves and what came of it (`GET /v1/orgs/{org}/person-acts/{act}`): a re-run belongs to no
+ *  pull request, so no page lists it. */
+export async function loadAct(context: Client, org: string, id: string): Promise<PersonAct> {
+  const answer = await context.client.request('GET', `${path(org)}/${id}`);
+  const made = isRecord(answer) ? answer.act : null;
+  return isPersonAct(made) && made.id === id ? made : invalid();
+}
+
 /** The conditions of a refusal `conditions_changed`, null for every other error. */
 export function openConditions(error: unknown): readonly string[] | null {
   if (!(error instanceof HubError) || !isRecord(error.detail) || error.detail.reason !== 'conditions_changed')
@@ -493,9 +513,10 @@ export const PROOF_MS = 2_000;
 const PROOF_READS = 30;
 
 /** Has GitHub name the account of the person's record to the hub (module comment); false when it does not: no central
- *  executor is online, GitHub refuses the stored sign-in, or no answer came in time. */
-export async function proveAccount(context: RequestsContext, place: Place): Promise<boolean> {
-  const { preferred: device } = await devicesFor(context, 'person_act', place);
+ *  executor is online, GitHub refuses the stored sign-in, or no answer came in time. The account is the person's, so
+ *  without a `place` any central executor of theirs is asked. */
+export async function proveAccount(context: RequestsContext, place: Place | null): Promise<boolean> {
+  const { preferred: device } = await devicesFor(context, 'person_act', place ?? {});
   if (device === null || deviceKeys(context.store, device) === null) return false;
   const prepared = await prepareRequest(context, { device, kind: 'credential.check', body: { kind: KIND } });
   await submitRequest(context, prepared);

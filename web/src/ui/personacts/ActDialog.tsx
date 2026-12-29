@@ -1,15 +1,18 @@
-// The confirmation of one act of a person on GitHub (ADR-3726): the target with its head, every condition the person
-// passes over, for a merge its method, and one button that says "despite open conditions". The click is the explicit,
-// recorded act, as GitHub asks an administrator for one. What GitHub does not promise is said before it (`limitOf`). When
-// more is open than the list showed (`conditions_changed`), the dialog shows the present list and asks again. Of a longer
-// list ten conditions are shown at a time, and the button stays off until the person opened every page of it
-// (`usePlacePages`), so nothing is passed over unseen.
+// The confirmation of one act of a person on GitHub (ADR-3726): the target with its head, the base the order pins, every
+// condition the person passes over, for a merge its method, and one button that says "despite open conditions". The click
+// is the explicit, recorded act, as GitHub asks an administrator for one. What GitHub does not promise is said before it
+// (`limitOf`). When more is open than the list showed (`conditions_changed`), the dialog shows the present list and asks
+// again. Of a longer list ten conditions are shown at a time, and the button stays off until the person opened every page
+// of it (`usePlacePages`), so nothing is passed over unseen. The dialog holds the order it was opened with: a page that
+// reads another base meanwhile changes neither what it shows nor what is signed, and the hub refuses the order then
+// (`base_mismatch`). A merge method that a rule of the base excludes is a condition of that method alone (`METHOD_RULED`).
 import { useState } from 'react';
 import { mergeErrorReason } from '../../core/merges/api';
 import { isReleaseBase } from '../../core/merges/model';
 import {
   allowedMethods,
   type Method,
+  METHOD_RULED,
   METHODS,
   openConditions,
   orderAct,
@@ -43,6 +46,8 @@ export interface Asked {
   /** The merge methods GitHub allows and the one the hub proposes, where the hub knows them. */
   readonly methods?: readonly Method[] | null;
   readonly method?: Method | null;
+  /** The methods a rule of the base excludes, as far as the hub knows. */
+  readonly ruled?: readonly Method[];
   /** The number of the GitHub account the page named. */
   readonly account: number | null;
 }
@@ -69,25 +74,30 @@ export function ActDialog({
   const { t, error } = useI18n();
   const label = useActLabel();
   const { order, target } = asked;
-  const [conditions, setConditions] = useState(asked.conditions);
-  const shown = usePlacePages(conditions);
+  const [held, setHeld] = useState(asked.conditions);
+  const [ruled, setRuled] = useState(asked.ruled ?? []);
   const [refused, setRefused] = useState('');
   const usual = order.act === 'merge' && isReleaseBase(order.base) ? 'merge' : 'squash';
   const [methods, setMethods] = useState(asked.methods ?? METHODS);
   const [method, setMethod] = useState<Method>(asked.method ?? usual);
-  const [made, setMade] = useState<PersonAct | null>(null);
+  const conditions = order.act === 'merge' && ruled.includes(method) ? [...held, METHOD_RULED] : held;
+  const shown = usePlacePages(conditions);
   const limit = limitOf(order.act, conditions);
   const run = async () => {
     try {
       const wanted = order.act === 'merge' ? { ...order, method } : order;
-      setMade(await orderAct(app.tasks, org, wanted, conditions, asked));
+      return await orderAct(app.tasks, org, wanted, conditions, asked);
     } catch (caught) {
       const open = openConditions(caught);
       const allowed = allowedMethods(caught);
       const code = requestErrorCode(caught);
       const reason = code === 'no_device' ? code : mergeErrorReason(caught);
       setRefused(reason === null ? error(code).title : refusalText(t, reason));
-      if (open !== null) setConditions(open);
+      if (open !== null) {
+        setHeld(open.filter((item) => item !== METHOD_RULED));
+        const others = ruled.filter((item) => item !== method);
+        setRuled(open.includes(METHOD_RULED) ? [...others, method] : others);
+      }
       if (allowed !== null) {
         setRefused(t('acts.refused.method', { methods: allowed.map((item) => t(`acts.method.${item}`)).join(', ') }));
         setMethods(allowed);
@@ -104,13 +114,18 @@ export function ActDialog({
       danger={conditions.length > 0}
       ready={shown.all}
       run={run}
-      onDone={() => onDone(made!)}
+      onDone={onDone}
       onClose={onClose}
       errorText={() => <p className="m-0">{refused}</p>}
     >
       <p className="m-0 text-sm [overflow-wrap:anywhere]" data-testid="acts.dialog.target">
         {target}
       </p>
+      {'base' in order && (
+        <p className="m-0 text-sm [overflow-wrap:anywhere]" data-testid="acts.dialog.base">
+          <span className="text-gray-700">{t('acts.asked.base')}</span> <strong>{order.base}</strong>
+        </p>
+      )}
       <ActingAccount id={asked.account} />
       {conditions.length > 0 && <Conditions shown={shown} testId="acts.dialog.conditions" />}
       {order.act === 'merge' && (

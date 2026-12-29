@@ -4320,10 +4320,13 @@ Until the setting names a task no run can start, and the page says so.
   Each time it is opened it names the person's connected account to the hub again.
   For a pull request the organization does not keep, the page names it to the hub (`POST /v1/orgs/{org}/person-pulls`) and reads the stored state every 3 seconds while the hub's read is due (`outside`).
   It says in one quiet line that the read is awaited, that GitHub did not answer or that GitHub does not show the pull request (`acts.outside`, `data-state`); a person with several organizations sees the last one for none of them.
-  While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819).
+  While GitHub has not named the person's account to the hub, the page has the central executor ask for it once per visit (`credential.check` of the kind `github`, ADR-3819), also when it shows several organizations.
+  Afterwards it names the pull request to the hub again.
   When that comes to nothing, it says so and links the connection (`acts.connect`).
-  The dialog of a merge offers the methods the repository allows, the hub's choice first; a refusal for the method shows the allowed ones.
+  The dialog names the base branch the order pins, and keeps it when the page reads anew behind it.
+  The dialog of a merge offers the methods the repository allows, the hub's choice first; a refusal for the method shows the allowed ones, and a method a rule of the branch excludes adds its condition (`method_ruled`).
   While it stays open the page asks for a new read once a minute; the runs of the branch are there for a kept repository only.
+  For any other repository the page takes the number of a run instead and offers all its jobs (`acts.outside.again`) or the failed ones (`acts.outside.failed`), and shows what came of it (`acts.outside.made`); it starts no workflow there.
   A finished run with a failed job also has "Run failed jobs again" (`acts.run.failed`).
   In the settings section "Confirmations" an act an agent asks for shows whole, with the pull request's ID at GitHub (`confirmations.act`), and confirming it seals and signs exactly that act.
   The request is sealed to the central executor in the browser; while none is online, nothing is sent and the page says so.

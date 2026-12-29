@@ -4593,7 +4593,13 @@
    "/$defs/person_act_asked/properties/account_id/maximum": "integer",
    "/$defs/person_act_asked/properties/number/anyOf/0/maximum": "integer",
    "/$defs/person_act_asked/properties/passed_over/maxItems": "answer",
-   "/$defs/person_act_asked/properties/run_id/anyOf/0/maximum": "integer"
+   "/$defs/person_act_asked/properties/run_id/anyOf/0/maximum": "integer",
+   "/$defs/person_acts_page/properties/acts/items/properties/conditions/maxItems": "answer",
+   "/$defs/person_acts_page/properties/acts/maxItems": "page",
+   "/$defs/person_acts_page/properties/newest/maxItems": "page",
+   "/$defs/person_acts_page/properties/number/maximum": "integer",
+   "/$defs/person_acts_page/properties/outside/anyOf/0/properties/methods/anyOf/0/maxItems": "answer",
+   "/$defs/person_acts_page/properties/outside/anyOf/0/properties/ruled/maxItems": "answer"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -7040,13 +7046,6 @@
     "/properties/number/anyOf/0/maximum": "integer",
    "/properties/passed_over/maxItems": "answer",
    "/properties/run_id/anyOf/0/maximum": "integer"
-  },
-  "contracts/api/org-person-acts.response.json": {
-   "/properties/outside/anyOf/0/properties/methods/anyOf/0/maxItems": "answer",
-   "/properties/acts/items/properties/conditions/maxItems": "answer",
-   "/properties/acts/maxItems": "page",
-   "/properties/newest/maxItems": "page",
-   "/properties/number/maximum": "integer"
   },
   "contracts/api/org-person-pulls-post.request.json": {
    "/properties/number/maximum": "integer"

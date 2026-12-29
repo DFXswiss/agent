@@ -16,6 +16,7 @@ import {
   allowedMethods,
   askedOf,
   askPull,
+  loadAct,
   loadActs,
   loadRuns,
   nameAccountId,
@@ -35,6 +36,7 @@ import { checkResponseBody, validRequestBody } from '../../../src/core/requests/
 import { WEB_DIR } from '../../helpers';
 import { taskWorld } from '../tasks/world';
 import {
+  ACT_ID,
   actRow,
   connectAccount,
   actsPage,
@@ -277,6 +279,10 @@ describe('a pull request outside the kept repositories', () => {
     const { outside: _none, ...older } = actsPage();
     t.client.on(`GET ${actsRoute(t)}`, () => older);
     expect(await loadActs(t.context, t.org, PULL)).toMatchObject({ state: 'open', outside: null });
+    // one that refuses every method a rule excludes names none
+    const { ruled: _ruled, ...read } = outside();
+    t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ outside: read }));
+    expect(await loadActs(t.context, t.org, PULL)).toMatchObject({ outside: { methods: read.methods, ruled: [] } });
   });
 
   it('is null for an organization that is not theirs, and every other refusal is said', async () => {
@@ -335,12 +341,28 @@ describe('the page of a pull request', () => {
     ['an unknown merge method', { outside: outside({ methods: ['octopus'] }) }],
     ['a list of no merge method', { outside: outside({ methods: [] }) }],
     ['a proposed method out of form', { outside: outside({ method: 'octopus' }) }],
+    ['an unknown method a rule excludes', { outside: outside({ ruled: ['octopus'] }) }],
+    ['no list of the methods a rule excludes', { outside: outside({ ruled: null }) }],
     ['a kept pull request without facts', { ...unreadPage(), outside: null }],
     ['a read one without facts', { ...unreadPage(), outside: outside() }],
   ])('refuses %s', async (_name, change) => {
     const t = await taskWorld();
     t.client.on(`GET ${actsRoute(t)}`, () => (change === null ? null : actsPage(change)));
     await expect(loadActs(t.context, t.org, PULL)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+});
+
+describe('one act', () => {
+  it('is read by its ID, and an answer of another one is refused', async () => {
+    const t = await taskWorld();
+    const made = actRow(t.me.id, { act: 'rerun', head_sha: null, state: 'done', outcome: 'done' });
+    const route = `GET ${actsRoute(t)}/${ACT_ID}`;
+    t.client.on(route, () => ({ act: made }));
+    expect(await loadAct(t.context, t.org, ACT_ID)).toEqual(made);
+    for (const answer of [null, { act: null }, { act: { ...made, id: ACT_ID.replace(/e1$/, 'e2') } }]) {
+      t.client.on(route, () => answer);
+      await expect(loadAct(t.context, t.org, ACT_ID)).rejects.toMatchObject({ code: 'unavailable' });
+    }
   });
 });
 
