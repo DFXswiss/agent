@@ -1402,8 +1402,9 @@ class Estate:
             (
                 # the hub's read of the core repository's default branch that began its line (ADR-695, addendum of
                 # 2026-12-29), numbered by its sequence, which the restore continues after the highest ID
-                "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, at)"
-                " SELECT n.id, r.org_id, r.id, 'main', repeat('c', 40), n.id, true, 1798675200, %s"
+                "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, checked,"
+                " clean, at) SELECT n.id, r.org_id, r.id, 'main', repeat('c', 40), n.id, true, 1798675200, n.id,"
+                " true, %s"
                 " FROM hub.core_repo r CROSS JOIN (SELECT nextval('hub.core_default_head_id_seq') AS id) n"
                 " WHERE r.id = %s",
                 (now, core_repo),

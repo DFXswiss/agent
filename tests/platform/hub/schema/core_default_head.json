@@ -8,12 +8,14 @@
     ["line", "bigint"],
     ["at", "timestamp with time zone"],
     ["read", "boolean"],
-    ["stamp", "bigint"]
+    ["stamp", "bigint"],
+    ["checked", "bigint"],
+    ["clean", "boolean"]
   ],
   "primary_key": ["id"],
   "indexes": [
     "(repo_id, id DESC) INCLUDE (branch, sha, line)",
-    "(repo_id, sha) INCLUDE (line)"
+    "(repo_id, sha) INCLUDE (line, id)"
   ],
   "plaintext_allowed": [
     "repo_id",
@@ -23,11 +25,12 @@
   "notes": {
     "columns": [
       "the heads of a listed core repository's default branch, each with its line (ADR-695, addendum of 2026-12-29,",
-      "migrations 20261229160000_core_default_head and 20261229214500_core_default_head_confirmed): a delivered push",
-      "continues the line only where it starts at its kept head and nothing puts the order in doubt, any other one",
-      "adds a row in doubt (line null), and only a row of the hub's read (read) begins a line; stamp is the newest",
-      "time of a push the line knows (GitHub's repository.pushed_at, a read's time plus a margin); the repository's",
-      "organization, as every core table names it (ADR-1137), by which the backup selects the rows"
+      "migrations 20261229160000_core_default_head and 20261229214500_core_default_head_confirmed): only a row of",
+      "the hub's read (read) adds a head a proof counts; a delivered push keeps the line, its head waiting, only where",
+      "it starts at its kept head and nothing puts the order in doubt, any other one adds a row in doubt (line null);",
+      "stamp is the newest GitHub time of a push the line knows (repository.pushed_at, a read's repository.pushedAt);",
+      "checked is the line's newest read row, clean whether the doubts since then named no head and rewound nothing;",
+      "the repository's organization, as every core table names it (ADR-1137), by which the backup selects the rows"
     ],
     "primary_key": [
       "one per delivered push or read that found the line in doubt, in the order the hub kept them"

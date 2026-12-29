@@ -143,6 +143,7 @@ def reconcile_query(branches: int, lists: int = 0) -> str:
   repository(owner: $owner, name: $name) {{
     databaseId isPrivate
     defaultBranchRef @include(if: $first) {{ name }}
+    pushedAt @include(if: $first)
     issues(states: OPEN) @include(if: $first) {{ totalCount }}
     guardFile: object(expression: $guardPath) @include(if: $guard) {{ ... on Blob {{ text }} }}{refs}
     pullRequests(states: OPEN, first: 100, after: $cursor, orderBy: {{ field: CREATED_AT, direction: ASC }}) {{
@@ -476,6 +477,18 @@ class Page:
     query failed is not in it."""
     entries: Mapping[int, str | None] = field(default_factory=dict)
     """The tree IDs of the folders of those files, in the same way."""
+    pushed: int | None = None
+    """GitHub's time of the repository's newest push to any branch (`pushedAt`, epoch seconds) on page one; None when
+    GitHub names none (`agent_hub.automerge.heads.confirm_default`, the read's `stamp`)."""
+
+
+def _pushed(repository: Any) -> int | None:
+    """`pushedAt` of page one; a page without the field names none (an answer of a double that does not know it), one
+    that is no time makes the answer invalid."""
+    if not isinstance(repository, dict) or "pushedAt" not in repository:
+        return None
+    found = _optional_time(repository, "pushedAt")
+    return None if found is None else int(found.timestamp())
 
 
 @dataclass(frozen=True)
@@ -619,6 +632,7 @@ def parse_page(answer: GraphQLAnswer, *, first: bool, guard: bool, branches: Seq
         _guard(repository) if guard else None,
         _object_ids(answer, repository, "list", lists),
         _object_ids(answer, repository, "entries", lists),
+        _pushed(repository),
     )
 
 

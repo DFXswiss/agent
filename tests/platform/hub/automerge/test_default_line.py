@@ -1,18 +1,20 @@
-"""U-HUB-automerge: the line of a core repository's default branch, against which a merge owner's head proof counts,
-continues only where a delivered push starts exactly at its kept head while nothing puts the order in doubt, and begins
-only from a head the hub's background read confirmed (ADR-695 addendum of 2026-12-29, Review 2 of #4414;
+"""U-HUB-automerge: the line of a core repository's default branch, against which a merge owner's head proof counts. A
+head counts only when the hub's own read found it, or a later head of a chain of plain pushes from it, on the default
+branch, a read that began `heads.STALE_S` seconds after the newest row; a delivery alone never makes a head count, and
+any doubt about the order ends the line (ADR-695 addendum of 2026-12-29, Review 2 of #4414, Review 1 of #4440;
 `agent_hub.automerge.heads.default_pushed`, `heads.confirm_default`, `hub.core_default_line`).
 
-- finding 1 (HIGH): a forced push from B back to A, then a delayed delivery C->B, made B the newest head of a new line
-  and a proof measured against B counted again; the exact order, and generated orders of forced, delayed, doubled and
-  lost deliveries with reads in between and overlapping them, never leave a commit on the current line that GitHub's
-  branch does not contain once the hub knows of every push;
-- finding 2: a newly listed repository with a quiet default branch gets its line from the hub's reads;
-- finding 3: a delivery GitHub lists and the hub never stored, and a repeated delivery of an older push, end the line;
-- finding 4: a read waits for a delivery of its repository and confirms nothing a delivery overtook;
-- finding 5: a default branch switched away and back again ends the line;
-- finding 6: a proof probes its base on the line by one index entry, however long the line grows;
-- ordinary pushes keep the exemption, and every doubt ends by itself with the hub's reads."""
+- finding 1 of #4414 (HIGH): a forced push from B back to A, then a delayed delivery C->B, made B the newest head of a
+  new line; the exact order, and generated orders of forced, delayed, doubled and lost deliveries, stale answers and
+  GitHub's clock ahead or behind, never count a commit GitHub's branch does not contain;
+- Review 1 of #4440, finding 1: a delivery known to be out of order names no head, so a stale answer cannot confirm it;
+- Review 1 of #4440, finding 2: GitHub's clock ahead or behind the hub's, a late payload with the time of a later push
+  and a tie of seconds never let a late delivery extend a confirmed line;
+- Review 1 of #4440, item 3: a read that finds another head than a holding line's newest one ends the line;
+- Review 1 of #4440, item 5: after a gap or a late delivery that named no head, a read that finds the newest counted
+  head again lets the same line go on;
+- findings 2 to 6 of #4414: a new repository's line from the reads, gaps and repeated deliveries, the lock, a switched
+  default branch, one index probe per proof."""
 
 from __future__ import annotations
 
@@ -49,8 +51,8 @@ from tests.platform.hub.seeding import storing
 
 __all__ = ["engine_reset", "fresh_memory", "fresh_told", "recorded"]  # the neighbours' fixtures
 
-A, B, C = "a1" * 20, "b2" * 20, "c3" * 20
-"""Heads of the scene's default branch in the order of finding 1."""
+A, B, C, X = "a1" * 20, "b2" * 20, "c3" * 20, "e5" * 20
+"""Heads of the scene's default branch in the order of finding 1, and a head a forced push leaves."""
 MAIN = "main"
 STEP = 120
 """Seconds between two events of a test: more than the minute a delivery gap counts before a read."""
@@ -67,21 +69,39 @@ def tick(checkpoints: Checkpoints, seconds: int = STEP) -> int:
 
 
 def current(checkpoints: Checkpoints) -> list[str]:
-    """The heads of the scene's repository's current line (`hub.core_default_line`), none in doubt."""
+    """The heads a proof counts on the scene's repository's current line (`hub.core_default_line`, up to the line's
+    newest read row, `checked`), each once in the order the line got it; none in doubt."""
     repo, _branch = scene_repo(checkpoints)
     rows = checkpoints.outbox.desk.rows(
-        "SELECT sha FROM hub.core_default_head WHERE repo_id = %s AND line = hub.core_default_line(%s) ORDER BY id",
+        "SELECT d.sha FROM hub.core_default_head d WHERE d.repo_id = %s AND d.line = hub.core_default_line(%s)"
+        " AND d.id <= (SELECT n.checked FROM hub.core_default_head n WHERE n.repo_id = %s ORDER BY n.id DESC LIMIT 1)"
+        " ORDER BY d.id",
+        repo,
         repo,
         repo,
     )
-    return [str(row[0]) for row in rows]
+    return list(dict.fromkeys(str(row[0]) for row in rows))
 
 
-def confirmed(checkpoints: Checkpoints, tip: str, branch: str = MAIN) -> None:
-    """The hub's reads found the default branch at `tip` and began its line there (a first read of a repository
-    without rows only names the head)."""
-    read_found(checkpoints, tip, branch=branch)
-    read_found(checkpoints, tip, branch=branch)
+def line_of(checkpoints: Checkpoints) -> int | None:
+    repo, _branch = scene_repo(checkpoints)
+    [(line,)] = checkpoints.outbox.desk.rows("SELECT hub.core_default_line(%s)", repo)
+    return None if line is None else int(line)
+
+
+def newest(checkpoints: Checkpoints) -> heads.Newest:
+    repo, _branch = scene_repo(checkpoints)
+    with storing(checkpoints.outbox.desk.hub.pool) as connection:
+        kept = heads.newest(connection, repo)
+    assert kept is not None
+    return kept
+
+
+def confirmed(checkpoints: Checkpoints, tip: str, branch: str = MAIN, pushed: int | None = None) -> None:
+    """The hub's reads found the default branch at `tip` and the line counts it (a first read of a repository without
+    rows, or one after a doubt that named another head, only names the head)."""
+    read_found(checkpoints, tip, branch=branch, pushed=pushed)
+    read_found(checkpoints, tip, branch=branch, pushed=pushed)
     assert current(checkpoints)[-1:] == [tip]
 
 
@@ -93,6 +113,14 @@ def proved_against(checkpoints: Checkpoints, ops: Ops, base: str) -> str:
     wrote(checkpoints, ops, "owner", sha, [], base=base, line=False)
     opened_at_the_write(checkpoints)
     return sha
+
+
+def proves(checkpoints: Checkpoints) -> bool:
+    """Whether `hub.core_head_chain` proves the owner's present head now."""
+    repo, _kept = scene_repo(checkpoints)
+    branch, sha = head_of(checkpoints)
+    [(found,)] = checkpoints.outbox.desk.rows("SELECT hub.core_head_chain(%s, %s, %s) IS NOT NULL", repo, branch, sha)
+    return bool(found)
 
 
 def gap(checkpoints: Checkpoints, at: Any) -> None:
@@ -107,28 +135,28 @@ def gap(checkpoints: Checkpoints, at: Any) -> None:
     )
 
 
-# ------------------------------------------------------------------ finding 1, ordinary pushes
+# ------------------------------------------------------------------ finding 1 of #4414, ordinary pushes
 
 
 def test_a_delayed_delivery_after_a_forced_push_back_proves_nothing(checkpoints: Checkpoints, ops: Ops) -> None:
     """Finding 1 of Review 2 of #4414 (HIGH), the exact order: the default branch goes from A to B, is forced back to
     A, and then a delayed delivery C->B arrives. Before, it began a line at B, a commit GitHub's branch no longer has,
-    and the owner's clean proof measured against B counted again. Now the forced push and the delivery out of order
-    leave the line in doubt; the reads find A, so B never returns to the line, and the owner's next push measured
+    and the owner's clean proof measured against B counted again. Now B only waits for a read, the forced push and the
+    delivery out of order end the line, the reads find A, so B never counts, and the owner's next push measured
     against A merges without a person."""
     sha = proved_against(checkpoints, ops, B)
     confirmed(checkpoints, A)
-    before_the_force = tick(checkpoints)
+    before_the_force = tick(checkpoints, 30)  # short steps: the facts of the pull request stay fresh
     delivered(checkpoints, before=A, after=B, pushed=before_the_force)
-    assert current(checkpoints) == [A, B]
-    tick(checkpoints)
+    assert current(checkpoints) == [A]  # B waits for a read
+    tick(checkpoints, 30)
     delivered(checkpoints, before=B, after=A, forced=True)
-    tick(checkpoints)
+    tick(checkpoints, 30)
     delivered(checkpoints, before=C, after=B, pushed=before_the_force)  # the delayed delivery of an older push
     assert current(checkpoints) == []
+    assert newest(checkpoints).sha is None  # known to be out of order: it names no head
     assert hub_pass(checkpoints) == 0
-    tick(checkpoints)
-    confirmed(checkpoints, A)
+    confirmed(checkpoints, A)  # each read begins a minute after the row before it
     assert B not in current(checkpoints)
     assert hub_pass(checkpoints) == 0
     assert requests(checkpoints) == 0
@@ -136,26 +164,216 @@ def test_a_delayed_delivery_after_a_forced_push_back_proves_nothing(checkpoints:
     assert hub_pass(checkpoints) == 1
 
 
-def test_ordinary_pushes_keep_the_exemption(checkpoints: Checkpoints, ops: Ops) -> None:
-    """Pushes that each start at the kept head continue the line at once, in the delivery's transaction, with no read
-    between: the owner's proof measured against the head the line began with still counts, and so does one measured
-    against a later head."""
+def test_ordinary_pushes_keep_the_exemption_and_count_with_the_next_read(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Pushes that each start at the kept head keep the line, in the delivery's transaction: the owner's proof
+    measured against the head the line began with still counts. Their heads wait; the next read that finds the newest
+    of them counts it and every one before it, so a proof measured against an intermediate head counts too."""
     sha = proved_against(checkpoints, ops, BASE)
     confirmed(checkpoints, BASE)
     for before, after in ((BASE, A), (A, B), (B, NEXT)):
         tick(checkpoints)
         delivered(checkpoints, before=before, after=after)
-    assert current(checkpoints) == [BASE, A, B, NEXT]
+    assert current(checkpoints) == [BASE]
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
-    repo, _branch = scene_repo(checkpoints)
-    branch, _head = head_of(checkpoints)
+    assert read_found(checkpoints, NEXT)
+    assert current(checkpoints) == [BASE, A, B, NEXT]
     wrote(checkpoints, ops, "owner", sha, [], base=B, line=False)
-    chain = "SELECT hub.core_head_chain(%s, %s, %s) IS NOT NULL"
-    assert checkpoints.outbox.desk.rows(chain, repo, branch, sha) == [(True,)]
+    assert proves(checkpoints)
 
 
-# ------------------------------------------------------------------ finding 1, generated orders
+# ------------------------------------------------------------------ Review 1 of #4440, findings 1 and 2
+
+
+def test_a_stale_answer_never_confirms_a_delivery_known_to_be_out_of_order(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Review 1 of #4440, finding 1 (merge blocker): A->B pushed at t0, its delivery delayed; B->A forced at t1 and
+    delivered; the late A->B arrives with `pushed` t0, older than the stamp. On 62c40e15 it wrote a doubt row with B as
+    the newest head, and a stale answer B of a replica began a line at B. Now the row names no head (`sha` null), the
+    stale answer only adds a doubt with B, and B never counts."""
+    proved_against(checkpoints, ops, B)
+    confirmed(checkpoints, A)
+    t0 = tick(checkpoints)  # A->B pushed, its delivery delayed
+    tick(checkpoints)
+    delivered(checkpoints, before=B, after=A, forced=True)
+    delivered(checkpoints, before=A, after=B, pushed=t0)  # the late delivery
+    assert newest(checkpoints).sha is None
+    assert not read_found(checkpoints, B)  # a replica's stale answer
+    assert B not in current(checkpoints)
+    assert not proves(checkpoints)
+    assert not read_found(checkpoints, A)
+    assert read_found(checkpoints, A)
+    assert current(checkpoints) == [A]
+    assert not proves(checkpoints)
+    assert hub_pass(checkpoints) == 0
+
+
+@pytest.mark.parametrize(
+    ("skew", "late_payload"),
+    [(30, False), (-30, False), (600, False), (30, True), (-30, True)],
+)
+def test_a_late_delivery_never_extends_a_confirmed_line_whatever_its_time(
+    checkpoints: Checkpoints, ops: Ops, skew: int, late_payload: bool
+) -> None:
+    """Review 1 of #4440, finding 2 (merge blocker): the read's stamp was the hub's clock plus 10 s against GitHub's
+    `pushed_at`; with GitHub's clock ahead (`skew`) a late A->B continued the line the read began at A to the foreign
+    B. Now the read's stamp is GitHub's `pushedAt` of the same answer, and a delivery never makes a head count: a late
+    A->B older than the stamp ends the line and names no head (the next read that finds A lets the same line go on),
+    and one whose payload names the time of a later push to another branch (`late_payload`) only waits, so the next
+    read that finds A ends that line. B never counts, at no step."""
+    proved_against(checkpoints, ops, B)
+    github = tick(checkpoints, 0) + skew  # GitHub's clock
+    confirmed(checkpoints, A, pushed=github)
+    tick(checkpoints)
+    t0 = github + STEP  # A->B pushed, its delivery delayed
+    tick(checkpoints, 2)
+    t1 = t0 + 2
+    delivered(checkpoints, before=B, after=A, forced=True, pushed=t1)  # forced back, delivered at once
+    assert current(checkpoints) == []
+    assert read_found(checkpoints, A, pushed=t1)  # the read after the forced push begins a line at A
+    line = line_of(checkpoints)
+    assert current(checkpoints) == [A]
+    delivered(checkpoints, before=A, after=B, pushed=t1 + 500 if late_payload else t0)
+    assert B not in current(checkpoints)
+    assert not proves(checkpoints)
+    if late_payload:
+        assert current(checkpoints) == [A]  # B waits and does not count
+        assert not read_found(checkpoints, A, pushed=t1 + 500)  # the read finds A: B is not the branch's head
+        assert current(checkpoints) == []
+        assert read_found(checkpoints, A, pushed=t1 + 500)
+    else:
+        assert current(checkpoints) == []
+        assert newest(checkpoints).sha is None
+        assert read_found(checkpoints, A, pushed=t1)  # item 5: the same line goes on
+        assert line_of(checkpoints) == line
+    assert current(checkpoints)[-1:] == [A]
+    assert B not in current(checkpoints)
+    assert not proves(checkpoints)
+
+
+def test_a_push_in_the_same_second_as_the_stamp_never_keeps_the_line(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Review 1 of #4440, finding 2: a delivery whose `pushed` equals the stamp could be the late copy of the push the
+    read already saw, so a tie is no newer: it ends the line and names its head, which the next read confirms."""
+    proved_against(checkpoints, ops, BASE)
+    stamp = tick(checkpoints, 0)
+    confirmed(checkpoints, BASE, pushed=stamp)
+    delivered(checkpoints, before=BASE, after=NEXT, pushed=stamp)
+    assert current(checkpoints) == []
+    kept = newest(checkpoints)
+    assert (kept.line, kept.sha, kept.clean) == (None, NEXT, False)
+    assert read_found(checkpoints, NEXT)
+    assert current(checkpoints) == [NEXT]
+
+
+@pytest.mark.parametrize("pushed", [None, "older"])
+def test_a_delivery_without_a_time_or_with_an_older_one_names_no_head(
+    checkpoints: Checkpoints, ops: Ops, pushed: str | None
+) -> None:
+    """Review 1 of #4440, finding 1: a delivery that names no GitHub time of the push, or an older one than the
+    stamp, cannot be ordered: it ends the line and names no head; it stays clean (a plain push), so a read that finds
+    the newest counted head again lets the same line go on."""
+    proved_against(checkpoints, ops, BASE)
+    stamp = tick(checkpoints, 0)
+    confirmed(checkpoints, BASE, pushed=stamp)
+    line = line_of(checkpoints)
+    repo, branch = scene_repo(checkpoints)
+    desk = checkpoints.outbox.desk
+    with storing(desk.hub.pool) as connection:
+        when = None if pushed is None else stamp - 1
+        now = desk.hub.clock()
+        heads.default_pushed(connection, repo, branch, before=BASE, after=NEXT, forced=False, pushed=when, now=now)
+    kept = newest(checkpoints)
+    assert (kept.line, kept.sha, kept.clean) == (None, None, True)
+    assert current(checkpoints) == []
+    assert read_found(checkpoints, BASE)
+    assert line_of(checkpoints) == line
+
+
+# ------------------------------------------------------------------ Review 1 of #4440, items 3 and 5
+
+
+def test_a_read_that_finds_another_head_ends_a_holding_line(checkpoints: Checkpoints, ops: Ops) -> None:
+    """Review 1 of #4440, item 3: the delivery of a forced push from A to X is lost and the ledger has not listed it
+    yet; the line still holds. A read that begins a minute after the newest row and finds X ends it at once with a doubt
+    naming X; the next read begins a line at X. A read that began within the minute decides nothing."""
+    proved_against(checkpoints, ops, A)
+    confirmed(checkpoints, A)
+    assert proves(checkpoints)
+    repo, branch = scene_repo(checkpoints)
+    delivered(checkpoints, before=A, after=B)  # B waits
+    started = checkpoints.outbox.desk.hub.clock()
+    with storing(checkpoints.outbox.desk.hub.pool) as connection:
+        mark = heads.newest(connection, repo)
+        assert mark is not None
+        early = heads.confirm_default(connection, repo, branch=branch, tip=X, mark=mark.id, started=started)
+    assert not early
+    assert newest(checkpoints).id == mark.id  # nothing written within the minute
+    assert not read_found(checkpoints, X)  # B was forced away to X, that delivery lost
+    assert current(checkpoints) == []
+    assert not proves(checkpoints)
+    assert read_found(checkpoints, X)
+    assert current(checkpoints) == [X]
+
+
+@pytest.mark.parametrize("how", ["a delivery gap", "a late delivery of an older push", "a second hook's late copy"])
+def test_the_same_line_goes_on_after_a_doubt_that_rewound_nothing(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
+    """Review 1 of #4440, item 5: a gap, a late delivery of an older push, or a second hook's late copy of one, ends
+    the line; every head of a valid line is an ancestor of its newest read head, so a read that begins a minute after
+    the doubt and finds the branch still at that head proves them all still in the branch: the same line goes on, and
+    the owner's proof measured against an earlier head of it counts again without a push."""
+    proved_against(checkpoints, ops, BASE)
+    stamp = tick(checkpoints, 0)
+    confirmed(checkpoints, BASE, pushed=stamp)
+    tick(checkpoints)
+    delivered(checkpoints, before=BASE, after=NEXT, pushed=stamp + STEP)
+    assert read_found(checkpoints, NEXT, pushed=stamp + STEP)
+    line = line_of(checkpoints)
+    assert current(checkpoints) == [BASE, NEXT]
+    assert proves(checkpoints)
+    tick(checkpoints)
+    if how == "a delivery gap":
+        gap(checkpoints, checkpoints.outbox.desk.hub.clock())
+    elif how == "a late delivery of an older push":
+        delivered(checkpoints, before=A, after=BASE, pushed=stamp - STEP)
+    else:
+        delivered(checkpoints, before=BASE, after=NEXT, pushed=stamp + STEP)  # a copy of the newest push: nothing
+        assert current(checkpoints) == [BASE, NEXT]
+        delivered(checkpoints, before=A, after=BASE, pushed=stamp)  # the late copy of the push to BASE
+    assert current(checkpoints) == []
+    assert not proves(checkpoints)
+    tick(checkpoints)  # the read begins more than a minute after the push the gap names
+    assert read_found(checkpoints, NEXT)
+    assert line_of(checkpoints) == line
+    assert current(checkpoints) == [BASE, NEXT]
+    assert proves(checkpoints)
+
+
+@pytest.mark.parametrize("how", ["forced away and back", "a delivery that names another newer head"])
+def test_a_forced_push_or_another_head_begins_a_new_line(checkpoints: Checkpoints, ops: Ops, how: str) -> None:
+    """Review 1 of #4440, item 5, its limits: after a forced push, or a delivery that names another newer head, the
+    branch may have lost heads of the line meanwhile, so a read that finds the newest read head again begins a new line
+    there; the heads of the old line no longer count."""
+    proved_against(checkpoints, ops, BASE)
+    stamp = tick(checkpoints, 0)
+    confirmed(checkpoints, BASE, pushed=stamp)
+    tick(checkpoints)
+    delivered(checkpoints, before=BASE, after=NEXT, pushed=stamp + STEP)
+    assert read_found(checkpoints, NEXT, pushed=stamp + STEP)
+    line = line_of(checkpoints)
+    tick(checkpoints)
+    if how == "forced away and back":
+        delivered(checkpoints, before=NEXT, after=X, forced=True, pushed=stamp + 2 * STEP)
+        delivered(checkpoints, before=X, after=NEXT, forced=True, pushed=stamp + 2 * STEP + 1)
+        assert read_found(checkpoints, NEXT)
+    else:
+        delivered(checkpoints, before=A, after=X, pushed=stamp + 2 * STEP)  # a push from elsewhere, a newer head
+        assert not read_found(checkpoints, NEXT)
+        assert read_found(checkpoints, NEXT)
+    assert line_of(checkpoints) not in {None, line}
+    assert current(checkpoints) == [NEXT]
+    assert not proves(checkpoints)
+
+
+# ------------------------------------------------------------------ generated orders
 
 
 @dataclass
@@ -176,7 +394,7 @@ class Branch:
 
 @dataclass(frozen=True)
 class Push:
-    """A push GitHub made and sends as a delivery."""
+    """A push GitHub made and sends as a delivery; `pushed` its time by GitHub's clock."""
 
     before: str | None
     after: str
@@ -186,7 +404,8 @@ class Push:
 
 class Generated:
     """The hub's side of a generated order: deliveries and reads through `heads`, as the hand-off and the reader call
-    them, on one default branch of the scene's repository."""
+    them, on one default branch of the scene's repository. GitHub's clock is `skew` seconds ahead of the hub's (behind
+    for a negative one)."""
 
     def __init__(self, checkpoints: Checkpoints, seed: int) -> None:
         self.checkpoints = checkpoints
@@ -194,23 +413,30 @@ class Generated:
         self.repo, _kept = scene_repo(checkpoints)
         self.name = f"main-{seed}"
         self.chance = random.Random(seed)  # a reproducible order, no secret
+        self.skew = self.chance.choice([-90, -30, -11, 0, 11, 30, 90])
         self.branch = Branch(seed)
         self.late: list[Push] = []
+        self.newest_push: int | None = None
         self.desk.execute("UPDATE hub.core_repo SET default_branch = %s WHERE id = %s", self.name, self.repo)
+
+    def github_now(self) -> int:
+        return int(self.desk.hub.clock().timestamp()) + self.skew
 
     def pushed(self, step: str) -> None:
         """GitHub takes a push (`push`) or a forced push (`force`, back to an older head or onto a rewritten one), or
-        the hub's read asks GitHub right before either and writes after its delivery (`overlap`); the push is
-        delivered at once, late, twice or never (a delivery gap)."""
+        the hub's read asks GitHub right before either and writes after its delivery (`overlap`), or asks within the
+        minute after it and gets the answer before it (`stale`); the push is delivered at once, late (some with the time
+        of a later push in the payload), twice or never (a delivery gap)."""
         chance, branch = self.chance, self.branch
-        mark, seen, started = self.mark(), branch.tip, self.desk.hub.clock()
-        if step == "force" or (step == "overlap" and chance.random() < 0.5):
+        mark, seen, started, known = self.mark(), branch.tip, self.desk.hub.clock(), self.newest_push
+        if step == "force" or (step in {"overlap", "stale"} and chance.random() < 0.5):
             target = chance.choice(sorted(branch.contains[branch.tip]))
             after = target if chance.random() < 0.5 else branch.commit(target)
-            push = Push(branch.tip, after, True, int(started.timestamp()))
+            push = Push(branch.tip, after, True, self.github_now())
         else:
-            push = Push(branch.tip, branch.commit(branch.tip), False, int(started.timestamp()))
+            push = Push(branch.tip, branch.commit(branch.tip), False, self.github_now())
         branch.tip = push.after
+        self.newest_push = push.pushed
         fate = chance.choices(["now", "late", "twice", "lost"], weights=[5, 2, 1, 1])[0]
         if fate in {"now", "twice"}:
             self.deliver(push)
@@ -219,12 +445,18 @@ class Generated:
         if fate == "lost":
             gap(self.checkpoints, started)
         if step == "overlap":
-            self.confirm(seen, mark, started)
+            self.confirm(seen, mark, started, known)
+        if step == "stale":
+            self.desk.hub.clock.advance(30)
+            self.confirm(seen, self.mark(), self.desk.hub.clock(), known)
 
     def deliver_late(self) -> None:
-        """One of the late deliveries arrives, any of them."""
+        """One of the late deliveries arrives, any of them; some payloads name the time of a later push."""
         if self.late:
-            self.deliver(self.late.pop(self.chance.randrange(len(self.late))))
+            push = self.late.pop(self.chance.randrange(len(self.late)))
+            if self.chance.random() < 0.3:
+                push = Push(push.before, push.after, push.forced, self.github_now())
+            self.deliver(push)
 
     def deliver(self, push: Push) -> None:
         with storing(self.desk.hub.pool) as connection:
@@ -244,56 +476,67 @@ class Generated:
             kept = heads.newest(connection, self.repo)
         return None if kept is None else kept.id
 
-    def confirm(self, tip: str, mark: int | None, started: Any) -> None:
+    def confirm(self, tip: str, mark: int | None, started: Any, pushed: int | None) -> None:
+        """The read's decision; `pushed` the `pushedAt` its answer named (GitHub's newest push time then)."""
         with storing(self.desk.hub.pool) as connection:
-            heads.confirm_default(connection, self.repo, branch=self.name, tip=tip, mark=mark, started=started)
+            joined = heads.confirm_default(
+                connection, self.repo, branch=self.name, tip=tip, mark=mark, started=started, pushed=pushed
+            )
+        if joined:
+            heads.decide_again(self.repo)
 
     def read(self, tip: str) -> None:
         started = self.desk.hub.clock()
-        self.confirm(tip, self.mark(), started)
+        self.confirm(tip, self.mark(), started, self.newest_push)
 
 
 def foreign(checkpoints: Checkpoints, branch: Branch) -> list[str]:
-    """The heads of the current line GitHub's branch does not contain."""
+    """The counted heads of the current line GitHub's branch does not contain."""
     return [sha for sha in current(checkpoints) if sha not in branch.contains[branch.tip]]
 
 
-@pytest.mark.parametrize("seed", range(24))
+@pytest.mark.parametrize("seed", range(32))
 def test_generated_orders_of_deliveries_never_let_a_foreign_commit_onto_the_line(
     checkpoints: Checkpoints, seed: int
 ) -> None:
-    """Finding 1, generated: pushes and forced pushes (back to an older head or onto a rewritten one), each delivered at
-    once, late, twice or never (a delivery gap), with the hub's reads in between and reads that a delivery overtakes
-    while GitHub answers. Whenever the hub holds every push GitHub made, delivered or listed as lost, every head of the
-    current line is a commit GitHub's branch contains; after the last delivery two reads begin the line at GitHub's
-    head again, without a push."""
+    """Finding 1 of #4414 and findings 1 and 2 of Review 1 of #4440, generated: pushes and forced pushes (back to an
+    older head or onto a rewritten one), each delivered at once, late (some with the time of a later push in the
+    payload), twice or never (a delivery gap), GitHub's clock ahead of or behind the hub's, with the hub's reads in
+    between, reads that a delivery overtakes while GitHub answers, and stale answers within the minute after a push.
+    After every read and whenever the hub holds every push GitHub made, delivered or listed as lost, every counted
+    head is a commit GitHub's branch contains; after the last delivery two reads count GitHub's head again, without a
+    push."""
+    owners_pull(checkpoints, proved=False)  # the scene's core repository with the owner's pull request
     hub = Generated(checkpoints, seed)
     branch = hub.branch
     branch.tip = branch.commit(None)
     hub.read(branch.tip)  # the branch is new to the hub: the first read names it, the second begins its line
+    tick(checkpoints)
     hub.read(branch.tip)
     assert current(checkpoints) == [branch.tip]
-    for _ in range(30):
+    for _ in range(40):
         tick(checkpoints)
-        step = hub.chance.choices(["push", "force", "read", "overlap", "deliver"], weights=[5, 2, 2, 1, 3])[0]
+        steps = ["push", "force", "read", "overlap", "stale", "deliver"]
+        step = hub.chance.choices(steps, weights=[5, 2, 3, 1, 1, 3])[0]
         if step == "read":
             hub.read(branch.tip)
         elif step == "deliver":
             hub.deliver_late()
         else:
             hub.pushed(step)
-        if not hub.late:  # the hub holds every push GitHub made, delivered or listed as lost
+        if step == "read" or not hub.late:  # a read, or the hub holds every push GitHub made
             assert foreign(checkpoints, branch) == [], (seed, step)
     while hub.late:
         hub.deliver_late()
     assert foreign(checkpoints, branch) == [], seed
     tick(checkpoints)
     hub.read(branch.tip)
+    tick(checkpoints)
     hub.read(branch.tip)
     assert current(checkpoints)[-1:] == [branch.tip], seed
 
 
-# ------------------------------------------------------------------ finding 2
+# ------------------------------------------------------------------ findings 2 to 6 of #4414
 
 
 def test_a_quiet_default_branch_of_a_new_repository_gets_its_line_from_the_reads(
@@ -306,13 +549,9 @@ def test_a_quiet_default_branch_of_a_new_repository_gets_its_line_from_the_reads
     assert current(checkpoints) == []
     assert hub_pass(checkpoints) == 0
     assert not read_found(checkpoints, BASE, branch=MAIN)  # the first read names the head
-    tick(checkpoints)
     assert read_found(checkpoints, BASE, branch=MAIN)  # the second finds it again and begins the line
     assert hub_pass(checkpoints) == 1
     assert requests(checkpoints) == 1
-
-
-# ------------------------------------------------------------------ finding 3
 
 
 @pytest.mark.parametrize("how", ["a delivery gap", "a repeated delivery of an older push"])
@@ -321,10 +560,10 @@ def test_a_lost_or_repeated_delivery_ends_the_line_until_the_next_read(
 ) -> None:
     """Finding 3 of Review 2 of #4414: a push GitHub lists as delivered and the hub never stored may have rewritten the
     default branch, and a repeated delivery of an older push starts at the kept head without being the next push.
-    Both end the line now; the next read of the repository begins it again by itself."""
+    Both end the line now; the next read of the repository lets it go on by itself."""
     proved_against(checkpoints, ops, BASE)
-    confirmed(checkpoints, BASE)
     read_at = tick(checkpoints, 0)
+    confirmed(checkpoints, BASE, pushed=read_at)
     tick(checkpoints)
     if how == "a delivery gap":
         gap(checkpoints, checkpoints.outbox.desk.hub.clock())
@@ -333,13 +572,8 @@ def test_a_lost_or_repeated_delivery_ends_the_line_until_the_next_read(
     assert current(checkpoints) == []
     assert hub_pass(checkpoints) == 0
     tick(checkpoints)
-    found = NEXT if how != "a delivery gap" else BASE
-    confirmed(checkpoints, found)
-    wrote(checkpoints, ops, "owner", head_of(checkpoints)[1], [], base=found, line=False)
+    assert read_found(checkpoints, BASE)
     assert hub_pass(checkpoints) == 1
-
-
-# ------------------------------------------------------------------ finding 4
 
 
 def confirm_waiting(connection: psycopg.Connection[Any], repo: Any, mark: int | None, started: Any) -> bool:
@@ -354,27 +588,25 @@ def test_a_read_waits_for_a_delivery_of_its_repository_and_confirms_nothing_it_o
 ) -> None:
     """Finding 4 of Review 2 of #4414: deliveries of one repository arrive in parallel, and a read's confirmation could
     be written beside a delivery whose transaction had not ended. Now each takes the repository's lock until its
-    transaction ends: the read waits, and after the delivery's commit the read, which asked GitHub before it, begins
+    transaction ends: the read waits, and after the delivery's commit the read, which asked GitHub before it, decides
     nothing."""
+    owners_pull(checkpoints, proved=False)  # the scene's core repository with the owner's pull request
     confirmed(checkpoints, BASE)
     repo, _branch = scene_repo(checkpoints)
     desk = checkpoints.outbox.desk
-    started = desk.hub.clock()
+    started = desk.hub.clock.advance(heads.STALE_S)
     with storing(desk.hub.pool) as connection:
         kept = heads.newest(connection, repo)
     assert kept is not None
     role = migrated_db.writer_role
     with migrated_db.connect(role, autocommit=True) as first, migrated_db.connect(role, autocommit=True) as second:
         with first.transaction():
-            values: dict[str, Any] = {"after": NEXT, "forced": True, "pushed": tick(checkpoints), "now": started}
+            values: dict[str, Any] = {"after": NEXT, "forced": True, "pushed": tick(checkpoints, 0), "now": started}
             heads.default_pushed(first, repo, MAIN, before=BASE, **values)
             with pytest.raises(psycopg.errors.LockNotAvailable):
                 confirm_waiting(second, repo, kept.id, started)
         assert not confirm_waiting(second, repo, kept.id, started)
     assert current(checkpoints) == []
-
-
-# ------------------------------------------------------------------ finding 5
 
 
 def test_a_default_branch_switched_away_and_back_ends_the_line(checkpoints: Checkpoints, ops: Ops) -> None:
@@ -383,39 +615,36 @@ def test_a_default_branch_switched_away_and_back_ends_the_line(checkpoints: Chec
     another default branch than the newest row ends the line now; reads of the branch begin it again."""
     proved_against(checkpoints, ops, BASE)
     confirmed(checkpoints, BASE)
-    tick(checkpoints)
     read_found(checkpoints, None, branch="trunk")  # a default branch the hub does not list: no head read
-    tick(checkpoints)
     read_found(checkpoints, BASE, branch=MAIN)  # switched back
     assert current(checkpoints) == []
     assert hub_pass(checkpoints) == 0
-    tick(checkpoints)
     assert read_found(checkpoints, BASE, branch=MAIN)
     assert hub_pass(checkpoints) == 1
-
-
-# ------------------------------------------------------------------ finding 6
 
 
 def test_a_proof_probes_its_base_on_the_line_by_one_index_entry(checkpoints: Checkpoints, ops: Ops) -> None:
     """Finding 6 of Review 2 of #4414: the proof read every head of the line for each row it looked at, so its cost
     grew with the line. It probes the index (`repo_id`, `sha`) now (`EXISTS`), and a base deep in a long line still
-    proves the head (`test_merge_owners_timing.py` measures 1,000 pushes)."""
+    proves the head once a read counted the line's newest head (`test_merge_owners_timing.py` measures 1,000 pushes)."""
     desk = checkpoints.outbox.desk
     found = desk.rows("SELECT indexdef FROM pg_indexes WHERE tablename = 'core_default_head'")
     indexes = [str(row[0]) for row in found]
-    assert any(index.endswith("(repo_id, sha) INCLUDE (line)") for index in indexes), indexes
+    assert any(index.endswith("(repo_id, sha) INCLUDE (line, id)") for index in indexes), indexes
     assert not any("(repo_id, line)" in index for index in indexes), indexes
     [(source,)] = desk.rows("SELECT prosrc FROM pg_proc WHERE proname = 'core_head_chain'")
     assert "d.sha = x.base_sha" in source
+    assert "d.id <= kept_checked" in source
     assert "IN (SELECT bases.sha" not in source
     proved_against(checkpoints, ops, BASE)
     confirmed(checkpoints, BASE)
     last = BASE
-    tick(checkpoints)  # past the margin of the read that began the line
+    tick(checkpoints)
     for number in range(1, 60):
         after = format(number, "040x")
         delivered(checkpoints, before=last, after=after, pushed=tick(checkpoints, 1))
         last = after
+    assert current(checkpoints) == [BASE]
+    assert read_found(checkpoints, last)
     assert len(current(checkpoints)) == 60
     assert hub_pass(checkpoints) == 1

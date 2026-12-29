@@ -918,32 +918,45 @@ Outside the core repositories the exemption never holds: the hub keeps no record
 
 **A rewound or replaced default branch ends the proofs measured against it** (finding 3 of Review 2 of #4172, table `hub.core_default_head`).
 The boundaries are measured against the default branch as it was at the push; a forced update or a new default branch can take commits out of it that the walk passed over.
-So the walk names the default branch's head it passed over (`base_sha`, the push result's `base`), and the hub keeps the line of the default branch; within a line every head is an ancestor of the newest one.
+So the walk names the default branch's head it passed over (`base_sha`, the push result's `base`), and the hub keeps the line of the default branch; within a line every counted head is an ancestor of the newest read one.
 A row counts as proof only while its `base_sha` lies on the current line, so the exemption breaks (fail closed) and the owner's task's next push proves the head anew.
 The time of a row decides nothing: a walk against the old branch whose report reaches the hub after the rewrite was delivered (an offline device, a stalled outbox) stays outside the line.
 A comparison of times could not tell that case, since the hub learns of the walk only from that report, so the head the walk was measured against is needed.
-A head of the default branch whose delivery has not arrived yet counts from its delivery on; a row without `base_sha` (a runner from before, every row of before) proves nothing.
+A head of the default branch counts from the hub's read that found it (below); a row without `base_sha` (a runner from before, every row of before) proves nothing.
 
-**One rule keeps the line** (Review 2 of #4414, hub migration `20261229214500_core_default_head_confirmed`, `agent_hub.automerge.heads`).
+**One rule keeps the line** (Review 2 of #4414 and Review 1 of #4440, hub migration `20261229214500_core_default_head_confirmed`, `agent_hub.automerge.heads`).
 The first version began a new line with any delivery that did not continue the newest row: after a forced push from B back to A, a delayed delivery C->B began a line at B, a head the branch no longer had, and a proof measured against B counted again.
-A line continues only where the new delivery's `before` is exactly the kept head and nothing puts the order in doubt: the push is not forced and leaves a head, the newest row lies on a line of the branch the repository names as default, and GitHub's time of the push (`repository.pushed_at`) is not older than the newest push time the line knows.
-Everything else ends it with a row in doubt: a forced push, a deleted branch, a delivery out of order, a delayed or repeated delivery of an older push, the first push after the default branch changed.
-The line also counts no more while GitHub's list of deliveries names a push of the repository the hub never stored since a minute before the line began (`hub.gh_delivery_gap`, as the mirror's readers ask it), and when the hub's read names another default branch than the newest row, so a branch switched away and back again is in doubt too.
-A new line begins only from a head the hub confirmed by its existing background read (`reader.reconcile`); no new GitHub read is added, neither in the merge path nor by the executor (E-93).
+The second let a delivery continue a line read-confirmed before; a late delivery whose `after` had been rewound meanwhile then extended it (Review 1 of #4440: a stale answer confirming a late delivery's head, and GitHub's `pushed_at` against the hub's clock plus 10 seconds).
+The rule now: **a head counts only when the hub's own read found it, or a later head of a chain of plain pushes from it, on the default branch, a read that began at least a minute (`heads.STALE_S`) after the repository's newest row and found that row still the newest under the repository's lock; a delivery alone never makes a head count, and any doubt about the order ends the line.**
+A delivery keeps the line, its head waiting (`read` false), only where it is not forced, leaves a head, starts exactly at the head of the newest row of a line of the branch the repository names as default, and GitHub's time of the push (`repository.pushed_at`) is newer than the newest one the line knows (`stamp`; a tie is no newer).
+Everything else ends the line with a row in doubt: a forced push, a deleted branch, one that starts elsewhere, one without a time or with an older one, the first push after the default branch changed; one known to be out of order (no time, or older than `stamp`) names no head, so no read can take its head for the newest one.
+The line also counts no more while GitHub's list of deliveries names a push of the repository the hub never stored since a minute before the line's newest read began (`hub.gh_delivery_gap`, as the mirror's readers ask it), and when the hub's read names another default branch than the newest row, so a branch switched away and back again is in doubt too.
+Heads are counted only by the existing background read (`reader.reconcile`, whose answer also names `repository.pushedAt`, the read's `stamp`); no new GitHub request is added, neither in the merge path nor by the executor (E-93).
 In doubt there is no exemption: the pull request falls back to the workgroup's rules and never merges on a doubtful proof.
 
-The confirmation is never older than the discontinuity it settles.
-The read keeps the ID of the repository's newest row before it asks GitHub, and in the transaction that writes the read it takes the repository's advisory lock, which every delivery holds until its own transaction ends, so the IDs follow the commits.
-It begins a line only while that row is still the newest and names the very head the read found: a delivery that arrived while GitHub answered leaves the decision to the next read, and two observations agree, the read's newer than every row.
-A read that found another head adds a row in doubt with it, which the next read confirms.
-The read's row takes its time plus 10 seconds as the newest push time its line knows, so a delayed delivery of a push GitHub made before the read can never continue that line, even when its `before` is the confirmed head.
+What the read decides, under the repository's advisory lock, which every delivery holds until its own transaction ends, so the IDs follow the commits.
+The read keeps the ID of the newest row before it asks GitHub; it decides nothing when another row came in since, or when it began less than a minute after the newest row.
+It found the newest row's head on a line: the same line goes on, and every waiting head before it counts with it.
+It found the line's newest read head again while only doubts followed that read that each came from a delivery out of order and named no head (`clean`): the same line goes on.
+The newest row is another doubt and the read found its head: a new line begins there (two observations agree).
+It found another head, also while the line holds: a row in doubt with that head, which ends the line (a lost delivery of a forced push) and which the next such read confirms.
+Every head of a line up to its newest read row is an ancestor of that row's head, since a line begins with one read head, a waiting head is the result of a plain push from the head of the row before it, and a read row is written only at such a head; so a read that finds the branch at that head proves every counted head still in the branch.
+A delivery whose `after` was already rewound, however late, early or skewed its `pushed_at`, therefore never extends a confirmed line: it waits for a read that will not find it, which then ends the line, or ends the line at once.
+
+The rule rests on three assumptions; when one fails, a proof can count against a head the branch no longer has until the next delivery or read ends the line.
+
+1. GitHub's answer reflects every ref update committed more than a minute before the read began; the read's start and every row's time are the hub's clock (`at`, never older than the newest row's), so no clock of GitHub enters the decision.
+2. A push GitHub delivers with `forced` false moved the branch forward (its `before` is an ancestor of its `after`).
+3. A push whose delivery is late or lost is found by the next read that begins a minute after it, or by the ledger of lost deliveries; until then the line holds as before the push, which for a forced push is the window in which a proof against the rewound head still counts.
+
+GitHub's `pushed_at` (its clock, and the repository's newest push to any branch when the payload was built) is no longer relied on: a skewed or late value only turns a waiting head into a doubt or a doubt into a waiting head, and neither counts.
 
 The doubt ends by itself, without a person and without a new push.
-An ordinary push keeps the exemption at once: the line goes on in the delivery's transaction.
-After a forced push or a delivery out of order, the push of the listed default branch queues a read of the repository (`handoff._push`), seconds later, which finds the delivered head and begins the line again; it begins it a read later when the branch moved again meanwhile.
-After a lost delivery the next periodic read (`reconcile_seconds`, 60 or 300 seconds) that starts more than a minute after the lost push begins the line, at most two reads when the head differs from the kept one.
-A newly listed repository whose default branch stays quiet gets its line from its first two reads, and so does every repository once after the migration, whose lines all began with a delivery: the first read that finds the newest row's head begins it again.
-After a line began, the repository's pull requests are decided again at once (`heads.decide_again`).
+An ordinary push keeps the exemption at once: the heads counted so far stay valid, and its own head counts from the next reconciliation that begins a minute after it (`reconcile_seconds`, at most one period), together with every push before it on the line.
+A gap, a late or repeated delivery of an older push, and a second hook's late copy end the line until the next such read, which lets the same line go on when it finds the branch at the line's newest read head, so the proofs measured against earlier heads count again.
+A forced push, a deleted or switched branch, a delivery out of order that names another newer head, and a read that found another head begin a new line with the next read, or the one after it: the proofs measured against heads of the old line drop until the owner's task pushes again.
+A newly listed repository whose default branch stays quiet gets its line from its first two reads, and so does every repository once after the migration, whose lines all began with a delivery.
+After a head joined a line, the repository's pull requests are decided again at once (`heads.decide_again`).
 A default branch the hub does not list (no read of its head) gets no line, as before.
 
 Cost for the owner's pull requests: none for one whose branch carries only the owner's tasks' commits besides the default branch, including merges of the default branch and the coordinator's merges of a conflict by the task.
@@ -972,8 +985,9 @@ Data: hub migration `20261229120000_owner_head_writes`, additive: the table `hub
 Its repair, hub migration `20261229142415_owner_head_write_repairs` (Review 2 of #4172), counts the branch of `hub.core_head_write` in characters and sets `owner_exempt` on every request still waiting in GitHub's merge queue that was enqueued before the column came.
 Hub migration `20261229160000_core_default_head` adds `hub.core_head_write.base_sha`, the table `hub.core_default_head`, seeded from the listed default branches' last delivered heads, and the line in `hub.core_head_chain`; the rows of before have no `base_sha` and prove nothing until the owner's task's next push.
 The line costs one insert per delivered push to a default branch and, per proof, one probe of the newest row and one range of the line (`test_merge_owners_timing.py`).
-Hub migration `20261229214500_core_default_head_confirmed` lets `line` be null (the doubt), adds `read` and `stamp`, replaces the index of the line by one on (`repo_id`, `sha`) and adds `hub.core_default_line`: a proof now costs one probe of the newest row, one of the row that began the line, four of the delivery gaps and one probe per proven head, however long the line grows.
-A read adds one insert only while the line is in doubt; a delivery and a read each take the repository's advisory lock for the rest of their transaction.
+Hub migration `20261229214500_core_default_head_confirmed` lets `line` be null (the doubt), adds `read`, `stamp`, `checked` and `clean`, replaces the index of the line by one on (`repo_id`, `sha`) INCLUDE (`line`, `id`) and adds `hub.core_default_line`.
+A proof now costs two probes of the newest row, one of the line's newest read row, four of the delivery gaps and one probe per proven head, however long the line grows.
+A read adds one insert only when it counts a head or finds a doubt, and one primary key probe after a clean doubt; a delivery and a read each take the repository's advisory lock for the rest of their transaction.
 There is no new feature switch; the owner asked for none.
 
 ## Addendum of 2026-12-29: a head without a change is never set Ready and never merged

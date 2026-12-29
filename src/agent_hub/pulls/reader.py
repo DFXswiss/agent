@@ -442,7 +442,7 @@ class Reader:
                 changed = store.write_branch(connection, repo, branch, now) or changed
             tip = next((found.head_sha for found in page.branches if found.name == page.default_branch), None)
             began = heads.confirm_default(
-                connection, repo.id, branch=page.default_branch, tip=tip, mark=mark, started=now
+                connection, repo.id, branch=page.default_branch, tip=tip, mark=mark, started=now, pushed=page.pushed
             )
             files = lists.specs(repo.full_name, repo.branches)
             objects = {
@@ -451,7 +451,7 @@ class Reader:
             named = {file: lists.identity(*found) for file, found in objects.items()}
             seen, wanted = lists.see(connection, repo, files, named, now)
             wanted = tuple(lists.Wanted(item.spec, item.sha, *objects[item.spec]) for item in wanted)
-        if began:  # the proofs measured against the confirmed head count again (ADR-695 addendum of 2026-12-29)
+        if began:  # a head the read found joined the line: proofs measured against it count (ADR-695, 2026-12-29)
             heads.decide_again(repo.id)
         for file in files:
             if file not in named:

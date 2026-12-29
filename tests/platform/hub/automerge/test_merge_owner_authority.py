@@ -348,20 +348,25 @@ def delivered(
         heads.default_pushed(connection, repo, branch, before=before, after=after, forced=forced, pushed=when, now=now)
 
 
-def read_found(checkpoints: Checkpoints, tip: str | None, *, branch: str | None = None) -> bool:
-    """The hub's background read of the scene's repository found its default branch (`branch`, the kept one unless
-    named) at `tip`, with no delivery while GitHub answered (`heads.confirm_default`, from `pulls.reader`, which has
-    auto-merge decide again when the read began a line); whether it began one."""
+def read_found(
+    checkpoints: Checkpoints, tip: str | None, *, branch: str | None = None, pushed: int | None = None
+) -> bool:
+    """The hub's background read of the scene's repository, which begins `heads.STALE_S` seconds after the hub's clock
+    stood (the clock advances), found its default branch (`branch`, the kept one unless named) at `tip` and GitHub's
+    newest push time `pushed`, with no delivery while GitHub answered (`heads.confirm_default`, from `pulls.reader`,
+    which has auto-merge decide again when a head joined the line); whether one joined."""
     desk = checkpoints.outbox.desk
     repo, kept = scene_repo(checkpoints)
     named = kept if branch is None else branch
-    started = desk.hub.clock()
+    started = desk.hub.clock.advance(heads.STALE_S)
     with storing(desk.hub.pool) as connection:
         found = heads.newest(connection, repo)
     mark = None if found is None else found.id
     with storing(desk.hub.pool) as connection:
         connection.execute("UPDATE hub.core_repo SET default_branch = %s WHERE id = %s", (named, repo))
-        began = heads.confirm_default(connection, repo, branch=named, tip=tip, mark=mark, started=started)
+        began = heads.confirm_default(
+            connection, repo, branch=named, tip=tip, mark=mark, started=started, pushed=pushed
+        )
     if began:
         heads.decide_again(repo)
     return began

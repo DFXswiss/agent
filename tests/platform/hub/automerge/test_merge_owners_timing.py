@@ -116,9 +116,10 @@ SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.re
   repeat('b', 40), %(now)s - make_interval(mins => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %(org)s;
-INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, at)
-SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo),
-  s.id = min(s.id) OVER (PARTITION BY s.repo), {STAMP} + s.g, %(now)s FROM (
+INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, checked, clean, at)
+SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo), s.g IN (1, {DEFAULT_PUSHES}),
+  {STAMP} + s.g, CASE WHEN s.g IN (1, {DEFAULT_PUSHES}) THEN s.id ELSE min(s.id) OVER (PARTITION BY s.repo) END, true,
+  %(now)s - interval '1 hour' FROM (
   SELECT nextval('hub.core_default_head_id_seq') AS id, r.org_id AS org, r.id AS repo, g,
     CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END AS sha
   FROM hub.core_repo r CROSS JOIN generate_series(1, {DEFAULT_PUSHES}) g WHERE r.org_id = %(org)s
@@ -128,7 +129,8 @@ SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.rep
 pull request, the first of them created the branch, each further one names the head before it, the last is its present
 head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`); each measured against a
 head of its repository's default branch `develop`, whose current line, begun by the hub's read (Review 2 of #4414),
-holds `DEFAULT_PUSHES` delivered pushes."""
+holds `DEFAULT_PUSHES` delivered pushes, the last of which a read an hour ago counted with all before it (Review 1 of
+#4440)."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -244,6 +246,7 @@ def heads_of(
     repo = one[0]
     kept = heads.newest(connection, repo)
     assert kept is not None
+    assert kept.sha is not None  # the seeded line's newest row names a head
     assert connection.execute("SELECT hub.core_default_line(%s)", (repo,)).fetchone() == (kept.line,)
     tip, later = kept.sha, STAMP + DEFAULT_PUSHES + 1
 
@@ -256,20 +259,35 @@ def heads_of(
     measured["heads.default_pushed, a push that goes on rolled back"] = every_call(lambda: default_pushed(tip))
     measured["heads.newest (reader.reconcile)"] = every_call(lambda: heads.newest(connection, repo))
 
-    def confirmed(doubt: bool) -> None:
+    started = now + timedelta(seconds=heads.STALE_S)
+
+    def confirmed(before: str | None, *, forced: bool, pushed: int, found: str, joins: bool) -> None:
+        """A delivery (none without `before`), then the read that begins `STALE_S` after it and finds `found`."""
         with connection.transaction(force_rollback=True):
-            if doubt:  # a forced push put the line in doubt; the read finds the head it left and begins a line
-                values: dict[str, Any] = {"after": "c" * 40, "forced": True, "pushed": later, "now": now}
-                heads.default_pushed(connection, repo, "develop", before=tip, **values)
+            if before is not None:
+                values: dict[str, Any] = {"after": "c" * 40, "forced": forced, "pushed": pushed, "now": now}
+                heads.default_pushed(connection, repo, "develop", before=before, **values)
             mark = heads.newest(connection, repo)
             assert mark is not None
-            found = "c" * 40 if doubt else tip
-            began = heads.confirm_default(connection, repo, branch="develop", tip=found, mark=mark.id, started=now)
-            assert began is doubt
+            joined = heads.confirm_default(
+                connection, repo, branch="develop", tip=found, mark=mark.id, started=started, pushed=later
+            )
+            assert joined is joins
 
-    measured["heads.confirm_default, a read of the current line"] = every_call(lambda: confirmed(False))
+    measured["heads.confirm_default, a read of the current line"] = every_call(
+        lambda: confirmed(None, forced=False, pushed=later, found=tip, joins=False)
+    )
     measured["heads.confirm_default, a forced push and the read that begins a line, rolled back"] = every_call(
-        lambda: confirmed(True)
+        lambda: confirmed(tip, forced=True, pushed=later, found="c" * 40, joins=True)
+    )
+    measured["heads.confirm_default, a waiting push and the read that counts it, rolled back"] = every_call(
+        lambda: confirmed(tip, forced=False, pushed=later, found="c" * 40, joins=True)
+    )
+    measured["heads.confirm_default, a late delivery and the read that goes on, rolled back"] = every_call(
+        lambda: confirmed("e" * 40, forced=False, pushed=STAMP, found=tip, joins=True)
+    )
+    measured["heads.confirm_default, a read that finds another head, rolled back"] = every_call(
+        lambda: confirmed(None, forced=False, pushed=later, found="f" * 40, joins=False)
     )
 
 
