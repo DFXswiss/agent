@@ -920,10 +920,12 @@ its own."""
 
 @dataclass(frozen=True)
 class _Kept:
-    """A kept writer token: its value (never shown) and when it is exchanged again."""
+    """A kept writer token: its value (never shown), when its exchange began on the monotonic clock (its age bound,
+    `KEPT_SECONDS`) and the wall-clock time from which less than `TOKEN_EXPIRY_MARGIN` is left before its expiry."""
 
     value: str = field(repr=False)
-    renew_at: float
+    began: float
+    expiring_at: float
 
 
 class InstallationTokens(_AppHttp):
@@ -948,8 +950,12 @@ class InstallationTokens(_AppHttp):
     after that the next ask exchanges anew, and GitHub refuses the exchange of a permission the installation no longer
     grants (`422`, `not_granted`) and every exchange of a suspended or removed one (`scope_refused`), and keeps nothing.
     So no token is handed out later than 300 seconds after its exchange, whatever was withdrawn meanwhile; a request it
-    was handed to before runs to its end. It costs at most one exchange per repository and permission set per
-    `KEPT_SECONDS` while the executor writes, and none while it writes nothing."""
+    was handed to before runs to its end. That bound is looked at again when the exchange answers (Review 2 of #4390,
+    finding 1): a token whose exchange took `KEPT_SECONDS` or longer is dropped and never handed out, then exchanged
+    once more, and a second late answer is `unreachable`, never a loop. The age runs on the monotonic clock, so a step
+    of the wall clock neither lengthens nor shortens it; the expiry GitHub names is judged on the wall clock. In the
+    normal case it costs one exchange per repository and permission set per `KEPT_SECONDS` while the executor writes,
+    and none while it writes nothing; inventory H-02 names what costs more."""
 
     def __init__(
         self,
@@ -958,8 +964,10 @@ class InstallationTokens(_AppHttp):
         *,
         transport: Any = None,
         clock: Callable[[], float] = time.time,
+        monotonic: Callable[[], float] = time.monotonic,
     ) -> None:
         super().__init__(installation, transport=transport, clock=clock)
+        self._monotonic = monotonic
         self._scope = scope
         self._lock = threading.Lock()
         self._tokens: dict[tuple[str, tuple[tuple[str, str], ...]], _Kept] = {}
@@ -976,8 +984,6 @@ class InstallationTokens(_AppHttp):
         return frozenset({self._installation.org_id})
 
     def token(self, repo: str, permissions: Mapping[str, str], *, org: str) -> str:
-        import httpx  # noqa: PLC0415
-
         from agent_hub.merging.policy import TokenUnavailable  # noqa: PLC0415 - the executor's seam
 
         if str(org) != self._installation.org_id:  # another organization's request: nothing sent (ADR-1759 section 1)
@@ -985,13 +991,41 @@ class InstallationTokens(_AppHttp):
         if not self._scope.covers(repo):
             raise TokenUnavailable("repository_refused")
         key = (repo.lower(), tuple(sorted(permissions.items())))
-        now = self._clock()
         with self._lock:
             kept = self._tokens.get(key)
-            # a kept token only before its renewal, at most `KEPT_SECONDS` after its exchange
-            if kept is not None and kept.renew_at > now:
+            # a kept token only less than `KEPT_SECONDS` after its exchange began and before its expiry margin
+            if kept is not None and self._current(kept):
                 return kept.value
             self._tokens.pop(key, None)
+        for _late in range(2):  # one more exchange after a late answer, never a loop
+            began = self._monotonic()
+            token, until = self._exchange(repo, permissions)
+            if self._monotonic() - began < KEPT_SECONDS:
+                break
+            # the exchange took the whole bound: the permission may have been withdrawn meanwhile, so its token is
+            # dropped here and never handed out or kept (Review 2 of #4390, finding 1)
+        else:
+            raise TokenUnavailable("unreachable")
+        if permissions.get("workflows") == "write":
+            return token  # never kept: exchanged for each write, so GitHub judges the present grant (ADR-1759 s. 3)
+        with self._lock:
+            # kept at most `KEPT_SECONDS` after the exchange began, and exchanged again once less than
+            # `TOKEN_EXPIRY_MARGIN` remain
+            self._tokens[key] = _Kept(token, began, until - TOKEN_EXPIRY_MARGIN)
+        return token
+
+    def _current(self, kept: _Kept) -> bool:
+        """Whether a kept token may still be handed out: less than `KEPT_SECONDS` after its exchange began, on the
+        monotonic clock, and more than `TOKEN_EXPIRY_MARGIN` before its expiry, on the wall clock."""
+        return self._monotonic() - kept.began < KEPT_SECONDS and self._clock() < kept.expiring_at
+
+    def _exchange(self, repo: str, permissions: Mapping[str, str]) -> tuple[str, float]:
+        """One exchange for exactly `repo` and `permissions`: the token and its expiry, or `TokenUnavailable` with the
+        code of the class docstring. Called without the lock."""
+        import httpx  # noqa: PLC0415
+
+        from agent_hub.merging.policy import TokenUnavailable  # noqa: PLC0415 - the executor's seam
+
         try:
             status, minted = self._exchanged(permissions, repo)
         except (httpx.HTTPError, ValueError):
@@ -1000,14 +1034,7 @@ class InstallationTokens(_AppHttp):
             raise TokenUnavailable("not_granted")
         if minted is None:  # no token, or not exactly the asked one (`_minted`): nothing is used or kept
             raise TokenUnavailable("scope_refused")
-        token, until = minted
-        if permissions.get("workflows") == "write":
-            return token  # never kept: exchanged for each write, so GitHub judges the present grant (ADR-1759 s. 3)
-        with self._lock:
-            # kept at most `KEPT_SECONDS` after the exchange began, and exchanged again once less than
-            # `TOKEN_EXPIRY_MARGIN` remain
-            self._tokens[key] = _Kept(token, min(now + KEPT_SECONDS, until - TOKEN_EXPIRY_MARGIN))
-        return token
+        return minted
 
     def drop(self, repo: str, permissions: Mapping[str, str], token: str, *, org: str) -> None:
         key = (repo.lower(), tuple(sorted(permissions.items())))

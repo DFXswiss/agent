@@ -824,6 +824,81 @@ def test_no_order_of_two_overlapping_checks_lets_a_write_carry_a_scope_github_to
     assert not found, f"{len(found)} violations in {len(ORDERS)} orders:\n" + "\n".join(found[:20])
 
 
+def _merge_handed(made: DfxAppProvider) -> bool:
+    """Whether the merge writer gets a token of `merge` (`contents: write`) for the further repository now."""
+    try:
+        made.writer_token("merge", GIFT, tenant=TENANT)
+    except DfxAppError:
+        return False
+    return True
+
+
+def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> list[bool]:
+    """The steps of two checks `A` and `B` of the further installation as `verify_further` takes them: `+` the check's
+    number taken under the lock, `r` GitHub's answer for the installation (`_named`), `w` the withdrawal it shows
+    (`_withdraw_further`), `k` the listing that passes and its result taken (`_take_further`), `f` a listing that fails
+    (`unreachable`) taken; `narrow` and `wide` GitHub's change of `contents`, `X` the merge writer's exchange. The
+    answer: for each `X` whether it got a token."""
+    installation_id, account_id = GIFTS.installation_id or 0, GIFTS.account_id or 0
+    asks: dict[str, int] = {}
+    read: dict[str, tuple[Any, dict[str, str], float]] = {}
+    handed: list[bool] = []
+    for step in steps:
+        if step in ("narrow", "wide"):
+            world.gifts.installation["permissions"]["contents"] = "read" if step == "narrow" else "write"
+        elif step == "X":
+            handed.append(_merge_handed(made))
+        elif step[1] == "+":
+            with made._lock:
+                asks[step[0]] = made._further_asks[installation_id] = made._further_asks.get(installation_id, 0) + 1
+        elif step[1] == "r":
+            read[step[0]] = made._named("further", installation_id, account_id)
+        elif step[1] == "w":
+            made._withdraw_further(installation_id, account_id, asks[step[0]], read[step[0]][1])
+        else:
+            account, granted, asked = read[step[0]]
+            result: Further | str = "unreachable"
+            if step[1] == "k":
+                repos = made._installed(installation_id, account.login)
+                assert repos is not None
+                result = Further(installation_id, account, granted, repos, asked)
+            with made._lock:
+                made._take_further(installation_id, account_id, asks[step[0]], result)
+    return handed
+
+
+@pytest.mark.parametrize(
+    ("steps", "handed"),
+    [
+        # a newer check's withdrawal, its listing fails, then the older check's wide result: it stays withdrawn
+        (("A+", "Ar", "Aw", "B+", "narrow", "Br", "Bw", "Bf", "Ak", "X"), [False]),
+        # the exchange before the newer withdrawal gets its token; the withdrawal drops it for good
+        (("A+", "Ar", "Aw", "X", "B+", "narrow", "Br", "Bw", "X", "Bf", "Ak", "X"), [True, False, False]),
+        # the older check's withdrawal step and its take come after the newer withdrawal and the exchange
+        (("A+", "Ar", "B+", "narrow", "Br", "Bw", "Bf", "X", "Aw", "Ak", "X"), [False, False]),
+        # the newer check's own take after the older one's: still withdrawn
+        (("A+", "Ar", "B+", "narrow", "Br", "Bw", "Aw", "Ak", "X", "Bk", "X"), [False, False]),
+        # a late older answer from before a new grant narrows nothing the newer check confirmed in full
+        (("narrow", "A+", "Ar", "wide", "B+", "Br", "Bw", "Bk", "X", "Aw", "Ak", "X"), [True, True]),
+        # two checks one after the other: the second's withdrawal counts
+        (("A+", "Ar", "Aw", "Ak", "narrow", "B+", "Br", "Bw", "Bk", "X"), [False]),
+    ],
+)
+def test_one_fence_by_ask_orders_every_take_and_withdrawal_of_two_checks(
+    world: World, key: rsa.RSAPrivateKey, steps: tuple[str, ...], handed: list[bool]
+) -> None:
+    """Review 2 of #4390, finding 3 (two checks and one exchange, `_fenced`): a withdrawal moves the same fence as a
+    take, by the check's number. A newer check's withdrawal whose listing fails is never undone by an older check that
+    completes later, and an older check's late answer never narrows a newer grant a check confirmed in full. After the
+    next check that nothing overlaps the writer's scope is GitHub's. Red on develop: the withdrawal left the fence
+    where it was, so the older check's wide result restored `contents: write`, and an older answer narrowed the newer
+    grant."""
+    made = _verified(world, key)
+    assert _fenced(world, made, steps) == handed
+    made.verify_further()
+    assert _merge_handed(made) == (world.gifts.installation["permissions"]["contents"] == "write")
+
+
 @pytest.mark.parametrize("failing", ["gifts", "database", "repositories"])
 def test_without_an_answer_since_the_start_the_reach_says_so_and_is_asked_again_soon(
     world: World, key: rsa.RSAPrivateKey, failing: str

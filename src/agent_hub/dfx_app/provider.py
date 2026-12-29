@@ -491,8 +491,9 @@ class DfxAppProvider:
         self._further_asks: dict[int, int] = {}
         """The number of the last check of each further installation, given before it asks GitHub."""
         self._further_decided: dict[int, int] = {}
-        """The number of the last check whose definite result was taken, or the next one's when the organization took
-        the installation off its list: the result of an earlier check comes too late."""
+        """The number of the last check whose definite result was taken or whose answer of GitHub was taken as a
+        withdrawal (`_withdraw_further`), or the next one's when the organization took the installation off its list:
+        the result and the withdrawal of an earlier check come too late."""
         self._guards: dict[int, RateGuard] = {}
         """The rate guard of each other installation than the provider's own, a further one or the head read one
         (`guard_of`), made with its first request and kept over its verifications."""
@@ -1312,7 +1313,7 @@ class DfxAppProvider:
             try:
                 account, granted, asked = self._named("further", installation_id, account_id)
                 # a withdrawal GitHub just showed counts before the listing, which may fail after it (`TRANSIENT`)
-                self._withdraw_further(installation_id, account_id, granted)
+                self._withdraw_further(installation_id, account_id, ask, granted)
                 repos = self._installed(installation_id, account.login)
                 if repos is None:
                     raise DfxAppError("invalid_answer")
@@ -1324,14 +1325,24 @@ class DfxAppProvider:
                 outcome[installation_id] = self._take_further(installation_id, account_id, ask, result)
         return outcome
 
-    def _withdraw_further(self, installation_id: int, account_id: int, granted: Mapping[str, str]) -> None:
-        """Take a withdrawal that GitHub's answer for a verified further installation shows (`granted`), before its
-        repositories are listed (Review 2 of #4357, finding 4): its kept verification keeps each permission only at the
-        smaller of its level and the shown one, with its time, and every kept token of it beyond `granted` is dropped,
-        so a listing that fails after it (`TRANSIENT`, which keeps the last verification) never brings the larger grant
-        back. It only ever narrows: a wider grant counts only with a check that passed in full (`_take_further`), and an
-        installation of another account or none verified is left alone."""
+    def _withdraw_further(self, installation_id: int, account_id: int, ask: int, granted: Mapping[str, str]) -> None:
+        """Take a withdrawal that GitHub's answer to the check number `ask` of a verified further installation shows
+        (`granted`), before its repositories are listed (Review 2 of #4357, finding 4): its kept verification keeps each
+        permission only at the smaller of its level and the shown one, with its time, and every kept token of it beyond
+        `granted` is dropped, so a listing that fails after it (`TRANSIENT`, which keeps the last verification) never
+        brings the larger grant back. It only ever narrows: a wider grant counts only with a check that passed in full
+        (`_take_further`), and an installation of another account or none verified is left alone.
+
+        One fence orders every take and every withdrawal by `ask` (Review 2 of #4390, finding 3): GitHub's answer moves
+        `_further_decided` up to `ask`, so the result of an older check that ends later neither brings back what this
+        answer withdrew (`_take_further` finds it overtaken), and an answer of a check older than the last one taken or
+        withdrawn narrows nothing, also not a newer grant a check confirmed in full."""
         with self._lock:
+            if self._further_named.get(installation_id) != account_id:
+                return  # no longer named: `_take_further` answers `further_ended`
+            if ask < self._further_decided.get(installation_id, 0):
+                return  # overtaken by a newer check's take or withdrawal
+            self._further_decided[installation_id] = ask
             kept = self._further.get(installation_id)
             if kept is None or kept.account.id != account_id:
                 return
