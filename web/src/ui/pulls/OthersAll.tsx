@@ -60,6 +60,8 @@ export function OthersAll({ pull }: { readonly pull: PullRef }) {
       searchPlaceholder={t('pulls.involved.all.search')}
       ready={read.status === 'ready'}
       hasMore={read.hasMore}
+      // the oldest epochs are left out, which the notes say
+      incomplete={notes.truncated}
       loading={read.loading}
       failed={read.failed}
       onLoadMore={read.loadMore}

@@ -171,7 +171,7 @@ function Found({ org, wg, target, found, own }: Omit<ReadingProps, 'status'> & {
     >
       <h3 className="font-semibold">{t('pulls.involved.title')}</h3>
       {/* where tasks are missing nobody knows that none took part: the note below says so alone */}
-      {tasks.length === 0 && found.next === null ? (
+      {tasks.length === 0 && !found.more ? (
         !found.truncated && (
           <p className="text-gray-700" data-testid="pulls.involved.none" data-older={found.older ? 'yes' : 'no'}>
             {t(found.older ? 'pulls.involved.older' : 'pulls.involved.none')}
@@ -180,7 +180,7 @@ function Found({ org, wg, target, found, own }: Omit<ReadingProps, 'status'> & {
       ) : (
         <Overview
           total={found.total}
-          more={found.next !== null}
+          more={found.more}
           allTo={allPath(org, wg, target)}
           testId="pulls.involved.overview"
         >

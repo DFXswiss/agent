@@ -317,6 +317,7 @@ describe('readInvolvement', () => {
       tasks: [],
       total: 0,
       next: null,
+      more: false,
       unverified: 0,
       truncated: false,
       older: false,
@@ -418,7 +419,60 @@ describe('the pages of the tasks', () => {
     // more tasks than the page of one answer holds: that is said, without a total
     t.client.on(POST, () => ({ ...newest, total: 11, next_before: 'behind' }));
     const cut = await firstInvolved(t.context, t.org, t.wg, { ref: REF });
-    expect(cut).toMatchObject({ total: null, next: 'behind', truncated: true });
+    expect(cut).toMatchObject({ total: null, next: 'behind', more: true, truncated: true });
+    t.client.on(ROUTE, () => {
+      throw new HubError('not_found', 404);
+    });
+    expect(await firstInvolved(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], older: true });
+  });
+
+  it('never receives more than ten tasks for an opened row, whatever its 1,001 epochs hold', async () => {
+    const t = await taskWorld();
+    const extra = Array.from(
+      { length: PLACES_POSTED },
+      (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const,
+    );
+    addKeys(t.store, t.org, new Map(extra));
+    const { tag } = await linkRow(t);
+    const id = (nth: number) => `0190f000-0000-7000-8000-0000000004${String(nth).padStart(2, '0')}`;
+    const from = (first: number, count: number) => Array.from({ length: count }, (_, index) => first + index);
+    let limits: number[] = [];
+    let brought = 0;
+    /** The hub's page of at most `limit` of the tasks `all` that took part under `epoch`. */
+    const page = async (all: readonly number[], epoch: number, limit: number) => {
+      const shown = all.slice(0, limit);
+      limits.push(limit);
+      brought += shown.length;
+      const rows = await Promise.all(shown.map((nth) => involved(t, { task: id(nth), minute: 59 - nth, epoch })));
+      return tookPart(t, [{ tag, epoch, answer: { involved: rows } }], {
+        tasks: shown.map((nth) => ({ task_id: id(nth) })),
+        total: all.length,
+        next_before: all.length > limit ? 'behind' : null,
+      });
+    };
+    /** What a row shows of the tasks `newest` of the first 1,000 epochs and `oldest` of the last one. */
+    const read = async (newest: readonly number[], oldest: readonly number[]) => {
+      [limits, brought] = [[], 0];
+      t.client.on('POST /v1/me/pr-involvement', (body) => page(newest, 2, (body as { limit: number }).limit));
+      t.client.on(ROUTE, (_body, target) =>
+        page(oldest, 1, Number(new URLSearchParams(target.split('?')[1]).get('limit'))),
+      );
+      const found = await firstInvolved(t.context, t.org, t.wg, { ref: REF });
+      expect(found.unverified).toBe(0);
+      expect(found.truncated).toBe(found.more);
+      return [found.tasks.map((task) => task.taskId), found.total, found.more, limits, brought];
+    };
+    const ten = from(0, 10);
+    // ten in each: the oldest epoch is not asked for, and that there may be more is said
+    expect(await read(ten, from(10, 10))).toEqual([ten.map(id), null, true, [10], 10]);
+    expect(await read(ten, [])).toEqual([ten.map(id), null, true, [10], 10]);
+    // five and ten: the second is asked for the missing five alone
+    const both = [...from(0, 5), ...from(10, 5)];
+    expect(await read(from(0, 5), from(10, 10))).toEqual([both.map(id), null, true, [10, 5], 10]);
+    // a task in both is one entry; with every task read the total is exact
+    expect(await read(from(0, 5), [4, 5, 6])).toEqual([from(0, 7).map(id), 7, false, [10, 5], 8]);
+    // it takes its place among the ten all the same, so the row reads no eleventh
+    expect(await read(from(0, 5), from(0, 7))).toEqual([from(0, 5).map(id), null, true, [10, 5], 10]);
   });
 });
 

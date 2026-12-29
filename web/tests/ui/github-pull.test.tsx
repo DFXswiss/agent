@@ -87,13 +87,20 @@ async function workgroups(t: TaskWorld, count: number): Promise<string[]> {
 }
 
 /** A link row of `ref` in `wg`, sealed like a device seals it, with the kept state of a clean pull request (read by
- *  the hub just now: the row reads nothing by itself) unless `extra` says otherwise. */
-async function linkIn(t: TaskWorld, wg: string, task: string, ref: PullRef, extra: Record<string, unknown> = {}) {
+ *  the hub just now: the row reads nothing by itself) unless `extra` says otherwise; `epoch` has the key of the first. */
+async function linkIn(
+  t: TaskWorld,
+  wg: string,
+  task: string,
+  ref: PullRef,
+  extra: Record<string, unknown> = {},
+  epoch = 1,
+) {
   const key = t.world.held.get(t.me.id)!.get(epochKey(WG, wg, 1))!;
   const tag = await prLinkTag(await prLinkKey(key), ref.repo, ref.number);
   const sealed = await sealPrLink(await prLinkBodyKey(key), {
     wgId: wg,
-    epoch: 1,
+    epoch,
     tag,
     taskId: task,
     origin: `device:${SESSION}`,
@@ -101,7 +108,7 @@ async function linkIn(t: TaskWorld, wg: string, task: string, ref: PullRef, extr
     number: ref.number,
   });
   return {
-    epoch: 1,
+    epoch,
     tag,
     sealed,
     task_id: task,
@@ -254,6 +261,78 @@ describe('the page of every task that took part', () => {
       expect(screen.getByTestId('pulls.responsible.all.empty')).toHaveTextContent('No task that took part'),
     );
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Tasks of other workgroups that took part');
+  });
+
+  it('says no number and never "none" while the oldest of 1,001 epochs is left out, like the list of a workgroup', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    const key = t.world.held.get(t.me.id)!.get(epochKey(WG, t.wg, 1))!;
+    const hold = (count: number) =>
+      addKeys(
+        t.store,
+        t.org,
+        new Map(Array.from({ length: count - 1 }, (_, at) => [epochKey(WG, t.wg, at + 2), key] as const)),
+      );
+    const oldest = await linkIn(t, t.wg, TASK, EXAMPLE);
+    const newer = await linkIn(t, t.wg, OTHER, EXAMPLE, {}, 2);
+    const page = (links: readonly Link[]) => ({
+      places: links.map((link) => ({
+        wg_id: t.wg,
+        org_id: t.org,
+        epoch: link.epoch,
+        tag: link.tag,
+        answer: { link, involved: [], tasks: [] },
+      })),
+      tasks: links.map((link) => ({ task_id: link.task_id })),
+      ...PAGE,
+      total: links.length,
+    });
+    // the hub answers for the epochs it is asked for: the only task of the oldest one stands on no page
+    const POST = 'POST /v1/me/pr-involvement';
+    let links: Link[] = [];
+    t.client.on(POST, (body) =>
+      page(links.filter(({ epoch, tag }) => (body as { at: string[] }).at.includes(`${t.wg}.${epoch}.${tag}`))),
+    );
+    const LISTS = [
+      ['tasks', 'pulls.responsible.all', 'pulls.responsible.other'],
+      ['involved', 'pulls.involved.all', 'pulls.involved.task'],
+    ] as const;
+    const show = (list: string) => mount(t, SCREEN, `${PATH}/all?list=${list}&org=${t.org}&wg=${t.wg}`);
+    // every epoch read: the list says that there is none, and the number of its entries
+    hold(1000);
+    for (const [list, id, row] of LISTS) {
+      links = [];
+      show(list);
+      await waitFor(() => expect(screen.getByTestId(`${id}.empty`)).toHaveAttribute('data-status', 'ready'));
+      expect(screen.queryByTestId('pulls.involved.truncated')).toBeNull();
+      cleanup();
+      links = [oldest];
+      show(list);
+      expect(await screen.findByTestId(row)).toHaveAttribute('data-task', TASK);
+      expect(screen.getByTestId(`${id}.count`)).toHaveTextContent('1 entry');
+      cleanup();
+    }
+    hold(1001);
+    for (const [list, id, row] of LISTS) {
+      links = [oldest];
+      show(list);
+      expect(await screen.findByTestId('pulls.involved.truncated')).toHaveTextContent('may be missing');
+      for (const part of ['empty', 'count', 'none', 'none-loaded'])
+        expect(screen.queryByTestId(`${id}.${part}`), part).toBeNull();
+      cleanup();
+      links = [oldest, newer];
+      show(list);
+      expect(await screen.findByTestId(row)).toHaveAttribute('data-task', OTHER);
+      expect(screen.getByTestId('pulls.involved.truncated')).toBeInTheDocument();
+      expect(screen.queryByTestId(`${id}.count`)).toBeNull();
+      // a search speaks of what is loaded, not of the whole list
+      fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such task' } });
+      expect(await screen.findByTestId(`${id}.none-loaded`)).toHaveTextContent('No entry loaded so far');
+      expect(screen.queryByTestId(`${id}.none`)).toBeNull();
+      cleanup();
+    }
+    expect(t.client.of('GET /v1/me/pr-involvement')).toEqual([]);
   });
 
   it('says a failed read with a way to try again, an older hub, a wrong address and a locked organization', async () => {
@@ -656,6 +735,10 @@ describe('the overview of one pull request', () => {
     t.client.on('POST /v1/me/pr-involvement', () => ({ ...none, total: null }));
     mount(t, SCREEN, PATH);
     expect(await screen.findByTestId('pulls.responsible.truncated')).toHaveTextContent('may be missing');
+    // the hub names no total and no next page: the link to the list stands all the same, without a number
+    const all = screen.getByTestId('pulls.responsible.others.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).toHaveAttribute('href', `${PATH}/all?list=tasks&org=${t.org}`);
     expect(screen.queryByTestId('deeplink.none')).toBeNull();
   });
 

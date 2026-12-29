@@ -201,7 +201,7 @@ export interface PullRead {
  *  without the route (`404`). */
 export async function readPull(context: TasksContext, org: string, ref: PullRef): Promise<PullRead | null> {
   const places = await everyPlace(context, org, ref, null);
-  const page = await readEveryPart(context, places, true);
+  const page = await readEveryPart(context, places);
   return page === null ? null : { places, page };
 }
 
@@ -314,7 +314,7 @@ export interface PullLookup {
  */
 export async function lookupPull(context: TasksContext, org: string, wg: string, ref: PullRef): Promise<PullLookup> {
   const [own, rest] = await Promise.all([placesOf(context, org, wg, { ref }), everyPlace(context, org, ref, wg)]);
-  const [mine, theirs] = await Promise.all([readEveryPart(context, own, true), readEveryPart(context, rest, true)]);
+  const [mine, theirs] = await Promise.all([readEveryPart(context, own), readEveryPart(context, rest)]);
   const involvement = await involvementOf(context, org, own, mine);
   if (mine === null || theirs === null) return { responsible: null, involvement };
   const others = { places: rest, page: theirs };

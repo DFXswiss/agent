@@ -4049,9 +4049,10 @@ Until the setting names a task no run can start, and the page says so.
   ten tasks of `/v1/me/pr-involvement`, one of this workgroup and one of all others of the organization the user reads.
   Each names, whatever its tasks, who may answer for the pull request (`made=1`, contracts/changes/LISTS-TOOK-PART-MADE.md).
   More than 200 key epochs go in the body of the `POST` of the same path, up to 1000, so none of them is missing from a list or its total.
-  Past that the lookup, the deep link of a pull request and an opened row read all epochs in several requests, so no link and no task that made it is missed (`readEveryPart`).
-  They name a total only where every task of each answer is known, and otherwise say that some may be missing.
-  A list page then leaves the oldest epochs out, says so and names no total, because the answers of several requests have no common order.
+  Past that the lookup and the deep link of a pull request read all epochs in several requests, so no link and no task that made it is missed (`readEveryPart`).
+  An opened row reads them one request after the other, the newest epochs first, each asked only for what is missing to ten tasks (`readFirstPart`).
+  They name a total only where every task of each answer is known, and otherwise say that some may be missing and lead to the list without a number.
+  A list page then leaves the oldest epochs out, says so, names no total and never says that there is no task, because the answers of several requests have no common order.
   The part shows the responsible task (number, title, link; the one that created the pull request, else a device's link,
   else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
   as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),

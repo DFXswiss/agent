@@ -99,6 +99,8 @@ export function ResponsibleAnswer({
 }) {
   const { t, locale } = useI18n();
   const { others } = found;
+  // where tasks are missing the link leads on as well, without a number
+  const more = others.next !== null || others.truncated;
   const heading = t(wg === null ? 'pulls.responsible.others.all' : 'pulls.responsible.others');
   return (
     <section
@@ -117,12 +119,12 @@ export function ResponsibleAnswer({
           <TaskRow item={found.task} />
         </div>
       )}
-      {(others.tasks.length > 0 || others.next !== null) && (
+      {(others.tasks.length > 0 || more) && (
         <>
           <h4 className="font-medium">{heading}</h4>
           <Overview
             total={others.total}
-            more={others.next !== null}
+            more={more}
             allTo={`${deepLinkPath(pull)}/all`}
             filters={{ [LIST_KEY]: OTHERS_LIST, org, [WITHOUT_KEY]: wg }}
             testId="pulls.responsible.others.overview"

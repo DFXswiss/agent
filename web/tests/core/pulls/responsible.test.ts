@@ -56,10 +56,10 @@ async function meta(t: TaskWorld, task: string, title: string, author: Actor = t
   return { scope_seq: counter, received_at: AT, event };
 }
 
-async function involved(t: TaskWorld, tag: string, task: string, role: string) {
+async function involved(t: TaskWorld, tag: string, task: string, role: string, epoch = 1) {
   const sealed = await sealPrLink(await prLinkBodyKey(wgKey(t)), {
     wgId: t.wg,
-    epoch: 1,
+    epoch,
     tag,
     taskId: task,
     origin: `device:${SESSION}`,
@@ -476,6 +476,28 @@ describe('many places', () => {
       throw new HubError('not_found', 404);
     });
     expect(await readPull(t.context, t.org, REF)).toBeNull();
+  });
+
+  it('hands at most ten tasks to a list of the page, whatever the answers of all epochs hold', async () => {
+    const t = await held(PLACES_POSTED + 1);
+    const { tag } = await sealedRow(t, { task: TASK, ref: REF });
+    /** Ten tasks of their own under `epoch`. */
+    const page = async (epoch: number) => {
+      const tasks = Array.from({ length: 10 }, (_, index) => `0190f000-0000-7000-8000-0000000005${epoch}${index}`);
+      const rows = await Promise.all(tasks.map((task) => involved(t, tag, task, 'pushed', epoch)));
+      const answered = { link: null, involved: rows, truncated: false, tasks: [] };
+      return {
+        ...PAGE,
+        places: [{ wg_id: t.wg, org_id: t.org, epoch, tag, answer: answered }],
+        tasks: tasks.map((task_id) => ({ task_id })),
+        total: 10,
+      };
+    };
+    t.client.on('POST /v1/me/pr-involvement', () => page(2)).on(ROUTE, () => page(1));
+    const { others } = await responsible(t);
+    expect([others.tasks.length, others.total, others.next, others.truncated]).toEqual([10, null, null, true]);
+    const { involvement } = await lookupPull(t.context, t.org, t.wg, REF);
+    expect([involvement.tasks.length, involvement.total, involvement.more]).toEqual([10, null, true]);
   });
 });
 
