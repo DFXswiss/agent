@@ -818,6 +818,36 @@ def test_the_task_list_orders_by_each_figure(scene: Scene, order: str) -> None:
     )
 
 
+@pytest.mark.parametrize("order", figures.ORDERS)
+def test_a_filter_leaves_its_tasks_alone_in_the_order_of_a_figure(watch: Watch, order: str) -> None:
+    """The largest figure belongs to a task the filter leaves out: no page shows it or ends at it. The tied tasks lie on
+    both sides of a cursor, and the last task has the figures of one never measured."""
+    column = figures.KEPT[order]
+    other, large, never, *tied = (add_task(watch) for _ in range(6))
+    _execute(watch.hub, "UPDATE hub.task SET state = 'idle' WHERE id = %s", other)
+    for task, figure in ((other, 900), (large, 500), *((task, 70) for task in tied)):
+        _execute(watch.hub, f"UPDATE hub.task_figure SET {column} = %s WHERE task_id = %s", figure, task)
+    least = None if order in figures.MEASURED else 0
+    expected = [(large, 500), *((task, 70) for task in sorted(tied, reverse=True)), (never, least)]
+
+    def walk(**query: str) -> list[list[tuple[str, int | None]]]:
+        pages: list[list[tuple[str, int | None]]] = []
+        before: dict[str, str] = {}
+        while True:
+            response = _list(watch, order, limit="2", **query, **before)
+            assert response.status_code == 200, response.text
+            page = response.json()
+            pages.append([(row["task_id"], row["consumption"][order]) for row in page["tasks"]])
+            if page["next_before"] is None:
+                return pages
+            before = {"before": page["next_before"]}
+
+    assert walk(state="working") == [expected[0:2], expected[2:4], expected[4:]]
+    assert walk(state="idle") == [[(other, 900)]]
+    assert walk(state="closed") == [[]]
+    assert walk() == [[(other, 900), expected[0]], expected[1:3], expected[3:]]
+
+
 def test_the_job_keeps_the_figures_of_tasks_at_work_and_walks_over_the_others(
     watch: Watch, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -858,7 +888,8 @@ def test_the_job_keeps_the_figures_of_tasks_at_work_and_walks_over_the_others(
 
 
 def test_a_batch_is_bounded_by_its_tasks_and_their_live_entities(monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-1191: one statement of the job reads the rollups of a few sessions and work VMs, however many a task has."""
+    """ADR-1191: one statement of the job reads the rollups of a few sessions and work VMs; a task with more of them
+    than `ENTITIES` has a statement of its own."""
     monkeypatch.setattr(figures, "BATCH", 3)
     monkeypatch.setattr(figures, "ENTITIES", 4)
     tasks = [UUID(int=number) for number in range(8)]
