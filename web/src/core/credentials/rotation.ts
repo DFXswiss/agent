@@ -367,6 +367,7 @@ export async function rotateCredentialKey(
         ts: signedAt(item.summary.kind, now, item.header.ts),
         key,
         body: item.body,
+        unchanged: true,
         signer: identity.sig.privateKey,
       }),
     );

@@ -20,7 +20,15 @@ from agent_runner.store.migrate import migrate
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records, work_cap
 from agent_runner.workvm import session_request as amender
-from agent_runner.workvm.manager import BROWSER_SCOPE, CI_SCOPE, LOGIN_SCOPE, RUN_SCOPE, CallFailed, WorkVms
+from agent_runner.workvm.manager import (
+    BROWSER_SCOPE,
+    CI_SCOPE,
+    LOGIN_SCOPE,
+    PLACED_SCOPE,
+    RUN_SCOPE,
+    CallFailed,
+    WorkVms,
+)
 from agent_runner.workvm.service import install
 from agent_runner.workvm.session_request import harness_line
 
@@ -412,10 +420,19 @@ def test_the_default_limit_of_the_device_holds_no_ci_check(
 
 @pytest.mark.parametrize(
     ("scope", "largest"),
-    [("task", 8), ("session", 8), (BROWSER_SCOPE, 8), (LOGIN_SCOPE, 8), (RUN_SCOPE, 16), (CI_SCOPE, 16)],
+    [
+        ("task", 8),
+        ("session", 8),
+        (BROWSER_SCOPE, 8),
+        (LOGIN_SCOPE, 8),
+        (RUN_SCOPE, 16),
+        (CI_SCOPE, 16),
+        (PLACED_SCOPE, 16),
+    ],
 )
 def test_only_a_work_vm_is_held_to_the_limit_of_work_vms(scope: str, largest: int) -> None:
-    """The test VM and the CI VM have the bound of the hardware; without one of its own (None) the limit holds all."""
+    """The test VM, the CI VM and the VM the hub placed here, whose size the hub decided, have the bound of the
+    hardware; without one of its own (None) the limit holds all."""
     settings = manager_module.Settings(
         slots=1,
         max_cpus=8,

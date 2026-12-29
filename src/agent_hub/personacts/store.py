@@ -130,8 +130,9 @@ UNREAD = "checks_unread"
 _COLUMNS = (
     "id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha, method, node_id, run_id,"
     " workflow, branch, failed_only, passed_over, role, role_read_at, release_id, created_at, written_at, outcome,"
-    " outcome_at"
+    " outcome_at, passed_over_total"
 )
+"""The columns of an act; the first 21 are the ones an order writes."""
 _FIELDS = tuple(name.strip() for name in _COLUMNS.split(","))
 
 
@@ -615,15 +616,18 @@ def create(
     return view((*row, "waiting")), created.row
 
 
-def view(row: tuple[Any, ...]) -> dict[str, Any]:
-    """The answer form of one stored act (`api/objects.json#/$defs/person_act`), its state after its columns."""
+def view(row: tuple[Any, ...], conditions: int | None = None) -> dict[str, Any]:
+    """The answer form of one stored act (`api/objects.json#/$defs/person_act`), its state after its columns. With
+    `conditions` it holds only so many of the conditions passed over, and says how many the row holds
+    (`passed_over_total`, kept by a trigger: KONZEPT E-101, migration `20261229050500_condition_totals`)."""
     act = dict(zip((*_FIELDS, "state"), row, strict=True))
     return {
         "id": str(act["id"]),
         "act": act["act"],
         "person_id": str(act["person_id"]),
         "head_sha": act["head_sha"],
-        "passed_over": list(act["passed_over"]),
+        "passed_over": list(act["passed_over"][:conditions]),
+        **({} if conditions is None else {"passed_over_total": act["passed_over_total"]}),
         "role": act["role"],
         "created_at": format_time(act["created_at"]),
         "state": act["state"],
@@ -719,12 +723,15 @@ def _outside_page(named: outside.Named, repo: str) -> dict[str, Any]:
     return {**{name: getattr(named, name) for name in SHOWN_FACTS}, "acts": acts}
 
 
-def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dict[str, Any]:
+def of_page(
+    connection: Connection, scope: Scope, repo: str, number: int, conditions: int | None = None
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/person-acts?repo=&number=` (`org:member`): the person's right, each act on the pull request
     with what holds it, and the newest acts, all as the jobs stored them (`offers`, KONZEPT E-101); every act is refused
     `facts_missing` until the first answer of the pull request is stored. A merge of a governed release is offered with
     its approval instead, in the workgroup `release_wg`. For a repository the hub does not keep, `outside` says what
-    came of the read this person asked for."""
+    came of the read this person asked for. With `conditions` each of the newest acts holds only so many of those it
+    passed over (`view`); what an offered act passes over stays whole, since the person confirms exactly that list."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
     right = rights.shown(connection, scope.person, scope.org, repo)
     named = outside.of(connection, scope.person, scope.org, repo, number)
@@ -743,7 +750,7 @@ def of_page(connection: Connection, scope: Scope, repo: str, number: int) -> dic
         **page,
         "right": shown_right(right),
         "release_wg": None if place is None else str(place),
-        "newest": [view(row) for row in rows],
+        "newest": [view(row, conditions) for row in rows],
         "outside": None if named is None else named.shown(),
     }
 

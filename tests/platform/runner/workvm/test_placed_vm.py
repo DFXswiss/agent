@@ -15,6 +15,7 @@ import io
 import sys
 import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -24,6 +25,7 @@ import pytest
 
 from agent_runner import bulkio, sealfile
 from agent_runner.crypto.encoding import format_time
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
 from agent_runner.store.migrate import migrate
@@ -409,8 +411,8 @@ def test_a_vm_that_does_not_fit_is_refused_with_its_reason(world: World) -> None
         world.exhausted.add(ORG)
         assert await refused() == [("refused", "credit_exhausted")]
         world.exhausted.clear()
-        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"session"}))  # a placed VM is a session's ordinary one
-        assert await refused(cpus=2) == [("refused", "vm_size_invalid")]
+        # more than the device gives a VM the hub placed: the default limit of work VMs (8) without a bound of its own
+        assert await refused(cpus=12) == [("refused", "limit_exceeded")]
 
         async def broken(*_: Any, **__: Any) -> records.WorkVm:
             raise KeyError("secret")
@@ -423,6 +425,33 @@ def test_a_vm_that_does_not_fit_is_refused_with_its_reason(world: World) -> None
     assert [line for line in world.logs if "placed_failed" in line] == [
         f"runner.workvm placed_failed placement_id={PLACEMENT} error=KeyError"
     ]
+
+
+@pytest.mark.parametrize("cpus", [2, 12])
+def test_a_placed_vm_of_several_cores_starts_while_the_cap_holds_for_the_sessions(world: World, cpus: int) -> None:
+    """The test VM of a `test.run` the hub placed with its cores (13-work-vm.md sections 12.0b and 12.2d): the size is
+    the hub's decision, so neither its cap of the session scopes nor the default limit of work VMs (8) holds the VM of
+    scope `placed`, only what the device gives a test VM (`Settings.run_max_cpus`). An ordinary work VM above one core
+    still starts nowhere: the session's device refuses it before it asks the hub (`carrier` fails every ask)."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([order(cpus=cpus)])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        assert (vm.scope, vm.cpus) == (PLACED_SCOPE, cpus)
+        for scope in ("task", "session"):
+            with pytest.raises(OperationFailed) as refused:
+                await vms.obtain(session(), scope=scope, cpus=2)
+            assert refused.value.code == "vm_size_invalid"
+        target.follow([])
+        await over(target)
+        assert reports.life() == [("accepted", None), ("started", None), ("ended", "withdrawn")]
+
+    world.run(body)
 
 
 def test_a_placement_withdrawn_while_its_vm_boots_is_never_accepted(world: World) -> None:

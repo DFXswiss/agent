@@ -643,8 +643,10 @@ const cellsOf = (t: T): Readonly<Record<'action' | 'result' | 'actor' | 'target'
         )}
         {task !== null && (
           <Link
-            // a target of at least 24 px beside the ID's copy control (WCAG 2.5.8; its line keeps 20 px)
-            className="-my-0.5 inline-block min-w-0 py-0.5 hover:underline"
+            // below `md` a touch target of 44 px each way, also for a short title (`!`: the line above lets its parts
+            // shrink to nothing); from `md` one of at least 24 px beside the ID's copy control (WCAG 2.5.8; its line
+            // keeps 20 px)
+            className="inline-block min-w-0 py-3 hover:underline max-md:!min-w-11 md:-my-0.5 md:py-0.5"
             to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(task)}`}
             data-testid="audit.row.task"
           >

@@ -8,7 +8,14 @@ import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../../src/co
 import { Secret } from '../../../src/core/crypto/secret';
 import { epochKey, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { PLACES_MAX, readInvolvement, recordAsk, TASKS_PAGE } from '../../../src/core/pulls/involvement';
+import {
+  firstInvolved,
+  PLACES_MAX,
+  PLACES_POSTED,
+  readInvolvement,
+  recordAsk,
+  TASKS_PAGE,
+} from '../../../src/core/pulls/involvement';
 import { openLink } from '../../../src/core/pulls/links';
 import type { PullLink } from '../../../src/core/pulls/state';
 import { addKeys } from '../../../src/core/store/slices/orgs';
@@ -302,12 +309,17 @@ describe('readInvolvement', () => {
     const { epoch: _e, tag: _t, ...foreign } = moved;
     answers(t, link.tag, { ...EMPTY, link: { ...foreign, task_id: TASK } });
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], unverified: 1 });
+    // a workgroup without a key names no place to ask for: nothing is read and nothing is unverified
+    const reads = t.client.of(ROUTE).length;
+    expect(await readInvolvement(t.context, t.org, OTHER, { ref: REF })).toMatchObject({ tasks: [], unverified: 0 });
+    expect(t.client.of(ROUTE)).toHaveLength(reads);
     // nothing names it: no task
     answers(t, link.tag, EMPTY);
     expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toEqual({
       tasks: [],
       total: 0,
       next: null,
+      more: false,
       unverified: 0,
       truncated: false,
       older: false,
@@ -339,14 +351,130 @@ describe('the pages of the tasks', () => {
     expect(t.client.of(ROUTE)[1]!.target).toContain(`limit=${TASKS_PAGE}&before=behind`);
   });
 
-  it('names the newest epochs a request takes and says that older ones are left out', async () => {
+  it('takes a page of a hub before the number of the reviews', async () => {
     const t = await taskWorld();
-    const extra = Array.from({ length: PLACES_MAX }, (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const);
+    const link = await linkRow(t);
+    const { first_review_at: _none, ...before } = tookPart(t, [
+      { tag: link.tag, answer: { link, involved: [await involved(t, { minute: 5 })] } },
+    ]);
+    t.client.on(ROUTE, () => before);
+    const found = await readInvolvement(t.context, t.org, t.wg, { ref: REF });
+    // it says nothing of a review, so no push is one after a review
+    expect(found.tasks.map((task) => [task.taskId, task.roles])).toEqual([[TASK, ['created', 'pushed']]]);
+    const pushed = found.tasks[0]!.unplaced.filter((entry) => entry.role === 'pushed');
+    expect(pushed.map((entry) => entry.afterReview)).toEqual([false]);
+  });
+
+  it('names every held epoch, in the body of one request where an address cannot carry them', async () => {
+    const t = await taskWorld();
+    const hold = (count: number) =>
+      addKeys(
+        t.store,
+        t.org,
+        new Map(Array.from({ length: count - 1 }, (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const)),
+      );
+    const POST = 'POST /v1/me/pr-involvement';
+    const link = await linkRow(t);
+    const answered = () => tookPart(t, [{ tag: link.tag, answer: { link } }], { total: 12, next_before: 'behind' });
+    t.client.on(ROUTE, answered).on(POST, answered);
+    hold(PLACES_MAX);
+    await readInvolvement(t.context, t.org, t.wg, { ref: REF });
+    expect([t.client.of(ROUTE).length, t.client.of(POST).length]).toEqual([1, 0]);
+    hold(PLACES_MAX + 1);
+    const found = await readInvolvement(t.context, t.org, t.wg, { ref: REF }, 'here');
+    // the contribution under the oldest epoch is there, with the hub's total
+    expect(found).toMatchObject({ total: 12, next: 'behind', truncated: false, tasks: [{ taskId: TASK }] });
+    const body = t.client.of(POST)[0]!.body as { at: string[] };
+    expect(body).toMatchObject({ limit: TASKS_PAGE, before: 'here' });
+    expect([body.at.length, body.at.at(-1)]).toEqual([PLACES_MAX + 1, `${t.wg}.1.${link.tag}`]);
+    // past the bound of a body the oldest epochs are left out: that is said, and no total is named
+    hold(PLACES_POSTED + 1);
+    expect(await readInvolvement(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ total: null, truncated: true });
+    expect((t.client.of(POST)[1]!.body as { at: string[] }).at).toHaveLength(PLACES_POSTED);
+  });
+
+  it('reads every epoch for an opened row, so what stands under the oldest one alone is there', async () => {
+    const t = await taskWorld();
+    const extra = Array.from(
+      { length: PLACES_POSTED },
+      (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const,
+    );
     addKeys(t.store, t.org, new Map(extra));
-    t.client.on(ROUTE, () => tookPart(t, []));
-    expect((await readInvolvement(t.context, t.org, t.wg, { ref: REF })).truncated).toBe(true);
-    const named = new URLSearchParams(t.client.of(ROUTE)[0]!.target.split('?')[1]).getAll('at');
-    expect([named.length, named.some((place) => place.startsWith(`${t.wg}.1.`))]).toEqual([PLACES_MAX, false]);
+    const link = await linkRow(t);
+    const POST = 'POST /v1/me/pr-involvement';
+    // a task stands in both answers: it is one entry of the list
+    const later = await involved(t, { task: OTHER, session: FIXER, minute: 5, epoch: 2 });
+    const reviewed = await involved(t, { task: OTHER, session: REVIEW_1, role: 'reviewed', minute: 3, review: 1 });
+    const newest = tookPart(t, [{ tag: link.tag, epoch: 2, answer: { involved: [later] } }]);
+    const oldest = tookPart(t, [{ tag: link.tag, answer: { link, involved: [reviewed] } }]);
+    t.client.on(POST, () => newest).on(ROUTE, () => oldest);
+    const found = await firstInvolved(t.context, t.org, t.wg, { ref: REF });
+    expect([t.client.of(POST).length, t.client.of(ROUTE).length]).toEqual([1, 1]);
+    expect([...found.tasks.map((task) => task.taskId)].sort()).toEqual([TASK, OTHER].sort());
+    expect(found).toMatchObject({ total: 2, next: null, truncated: false, unverified: 0 });
+    // the first review stands in the other answer, and a number counted within one of them is left out
+    const other = found.tasks.find((task) => task.taskId === OTHER)!.unplaced;
+    expect(other.map(({ role, afterReview, review }) => [role, afterReview, review])).toEqual([
+      ['reviewed', undefined, undefined],
+      ['pushed', true, undefined],
+    ]);
+    // more tasks than the page of one answer holds: that is said, without a total
+    t.client.on(POST, () => ({ ...newest, total: 11, next_before: 'behind' }));
+    const cut = await firstInvolved(t.context, t.org, t.wg, { ref: REF });
+    expect(cut).toMatchObject({ total: null, next: 'behind', more: true, truncated: true });
+    t.client.on(ROUTE, () => {
+      throw new HubError('not_found', 404);
+    });
+    expect(await firstInvolved(t.context, t.org, t.wg, { ref: REF })).toMatchObject({ tasks: [], older: true });
+  });
+
+  it('never receives more than ten tasks for an opened row, whatever its 1,001 epochs hold', async () => {
+    const t = await taskWorld();
+    const extra = Array.from(
+      { length: PLACES_POSTED },
+      (_, index) => [epochKey(WG, t.wg, index + 2), wgKey(t)] as const,
+    );
+    addKeys(t.store, t.org, new Map(extra));
+    const { tag } = await linkRow(t);
+    const id = (nth: number) => `0190f000-0000-7000-8000-0000000004${String(nth).padStart(2, '0')}`;
+    const from = (first: number, count: number) => Array.from({ length: count }, (_, index) => first + index);
+    let limits: number[] = [];
+    let brought = 0;
+    /** The hub's page of at most `limit` of the tasks `all` that took part under `epoch`. */
+    const page = async (all: readonly number[], epoch: number, limit: number) => {
+      const shown = all.slice(0, limit);
+      limits.push(limit);
+      brought += shown.length;
+      const rows = await Promise.all(shown.map((nth) => involved(t, { task: id(nth), minute: 59 - nth, epoch })));
+      return tookPart(t, [{ tag, epoch, answer: { involved: rows } }], {
+        tasks: shown.map((nth) => ({ task_id: id(nth) })),
+        total: all.length,
+        next_before: all.length > limit ? 'behind' : null,
+      });
+    };
+    /** What a row shows of the tasks `newest` of the first 1,000 epochs and `oldest` of the last one. */
+    const read = async (newest: readonly number[], oldest: readonly number[]) => {
+      [limits, brought] = [[], 0];
+      t.client.on('POST /v1/me/pr-involvement', (body) => page(newest, 2, (body as { limit: number }).limit));
+      t.client.on(ROUTE, (_body, target) =>
+        page(oldest, 1, Number(new URLSearchParams(target.split('?')[1]).get('limit'))),
+      );
+      const found = await firstInvolved(t.context, t.org, t.wg, { ref: REF });
+      expect(found.unverified).toBe(0);
+      expect(found.truncated).toBe(found.more);
+      return [found.tasks.map((task) => task.taskId), found.total, found.more, limits, brought];
+    };
+    const ten = from(0, 10);
+    // ten in each: the oldest epoch is not asked for, and that there may be more is said
+    expect(await read(ten, from(10, 10))).toEqual([ten.map(id), null, true, [10], 10]);
+    expect(await read(ten, [])).toEqual([ten.map(id), null, true, [10], 10]);
+    // five and ten: the second is asked for the missing five alone
+    const both = [...from(0, 5), ...from(10, 5)];
+    expect(await read(from(0, 5), from(10, 10))).toEqual([both.map(id), null, true, [10, 5], 10]);
+    // a task in both is one entry; with every task read the total is exact
+    expect(await read(from(0, 5), [4, 5, 6])).toEqual([from(0, 7).map(id), 7, false, [10, 5], 8]);
+    // it takes its place among the ten all the same, so the row reads no eleventh
+    expect(await read(from(0, 5), from(0, 7))).toEqual([from(0, 5).map(id), null, true, [10, 5], 10]);
   });
 });
 

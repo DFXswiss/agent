@@ -1,0 +1,63 @@
+{
+  "pull": 2274,
+  "head": "2222222222222222222222222222222222222222",
+  "base": "1111111111111111111111111111111111111111",
+  "read_at": "2026-12-24T09:00:00.000Z",
+  "pulls": [
+    {
+      "number": 2270,
+      "title": "A change"
+    }
+  ],
+  "pulls_total": 57,
+  "migrations": [
+    {
+      "series": "hub",
+      "names": [
+        "20261224111936_release_page"
+      ],
+      "total": 12
+    },
+    {
+      "series": "runner",
+      "names": [],
+      "total": 0
+    }
+  ],
+  "switches": [
+    "merge_requests"
+  ],
+  "checks": [
+    {
+      "name": "platform / unit",
+      "state": "failed",
+      "run": 7
+    }
+  ],
+  "checks_state": "red",
+  "open": [
+    "platform / unit"
+  ],
+  "exception": null,
+  "lock": "draft",
+  "own": {
+    "act": "merge",
+    "refusal": null,
+    "conditions": [
+      "draft"
+    ],
+    "conditions_total": 14,
+    "right": {
+      "account_id": 101,
+      "role": "write",
+      "read_at": "2026-12-28T12:30:00.000Z",
+      "reason": null
+    },
+    "node_id": "PR_kwDOexample41"
+  },
+  "migrations_total": 12,
+  "switches_total": 1,
+  "checks_total": 44,
+  "checks_not_passed": 12,
+  "open_total": 12
+}

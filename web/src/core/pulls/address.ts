@@ -39,5 +39,15 @@ export const samePull = (a: PullRef, b: PullRef): boolean => pullKey(a) === pull
 /** The short form `owner/name#n` as GitHub spells the repository. */
 export const pullLabel = (ref: PullRef): string => `${ref.repo}#${ref.number}`;
 
+/** How many of the blockers of its stored decision a read of a pull request names; all of them stand on their list page. */
+export const BLOCKERS_SHOWN = 10;
+
+/** The hub's row of a pull request, for a page that shows other things too. */
+export function hubPullPath(org: string, repo: string, number: number): string {
+  const [owner, name] = repo.split('/') as [string, string];
+  const pull = [org, 'pulls', owner, name, String(number)].map(encodeURIComponent).join('/');
+  return `/v1/orgs/${pull}?blockers=${BLOCKERS_SHOWN}`;
+}
+
 /** The pull request's page on GitHub (the device's `url` is preferred when it was read). */
 export const pullUrl = (ref: PullRef): string => `https://github.com/${ref.repo}/pull/${ref.number}`;

@@ -59,7 +59,7 @@ async function world(answer: (number: number) => Record<string, unknown> = () =>
   }));
   const single = async (_body: unknown, target: string) => {
     hub.reads.push(target);
-    const [owner, name, number] = target.split('/').slice(-3);
+    const [owner, name, number] = target.split('?')[0]!.split('/').slice(-3);
     const key = `${owner}/${name}#${number}`.toLowerCase();
     const known = hub.rows.get(key);
     if (known !== undefined) return known;
@@ -109,7 +109,7 @@ describe('readStatuses', () => {
     const states = await readStatuses(w.context, target(w), [{ repo: 'A/B', number: 1 }]);
     expect([...states.keys()]).toEqual(['a/b#1']);
     expect(states.get('a/b#1')).toMatchObject({ repo: 'A/B', found: true, mergeable: false, head_sha: SHA });
-    expect(hub.reads).toEqual([`/v1/orgs/${w.org}/pulls/A/B/1`]);
+    expect(hub.reads).toEqual([`/v1/orgs/${w.org}/pulls/A/B/1?blockers=10`]);
     expect(w.client.calls.some((call) => call.target.startsWith('/v1/me/devices'))).toBe(false);
     expect(w.client.calls.some((call) => call.target.startsWith('/v1/device-requests'))).toBe(false);
   });

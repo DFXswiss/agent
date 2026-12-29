@@ -448,3 +448,22 @@ Until now a check that failed or passed never ran again on its head: only an `er
    A check that passed and a light check that failed still run again only by a rerun.
 8. A run that ended `cancelled` while its head is still the followed one, such as by used-up credit, shows the status `error`, and a plain start or the comment command treats it like an `error`: the check, light or heavy, runs again under its next key, also after a restart of the controller, whose ledger keeps such an end.
    Nothing runs it again by itself, because the hub's retry schedule names faults only.
+9. A check a start or a command names may have ended without the controller having seen it yet.
+   So the controller asks the runner for the state of every running check it names before it judges the order, for a plain start and the comment command as for a rerun.
+   Without an answer the order stays pending and is asked again on the next poll, so none is shown as `taken` and then lost.
+   It is then judged by the end the runner answers, so a heavy check that fails in that time runs once more.
+   A check whose start got no answer waits in the same way, because the runner may have run it to its end already; the ledger keeps that, so a restart of the controller changes nothing.
+   When a run of the check begins before the order is judged, because the hub's retry schedule queues it again or because it was queued and now starts, that run is the one the order waited for, and no other follows.
+   The same holds for a start of the hub whose end the hub has not confirmed yet, because its answer was lost.
+   Such a start never changes the key of the run, because another controller may have taken it: a run that may join an earlier end which the start runs again fulfils nothing, and the start counts once it is confirmed.
+   When the runner refuses that run, nothing began, so the order stays open.
+   A newer order of the check asks for it anew; one without names does so only for the checks of its kind.
+   Only when the base's definition changes before the order is judged does the order still start the check under the new one.
+   An order without names keeps its kind meanwhile: the hub's own starts light checks alone and a member's heavy ones alone, so a check whose kind the base changes does not start by it.
+10. A head that is pushed back, or a definition of the base that comes back, brings the checks back that ran under it.
+    The runner joins an ended check of the same key for a while, so the controller remembers the keys of the runs it left for longer than that, in its ledger too.
+    A check goes on there under the key of its last run, so a later success never turns back into an earlier failure.
+    A new order of a check that ended red there, or was still open when the head or definition was left, runs it under a key none of them used, instead of showing the old failure again.
+    That holds also when the check already waits there for room and the order comes later.
+    A rerun knows such an earlier run too, so it is not refused for a heavy check after the pull request was closed and reopened.
+    A check that passed keeps its end, as in point 7, and a light one that ended `failure` as well.

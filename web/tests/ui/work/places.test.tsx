@@ -106,6 +106,7 @@ describe('a place that names a task in its own words', () => {
   });
 
   it('names the responsible task of a pull request by its key before its title, else by its number', async () => {
+    const PULL = { repo: 'Org/App', number: 7 };
     const found = (t: WorkWorld): Responsible => ({
       linked: true,
       task: {
@@ -117,17 +118,17 @@ describe('a place that names a task in its own words', () => {
         person: null,
         personError: 'older_hub',
       },
-      others: [],
+      others: { tasks: [], total: 0, next: null, truncated: false },
       unverified: 0,
     });
     const t = await workWorld();
     stored(t, true);
-    const view = mountWork(t, <ResponsibleAnswer org={t.org} wg={t.wg} found={found(t)} />);
+    const view = mountWork(t, <ResponsibleAnswer pull={PULL} org={t.org} wg={t.wg} found={found(t)} />);
     expect(screen.getByTestId('pulls.responsible.link')).toHaveTextContent(/^SEC-12 Fix the login$/);
     view.unmount();
     const off = await workWorld(false);
     stored(off, true);
-    mountWork(off, <ResponsibleAnswer org={off.org} wg={off.wg} found={found(off)} />);
+    mountWork(off, <ResponsibleAnswer pull={PULL} org={off.org} wg={off.wg} found={found(off)} />);
     expect(screen.getByTestId('pulls.responsible.link')).toHaveTextContent(/^#9 Fix the login$/);
   });
 

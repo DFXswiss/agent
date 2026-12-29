@@ -1176,7 +1176,7 @@ agent-platform monitor list                     # every monitor you read: a firs
                                                 # (total <n>: running, degraded, stale, paused, off), then one line
                                                 # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
-agent-platform monitor list --state stale --limit 100 [--before <next_before>]  # one state, page by page
+agent-platform monitor list [--state stale] [--limit 100] [--before <next_before>]  # one state, page by page
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
 agent-platform task resume --task <task_id>     # the next run is ordered at once
@@ -1408,6 +1408,9 @@ When your user orders "merge every pull request that is ready", run `pr merge --
 The hub merges no draft: `pr merge` reports a draft as blocked (`draft`) with its step out of draft, `pr ready` (ADR-1905).
 `pr ready` hands that step to the pull request's task as a Ready order only: its session checks that the pull request is still a draft at exactly the head the hub keeps, requests `github.update_pull_request` with `draft` false and reports Ready or the refusal; the platform takes it out of draft only with Review 1 and a clean Review 2 of that head and no person's draft hold.
 A Ready order asks for no merge, and the task's own instructions stay binding: the merge is a separate order of your user, given for this pull request or as a standing order, which you carry out with `pr merge` once the pull request is ready and its light checks passed; `pr merge --all` never takes a draft out of draft.
+Green light checks alone are not enough: a red `heavy test rows` on the head holds the merge as well, and so does one without a result while the change owes a heavy run (ADR-3478); it is no light check, so a list of the light checks does not show it.
+Carry a standing order out through the hub only, never with `gh pr merge` or another call to GitHub: GitHub requires none of these checks on `develop`, so such a merge passes over a red one without a word.
+When the hub refuses, the pull request waits; past that refusal it is merged only when your user asks for this one pull request (`--own-account` below).
 No extra step of a person is needed because the one who asks is an agent: the hub's grant, opt-outs and conditions decide.
 
 **The person's own GitHub account** (ADR-3819): what GitHub lets your user do, they can do here too, also past the hub's conditions and, as an administrator, past GitHub's own rules.
@@ -1528,7 +1531,7 @@ A change counts with the next re-run.
 
 ```sh
 agent-platform repo release-branches show --org <org_id>             # the list, who set it and when
-agent-platform repo release-branches set --org <org_id> --branch <name>...   # org admins; the whole list, --branch per name; --none for an empty one
+agent-platform repo release-branches set --org <org_id> --branch main --branch staging   # org admins; the whole list, --branch per name; --none for an empty one
 ```
 
 **Whose pull requests the hub merges at once** (ADR-695, addendum of 2026-12-28) is a setting of the organization as well: one row per person, which counts only while that person is an active admin.
@@ -1937,7 +1940,15 @@ printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family clau
                                              # false: it is not released for your user's own sessions; `next` says what
                                              # your user does. Without a login for the own sessions the token goes into
                                              # your user's own subscription of the same account, if there is one: the
-                                             # answer names that one, and its `use` stays as it is
+                                             # answer names that one, and its `use` stays as it is; when that leaves
+                                             # the own sessions out, `next` names the login that serves them first.
+                                             # When only the address matches and it is not clear whose login it is
+                                             # (several with different uses, a released one of an unknown account, or
+                                             # a released one while another subscription of your user does not open),
+                                             # none of them is changed: the token becomes the login of the own sessions.
+                                             # `replaced` `oauth_login`: the token took the place of a login that
+                                             # renewed itself, which this subscription does not do any more: tell your
+                                             # user; a new login on a device renews itself again
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -2681,7 +2692,8 @@ agent-platform subscriptions check --request <request_id> --out frame.jpg   # a 
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
-agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --session <session_id>, --login <request_id>, --mac <session_id>
+agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
+agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
@@ -2754,7 +2766,7 @@ agent-platform confirmations decline --id <confirmation_id>      # decline one; 
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
-agent-platform platform fleet-series --range 24h                 # the platform's load and work per step (platform admins)
+agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"

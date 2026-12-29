@@ -22,6 +22,8 @@
   "decision.blockers": "Es fehlt noch",
   "decision.blockers.all.title": "Was {name} noch fehlt",
   "decision.blockers.all.search": "Gründe durchsuchen",
+  "decision.blockers.all.sort.given": "In der Reihenfolge des Entscheids",
+  "decision.blockers.all.sort.name": "Alphabetisch",
   "decision.blockers.none": "Der gespeicherte Entscheid nennt nichts, was noch fehlt.",
   "decision.blocker.other": "ein Grund, den diese Seite noch nicht kennt: {code}",
   "decision.blocker.frozen": "Merges sind in dieser Organisation gerade angehalten",

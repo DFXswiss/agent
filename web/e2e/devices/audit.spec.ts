@@ -34,9 +34,10 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   // the audit's task names carry the handle before the title (work management on in the suite's hub; 06-web.md
   // section 12.3a)
   await expect(rows.getByTestId('audit.row.task').first()).toHaveText('#1 Audit this task');
-  // a session event of the task links to the session detail (in the row's dialog of its details)
-  const sessionRow = rows.filter({ has: page.getByTestId('audit.row.detail.open') }).first();
-  await sessionRow.getByTestId('audit.row.detail.open').click();
+  // a session event of the task links to the session detail (in the row's dialog of its details); the newest rows may
+  // be changes of the session's state, which have details and reference no event
+  const eventRow = page.locator('[data-testid="audit.row"][data-action="event.append"]').first();
+  await eventRow.getByTestId('audit.row.detail.open').click();
   await expect(page.getByTestId('audit.row.event')).toBeVisible();
   await page.getByTestId('audit.row.dialog.dismiss').click();
   // filters keep the tab
@@ -46,8 +47,10 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await rows.first().getByTestId('audit.row.detail.open').click();
   await page.getByTestId('audit.row.event').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/(t/${task}|s/${main.session_id})$`));
-  // the list page keeps the task and reads on while it is scrolled, no control asks for more
+  // the list page keeps the task and reads on while it is scrolled, no control asks for more (a page loaded anew signs
+  // in again)
   await page.goto(`/o/${user.org}/audit?task=${task}`);
+  await page.getByTestId('login.submit').click();
   const all = page.getByTestId('audit.rows');
   await expect(rows.first()).toBeVisible();
   await expect(async () => {

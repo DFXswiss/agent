@@ -53,6 +53,7 @@ import {
   right,
   run,
   runsRoute,
+  shortActs,
   unreadPage,
   withExecutor,
   withProof,
@@ -271,8 +272,8 @@ describe('a pull request outside the kept repositories', () => {
   it('is named to the hub, which answers what it knows', async () => {
     const t = await taskWorld();
     t.client.on(pullsRoute(t), () => unreadPage());
-    expect(await askPull(t.context, t.org, PULL)).toMatchObject({ state: null, outside: { waiting: true } });
-    expect(t.client.of(pullsRoute(t)).map((call) => call.body)).toEqual([PULL]);
+    expect(await askPull(t.context, t.org, PULL, 10)).toMatchObject({ state: null, outside: { waiting: true } });
+    expect(t.client.of(pullsRoute(t)).map((call) => call.body)).toEqual([{ ...PULL, conditions: 10 }]);
     t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ outside: outside() }));
     expect(await loadActs(t.context, t.org, PULL)).toMatchObject({ state: 'open', outside: { outcome: 'read' } });
   });
@@ -295,11 +296,11 @@ describe('a pull request outside the kept repositories', () => {
         throw new HubError(code, status);
       });
     refuse('not_found', 404);
-    expect(await askPull(t.context, t.org, PULL)).toBeNull();
+    expect(await askPull(t.context, t.org, PULL, 10)).toBeNull();
     refuse('rate_limited', 429);
-    await expect(askPull(t.context, t.org, PULL)).rejects.toMatchObject({ code: 'rate_limited' });
+    await expect(askPull(t.context, t.org, PULL, 10)).rejects.toMatchObject({ code: 'rate_limited' });
     t.client.on(pullsRoute(t), () => ({}));
-    await expect(askPull(t.context, t.org, PULL)).rejects.toMatchObject({ code: 'unavailable' });
+    await expect(askPull(t.context, t.org, PULL, 10)).rejects.toMatchObject({ code: 'unavailable' });
   });
 });
 
@@ -318,6 +319,25 @@ describe('the page of a pull request', () => {
       throw new HubError('unavailable', 503);
     });
     await expect(loadActs(t.context, t.org, PULL)).rejects.toMatchObject({ status: 503 });
+  });
+
+  it('holds of what an act passed over the first ones the reader asked for, with the number of all', async () => {
+    const t = await taskWorld();
+    const over = ['draft', 'checks_red', 'review2_missing'];
+    const page = actsPage({ newest: [actRow(t.me.id, { passed_over: over })] });
+    t.client.on(`GET ${actsRoute(t)}`, (_body, target) => shortActs(page, target));
+    const [first] = (await loadActs(t.context, t.org, PULL, 2))!.newest;
+    expect(first).toMatchObject({ passed_over: over.slice(0, 2), passed_over_total: 3 });
+    expect(t.client.calls.at(-1)!.target).toBe(`${actsRoute(t)}?repo=DFXswiss%2Fagent&number=2274&conditions=2`);
+    const [whole] = (await loadActs(t.context, t.org, PULL))!.newest;
+    expect(whole).toMatchObject({ passed_over: over });
+    expect(whole!.passed_over_total).toBeUndefined();
+    // a number below the list, or none
+    for (const total of [1, null, '3']) {
+      const newest = [actRow(t.me.id, { passed_over: over, passed_over_total: total })];
+      t.client.on(`GET ${actsRoute(t)}`, () => actsPage({ newest }));
+      await expect(loadActs(t.context, t.org, PULL, 10)).rejects.toMatchObject({ code: 'unavailable' });
+    }
   });
 
   it.each([

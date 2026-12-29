@@ -6,7 +6,8 @@
 // progress of each shows in its row; the automatic one meets a check for humans: the picture shows (relayed by the hub,
 // never stored - ADR-100 amendment of 2026-12-12), the owner's click reaches the device
 // as a follow-up, the check passes and the login ends; the other one is given up to the relay ("sign in myself"), names
-// the reason and ends with the pasted code. No mailbox password reaches the page.
+// the reason and ends with the pasted code. No mailbox password reaches the page. A batch with one subscription of each
+// provider logs both in by link and code, each stored under the ID its login named.
 import { expect, test } from '../fixtures/test.ts';
 import { answer, answerOpen, verifySteps } from '../helpers/credentials.ts';
 import { freshUser } from '../helpers/tasks.ts';
@@ -15,6 +16,9 @@ const PASSWORD = 'mailbox-password-of-the-suite';
 // a 1×1 JPEG
 const JPEG =
   '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AKp//2Q==';
+/** What a current runner announces for the second program's login, beside what the double announces for the first one:
+ *  the login, its options, and a person's subscriptions of it by their ID. */
+const SECOND_PROGRAM = ['login.program', 'login.program_options', 'model.program_personal'];
 
 interface LoginBody {
   readonly mode: string;
@@ -137,7 +141,11 @@ test('two subscriptions log in side by side with progress, a check for humans an
     {
       body: { step: 'done' },
       final: true,
-      store: { kind: 'claude_subscription', email: 'seat-2@example.com' },
+      store: {
+        kind: 'claude_subscription',
+        email: 'seat-2@example.com',
+        subscription_id: manualBody.subscription_id,
+      },
     },
   ]);
   expect(code.body).toEqual({ code: 'the-code#state' });
@@ -158,6 +166,90 @@ test('two subscriptions log in side by side with progress, a check for humans an
     .toBe(2);
   await page.getByTestId('subscriptions.all.link').click();
   await expect(page.getByTestId('subscriptions.account')).toHaveCount(2);
+});
+
+test('one subscription of each provider logs in side by side by link and code, each stored as its own', async ({
+  page,
+  baseURL,
+}) => {
+  const user = await freshUser(page, baseURL!, { features: SECOND_PROGRAM });
+  await page.goto('/subscriptions/manage');
+  await page.getByTestId('login.submit').click();
+  await page.getByTestId('submanage.add-several').click();
+  await page.getByTestId('subbatch.entry.0.program.claude').check();
+  await page.getByTestId('subbatch.entry.0.name').fill('Seat four');
+  await page.getByTestId('subbatch.entry.1.program.openai').check();
+  await page.getByTestId('subbatch.entry.1.name').fill('Seat five');
+  await page.getByTestId(`subbatch.orgs.${user.org}`).check();
+  await page.getByTestId('subbatch.start').click();
+
+  // each login is a request of its own that names its subscription
+  const one = await answerOpen(user.device, [{ body: { step: 'progress', stage: 'browser_started' } }]);
+  const two = await answerOpen(user.device, [{ body: { step: 'progress', stage: 'browser_started' } }], {
+    skip: [one.request_id],
+  });
+  const [first, second] = one.kind === 'claude.login' ? [one, two] : [two, one];
+  expect([first.kind, second.kind]).toEqual(['claude.login', 'program.login']);
+  expect(first.body).toMatchObject({ mode: 'manual', extended: true });
+  expect(second.body).toMatchObject({ kind: 'openai_subscription', mode: 'manual', extended: true });
+  const firstId = (first.body as LoginBody).subscription_id;
+  const secondId = (second.body as LoginBody).subscription_id;
+  expect(firstId).not.toBe(secondId);
+  const firstRow = page.getByTestId(`subbatch.row.${firstId}`);
+  const secondRow = page.getByTestId(`subbatch.row.${secondId}`);
+  await expect(firstRow.getByTestId('claude.progress')).toHaveAttribute('data-stage', 'browser_started');
+  await expect(secondRow.getByTestId('openai-login.progress')).toHaveAttribute('data-stage', 'browser_started');
+
+  // the first program: the code of its page goes back as a follow-up, which names no subscription itself
+  await answer(user.device, [{ body: { step: 'authorize', url: 'https://claude.ai/oauth/authorize?code=true' } }], {
+    request_id: first.request_id,
+  });
+  await firstRow.getByTestId('claude.code').fill('the-code#state');
+  await firstRow.getByTestId('claude.code.send').click();
+  await expect(firstRow.getByTestId('claude.code.send')).toHaveText('Code sent');
+  const code = await answer(
+    user.device,
+    [
+      {
+        body: { step: 'done' },
+        final: true,
+        store: { kind: 'claude_subscription', email: 'seat-4@example.com', subscription_id: firstId },
+      },
+    ],
+    { skip: [second.request_id] },
+  );
+  expect(code.body).toEqual({ code: 'the-code#state' });
+  // the use is set in the record of this very ID: the row is done only when the device stored it there
+  await expect(firstRow.getByTestId('subbatch.done')).toBeVisible();
+
+  // the second program: its code is shown here and entered on its page, so its own request ends the login
+  await answer(
+    user.device,
+    [{ body: { step: 'authorize', url: 'https://auth.example.com/codex/device', user_code: 'ABCD-1234' } }],
+    { request_id: second.request_id },
+  );
+  await expect(secondRow.getByTestId('openai-login.code')).toHaveText('ABCD-1234');
+  await answer(
+    user.device,
+    [
+      {
+        body: { step: 'done', email: 'seat-5@example.com' },
+        final: true,
+        store: { kind: 'openai_subscription', email: 'seat-5@example.com' },
+      },
+    ],
+    { request_id: second.request_id },
+  );
+  await expect(secondRow.getByTestId('subbatch.done')).toBeVisible();
+  await page.getByTestId('subbatch.close').click();
+
+  // the list holds one subscription of each provider
+  await page.getByTestId('shell.subnav.subscriptions').click();
+  await page.getByTestId('subscriptions.all.link').click();
+  const providers = page.getByTestId('subscriptions.account.provider');
+  await expect(providers).toHaveCount(2);
+  const listed = await providers.evaluateAll((items) => items.map((item) => item.getAttribute('data-provider')));
+  expect(listed.sort()).toEqual(['claude', 'openai']);
 });
 
 test('one subscription of a new account is logged in automatically with its own mailbox, then gets its use', async ({

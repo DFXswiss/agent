@@ -49,7 +49,8 @@ export interface OverviewState {
   readonly reload: () => void;
 }
 
-export function useReleaseOverview(wg: string, number: number): OverviewState {
+/** `load`: how it is read, one of the module's own functions (`loadSigned` for the page of the approval). */
+export function useReleaseOverview(wg: string, number: number, load = loadOverview): OverviewState {
   const { app } = useAppEnv();
   const [state, setState] = useState<Pick<OverviewState, 'overview' | 'failed'>>({ overview: null, failed: false });
   // the newest read alone counts: an older answer that arrives late never replaces a newer one
@@ -57,11 +58,11 @@ export function useReleaseOverview(wg: string, number: number): OverviewState {
   const reload = useCallback(() => {
     newest.current += 1;
     const mine = newest.current;
-    loadOverview(app.tasks, wg, number, OVERVIEW_LIMIT).then(
+    load(app.tasks, wg, number, OVERVIEW_LIMIT).then(
       (overview) => mine === newest.current && setState({ overview, failed: false }),
       () => mine === newest.current && setState({ overview: null, failed: true }),
     );
-  }, [app, wg, number]);
+  }, [app, wg, number, load]);
   useEffect(() => {
     reload();
     return () => {

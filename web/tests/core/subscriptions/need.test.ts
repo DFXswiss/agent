@@ -99,7 +99,7 @@ describe('the need of a subscription', () => {
       storedRecord(t, KIND, body, { id: id(n) }).then((found) =>
         t.client.on(`GET /v1/subscriptions/${id(n)}`, () => ({ owner_id: t.me.id, primary: false, record: found })),
       );
-    await record(1, { ...SUBSCRIPTION, name: 'Night', mailbox: { email: 'box@example.test' } });
+    await record(1, { ...SUBSCRIPTION, name: 'Night', mailbox: { email: 'box@example.test', imap_password: 'p' } });
     await record(3, { ...SUBSCRIPTION, name: 'Spare' });
     t.client.on(`GET /v1/subscriptions/${id(2)}`, () => ({ owner_id: t.me.id, primary: false, record: {} }));
     const rows = await loadSubscriptions(t.context);

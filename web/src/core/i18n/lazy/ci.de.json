@@ -76,7 +76,6 @@
   "start.none": "Noch kein Start von Prüfungen über die Plattform für diesen Pull Request.",
   "start.read": "Neu lesen",
   "start.reason": "Grund-Code",
-  "start.all": "Alle Starts anzeigen",
   "start.state.open": "Wartet auf den CI-Controller",
   "start.state.taken": "Gestartet",
   "start.state.refused": "Abgelehnt",

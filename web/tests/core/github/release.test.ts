@@ -13,6 +13,7 @@ import {
   releaseOf,
 } from '../../../src/core/github/release';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { setGithubNotMoved } from '../../../src/core/store/slices/githubIdentities';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import { actor, type Actor } from '../log/world';
 import { taskWorld, type TaskWorld } from '../tasks/world';
@@ -90,6 +91,24 @@ describe('releaseGithub', () => {
     expect(await opened(t, hub)).toEqual(BODY);
     expect(t.store.getState().github).toMatchObject({ version: 3, wgs: [] });
     expect(JSON.stringify(t.client.calls.map((call) => call.body))).not.toContain('gho_not_real');
+  });
+
+  it.each(['in time', 'after a sign-out'])('settles only the note of its own person (%s)', async (when) => {
+    const { t } = await world();
+    const note = { wgs: [WG2], promoted: true };
+    setGithubNotMoved(t.store, note);
+    t.client.on('PUT /v1/me/credentials/github', () => {
+      if (when === 'after a sign-out') {
+        // the person signs out while the hub answers, and the next one has a note of their own
+        t.store.reset();
+        setGithubNotMoved(t.store, note);
+      }
+      return { version: 2 };
+    });
+    // what is read again afterwards is another matter: the next person's store may hold no user yet
+    await releaseGithub(t.context, [t.wg]).catch(() => undefined);
+    expect(t.client.of('PUT /v1/me/credentials/github')).toHaveLength(1);
+    expect(t.store.getState().githubIdentities.notMoved).toEqual(when === 'in time' ? null : note);
   });
 
   it('changes a version written meanwhile once more and never overwrites it with the older body', async () => {

@@ -7,7 +7,7 @@
 // - `FindingsAll` (`?list=findings&org=&record=`): every finding of one review (at most 50), merge blockers first or in
 //   the order of the review, both made by the hub (`order`), with a search over the class, the harm and the position.
 // - `BlockersAll` (`?list=blockers&org=`): everything the stored decision of the head names as missing, in the hub's
-//   order, with a search over the words.
+//   order or by the words (`?sort=`), with a search over them.
 //
 // An address without a valid organization or record says that there is none and reads nothing.
 import '../../core/i18n/lazy/pulls';
@@ -20,7 +20,7 @@ import { type FindingOrder, readFindings, readPull, readRecords, type RecordRow 
 import { blockerWords, type Finding, isUuid } from '../../core/records/model';
 import { ColumnRow } from '../calm/ColumnRow';
 import { FullListPage, type SortDef } from '../calm/FullListPage';
-import { asGiven } from '../calm/orders';
+import { asGiven, byText } from '../calm/orders';
 import { useQueryParam } from '../calm/useQuery';
 import { useI18n } from '../i18n';
 import type { RowProps } from '../lists/WindowedList';
@@ -180,7 +180,7 @@ function BlockerLine({ item: { code } }: RowProps<BlockerItem>) {
 
 export function BlockersAll({ pull }: { readonly pull: PullRef }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [org] = useQueryParam('org');
   const known = isUuid(org);
   const read = useHubPages<{ readonly codes: readonly string[]; readonly next: null }>(
@@ -190,6 +190,14 @@ export function BlockersAll({ pull }: { readonly pull: PullRef }) {
   const items = useMemo(
     () => read.pages.flatMap(({ codes }) => codes.map((code, place): BlockerItem => ({ code, place }))),
     [read.pages],
+  );
+  const text = useCallback(({ code }: BlockerItem) => t(blockerWords(code), { code }), [t]);
+  const sorts = useMemo<readonly SortDef<BlockerItem>[]>(
+    () => [
+      { id: 'given', label: t('records.decision.blockers.all.sort.given'), compare: asGiven },
+      { id: 'name', label: t('records.decision.blockers.all.sort.name'), compare: byText(text, locale) },
+    ],
+    [t, text, locale],
   );
   const name = pullLabel(pull);
   return (
@@ -201,9 +209,10 @@ export function BlockersAll({ pull }: { readonly pull: PullRef }) {
       getKey={blockerKey}
       Row={BlockerLine}
       rowAttributes={blockerAttributes}
-      text={({ code }) => t(blockerWords(code), { code })}
+      text={text}
       searchLabel={t('records.decision.blockers.all.search')}
       searchPlaceholder={t('records.decision.blockers.all.search')}
+      sorts={sorts}
       ready={read.status === 'ready'}
       testId="records.decision.blockers.all"
       empty={

@@ -267,15 +267,15 @@ def test_a_target_that_is_not_online_is_answered_at_once(scene: Moves) -> None:
     assert act(scene, "resume", placement) == ("placed", until, None)
 
 
-@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("version", [KEPT_DISK_VERSION - 1, None])
 def test_a_disk_on_an_old_runner_is_resumed_after_the_update(scene: Moves, version: int | None) -> None:
     """The target's runner was rolled back below the version that keeps such disks: the placement stays listed as
-    `stopped`, so the disk is kept, and a resume begins only once the runner is of version 141."""
+    `stopped`, so the disk is kept, and a resume begins only once the runner is of `KEPT_DISK_VERSION`."""
     _session, placement, until = stopped(scene)
     runs(scene, scene.room, version)
     assert act(scene, "resume", placement) == ("stopped", until, TARGET_OUTDATED)
     assert orders(scene) == [(placement, "stopped", until)]
-    runs(scene, scene.room, 141)
+    runs(scene, scene.room, KEPT_DISK_VERSION)
     assert act(scene, "resume", placement) == ("placed", until, None)
 
 
@@ -289,7 +289,7 @@ def resuming(scene: Moves, state: str) -> tuple[str, str, str]:
     return session, placement, until
 
 
-@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("version", [KEPT_DISK_VERSION - 1, None])
 @pytest.mark.parametrize("state", ["placed", "accepted"])
 def test_a_resume_on_a_device_that_is_rolled_back_is_stopped_again(
     scene: Moves, state: str, version: int | None
@@ -304,19 +304,19 @@ def test_a_resume_on_a_device_that_is_rolled_back_is_stopped_again(
     assert row(scene, placement, "state, reason, ended_at") == ("stopped", TARGET_OUTDATED, None)
     assert orders(scene) == [(placement, "stopped", until)]
     assert act(scene, "resume", placement) == ("stopped", until, TARGET_OUTDATED)
-    runs(scene, scene.room, 141)
+    runs(scene, scene.room, KEPT_DISK_VERSION)
     assert act(scene, "resume", placement) == ("placed", until, None)
     assert orders(scene) == [(placement, "placed", until)]
 
 
-@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("version", [KEPT_DISK_VERSION - 1, None])
 @pytest.mark.parametrize("event", ["accepted", "refused", "alive", "started", "stopped", "ending"])
 @pytest.mark.parametrize("state", ["placed", "accepted"])
 def test_a_late_report_of_a_resume_on_a_device_that_is_rolled_back_starts_nothing(
     scene: Moves, state: str, event: str, version: int | None
 ) -> None:
-    """The target received the resume at 141 and falls below the version before its report, also of a VM that booted:
-    the answer is `stopped` with the first time, so it stops that VM and keeps the disk."""
+    """The target received the resume at `KEPT_DISK_VERSION` and falls below it before its report, also of a VM that
+    booted: the answer is `stopped` with the first time, so it stops that VM and keeps the disk."""
     session, placement, until = resuming(scene, state)
     runs(scene, scene.room, version)
     for _ in range(2):  # the answer may be lost
@@ -327,7 +327,7 @@ def test_a_late_report_of_a_resume_on_a_device_that_is_rolled_back_starts_nothin
 
 def test_a_disk_a_rolled_back_device_lost_during_the_resume_ends_the_placement(scene: Moves) -> None:
     session, placement, _until = resuming(scene, "accepted")
-    runs(scene, scene.room, 140)
+    runs(scene, scene.room, KEPT_DISK_VERSION - 1)
     assert report(scene, scene.room, placement, "ended", "volume_lost").json() == {"state": "ended"}
     assert placements(scene, session) == [(scene.room.id, "ended", "volume_lost")]
 
@@ -335,9 +335,9 @@ def test_a_disk_a_rolled_back_device_lost_during_the_resume_ends_the_placement(s
 @pytest.mark.parametrize("state", ["placed", "accepted"])
 def test_a_device_updated_again_before_anyone_asked_goes_on_with_the_resume(scene: Moves, state: str) -> None:
     session, placement, until = resuming(scene, state)
-    runs(scene, scene.room, 140)
+    runs(scene, scene.room, KEPT_DISK_VERSION - 1)
     assert orders(scene) == [(placement, "stopped", until)]
-    runs(scene, scene.room, 141)
+    runs(scene, scene.room, KEPT_DISK_VERSION)
     assert orders(scene) == [(placement, state, until)]
     assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
     assert report(scene, scene.room, placement, "started").json() == {"state": "running"}
@@ -349,7 +349,7 @@ def test_a_target_that_may_get_no_work_vm_is_answered_at_once(scene: Moves, why:
     """The same conditions as for a new placement: no wait for a target that would not start the disk."""
     session, placement, until = stopped(scene)
     change = "runner_version = %s"
-    value: str | int | None = 140 if why == "old runner" else None
+    value: str | int | None = KEPT_DISK_VERSION - 1 if why == "old runner" else None
     if why == "work.placed withdrawn":
         change, value = "features = array_remove(features, %s)", "work.placed"
     scene.desk.execute(f"UPDATE hub.device SET {change} WHERE id = %s", value, scene.room.id)

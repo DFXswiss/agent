@@ -566,6 +566,10 @@ State on 2026-12-24 (`develop` 0081b9a; #1894, #2160 and #2167 at `develop` f750
     - the hub gives a runner below version 141 or unknown no placed work VM, new or resumed (`agent_hub/device/runner_version.py` `KEPT_DISK_VERSION`), pull request #3814
       - one that falls below it starts nothing it has not started yet, delivered or not: a first start is judged anew, a resume is stopped again (`agent_hub/workplace/store.py` `Placement.withheld`), pull request #3828
     - the device's disk figures leave such a disk out of the room a start takes back (`WorkVms._reclaimable`), with the raise files `runner_raises/PR-3683.json` of the kind `rule` (pull request #3683)
+  - Covered by, a placed test VM keeps its cores: pull request #4329 ([contracts/changes/ML-18-PLACED-TEST-VM-CORES.md](../../contracts/changes/ML-18-PLACED-TEST-VM-CORES.md)), found by Review 2 of #4319
+    - the target judges no one-core rule of its own: the session's device and the hub's admission cap an ordinary work VM, and the test VM of a `test.run` the hub places with its cores starts there (`agent_runner/workvm/placed_target.py`)
+    - the target holds a placed VM to the bound it gives a test VM, not to the default limit of work VMs (`Settings.largest`, `HUB_SIZED_SCOPES`)
+    - the hub gives a runner below version 179 or unknown no placed work VM, new or resumed, and places nothing for its sessions (`KEPT_DISK_VERSION`, the raise files `runner_raises/PR-4329.json` of the kind `rule`)
   - Covered by, vault items and SSH keys stay with the organization's own devices: pull request #3778 (rule E-62, ADR-101 section S1c)
     - the hub places a work VM of a session on an own device only on own devices of that organization (`agent_hub/workplace/store.py` `eligible`)
     - the runner opens no item and forwards no key for a VM on a device its verified membership log does not prove an own one (`WorkVms.credentials_allowed`), with the raise files `runner_raises/PR-3778.json` of the kind `rule` (E-89)

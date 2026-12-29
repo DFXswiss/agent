@@ -9,8 +9,9 @@ and the release approvals of DFXswiss/agent (ADR-1821; feature `merge_requests`)
 - `GET /v1/workgroups/{wg}/release-approvals?repo=&number=` (`wg:read`): `approvals.list_requests` and `canary`,
   whether a canary task of the caller would have a model access (`canary.access`, section 13), so the page can say so
   before the approval, and which of the answered requests have their canary (`canary.created`).
-- `GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=` (`wg:read`): `overview.view`, with
-  `limit` its lists in short, with `part` a page of one of them (`parts`).
+- `GET /v1/workgroups/{wg}/release-overview?repo=&number=&part=&before=&limit=&conditions=` (`wg:read`):
+  `overview.view`, with `limit` its lists in short, with `part` a page of one of them (`parts`), and with `conditions`
+  (1 to 80) only so many conditions of the person's own act.
 - `POST /v1/workgroups/{wg}/release-approvals` (`wg:write`, never a session): `approvals.approve`. An approval needs
   the person's authenticator, so no agent - local or hosted - can give one (`agents.scope`).
 - `GET /v1/device/release-update` and `POST /v1/device/release-update/report` (`device`, platform devices only, without
@@ -36,6 +37,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
+from agent_hub.personacts.models import CONDITIONS_MAX
 from agent_hub.personacts.release import Given
 from agent_hub.release import approvals, canary, exception, gate, overview, parts, review_page, update
 from agent_hub.release.models import ApprovalBody, UpdateReport
@@ -49,6 +51,8 @@ REVIEWS = "/v1/orgs/{org}/release-reviews"
 UPDATE = "/v1/device/release-update"
 Repo = Annotated[str, Query(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
 Number = Annotated[int, Query(ge=1, le=2_147_483_647)]
+Conditions = Annotated[int | None, Query(ge=1, le=CONDITIONS_MAX)]
+"""How many conditions the person's own act holds, all of them without it."""
 
 
 def _list(context: HubContext, user: UUID, wg: UUID, repo: str, number: int) -> dict[str, Any]:
@@ -76,10 +80,18 @@ async def get_release_approvals(
 
 
 def _overview(
-    context: HubContext, user: UUID, wg: UUID, repo: str, number: int, *, ask: parts.Asked | None
+    context: HubContext,
+    user: UUID,
+    wg: UUID,
+    repo: str,
+    number: int,
+    *,
+    ask: parts.Asked | None,
+    conditions: int | None,
 ) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
-        return overview.view(connection, user, wg, repo=repo, number=number, now=context.clock(), ask=ask)
+        now = context.clock()
+        return overview.view(connection, user, wg, repo=repo, number=number, now=now, ask=ask, conditions=conditions)
 
     return snapshot.read(context.pool, work)  # the checks and the lock are those of the head the answer names
 
@@ -97,9 +109,10 @@ async def get_release_overview(
     part: str | None = None,
     before: str | None = None,
     limit: str | None = None,
+    conditions: Conditions = None,
 ) -> dict[str, Any]:
     ask, user = parts.asked(part, before, limit), cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_overview, context, user, path_id(wg), repo, number, ask=ask)
+    return await asyncio.to_thread(_overview, context, user, path_id(wg), repo, number, ask=ask, conditions=conditions)
 
 
 def _reviews(context: HubContext, user: UUID, org: UUID, repo: str, number: int) -> dict[str, Any]:
