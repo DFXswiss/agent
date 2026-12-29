@@ -1,0 +1,6 @@
+21cc5d0e,2026-12-29T06:32:29.096Z,11.2,,POST /v1/device/renewal-claims
+21cc5d0e,2026-12-29T06:31:05.257Z,18.0,,PUT /v1/device/credentials/{owner}/{kind}
+21cc5d0e,2026-12-29T06:31:47.421Z,18.8,,PUT /v1/device/subscriptions/{id}
+21cc5d0e,2026-12-29T06:31:54.695Z,14.3,,PUT /v1/me/credentials/{kind}
+21cc5d0e,2026-12-29T06:32:13.434Z,3.1,,PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}
+21cc5d0e,2026-12-29T06:32:21.830Z,10.4,,PUT /v1/subscriptions/{id}
