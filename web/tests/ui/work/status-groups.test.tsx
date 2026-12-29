@@ -361,6 +361,38 @@ describe('the status groups of the task list', () => {
     expect(document.activeElement).toBe(begun());
   });
 
+  it('keep the focus rule of the list while a kept move of a task it does not hold waits in a collapsed group', async () => {
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const D = '0190f000-0000-7000-8000-00000000000d';
+    const t = await workWorld();
+    const rows = serve(t);
+    rows.push(taskRow(t, { task_id: C, status: 'todo', main_session_id: null, state: 'idle', number: 3 }));
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise(() => undefined));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    // the list's name for its kept move: the one a move of it writes
+    fireEvent.click(within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.menu'));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Begun' }));
+    await waitFor(() => expect(Object.keys(t.store.getState().work.moves)).toHaveLength(1));
+    const place = Object.keys(t.store.getState().work.moves)[0]!;
+    cleanup();
+    act(() => keepMove(t.store, place, { phase: 'pending', item: D, from: 'todo', to: 'inProgress' }));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    fireEvent.click(within(section('inProgress')).getByTestId('tasks.group.header'));
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    // the focused row leaves by another person's change: the focus goes to the row beside it, as in every list
+    act(() =>
+      within(rowIn('todo', A) as HTMLElement)
+        .getByTestId('tasks.move.handle')
+        .focus(),
+    );
+    const begunRow = { ...rows[0]!, status: 'inProgress', last_activity_at: '2026-11-21T12:00:01.000Z' };
+    act(() => putTasks(t.store, [begunRow as TaskRow]));
+    await waitFor(() => expect(rowIn('todo', A)).toBeNull());
+    expect(rowIn('todo', C)!.contains(document.activeElement)).toBe(true);
+  });
+
   it('give the focus parked on a collapsed header to the waiting row once the group is expanded', async () => {
     const t = await workWorld();
     serve(t);
