@@ -16,13 +16,15 @@
   answer), required where the hub says so, also when its request named another one: the hub may put a model in place
   of the requested one (the base's model of Review 2, ADR-1882 amendment of 2026-12-23), and its order serves that
   model. The start keeps it with the child's first instruction (`instructions.requested_model`), so its resume and a
-  start set up again run it too (`prompts.resume.child_model`). Only an answer that names no model (an older hub, a
-  forgotten answer) leaves a requested `model_id` to count, as a required model; an ordered access whose catalog does
-  not serve the child's model is refused by the runner's own check, never replaced by another model. A child that
+  start set up again run it too (`prompts.resume.child_model`). An answer whose `child_model` names no model counts as
+  well: the child starts on its program's default, in place of a requested model its provider retired (ADR-1027
+  amendment of 2026-12-29). Only without an answer about the model (an older hub, a forgotten answer of a child the
+  device state does not list) does a requested `model_id` count, as a required model; an ordered access whose catalog
+  does not serve the child's model is refused by the runner's own check, never replaced by another model. A child that
   names no model runs the model the hub decided its access for (`child_model` of the registration answer: the task's
   model as a required model, the model of the binding it takes over from its parent, ADR-791, or the owner's
-  default) - when nothing of the answer is remembered any more, the model its entry of the device state names
-  (`listed_model`) -, and only without either the model its parent runs on; a child whose
+  default). When nothing of the answer is remembered any more, a child runs the model its entry of the device state
+  names (`listed_model`), and only without either one that named none runs the model its parent runs on; a child whose
   order names no access fails with the hub's reason (`model_access_unavailable`, `model_quota_exhausted`). When the
   hub named the model of such a child as the one of the task owner's setting for subagents (`child_model.source`,
   ADR-1032 section 3), its `subagent.request` fails with a sentence that names the model, the setting and the two
@@ -249,22 +251,24 @@ def child_desired(
     access for (`decided`: `child_model` of the registration answer, `orders.model_pref`), required where the hub
     says so - also when the request named another one: the hub may put a model in place of the requested one (the
     base's model of Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order
-    serves the model it decided, not the request's. Otherwise, for a request that names a model, the hub decides for
-    that model, so the two are the same. Only when the answer names no model (`model_id` null, or an older hub without
-    `child_model`) does the requested one count - then required, and the runner's check refuses an ordered access
-    that does not serve it (`Desired.model_required`). The decided model of a child whose request named none: the
-    model of the task owner's setting for subagents as a required model (ADR-1032 section 2: before the task's), else
-    the task's model as a required model (ADR-641 section 2: every session of the task runs it, also a subagent that
-    names none, while that setting is null), or the owner's default as a preference. Only without any of them - an
-    answer that names no model and a request that names none - it is the model its parent runs on, a preference. The
-    access preference only fills the entry: the parent's recorded access. `vm_cpus` is the size of a new VM of the
+    serves the model it decided, not the request's. An answer that names no model (`model_id` null) is the hub's
+    decision too: the program's default, for example in place of a requested model its provider retired (rule E-76,
+    ADR-1027 amendment of 2026-12-29). Otherwise, for a request that names a model, the hub decides for that model, so
+    the two are the same. Only without `child_model` (`decided` None: an older hub that does not decide the model)
+    does the requested one count - then required, and the runner's check refuses an ordered access that does not serve
+    it (`Desired.model_required`). The decided model of a child whose request named none: the model of the task
+    owner's setting for subagents as a required model (ADR-1032 section 2: before the task's), else the task's model
+    as a required model (ADR-641 section 2: every session of the task runs it, also a subagent that names none, while
+    that setting is null), or the owner's default as a preference. Only without an answer and without a model of the
+    request it is the model its parent runs on, a preference (`start_child` reads the child's entry first). The access
+    preference only fills the entry: the parent's recorded access. `vm_cpus` is the size of a new VM of the
     child: the hub's `child_vm_cpus` of the registration answer, else its `vm_cpus` of the entries of its workgroup
     (`Subagents._child_cpus`)."""
     assert parent.owner_id is not None
     assert parent.model_access is not None
     model, required = orders.model_pref(decided, parent.model_id)
-    if (decided is None or decided.model_id is None) and isinstance(model_id, str) and model_id:
-        # only without a model of the hub's decision: the request's own, required (an older hub, a forgotten answer)
+    if decided is None and isinstance(model_id, str) and model_id:
+        # only without the hub's answer about the model: the request's own, required (an older hub)
         model, required = model_id, True
     return Desired(
         session_id=child_id,
@@ -437,10 +441,12 @@ class Subagents:
         order = orders.remembered(self.env.context, child)
         decided = orders.remembered_model(self.env.context, child)
         requested = ctx.params.get("model_id")
+        named = isinstance(requested, str) and bool(requested)
         desired = child_desired(parent, child, requested, order, decided, vm_cpus=self._child_cpus(child, parent.wg_id))
-        if decided is None and not (isinstance(requested, str) and requested):
-            # no model of the registration answer is remembered, and the request names none: the model of the
-            # child's entry when the device state lists it, never silently the parent's (`listed_model`)
+        if decided is None and (orders.obeys(self.env.desired) or not named):
+            # nothing of the registration answer names a model any more: the model of the child's entry when the
+            # device state lists it, never silently the parent's (`listed_model`) - nor, towards a hub that decides
+            # the model access, the request's (rule E-76)
             desired = listed_model(self.env, desired)
         # the agent program the hub named for the child, with its model (ADR-1027); none: the first program
         desired = with_program(desired, child_program(self.env, child))
@@ -452,10 +458,11 @@ class Subagents:
             # a test workgroup (ADR-112): the child lives in its parent's VM, which was made for their task alone
             desired = replace(desired, vm_dedicated=True)
         self.specs[child] = _spec(ctx)
-        # the model the child's request runs on - the hub's decision, when it named one, else the request's -, kept
-        # for its resume and a start set up again (`prompts.resume.child_model`); none for a request that named none
-        named = isinstance(requested, str) and bool(requested)
-        await self.turns.record_request(op, child, parent.id, model=desired.model_id_pref if named else None)
+        # the model the child's request runs on - the hub's decision, else the request's -, kept for its resume and a
+        # start set up again (`prompts.resume.child_model`): the empty text for the program's default, so the request's
+        # model never comes back (`instructions.requested_model`); none for a request that named none
+        model = (desired.model_id_pref or "") if named else None
+        await self.turns.record_request(op, child, parent.id, model=model)
         try:
             if not self.service.schedule_start(desired):
                 raise OperationFailed("upstream_error", message="The child session is already being handled.")

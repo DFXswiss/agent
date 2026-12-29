@@ -7,7 +7,9 @@ The request names `gpt-6.3-astra`, the registration answer names `child_model` `
 owner's Claude subscription. The child is built the way `Subagents.start_child` builds it (`child_desired`) and
 started by the real start: it runs `claude-fable-5-2` on the subscription, and the runner's own check refuses nothing.
 Before the fix the request's model won, the subscription's catalog does not serve it, and every order of the
-fallback was refused `model_not_served` - which is what still happens to a child whose answer names no model.
+fallback was refused `model_not_served` - which is what still happens to a child of an older hub, whose answer has no
+`child_model`. An answer that names no model starts the child on its program's default (rule E-76, ADR-1027 amendment of
+2026-12-29).
 """
 
 from __future__ import annotations
@@ -64,24 +66,28 @@ def test_a_child_starts_on_the_model_the_hub_decided_not_on_the_requested_one(st
     run(store_dsn, body)
 
 
-def test_without_a_decided_model_the_requested_one_counts_as_before(store_dsn: str) -> None:
-    """Requirement 3 of the fix: an answer without `child_model` (an older hub), and one whose `child_model` names no
-    model, leave the request's model to count as a required model - the subscription does not serve `gpt-6.3-astra`,
-    so the order is refused `model_not_served`, exactly the path every fallback took before the fix."""
+def test_only_an_older_hubs_answer_leaves_the_requested_model_to_count(store_dsn: str) -> None:
+    """An answer without `child_model` (an older hub, which decides no model) leaves the request's model to count as a
+    required model: the subscription does not serve `gpt-6.3-astra`, so the order is refused `model_not_served`. One
+    whose `child_model` names no model is the hub's decision (rule E-76, ADR-1027 amendment of 2026-12-29): the
+    child starts on its program's default, neither on the requested model nor on its parent's."""
 
     async def body(env: Env) -> None:
         store_record(env, "claude_subscription", subscription_body())
         found = await model_kit(env)
         parent = await parent_of(found)
-        for n, decided in ((2, None), (3, orders.ChildModel(None, False))):
-            child = child_desired(parent, session_id(n), PREFERRED, OWN, decided, vm_cpus=4)
-            assert (child.model_id_pref, child.model_required) == (PREFERRED, True)
-            report = await Starter(found.session_env).start(child)
-            assert (report.started, report.reason) == (False, "model_access_unavailable")
-            assert {"session_id": session_id(n), "seq": 1, "reason": "model_not_served"} in await found.of_kind(
-                "access_refused"
-            )
-        assert [c["session_id"] for c in creates(found)] == [session_id(1)]
+        older = child_desired(parent, session_id(2), PREFERRED, OWN, None, vm_cpus=4)
+        assert (older.model_id_pref, older.model_required) == (PREFERRED, True)
+        report = await Starter(found.session_env).start(older)
+        assert (report.started, report.reason) == (False, "model_access_unavailable")
+        refused = [{"session_id": session_id(2), "seq": 1, "reason": "model_not_served"}]
+        assert await found.of_kind("access_refused") == refused
+        for n, asked in ((3, PREFERRED), (4, None)):
+            child = child_desired(parent, session_id(n), asked, OWN, orders.ChildModel(None, False), vm_cpus=4)
+            assert (child.model_id_pref, child.model_required) == (None, False)
+            assert (await Starter(found.session_env).start(child)).started, found.lines
+        assert await found.of_kind("access_refused") == refused
+        assert [c["model"]["model_id"] for c in creates(found)][1:] == [None, None]
 
     run(store_dsn, body)
 

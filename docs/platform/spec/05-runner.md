@@ -4406,8 +4406,8 @@ what the runner does: it carries the order out and reports facts.
   and names it
   with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
-  before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent
-  runs on, as a preference.
+  before that (`prompts.resume.desired_of`) take it; an answer that names no model starts the child on its program's
+  default, also when its request named one (rule E-76, ADR-1027 amendment of 2026-12-29).
   Once the device state lists the subagent, its resume runs the model of its entry, also when its request named another one: whether a model still runs is the hub's decision (`prompts.resume.child_model`, rule E-76).
   The hub may name the model of such a subagent as the one of its task owner's setting for
   subagents instead (`child_model.source` `subagent_setting`, ADR-1032; 03-api.md §8.3): a required model like the
@@ -6487,8 +6487,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   starts the child on the model the answer names (`child_model`) as a required model: its own check refuses an
   ordered access whose catalog does not serve it (`access_refused` `model_not_served`) and never replaces the model.
   The answer's model wins over the request's: the hub may decide another one in its place (the base's model of
-  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one; only
-  an answer that names no model (an older hub, a forgotten answer) leaves the requested model to count.
+  Review 2 for a preferred one it cannot use, ADR-1882 amendment of 2026-12-23), and its order serves that one.
+  An answer whose `child_model` names no model (`model_id` null) counts as well: the child starts on its program's default, in place of a requested model its provider retired (rule E-76, ADR-1027 amendment of 2026-12-29), and the start keeps that, so no later start goes back to the requested one.
+  Only an answer without `child_model` (an older hub) leaves the requested model to count; when the answer of a hub that decides the model is forgotten, the model of the child's own entry counts before it.
   A child that names no model runs the model
   of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
   a required model (ADR-641 §2), else the model of the binding it takes over from its
