@@ -6,6 +6,7 @@ account) - against the hub double of `fakes/pulls.py`."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,7 +18,7 @@ from agent_runner.crypto.ids import uuid7
 from .conftest import Tool
 from .fakes.pulls import device_link, index
 from .hubfake import HubFake, User
-from .seeding import default_wg, new_task, private_org
+from .seeding import default_wg, new_task, private_org, reader
 
 MERGE = {
     "setting": "on",
@@ -315,6 +316,25 @@ def test_pr_auto_merge_finds_only_the_tasks_link(tool: Tool, hub: HubFake, accou
     many = [word for number in range(21) for word in ("--check", f"c{number}")]
     assert refused("--pr", "Octo/Repo#5", "on", *many)["reason"] == "conditions"
     assert not [r for r in hub.requests if r.method == "PUT" and r.path.endswith("/auto-merge")]
+
+
+def test_pr_auto_merge_works_for_an_admin_who_only_reads(
+    tool: Tool, hub: HubFake, account: User, tmp_path: Path
+) -> None:
+    """ADR-1660, amendment of 2026-12-29: the tool asks the hub and stands in no admin's way; an archived workgroup
+    takes no setting, and a member who only reads is refused."""
+    other, bob, org, wg = reader(tool, hub, tmp_path)
+    task = new_task(tool, wg)
+    device_link(hub, account, task, "Octo/Repo", 5)
+    argv = ("pr", "auto-merge", "--task", task, "--pr", "Octo/Repo#5")
+    assert other.run(*argv, "off")[1]["hub_error"] == "forbidden"
+    assert tool.run("member", "role", "--org", org, "--user", bob.id, "--role", "admin")[1]["ok"] is True
+    state = hub.orgs[org].log.state
+    assert (state.is_admin(bob.id), state.can_write_wg(bob.id, wg)) == (True, False)
+    code, done = other.run(*argv, "off")
+    assert (code, done["auto_merge"]["setting"]) == (0, "off")
+    hub.append(org, account, [{"type": "wg_archive", "wg": wg}])
+    assert other.run(*argv, "inherit")[1]["hub_error"] == "forbidden"
 
 
 def test_pr_auto_merge_refusals_of_the_hub(tool: Tool, hub: HubFake, account: User) -> None:

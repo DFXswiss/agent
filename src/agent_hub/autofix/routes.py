@@ -5,9 +5,10 @@
   request by repository and number, which they hold in the clear; the hub holds the central state in the clear
   (ADR-1137), so no link is mapped.
 - `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`wg:write` on the workgroup of the pull request's
-  newest task link; `org:admin` for one no task is linked to yet): a person switches auto-fix of one pull request on
-  or off (`setting.set_setting`); an agent that acts as a session (`modes.choice.session_agent`) is refused `403
-  forbidden`; the user's hosted orchestrator switches it for its user (ADR-1528).
+  newest task link, or `org:admin` while that workgroup is not archived; `org:admin` alone for one no task is linked
+  to yet): a person switches auto-fix of one pull request on or off (`setting.set_setting`); an agent that acts as a
+  session (`modes.choice.session_agent`) is refused `403 forbidden`; the user's hosted orchestrator switches it for
+  its user (ADR-1528).
 - `GET /v1/device/fix-orders` and `POST /v1/device/fix-orders/{id}` (`device:wg`): the hand-over of the hub's orders to
   the device of the responsible task's newest main session (`delivery`).
 
@@ -102,7 +103,7 @@ def _set(context: HubContext, principal: Principal, org: UUID, ref: tuple[str, i
 @router.put(
     "/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix",
     auth="browser",
-    right="wg:write",
+    right=("wg:write", "org:admin"),
     feature=AUTO_FIX_CONFLICTS,
 )
 async def put_pull_auto_fix(

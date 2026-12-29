@@ -4025,7 +4025,7 @@ Until the setting names a task no run can start, and the page says so.
   not in effect, instruction ordered, handed to the session, taken by the session, or blocked) and when it last fired.
   Behind "Details" (C6) a blocked state shows its reason and the step that unblocks it in the user's language, with the
   hub's install link of the platform's GitHub App on the fork's owner as a link only when it is `https:`.
-  Writers of the workgroup get the switch on/off in "Details" of an open link whose pull request the hub answered for;
+  Writers of the workgroup, and admins of the organization while the workgroup is not archived, get the switch on/off in "Details" of an open link whose pull request the hub answered for;
   it sends `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix {setting}` and the row shows the hub's answer, a
   refusal in words.
   The browser computes neither `effective` nor the state (E-58); the agent tool's `pr auto-fix` and `pr show` set and
