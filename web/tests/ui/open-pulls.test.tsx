@@ -306,7 +306,9 @@ describe('the page "Open pull requests"', () => {
         },
       ]),
     );
-    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Acme · Open pull requests$/));
+    await waitFor(() =>
+      expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Acme · Open pull requests$/),
+    );
     expect(t.client.of(`GET /v1/orgs/${t.org}/pulls/open-counts`)).toHaveLength(1);
   });
 
@@ -447,7 +449,10 @@ describe('the page "Open pull requests"', () => {
     expect(count(rows[1]!)).toHaveTextContent(/0$/);
     expect(within(count(rows[2]!)).getByTestId('open-pulls.absent')).toHaveTextContent('–');
     // the phone's labels name each cell for a screen reader where the head row is hidden
-    expect(within(count(rows[0]!)).getByText('Open pull requests:', { exact: false })).toHaveClass('sr-only', 'md:hidden');
+    expect(within(count(rows[0]!)).getByText('Open pull requests:', { exact: false })).toHaveClass(
+      'sr-only',
+      'md:hidden',
+    );
     // each repository is the link to its open pull requests inside the Agent, named by its full identifier
     expect(
       within(table)

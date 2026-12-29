@@ -217,7 +217,8 @@ describe('the one page "Pull Requests" (switch on)', () => {
       linkReads(t).some((call) => call.target.includes('state=obligation') && call.target.includes('person=')),
     ).toBe(true);
     const lists = () => t.store.getState().pulls.lists;
-    const key = (person: string | null) => queryKey(t.wg, linkSearch({ person, sort: 'newest', limit: 10, people: 10 }));
+    const key = (person: string | null) =>
+      queryKey(t.wg, linkSearch({ person, sort: 'newest', limit: 10, people: 10 }));
     await waitFor(() => expect(lists()[key(t.me.id)]?.counts?.open).toBe(2));
     expect(lists()[key(null)]?.counts?.open).toBe(2);
     // another person's list is empty with zeros: the hub's figures of that person, never a part of the whole list

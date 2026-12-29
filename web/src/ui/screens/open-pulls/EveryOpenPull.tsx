@@ -151,12 +151,7 @@ export function queryOf(
 /** The filters of the lists (module comment), the same on the one page and on the list page: the repositories are the
  *  entries of the organization's setting; `own` adds the lists' own age, `person` (chosen) leaves "No task" out, and
  *  `whole` (the list page) adds the kind and who acts next. */
-export function useEveryFilters(
-  org: string,
-  person: string | null,
-  own: boolean,
-  whole = false,
-): readonly FilterDef[] {
+export function useEveryFilters(org: string, person: string | null, own: boolean, whole = false): readonly FilterDef[] {
   const { t } = useI18n();
   const load = useCallback((tasks: TasksContext) => loadOverviewSetting(tasks, org), [org]);
   const setting = useOrgRead<OverviewSetting>(org, 'pull-overview', load).answer;
@@ -427,9 +422,7 @@ function Responsible({
 function NextActor({ item }: { readonly item: OpenAllPull }) {
   const { t } = useI18n();
   const text =
-    item.next === 'author'
-      ? t('pulls.every.next.author', { author: item.author })
-      : t(`pulls.every.next.${item.next}`);
+    item.next === 'author' ? t('pulls.every.next.author', { author: item.author }) : t(`pulls.every.next.${item.next}`);
   return (
     <span
       className="min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]"

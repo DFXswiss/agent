@@ -12,7 +12,7 @@ Amended 2026-12-26 (section 9): the chart stands directly below the filter, and 
 Amended 2026-12-26 (sections 6, 9 and 11): the one page starts with the reader's own pull requests older than 24 hours, "All" has a value of its own in the address, and one sentence offers "Show all" when nothing matches.
 Amended 2026-12-26 by the owner's order of at most ten entries per list (section 12): it replaces the whole lists, "Load more" and "Load all" of sections 9 and 10; each list of `/o/:org/pulls` has ten entries and a list page of its own.
 Amended 2026-12-26 by the owner's order on explaining texts (the amendment at the end of the decision): the explaining sentences of sections 4, 9 and 11 stand behind the i symbol.
-Amended 2026-12-29 by the owner's order of a correct and tidy page (section 14): the list pages have one row design, one vocabulary and the totals the hub stored.
+Amended 2026-12-29 by the owner's order of a correct and tidy page (section 15): the list pages have one row design, one vocabulary and the totals the hub stored.
 Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): the setting still says which repositories the hub reads and lists, but every list, count, total and chart shows and counts only the repositories its reader reaches; admins see all of them.
 
 - [KONZEPT](../KONZEPT.md): [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-66](../KONZEPT.md#e-66), [E-70](../KONZEPT.md#e-70), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-93](../KONZEPT.md#e-93)
@@ -338,7 +338,7 @@ On the pages of this ADR it replaces the visible sentences as follows; the text 
 These sentences stay visible, because they are states: the sentence of a setting without a repository, a failed read with its reason, and since when the chart has its figures (sections 4, 8 and 11).
 The pages follow in a pull request of their own.
 
-### 14. One row, one vocabulary and stored totals on the list pages
+### 15. One row, one vocabulary and stored totals on the list pages
 
 The owner's order of 2026-12-29: the page "Pull Requests" must be correct in content and logic, without duplicate displays, and single pull requests belong on list pages.
 This section says how the list pages answer it; it holds where `pulls_one_page` is on.

@@ -348,7 +348,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/w/:wg/pulls/all`
   - Screen: its full list: every open pull request linked to a task of the workgroup with search, the filters age, responsible person, merge state and auto-merge and three orders, the newest first by default (§5.6);
-    with `?held=unknown` the linked pull requests whose state the hub does not know, each with its reason, and `&reason=` for one reason (ADR-1516 section 14);
+    with `?held=unknown` the linked pull requests whose state the hub does not know, each with its reason, and `&reason=` for one reason (ADR-1516 section 15);
     with `?list=involved&epoch=&tag=` every task that worked on the link of that epoch and tag, for a link that names no pull request here (ADR-650)
   - Right: wg:read (link, fix: wg:write)
 - Route: `/o/:org/w/:wg/pulls/people`
@@ -393,7 +393,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - nothing matches: one sentence with "Show all" directly below the chart, from the hub's answers alone, which sets both filters to `all` in one entry of the history
     - then the first ten repositories of the setting with "Open on GitHub, repositories of the setting", and behind the i symbol beside it why it may differ from the workgroup's "Open, linked to tasks" (C15)
     - then "Every open pull request" (`#open`, ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md, `EveryOpenPull.tsx`): the hub's list of every open pull request of the setting's repositories (`GET /v1/orgs/{org}/pulls/open-all`), the feature pull requests and below them the release pull requests, each list with the hub's total
-    - each row has the four columns of ADR-1516 section 14: the pull request (repository and number as the link to GitHub, title, author, responsible task and person or "No task"), "State and what blocks it", "What happens next" and "Opened"
+    - each row has the four columns of ADR-1516 section 15: the pull request (repository and number as the link to GitHub, title, author, responsible task and person or "No task"), "State and what blocks it", "What happens next" and "Opened"
     - the state, the blockers, the next actor and the next step are the hub's stored `state`, `blockers`, `next` and `work`; a blocker the state already names is not repeated
     - what happens next (the hub's field `work`, ADR-3368): running, ordered, waiting for an event, the owner's merge or "Nothing is running", with the step, who has it, since when and until when; a time the hub does not know is not shown, and for a pull request the hub has not worked out yet the row says so
     - filters repository, state, age and "No task" (while no person is chosen), on the list page also "Who acts next" and "Kind", orders newest, oldest, last change and state, all sent to the hub and kept in the address (`orepo`, `ostate`, `oage`, `otask`, `onext`, `kind`, `osort`); "Show all {n}" takes them to the list page
@@ -410,7 +410,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - with it the figure "Older than 24 h", the old pull requests per person and the list's own filter "Age" are gone; the chart shows the slots before the figures by age as a gap with one sentence since when they exist
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
-  - One page: while the feature `pulls_one_page` is on, this address leads to `/o/:org/pulls/open?orepo=<owner>/<name>`, query kept, and every link to a repository leads there directly (ADR-1516 section 14); without it, as follows
+  - One page: while the feature `pulls_one_page` is on, this address leads to `/o/:org/pulls/open?orepo=<owner>/<name>`, query kept, and every link to a repository leads there directly (ADR-1516 section 15); without it, as follows
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list, which reads the next page of 50 while scrolling (`?pages=`, at most 20), and the way back
     - live and every 20 s while visible (ADR-1516 sections 5 and 6)
     - an order other than the newest number first reads every page before it shows a row
@@ -4134,7 +4134,7 @@ Until the setting names a task no run can start, and the page says so.
   Such a row shows the hub's person as of the read of its list; a change of the person of its task shows there only when the list is read again, while a change of the link's own person on the page takes the answer's `person_id` at once.
   While "Responsible" is set the page reads the task rows and openers of every loaded link without such a person, so the filter takes every loaded row.
   While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
-  A row has the same four columns as a row of `/o/:org/pulls/open`, and its actions after them (`ui/pulls/columns.tsx`, ADR-1516 section 14): the pull request, "State and what blocks it", "What happens next" and "Opened"; on a phone they stand below each other in this order.
+  A row has the same four columns as a row of `/o/:org/pulls/open`, and its actions after them (`ui/pulls/columns.tsx`, ADR-1516 section 15): the pull request, "State and what blocks it", "What happens next" and "Opened"; on a phone they stand below each other in this order.
   The first column holds `owner/name#n` as the link to GitHub, the title, the author, the task and the responsible person; the task is left out in the task's own tab.
   Below them stand the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict and "Details".
   The second column holds the state in words with its tone, the conflict state and the checks; for a pull request of unknown state the reason in words, and after a failed read the kept state with the error, which wraps inside its column.

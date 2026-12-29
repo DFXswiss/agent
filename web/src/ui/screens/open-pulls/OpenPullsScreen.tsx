@@ -97,13 +97,7 @@ export const allReposPath = (org: string, person = '', age = ''): string =>
 /** The address of the open pull requests of one repository of the setting (`owner/name` as the hub answers it): with the
  *  one page on the list of every open pull request with the repository as its filter (`listed`), else the repository's
  *  own page. An identifier without an owner has no page. */
-export function repoPullsPath(
-  org: string,
-  repo: string,
-  person: string,
-  age: string,
-  listed = false,
-): string | null {
+export function repoPullsPath(org: string, repo: string, person: string, age: string, listed = false): string | null {
   const { owner, name } = splitRepo(repo);
   if (owner === '') return null;
   if (listed) {
