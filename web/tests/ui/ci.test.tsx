@@ -76,23 +76,34 @@ const PATHS = [
 
 const RUNS = `GET /v1/tasks/${TASK}/ci-runs`;
 
-/** The hub's page of the runs whose events the store holds: newest first by ID, their events already read. */
+/** The run an event belongs to, by its header in clear. */
+const refOf = (found: EventEntry) => (found.event as { readonly header: { readonly ref: string } }).header.ref;
+
+/** A run as the hub lists it: the newest `limit` of its events, newest first, and the cursor of the older ones. */
+function hubRun(t: TaskWorld, run: string, entries: readonly EventEntry[], limit = 20) {
+  const time = '2026-12-06T12:00:00.000Z';
+  const own = entries.filter((found) => refOf(found) === run).sort((a, b) => b.scopeSeq - a.scopeSeq);
+  const newest = own.slice(0, limit);
+  return {
+    run,
+    device_id: t.devices[0]!.id,
+    first_at: time,
+    last_at: time,
+    events: newest.map((found) => ({ scope_seq: found.scopeSeq, received_at: time, event: found.event })),
+    events_total: own.length,
+    events_next_before: own.length > newest.length ? newest.at(-1)!.scopeSeq : null,
+  };
+}
+
+/** The hub's page of the runs whose events the store holds: newest first by ID, each with its events. */
 function hubRuns(t: TaskWorld, target: string) {
   const query = new URL(target, 'https://hub.example').searchParams;
   const entries = [...(t.store.getState().events[t.wg]?.entries.values() ?? [])];
-  const all = [...new Set(entries.map((found) => found.header!.ref as string))].sort().reverse();
+  const all = [...new Set(entries.map(refOf))].sort().reverse();
   const older = all.filter((run) => run < (query.get('before') ?? 'g'));
   const page = older.slice(0, Number(query.get('limit')));
   return {
-    runs: page.map((run) => ({
-      run,
-      device_id: t.devices[0]!.id,
-      first_at: '2026-12-06T12:00:00.000Z',
-      last_at: '2026-12-06T12:00:00.000Z',
-      events: [],
-      events_total: 1,
-      events_next_before: null,
-    })),
+    runs: page.map((run) => hubRun(t, run, entries, Number(query.get('events')))),
     next_before: older.length > page.length ? page.at(-1)! : null,
     total: all.length,
   };
@@ -378,16 +389,16 @@ describe('task tab CI', () => {
   it('keeps the counted link to every run when none of the newest can be opened here', async () => {
     const { t } = await logWorld();
     const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+    // the hub sends the one event of each run, and this reader has no key of them
+    const locked = Array.from({ length: 10 }, (_, n) => {
+      const found = entry(t, body({ state: 'passed' }), run(11 - n));
+      return { ...found, status: 'locked', body: null } as EventEntry;
+    });
+    t.context.ingest.mockImplementation(async (_org, _scope, items, each) => {
+      for (const item of items) each?.(locked.find((found) => found.scopeSeq === item.scope_seq)!);
+    });
     show(t, '?tab=ci', () => ({
-      runs: Array.from({ length: 10 }, (_, n) => ({
-        run: run(11 - n),
-        device_id: t.devices[0]!.id,
-        first_at: '2026-12-06T12:00:00.000Z',
-        last_at: '2026-12-06T12:00:00.000Z',
-        events: [],
-        events_total: 1,
-        events_next_before: null,
-      })),
+      runs: locked.map((found) => hubRun(t, refOf(found), locked)),
       next_before: run(2),
       total: 12,
     }));
@@ -424,29 +435,15 @@ describe('task tab CI', () => {
   it('says on the page of the runs that none of them can be opened here', async () => {
     const { t } = await logWorld();
     // the hub sends the one event of the run, and this reader has no key of it
-    const locked = { ...entry(t, body({ state: 'passed' })), status: 'locked', body: null };
-    const item = { scope_seq: locked.scopeSeq, received_at: '2026-12-06T12:00:00.000Z', event: locked.event };
+    const locked = { ...entry(t, body({ state: 'passed' })), status: 'locked', body: null } as EventEntry;
+    const listed = hubRun(t, RUN, [locked]);
     t.context.ingest.mockImplementation(async (_org, _scope, _items, each) => each?.(locked));
-    show(t, '/ci', () => ({
-      runs: [
-        {
-          run: RUN,
-          device_id: t.devices[0]!.id,
-          first_at: '2026-12-06T12:00:00.000Z',
-          last_at: '2026-12-06T12:00:00.000Z',
-          events: [item],
-          events_total: 1,
-          events_next_before: null,
-        },
-      ],
-      next_before: null,
-      total: 1,
-    }));
+    show(t, '/ci', () => ({ runs: [listed], next_before: null, total: 1 }));
     await waitFor(() =>
       expect(screen.getByTestId('ci.empty')).toHaveTextContent('These runs of the CI checks cannot be opened here'),
     );
     expect(screen.queryByTestId('ci.run')).toBeNull();
-    expect(t.context.ingest).toHaveBeenCalledWith(t.org, t.wg, [item], expect.anything());
+    expect(t.context.ingest).toHaveBeenCalledWith(t.org, t.wg, listed.events, expect.anything());
   });
 
   it('knows no run on the page of the checks without one in the address and leads back to the tab', async () => {

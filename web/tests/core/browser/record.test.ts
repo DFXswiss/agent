@@ -19,6 +19,19 @@ function setup(numbers: number[] = [], size?: number) {
   return { hub, timers, record };
 }
 
+/** The hub answers the next request with what it has then; the answer arrives once the returned function is called. */
+function delayNext(hub: RecordHub): () => void {
+  let release: () => void = () => undefined;
+  const held = new Promise<void>((resolve) => (release = resolve));
+  const answer = hub.request.getMockImplementation()!;
+  hub.request.mockImplementationOnce(async (method, target) => {
+    const page = await answer(method, target);
+    await held;
+    return page;
+  });
+  return () => release();
+}
+
 describe('reading the record', () => {
   it('builds the page target of the events route, newest first', () => {
     expect(recordTarget(TARGET, NEWEST)).toBe(
@@ -250,15 +263,7 @@ describe('reading the record', () => {
   ] as const)('closes the gap when a live action arrives while %s delays the catch-up', async (_name, busy, from) => {
     const { hub, record } = setup(range(1, 30), 20);
     await record.pull();
-    let release: () => void = () => undefined;
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const answer = hub.request.getMockImplementation()!;
-    // the hub answered before the actions were missed; its answer arrives late
-    hub.request.mockImplementationOnce(async (method, target) => {
-      const page = await answer(method, target);
-      await held;
-      return page;
-    });
+    const release = delayNext(hub);
     const reading = record[busy]();
     await settle();
     hub.put(range(31, 76).map((seq) => read(seq)));
@@ -268,6 +273,26 @@ describe('reading the record', () => {
     await reading;
     await settle();
     expect(seqs(record)).toEqual(range(from, 76));
+  });
+
+  it.each([
+    ['with actions', 30, 11],
+    ['without any action', 0, 1],
+  ])('closes the gap when a live action arrives before the first page, one %s', async (_name, count, from) => {
+    const { hub, record } = setup(range(1, count), 20);
+    const release = delayNext(hub);
+    const reading = record.pull();
+    await settle();
+    // the stream connects after 45 missed actions, brings one, and connects once more
+    hub.put(range(count + 1, count + 46).map((seq) => read(seq)));
+    await record.pull();
+    await record.receive({ scope_id: WG, ...stored(read(count + 46)) });
+    await record.pull();
+    release();
+    await reading;
+    await settle();
+    expect(seqs(record)).toEqual(range(from, count + 46));
+    expect(record.state).toMatchObject({ loading: false, error: null });
   });
 
   it('ignores answers and failures after stop', async () => {
