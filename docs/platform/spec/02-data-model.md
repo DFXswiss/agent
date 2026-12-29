@@ -1070,7 +1070,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     An attempt no row is `merging` with any more is one the hub no longer awaits (`POST /v1/device/auto-merge-attempts`, `agent_hub.automerge.store.settled`)
 - Table: `pr_involvement`
   - Columns: `id` uuid PK, `wg_id`, `epoch`, `tag` (43 b64u), `task_id` → `task` on delete cascade, `session_id` uuid NULL, `user_id` uuid NULL, `role` text (`created`, `adopted`, `pushed`, `rebased`, `resolved_conflicts`, `commented`, `reviewed`, `updated`, `merged`, `read`, `asked`), `sealed` text (379 b64u), `at`, `created_at`;
-    CHECK exactly one of `session_id`, `user_id`, and `user_id` exactly for `asked`; indexes (`wg_id`, `epoch`, `tag`, `at`, `id`), (`task_id`) and, for one page of its tasks (LISTS-TOOK-PART, migration `20261227055625_pr_involvement_part`, built concurrently), (`wg_id`, `epoch`, `tag`, `task_id`, `at`) INCLUDE (`id`, `role`)
+    CHECK exactly one of `session_id`, `user_id`, and `user_id` exactly for `asked`; indexes (`wg_id`, `epoch`, `tag`, `at`, `id`), (`task_id`) and, for one page of its tasks (LISTS-TOOK-PART, migration `20261227055625_pr_involvement_part`, built concurrently), (`wg_id`, `epoch`, `tag`, `task_id`, `at`) INCLUDE (`id`, `role`);
+    for the numbers of its reviews (migration `20261229013500_pr_involvement_reviewed`, built concurrently), (`wg_id`, `epoch`, `tag`, `at`, `id`) INCLUDE (`task_id`, `session_id`) WHERE `role` is `reviewed`
   - Notes: who took part in a pull request (ADR-650, migration `0081_pr_involvement`): one row per succeeded operation that touched it - `id` the operation, `session_id` the acting session (a subagent's too), `at` the hub's end of the operation - or per person who asked a task to work on it (`asked`, `id` of the client).
     The tag and the sealed body are those of a link (`04-crypto.md` §4.11, §4.11a, bound to the row's task and origin); no foreign key to `pr_link`, so a pull request without a link is involved too.
     Read with its link and the tasks' sessions by `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
@@ -1198,7 +1199,10 @@ closed tasks of a workgroup by their close, for the start tree; the partial inde
 `20261227035048_task_working`): the tasks that work or are about to, for the passes of the hosted orchestrators; the index `task_org_activity`
 (`org_id`,`last_activity_at` DESC,`id` DESC) INCLUDE (`wg_id`) (ADR-1191, #2831, built concurrently, hub migration
 `20261227014220_task_org_activity`): the tasks of an organization in the order of its list, with the extended statistics `task_org_wg`
-(`org_id`,`wg_id`; #3288, hub migration `20261227150400_task_list_statistics`); `audit.on_behalf_of` uuid NULL
+(`org_id`,`wg_id`; #3288, hub migration `20261227150400_task_list_statistics`); the indexes `task_wg_activity` (`wg_id`,`last_activity_at` DESC,
+`id` DESC) INCLUDE (`number`,`urgency`,`created_at`,`closed_at`) and `task_wg_urgency` (`wg_id`, the rank of `urgency` DESC,
+`last_activity_at` DESC,`id` DESC) (ADR-1191, #4177, built concurrently, hub migration `20261229013000_task_list_orders`): the tasks of a
+workgroup in the orders of its list; `audit.on_behalf_of` uuid NULL
 and the actor kinds `main_agent`, `subagent`.
 
 #### 2.4.5 Attachments of prompts (ATT-01, ADR-109)

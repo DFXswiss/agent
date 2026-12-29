@@ -38,9 +38,10 @@ them:
   it twice each time -, and a head gets at most `STATUS_LIMIT` statuses, those that never left the hub not counted:
   GitHub keeps 1000 per commit and context.
 - `review_1`, `review_2`, `fix_review`: the review runs and their fixes the hub orders (today the coordinator's jobs,
-  ADR-1417 section 5); the session or the hub's review runner carries them out. No `review_1` for a head that adds
-  nothing to its base (`Assessment.unchanged`), as the coordinator gives none (its wait `no_change_yet`): the status
-  says `NO_CHANGE`, and once the head or the count of its files changed a later pass orders the review.
+  ADR-1417 section 5); the session or the hub's review runner carries them out. A head that adds nothing to its base
+  (`Assessment.unchanged`) gets no intent of a review, a check, Ready or the merge, also with a review that was recorded
+  for it, as the coordinator gives it no job (its wait `no_change_yet`): the status says `NO_CHANGE`, and once the head
+  or the count of its files changed a later pass orders what is due.
 - `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
   head (its workflow files would run with this repository's secrets) and never for a head of the chain.
 - `ci_recover`: the assessment still reports no light check run (`missing`) `CI_WAIT_SECONDS` after the dispatch was
@@ -282,21 +283,16 @@ class Assessment:
     plans a `draft_hold`, not False and not None - the facts do not say who took the pull request out of draft, or miss
     an event."""
     waits: str | None = None
-    """What the pull request waits for, `waits_for` or `earlier_open` (`agent_hub.automerge.holds`): the hub sets no
-    Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of `holds`, which send a
-    pull request that left draft back to it; only a Ready of the hub that raced with a new head is taken back while it
-    lasts (`agent_hub.prflow.ready._reviewed`)."""
+    """What the pull request waits for, `waits_for`, `earlier_open` or `no_change_yet` (`agent_hub.automerge.holds`):
+    the hub sets no Ready on any path while it lasts (`agent_hub.operations.readying.refusal_of`). It is none of
+    `holds`, which send a pull request that left draft back to it; only a Ready of the hub that raced with a new head is
+    taken back while it lasts (`agent_hub.prflow.ready._reviewed`)."""
     unchanged: bool = False
     """The head adds nothing to its base by the reader's count of its changed files (`coordinator.store.UNCHANGED`), so
-    there is nothing to review yet; False as well while the count of exactly the head is not known."""
+    there is nothing to review or to merge yet; False as well while the count of exactly the head is not known."""
     summary_both: bool = True
     """The pull request text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); without one the
     pull request does not leave draft on any path (`agent_hub.operations.readying.refusal_of`), and no merge waits."""
-
-    @property
-    def nothing_to_review(self) -> bool:
-        """No Review 1 stands and the head has no change it could be of."""
-        return self.unchanged and self.review1 in {"missing", "invalid"}
 
     @property
     def review2_holds(self) -> bool:
@@ -458,7 +454,7 @@ def _explain(view: View, step: routes.Step, assessment: Assessment | None) -> st
     reasons: tuple[tuple[bool, str], ...] = (
         (bool(assessment.holds), "held:" + ",".join(sorted(assessment.holds))),
         (view.conflict, "conflict"),
-        (assessment.nothing_to_review, NO_CHANGE),
+        (assessment.unchanged, NO_CHANGE),
         (assessment.review1 != "clean", f"review1_{assessment.review1}"),
         (assessment.light not in {"passed", "not_required"}, f"light_{assessment.light}"),
         (bool(assessment.ignores_refused), f"{HEAVY_ROWS}:{','.join(assessment.ignores_refused)}"),
@@ -615,6 +611,8 @@ def _transitions(
         if step.kind == "ordinary":
             want("conflict")
         return
+    if assessment.unchanged:
+        return
     if step.kind == "ordinary":
         _reviews_and_ci(view, assessment, done, now, want)
     if assessment.review1 != "clean" or assessment.review2_holds:
@@ -629,8 +627,6 @@ def _transitions(
 
 
 def _reviews_and_ci(view: View, assessment: Assessment, done: Done, now: datetime, want: _Want) -> None:
-    if assessment.nothing_to_review:
-        return
     if assessment.review1 in {"missing", "invalid"}:
         want("review_1", attempt=assessment.review1)
         return

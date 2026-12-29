@@ -203,6 +203,7 @@
     "identities.own.none": "empty",
     "identities.outdated": "state",
     "identities.outdated.devices": "state",
+    "identities.release-again.none": "empty",
     "identities.release-not-given-back": "error",
     "identities.release-not-moved": "error",
     "identities.signing-key.hint": "consent",

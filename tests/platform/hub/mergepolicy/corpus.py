@@ -236,6 +236,7 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
     yield Case("feature_held_draft", _inputs(repo, branch, base, feature(repo, draft=True, draft_hold="held")))
     yield Case("feature_waits_for_person", _inputs(repo, branch, base, feature(repo, waits_for=True)))
     yield Case("feature_earlier_open_draft", _inputs(repo, branch, base, feature(repo, draft=True, earlier_open=True)))
+    yield Case("feature_without_a_change", _inputs(repo, branch, base, feature(repo, no_change_yet=True)))
     yield Case(
         "feature_guard_passes_review2_missing",
         _inputs(repo, branch, base, feature(repo, review2="missing")),
