@@ -1454,6 +1454,29 @@ def test_an_entry_withdrawn_while_its_author_is_checked_leaves_the_pool(
     run(store_dsn, body)
 
 
+def test_a_record_that_keeps_changing_while_its_author_is_checked_waits_for_the_next_refresh(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is read once more in the same refresh and no third time."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        record = hub.add(subscription_body(token=VALID, use={"pool": False, "orgs": [ORG]}), owner=ALICE)
+        listing(monkeypatch, [(record, ALICE)])
+        pool = await operator.refreshed(env.context)
+        assert pool is not None
+        asked: list[str] = []
+
+        async def never(_conn: Any, found: Any) -> bool:
+            asked.append(str(found["header"]["id"]))
+            return False
+
+        monkeypatch.setattr(cache, "serves", never)
+        await operator.refresh_shared(env.context, pool)
+        assert (pool.current("sub-" + record), asked) == (None, [record, record])
+
+    run(store_dsn, body)
+
+
 @pytest.mark.parametrize("opened", [True, False], ids=["in-the-pool", "cached-only"])
 @pytest.mark.parametrize("version", [1, 5, 6], ids=["lower-version", "same-version", "next-version"])
 def test_a_renewal_of_a_former_login_is_handed_to_nobody(

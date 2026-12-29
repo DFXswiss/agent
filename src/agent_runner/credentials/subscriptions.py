@@ -298,7 +298,9 @@ async def _purged(context: Any, owner: str, record_id: str, kind: str) -> None:
 
 
 async def purge(context: Any, record_id: str, kind: str = KIND) -> bool:
-    """Delete a cached record; True when one was cached."""
+    """Delete a cached record that is gone; True when one was cached. No read of it that is on its way brings it back
+    (`cache.dropped`)."""
+    cache.dropped(context, record_id, kind)
     owner = await _delete(context, record_id, kind)
     if owner is None:
         return False

@@ -1079,6 +1079,36 @@ def test_a_read_that_began_before_the_deletion_brings_no_record_back(
 
 
 @EVERY_KIND
+def test_a_read_that_began_before_the_list_named_the_deletion_brings_no_record_back(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The same when the owner's list is what tells the deletion: the list names another record and this one no more."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record, other, client = uuid7(), uuid7(), cache._sync(env.context).client
+        request = client.request
+        for one in (record, other):
+            await _take_login(env, hub, one, kind, RELEASED, at=(5, 0, False))
+
+        async def late(*args: Any, **options: Any) -> Any:
+            answer = await request(*args, **options)
+            monkeypatch.setattr(client, "request", request)
+            del hub.served[record]
+            assert await subscriptions.sync_owner(env.context, ALICE, kind)
+            assert await _held(env, record, kind, primary=False) is None
+            return answer
+
+        monkeypatch.setattr(client, "request", late)
+        with pytest.raises(RecordRefused, match="version_conflict"):
+            await subscriptions.fetch(env.context, record, kind)
+        assert await _held(env, record, kind, primary=False) is None
+        assert await _held(env, other, kind, primary=False) == 5
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
 def test_a_record_of_an_unknown_kind_that_is_gone_leaves_both_caches(store_dsn: str, kind: str) -> None:
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
