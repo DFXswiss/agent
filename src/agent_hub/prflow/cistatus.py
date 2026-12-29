@@ -175,15 +175,20 @@ RETRY_FIRST = timedelta(seconds=30)
 RETRY_MAX = timedelta(minutes=15)
 NO_CLIENT = frozenset(
     {
-        *("cross_tenant", "role_refused", "unknown_operation", "permission_missing", "head_read_mismatch"),
+        *("cross_tenant", "role_refused", "unknown_operation", "permission_missing"),
         *("repo_outside_account", "repo_outside_scope", "not_granted", "forbidden", "refused", "token_refused"),
         *("scope_mismatch", "org_not_bound", "identity_mismatch", "installation_ambiguous", "installation_unbound"),
         *("installation_mismatch", "installation_missing", "installation_suspended"),
+        *("head_read_unverified", "head_read_stale", "head_read_mismatch", "head_read_not_configured"),
+        *("head_read_unbound", "head_read_ambiguous", "head_read_same_as_primary", "head_read_suspended"),
+        "head_read_installation_missing",
     }
 )
 """The lasting refusals of the provider while the client of a start is made (`DfxAppProvider._client`), before its first
-request. The provider asks the same again before each request; that an answer changes between two requests of one start
-is left out of account. Without `unauthorized`, which GitHub also answers to a request itself."""
+request. Those of the head read installation answer a start whose own further installation ended after its client looked
+it up (`DfxAppProvider._granted_now`). The provider asks the same again before each request; that an answer changes
+between two requests of one start is left out of account. Without `unauthorized`, which GitHub also answers to a request
+itself."""
 BEFORE_SENDING = NO_CLIENT | {"manual_retry", "not_found", "unknown_kind", live.PLATFORM_CI, live.NO_LIGHT}
 """The refusals of a start before its first request (`dispatch.Dispatcher.write`, `live.GitHubWriter.write`)."""
 MISSING = "ended without a result: "

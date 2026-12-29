@@ -960,7 +960,9 @@ def test_a_workflow_whose_start_was_refused_ends_the_entry_of_the_other_one(cloc
     assert cistatus.desired(head, [green], late, PAGE_URL) == ended
 
 
-@pytest.mark.parametrize("code", ["not_found", "cross_tenant", "permission_missing", "platform_ci"])
+@pytest.mark.parametrize(
+    "code", ["not_found", "cross_tenant", "permission_missing", "platform_ci", "head_read_unverified"]
+)
 def test_a_start_refused_before_any_request_ends_the_entry_of_several_workflows_at_once(
     clock: FixedClock, code: str
 ) -> None:
@@ -974,10 +976,18 @@ def test_a_start_refused_before_any_request_ends_the_entry_of_several_workflows_
 CLIENT = frozenset(
     {
         *("_repo_parts", "role", "_client", "_scope", "_installation_on", "_grant", "_token", "_current_further"),
-        *("_fresh", "verify"),
+        *("_fresh", "verify", "_granted_now", "_current_head", "verify_head_read", "_head_checked", "_named"),
     }
 )
-"""The functions of the provider that make the client of a start, before its first request."""
+"""The functions of the provider that make the client of a start, before its first request, with those whose refusal
+`_current_head` keeps and gives again."""
+
+
+def _texts(refusal: ast.expr) -> set[str]:
+    """The codes an expression names; `_named` begins its own with the use, which for a start is the head read."""
+    if isinstance(refusal, ast.JoinedStr):
+        return {"head_read" + "".join(str(part.value) for part in refusal.values if isinstance(part, ast.Constant))}
+    return {node.value for node in ast.walk(refusal) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
 
 
 def test_every_lasting_refusal_of_the_client_of_a_start_is_known() -> None:
@@ -985,17 +995,13 @@ def test_every_lasting_refusal_of_the_client_of_a_start_is_known() -> None:
     tree = ast.parse(Path(provider.__file__).read_text(encoding="utf-8"))
     makers = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name in CLIENT]
     assert {node.name for node in makers} == CLIENT
-    refusals = [
-        call.args[0]
+    refusing = ("DfxAppError", "self._refuse", "self._refuse_head")
+    codes = {
+        code
         for maker in makers
         for call in ast.walk(maker)
-        if isinstance(call, ast.Call) and call.args and ast.unparse(call.func) in ("DfxAppError", "self._refuse")
-    ]
-    codes = {
-        text.value
-        for refusal in refusals
-        for text in ast.walk(refusal)
-        if isinstance(text, ast.Constant) and isinstance(text.value, str)
+        if isinstance(call, ast.Call) and call.args and ast.unparse(call.func) in refusing
+        for code in _texts(call.args[0])
     }
     # a start has no authorization of a person, and GitHub answers `unauthorized` to a request itself as well
     others = {"authorization_missing", "authorization_mismatch", "unauthorized"}
