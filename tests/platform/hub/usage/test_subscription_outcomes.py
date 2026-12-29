@@ -272,7 +272,9 @@ def test_a_moved_further_record_is_none_a_report_without_an_id_may_be_about(
 def test_the_question_for_the_record_before_reads_no_row_of_a_renewal(
     meter: Meter, owner: psycopg.Connection[Any], kind: str
 ) -> None:
-    """Every renewal keeps a row of its owner; both questions of `of_former` read an index none of them is found in."""
+    """Every renewal keeps a row of its owner; both questions of `of_former` read an index none of them is found in.
+    Without a sort the database takes any index that has the order asked for, as it does by itself among millions of
+    rows: the one by time would lead through every kept version."""
     writer = meter.scene.writer
     owner.execute(
         "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id)"
@@ -283,12 +285,15 @@ def test_the_question_for_the_record_before_reads_no_row_of_a_renewal(
     owner.execute("ANALYZE hub.row_history")
     names = {"owner": writer.id, "kind": kind, "stored": new_id(), "id": new_id(), "sig": "\\x00"}
     asked = {"former": outcomes.FORMER_PRIMARY, "sig": outcomes.KEPT_COPY}
-    with meter.hub.pool.connection() as connection:
-        for index, query in asked.items():
-            plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {query}", names).fetchall())
-            assert f"row_history_credential_{index}" in plan
-            assert "row_history_sel" not in plan
-            assert "Seq Scan on row_history" not in plan
+    with meter.hub.pool.connection() as connection, connection.transaction():
+        for sort in ("on", "off"):
+            connection.execute(f"SET LOCAL enable_sort = {sort}")
+            for index, query in asked.items():
+                plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {query}", names).fetchall())
+                assert f"row_history_credential_{index}" in plan
+                assert "row_history_sel" not in plan
+                assert "row_history_table" not in plan
+                assert "Seq Scan on row_history" not in plan
 
 
 def test_the_reading_ends_a_failure_and_a_later_failure_stands_beside_the_reading(meter: Meter) -> None:

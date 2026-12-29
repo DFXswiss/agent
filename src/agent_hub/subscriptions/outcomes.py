@@ -98,13 +98,16 @@ STORED_PRIMARY = _AT + "c.kind = %(kind)s AND c.is_primary FOR KEY SHARE OF c"
 """The record a report is about, and when it was stored. The lock keeps it from being removed and stored again before
 the report is kept."""
 KEPT_COPY = (
-    "SELECT EXISTS (SELECT 1 FROM hub.row_history d WHERE d.table_name = 'credential' AND d.op = 'delete'"
-    " AND d.row_key ->> 'id' = %(id)s AND d.changed_at >= h.changed_at)"
-    " FROM hub.row_history h WHERE h.table_name = 'credential' AND h.old_values ->> 'sig' IS NOT NULL"
-    " AND h.old_values ->> 'sig' = %(sig)s AND h.row_key ->> 'id' = %(id)s ORDER BY h.changed_at DESC LIMIT 1"
+    "WITH kept AS MATERIALIZED (SELECT h.changed_at FROM hub.row_history h WHERE h.table_name = 'credential'"
+    " AND h.old_values ->> 'sig' IS NOT NULL AND h.old_values ->> 'sig' = %(sig)s AND h.row_key ->> 'id' = %(id)s)"
+    " SELECT EXISTS (SELECT 1 FROM hub.row_history d WHERE d.table_name = 'credential' AND d.op = 'delete'"
+    " AND d.row_key ->> 'id' = %(id)s AND d.changed_at >= k.changed_at)"
+    " FROM kept k ORDER BY k.changed_at DESC LIMIT 1"
 )
 """Whether a version of a record that is stored no more went with its removal, or a later removal of the record followed
-it; no row: the hub never held that version. A probe of `row_history_credential_sig`, then of the removed records."""
+it; no row: the hub never held that version. A probe of `row_history_credential_sig`, then of the removed records. The
+versions are found before they are ordered: with the order and the limit beside the condition the database walked the
+index by time through every kept version once there were millions, seconds for a version the hub never held."""
 FORMER = "SELECT 1 FROM hub.credential c WHERE c.id = %(id)s AND " + REMOVED
 FORMER_PRIMARY = (
     "SELECT 1 FROM hub.row_history h WHERE h.sel_id = %(owner)s AND h.table_name = 'credential'"
