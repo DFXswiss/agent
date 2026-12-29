@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import json
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any
@@ -137,8 +138,21 @@ def test_pull_and_triage_write_through_the_existing_fork_and_the_pull_request_co
         assert refs(github, FORK)["refs/heads/work"] == commit["commit_sha"]
 
         params = {"repo": REPO, "head": "work", "base": "main", "title": "Change from the fork", "body": SUMMARY}
-        pull = ok(await r.run(sid, "github.create_pull_request", params), "github.create_pull_request")
+        made_pull = await r.run(sid, "github.create_pull_request", params)
+        pull = ok(made_pull, "github.create_pull_request")
         assert pull["fork"] == FORK
+        # Review 2 of #4423: the fork's GitHub ID names the head's repository in this device's plain column alone;
+        # the session's answer, the sealed result and the event never name it (`records.DEVICE_ONLY`)
+        held = github.double.world.repo(*FORK.split("/"))
+        assert held is not None
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT result->'head_repo_id' FROM runner.operation WHERE id = ANY(%s) ORDER BY created_at",
+                ([pushed.id, made_pull.id],),
+            )
+            assert [row[0] for row in await cur.fetchall()] == [held.id, held.id]
+        shown = [pushed.result, pushed.answer, made_pull.result, made_pull.answer, await r.ok.outbox()]
+        assert "head_repo_id" not in json.dumps(shown, default=str)
         found = github.double.world.repo("octo-org", "hello")
         assert found is not None
         opened = found.pulls[pull["number"]]

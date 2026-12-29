@@ -253,9 +253,15 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
     refs = (head.get("ref"), base.get("ref"))
     if not all(branch_valid(ref) for ref in refs):
         raise ops.invalid()
-    found = {"head_ref": str(refs[0]), "head_sha": ops.text(head.get("sha"), ops.SHA_RE), "base_ref": str(refs[1])}
+    found: dict[str, Any] = {
+        "head_ref": str(refs[0]),
+        "head_sha": ops.text(head.get("sha"), ops.SHA_RE),
+        "base_ref": str(refs[1]),
+    }
     if name.lower() != repo.lower():
         found["fork"] = ops.text(name, ops.REPO_RE)
+    if (named := ops.repo_id(head_repo)) is not None:
+        found["head_repo_id"] = named  # the result's: GitHub's ID of the head's repository
     return found
 
 
@@ -969,7 +975,10 @@ def _result(
     params: Mapping[str, Any], data: Mapping[str, Any], conflicts: Mapping[str, str], imported: Mapping[str, int]
 ) -> dict[str, Any]:
     listed = [{"path": path, "kind": conflicts[path]} for path in sorted(conflicts)[:MAX_CONFLICTS_LISTED]]
+    # GitHub's ID of the head's repository, as the pre-check's read of the pull request named it
+    named = {"head_repo_id": data["head_repo_id"]} if data.get("head_repo_id") is not None else {}
     return {
+        **named,
         "repo": str(params["repo"]),
         "number": int(params["number"]),
         "branch": data["head_ref"],

@@ -36,7 +36,7 @@ from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from ..sessions.kit import ORG, TASK, WG, session_id
 from .kit import ckit
-from .test_involvement import CREATE, OTHER_TASK, REPO, op, pull
+from .test_involvement import CREATE, OTHER_TASK, REPO, UP, op, pull
 
 ROWS = 100_000
 REPOS = 20
@@ -58,7 +58,7 @@ SEED = (
     " 'state', CASE WHEN mod(i, 3) = 0 THEN 'closed' ELSE 'open' END,"
     " 'head', 'seed/' || number, 'branch', 'seed/' || number),"
     " jsonb_build_object('number', number, 'state', CASE WHEN mod(i, 5) = 0 THEN 'closed' ELSE 'open' END,"
-    " 'pull_request', true, 'head', jsonb_build_object('ref', 'seed/' || number)),"
+    " 'pull_request', true, 'head', jsonb_build_object('ref', 'seed/' || number), 'head_repo_id', %(head)s::bigint),"
     " %(start)s::timestamptz + make_interval(secs => i)"
     " FROM (SELECT i, 1 + mod(i, %(numbers)s) AS number FROM generate_series(1, %(rows)s) AS i) numbered"
 )
@@ -70,7 +70,7 @@ MEASURED = (
     " %(wg)s::uuid, %(org)s::uuid,"
     " CASE WHEN mod(i, 3) = 0 THEN 'github.update_issue' ELSE 'github.get_pull_request' END, 'succeeded',"
     " jsonb_build_object('repo', %(repo)s::text, 'number', %(number)s::int, 'title', 'measured'),"
-    " jsonb_strip_nulls(jsonb_build_object('number', %(number)s::int,"
+    " jsonb_strip_nulls(jsonb_build_object('number', %(number)s::int, 'head_repo_id', %(head)s::bigint,"
     " 'head', jsonb_build_object('ref', %(branch)s::text), 'state', CASE WHEN i <= %(stated)s THEN 'open' END)),"
     " %(start)s::timestamptz + make_interval(secs => i) FROM generate_series(1, %(reads)s) AS i"
 )
@@ -97,7 +97,15 @@ class Explaining:
 
 async def seed(ck: Any, now: datetime) -> None:
     """The volume, then the measured branch: #9001 opened, read `READS` times, closed, and #9002 opened."""
-    seeded = {"session": session_id(1), "task": TASK, "other": OTHER_TASK, "wg": WG, "org": ORG, "repo": REPO}
+    seeded = {
+        "session": session_id(1),
+        "task": TASK,
+        "other": OTHER_TASK,
+        "wg": WG,
+        "org": ORG,
+        "repo": REPO,
+        "head": UP,
+    }
     start = now - timedelta(seconds=ROWS + 7200)
     async with ck.contexts.sessions.transaction() as conn:
         await conn.execute(SEED, {**seeded, "repos": REPOS, "numbers": NUMBERS, "start": start, "rows": ROWS})
@@ -119,7 +127,16 @@ async def measure(ck: Any, now: datetime, *, others: bool) -> tuple[int | None, 
             began = time.perf_counter()
             found.add(
                 await store.pull_of_branch(
-                    conn, TASK, REPO, BRANCH, at=now, others=others, timed=not others, open_only=True, head_repo=REPO
+                    conn,
+                    TASK,
+                    REPO,
+                    BRANCH,
+                    at=now,
+                    others=others,
+                    timed=not others,
+                    open_only=True,
+                    head_repo=REPO,
+                    head_repo_id=UP,
                 )
             )
             took.append((time.perf_counter() - began) * 1000)
@@ -168,6 +185,7 @@ async def plans(ck: Any, now: datetime) -> list[str]:
                 timed=not others,
                 open_only=True,
                 head_repo=REPO,
+                head_repo_id=UP,
             )
     return explaining.plans
 

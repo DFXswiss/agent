@@ -28,6 +28,7 @@ import pytest
 from agent_doubles.github.repos import CheckRun, CommitStatus
 from agent_runner.github import app, merge, ops, pull_update, pullbatch, pullquery, pulls, quota
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError, RateGate
+from agent_runner.operations import records
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.operations.records import Operation
 
@@ -305,6 +306,15 @@ def test_the_query_names_the_pull_request_in_the_form_of_rest() -> None:
         "head": {"ref": "feature", "sha": A},
         "base": {"ref": "main", "sha": B},
     }
+    # GitHub's ID of the repository of the head where the answer names one, in REST's place (`head.repo.id`)
+    named = pullquery.rest(pull_node(headRepository={"databaseId": 2002}))
+    assert named is not None
+    assert named["head"] == {"ref": "feature", "sha": A, "repo": {"id": 2002}}
+    assert pulls.head_repo(named) == {"head_repo_id": 2002}
+    for unnamed in (None, {}, {"databaseId": None}, {"databaseId": "2002"}, {"databaseId": True}):
+        found = pullquery.rest(pull_node(headRepository=unnamed))
+        assert found is not None
+        assert (found["head"], pulls.head_repo(found)) == ({"ref": "feature", "sha": A}, {})
     merged = pullquery.rest(pull_node(state="MERGED", mergeable="UNKNOWN", mergeStateStatus="UNKNOWN"))
     assert merged is not None
     assert (merged["state"], merged["mergeable"], merged["mergeable_state"]) == ("closed", None, "unknown")
@@ -508,7 +518,11 @@ def test_the_brief_answer_of_the_query_is_the_answer_of_rest(
             assert set(github.paths()) == {"POST /graphql"}  # the query alone, no REST read of the checks
             monkeypatch.setattr(pullquery, "brief", query_less)
             read = await brief_of(client, 2)
+        # one answer, also of the head's repository ID both name (`headRepository.databaseId`, REST's
+        # `head.repo.id`), which this device's plain column alone keeps
         assert queried == read
+        assert queried["head_repo_id"] == repo.id
+        assert "head_repo_id" not in records.stripped(queried)
         assert queried["checks"] == {
             "state": {"pass": "success", "fail": "failure", "pending": "pending", "none": "none"}[checks]
         }

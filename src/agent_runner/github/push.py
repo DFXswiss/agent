@@ -34,6 +34,12 @@ An identity that may only read the repository pushes to its fork (HOT-33, the pr
 at execution when there is none yet, `fork.ensure`): the same steps run against the fork, `url` is the fork's and the
 result names it (`fork`). A merge commit made in the repository itself never goes to a fork (`_merge_here`, #2596): the
 pre-check runs once more with the identity that writes the repository, else it is `repo_read_only`.
+
+The result also names `head_repo_id`, GitHub's immutable ID of the repository the branch moved in (the fork's, else
+the repository's), as the pre-check's `GET /repos/{r}`, the search for the fork or its creation answered it; absent
+where none named it. Only this device's plain `result` column keeps it (`records.DEVICE_ONLY`): the session's answer
+and the event never name it. `contexts.involvement` finds the push's pull request by it where the pull request's row
+names one too - a rename of the fork changes its name, never its ID -, else by the names as before.
 """
 
 from __future__ import annotations
@@ -77,6 +83,8 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         url = ops.text(info.get("html_url"), ops.URL_RE)
         workflows = github.company_app is not None and await _workflows(github, repo, request.params, info)
     data: dict[str, Any] = {"html_url": url} if routed is None else {"html_url": url, "fork": routed}
+    if routed is None and (named := ops.repo_id(info)) is not None:
+        data["repo_id"] = named  # the repository's GitHub ID, the result's `head_repo_id`
     return PrecheckResult(data={**data, "workflows": True} if workflows else data)
 
 
@@ -358,8 +366,9 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
     sha = ops.text(ctx.params["commit_sha"], ops.SHA_RE)
     url = ops.text(ctx.data.get("html_url"), ops.URL_RE)
     routed, forked = ctx.data.get("fork"), None
+    moved = ops.repo_id({"id": ctx.data.get("repo_id")})
     if isinstance(routed, dict):
-        forked, url = await fork.ensure(github, repo, routed)
+        forked, url, moved = await fork.ensure_identified(github, repo, routed)
         repo = forked
     current = await head(github, repo, branch)
     before = _before(ctx.operation.id, current, sha)
@@ -390,7 +399,7 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         commits = await brought(github, repo, sha, current, mine, compared=compared)
     bounds, base = (None, None) if forked is not None else await walked(github, repo, sha, mine)
     _BEFORE.pop(ctx.operation.id, None)
-    result = {
+    result: dict[str, Any] = {
         "branch": branch,
         "sha": sha,
         "url": f"{url}/tree/{_ref(branch)}",
@@ -399,6 +408,8 @@ async def push(ctx: OperationContext, github: GitHubClient) -> dict[str, Any]:
         "boundaries": bounds,
         "base": base,
     }
+    if moved is not None:
+        result["head_repo_id"] = moved  # the repository the branch moved in, device-only (`records.DEVICE_ONLY`)
     return result if forked is None else {**result, "fork": forked}
 
 
