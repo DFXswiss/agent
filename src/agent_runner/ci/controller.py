@@ -718,7 +718,8 @@ class Run:
     """The place of that status in the order in which the statuses of all checks arose (`Controller._order`)."""
     withheld: bool = False
     """The status was still to be posted when a waiting `failure` stopped it (`Controller._protect`): it is owed again
-    when something else than GitHub's answer ends that wait (`Controller._overtake`)."""
+    when something else than GitHub's answer ends that wait (`Controller._overtake`), unless GitHub took a newer result
+    of another pull request there (`Controller._replaced`)."""
 
     @property
     def suffix(self) -> str:
@@ -2963,7 +2964,7 @@ class Controller:
         for stayed in [item for item in there if item.stays is not None][:1]:
             for _head, run in self._reporters(stayed, head.number):
                 if run is not None and run.withheld:
-                    run.posted, run.withheld = None, False
+                    run.posted = None  # `withheld` until GitHub takes it or a newer result (`_post`, `_replaced`)
 
     def _left(self, repository: Repository, pulls: Sequence[Pull]) -> None:
         """Drop a waiting `failure` (`Leftover.stays`) whose pull request has left the commit, closed or with a newer
@@ -3722,7 +3723,9 @@ class Controller:
             if posts_check(head.repository, run) and run.want is not None and run.want != run.posted:
                 state, description = run.want
                 if await self._status(head, run.check.context, state, stamped(head.version, description), page):
-                    run.posted = run.want
+                    run.posted, run.withheld = run.want, False
+                    if state in ("success", "failure"):
+                        self._replaced(head, run)
         if head.repository.aggregated and head.runs:
             summary = head.summary()
             if summary != head.summary_posted and await self._status(
@@ -3781,6 +3784,15 @@ class Controller:
                 number=head.number,
             )
         return run.order
+
+    def _replaced(self, head: Head, run: Run) -> None:
+        """GitHub took the result of `run`: an older status of another pull request that a waiting `failure` had stopped
+        (`Run.withheld`) is not owed any more, since it would follow that newer result."""
+        for beside in self.heads.values():
+            if beside is not head and (beside.repository.key, beside.sha) == (head.repository.key, head.sha):
+                for other in beside.runs:
+                    if other.withheld and other.check.context == run.check.context and other.order < run.order:
+                        other.posted, other.withheld = other.want, False
 
     def _failing(self) -> set[tuple[str, str, str]]:
         """The places (`Leftover.place`) on which a heavy check of a followed head reports a `failure`: only there may

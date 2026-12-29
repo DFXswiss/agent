@@ -1375,6 +1375,45 @@ def test_a_new_run_drops_only_the_waiting_failure_of_its_own_pull_request(tmp_pa
     assert _waiting(control) == [("failure", 9)]
 
 
+@pytest.mark.parametrize("result", ["success", "failure"])
+def test_a_status_the_failure_stopped_never_follows_a_newer_result(tmp_path: Path, result: str) -> None:
+    """Review 2 of #4148: GitHub refused a status of 8 and the `failure` of 7, which waits. Then it takes a newer result
+    of 9: a `success`, which replaces the `failure` of 7, or a `failure`, after which a command runs the check of 7
+    again. The older status of 8, its `pending` or its `success`, is not posted over that result."""
+    control, link, github, clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    if result == "success":
+        [eighth] = [run for run in control.heads[(REPO, 8)].runs if run.check.name == "unit"]
+        eighth.posted = None  # as if GitHub had refused its `pending`
+    else:
+        link.finish(checks[8])
+        github.fail["status"] = ["server_error"] * 100
+        _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("failure", 7)]
+    link.finish(checks[9], "passed" if result == "success" else "failed")
+    github.fail["status"] = ["server_error"]  # the `failure` of 7 once more
+    _tick(control, poll=False)
+    assert _results(github) == [result]
+    if result == "failure":
+        assert _waiting(control) == [("failure", 7)]
+
+        async def commands(repository: Repository) -> Commands:
+            return Commands((Order(3, 7, SHA, ("unit",), 2_000_100.0),))
+
+        control.commands = commands
+        github.fail["status"] = ["server_error"]
+    for _ in range(3):
+        _tick(control)
+        clock[0] += 10.0
+    github.open = [pull for pull in github.open if pull.number == 9]
+    for _ in range(2):
+        _tick(control)
+    assert set(_results(github)) == {result}
+    if result == "success":
+        assert _of(github, SHA, "agent/unit")[-1][0] == "success"
+
+
 def test_a_new_run_drops_the_held_success_of_its_own_pull_request(tmp_path: Path) -> None:
     """Review 1 of #4148: the old `success` of 9 is held behind the `failure` of 7. A command runs the check of 9 again:
     the old `success` never follows the newer `pending`, the `failure` of 7 waits on."""
