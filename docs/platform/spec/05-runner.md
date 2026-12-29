@@ -3819,6 +3819,9 @@ Otherwise the runner provisions the direct form:
   The pool remembers for each record the highest version a hand-over brought (`model.operator.Pool.handed_over`), and no refresh publishes a lower version of that record, whether the handed-over token is usable or not; the verified use stays, and the mark goes once a record of at least that version was verified or a complete list no longer releases the record (Review 2 of #2371 at 3ef3e7ad).
   The mark also goes when the record was signed later than the login the renewal replaced (`Pool.handed_at`): it was removed and stored again, which begins at version 1.
   Another login of a record at the same version, which its signature tells, is opened and delivered to the running sessions as well, for both programs (`model.operator._turned`, `model.access.unchanged`).
+  That holds for the owner's own record too: the stamp keeps the signature of the record it was opened from (`Stamp.signature`), and the renewal compares it with the cached one (`model.gateways.owner_target`).
+  A hand-over is bound to the login its renewal was made of, by its time and signature: once another login took its place on this device, neither the pool nor a session changes (`model.gateways.hand_over`).
+  A copy of a shared record this device knows a newer login of is read anew, and is no entry while the hub answers the former login (`model.operator._shared_entry`).
   The renewal of a bound session and the release test of a waiting subagent read the session's organizations before their refresh and decide on the refreshed pool without an await in between, so they never combine the list of one refresh with the entries of another (`model.gateways.bound_target`, `_release_ended`, Review 2 of #2371 at 3ddfc199, finding 1).
   A purge decides on the installed holder alone, so a matching or unknown holder is withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
@@ -4175,12 +4178,21 @@ An entry under `models` opens no access: Codex's models are listed there with th
 - A record removed and stored again has the same ID and begins at version 1 again (`quota/replaced.py`): the signature tells the two logins apart, for every poller of both programs.
   Nothing kept of the former login holds for the next one - its refusals (`runner.login_refusal`), its need, the wait after its failed renewal, its account, its unknown address, its failures to open -, and it is read at once or once the wait a `429` demanded is over.
   No item judged of the former login is sent once the next one is cached, also in only one of the two places a primary record is kept in (`credentials/subscriptions.py`, `stands`).
-  This holds as well once the next one has left that place again (`cache.outlived`).
+  This holds as well once the next one has left that place again (`cache.superseded`).
+  One rule tells the newer of two logins of a record in every place (`cache.later`): the higher version, unless the lower one was signed later; at the same version the one signed later.
+  A login is no longer the present one (`cache.superseded`) when a generation began after it was signed, or when a login of its version or a higher one, in either place or gone from one, is the later one.
+  A lower version alone does not say so, because the clocks of two authors may differ.
   The comparison and the item are one transaction under the lock of the record that every change of the two places takes first (`cache.lock_record`), so no login enters an empty place in between.
   A device that missed the removal holds the former login at a higher version.
   It takes the next one in its place, for both programs and for primary and further records, only when the signed header names a later time (`ts`) than the cached one (`credentials/cache.py`, `stored_again`); any other lower version stays refused as a rollback.
   The time that login was signed is the start of the record's present generation (`cache.former`, `runner.subscription_generation`): any version signed before it is refused as a rollback, also a higher one, for example version 4 of the former login after a reset from version 5 to 1.
   A login signed later at the very version the device holds, or held last, begins a generation as well: every write signs a higher version, so it was stored again, for example from version 1 to 1.
+  When the device saw the later one of two logins of the same version first, the earlier one is refused as a rollback in both places, although no start is known (`cache.former`).
+  That refusal begins no generation, so the next write of the record has a higher version and passes: a valid login whose author's clock is behind is never refused for good.
+  A login the hub serves once the device held none of the record any more is the present one, also when its author's clock is behind the one that signed the login before it, or names the same millisecond: its readings, failures and needs are sent.
+  Limit: it begins no generation, so the device takes a former version with a higher number when the hub serves that one again.
+  While one of the two places still holds the former login, the device cannot tell such a login from a rollback, and it counts only from its next version on.
+  A refusal and the time it was served are stored in one transaction under the record's lock, before the refusal is raised, so the retention never ends the start in between (`cache.note_served`).
   The start is kept by the record ID for both caches, through a restart, a purge and this device's own writes, and only the next reset moves it on.
   It ends when the record is really gone: neither cache has held it, and the hub has served no former version of it, for 90 days (`cache.prune_generations`, task `retention`).
   A record that was never stored again has none, so different clocks refuse nothing there.
@@ -4189,10 +4201,15 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A login a person asks for over a version of a primary record this device refused as a rollback keeps the words of the login the device holds, and none without one; of the use it keeps only what both name, so it signs no withdrawn release anew (`credentials/program_records.py`, `_previous`).
   The login it holds is the newer one of the copy under the owner and the copy by the ID, never one this device knows a newer login of, also when that one has left its cache (`_present`); a use that is missing or out of form on either side releases nothing.
   The write names the signature of the refused version, so the hub refuses it when another login was stored since, and the next attempt reads that login and keeps its words.
-  A login over a refused version of a further record fails instead.
+  That holds also when the request names the ID of the primary record (`credentials/subscriptions.py`, `store_login`).
+  A login over a refused version of a further record fails instead, and so does every login no person asked for.
   When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
   A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
+  The list of an owner names versions alone, so after a change notice of the hub the device reads every listed record of that owner once, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
+  Only a read that may succeed later is repeated, with the next reconcile, and a list without a notice reads changed versions alone.
+  The address round and the pollers choose the same one of two copies of a record (`subscriptions.chosen`).
   Because the time is compared and the reads of one record run one after the other, an earlier answer of the hub never replaces a newer login; a renewal of the former login that still waits for its write ends as after any newer login (§10.6a).
+  The mark `relogin` at the next version proves nothing for such a renewal once the device knows of the reset; the same refresh token still does, since the waiting row is the only copy of the token that replaced it (`quota/renewal.py`, `follows`).
   When the author's clock was behind the one that signed the former login, the record stays refused until a later write of it.
   When an author's clock was ahead as it signed a former version, a hub that serves this version, set back or on purpose, can put it in the place of a newer login of the record; nothing else on the device tells the two apart.
   A hub can also show a device that holds nothing of the record a former version first, hide a reset from it, or answer `404` and then a former version of a record this device never saw reset.
@@ -5129,6 +5146,7 @@ record (`PUT /v1/device/github-identities/{id}`).
 task or with `agent-platform github connect --release-wg`) adds that workgroup to the stored record's release `use.wgs`, next to the release a
 reconnect of the same account carries over (`connect_store._release`, at most 50 workgroups).
 A reconnect over a version this device refuses, for example one older than the version it holds, carries over neither the release nor the signing key: the owner may have withdrawn that release since (`cache.replaceable`, the same read as a login of a subscription).
+From then on the device uses the new connection, also when it held a version far above the refused one (`cache._written`).
 With `org_id` (only accepted by the hub from an admin of that
 organization; the device checks the admin role in the verified log again) only the operator's organization is
 served (`OPERATOR_GITHUB_ORG`, below): for any other organization the device ends the request

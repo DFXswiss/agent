@@ -24,14 +24,16 @@ for such a record `RENEW_BEFORE_S` before `expires_at` and at once after the usa
    the write the new token goes to the sessions of this device on the record (`model.gateways.hand_over`: the pool's
    entry `sub-<id>` and the gateways of the sessions bound to it), so they lose as little as possible; sessions on
    other devices get it with the record (hint, next refresh of the pool) and a request refused meanwhile is carried
-   on by `model.revocation`. A failure of the hand-over is logged and changes nothing else.
+   on by `model.revocation`. It is bound to the login it was made of, by its time and signature: once another login took
+   its place on this device, nothing is handed over. A failure of the hand-over is logged and changes nothing else.
 4. **Write** (`flush`, also on every tick while a row exists - the token endpoint is not called again for the record
    meanwhile): the opened row is sealed anew under the newest epoch and written with `PUT
    /v1/device/subscriptions/{id}` without a request (`subscriptions._put`). Written → the row goes. `version_conflict`
    → the current record decides: does it hold the new access and the new refresh token, an earlier write arrived and
    the row goes; is it the login the renewal was made of (`follows`: it still holds the refresh token the renewal
    replaced, an owner changed its name, note or use; or its version is the mark `relogin` that took the place of
-   exactly the renewed one, by a device that lost the race), the new tokens are merged into it (its other fields win)
+   exactly the renewed one, by a device that lost the race - no proof once the record was stored again after the renewed
+   login, `cache.generation_ended`), the new tokens are merged into it (its other fields win)
    and the row is kept for the next try; otherwise a newer login or a logout won and the row goes. The mark alone
    proves nothing: a login stored in between may be the one that was refused, and its mark is no word about this
    renewal. A gone record drops the row, but only on proof (`_failed`): the row is the only copy of the
@@ -409,15 +411,23 @@ async def _failed(context: Any, item: Pending, exc: Exception) -> bool:
     return False
 
 
-def follows(base: Mapping[str, Any], base_version: int, current: Mapping[str, Any], version: int) -> bool:
+def follows(
+    base: Mapping[str, Any], base_version: int, current: Mapping[str, Any], version: int, *, reset: bool = False
+) -> bool:
     """`current`, the record at `version`, is still the login of `base`, the record at `base_version` a renewal was made
     of (module docstring, step 4), for the logins of both programs. Two proofs: it holds the same refresh token, or it
     is the mark `relogin` that directly replaced `base_version` - a device marks a version only while it holds the
     refused refresh token, and a mark that was edited stays one. Two records without a refresh token prove nothing: one
-    of them may be a logout."""
+    of them may be a logout.
+
+    `reset`: this device knows that the record was stored again after `base` was signed. Its versions count from anew
+    then, so the mark is one of another login, whatever its version. The same refresh token still proves the login: it
+    is the login itself, and the renewal is the only copy of the token that replaced it."""
     replaced = base.get("refresh_token")
     if replaced is not None and current.get("refresh_token") == replaced:
         return True
+    if reset:
+        return False
     return version == base_version + 1 and current.get("relogin") == RELOGIN and "refresh_token" not in current
 
 
@@ -440,7 +450,9 @@ async def _rebase(context: Any, item: Pending, body: Mapping[str, Any]) -> Pendi
         if all(now.get(name) == body.get(name) for name in LOGIN_FIELDS):
             await _end(context, item, WRITTEN, stands=current.version)
             return None
-        if not follows(base, item.base_version, now, current.version):
+        async with store_session(context.pool) as conn:
+            reset = await cache.generation_ended(conn, item.base_record)
+        if not follows(base, item.base_version, now, current.version, reset=reset):
             await _end(context, item, "newer_login")
             return None
         merged = _merge(now, body)
@@ -621,8 +633,9 @@ class Renewer:
         (`expires_at`), so the pool hands out no token within its margin (`model.operator.renewed`); a failure only
         logs: the pool takes the record once the hub has it."""
         try:
-            signed = (current.record.get("header") or {}).get("ts")
-            await gateways.hand_over(self.context, current.id, current.version + 1, token, expires_at, at=signed)
+            signed, sig = (current.record.get("header") or {}).get("ts"), current.state[1]
+            version = current.version + 1
+            await gateways.hand_over(self.context, current.id, version, token, expires_at, at=signed, sig=sig)
         except Exception as exc:
             _line(self.context, f"hand_over_failed id={current.id} error={type(exc).__name__}")
 
