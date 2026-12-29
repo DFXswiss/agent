@@ -20,11 +20,17 @@ instead:
   which it is known (`Entries`): first its newest entry (`Entries.search`), then a step reads further those that are
   known the least far, and the page is certain down to the highest of all places. An entry found below it waits for a
   later step. The search is one index probe per workgroup, the only work that grows with their number; with `action` the
-  probe that finds the action answers its newest entry too (`occurring_statement`). Each of them
-  may be a block of its own on the disk. So it is done for a part of them at a time and ends with the time of the page:
-  the cursor then also names the last workgroup searched and the newest place found so far (`Page.searched`), and the
-  next page searches the others. A search through several pages answers the row at that place, so every search
-  gets the list further down.
+  probe that finds the action answers its newest entry too (`occurring_statement`). Each of them may be a block of its
+  own on the disk. So it is done for a part of them at a time and ends with the time of the page: the cursor then also
+  names how many are searched, those with the newest places, some 40 to 50, and the place above which no other one
+  searched has a row (`agent_hub.audit.search`), and the next page searches the others. A search through several pages
+  is no list of rows but says where they are: the pages behind it go down the ranges of these workgroups alone, as for a
+  member of no others, to that place (`_down_to`), and only there a new search begins. So each search gets the list at
+  least as many entries further down as workgroups are kept, and one busy workgroup all of its rows above the others'. A
+  place must be that of a row of the window for this: where the newest entry of a range does not fit, the search looks
+  further down it, unless enough other workgroups have a newer place. All pages of the search a list begins with read
+  down from the newest row there was when it began (`agent_hub.audit.bound`), so a row written meanwhile is left out in
+  every workgroup alike, searched already or not, until the list is loaded again.
 - **Time window.** A row's `at` does not follow from its `seq`: a row that waited for its place keeps its old `at`
   (`agent_hub.audit.readwait`). So a page looks where the newest row of the window lies and goes on there: an admin's
   before its first step when the window has an end, unless it goes down a task or a session, whose entries hold their
@@ -74,7 +80,8 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit import period
+from agent_hub.audit import bound, period
+from agent_hub.audit.search import LARGEST, Search, digest
 from agent_hub.events import ahead, totals
 
 Connection = psycopg.Connection[Any]
@@ -230,12 +237,12 @@ class Asked:
 @dataclass(frozen=True)
 class Page:
     """The records found, newest first (more than asked for: the page is full), and the `seq` below which the next page
-    goes on when it is not full, None at the end. `searched`: the page ended in the search of many workgroups, and this
-    is where it goes on: the last workgroup searched and the newest place any row of these can have, 0 for none."""
+    goes on when it is not full, None at the end. `searched`: what a search of many workgroups through several pages
+    found, with which the next page goes on, also behind a full one."""
 
     records: list[tuple[Any, ...]]
     reached: int | None
-    searched: tuple[UUID, int] | None = None
+    searched: Search | None = None
 
 
 def _parts[T](whole: Sequence[T], most: int) -> Iterator[Sequence[T]]:
@@ -511,6 +518,8 @@ class Entries:
         self.ranges = list[Range]()
         self._low = list[int]()
         self._known = dict[int, set[int]]()
+        self._first = dict[int, int]()
+        """The newest entry that fits of each range one was found in."""
         self._dry = set[int]()
         """The ranges whose last read found nothing that fits: the counts may say where their next row is."""
         self._bounded = set[int]()
@@ -548,6 +557,8 @@ class Entries:
                 self._low[place] = max(self._low[place], found[-1])
             self._bounded.discard(place)
             (self._dry.discard if found else self._dry.add)(place)
+            if found:
+                self._first.setdefault(place, found[0])
             for seq in found:
                 self._known.setdefault(seq, set()).add(place)
 
@@ -569,6 +580,7 @@ class Entries:
         self._low[place] = seq
         if (asked.since is None or at >= asked.since) and (asked.until is None or at < asked.until):
             self._known.setdefault(seq, set()).add(place)
+            self._first[place] = seq
         else:
             self._dry.add(place)
         return True
@@ -593,37 +605,54 @@ class Entries:
                 self._bounded.add(place)
             self._dry.discard(place)
 
-    def search(self, at: int, after: UUID | None, *, until: float, look: bool) -> UUID | None:
-        """Enters the ranges of the page's many workgroups, from the one behind `after` on, and finds the newest entry
-        below `at` of each, with `look` also what the counts say. It searches a part of the workgroups at a time and one
-        part always. The answer is the last workgroup searched when a further part would not end before the time `until`
-        (`clock`), None when all are."""
-        every = self.asked.workgroups or []
-        wgs = [wg for wg in every if after is None or wg > after]
-        own = _own_run(self.asked) if after is None else ()
-        parts = [wgs[: RANGES // 2], *_parts(wgs[RANGES // 2 :], RANGES)]
-        searched, longest = None, 0.0
-        for part in parts:
+    def search(self, at: int, found: Search, *, until: float) -> Search:
+        """Enters the ranges of the page's many workgroups behind those `found` has searched and finds the newest place
+        below `at` a row of each can have, one part of the workgroups at a time and one part always. It ends when a
+        further part would not end before the time `until` (`clock`). Ranges without a place above `found.floor` are
+        not looked at any closer: no page goes down them before the next search."""
+        wgs, first, longest = self.asked.workgroups or [], found.searched, 0.0
+        own = _own_run(self.asked) if not first else ()
+        windowed = self.asked.since is not None or self.asked.until is not None
+        size = max(1, RANGES // 2)
+        while (done := found.searched) < len(wgs):
             begun = clock()
-            if searched is not None and begun + 2 * longest >= until:
-                return searched
-            run, heads = _part_run(self.connection, self.asked, part) if part else ((), [])
-            if searched is not None and clock() >= until:
-                return searched  # before the ranges are entered: one never read would count as known to `at` alone
+            limit = until if done > first else math.inf
+            if begun + 2 * longest >= limit:
+                break
+            part = wgs[done : done + size]
+            run, heads = _part_run(self.connection, self.asked, part)
+            if clock() >= limit:
+                break  # before the ranges are entered: one never read would count as known to `at` alone
             places = self.enter((*own, *run), at)
-            found = {place for place, head in zip(places[len(own) :], heads, strict=False) if self._head(place, head)}
-            self.heads([place for place in places if place not in found])
-            if look:
-                if searched is not None and clock() >= until:
-                    return searched
-                self.bound(places, max(1, PARTS // len(every)))
+            seen = {place for place, head in zip(places[len(own) :], heads, strict=False) if self._head(place, head)}
+            self.heads([place for place in places if place not in seen])
+            if windowed and (closer := self._unplaced(places, found.floor)):
+                if clock() >= limit:
+                    break
+                self.bound(closer, max(1, PARTS // len(closer)))
+            if closer := self._unplaced(places, found.floor):
+                if clock() >= limit:
+                    break
+                self._read(closer, FIRST_ENTRIES)
+            numbers = {wg: number for number, wg in enumerate(part, done)}
+            found = found.joined(self._newest_places(places, numbers), done + len(part), RANGES)
+            size = RANGES if len(run) <= len(part) else len(part)  # more actions than workgroups: see `occurring`
             own, longest = (), max(longest, clock() - begun)
-            searched = part[-1] if part else searched
-        return None
+        return found
 
-    def newest_place(self) -> int:
-        """The newest place a row of the ranges searched can have, 0 for none."""
-        return max((low - (place in self._bounded) for place, low in enumerate(self._low) if low), default=0)
+    def _unplaced(self, places: Sequence[int], floor: int) -> list[int]:
+        """Those of the ranges `places` that can have a row above `floor` and of which no entry that fits is known."""
+        return [place for place in places if place not in self._first and self._low[place] - 1 > floor]
+
+    def _newest_places(self, places: Sequence[int], numbers: Mapping[UUID, int]) -> Iterable[tuple[int, int]]:
+        """The number of each workgroup of the ranges `places` and the newest place a row of it can have."""
+        found = dict[int, int]()
+        for place in places:
+            wg = _workgroup(self.ranges[place])
+            if wg is not None:
+                newest = self._first.get(place, self._low[place] - 1)
+                found[numbers[wg]] = max(found.get(numbers[wg], 0), newest)
+        return found.items()
 
     def holding(self) -> dict[Range, int]:
         """The ranges that have an entry, each with the newest one (`heads`), the newest first."""
@@ -932,34 +961,73 @@ def _walk(
         entries = min(2 * entries, ENTRIES)
 
 
+def _down_to(step: Stepping, floor: int) -> Stepping:
+    """The steps of `step` down to the place `floor`, whose row is no longer of them."""
+
+    def bounded(at: int, take: int, entries: int, look: bool) -> Step:
+        low, seqs = step(at, take, entries, look)
+        if low is None or low <= floor + 1:
+            return None, [seq for seq in seqs if seq > floor]
+        return low, seqs
+
+    return bounded
+
+
+def _begun(connection: Connection, asked: Asked, at: int, searched: Search | None, key: bytes) -> tuple[int, Search]:
+    """The place a page of many workgroups reads down from and its search: `searched` when it goes on, else a new one.
+    While the list has not reached a row the place is the bound of the search (`agent_hub.audit.bound`), which only
+    says from where on nothing is read: the cursor goes on naming `at`, and every place found is one of a row."""
+    assert asked.reader is not None  # a member's workgroups alone are many
+    member, wgs = asked.reader[0], asked.workgroups or []
+    of = digest(wgs)
+    if searched is not None and (searched.of != of or searched.searched > len(wgs)):
+        searched = None
+    if at < LARGEST:
+        return at, searched or Search(of)
+    newest = None if searched is None else bound.opened(key, asked.org, member, searched.bound)
+    if searched is None or newest is None:
+        row = connection.execute("SELECT seq FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
+        newest = 0 if row is None else int(row[0])
+        searched = Search(of, bound=bound.sealed(key, asked.org, member, newest))
+    return newest + 1, searched
+
+
 def _searched(
     connection: Connection,
     asked: Asked,
     at: int,
-    searched: tuple[UUID, int] | None,
+    searched: Search | None,
     *,
+    key: bytes,
     limit: int,
     columns: str,
     until: float,
 ) -> Page:
-    """The page of many workgroups below `at` (`Entries.search`). A search the page before began (`searched`) knows the
-    newest place alone, not that of each workgroup: the page answers the row there and searches anew below it."""
-    records = list[tuple[Any, ...]]()
-    after, newest = (None, 0) if searched is None else searched
+    """The page of many workgroups below `at` (`Entries.search`). A search that ends within the page it began on leaves
+    all ranges open, and the page goes down them. One through several pages leaves `Search` alone: the rows down to
+    its `floor` are those of the workgroups it kept, and below it the next search begins."""
+    assert asked.reader is not None  # a member's workgroups alone are many
+    member, records, wgs = asked.reader[0], list[tuple[Any, ...]](), asked.workgroups or []
     while True:
-        entries = Entries(connection, asked)
-        stopped = entries.search(at, after, until=until, look=_look(asked))
-        newest = max(newest, entries.newest_place())
-        if stopped is not None:
-            return Page(records, at, (stopped, newest))
-        if after is None:
-            left = limit - len(records)
-            page = _walk(connection, asked, entries.step, at, limit=left, columns=columns, until=until)
-            return replace(page, records=records + page.records)
-        if not newest:
-            return Page(records, None)
-        records += _rows(connection, asked, columns, [newest])
-        at, after, newest = newest, None, 0
+        start, searched = _begun(connection, asked, at, searched, key)
+        first = searched.searched
+        if first < len(wgs):
+            entries = Entries(connection, asked)
+            searched = entries.search(start, searched, until=until)
+            if not first and searched.searched == len(wgs):
+                left = limit - len(records)
+                page = _walk(connection, asked, entries.step, start, limit=left, columns=columns, until=until)
+                return replace(page, records=records + page.records)
+            if searched.searched < len(wgs) or clock() >= until:
+                return Page(records, at, searched)
+        kept = replace(asked, reader=(member, frozenset(wgs[number] for number, _place in searched.best)))
+        steps, left = Runs(connection, kept, _page_runs(connection, kept), until), limit - len(records)
+        step = _down_to(steps.step, searched.floor)
+        page = _walk(connection, kept, step, start, limit=left, columns=columns, until=until)
+        records += page.records
+        if page.reached is not None or len(page.records) > left or not searched.floor:
+            return Page(records, page.reached, searched)
+        at, searched = min(at, searched.floor + 1), None
         if clock() >= until or len(records) >= limit:
             return Page(records, at)
 
@@ -971,40 +1039,42 @@ def page(
     at: int,
     limit: int,
     columns: str,
-    searched: tuple[UUID, int] | None = None,
+    key: bytes,
+    searched: Search | None = None,
     begun: float | None = None,
 ) -> Page:
     """The rows below `at` that meet every condition, newest first, `limit` + 1 at most (module docstring). `columns`
-    begins with `seq`; `searched` is that of the page before (`Page`), `begun` (`clock`) when the request began."""
+    begins with `seq`; `searched` is that of the page before (`Page`), `begun` (`clock`) when the request began, `key`
+    the one of `agent_hub.audit.bound`."""
     until = (clock() if begun is None else begun) + PAGE_SECONDS
     with connection.transaction():
         connection.execute(PINNED)
-        # a newer row may have an action or a workgroup the runs do not name
-        head = connection.execute("SELECT coalesce(max(seq), 0) FROM hub.audit").fetchall()[0][0] + 1
-        start = min(at, head)
+        # from the place asked for, whatever it is: the newest row of the audit may be one the reader may not read, so
+        # it bounds no place an answer names (`_begun`); the request's one snapshot holds no row of an action or a
+        # workgroup the runs do not name
         if asked.many:
-            found = _searched(connection, asked, start, searched, limit=limit, columns=columns, until=until)
+            found = _searched(connection, asked, at, searched, key=key, limit=limit, columns=columns, until=until)
         else:
             steps = Runs(connection, asked, _page_runs(connection, asked), until)
-            found = _walk(connection, asked, steps.step, start, limit=limit, columns=columns, until=until)
+            found = _walk(connection, asked, steps.step, at, limit=limit, columns=columns, until=until)
         connection.execute(RELEASED)
-    # a page that got no further names the place it was asked for, never the newest row of the audit
-    return replace(found, reached=at) if found.reached == start else found
+    return found
 
 
 def count_statement(
-    asked: Asked, run: Sequence[Range], entries: int, most: int, *, above: int = 0
+    asked: Asked, run: Sequence[Range], entries: int, most: int, *, above: int = 0, merged: bool = False
 ) -> tuple[str, dict[str, Any]]:
     """The statement that counts in at most `RANGES` + 1 ranges of a member's run of a target (`narrow_run`), and its
     parameters. It merges them, newest first, and passes at most `entries` + 1 of their entries above the place `above`,
-    from the indexes alone. It answers the first `most` + 1 of these that meet the filters and the window, how many
-    entries it passed and the oldest of them, both null when more than `most` fit. An own action in a readable workgroup
-    is an entry of two ranges and passed once.
+    from the indexes alone. It answers the first `most` + 1 of the first `entries` that meet the filters and the window,
+    how many it passed, the oldest of them and, for a run read in parts (`merged`), all their places: every one, or down
+    to the last one that fits when more than `most` do. The entry after the first `entries` tells that there are more
+    and never fits. An own action in a readable workgroup is an entry of two ranges and passed once.
 
     Each range is an arm that names its one key and its order: so each is read by the one index that returns this order
     for the key and only as far as the merge gets. A search per key of a list, as in `scan_statement`, would have to end
     each range by itself and read `entries` of each."""
-    params = _named(asked) | {"entries": entries, "most": most, "above": above}
+    params = _named(asked) | {"entries": entries, "most": most, "above": above, "merged": merged}
     arms, further = list[str](), " AND (- seq) < - %(above)s::bigint" if above else ""
     for number, (kind, values) in enumerate(run):
         params |= {f"key{number}_{column}": value for column, value in zip(kind.key, values, strict=True)}
@@ -1014,13 +1084,15 @@ def count_statement(
             f"(SELECT (- seq) AS place, {_fits(kind, asked)} AS fits FROM hub.audit"
             f" WHERE org_id = %(org)s AND {named}{only}{further} ORDER BY (- seq))"
         )
-    unsettled = "CASE WHEN coalesce(cardinality(f.seqs), 0) <= %(most)s::bigint THEN"
     return (
         "WITH passed AS MATERIALIZED (SELECT DISTINCT ON (u.place) u.place, u.fits"
         f" FROM ({' UNION ALL '.join(arms)}) AS u ORDER BY u.place LIMIT %(entries)s::bigint + 1)"
-        f" SELECT f.seqs, {unsettled} (SELECT count(*) FROM passed) END, {unsettled}"
-        " (SELECT - max(place) FROM passed) END FROM (SELECT array_agg(- h.place) AS seqs FROM"
-        " (SELECT place FROM passed WHERE fits LIMIT %(most)s::bigint + 1) AS h) AS f",
+        " SELECT f.seqs, p.passed, p.last, p.places FROM (SELECT array_agg(- h.place) AS seqs,"
+        " CASE WHEN count(*) > %(most)s::bigint THEN max(h.number) END AS enough FROM (SELECT n.place, n.number FROM"
+        " (SELECT place, fits, row_number() OVER () AS number FROM passed LIMIT %(entries)s::bigint) AS n"
+        " WHERE n.fits LIMIT %(most)s::bigint + 1) AS h) AS f CROSS JOIN LATERAL"
+        " (SELECT count(*) AS passed, - max(q.place) AS last, array_agg(- q.place) FILTER (WHERE %(merged)s) AS places"
+        " FROM (SELECT place FROM passed LIMIT f.enough) AS q) AS p",
         params,
     )
 
@@ -1030,13 +1102,13 @@ def counted(
 ) -> int | None:
     """The number of rows of a member's run of a target that meet the filters and the window, at most `most` + 1; None
     when the newest `entries` over all ranges do not settle it: there are more, and at most `most` of these fit. So only
-    rows the member may read decide whether a number is named.
+    rows the member may read decide whether a number is named, and no row behind these `entries` counts.
 
     Of more ranges than one statement merges those that hold an entry are found first, one probe each. Mostly these few
     are then merged at once. When they are too many as well, those with the newest entries come first, and a further
-    part is read only above the place an earlier one ended at. Only then, and when the time `until` (`clock`) passes
-    before, may a number be missing that the newest `entries` would settle: all parts together pass at most twice as
-    many."""
+    part is read only as far as it can change the number: above the newest `entries` of the parts before, and from the
+    last row on that is needed for `most` + 1. Only then, and when the time `until` (`clock`) passes before, may a
+    number be missing that the newest `entries` would settle: all parts together pass at most twice as many."""
     heads: Mapping[Range, int] = {}
     if len(run) > RANGES + 1:
         search = Entries(connection, every_entry(asked))
@@ -1044,21 +1116,28 @@ def counted(
             return None
         heads = search.holding()
         run = tuple(heads)
-    fitting, whole, above, left = set[int](), True, 0, 2 * entries
+    known, fitting, found, merged = set[int](), set[int](), list[int](), len(run) > RANGES + 1
+    whole, above, left = True, 0, 2 * entries
     while run:
         part, run = run[: RANGES + 1], run[RANGES + 1 :]
-        statement = count_statement(asked, part, min(entries, left), most, above=above)
-        seqs, passed, last = connection.execute(*statement).fetchall()[0]
-        fitting.update(seqs or ())
-        if len(fitting) > most:
-            return most + 1
-        if passed > min(entries, left):
-            whole, above = False, max(above, last)
+        passes = min(entries, left)
+        statement = count_statement(asked, part, passes, most, above=above, merged=merged)
+        fits, passed, last, places = connection.execute(*statement).fetchall()[0]
+        known.update(places or ())
+        fitting.update(fits or ())
+        ends = sorted(known, reverse=True)[entries : entries + 1]
+        if passed > passes:
+            ends.append(last)
+        if ends:
+            whole, above = False, max(above, *ends)
+        found = sorted((seq for seq in fitting if seq > above), reverse=True)[: most + 1]
+        if len(found) > most:
+            above = found[most] - 1
         left -= passed
         run = tuple(of for of in run if heads[of] > above)
         if run and (left <= 0 or clock() >= until):
             return None
-    return len(fitting) if whole else None
+    return len(found) if whole or len(found) > most else None
 
 
 def task_run(connection: Connection, asked: Asked) -> Run | None:

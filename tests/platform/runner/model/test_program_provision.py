@@ -659,7 +659,8 @@ def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
     """ADR-1882 amendment of 2026-12-23: a running second-program session under an order `shared` is renewed on this
     device's direct path from the organization's record (`ordered._program_org`), like the organization's
     first-program subscriptions - no refusal, nothing reported; the owner's own record, which the order does not name,
-    is never opened instead. A renewal of the same version keeps what the gateway holds."""
+    is never opened instead. A renewal of the same version keeps what the gateway holds, but another login of the record
+    at that version (removed and stored again) is delivered."""
     from agent_runner.model import gateways  # noqa: PLC0415
 
     reported: list[tuple[int, str]] = []
@@ -701,6 +702,18 @@ def test_a_renewal_under_the_organizations_order_opens_its_record_in_place(
     again = asyncio.run(gateways._ordered_entry(env, session, desired(), given))  # type: ignore[arg-type]
     assert again == (stamp, None)
     assert reported == []
+    org_cache["body"]["token"] = TOKEN + "x"
+    found = asyncio.run(gateways._ordered_entry(env, session, desired(), given))  # type: ignore[arg-type]
+    assert found is not None
+    assert not isinstance(found, str)
+    other, body = found
+    assert body is not None
+    assert body["auth_value"] == "Bearer " + TOKEN + "x"
+    assert (other == stamp, access.unchanged(stamp, other), access.unchanged(None, other)) == (True, False, False)
+    assert TOKEN not in repr(other)
+    access.provisions(env.context).stamps[session.id] = other
+    again = asyncio.run(gateways._ordered_entry(env, session, desired(), given))  # type: ignore[arg-type]
+    assert again == (other, None)
 
 
 def _switch_env(monkeypatch: pytest.MonkeyPatch) -> tuple[Any, Any]:

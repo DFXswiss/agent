@@ -719,6 +719,8 @@ TABLES = {
     "child_params": ["event_id", "operation_id", "org_id", "wg_id", "session_id", "author_sig", "sealed", "kept_at"],
     # 0032 (KOR-69, ADR-090): subscription records fetched by ID
     "subscription_cache": ["id", "owner_id", "is_primary", "version", "record"],
+    # 20261229053100_subscription_generation: when the present generation of a record stored again began
+    "subscription_generation": ["id", "began", "gone_version", "gone_ts", "changed_at"],
     # 0033 (KOR-71, ADR-092): renewals not yet confirmed by the hub (ciphertext only)
     "subscription_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
     # 20261214101500_credential_renewal: renewals of an owner's own subscription login not yet confirmed by the hub

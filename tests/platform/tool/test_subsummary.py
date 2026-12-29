@@ -399,8 +399,8 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     # alphabetical nor by key, so the test proves the tool keeps the hub's order
     blocked = [SPENT, NAMED, POOL, PRIMARY, other]
     # the provider refuses seat-b and seat-a (the hub's need: a login); the primary one too, which is also a
-    # `duplicate` (its `next` logs it in like every other one); the device of Zeta stored a need without a blocker,
-    # which wins over the block: renewing
+    # `duplicate` (its `next` is the login all the same, never a removal); the device of Zeta stored a need without a
+    # blocker, which wins over the block: renewing
     needs, since = state_of(hub).needs, "2026-12-14T08:00:00.000Z"
     needs[SPENT] = needs[NAMED] = needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     needs[POOL] = {"cause": "token_refused", "blocker": None, "since": since}
