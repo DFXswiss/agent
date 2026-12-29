@@ -548,8 +548,13 @@ describe('changing a managed subscription', () => {
         return answer(method, target, sent);
       };
     }
-    await changeSubscription(w.t.context, P2, (found) => void (found.note = 'again'));
-    expect(await w.opened(P2)).toMatchObject({ email: 'two@example.com', name: 'Newer', note: 'again' });
+    const change = () => changeSubscription(w.t.context, P2, (found) => void (found.note = 'again'));
+    await expect(change()).rejects.toMatchObject({ code: 'subscription_replaced' });
+    const newer = login({ email: 'two@example.com', name: 'Newer' });
+    expect(await w.opened(P2)).toEqual(newer);
+    // asked for anew, it changes the login that is there now
+    await change();
+    expect(await w.opened(P2)).toEqual({ ...newer, note: 'again' });
   });
 
   it('refuses a record that is gone, not the asked one or malformed, and without a session', async () => {

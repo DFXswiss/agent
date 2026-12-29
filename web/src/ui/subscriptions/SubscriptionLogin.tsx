@@ -82,7 +82,10 @@ function AccountCheck({
     return (
       <>
         <p role="alert" data-testid="sublogin.unchecked" data-code={check.code}>
-          {t('subscription-login.org.unchecked', { reason: refusal(check.code) })}
+          {/* an older hub refuses the way back alone: the check did find the account at another subscription */}
+          {check.code === 'signature_hub_outdated'
+            ? t('subscription-login.org.duplicate-kept')
+            : t('subscription-login.org.unchecked', { reason: refusal(check.code) })}
         </p>
         <button type="button" className={BUTTON} onClick={onCheck} data-testid="sublogin.check">
           {t('subscription-login.retry')}

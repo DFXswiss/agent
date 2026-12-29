@@ -202,6 +202,26 @@ describe('the second agent program’s subscription login', () => {
     expect(screen.getByTestId('openai-subscription.save')).toBeEnabled();
   });
 
+  it.each([
+    ['en', 'logged in elsewhere. Nothing was changed'],
+    ['de', 'anderswo neu angemeldet. Es wurde nichts geändert'],
+  ] as const)('replaces no login stored since the page read that there is none (%s)', async (locale, words) => {
+    const t = await shown(true, null, locale);
+    let puts = 0;
+    t.client.on('PUT /v1/me/credentials/openai_subscription', async () => {
+      puts += 1;
+      await seed(t, 'openai_subscription', { token: 'test-program-login-other', email: 'other@example.com' });
+      throw new HubError('version_conflict', 409);
+    });
+    fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: TOKEN } });
+    fireEvent.click(screen.getByTestId('openai-subscription.save'));
+    const failed = await screen.findByTestId('openai-subscription.failed');
+    expect(failed).toHaveAttribute('data-code', 'subscription_replaced');
+    expect(failed).toHaveTextContent(words);
+    expect(puts).toBe(1);
+    expect(await opened(t, 'openai_subscription')).toMatchObject({ email: 'other@example.com' });
+  });
+
   it('sends nothing when the form is submitted with a body out of form', async () => {
     const t = await shown();
     let puts = 0;

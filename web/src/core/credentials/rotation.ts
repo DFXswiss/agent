@@ -2,7 +2,6 @@
 // rotation of `CK` and the run, imported when a run needs it so that it stays out of the first load (06-web.md section
 // 12.2).
 import type { Prefs } from '../account/prefs';
-import { formatTime } from '../encoding/time';
 import { Secret } from '../crypto/secret';
 import { b64uDecode } from '../encoding/b64u';
 import { authorKey } from '../github/connection';
@@ -30,6 +29,7 @@ import { deviceKeys, type RequestsContext } from '../requests/client';
 import { noteCredentialRotation } from '../store/slices/credentials';
 import { logsIncomplete, type OrgsState } from '../store/slices/orgs';
 import type { Store } from '../store/store';
+import { signedAt } from '../subscriptions/replaced';
 import { current, type JobContext, type JobRun } from '../jobs/index';
 import { exclusive, verifiedLogs } from '../jobs/credential-rewrap';
 
@@ -331,7 +331,7 @@ export async function rotateCredentialKey(
     .map((recipient) => ({ scope: CRED, scope_id: userId, epoch, recipient }))
     .sort(compareSlots);
   const wraps = await buildWraps(identity, slots, () => key, allStates);
-  const ts = formatTime(context.now());
+  const now = context.now();
   const records = [];
   for (const item of opened) {
     records.push(
@@ -342,7 +342,7 @@ export async function rotateCredentialKey(
         version: (item.header.version as number) + 1,
         epoch,
         author: userId,
-        ts,
+        ts: signedAt(item.summary.kind, now, item.header.ts),
         key,
         body: item.body,
         signer: identity.sig.privateKey,
