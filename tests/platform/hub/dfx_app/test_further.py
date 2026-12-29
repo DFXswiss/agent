@@ -133,6 +133,17 @@ def _verified(world: World, key: rsa.RSAPrivateKey, binding: Bindings | None = N
     return made
 
 
+def _cold(world: World, key: rsa.RSAPrivateKey) -> DfxAppProvider:
+    """A cold start: the provider's own installation verified and the organization's list of further installations in
+    force (`_name_further`, as `verify_further` begins), but no check of a further installation taken yet."""
+    made = _provider(world, key)
+    made.verify()
+    binding = made._further_binding
+    assert binding is not None
+    made._name_further(binding)
+    return made
+
+
 def _reader(world: World, provider: DfxAppProvider) -> ReaderApp:
     return ReaderApp(provider, clock=lambda: world.own.clock[0])
 
@@ -876,11 +887,7 @@ def test_no_order_of_two_overlapping_checks_lets_a_write_carry_a_scope_github_to
         world = World()
         if change == "grant":
             world.gifts.installation["permissions"]["workflows"] = "read"
-        if start == "warm":
-            made = _verified(world, key)
-        else:
-            made = _provider(world, key)
-            made.verify()
+        made = _verified(world, key) if start == "warm" else _cold(world, key)
         found += _violations(world, made, order, change)
     assert not found, f"{len(found)} violations in {len(ORDERS)} orders:\n" + "\n".join(found[:20])
 
@@ -912,12 +919,21 @@ def _world_changed(world: World, step: str) -> None:
         world.gifts.selected = frozenset({"shop-api"}) if step == "unlist" else frozenset({"shop", "shop-api"})
 
 
+def _reached(made: DfxAppProvider) -> bool:
+    """Whether the kept verification of the further installation lists `shop`: what a listing decides, the further
+    part of the reach (`DfxAppProvider.reach`, read without its own check here); the writer's token is judged by GitHub
+    at its mint, never by this list (module docstring of the provider, "Scope")."""
+    kept = made._further.get(GIFTS.installation_id or 0)
+    return kept is not None and GIFT in kept.repos
+
+
 def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> list[bool]:
     """The steps of two checks `A` and `B` of the further installation as `verify_further` takes them: `+` the check's
     number taken under the lock, `r` GitHub's answer for the installation (`_named`, or the code of its refusal), `w`
     the withdrawal it shows (`_withdraw_further`), `k` the listing and the result taken (`_take_further`), `f` a listing
     that fails (`unreachable`) taken; a change at GitHub or of the time (`_world_changed`), `X` the merge writer's
-    exchange. The answer: for each `X` whether it got a token."""
+    exchange, `S` the kept verification's list (`_reached`). The answer: for each `X` whether it got a token, for each
+    `S` whether the kept list reaches `shop`."""
     installation_id, account_id = GIFTS.installation_id or 0, GIFTS.account_id or 0
     asks: dict[str, int] = {}
     reads: dict[str, Read] = {}
@@ -925,8 +941,8 @@ def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> list[
     for step in steps:
         if step in WORLD_STEPS:
             _world_changed(world, step)
-        elif step == "X":
-            handed.append(_merge_handed(made))
+        elif step in ("X", "S"):
+            handed.append(_merge_handed(made) if step == "X" else _reached(made))
         elif step[1] == "+":
             with made._lock:
                 asks[step[0]] = made._further_asks[installation_id] = made._further_asks.get(installation_id, 0) + 1
@@ -966,10 +982,15 @@ def _fenced(world: World, made: DfxAppProvider, steps: tuple[str, ...]) -> list[
         ("cold", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "unlist", "Bf", "relist", "Ak", "X"), [True]),
         # the older result taken renews the kept verification's time
         ("warm", ("wait", "A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "Ak", "wait", "X"), [True]),
-        # the newer check lists without `shop` and is taken: the older listing with it is not
-        ("warm", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "unlist", "Bk", "relist", "Ak", "X"), [False]),
-        # the newer listing fails: the older one, without `shop`, is taken
-        ("warm", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "unlist", "Ak", "X"), [False]),
+        # the newer check lists without `shop` and is taken: the older listing with it never widens the kept list; the
+        # writer's token is GitHub's word at its mint, which selects `shop` again by then
+        (
+            "warm",
+            ("A+", "B+", "Ar", "Br", "Aw", "Bw", "S", "unlist", "Bk", "S", "relist", "Ak", "S", "X"),
+            [True, False, False, True],
+        ),
+        # the newer listing fails: the older one, without `shop`, is taken, and GitHub refuses the token
+        ("warm", ("A+", "B+", "Ar", "Br", "Aw", "Bw", "Bf", "unlist", "Ak", "S", "X"), [False, False]),
     ],
 )
 def test_one_fence_by_ask_orders_every_take_and_withdrawal_of_two_checks(
@@ -982,11 +1003,7 @@ def test_one_fence_by_ask_orders_every_take_and_withdrawal_of_two_checks(
     next check that nothing overlaps the writer's scope is GitHub's. Red on develop before #4420: the older check's wide
     result restored `contents: write`. Red at 49e567ae: orders (a) and (b). Red at a7c4a846: the cold start and the
     renewal, where a newer answer that withdrew nothing dropped the older check's whole result."""
-    if start == "warm":
-        made = _verified(world, key)
-    else:
-        made = _provider(world, key)
-        made.verify()
+    made = _verified(world, key) if start == "warm" else _cold(world, key)
     assert _fenced(world, made, steps) == handed
     made.verify_further()
     suspended = world.gifts.installation.get("suspended_at") is not None
