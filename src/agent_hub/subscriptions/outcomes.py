@@ -92,11 +92,18 @@ COSTED = f"({HAS_OUTCOME} AND NOT {NEVER})"
 stays in every sum, so its cost stays beside it."""
 PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
 PENDING = "SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND NOT " + LISTED
-_AT = "SELECT c.id, c.created_at, c.sig FROM hub.credential c WHERE c.owner_id = %(owner)s AND "
-STORED = _AT + "c.id = %(id)s FOR KEY SHARE OF c"
-STORED_PRIMARY = _AT + "c.kind = %(kind)s AND c.is_primary FOR KEY SHARE OF c"
-"""The record a report is about, and when it was stored. The lock keeps it from being removed and stored again before
-the report is kept."""
+_OF_OWNER = " FROM hub.credential c WHERE c.owner_id = %(owner)s AND "
+STORED = "SELECT c.id, c.created_at, c.sig" + _OF_OWNER + "c.id = %(id)s FOR KEY SHARE OF c"
+STORED_PRIMARY = (
+    "SELECT c.id, GREATEST(c.created_at, (SELECT i.updated_at FROM hub.subscription_transfer_item i"
+    " WHERE i.credential_id = c.id AND i.state = 'done' ORDER BY i.done_seq DESC LIMIT 1)), c.sig"
+    + _OF_OWNER
+    + "c.kind = %(kind)s AND c.is_primary FOR KEY SHARE OF c"
+)
+"""The record a report is about, and when it was stored: the owner's primary one since its last move, if it was moved to
+the owner, because a report without an ID from before that is of the owner's record before it. The move is one entry of
+the unique index `subscription_transfer_item_credential_last`. The lock keeps the record from being removed and stored
+again before the report is kept."""
 KEPT_COPY = (
     "WITH kept AS MATERIALIZED (SELECT h.changed_at FROM hub.row_history h WHERE h.table_name = 'credential'"
     " AND h.old_values ->> 'sig' IS NOT NULL AND h.old_values ->> 'sig' = %(sig)s AND h.row_key ->> 'id' = %(id)s)"
@@ -133,9 +140,11 @@ mark and lost it at its new owner is missed; only a report of an older runner wi
 nothing; only that index has it, so the database never looks for the one row in the whole table instead."""
 NAMED = (
     "SELECT a.account_ref = %(account)s FROM hub.subscription_account a"
-    " WHERE a.credential_id = %(stored)s AND a.account_ref IS NOT NULL"
+    " WHERE a.credential_id = %(stored)s AND a.account_ref IS NOT NULL AND a.source = 'upload'"
 )
-"""Whether the account a reading names is the one the hub knows of the stored record; no row: it knows none."""
+"""Whether the account a reading names is the one the upload of the stored record named; no row: it named none. An
+account only a measurement named is no evidence: that measurement may itself have been of the record before, by a device
+whose clock runs fast, and would then hold back the readings of the stored one."""
 FAIL = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at, device_id)"
     " SELECT c.id, c.owner_id, %(cause)s, %(at)s, %(device)s FROM hub.credential c"
@@ -210,7 +219,7 @@ def _former_copy(connection: Connection, record: UUID, sig: bytes, read: tuple[U
 
 
 def _of_account(connection: Connection, names: dict[str, Any]) -> bool | None:
-    """Whether a reading is of the account of the stored record; None when either names none."""
+    """Whether a reading is of the account the upload of the stored record named; None when either names none."""
     row = None if names["account"] is None else connection.execute(NAMED, names).fetchone()
     return None if row is None else bool(row[0])
 
@@ -233,12 +242,13 @@ def of_former(
     (`KEPT_COPY`).
 
     Without them (an older runner), or for a version the hub never held, the time decides: the measurement `at` is from
-    before the stored record was created, and there was a record before it. The first record of an owner has none before
-    it, so a device whose clock runs behind never loses its first reading; nor does a reading that names the `account`
-    of the stored record. One that names another account is of the former record up to `SKEW` after the creation, since
-    the clock of its device may run fast; no longer, so that a wrong naming never holds back every later reading. Of any
-    other report from before nothing tells whether the time is early or the login the former one: it is dropped, and the
-    next measurement counts.
+    before the stored record was created (without an ID: or moved to the owner), and there was a record before it. The
+    first record of an owner has none before it, so a device whose clock runs behind never loses its first reading; nor
+    does a reading that names the `account` the upload of the stored record named. One that names another account than
+    that upload is of the former record up to `SKEW` after the creation, since the clock of its device may run fast; no
+    longer, so that a wrong naming never holds back every later reading. When no upload named an account, the newer
+    reading counts (`NAMED`). Of any other report from before nothing tells whether the time is early or the login the
+    former one: it is dropped, and the next measurement counts.
 
     With no record stored a report is about the one that is gone. No row is locked then, so a login stored right after
     must find nothing of it. An owner who never held one keeps what is reported without an ID."""

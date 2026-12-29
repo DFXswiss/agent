@@ -16,10 +16,11 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.central import store as central_store
-from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.subscriptions import addresses, hours, outcomes, store, summary, usage
+from agent_hub.crypto.encoding import b64u_encode, format_time
+from agent_hub.subscriptions import accounts, addresses, hours, outcomes, store, summary, usage
 from agent_hub.subscriptions import history as samples
 from agent_hub.subscriptions.shared import Shared, usable_by
+from agent_hub.usage import outbox as usage_outbox
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.usage.support import PROGRAMS, Meter, window
@@ -219,6 +220,9 @@ def test_a_late_reading_of_the_record_before_never_replaces_the_one_of_the_new_l
     before = copy_of(meter, former) if names == "copy" else {"account_ref": "b" * 64}
     record = _replaced(meter, former, kind, "removed")
     now = copy_of(meter, record) if names == "copy" else {"account_ref": "a" * 64}
+    if names == "account":
+        with meter.hub.pool.connection() as connection, connection.transaction():
+            accounts.uploaded(connection, UUID(str(writer.id)), "a" * 64, meter.hub.clock(), kind)
     meter.hub.clock.advance(20)
 
     def shown_with(at: str, named: dict[str, Any]) -> str:
@@ -233,6 +237,90 @@ def test_a_late_reading_of_the_record_before_never_replaces_the_one_of_the_new_l
     assert shown_with(first, now) == first
     assert shown_with(late, before) == first
     assert shown_with(second, now) == second
+
+
+@pytest.mark.parametrize("first", ["former", "new"])
+@pytest.mark.parametrize("holder", ["person", "organization"])
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_an_account_only_a_measurement_named_holds_back_no_newer_reading(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch, kind: str, family: str | None, holder: str, first: str
+) -> None:
+    """An older runner, and a login whose upload named no account. The clock of the device that read the former login
+    runs fast, so its reading looks newer than the new login and names its account at it: the next reading of the new
+    login replaces it. An organization's record is named by its ID and stored again under it."""
+    of_org = holder == "organization"
+    owner = str(meter.desk.org if of_org else meter.scene.writer.id)
+    monkeypatch.setattr(usage_outbox, "polls_for", lambda *_args, **_named: True)  # whichever device reads the owner
+    record = new_id()
+
+    def store() -> None:
+        now = meter.hub.clock()
+        meter.execute(
+            "INSERT INTO hub.credential (id, owner_id, owner_kind, kind, version, epoch, header_text, ct, sig,"
+            " updated_at, created_at, is_primary) VALUES (%s, %s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, %s)",
+            record, owner, "org" if of_org else "user", kind, secrets.token_bytes(32), secrets.token_bytes(64),
+            now, now, not of_org,
+        )  # fmt: skip
+
+    store()
+    meter.hub.clock.advance(1)
+    meter.execute("DELETE FROM hub.credential WHERE id = %s", record)
+    meter.hub.clock.advance(1)
+    store()
+    if not of_org:
+        with meter.hub.pool.connection() as connection, connection.transaction():
+            accounts.uploaded(connection, UUID(owner), None, meter.hub.clock(), kind)
+    [(created,)] = meter.rows("SELECT created_at FROM hub.credential WHERE id = %s", record)
+    named = ({} if family is None else {"family": family}) | ({"subscription_id": record} if of_org else {})
+
+    def shown_with(account: str, seconds: int) -> str:
+        at = format_time(created + timedelta(seconds=seconds))
+        body = {**meter.quota_body(owner, window("seven_day", 12), fetched=at), **named, "account_ref": account * 64}
+        assert meter.status("quota", body, meter.low) == ("ok", None)
+        if family is None and not of_org:
+            [(fetched,)] = meter.rows("SELECT fetched_at FROM hub.quota_snapshot WHERE owner_id = %s", owner)
+        else:
+            [(fetched,)] = meter.rows("SELECT fetched_at FROM hub.subscription_quota WHERE credential_id = %s", record)
+        return str(round((fetched - created).total_seconds()))
+
+    meter.hub.clock.advance(10)
+    if first == "new":
+        assert shown_with("b", 3) == "3"
+    assert shown_with("a", 5) == "5"
+    meter.hub.clock.advance(15)
+    assert shown_with("b", 20) == "20"
+    account = "SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s"
+    assert meter.rows(account, record) == [("b" * 64,)]
+
+
+def test_a_login_moved_to_the_owner_is_no_older_than_its_move(meter: Meter) -> None:
+    """A report without an ID from before the move is of the owner's login before it, although the moved one was
+    created earlier. Only a login of the second program moves and is the primary one."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    former, moved = _record(meter, writer, PROGRAM, primary=True), _record(meter, reader, PROGRAM, primary=True)
+    meter.hub.clock.advance(1)
+    before = meter.time()
+    _ended(meter, former, "removed")
+    meter.hub.clock.advance(1)
+    job, now = new_id(), meter.hub.clock()
+    meter.execute("UPDATE hub.credential SET owner_id = %s, updated_at = %s WHERE id = %s", writer.id, now, moved)
+    meter.execute(
+        "INSERT INTO hub.subscription_transfer (id, org_id, started_by, direction, filter, items, done, created_at,"
+        " updated_at) VALUES (%s, %s, %s, 'to_user', '', 1, 1, %s, %s)",
+        job, meter.desk.org, writer.id, now, now,
+    )  # fmt: skip
+    meter.execute(
+        "INSERT INTO hub.subscription_transfer_item (transfer_id, credential_id, from_owner, to_owner, state,"
+        " updated_at) VALUES (%s, %s, %s, %s, 'done', %s)",
+        job, moved, reader.id, writer.id, now,
+    )  # fmt: skip
+    late = _failure(writer, "unreachable", before, family="openai")
+    assert meter.status("quota", late, meter.low) == ("ok", None)
+    assert _pending(meter, moved) == {moved}
+    meter.hub.clock.advance(1)
+    first = _failure(writer, "unreachable", meter.time(), family="openai")
+    assert meter.status("quota", first, meter.low) == ("ok", None)
+    assert _pending(meter, moved) == set()
 
 
 def test_a_removed_further_record_is_none_a_report_without_an_id_may_be_about(meter: Meter) -> None:

@@ -368,11 +368,13 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - A word that a device could not open a record (`unopened`) carries no copy, so its time decides: one from before the stored record was created is dropped.
 - Every item names the time its own record was read, not the start of the round (`quota.reading`), so a login stored during a round is not older than its reading.
 - For an older runner the time decides: a report from before the stored record was created is dropped when there was a record before it.
-  A first record has none before it, and a reading that names the account of the stored login counts whatever its time.
+  For a report that names no record, a primary record moved to the owner counts from its move, not from its creation.
+  A first record has none before it, and a reading that names the account the upload of the stored login named counts whatever its time.
   Any other early report of an older runner may be about either record, so it is dropped, and the next measurement counts, at the latest after 900 s.
 - The clock of an older runner's device may run fast, so its late reading of the former record can look newer than the new login.
-  Up to 120 s after the creation of the stored record a reading that names another account than the hub knows of that record is therefore of the former one as well.
+  Up to 120 s after the creation of the stored record a reading that names another account than the upload of that record named is therefore of the former one as well.
   Not after that: a wrong naming would hold back every later reading.
+  An account only a measurement named drops nothing, because that measurement may itself have been of the former record: the newer reading counts.
   A late report of an older runner that names no account, or of a clock further off, still counts, and the next measurement replaces it.
 - While the owner holds no record a report could be about, it changes nothing when there was one before: the hub has no row to lock, so a login stored right after would find it as its own outcome.
 - A renewal that waits for its write by ID is kept while its record is the primary one, for both programs: the hub takes no such write, and the row is the only copy of the new refresh token.
