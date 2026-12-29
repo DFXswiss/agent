@@ -23,6 +23,9 @@
   repair of ignored test runs for `main`, a repository that is not listed and a new rule beyond `RULES_MAX` are
   `400 params_invalid`, whose pointer `repos(hub).refused` keeps. As in the hub
   (`agent_hub.automerge.mergerules`), the default without a stored rule and an unchanged rule write nothing.
+- `GET /v1/orgs/{org}/release-branches` (members) and `PUT` (admins, else `403`): the release branches
+  (`repos(hub).releases`; ADR-3800, amendment of 2026-12-29), stored in lower case and by name; a name that stands
+  there twice is `400 params_invalid`.
 """
 
 from __future__ import annotations
@@ -58,6 +61,14 @@ class Repos:
     """The active rows of the ignore list: {id, org, user, pull_id, repo, alias, number, title, state, created_at}."""
     listed: list[str] = field(default_factory=list)
     """The repositories a merge rule may name, in lower case."""
+    releases: Json = field(
+        default_factory=lambda: {
+            "branches": ["main", "master", "staging"],
+            "set_by": None,
+            "set_at": "2026-12-29T12:00:00.000Z",
+        }
+    )
+    """The release branches as `GET /v1/orgs/{org}/release-branches` answers them."""
     rules: list[Json] = field(default_factory=list)
     """The merge rules as `GET /v1/orgs/{org}/merge-rules` answers them."""
     refused: list[str] = field(default_factory=list)
@@ -128,6 +139,29 @@ def install(hub: HubFake) -> None:
     _install_pulls(hub, role)
     _install_ignores(hub, role)
     _install_merge_rules(hub, role)
+    _install_release_branches(hub, role)
+
+
+def _install_release_branches(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:
+    """The routes of the release branches (module docstring)."""
+
+    def show(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        return (404, {"error": "not_found"}) if role(request, org) is None else (200, repos(hub).releases)
+
+    def put(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        if role(request, org) != "admin":
+            return 403, {"error": "forbidden"}
+        names = [name.lower() for name in body["branches"]]
+        twice = next((index for index, name in enumerate(names) if name in names[:index]), None)
+        if twice is not None:
+            return 400, {"error": "params_invalid", "detail": {"pointers": [f"/branches/{twice}"]}}
+        if sorted(names) != repos(hub).releases["branches"]:
+            at = "2026-12-29T13:00:00.000Z"
+            repos(hub).releases = {"branches": sorted(names), "set_by": request.user, "set_at": at}
+        return 200, repos(hub).releases
+
+    hub.add_route("GET", r"/v1/orgs/(?P<org>[0-9a-f-]+)/release-branches", show)
+    hub.add_route("PUT", r"/v1/orgs/(?P<org>[0-9a-f-]+)/release-branches", put)
 
 
 def _install_merge_rules(hub: HubFake, role: Callable[[Request, str], str | None]) -> None:

@@ -45,8 +45,9 @@ SENTENCES = {
     "release_event": "The run was started by a release or a deployment, which the platform leaves to a person." + WAY,
     "tag": "The run belongs to a tag, and the platform leaves a release to a person." + WAY,
     "release_branch": (
-        "The run is on main, master, staging or a branch whose name holds deploy, release, prd, prod or publish, and"
-        " the platform leaves a release to a person." + WAY
+        "The run is on a release branch, and the platform leaves a release to a person: a branch the setting of the"
+        " organization names (`agent-platform repo release-branches show`), every branch while it has no such setting,"
+        " or one whose name holds deploy, release, prd, prod or publish." + WAY
     ),
     "release_workflow": (
         "The name of the run's workflow file holds deploy, release, prd, prod or publish, and the platform leaves a"

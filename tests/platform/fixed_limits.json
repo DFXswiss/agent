@@ -3307,6 +3307,10 @@
   "src/agent_hub/workflowruns/models.py": {
    "RUN_ID_MAX": "integer"
   },
+  "src/agent_hub/workflowruns/releasebranches.py": {
+   "JOINED_MAX": "size",
+   "NAMES_MAX": "setting"
+  },
   "src/agent_hub/workflowruns/slots.py": {
    "REQUESTS_MAX": "page"
   },
@@ -6487,6 +6491,15 @@
   "contracts/api/org-merge-rules.response.json": {
    "/properties/repos/maxItems": "answer",
    "/properties/rules/maxItems": "setting"
+  },
+  "contracts/api/org-release-branches-put.request.json": {
+   "/properties/branches/maxItems": "setting"
+  },
+  "contracts/api/org-release-branches-put.response.json": {
+   "/properties/branches/anyOf/0/maxItems": "setting"
+  },
+  "contracts/api/org-release-branches.response.json": {
+   "/properties/branches/anyOf/0/maxItems": "setting"
   },
   "contracts/api/org-pull-overview-put.request.json": {
    "/properties/repos/maxItems": "setting"

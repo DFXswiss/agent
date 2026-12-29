@@ -7,6 +7,9 @@
 - `GET /v1/orgs/{org}/workflow-run-requests/{request}` (`org:member`): its state, its outcome and the run it made.
 - `GET /v1/orgs/{org}/workflow-runs?repo=<owner>/<name>[&branch=<branch>]` (`org:member`): the permitted workflows and
   the newest kept runs; of a repository the hub does not coordinate for an admin of the organization alone.
+- `GET /v1/orgs/{org}/release-branches` (`org:member`) and `PUT /v1/orgs/{org}/release-branches` (`org:admin`, never a
+  session: `403 mode_needs_instruction`; the user's hosted orchestrator for its user): the branches of the organization
+  whose runs a session never re-runs outside its own pull requests (`releasebranches`, ADR-3800).
 
 No route waits for GitHub: each reads and writes the hub's own tables only, in one short transaction.
 """
@@ -29,15 +32,17 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes.choice import session_agent
 from agent_hub.orchestration.holder import Holder, holder_of
+from agent_hub.orgs import rights
 from agent_hub.pulls.routes import NAME_RE, OWNER_RE
 from agent_hub.workgroups.routes import path_id
 
-from . import store
-from .models import RunRequest
+from . import releasebranches, store
+from .models import ReleaseBranchesRequest, RunRequest
 
 router = HubRouter()
 REQUESTS = "/v1/orgs/{org}/workflow-run-requests"
 RUNS = "/v1/orgs/{org}/workflow-runs"
+RELEASES = "/v1/orgs/{org}/release-branches"
 REPO = re.compile(rf"{OWNER_RE.pattern}/{NAME_RE.pattern}")
 BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 
@@ -113,3 +118,31 @@ async def get_workflow_runs(
         raise HubError("request_invalid", detail={"pointers": ["/branch"]})
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_overview, context, user, path_id(org), repo, branch)
+
+
+def _releases(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
+        return releasebranches.answer(connection, org)
+
+
+@router.get(RELEASES, auth="browser", right="org:member", read_resource="org.release_branches")
+async def get_release_branches(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_releases, context, cast(UUID, principal.principal_id), path_id(org))
+
+
+def _put_releases(context: HubContext, principal: Principal, org: UUID, body: ReleaseBranchesRequest) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    with context.pool.connection() as connection, connection.transaction():
+        rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
+        if session_agent(connection, principal):
+            raise HubError("mode_needs_instruction")  # a session never changes the rule that holds its own re-runs
+        releasebranches.put(connection, org, user, body.branches, now=context.clock())
+        return releasebranches.answer(connection, org)
+
+
+@router.put(RELEASES, auth="browser", right="org:admin")
+async def put_release_branches(
+    context: Context, principal: CurrentPrincipal, org: str, body: ReleaseBranchesRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_put_releases, context, principal, path_id(org), body)

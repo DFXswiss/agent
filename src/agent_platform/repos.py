@@ -31,6 +31,12 @@ read; twin of the web client's pages `web/src/core/repos/` and `web/src/ui/scree
   release waits for the status `release gate` of its head, from the next build of its facts on; `both` takes that back.
   `--repair-ignores on` lets the hub merge a pull request that ignores a test run only when its entry names the repair
   or the overrun (ADR-3374), never for `main`; without the option that value stays.
+- `repo release-branches show|set --org ORG` (ADR-3800, amendment of 2026-12-29): the organization's release branches,
+  whose workflow runs a session never re-runs outside the pull requests of its own task (`GET` and `PUT
+  /v1/orgs/{org}/release-branches`). `show` names them in lower case; `branches` null says that the organization has no
+  setting, and every branch counts as one. `set` writes the whole list (org admins, never a session): each `--branch`
+  one name, at most 10, or `--none` for an empty list; a branch whose name holds a word of the hard deny (deploy,
+  release, prd, prod, publish) stays one with every list.
 
 A pull request's task carries the link of its page `url` (`agent_platform.weblinks`); the pull request's own `url` is
 its address at GitHub; a hub that joins no task names none.
@@ -498,6 +504,29 @@ def merge_rule_set(account: Account, args: Any) -> dict[str, Any]:
     return _rules_of(account.call("PUT", f"/v1/orgs/{segment(org)}/merge-rules", rule))
 
 
+def _releases_of(answer: dict[str, Any]) -> dict[str, Any]:
+    names, by, at = (answer.get(field, 0) for field in ("branches", "set_by", "set_at"))
+    listed = isinstance(names, list) and all(isinstance(name, str) for name in names) and isinstance(at, str)
+    if not (listed or (names is None and at is None)) or not (by is None or isinstance(by, str)):
+        raise unverified("response_invalid")
+    return {"branches": names, "set_by": by, "set_at": at}
+
+
+def release_branches(account: Account, org: str) -> dict[str, Any]:
+    """`repo release-branches show` (module docstring)."""
+    org = member_org(account, org)
+    return _releases_of(account.call("GET", f"/v1/orgs/{segment(org)}/release-branches"))
+
+
+def release_branches_set(account: Account, args: Any) -> dict[str, Any]:
+    """`repo release-branches set` (module docstring); the hub checks the names and the right."""
+    if bool(args.branch) == args.none:  # neither, or both: an empty list is only ever said
+        raise PlatformError("invalid_argument", argument="branch")
+    org = member_org(account, args.org)
+    body = {"branches": args.branch or []}
+    return _releases_of(account.call("PUT", f"/v1/orgs/{segment(org)}/release-branches", body))
+
+
 def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return overview(account, args)
 
@@ -635,3 +664,27 @@ def register(tree: Tree) -> None:
         choices=("on", "off"),
         help="whether an ignored test run must name its repair task or overrun (without: as stored)",
     )
+    releases = tree.group("release-branches", "the branches whose runs a session never re-runs", parent=group)
+    sub = tree.command(
+        releases,
+        "show",
+        lambda account, args, context: release_branches(account, args.org),
+        "the organization's release branches, whose runs a session never re-runs outside its own pull requests",
+        example="agent-platform repo release-branches show --org <org_id>",
+        words="release branch branches main master staging re-run rerun setting regel sitzung wiederholen",
+        then="agent-platform repo release-branches set --org <org_id> --branch <name>...",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        releases,
+        "set",
+        lambda account, args, context: release_branches_set(account, args),
+        "set the whole list of the organization's release branches (org admins); it counts with the next re-run",
+        writes=True,
+        example="agent-platform repo release-branches set --org <org_id> --branch main --branch staging",
+        words="release branch branches setzen ändern hinzufügen entfernen rerun set change add remove",
+        then="agent-platform repo release-branches show --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--branch", action="append", metavar="NAME", help="a branch, in any case (repeatable, at most 10)")
+    sub.add_argument("--none", action="store_true", help="an empty list: only names with a word of the hard deny stay")

@@ -11519,6 +11519,44 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/release-branches",
+      "name": "org-release-branches",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-release-branches.request.json",
+      "response": "api/org-release-branches.response.json",
+      "read_resource": "org.release_branches",
+      "streaming": false,
+      "owner": "ADR-3800"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/release-branches",
+      "name": "org-release-branches-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-release-branches-put.request.json",
+      "response": "api/org-release-branches-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-3800"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/person-acts",
       "name": "org-person-acts",
       "section": "4.5",

@@ -2298,6 +2298,14 @@
       "group": "org"
     },
     {
+      "action": "read.org.release_branches",
+      "group": "read"
+    },
+    {
+      "action": "org.release_branches",
+      "group": "org"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },

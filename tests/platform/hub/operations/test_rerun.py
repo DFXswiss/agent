@@ -2,8 +2,9 @@
 the run the device names (`rerun_target`) and the deliveries it keeps which run beside those of the task's own pull
 requests a session re-runs: any branch of the repository itself, no fork, no tag, no release to production, and nothing
 in a repository the hub coordinates. Every refusal answers its reason, also on a repetition. The decision is at most
-five statements, each by an index (ADR-1191); what proves a branch is `agent_hub.workflowruns.origin`
-(`tests/platform/hub/workflowruns/test_origin.py`)."""
+six statements, each by an index (ADR-1191). Which branches release is the organization's setting (amendment of
+2026-12-29, `tests/platform/hub/workflowruns/test_release_branches.py`); what proves a branch is
+`agent_hub.workflowruns.origin` (`tests/platform/hub/workflowruns/test_origin.py`)."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from agent_hub.http import timing
 from agent_hub.operations import rerun
 from agent_hub.operations.device_state import API
 from agent_hub.operations.rerun import RerunFacts
-from agent_hub.workflowruns import origin
+from agent_hub.workflowruns import origin, releasebranches
 from tests.platform.hub.conftest import HubDatabase, contracts_registry
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.operations.support import NO_IDENTITY, Ops
@@ -205,6 +206,41 @@ def test_a_release_after_another_run_is_refused_whatever_branch_github_names(ops
     assert reason == expected.get(branch, "release_workflow")
 
 
+@pytest.mark.parametrize(
+    ("names", "expected"),
+    [
+        (["main", "master", "staging", "trunk"], {"trunk": "release_branch", "main": "release_branch"}),
+        (["main", "staging"], {"master": None, "Staging": "release_branch", "production": "release_branch"}),
+        ([], {"main": None, "trunk": None, "release/1.2": "release_branch", "prod": "release_branch"}),
+        (None, {"main": "release_branch", "trunk": "release_branch", "develop": "release_branch"}),
+    ],
+)
+def test_the_release_branches_are_the_setting_of_the_organization(
+    ops: Ops, migrated_db: HubDatabase, names: list[str] | None, expected: dict[str, str | None]
+) -> None:
+    """Amendment of 2026-12-29: the names an admin set hold, in any case, and no name of the code beside them but the
+    words of the hard deny; without a row every branch is held. Red on the old state: a constant named three."""
+    if names is None:  # no right of the writer deletes a row
+        with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
+            owner.execute("DELETE FROM hub.org_release_branches WHERE org_id = %s", (ops.desk.org,))
+    else:
+        ops.desk.execute("UPDATE hub.org_release_branches SET branches = %s WHERE org_id = %s", names, ops.desk.org)
+    with ops.hub.pool.connection() as connection:
+        found = {}
+        for branch in expected:
+            named = RerunFacts.model_validate(facts(event="pull_request", branch=branch, workflow="tests.yml"))
+            found[branch] = rerun.decide(connection, rerun.TYPE, named, org=ops.desk.org, hooks=HOOKS)
+    assert found == expected
+
+
+def test_the_list_of_another_organization_holds_nothing_here(ops: Ops) -> None:
+    ops.desk.execute(
+        "INSERT INTO hub.org_release_branches (org_id, branches, set_at) VALUES (%s, %s, now())", new_id(), ["trunk"]
+    )
+    _body, answer = decide(ops, facts(event="pull_request", branch="trunk", workflow="tests.yml"))
+    assert answer == {"state": "accepted"}
+
+
 def test_a_webhook_never_compared_refuses_the_run_and_its_repetition(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     """The route names the webhooks the hub should compare, not those it did. Red on the old state: accepted."""
     seed(ops)
@@ -225,7 +261,10 @@ def test_only_a_coordinated_repository_of_the_organization_holds_the_run(ops: Op
     seed(ops, coordinated=case != "uncoordinated", listed=case != "unlisted")
     named = RerunFacts.model_validate(facts(repo=REPO, event="pull_request", workflow="tests.yml"))
     with ops.hub.pool.connection() as connection:
-        org = new_id() if case == "foreign" else ops.desk.org
+        org = ops.desk.org
+        if case == "foreign":
+            org = new_id()
+            connection.execute("INSERT INTO hub.org_release_branches (org_id, set_at) VALUES (%s, now())", (org,))
         assert rerun.decide(connection, rerun.TYPE, named, org=org, hooks=HOOKS) is None, case
 
 
@@ -265,6 +304,8 @@ def test_a_refusal_the_device_decided_names_no_facts(ops: Ops) -> None:
 
 
 DELIVERIES, RUNS, REPOSITORIES, GAPS = 60_000, 100_000, 2_000, 100_000
+ORGANIZATIONS = 50_000
+"""The organizations with their release branches beside the one of the run."""
 NEAR = 2_400
 """The deliveries around the run: half more than arrive in 15 minutes at the measured peak."""
 
@@ -276,7 +317,7 @@ def volume(ops: Ops, database: HubDatabase) -> None:
     name = OUTSIDE.lower()
     values = {"now": ops.hub.clock(), "org": ops.desk.org, "name": name, "owner": name.partition("/")[0]}
     values |= {"near": NEAR, "deliveries": DELIVERIES, "runs": RUNS, "repositories": REPOSITORIES, "github": GITHUB}
-    values |= {"gaps": GAPS}
+    values |= {"gaps": GAPS, "organizations": ORGANIZATIONS}
     with database.connect(database.owner_role, autocommit=True) as connection:
         connection.execute(
             "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private,"
@@ -320,8 +361,13 @@ def volume(ops: Ops, database: HubDatabase) -> None:
             " LATERAL (SELECT %(now)s - interval '1 hour' - n * interval '1 second' AS at) AS t",
             values,
         )
+        connection.execute(
+            "INSERT INTO hub.org_release_branches (org_id, set_at) SELECT gen_random_uuid(), %(now)s"
+            " FROM generate_series(1, %(organizations)s)",
+            values,
+        )
     mirror = ("hub.gh_repo", "hub.gh_workflow_run", "hub.github_delivery_raw")
-    quiet(database, "hub.core_repo", *mirror, "hub.gh_delivery_gap", "hub.gh_hook_health")
+    quiet(database, "hub.core_repo", *mirror, "hub.gh_delivery_gap", "hub.gh_hook_health", "hub.org_release_branches")
 
 
 @pytest.mark.timing
@@ -342,9 +388,9 @@ def test_every_statement_stays_below_100_ms_in_every_run(ops: Ops, migrated_db: 
     values = {"repo": OUTSIDE.lower(), "owner": OUTSIDE.lower().partition("/")[0], "github": GITHUB, "run": RUN}
     values |= {"branch": "develop", "since": since - origin.BEFORE, "until": since + origin.AFTER}
     values |= {"look": origin.LOOK, "most": origin.MOST + 1, "head": origin.HEAD, "listed": since + origin.LISTED}
-    values["hooks"] = HOOKS
+    values |= {"hooks": HOOKS, "org": ops.desk.org}
     names = ("REPOSITORY", "PUSH_RUN", "PUSHES", "COMPLETE")
-    statements = {name: getattr(origin, name) for name in names}
+    statements = {name: getattr(origin, name) for name in names} | {"BRANCHES": releasebranches.READ}
     over: dict[str, float] = {}
     with ops.hub.pool.connection() as connection:
         for name, sql in statements.items():
