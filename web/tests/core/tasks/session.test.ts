@@ -53,5 +53,11 @@ describe('AppSession and the task flows', () => {
     expect(await context.refreshLog('o')).toBe(true);
     await context.ingest('o', 'w', [{ scope_seq: 1, received_at: null, event: { header: {} } }]);
     expect(session.store.getState().events.w!.entries.get(1)!.status).toBe('unverifiable');
+    // a caller that asks for each entry gets it settled, never pending
+    const seen: unknown[] = [];
+    await context.ingest('o', 'w', [{ scope_seq: 2, received_at: null, event: { header: {} } }], (entry) =>
+      seen.push([entry.scopeSeq, entry.status]),
+    );
+    expect(seen).toEqual([[2, 'unverifiable']]);
   });
 });

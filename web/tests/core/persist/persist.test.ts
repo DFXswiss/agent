@@ -86,9 +86,9 @@ describe('persist', () => {
     expect(await persist.loadPlatformHead()).toBeNull();
     expect(await persist.loadCursors('o1')).toEqual({});
     await persist.saveSession(await session());
-    await persist.savePinned('o1', { founder: 'F', head: { seq: 3, hash: 'h3' } });
-    await persist.savePinned('o2', { founder: 'G', head: null });
-    await persist.savePlatformHead({ seq: 1, hash: 'p1' });
+    await persist.savePinned('o1', { founder: 'F', head: { seq: 3, hash: 'h3' } }, null);
+    await persist.savePinned('o2', { founder: 'G', head: null }, null);
+    await persist.savePlatformHead({ seq: 1, hash: 'p1' }, null);
     await persist.saveCursors('o1', { s1: 4 });
     expect(await persist.loadPinned('o1')).toEqual({ founder: 'F', head: { seq: 3, hash: 'h3' } });
     expect(await persist.loadPinned('o2')).toEqual({ founder: 'G', head: null });
@@ -106,25 +106,35 @@ describe('persist', () => {
     db.close();
   });
 
-  it('never sets a head back, also when two tabs save at the same time', async () => {
+  it('replaces only the head that was checked, also when two tabs save at the same time', async () => {
     const factory = new IDBFactory();
     const [one, two] = [await Persist.open(factory), await Persist.open(factory)];
-    const newer = { seq: 5, hash: 'h5' };
-    const older = { seq: 4, hash: 'h4' };
-    await Promise.all([one.savePlatformHead(newer), two.savePlatformHead(older)]);
-    expect(await one.loadPlatformHead()).toEqual(newer);
-    await Promise.all([
-      one.savePinned('o1', { founder: 'F', head: newer }),
-      two.savePinned('o1', { founder: 'F', head: older }),
+    const first = { seq: 4, hash: 'h4' };
+    const fork = { seq: 4, hash: 'other' };
+    // both tabs checked that nothing is stored: the first save stands, the second learns what stands there
+    expect(await Promise.all([one.savePlatformHead(first, null), two.savePlatformHead(fork, null)])).toEqual([
+      undefined,
+      first,
     ]);
-    expect(await two.loadPinned('o1')).toEqual({ founder: 'F', head: newer });
+    expect(await two.loadPlatformHead()).toEqual(first);
+    const next = { seq: 5, hash: 'h5' };
+    expect(await two.savePlatformHead(next, first)).toBeUndefined();
+    expect(await one.loadPlatformHead()).toEqual(next);
+    const pin = { founder: 'F', head: first };
+    expect(
+      await Promise.all([one.savePinned('o1', pin, null), two.savePinned('o1', { founder: 'F', head: fork }, null)]),
+    ).toEqual([undefined, pin]);
+    // the same head of another founder is another pin
+    expect(await two.savePinned('o1', { founder: 'F', head: next }, { founder: 'G', head: first })).toEqual(pin);
+    expect(await two.savePinned('o1', { founder: 'F', head: next }, pin)).toBeUndefined();
+    expect(await one.loadPinned('o1')).toEqual({ founder: 'F', head: next });
     // a malformed value counts as absent and is replaced
     await raw(factory, 'platform', 'current', { seq: 9 });
     await raw(factory, 'heads', 'o1', 'text');
-    await one.savePlatformHead(older);
-    await one.savePinned('o1', { founder: 'F', head: older });
-    expect(await two.loadPlatformHead()).toEqual(older);
-    expect(await two.loadPinned('o1')).toEqual({ founder: 'F', head: older });
+    expect(await one.savePlatformHead(first, next)).toBeUndefined();
+    expect(await one.savePinned('o1', pin, null)).toBeUndefined();
+    expect(await two.loadPlatformHead()).toEqual(first);
+    expect(await two.loadPinned('o1')).toEqual(pin);
   });
 
   it('treats malformed stored values as absent', async () => {

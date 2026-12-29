@@ -816,6 +816,7 @@ open, it is recorded here; the sections above stay as accepted.
    Within `MOVE_COOLDOWN` (30 minutes) of the
    released session's end, a follow-up still counts as part of the move: it goes to the stored target first, else the
    next device with room, else the scheduler.
+   When the hub chose the task's program again for it ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), amendment of 2026-12-29), the scheduler places it.
    Later the scheduler places it as before.
    `task.moved` is written at the
    end of every released session: with the device of the next session when the end creates one, else with the stored

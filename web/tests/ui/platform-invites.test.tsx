@@ -1,7 +1,7 @@
 // U-WEB-ui-platform-invites (screen): the route only for verified inviters (loading, not available), the category
 // "Platform" of the main navigation and its sub-navigation only for inviters (ADR-765), creating an invitation shown once (the same ID again after a failure), the list with every state
 // and the revocation – in jsdom against the org world of tests/core/org/world.ts.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../src/core/encoding/time';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
@@ -188,9 +188,34 @@ describe('platform invitations', () => {
     );
     const empty = await orgWorld();
     inviter(empty, true);
-    empty.client.on('GET /v1/platform/invites', () => ({ invites: [] }));
+    empty.client.on('GET /v1/platform/invites', () => ({ invites: [], next_before: null, total: 0 }));
     mount(empty, at, '/platform/invites');
     await waitFor(() => expect(screen.getByTestId('platform-invites.list.empty')).toBeVisible());
+  });
+
+  it('waits on the list page for the platform log, and tells a failed read from an empty list', async () => {
+    const waiting = await orgWorld({ noPlatform: true });
+    mount(waiting, all, '/platform/invites/all');
+    expect(screen.getByTestId('platform-invites.loading')).toBeVisible();
+    expect(waiting.client.of('GET /v1/platform/invites')).toHaveLength(0);
+    cleanup();
+    const failing = await orgWorld();
+    inviter(failing, true);
+    failing.client.on('GET /v1/platform/invites', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(failing, all, '/platform/invites/all');
+    expect(await screen.findByTestId('platform-invites.list.error')).toHaveAttribute('data-code', 'unavailable');
+    // neither still loading nor empty
+    expect(screen.queryByTestId('lists.loading')).toBeNull();
+    expect(screen.queryByTestId('platform-invites.list.empty')).toBeNull();
+    cleanup();
+    const empty = await orgWorld();
+    inviter(empty, true);
+    empty.client.on('GET /v1/platform/invites', () => ({ invites: [], next_before: null, total: 0 }));
+    mount(empty, all, '/platform/invites/all');
+    expect(await screen.findByTestId('platform-invites.list.empty')).toBeVisible();
+    expect(screen.queryByTestId('platform-invites.list.error')).toBeNull();
   });
 
   it('asks for the ten newest and names the total of the hub in its one link', async () => {

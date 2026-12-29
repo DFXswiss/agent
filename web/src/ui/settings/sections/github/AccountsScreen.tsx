@@ -8,7 +8,7 @@ import { FullListPage } from '../../../calm/FullListPage';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useI18n } from '../../../i18n';
 import { useListSorts } from '../../../screens/task/work/sorts';
-import { ACCOUNTS_PAGE } from './identities';
+import { ACCOUNTS_PAGE, identityKey } from './identities';
 import { NotMovedAll } from './NotMovedAll';
 import {
   NOT_MOVED_LIST,
@@ -16,7 +16,6 @@ import {
   ownAttributes,
   OwnDialog,
   type OwnItem,
-  ownKey,
   OwnLoadFailed,
   OwnNotices,
   useOwnAccounts,
@@ -34,7 +33,7 @@ function EveryAccount() {
   const { t } = useI18n();
   const accounts = useOwnAccounts(ACCOUNTS_PAGE);
   const { known, error, items, list, failed, notMoved } = accounts;
-  const sorts = useListSorts(items, ownKey, { given: 'newest', back: true, name: labelOf });
+  const sorts = useListSorts(items, identityKey, { given: 'newest', back: true, name: labelOf });
   return (
     <>
       <FullListPage<OwnItem>
@@ -50,7 +49,7 @@ function EveryAccount() {
           ),
         })}
         items={items}
-        getKey={ownKey}
+        getKey={identityKey}
         Row={OwnAccountRow}
         rowAttributes={ownAttributes}
         text={labelOf}

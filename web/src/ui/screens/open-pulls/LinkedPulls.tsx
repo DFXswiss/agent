@@ -43,8 +43,9 @@ export function usePreviewQueries(
     open: {
       ...base,
       sort: linkSort(sort),
-      kept: values.state ?? '',
-      auto: values.auto ?? '',
+      // the address names every key of the filters ('' for one that is not set)
+      kept: values.state!,
+      auto: values.auto!,
       // the hub answers its numbers per person with every read of the open list: never those of everybody
       people: OVERVIEW_LIMIT,
     },

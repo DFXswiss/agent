@@ -1297,7 +1297,9 @@ async def on_purge(context: Any, owner: str, credential_kind: str, record: str |
     The listener may run inside the renewal of one session (a fetch of its `target` purged the record): that session
     is decided under the lock its renewal holds, and no other session's lock is taken while it is held - each other
     session is left to a task of its own (`Provisions.later`), which takes that session's lock alone once it is free
-    and decides it the same way, so no purge is lost and no two renewals wait for each other.
+    and decides it the same way, so no purge is lost and no two renewals wait for each other. The same while a refresh
+    of the pool runs (`Pool.refreshing`): the read of a shared record may purge one, and a renewal waits for the pool
+    under its session's lock.
 
     Each session's decision stands alone: one that fails (a store error) is kept as that session's obligation
     (`Provisions.purges`, bound to the purged record) and the next session is still decided or left to its task; a list
@@ -1335,13 +1337,14 @@ async def _purge_listed(
     context: Any, env: SessionEnv, session: LocalSession, owner: str, found: tuple[str, str], *, record: str | None
 ) -> None:
     """One listed session of `on_purge`: passed by when its gateway cannot hold a credential of `owner` and no renewal
-    of it runs, left to a task of its own (`_later`) when the listener holds another session's lock, else decided
-    here (`_purge_one`)."""
+    of it runs, left to a task of its own (`_later`) when the listener holds another session's lock or a refresh of the
+    pool runs, whose read may have called it, else decided here (`_purge_one`)."""
     held, inside = provisions(context), _HELD.get()
     own = session.id in inside
     if not own and not held.lock(session.id).locked() and not await _holds(env, session, owner):
         return
-    if inside and not own:
+    pool = operator.pool_for(context)
+    if (inside or (pool is not None and pool.refreshing.locked())) and not own:
         _later(context, env, session, owner, found, purged=record)
         return
     await _purge_one(context, env, session, owner, found, record=record)
@@ -1356,8 +1359,9 @@ def _later(
     *,
     purged: str | None = None,
 ) -> None:
-    """The purge of `session`, left by a listener that holds another session's lock, to a task of its own - started
-    in a fresh context, so it does not inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself.
+    """The purge of `session`, left to a task of its own by a listener that holds another session's lock or runs beside
+    a refresh of the pool, which may be waiting for it (`_purge_listed`) - started in a fresh context, so it does not
+    inherit the listener's held locks (`_HELD`) and takes `session`'s lock itself.
     A task that fails before it decided the session (a store error, for example) leaves the purge as an obligation of
     the session (`Provisions.purges`): the cache deleted the record already and calls no listener for it again, so the
     next `refresh_all` decides it under the session's lock (`retry_purges`, Review 2 of #2266, finding 9). The purge is

@@ -97,9 +97,9 @@ The page names one reason at a time; each entry begins with the words of the pag
 For a person whose GitHub account may merge into `main`, each of these reasons but a conflict, a missing deploy target, a missing proposal and missing facts is a condition to confirm (section 3a).
 
 - No section "Release to production": the person has no live release grant of `dfxswiss/agent` into `main`, or no write access, in any workgroup.
-  A merge manager gives the grant in the workgroup's settings.
+  An admin or a merge manager gives the grant in the workgroup's settings.
 - "This workgroup has no deploy target": the grant is in another workgroup than the target `agent-core/agent-hub`.
-  A merge manager gives the grant in the workgroup of the target.
+  An admin or a merge manager gives the grant in the workgroup of the target.
 - "The target has not proposed a release of this pull request yet": the device proposes by itself within minutes; when it does not, an operator looks at the device.
 - "The hub has not read the checks of this commit yet" for longer than two minutes: the hub's reader is behind; its log names the pull request (`pulls.facts` late), and an operator looks at the reader.
 - "Checks of this commit did not pass; only an admin of this organization on the platform may release anyway": what a person who is no administrator reads for every check that is not green, also for one that still runs or has not run.

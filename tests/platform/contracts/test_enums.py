@@ -689,8 +689,8 @@ ADR1660_AUDIT = "workgroup.merge_grant workgroup.merge_grant_revoke org.merge_fr
 """An admin sets or revokes a merge grant or freezes the organization's merges, and a merge request changes its state
 (ADR-1660, contracts/changes/ADR-1660.md)."""
 MERGE_MANAGER_AUDIT = "org.merge_manager org.merge_manager_end"
-"""An admin appoints or ends a merge manager, who alone sets merge grants and freezes merges (ADR-1660, owner decision
-of 2026-12-18, contracts/changes/ADR-1660.md)."""
+"""An admin appoints or ends a merge manager, who sets merge grants and freezes merges as every admin does (ADR-1660,
+owner decisions of 2026-12-18 and 2026-12-29, contracts/changes/ADR-1660.md)."""
 RELEASE_APPROVAL_AUDIT = "pr.release_approval pr.release_exception"
 """A release request of DFXswiss/agent got a verified approval, was ordered by the second one or was voided, or its
 approval excepted the open checks of exactly its head (ADR-1821, contracts/changes/ADR-1821.md)."""

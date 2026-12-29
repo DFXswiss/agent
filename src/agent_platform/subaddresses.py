@@ -636,10 +636,12 @@ def store_missing(
 ) -> list[str]:
     """Stores the address `email`, the one the hub keeps beside the caller's own record in the state `opened`, where it
     is still missing by its `entry`: for the owner (`owner_due`, or none stored) and for each organization of the caller
-    without one. One that is stored already is never written over, so a login that is refused afterwards leaves the
-    record as it was. Returned are the organizations left out (`store_sealed`)."""
+    without a current one: none is stored, or the hub names it due because the stored one is of an older epoch. A
+    current one is never written over, so a login that is refused afterwards leaves the record as it was. Returned are
+    the organizations left out (`store_sealed`)."""
     due = entry.get("owner_due") is True or not isinstance(entry.get("address"), dict)
     held = {str(item["org_id"]) for item in entry["sealed"] if isinstance(item, dict) and "org_id" in item}
+    held -= {str(org) for org in entry["due"]}
     own = owner_field(record, email) if due else None
     return store_sealed(account, record.record_id, opened, email, own, held=held)
 
@@ -735,16 +737,24 @@ def add_stored(error: PlatformError, **fields: Any) -> bool:
 def _left_out(account: Any, record_id: str, opened: tuple[int, str], email: str, orgs: list[str]) -> dict[str, str]:
     """Stores the address for `orgs` (`_put`) and returns each one that did not get it with its own cause: the code of
     the refused request that named it, of the log that cannot be read, of the address that cannot be sealed, or
-    `no_key`. Nothing is raised, because the record itself is stored."""
-    try:
-        items, unread = _sealed(account, Opener(account), record_id, email, orgs)
-    except CryptoError as error:
-        return dict.fromkeys(orgs, error.code)
+    `no_key`. The address is sealed for each on its own, so one it cannot be sealed for never costs another one its
+    address or its cause. Nothing is raised, because the record itself is stored."""
+    opener = Opener(account)
+    items: list[dict[str, Any]] = []
+    causes: dict[str, str] = {}
+    for org in orgs:
+        try:
+            found, unread = _sealed(account, opener, record_id, email, [org])
+        except CryptoError as error:
+            causes[org] = error.code
+            continue
+        items += found
+        causes.update(unread)
     stored, refused = _put(account, record_id, opened, items, None) if items else ({}, None)
     if refused is not None:
-        unread.update(dict.fromkeys(refused["orgs"], _put_code(refused)))
+        causes.update(dict.fromkeys(refused["orgs"], _put_code(refused)))
     done = set(stored.get("orgs", []))
-    return {org: unread.get(org, "no_key") for org in orgs if org not in done}
+    return {org: causes.get(org, "no_key") for org in orgs if org not in done}
 
 
 def _still_due(account: Any, record_id: str) -> set[str] | None:

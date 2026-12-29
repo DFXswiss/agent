@@ -243,7 +243,7 @@ context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uu
   released_at:time
 credential: credentials | id:uuid owner_id:uuid kind:code version:number epoch:number header_text:json
   ct:bytes@ciphertext sig:bytes updated_at:time owner_kind:code created_at:time is_primary:flag
-  address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes
+  address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes ended_version:number
 credential_notice: credentials | device_id:uuid owner_id:uuid kind:code changed_at:time
 central_credential: credentials | id:uuid owner_id:uuid kind:code version:number header_text:json
   ct:bytes@ciphertext sig:bytes recipients:codes created_at:time updated_at:time removed_at:time
@@ -647,6 +647,9 @@ core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
 core_head_light: corepulls | repo_id:uuid head_sha:code org_id:uuid number:number workflows:clear state:code
   description:clear target_url:clear run_id:number posted_at:time tries:number next_at:time failure:code
+  form:code check_run_id:number
+core_head_write: corepulls | operation_id:uuid org_id:uuid task_id:uuid repo_id:uuid branch:clear head_sha:code
+  before_sha:code created:flag boundaries:codes at:time
 core_list: corelists | org_id:uuid repo_id:uuid branch:clear list:code path:clear seen_sha:code seen_at:time
   failed_at:time blob_sha:code written_at:time refused_sha:code refused:code asked_at:time
 core_list_row: corelists | org_id:uuid repo_id:uuid branch:clear list:code entry:clear state:code at:time
@@ -699,6 +702,8 @@ core_repo: corepulls | id:uuid org_id:uuid full_name:code alias:code github_id:n
 core_review: corepulls | id:uuid org_id:uuid repo_id:uuid number:number comment_id:number run:number head_sha:code
   result:code defects:number author:clear at:time read_at:time model:word model_read:flag blocks_merge:flag
   record_id:uuid
+core_run_check: corepulls | repo_id:uuid run_id:number org_id:uuid head_sha:code attempt:number name:clear
+  check_run_id:number state:code conclusion:code posted_at:time tries:number next_at:time failure:code
 core_skip: corelists | org_id:uuid repo_id:uuid path:clear line:number kind:code gone_at:time
 core_skip_read: corelists | org_id:uuid repo_id:uuid branch:clear started_at:time head_sha:code markers:number
   read_at:time failed_at:time failure:code
@@ -790,7 +795,7 @@ gh_total: webhooks | figure:code label:code name:code count:number
 gh_workflow_run: webhooks | id:number repository_id:number head_sha:code attempt:number workflow_file:clear
   check_suite_id:number status:code conclusion:code linked_numbers:numbers created_at:time fact_digest:bytes seq:number
   as_of:time written_at:time source:code owner:code event:code head_branch:clear head_repository_id:number
-  linked_head_sha:code linked_base_sha:code
+  linked_head_sha:code linked_base_sha:code workflow_name:clear
 github_app_word: webhooks | device_id:uuid slug:code events:codes received_at:time
 github_budget_count: metrics | identity:code resource:code minute:time rate_limit:number remaining_min:number
   counted_write:number counted_read:number counted_background:number held_write:number held_read:number
@@ -883,6 +888,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   actor_kind:code actor_id:uuid origin:code grant_id:uuid order_id:uuid policy_version:code idempotency_key:code
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
+  owner_exempt:flag
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number

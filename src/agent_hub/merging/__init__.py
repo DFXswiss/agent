@@ -1,7 +1,7 @@
 """Merge requests, merge grants, the merge freeze and the hub's single merge executor (ADR-1660).
 
-- `grants`: deny by default - a grant of an admin names one person, one repository and one base; a release base needs a
-  release grant of its own.
+- `grants`: deny by default - a grant names one person, one repository and one base; a release base needs a release
+  grant of its own, and an active admin needs none into any other branch.
 - `requests`: one pinned merge (organization, workgroup, repository, number, base, head, actor, grant, policy version),
   idempotent per actor and key, at most one live request per pull request; `enqueue_automatic` for the hub's own paths.
 - `pages`: the pages and totals of the lists of grants, requests and managers.

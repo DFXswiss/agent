@@ -361,6 +361,43 @@ it('asks the first program alone while the hub has no second one', async () => {
   expect(screen.queryByTestId('subadd.program.openai')).toBeNull();
 });
 
+describe('the fields only a parallel device takes', () => {
+  const DEVICES = 'GET /v1/me/devices';
+
+  it('are not offered while the devices cannot be read, and the plain login is', async () => {
+    const { t } = await page();
+    t.client.on(DEVICES, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    await waitFor(() => expect(t.client.of(DEVICES).length).toBeGreaterThan(0));
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    expect(screen.queryByTestId('subadd.mailbox')).toBeNull();
+    expect(screen.queryByTestId('subadd.orgs')).toBeNull();
+    expect(screen.getByTestId('subadd.start')).toBeEnabled();
+  });
+
+  it('stay for the provider chosen now when the read for the one before fails late', async () => {
+    const { t } = await page();
+    features(t, BOTH);
+    const config = { models: {}, defaults: {}, features: { multi_agent: true } } as unknown as PlatformConfig;
+    act(() => setConfig(t.store, config));
+    const answer = t.client.routes.get(DEVICES)!;
+    let fail: (error: HubError) => void = () => undefined;
+    const add = await screen.findByTestId('submanage.add');
+    t.client.on(DEVICES, () => new Promise((_, reject) => (fail = reject)));
+    const before = t.client.of(DEVICES).length;
+    fireEvent.click(add);
+    await waitFor(() => expect(t.client.of(DEVICES).length).toBeGreaterThan(before));
+    expect(screen.queryByTestId('subadd.mailbox')).toBeNull();
+    t.client.on(DEVICES, answer);
+    fireEvent.click(screen.getByTestId('subadd.program.openai'));
+    expect(await screen.findByTestId('subadd.mailbox')).toBeVisible();
+    await act(async () => fail(new HubError('unavailable', 503)));
+    expect(screen.getByTestId('subadd.mailbox')).toBeVisible();
+  });
+});
+
 describe.each(PROGRAMS)('a new subscription and the address of its account, ADR-1892 section 6e (%s)', (program) => {
   const { id: ui, base } = OF[program];
 
@@ -477,7 +514,8 @@ describe('adding several subscriptions', () => {
     expect(entries()).toHaveLength(12);
     expect(add).toBeEnabled();
     expect(screen.queryByTestId('subbatch.most')).toBeNull();
-    several(MAX_BATCH);
+    // two clicks more than there is room, before the page could disable the button: they add nothing
+    several(MAX_BATCH + 2);
     expect(entries()).toHaveLength(MAX_BATCH);
     expect(add).toBeDisabled();
     expect(screen.getByTestId('subbatch.most')).toHaveTextContent(String(MAX_BATCH));
@@ -586,6 +624,50 @@ describe('adding several subscriptions', () => {
     ]);
     const named = await screen.findAllByTestId('subbatch.provider');
     expect(named.map((found) => found.dataset.provider)).toEqual(PROGRAMS);
+  }, 20_000);
+
+  it('starts nothing while a name holds a character no label may have', async () => {
+    await page();
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    const start = screen.getByTestId('subbatch.start');
+    expect(start).toBeEnabled();
+    row(1, 'Two\u0007');
+    expect(start).toBeDisabled();
+    row(1, 'Two');
+    expect(start).toBeEnabled();
+  });
+
+  it('titles a row without a name by the address it was given, and by its ID without any', async () => {
+    const { d } = await page();
+    fireEvent.click(await screen.findByTestId('submanage.add-several'));
+    fireEvent.click(screen.getByTestId('subbatch.add-row'));
+    fireEvent.click(screen.getByTestId('subbatch.entry.0.automatic'));
+    type('subbatch.entry.0.email', 'one@example.com');
+    fillMailbox('subbatch.entry.1.mailbox');
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(3), { timeout: 8000 });
+    const ids = await Promise.all([0, 1, 2].map((index) => opensNew(d, index)));
+    const title = async (id: string) =>
+      within(await screen.findByTestId(`subbatch.row.${id}`)).getByRole('heading', { level: 4 }).textContent;
+    expect(await Promise.all(ids.map(title))).toEqual(['one@example.com', MAILBOX.email, ids[2]]);
+  }, 20_000);
+
+  it('logs every row in with the first provider once the hub has the second one no more', async () => {
+    const { t, d } = await formOf('openai', 'subbatch');
+    row(0, 'One');
+    row(1, 'Two');
+    const config = { models: {}, defaults: {}, features: { multi_agent: false } } as unknown as PlatformConfig;
+    act(() => setConfig(t.store, config));
+    expect(screen.queryByTestId('subbatch.entry.0.program.openai')).toBeNull();
+    fireEvent.click(screen.getByTestId('subbatch.start'));
+    await waitFor(() => expect(d.sent).toHaveLength(2), { timeout: 4000 });
+    const sent = await Promise.all([d.opened(0), d.opened(1)]);
+    expect(sent.map((item) => [item.name, item.kind])).toEqual([
+      ['One', undefined],
+      ['Two', undefined],
+    ]);
+    const named = await screen.findAllByTestId('subbatch.provider');
+    expect(named.map((found) => found.dataset.provider)).toEqual(['claude', 'claude']);
   }, 20_000);
 
   it('starts none of the logins while one of the chosen providers has no device', async () => {

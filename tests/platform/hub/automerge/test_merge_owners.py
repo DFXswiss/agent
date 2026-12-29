@@ -3,8 +3,9 @@ hub merges a finished pull request of a merge owner of the organization at once 
 without a task, from the owner's own confirmed GitHub account - without the holds `not_admin`, `not_eligible` and
 `protected_path`; everything else still holds it, and everybody else, another admin too, keeps the rules of before. A
 pull request of an owner that no task links is ordered by the hub's own pass, again only after a refusal that passes,
-and why it waits is audited. A push of anybody else's task makes a pull request nobody's. The setting is read by every
-member and changed by an admin, never by a session.
+and why it waits is audited. A push of anybody else's task makes a pull request nobody's, and only a present head that
+a recorded push of the owner's task published counts (`named` records one, ADR-695, addendum of 2026-12-29). The
+setting is read by every member and changed by an admin, never by a session.
 
 Red on the old state: no setting, no fact `from_owner`; an admin's pull request that changed a protected path waited for
 a person, and a pull request without a link was never decided by itself (#3810, #3790, #3772, #3755)."""
@@ -74,8 +75,9 @@ def creator(checkpoints: Checkpoints) -> str:
     return str(person)
 
 
-def named(checkpoints: Checkpoints, person: str, *, ended: bool = False) -> None:
-    """`person` is a merge owner of the desk's organization, or was one (`ended`), as an admin's save stores it."""
+def named(checkpoints: Checkpoints, person: str, *, ended: bool = False, proved: bool = True) -> None:
+    """`person` is a merge owner of the desk's organization, or was one (`ended`), as an admin's save stores it; with
+    `proved` a recorded push of a task of that person published the scene's present head (`proof`)."""
     desk = checkpoints.outbox.desk
     desk.execute(
         "INSERT INTO hub.org_merge_owner (org_id, person_id, set_by, set_at, ended_at)"
@@ -85,6 +87,44 @@ def named(checkpoints: Checkpoints, person: str, *, ended: bool = False) -> None
         checkpoints.scene.admin.id,
         ended,
     )
+    if proved:
+        proof(checkpoints, person)
+
+
+def proof(checkpoints: Checkpoints, person: str, *, number: int = NUMBER) -> str:
+    """A push of a task of `person` - its task of the pull request, else a new one - created the branch at the present
+    head of the pull request `number`, as the hub keeps it from the push's `succeeded` transition
+    (`hub.core_head_write`, no boundaries: every commit besides the default branch is the task's, `owners.HEAD_OWN`);
+    the task."""
+    desk = checkpoints.outbox.desk
+    found = desk.rows(
+        "SELECT t.id::text FROM hub.core_pull_task ct JOIN hub.task t ON t.id = ct.task_id"
+        " WHERE ct.number = %s AND t.owner_id = %s ORDER BY t.id LIMIT 1",
+        number,
+        person,
+    )
+    if found:
+        task = str(found[0][0])
+    else:
+        task = str(uuid7())
+        desk.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'working', now(), now(), now())",
+            task,
+            desk.org,
+            desk.wg,
+            person,
+        )
+    desk.execute(
+        "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, created,"
+        " boundaries, at)"
+        " SELECT %s, %s, %s, repo_id, head, head_sha, true, '{}', created_at FROM hub.core_pull WHERE number = %s",
+        str(uuid7()),
+        desk.org,
+        task,
+        number,
+    )
+    return task
 
 
 def again() -> None:

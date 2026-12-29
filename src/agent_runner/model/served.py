@@ -26,7 +26,8 @@ this device saw. `of_request` reads a `usage` record with it:
   access before (an API key of its owner), so the record is not known: the hub would else count the request for the
   subscription. One that never held anything but a token file ran on nothing else;
 - no field: an older guest or relay, or a request nothing was sent for. The session's record counts while it held
-  exactly one and never an access without one; otherwise none is named and nothing is guessed.
+  exactly one and never an access without one; otherwise none is named and nothing is guessed. In the relay form none
+  is named at all, because the relay may have followed an order this device does not know yet.
 
 Where the record is not known although a subscription may have served the request, the item says so towards a hub that
 takes it (`UNKNOWN_FIELD`, `takes_unknown`), so the hub stores no access kind it cannot know.
@@ -207,6 +208,8 @@ def attributed(body: Mapping[str, Any], held: list[str] | None, access: str | No
             return None, False
         whole = held is not None and UNKNOWN not in held and RELAY not in held
         return (None, False) if whole and held is not None and record not in held else (record, True)
+    if RELAY in (held or ()):  # the relay may be ahead of this device; the platform's own access never changes in place
+        return None, access == "platform" and names <= {NONE}
     if len(names) == 1:
         [only] = names
         if only != UNKNOWN:

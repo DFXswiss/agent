@@ -1642,6 +1642,37 @@ def test_two_renewals_whose_purges_name_each_other_never_wait_for_each_other(mon
     assert access.provisions(context).stamps == {"s1": own, "s2": own}  # neither renewal installed after its purge
 
 
+def test_a_purge_inside_a_refresh_of_the_pool_waits_for_no_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refresh of the pool reads a deleted record, and a renewal that holds the lock of `s1` waits for that very
+    refresh: the listener leaves `s1` to a task of its own, so both end, and `s1` is withdrawn after its renewal."""
+    from agent_runner.model import gateways, operator  # noqa: PLC0415
+
+    own = access.Stamp(access="subscription", owner_id=OWNER, version=5)
+    context, done = _purge_world(monkeypatch, own, sessions=[_Live("s1", OWNER)])
+    pool = operator.Pool()
+    setattr(context, operator.ATTRIBUTE, pool)
+    monkeypatch.setattr(gateways, "_line", lambda *_args: None)
+
+    async def scene() -> None:
+        renewing = asyncio.Event()
+
+        async def renewal() -> None:
+            async with gateways.session_lock(context, "s1"):
+                renewing.set()
+                async with pool.refreshing:
+                    assert done == []
+
+        async with pool.refreshing:
+            waiting = asyncio.create_task(renewal())
+            await renewing.wait()
+            await gateways.on_purge(context, OWNER, KIND_SUB)
+        await waiting
+        await asyncio.gather(*access.provisions(context).later)
+
+    asyncio.run(asyncio.wait_for(scene(), timeout=5))
+    assert done == [("s1", "credential_deleted")]
+
+
 def test_a_purge_left_to_a_task_that_fails_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
     """A purge left to a task of its own (`gateways._later`) that fails is logged (`purge_failed`), leaves
     `Provisions.later` and stays in `Provisions.purges`; one that succeeds leaves `later` as well."""

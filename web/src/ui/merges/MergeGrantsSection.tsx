@@ -1,10 +1,10 @@
 // The merge grants of a workgroup and the merge freeze of its organization (ADR-1660 sections 1 and 6;
 // contracts/changes/HUB-MERGE-REQUESTS.md): a section of the workgroup's settings, shown only while the hub has the
 // switch `merge_requests` on. Every reader sees whose word lets the hub merge which repository into which base, and
-// whether merges are frozen; nothing is granted by a role or by GitHub.
+// whether merges are frozen; an admin of the organization needs no grant for a base that is no release branch.
 //
-// Setting and revoking a grant and freezing merges is the right of a merge manager of the organization, a dedicated
-// right an admin gives and ends (the owner's decision of 2026-12-18, amending ADR-1660; `MergeManagersSection`): the
+// Setting and revoking a grant and freezing merges is the right of every admin and of a merge manager of the
+// organization (the owner's decisions of 2026-12-18 and 2026-12-29, amending ADR-1660; `MergeManagersSection`): the
 // controls are shown when the hub says so (`can_manage` of the grants and of the freeze), never by a role the browser
 // reads itself, and the hub refuses everyone else with the reason `not_merge_manager`, shown in words.
 // A grant for a release base (`staging`, `main`) is a release grant, said so beside the form.

@@ -8,6 +8,7 @@ ADR-027 section 2: additive, on top of [SUBSCRIPTION-LOGOUT-SAID](SUBSCRIPTION-L
 - `PUT /v1/subscriptions/{id}` takes the optional field `logout` with the one value `true`: the new version of the subscription holds no login any more.
   The hub then continues no waiting task, neither the owner's nor a hosted orchestrator of the owning organization, whoever the record's `use` names.
   It ends no used-up mark and no block, as before.
+  It keeps the version that ended the login, as for the write by kind.
 - The field is `400 params_invalid` with `expected_version` 0 and with `same_login`.
 - `address` keeps its meaning with it: it names the account anew.
 - Without `logout` and without `same_login` a new version stays a login, as before.

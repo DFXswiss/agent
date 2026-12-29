@@ -10,8 +10,9 @@ import type { EventEntry } from '../../src/core/store/slices/events';
 import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { orgBoard, taskBoard, wgBoard } from '../../src/core/whiteboards/location';
+import { boardPath, orgBoard, taskBoard, wgBoard } from '../../src/core/whiteboards/location';
 import { BoardScreen } from '../../src/ui/screens/task/BoardScreen';
+import { VersionsScreen } from '../../src/ui/screens/whiteboard/VersionsScreen';
 import { WhiteboardScreen } from '../../src/ui/screens/whiteboard/WhiteboardScreen';
 import { WhiteboardTab } from '../../src/ui/task-tabs/whiteboard/WhiteboardTab';
 import { Time } from '../../src/ui/whiteboard/Time';
@@ -224,6 +225,18 @@ describe('org board', () => {
     expect(neutral[2]).toHaveTextContent('Unverifiable item (error code: author_not_writer)');
     expect(board.level).toBe('org');
   });
+
+  it('names the number of the entries as the hub counts them, and no exact one beyond its bound', async () => {
+    const w = await boardWorld();
+    let total = 3;
+    w.client.on('GET /v1/whiteboards', () => ({ entries: [], next_before: null, total }));
+    mount(w, ROUTES, `/o/${w.org}/whiteboard`);
+    expect(await screen.findByTestId('whiteboard.count')).toHaveTextContent(/^3$/);
+    cleanup();
+    total = 10_001;
+    mount(w, ROUTES, `/o/${w.org}/whiteboard`);
+    await waitFor(() => expect(screen.getByTestId('whiteboard.count')).toHaveTextContent(/^more than 10,000$/));
+  });
 });
 
 describe('workgroup screen', () => {
@@ -258,6 +271,44 @@ describe('workgroup screen', () => {
       })),
     );
     expect(await screen.findByTestId('whiteboard.loading')).toBeInTheDocument();
+  });
+});
+
+describe('the page of the versions of an entry', () => {
+  const VERSIONS = [
+    { path: '/o/:org/whiteboard/:entry/history', element: <VersionsScreen /> },
+    { path: '/o/:org/w/:wg/whiteboard/:entry/history', element: <VersionsScreen /> },
+  ];
+
+  it('shows them of an entry of the organization and of a workgroup, each with the way back to its board', async () => {
+    const w = await boardWorld({ member: true });
+    for (const board of [orgBoard(w.org), wgBoard(w.org, w.research)]) {
+      const entry = await entryId(board.level);
+      const created = await boardEvent(w, board, 'whiteboard.entry', entry, { level: board.level, text: 'First' });
+      const events = await deliver(w, board, [created]);
+      w.client.on(`GET /v1/whiteboards/${entry}/history`, () => ({ events, next_before: null, total: 1 }));
+      mount(w, VERSIONS, `${boardPath(board)}/${entry}/history`);
+      const version = await screen.findByTestId('whiteboard.history.version');
+      expect(within(version).getByTestId('whiteboard.history.action')).toHaveTextContent('Created');
+      expect(screen.getByTestId('whiteboard.versions.back')).toHaveAttribute('href', boardPath(board));
+      await waitFor(() => expect(w.client.of(`GET /v1/whiteboards/${entry}/history`)).toHaveLength(1));
+      cleanup();
+    }
+  });
+
+  it('is not found on a board without read access and loading without a verified log, and reads nothing', async () => {
+    const w = await boardWorld({ member: true });
+    const entry = await entryId('elsewhere');
+    mount(w, VERSIONS, `/o/${w.org}/w/0190f000-0000-7000-8000-00000000abcd/whiteboard/${entry}/history`);
+    expect(await screen.findByTestId('whiteboard.not-found')).toHaveTextContent('This whiteboard was not found.');
+    act(() =>
+      w.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [w.org]: { ...orgEntry(orgs, w.org), log: null } },
+      })),
+    );
+    expect(await screen.findByTestId('whiteboard.loading')).toHaveTextContent('Loading the whiteboard…');
+    expect(w.client.of(`GET /v1/whiteboards/${entry}/history`)).toEqual([]);
   });
 });
 

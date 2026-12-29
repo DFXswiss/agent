@@ -8,6 +8,9 @@ Changed by [ADR-2775](2775-caches-of-the-light-checks-and-the-budget-of-the-even
 Changed by the [amendment of 2026-12-27 in ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early): the part `platform` of `platform-pr-check` posts the statuses `heavy results check` and `response times check`, also for a push to `develop`.
 Changed by [ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result": a push to `develop` posts the status `light checks of develop`, `pending` by the release automation and again by the part `platform` when a run starts, and its result by the job `check`.
 A newer head of `develop` cancels the runs of older heads (the later addendum there); the status of such a head stays `pending` or ends `error`, unless its result was stored before.
+Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): no step posts `pending` for a run any more, the gate posts nothing before a dispatch, and the hub shows each dispatched run as a check run of the App while it runs.
+Points 1 to 4 and the consequences below hold without their `pending`; the result a run posts at its end stays.
+Only where an earlier result of the same context stands on the commit the first step replaces it by `pending` (point 6 there), so a repeated run is not red while it goes.
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

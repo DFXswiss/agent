@@ -1,9 +1,10 @@
-"""Merge managers (ADR-1660, owner decision of 2026-12-18): the dedicated right to set and revoke merge grants and to
-freeze and thaw the merges of an organization.
+"""Who manages the merges of an organization (ADR-1660, owner decisions of 2026-12-18 and 2026-12-29): the right to set
+and revoke merge grants and to freeze and thaw.
 
-Only a live merge manager who is an active member of the organization sets or revokes a grant (`grants`) and freezes
-or thaws (`freeze`); an admin who is no manager is refused `403 forbidden` with the reason `not_merge_manager`
-(`require`). An admin of the organization appoints and ends a manager, never a session (`403 mode_needs_instruction`);
+Every active admin of the organization has it by the role, so no admin can do what another cannot (amendment of
+2026-12-29), and so has a live merge manager who is an active member (`is_manager`); everybody else is refused
+`403 forbidden` with the reason `not_merge_manager` (`require`), a session `403 mode_needs_instruction`. The appointment
+gives the right to a member who is no admin: an admin of the organization appoints and ends a manager, never a session;
 the person must be an active member. A manager is ended, never deleted (rule E-66), and both steps are audited
 (`AUDIT_SET`, `AUDIT_END`). Ending a manager ends no grant the manager set: the executor's checks of a queued request do
 not ask who set its grant (ADR-1660 section 4).
@@ -30,7 +31,7 @@ AUDIT_SET, AUDIT_END = "org.merge_manager", "org.merge_manager_end"
 MAX_LIVE = 100
 """At most this many live merge managers per organization (`request_invalid` beyond)."""
 NOT_MANAGER = {"reason": "not_merge_manager"}
-"""The detail of the refusal of a grant or freeze change by a person who is no live merge manager."""
+"""The detail of the refusal of a grant or freeze change by a person who is neither an admin nor a merge manager."""
 _COLUMNS = "id, person_id, set_by, set_at, ended_by, ended_at"
 _LIST = (
     f"(SELECT {_COLUMNS} FROM hub.merge_manager WHERE org_id = %(org)s AND ended_at IS NULL)"
@@ -42,16 +43,17 @@ STATES = ("live", "ended")
 KIND = pages.Kind(
     "hub.merge_manager", _COLUMNS, "org_id = %(scope)s", "set_at", "ended_at IS NULL", "ended_at IS NOT NULL", few=True
 )
-IS_MANAGER = (
-    "SELECT 1 FROM hub.merge_manager g JOIN hub.org_member m ON m.org_id = g.org_id AND m.principal_id = g.person_id"
-    " AND m.kind = 'user' AND m.removed_seq IS NULL"
-    " WHERE g.org_id = %s AND g.person_id = %s AND g.ended_at IS NULL"
+_RIGHT = (
+    " AND m.kind = 'user' AND m.removed_seq IS NULL AND (m.role = 'admin' OR EXISTS (SELECT 1 FROM hub.merge_manager g"
+    " WHERE g.org_id = m.org_id AND g.person_id = m.principal_id AND g.ended_at IS NULL))"
 )
-"""The person is a live merge manager of the organization and an active member of it."""
+"""The active member `m` is an admin or a live merge manager: the membership by its key, then one probe of the unique
+index of the live managers."""
+IS_MANAGER = f"SELECT 1 FROM hub.org_member m WHERE m.org_id = %s AND m.principal_id = %s{_RIGHT}"
+"""The person manages the merges of the organization (module docstring)."""
 MANAGES = (
-    "SELECT EXISTS (SELECT 1 FROM hub.merge_manager g JOIN hub.org_member m ON m.org_id = g.org_id"
-    " AND m.principal_id = g.person_id AND m.kind = 'user' AND m.removed_seq IS NULL"
-    " WHERE g.org_id = w.org_id AND g.person_id = %s AND g.ended_at IS NULL) FROM hub.wg w WHERE w.id = %s"
+    "SELECT EXISTS (SELECT 1 FROM hub.org_member m WHERE m.org_id = w.org_id AND m.principal_id = %s"
+    f"{_RIGHT}) FROM hub.wg w WHERE w.id = %s"
 )
 """`IS_MANAGER` for the organization of a workgroup, in one statement."""
 
@@ -69,7 +71,8 @@ def _view(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def is_manager(connection: Connection, org: UUID, person: UUID) -> bool:
-    """`person` is a live merge manager of `org` and an active member of it (`can_manage`)."""
+    """`person` manages the merges of `org`: an active admin, or a live merge manager and active member
+    (`can_manage`)."""
     return connection.execute(IS_MANAGER, (org, person)).fetchone() is not None
 
 
@@ -81,8 +84,8 @@ def manages(connection: Connection, wg: UUID, person: UUID) -> bool:
 
 def require(connection: Connection, user: UUID, org: UUID, *, session: bool) -> None:
     """The checks every change of a grant or of the freeze passes: an active member of the organization (`403` or
-    `404` as `rights.require` answers a write), a person and no session (`403 mode_needs_instruction`), and a live merge
-    manager (`403 forbidden` with the reason `not_merge_manager`)."""
+    `404` as `rights.require` answers a write), a person and no session (`403 mode_needs_instruction`), and an admin or
+    a live merge manager (`403 forbidden` with the reason `not_merge_manager`)."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org, write=True)
     if session:
         raise HubError("mode_needs_instruction")
@@ -92,8 +95,8 @@ def require(connection: Connection, user: UUID, org: UUID, *, session: bool) -> 
 
 def list_managers(connection: Connection, user: UUID, org: UUID, page: pages.Asked | None = None) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/merge-managers` (`org:member`): every live manager and the newest ended ones, newest first,
-    or with `page` one page of the managers it asks for (`pages`); `can_manage` says whether the caller is a live merge
-    manager."""
+    or with `page` one page of the managers it asks for (`pages`); `can_manage` says whether the caller manages merges
+    (`is_manager`), also as an admin the list does not name."""
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     if page is not None:
         found, extra = pages.read(connection, KIND, org, page)
@@ -183,7 +186,8 @@ def end(
     connection: Connection, user: UUID, org: UUID, manager_id: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`POST /v1/orgs/{org}/merge-managers/{manager}/end` (`org:admin`, never a session): the manager loses the right at
-    once; an ended manager stays ended, and the grants the manager set stay as they are."""
+    once, unless the person has it as an admin; an ended manager stays ended, and the grants the manager set stay as
+    they are."""
     _admin(connection, user, org, session=session)
     found = f"SELECT {_COLUMNS} FROM hub.merge_manager WHERE id = %s AND org_id = %s"
     # an ended manager is answered from an unlocked read: no row lock, so the transaction gets no ID and its commit

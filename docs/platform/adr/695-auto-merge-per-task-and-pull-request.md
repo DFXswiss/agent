@@ -398,7 +398,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Amended on 2026-12-28 by the owner's rule that the hub always merges at once: the hub decides a waiting link again as soon as its last condition turns true, without a device and without new facts.
    It takes the end of an attempt its executor carried out (`_ENDED_ATTEMPT`: a link `merging` whose request ended) and keeps that decision when it carries nothing else for a device than the notice of the outcome (`_outcome_only`).
    It takes only the outcome of an attempt that the state locked for the decision shows as handed over before (`_handed_before`), so an `outdated` answer of the hub's queue to a first order is no outcome (Review 2 of #3843).
-   A decision whose order never reached the executor is rolled back, whatever else it took (`_unhanded_order`), so the pass never counts a refusal of its own queue, never stops a link for one, and counts only orders that reached the executor.
+   A decision whose order never reached the executor is rolled back, whatever else it took (`_unhanded_order`), so the pass never counts a refusal of its own queue against the link and never stops a link for one; its limit of hand-overs (`HAND_OVERS_PER_PASS`) still counts every try, refused ones included (`store.decide`).
    The notice of such an outcome (`merged`, `refused`, `stopped`) is kept with the link's state (`untold`, migration `20261228174507_auto_merge_untold`), and the link stays assigned until the device's next report hands it to the session, exactly once.
    A report with the reason `unopened` neither hands the kept notice over nor consumes it, because a device that cannot open the link hands no tell to the session (`Report.unopened`, Review 2 of #3843).
    A report whose answer is lost after the hub committed it still consumes the notice, because this protocol has no receipt yet.
@@ -410,21 +410,30 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Finding: each statement of the sweep reads windows instead of all finished pull requests, the next `FINISHED_WINDOW_LIMIT` keys of its partial index after its cursor (`_FINISHED_AFTER`), whether they qualify or not, at most `WINDOWS_PER_SWEEP` per sweep, each call within 100 ms (ADR-1191).
    The cursor always moves past the window, whatever a pass decides; a short window ends the round and the next one begins at the start.
    Order: one waiting list in memory (`hubdecide.WAITING`) holds an entry per finished pull request of the hub with the time it is due, and a pass reads the first `SCAN_LIMIT` due ones by name and decides their links in that order, `DECIDE_PER_PASS` at most.
-   A pull request never decided (found by a window, after a restart as well), woken by a write, whose live attempt ended, or not gone through in full by its pass is due now; these come first, in the order they became due, and of those found at once the newest build first.
-   A pull request whose links a pass decided without an order waits on the same build for `TRIED_SECONDS`, the safety net for what no write announces, and is then due again behind every one of the first kind, the longest due first.
+   A pull request never decided (found by a window, after a restart as well), woken by a write, whose live attempt ended, or not gone through in full by its pass is due now.
+   A pull request whose links a pass decided without an order waits on the same build for `TRIED_SECONDS`, the safety net for what no write announces, and is then due again.
+   Each pass takes first the newest build, due now before due again, and then the longest due: those due now in the order they became due, then those due again (`_taken`, Review 2 of #4209 at ac436270).
+   So a pull request that turns ready with the newest build comes in the first sweeps whatever else is due, and nothing starves.
+   One a write wakes stands behind those due now and ahead of every one due again, whatever its build: a pass promotes to due now only a pull request it split, never one it took and did not reach (Review 1 of #4320 at 3eb9e02f).
    A write that may let a waiting link pass makes the pull requests it concerns due now, in the order they were due, and wakes the job (`hubdecide.again`): the end of a freeze, a person's setting (also the end of a wait for a person), the workgroup switch, a merge order made or ended, a merge rule saved, and an earlier pull request of the repository closed.
    A pass that such a write overtook lets none of its pull requests wait.
    A pull request with a live attempt is not due; up to `LIVE_LIMIT` of them are asked per pass, in turn, whether the attempt ended, and one whose attempt ended is due now, in the order they were asked.
    A pass reads its windows, the live attempts it asks, the pull requests by name, their links and their live attempts in one snapshot, so an attempt that ends meanwhile is seen live or ended by every read of the pass alike.
    A newer build of a waiting pull request makes it due now, and a build that finds a pull request finished decides it at once, as before.
    The list holds at most `WAITING_MAX` entries (20,000); beyond it the entries that would be taken last are dropped - those with a live attempt, then those that wait, then those due again, and due ones only of the latest turns while nothing else is left -, and since they are still finished the windows find them again within a round.
-   One left out while every entry is due has no bound until it gets a place, which takes more finished pull requests of the hub than the list holds.
-   So a pull request of the hub is found within ceil(N / (`WINDOWS_PER_SWEEP` x `FINISHED_WINDOW_LIMIT`)) + 1 sweeps for N finished ones (the first sweep at the usual 50, 26 sweeps at 12,500).
-   The pull request a pass splits at `DECIDE_PER_PASS` keeps its place with the links the pass decided of it, and the next sweep skips them while the build and the generation are the same (`Waiting.decided`), so no link is decided twice on the same state.
+   One left out while every entry is due is not decided until it gets a place, which takes more finished pull requests of the hub than the list holds.
+   A round of the windows takes ceil(N / 500) sweeps for N finished pull requests (`WINDOWS_PER_SWEEP` x `FINISHED_WINDOW_LIMIT`; 25 at 12,500).
+   A pass ends after `DECIDE_PER_PASS` decided links, after `HAND_OVERS_PER_PASS` tried hand-overs, refused ones included, or at another transaction's lock.
+   The pull request it splits stays due now with its turn and the links the pass decided of it, also one that was due again, and the next sweep skips them while the build and the generation are the same (`Waiting.decided`), so no link is decided twice on the same state; a newer build clears them.
    A build's own pass skips nothing and starts them anew, because a build may carry new facts under the same build time (`hubfacts._carry` after the hub's Ready), so it still decides every link of its pull request at once.
-   A pass with a snapshot older than a live attempt another pass handed never lets that pull request wait (`_mark`).
-   Once due it never loses its place, and each sweep that no lock or write ends decides `DECIDE_PER_PASS` links, hands `HAND_OVERS_PER_PASS` attempts over or goes through all it took; so it is decided within ceil(A / `DECIDE_PER_PASS`) + ceil(H / `HAND_OVERS_PER_PASS`) + ceil(P / `SCAN_LIMIT`) + 1 sweeps for P pull requests with A links due ahead of it, H of them ordered.
-   After a restart with 100 finished pull requests of seven waiting links each, a ready one is decided in the first sweep with the newest build and in the 36th with the oldest (bound: 39; without the skipped links of 0d8224c9 the 50th, develop about the 36th); 75dffb98 never (`test_hubdecide_progress.py`).
+   An entry keeps the mark of the pass that settled it, the turn at which that pass's snapshot began, and one that pass handed an attempt of keeps the turn after the hand-over's commit; a pass whose snapshot began earlier leaves that entry as it is (`_mark`, `Waiting.settled`), unless it ordered or took the outcome of an attempt of it itself, which makes it due now on the newer build.
+   A pass that took a pull request and did not reach it leaves it as it was, unless it read a newer build of it, which it takes as the windows do.
+   `test_two_overlapping_passes_keep_every_invariant` goes through every order of two overlapping passes for one pull request: a live attempt is never forgotten, a newer snapshot's result and a newer build are never lost to an older pass, and a split or newly built pull request is due now.
+   The simulations prove these bounds, and no others are claimed.
+   In the scenes of `test_hubdecide_order.py` the ready one with the newest build is decided in the sweep of the event or the next: a freeze ended, a restart, a wake of a workgroup, and a new build whose own pass a lock ended, each at 280 finished pull requests of two links and at 12,500 of one, and 100 refused hand-overs ahead of it.
+   So is the one with the oldest build that a write of its workgroup wakes alone among 280 that wait or are due again in turn.
+   In the scene of `test_hubdecide_progress.py` every pull request that turns is decided within its 46 sweeps.
+   Before #4209 every sweep read all finished pull requests, the newest build first, with statements over 100 ms at 12,500; a ready one the windows have not found yet now comes one sweep later.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in
@@ -693,6 +702,8 @@ The owner switched the workgroup's auto-merge off; it stays off until a person s
    `checks` is `success` only when every check run and status of the head and of GitHub's merge commit ran and concluded `success` and what the trusted lifecycle requires ran on them and passed (`ran_state`).
    Skipped, neutral, cancelled and every other conclusion fail, except the documented skips, which are left out (`documented_skip`).
    Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows`, matched by their check suite whatever their conclusion (`ignored_suites`), and, for a run without a check suite, the cancellers' skipped `nothing to run` job of ADR-957, plus the placeholder of a matrix job that never expanded.
+   Since 2026-12-29 such a run is left out also when GitHub links it only to another pull request, for example one stacked on this branch, because its check run stands at the same head.
+   A required workflow still needs a run that GitHub does not link only to others.
    A head with nothing but such runs and the verdicts on the pull request (the guard's status, the gate's check run, `agent/migrations`) is `none`, which never passes.
    Workflow runs that do not read keep `checks` `failure`.
    The light-check rule of every merge (`checks_rule`, ADR-1153 decision 10) holds the head as well (`light_passes`); it judges the newest run of each light check, while `ran_state` judges every check that ran.
@@ -842,7 +853,7 @@ A pull request of a core repository such a person opened on github.com, or whose
 The hub's own pass (`automerge.hub_decide`) takes it with the same facts, conditions and Ready, in the organization's default workgroup, and hands it to the merge executor with the origin `owner`.
 A head is asked once: after a merge, a person's cancel or a refusal of exactly the head (`store.HEAD_REFUSALS`, the distinction a link's decision makes) the hub asks nothing more for it, and a link that appears later orders nothing for it either.
 A refusal whose reason passes (a new policy version, an assessment that was unavailable or failed, a switch that was off) lets the next pass ask again with the key of the next attempt, at most three requests per head (`store.MAX_REFUSALS`), so nothing loops.
-A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `TRIED` for links), before their limit, so pull requests that wait hide no finished older one.
+A pull request the pass decided without an order is left out of its selections on the same build for 60 seconds (`unlinked.LEFT`, as `hubdecide.WAITING` lets a pull request with links wait `TRIED_SECONDS`), before their limit, so pull requests that wait hide no finished older one.
 A write that lets a waiting link pass (`hubdecide.again`), and a change of these persons, frees them as well (`unlinked.forget`).
 That filter is one hashed `NOT IN` that runs before the question of whose the pull request is.
 Each selection reads a window of at most 25 finished pull requests (`hubdecide.UNLINKED_ASKED_LIMIT`) after its cursor, in the order of their keys, through the partial index of its condition, with the facts of each read by its key.
@@ -862,6 +873,59 @@ A build held for a person after the naming, such as a fork or a base outside the
 Reads: index probes on the rows of one pull request in the statements that decide already, and per pass the statements of `hubdecide` with the bounds `SCAN_LIMIT` and `UNLINKED_ASKED_LIMIT` (ADR-1191).
 Data: hub migration `20261228161500_org_merge_owner`; its seed takes the creator of each organization that is not private while that person is an active admin of it (a private organization and a creator who is no longer an active admin are skipped), and its rows have no `set_by` and no audit row.
 There is no new feature switch, since the owner asked for none; there is no web page in this order, the routes and the agent tool carry the setting.
+
+## Addendum of 2026-12-29: the exemption holds only for the owner's own heads and live authority
+
+Review 2 of #3829 found three ways in which the exemption of the addendum of 2026-12-28 could reach a merge that is not the owner's.
+The exemption itself stays as decided: `protected_path`, `not_admin` and `not_eligible` fall away for such a person's pull request, and every other condition of the merge stays.
+It reaches only a head the hub's own records prove to come from such a person's task, and never drops a condition.
+Where the hub holds no such proof, the rules that hold for everybody else apply, with the reason those rules name, and the hub decides again by itself as soon as the proof arrives.
+
+**The content of the head is proven to be the owner's** (`agent_hub.automerge.heads`, `owners.HEAD_OWN`, table `hub.core_head_write`, function `hub.core_head_chain`).
+A device registers the pull request of a push or rebase only once it found it, and that of another task only after two days (`RESOLVE_WINDOW` of the runner).
+A write that never reports its end - an offline device, a stalled outbox, an operation that ended `failed` or `expired` after its push reached GitHub - is never registered at all.
+So the absence of a record of somebody else proves nothing, and the exemption rests on a positive proof instead.
+What is proven is a statement about content, not about the sequence of the branch's heads: every commit reachable from the head and not contained in the repository's default branch was made by a task of the owner.
+At every push the runner walks all parents from the head down to the default branch as GitHub has it, over the Git protocol, which costs nothing of the REST quota (ADR-370 addendum of 2026-12-26), and only where the protocol does not answer over GitHub's compare from the default branch.
+The protocol gives the default branch's head, then the commit graph, answered only when every commit ahead and each of its parents is known; a commit the graph cannot place below the default branch counts as ahead, so the walk may find more boundaries than the compare, never fewer.
+The walk passes over the task's own commits (`results.own_commits`, read from this device and the hub's attested results, so it survives a restart of the runner and a replacement session), and names every commit where that stops (`boundaries`, at most four).
+It names none - no proof - when neither way answers in full, the head is more than 250 commits ahead, the head itself is not one of the task's own commits, or more remain.
+The `succeeded` transition carries them (`written`, 03-api.md), and the hub keeps them in the same transaction as the operation's end.
+The device reads the hub's list of core repositories for it whenever its own is older than five minutes, waits at most two seconds and asks no more for a minute after a failure; it names no repository outside the list in the clear (ADR-650).
+`hub.core_head_chain` proves a head when a row with boundaries names it and each boundary is itself a proven head, at most 200 heads; in a core repository the exemption holds only while every task of those rows is such a person's and no task of anybody else wrote to the branch since two days before the pull request was opened.
+A row that names its own head as a boundary, or a boundary its proof already rests on (a cycle), breaks the proof; two heads that rest on the same proven head are no cycle, and a head reached on two ways counts twice toward the 200.
+A commit of anybody else therefore stops the proof wherever it sits: put on the owner's branch and built upon, also when the branch was forced back or deleted and recreated afterwards, brought by a branch created from another branch, or the second parent of a merge commit.
+A merge of the default branch by the owner's task keeps the proof, since the default branch's commits are not walked; a second task of the owner builds on the first one's proven head.
+The account that pushed decides nothing: the platform's sessions of several persons push through the same installation and company accounts, so every row names the task, and the push events of `hub.gh_pull_event` are no proof either way.
+A member's modified runner can name any branch and boundaries in `written`, but the row stays under that member's task, so it only adds a write of somebody else, which fails closed.
+A new row has auto-merge decide the pull requests of its repository again after the commit (`hubdecide.again`), so the proof needs no person and no further device.
+The merge is written for exactly the decided head (`sha` of GitHub's merge), so a head that moved meanwhile is never merged under the proof of the one before.
+The hub cannot compare a row with the operation's own parameters: they reach it sealed; the device takes repository, branch and head from exactly those parameters and the result, and the hub keeps a row only for a listed core repository of the operation's own organization and under the operation's own task.
+Outside the core repositories the exemption never holds: the hub keeps no record of the heads a branch had there (`hub.pull_record_pull` names only the newest head and the task of its registered write), so it cannot prove that nobody else committed below the present head.
+
+Cost for the owner's pull requests: none for one whose branch carries only the owner's tasks' commits besides the default branch, including merges of the default branch and the coordinator's merges of a conflict by the task.
+These heal with the owner's task's next push, because its own commits are passed over: a lost report of the task's own earlier push (the late report heals it too), a push repeated after a restart of the runner, and a push of a runner from before this change.
+So do an operation that ended `failed` after GitHub moved the branch and a pull request open at the rollout, whose task's commits the hub's attested results name.
+A pull request of such a person open at the rollout that is not pushed again keeps the rules of everybody else: no record of the hub names its head (parameters and results are sealed, the migration fills nothing).
+These stay without proof for good, as long as the branch carries the commit: a commit no task of the owner made (a member's, one made directly on GitHub, one of the hub's write path for employees) and GitHub's "Update branch" merge commit, whose content the hub cannot prove to be only the default branch.
+No case fails open: whatever the runner cannot walk or name gives no proof.
+
+**Without a link** (`unlinked`, `merging.requests.owner_hold`).
+A link's own conditions - required approvals, a quiet time, named checks - survive its task.
+The path without a link judges none of them, so they hold the pull request with the reason `link_conditions`, at the decision and at the executor's last check, as for a merge the orchestration handed over (`COORDINATOR_HOLD`).
+The executor also asks for the merge account of the organization's default workgroup and for a link that is open again: such a link takes precedence, and the request ends `link_opened`, so the link's own decision follows with its conditions.
+
+**Live authority** (`merging.executor._owner_gone`, `owners.holds`, column `hub.merge_request.owner_exempt`).
+An assessment that lifted the exemption (`Assessment.owned`) is written only while the person's authority still holds the pull request right before the write: a merge owner whose row ended, who is no admin any more, or whose present head lacks the proof above, holds it no longer.
+The request keeps that it rests on the exemption, so each look at it in GitHub's merge queue asks again and takes it out of the queue when the authority ended.
+Then it goes back to `queued` without an attempt, with the reason `owner_changed`, and its next claim assesses the head again under the rules of everybody else.
+This holds for every origin whose assessment lifted the exemption: auto-merge, a merge order, the path without a link and the records outside the core repositories.
+
+Reads: the proof is one PL/pgSQL function, a probe of an index that carries the task and the boundaries per head, at most 200 heads.
+The branch is one range of an index that carries the task, each distinct task by its keys; one probe of the request's key and one of the pull request's keys in the executor's checks (ADR-1191, `test_merge_owners_timing.py`, which also measures every other statement that asks it, and `test_outside_hub_timing.py`).
+`hubfacts.kept_many` and `attention.pulls.lacks_sent` read without JIT compilation, since these probes raise their estimate over `jit_above_cost`.
+Data: hub migration `20261229120000_owner_head_writes`, additive: the table `hub.core_head_write`, the function `hub.core_head_chain` and the column `hub.merge_request.owner_exempt` with the default false.
+There is no new feature switch; the owner asked for none.
 
 ## Addendum of 2026-12-29: a head without a change is never set Ready and never merged
 

@@ -263,6 +263,9 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("audit_count_close",),  # migration 20261227073011_audit_count_closed: moves the days that are over
             ("audit_count_fold",),
             ("audit_read_wait_kept",),  # ADR-063 section 3 amendment of 2026-12-18: only the chain place, once
+            # the writes of the heads of a branch back to its creation (ADR-695 addendum of 2026-12-29, migration
+            # 20261229120000_owner_head_writes)
+            ("core_head_chain",),
             ("core_pull_changed",),
             ("core_pull_changed_by",),
             ("core_pull_claimed",),
@@ -781,6 +784,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "person_act_passed_over_total",  # migration 20261229050500_condition_totals
         "release_own_conditions_total",
         "renewal_handover_proof",  # migration 20261229090300_renewal_proof
+        "core_head_chain",  # migration 20261229120000_owner_head_writes
         "renewal_handover_reopened",  # migration 20261229123000_renewal_reopened
     )
     for function in functions:

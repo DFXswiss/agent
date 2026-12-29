@@ -966,6 +966,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the CI entry posted on a head (PR-2915, 20261226132046_core_head_light): a failed post that changes only its
         # retry keeps nothing
         "core_head_light": (Kept(ORG, ("repo_id", "head_sha"), bumped=("posted_at", "tries", "next_at", "failure")),),
+        # the check run that shows a dispatched run (ADR-3794, 20261228095911_core_run_check): a change of only its
+        # retry keeps nothing
+        "core_run_check": (Kept(ORG, ("repo_id", "run_id"), bumped=("posted_at", "tries", "next_at", "failure")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1642,6 +1645,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261210111730_central_executor, operations/register.py)",
         ),
         "session_ping": ("kept", "never deleted; a delivered ping keeps delivered_at"),
+        "core_head_write": (
+            "kept",
+            "never changed or deleted (no UPDATE or DELETE grant): one row per succeeded push or rebase in a core"
+            " repository with the head it published (ADR-695 addendum of 2026-12-29, automerge/heads.py)",
+        ),
         "audit_read_wait": (
             "kept",
             "never deleted (no DELETE grant); chained_seq is set once when the read log's sweeper appends the row to"

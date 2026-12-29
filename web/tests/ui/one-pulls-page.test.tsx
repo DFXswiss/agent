@@ -12,6 +12,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { loadLinks, loadQuery, setAssignee } from '../../src/core/pulls/links';
 import { linkSearch, queryKey, rereadQueries, watchQuery } from '../../src/core/pulls/queries';
 import { linkList, listKey } from '../../src/core/pulls/state';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { featureOn, PULLS_ONE_PAGE } from '../../src/core/work/features';
 import { onePageAddress, sectionOf } from '../../src/ui/screens/open-pulls/onePage';
@@ -790,7 +791,201 @@ describe('the rest of the one page', () => {
   });
 });
 
+describe('the list pages of a workgroup (switch on)', () => {
+  const page = (t: TaskWorld, name: string, query = '') => `/o/${t.org}/w/${t.wg}/pulls/${name}${query}`;
+
+  /** Lets the organization know the names of `people`: a verified `member.profile` of each. */
+  function named(t: TaskWorld, people: Readonly<Record<string, string>>) {
+    const entries = Object.entries(people).map(([user, name], index) => {
+      const at = '2026-12-18T09:00:00.000Z';
+      const header = { id: `p${index}`, kind: 'member.profile', ref: user, author: user, ts: at };
+      return {
+        org: t.org,
+        scopeId: t.org,
+        scopeSeq: index + 1,
+        receivedAt: null,
+        event: { header },
+        status: 'verified',
+        code: null,
+        header,
+        body: { display_name: name },
+      } as EventEntry;
+    });
+    act(() => putEvents(t.store, t.org, entries));
+  }
+
+  it('leads to the same list of another workgroup with the chosen person', async () => {
+    const t = await taskWorld();
+    const one = await idOf('wg one page');
+    await t.world.batch(t.ada, [{ type: 'wg_create', wg: one, epoch: 1 }]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    await scene(t);
+    switches(t, true);
+    for (const name of ['all', 'people', 'obligations']) {
+      mount(t, ROUTES, page(t, name, '?person=mine'));
+      const tabs = await screen.findAllByTestId('pulls.level');
+      expect(tabs.map((tab) => tab.getAttribute('href'))).toEqual([
+        `/o/${t.org}/w/${t.wg}/pulls/${name}?person=mine`,
+        `/o/${t.org}/w/${one}/pulls/${name}?person=mine`,
+      ]);
+      cleanup();
+    }
+  });
+
+  it('says "more than" where the hub stopped counting, and shows a failed further page above the rows', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const first = { ...(await sealedRow(t, { task: TASK, ref: A })), person_id: t.me.id };
+    const second = { ...(await sealedRow(t, { task: TASK, ref: B })), person_id: t.me.id };
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      if (!queryIn(target).has('cursor')) return { items: [first], next_cursor: 'c1', total: 10_001 };
+      if (fail) throw new HubError('unavailable', 503);
+      return { items: [second], next_cursor: null };
+    });
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'all'));
+    expect(await screen.findByTestId('pulls.all.total')).toHaveTextContent('more than 10,000 in total');
+    expect(screen.getByTestId('pulls.all.total')).toHaveAttribute('data-total', '10000');
+    expect(screen.queryByTestId('pulls.error.list')).toBeNull();
+    readOn('pulls.all.rows');
+    const error = await within(screen.getByTestId('pulls.all.intro')).findByTestId('pulls.error.list');
+    expect(error).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('pulls.item')).toHaveLength(1);
+    fail = false;
+    readOn('pulls.all.rows');
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    expect(screen.queryByTestId('pulls.error.list')).toBeNull();
+  });
+
+  it('never finds a link without details by the search', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const open = { ...(await sealedRow(t, { task: TASK, ref: A })), person_id: t.me.id };
+    // a link of an older runner: the hub holds no body of it
+    const legacy = { ...(await sealedRow(t, { task: TASK, ref: B })), sealed: null, person_id: t.me.id };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [open, legacy],
+      next_cursor: null,
+      total: 2,
+    }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'all'));
+    expect(await screen.findByTestId('pulls.all.count')).toHaveTextContent(/^2 entries$/);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Org/' } });
+    await waitFor(() => expect(screen.getByTestId('pulls.all.count')).toHaveTextContent(/^1 of 2 entries$/));
+    expect(screen.getAllByTestId('pulls.item').map((item) => item.dataset.pull)).toEqual(['Org/App#7']);
+  });
+
+  it('reads nothing of a workgroup that is being unlocked, and says so on every list', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, true);
+    act(() => {
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, keys: new Map() } },
+      }));
+      setQueue(t.store, t.org, { running: null, waiting: 0, last: { name: 'catch-up', ok: true, code: null, at: 1 } });
+    });
+    for (const name of ['all', 'people', 'obligations']) {
+      mount(t, ROUTES, page(t, name));
+      expect(await screen.findByTestId(`pulls.${name}.title`), name).toBeInTheDocument();
+      expect(screen.getByTestId('unlocking'), name).toBeInTheDocument();
+      expect(screen.queryByTestId(`pulls.${name}.count`), name).toBeNull();
+      cleanup();
+    }
+    expect(linkReads(t)).toEqual([]);
+  });
+
+  it('shows the open and the old ones of every person, in the order of the hub or by name', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    named(t, { [t.me.id]: 'Zora', [t.ada.id]: 'Anna' });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      ...NONE,
+      counts: { open: 3, conflict: 0, untold: 0, waiting: 0, stale: 1 },
+      stale_people: [{ person_id: t.me.id, count: 1 }],
+      open_people: [
+        { person_id: t.me.id, count: 2 },
+        { person_id: t.ada.id, count: 1 },
+      ],
+    }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'people'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.people.row')).toHaveLength(2));
+    const persons = () => screen.getAllByTestId('pulls.people.row').map((row) => row.dataset.person);
+    expect(persons()).toEqual([t.me.id, t.ada.id]);
+    const [some, none] = screen.getAllByTestId('pulls.people.stale');
+    expect(some).toHaveTextContent(/^older than 24 h 1 · should be 0$/);
+    expect(some).toHaveClass('text-red-800');
+    expect(none).toHaveTextContent(/^older than 24 h 0$/);
+    expect(none).toHaveClass('text-gray-600');
+    fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(persons()).toEqual([t.ada.id, t.me.id]));
+    fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'count' } });
+    await waitFor(() => expect(persons()).toEqual([t.me.id, t.ada.id]));
+  });
+
+  it('never says "no person" where the hub answers no numbers per person', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null, total: 0 }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'people'));
+    expect(await screen.findByTestId('pulls.people.empty')).toHaveTextContent(
+      'The breakdown by responsible person is not available here.',
+    );
+  });
+});
+
+describe('the previews of the linked pull requests', () => {
+  it('resets the filters of the list, and leaves out a number the hub did not name', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    const link = { ...(await sealedRow(t, { task: TASK, ref: A })), person_id: t.me.id };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [link],
+      next_cursor: 'c1',
+      counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 0 },
+      stale_people: [],
+      open_people: [{ person_id: t.me.id, count: 1 }],
+    }));
+    switches(t, true);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls?person=all&state=untold&auto=waiting`);
+    const all = await screen.findByTestId('pulls.all.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all$/);
+    expect(all).not.toHaveAttribute('data-total');
+    // the persons stand without a link: nobody said that there are more
+    expect(await screen.findByTestId('pulls.one.person')).toHaveAttribute('data-person', t.me.id);
+    expect(screen.queryByTestId('pulls.one.people.overview.show-all')).toBeNull();
+    const asked = () =>
+      linkReads(t)
+        .map((call) => queryIn(call.target))
+        .filter((query) => query.get('state') === 'open' && query.get('limit') === '10')
+        .map((query) => [query.get('kept'), query.get('auto')]);
+    expect(asked()).toEqual([['untold', 'waiting']]);
+    fireEvent.click(screen.getByTestId('pulls.all.filter.reset'));
+    await waitFor(() => expect(router.state.location.search).toBe('?person=all'));
+    await waitFor(() => expect(asked().at(-1)).toEqual([null, null]));
+  });
+});
+
 describe('the pages of before (switch off)', () => {
+  it('leads the list of every open pull request to the landing page, and keeps the landing page of a workgroup', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    switches(t, false);
+    const { router } = mount(t, ROUTES, `/o/${t.org}/pulls/open`);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls`));
+    await waitFor(() => expect(screen.getAllByTestId('open-pulls.table.row')).toHaveLength(10));
+    cleanup();
+    const { router: landing } = mount(t, ROUTES, `/o/${t.org}/w/${t.wg}/pulls`);
+    expect(await screen.findByTestId('pulls.screen')).toBeInTheDocument();
+    expect(landing.state.location.pathname).toBe(`/o/${t.org}/w/${t.wg}/pulls`);
+  });
+
   it('shows the workgroup page and the overview as before, and no list names a person', async () => {
     const t = await taskWorld();
     await scene(t);

@@ -589,3 +589,60 @@ def test_mergeable_uses_explicit_task_pr_without_git() -> None:
     assert gh_calls
     for call in gh_calls:
         assert call[call.index("--repo") + 1] == fork_target
+
+
+RUN_URL = "https://github.com/owner/repo/actions/runs/901"
+SHOWN = {"name": "due tests", "state": "IN_PROGRESS", "workflow": "", "link": RUN_URL}
+LIGHT = {"name": "agent/light-checks", "state": "QUEUED", "workflow": "", "link": "https://agent.example/pulls/9"}
+ROLLUP = [{"__typename": "CheckRun", "name": "due tests", "workflowName": "", "detailsUrl": RUN_URL}]
+
+
+def _measure(checks: list[dict], rollup: object = ROLLUP) -> tuple[str, int]:
+    """The evidence, or the error, and how often the kinds of the entries were asked for."""
+    asked = 0
+
+    def runner(argv: list[str]) -> Completed:
+        nonlocal asked
+        if argv[:3] == ["gh", "pr", "checks"]:
+            assert argv[-1] == "name,state,workflow,link"
+            return Completed(0, json.dumps(checks), "")
+        if argv[-1] == "statusCheckRollup":
+            assert argv == ["gh", "pr", "view", "9", "--repo", REPO, "--json", "statusCheckRollup"]
+            asked += 1
+            if rollup is None:
+                return Completed(1, "", "gone")
+            return Completed(0, rollup if isinstance(rollup, str) else json.dumps({"statusCheckRollup": rollup}), "")
+        view = {"mergeable": "MERGEABLE", "state": "OPEN", "number": 9, "headRefOid": SHA}
+        return Completed(0, json.dumps(view), "")
+
+    try:
+        return measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9), asked
+    except GitActError as error:
+        return str(error), asked
+
+
+def test_the_hub_s_displays_are_no_checks() -> None:
+    """A shown run and the state of the light checks repeat what other checks say (ADR-3794 point 4)."""
+    passed = {"name": "test", "state": "SUCCESS", "workflow": "ci", "link": RUN_URL + "/job/1"}
+    assert _measure([passed, SHOWN, LIGHT, {**SHOWN, "state": "FAILURE"}]) == ("mergeable number=9 checks=ok", 1)
+    assert _measure([passed]) == ("mergeable number=9 checks=ok", 0)
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        {"name": "due tests", "state": "IN_PROGRESS", "workflow": "due-tests", "link": RUN_URL + "/job/1"},
+        {"name": "due tests", "state": "IN_PROGRESS", "workflow": "", "link": RUN_URL + "/job/1"},
+        {"name": "heavy results check", "state": "FAILURE", "workflow": "", "link": RUN_URL},  # a commit status
+    ],
+)
+def test_a_check_that_only_looks_like_a_display_still_counts(check: dict) -> None:
+    assert _measure([check])[0] == f"check {check['name']} is {check['state']}"
+
+
+@pytest.mark.parametrize(
+    ("rollup", "error"),
+    [(None, "gone"), ("<html>", "gh pr view names no checks"), ({}, "gh pr view names no checks"), ("[]", "gh pr view names no checks")],
+)
+def test_an_unread_kind_of_the_entries_is_an_error(rollup: object, error: str) -> None:
+    assert _measure([SHOWN], rollup)[0] == error

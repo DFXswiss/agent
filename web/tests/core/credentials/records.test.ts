@@ -35,6 +35,7 @@ import {
   noteCredentialRotation,
   setCredentials,
 } from '../../../src/core/store/slices/credentials';
+import { setProfile } from '../../../src/core/store/slices/me';
 import { SUBSCRIPTION_KINDS } from '../../../src/core/subscriptions/kinds';
 import { actor as vectorActor } from '../crypto/helpers';
 import { VECTOR_FILES } from '../crypto/vector-suite';
@@ -61,6 +62,10 @@ const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
   }
   return 'none';
 };
+
+/** A further organization of the user whose log the browser does not hold, and its default workgroup. */
+const ORG = '0190f000-0000-7000-8000-0000000000d1';
+const WG = '0190f000-0000-7000-8000-0000000000d2';
 
 /** A login of each kind, with the address of its account. */
 const NEW_LOGIN = {
@@ -318,6 +323,11 @@ describe('openRecord', () => {
     expect(await codeOf(() => openRecord(t.context, 'anthropic_api_key', later, keys))).toBe('epoch_stale');
     const odd = await storedRecord(t, 'anthropic_api_key', { key: 'a', note: 'b' });
     expect(await codeOf(() => openRecord(t.context, 'anthropic_api_key', odd, keys))).toBe('params_invalid');
+    // a login of either provider may hold more than its contract, but it is an object
+    for (const kind of SUBSCRIPTION_KINDS) {
+      const list = await storedRecord(t, kind, [SUBSCRIPTION]);
+      expect(await codeOf(() => openRecord(t.context, kind, list, keys))).toBe('params_invalid');
+    }
     const tampered = { ...own, ct: own.ct.slice(0, -2) + (own.ct.endsWith('AA') ? 'BA' : 'AA') };
     expect(await codeOf(() => openRecord(t.context, 'anthropic_api_key', tampered, keys))).toBe('signature_invalid');
     const viaAuthors = await openRecord(t.context, 'anthropic_api_key', foreign, keys, () =>
@@ -725,6 +735,27 @@ describe('putCredential', () => {
     expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBeUndefined();
   });
 
+  it('replaces no record of another kind that took the place of the one it read', async () => {
+    const t = await credWorld();
+    const put = 'PUT /v1/me/credentials/mailbox';
+    // an older hub names a conflict, a newer one the other ID: one write each time, and the other record stays
+    for (const refused of [
+      new HubError('version_conflict', 409),
+      new HubError('request_invalid', 400, { pointers: ['/record/header/id'] }),
+    ]) {
+      await seed(t, 'mailbox', MAILBOX);
+      let another: Sealed | null = null;
+      t.client.on(put, async () => {
+        another = await seed(t, 'mailbox', MAILBOX, { id: uuid7(Date.now()) });
+        throw refused;
+      });
+      const sent = t.client.of(put).length;
+      expect(await codeOf(() => putCredential(t.context, 'mailbox', MAILBOX))).toBe('version_conflict');
+      expect(t.client.of(put)).toHaveLength(sent + 1);
+      expect(t.hub.records.get('mailbox')!.record).toBe(another);
+    }
+  });
+
   it('refuses invalid bodies and unexpected answers, and takes a fresh ID when the stored one is unreadable', async () => {
     const t = await credWorld();
     expect(await codeOf(() => putCredential(t.context, 'mailbox', { ...MAILBOX, imap_port: 0 }))).toBe(
@@ -794,6 +825,61 @@ describe('putCredential', () => {
     expect(await raced(none, [body, 1])).toEqual(['subscription_replaced', 1, 1]);
     expect(await raced([body, 2], none)).toEqual(['not_found', 0, 1]);
     expect(await raced(none, none)).toEqual(['none', 1, 2]);
+  });
+
+  it.each(LOGINS)('repeats over the very login it read when only the key was stale (%s)', async (kind, body) => {
+    const t = await subscriptionWorld(kind);
+    const put = `PUT /v1/me/credentials/${kind}`;
+    const { sig } = await seed(t, kind, body);
+    let stale = true;
+    t.client.on(put, (sent) => {
+      if (!stale) return t.hub.put(kind, sent as never);
+      stale = false;
+      throw new HubError('epoch_stale', 400);
+    });
+    expect(await putCredential(t.context, kind, body)).toBe(2);
+    const sigs = t.client.of(put).map((call) => (call.body as { expected_sig?: string }).expected_sig);
+    expect(sigs).toEqual([sig, sig]);
+  });
+
+  it.each(LOGINS)('writes nothing for a person who signed out while the login was read (%s)', async (kind, body) => {
+    // during the first read, and during the read again after another writer renewed the login
+    for (const [signOutAt, writes] of [
+      [1, 0],
+      [2, 1],
+    ] as const) {
+      const t = await subscriptionWorld(kind);
+      const put = `PUT /v1/me/credentials/${kind}`;
+      await seed(t, kind, body);
+      let reads = 0;
+      t.client.on(`GET /v1/me/credentials/${kind}`, () => {
+        reads += 1;
+        if (reads === signOutAt) t.store.reset();
+        return { record: t.hub.records.get(kind)!.record };
+      });
+      t.client.on(put, async () => {
+        await seed(t, kind, body, { version: 2 });
+        throw new HubError('version_conflict', 409);
+      });
+      expect(await codeOf(() => putCredential(t.context, kind, body))).toBe('unauthorized');
+      expect(t.client.of(put)).toHaveLength(writes);
+    }
+  });
+
+  it.each(LOGINS)('stores nothing while a missing log keeps the login it replaces closed (%s)', async (kind, body) => {
+    const t = await subscriptionWorld(kind);
+    const put = `PUT /v1/me/credentials/${kind}`;
+    const record = await seed(t, kind, { ...body, name: 'Seat' }, { author: await actor('stranger') });
+    const own = t.store.getState().me.profile!;
+    // the log of a further organization, which may name the author, is not read yet
+    const further = { org_id: ORG, role: 'member', private: false, default_wg: WG };
+    setProfile(t.store, { ...own, orgs: [...(own.orgs as object[]), further] });
+    expect(await codeOf(() => putCredential(t.context, kind, body))).toBe('author_not_writer');
+    expect(t.client.of(put)).toHaveLength(0);
+    expect(t.hub.records.get(kind)!.record).toBe(record);
+    // with every log there the author is nobody's device, so the new login takes the place of a record that never opens
+    setProfile(t.store, own);
+    expect(await putCredential(t.context, kind, body)).toBe(2);
   });
 
   it.each(LOGINS)('signs no login before the one it replaces (%s)', async (kind, body) => {

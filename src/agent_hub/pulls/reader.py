@@ -635,7 +635,7 @@ def _differs(
     derived = derive.derive(stored.facts(), counting_base)
     if (stored.pull_class, stored.merge_ready) != (derived.pull_class, derived.merge_ready):
         return True
-    # GitHub's rollup counts the hub's own statuses, the stored CI does not (`derive.with_own`)
+    # GitHub's rollup counts the hub's own entries on the head, the stored CI does not (`derive.with_own`)
     ci = derive.with_own(stored.ci, stored.own)
     if (stored.updated_at, stored.head_sha, ci, stored.comments) != (
         listed.updated_at,

@@ -367,6 +367,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_pull_facts", ORG_ROWS),  # ADR-1316 P5: the facts of auto-merge the hub built
     TableRule("core_pull_decision", ORG_ROWS),  # E-93, ADR-1869 part 1: the stored decision of a pull request
     TableRule("core_head_light", ORG_ROWS),  # PR-2915: the CI entry posted on a head of a pull request
+    TableRule("core_run_check", ORG_ROWS),  # ADR-3794: the check run that shows a dispatched run on its pull request
     TableRule("core_pull_change", ORG_ROWS, append_only=True),
     TableRule("core_pull_task", ORG_ROWS, append_only=True),
     # the core pull requests a member ignores in their own reads (ADR-1035 amendment 1), after the pull requests
@@ -575,6 +576,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_merge_rule", "org_id = %(org)s"),
     # whose finished pull requests the hub merges at once (ADR-695, addendum of 2026-12-28)
     TableRule("org_merge_owner", "org_id = %(org)s"),
+    # the heads the platform's writes published, for the merge owner's exemption (ADR-695, addendum of 2026-12-29);
+    # append-only: the writer may select and insert, never update or delete, so the rebuild does not lock it
+    TableRule("core_head_write", "org_id = %(org)s", append_only=True),
     # the org's release branches (ADR-3800, amendment of 2026-12-29)
     TableRule("org_release_branches", "org_id = %(org)s"),
     # who a pull request waits for (`agent_hub.personwaits`)
