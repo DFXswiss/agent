@@ -6800,8 +6800,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The job ends an unstarted placement the same way once its ticket's time lapsed 10 minutes ago or longer, and that ticket stays open: the source's next poll is judged anew.
     A ticket the hub placed whose size the caller's class does not offer ends at that judgement with `impossible` and the reason `disk`, whether its placement still lives or ended before.
     The session's calls reach a placed VM between two devices as the sealed records of `agent_runner.workvm.remote` over a stream between the devices, which is not part of this endpoint.
-    The switch's environments are in `src/agent_hub/features.json`.
-    No acceptance run is a condition of the switch; the acceptance run on `dev` with three devices is not evidenced and stays left (package ML-18 of docs/platform/runner-host-inventory.md).
+    The switch's current values per environment are in `src/agent_hub/features.json`.
+    It went on first in `dev` by the owner's order of 2026-12-26, and in `stg` and `prd` by the owner's decision of 2026-12-29 with #4319, for which no acceptance run was a condition; the acceptance run on `dev` with three devices is not evidenced and stays left (package ML-18 of docs/platform/runner-host-inventory.md).
     A placement in production needs the release into `main`, its rollout and runners of version 180 or newer on both devices (`KEPT_DISK_VERSION`).
 - Endpoint: `POST /v1/device/work-placements/report` **(ML-18)**
   - Right: device, `device` (the placement's target, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, so a placement made while it was on is settled after it went off (the switch gates only new placements)
