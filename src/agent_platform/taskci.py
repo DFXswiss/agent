@@ -16,7 +16,8 @@ the masked failure tail of its `ci.check` event (`--log`, or `--job`). The hub s
   `CHECKS_MAX`; a body of another head than the run's first one is left out (a run is one head).
 - `--job` names a check (`ck-<12 hex>`) or its job (`j-<12 hex>`): the pages are read until it is found, at most
   `JOB_PAGES` pages; the answer is that check alone with its tail, or no run.
-- `--run` keeps only that run.
+- `--run` reads exactly the events of that run (`ref=` of the same route), however many newer ones the task has, at most
+  `JOB_PAGES` pages; with `--job` the check is looked for in that run alone.
 """
 
 from __future__ import annotations
@@ -157,8 +158,9 @@ def task_ci(
     events: list[dict[str, Any]] = []
     left = locked = 0
     cursor = before
-    for _ in range(1 if job is None else JOB_PAGES):
-        tail = newest_events(account, wg, {"kinds": KIND, "task": task}, count, cursor)
+    query = {"kinds": KIND, "task": task} | ({} if run is None else {"ref": run})
+    for _ in range(1 if job is None and run is None else JOB_PAGES):
+        tail = newest_events(account, wg, query, count, cursor)
         found, more_left, more_locked = _opened(account, org, wg, task, tail.items)
         events = found + events
         left, locked, cursor = left + more_left, locked + more_locked, tail.next_before
@@ -167,8 +169,6 @@ def task_ci(
     if job is not None:
         events = [event for event in events if _matches(job, event["body"])]
     runs = runs_of(events, log=log or job is not None)
-    if run is not None:
-        runs = [found for found in runs if found["run"] == run]
     page = task_url(account, org, task)
     return {
         "task_id": task,

@@ -7,8 +7,9 @@
 //   every scroll, and when the content changes (a further page of the list, which `ScrollKeeper` of `WindowedList`
 //   corrects at once, and lines that begin above the view and that the browser draws only later at their real height)
 //   the box scrolls back by the distance that line moved. When the line over the top edge changes itself (the person
-//   opens a part of it, or its text grows), that line is held until the next scroll. Browsers with scroll anchoring
-//   keep the lines in place themselves; Safari before 27 has none.
+//   opens a part of it, or its text grows), that line is held until the next scroll. The browser's own
+//   scroll anchoring is off in the box (`overflow-anchor`): it moves the box while a line is held here, which looks like
+//   a scroll of the person, and Safari before 27 has none.
 // - `useFillHeight`: in the page frame the protocol fills the height the window has left below its top, so its own box
 //   scrolls and the input stays docked at its bottom instead of the page growing with every line.
 // - `FullScreen`: whether the protocol page lies over the whole window (`ProtocolPage` of the task page); the status

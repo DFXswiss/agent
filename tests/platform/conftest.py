@@ -64,15 +64,14 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
-    """No test marked `timing` runs in no job: one whose mark the plan of the job `timing` does not find stops the run
+    """A test marked `timing` that the search of the files (`timing_files`) misses stops the run
     (`timing_guard.check`), before the marker expression deselects anything. Then the tests marked `volume` leave
     every run whose `-m` does not name them (`deselect_volume`), and the longer hard limit of the request-only suites
     (`LONG_SUITES`) applies where no explicit limit is set.
 
     The guard checks the platform run (`-c tests/platform/pytest.ini`) only: this hook also sees the items of the legacy
-    run (plain `pytest`), which collects no platform suite (`pytest_ignore_collect`) and whose own tests marked `timing`
-    run in the job `timing` of `test.yml`, never in a part of the plan of `platform-runner.yml`. The tests marked
-    `volume` leave every run, the legacy one too.
+    run (plain `pytest`), which collects no platform suite (`pytest_ignore_collect`) and whose own tests the
+    search does not cover. The tests marked `volume` leave every run, the legacy one too.
 
     Every test marked `timing` is skipped outside a measuring run of the response times
     (`timing_guard.skip_time_bounds`, docs/a38.md, ADR-3753): a test of the software never fails for a time over a
@@ -93,7 +92,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 VOLUME = "volume"
 """The marker of the test of the hub calls at a volume like production's (`tests/platform/hub/volume`, ADR-1191 section
 7): it builds millions of rows and needs the machine alone, so it runs only where `-m` names it (`make
-platform-volume`), never in a shard, a `timing` part or `make platform-ci`."""
+platform-volume`), never in a shard or `make platform-ci`."""
 
 
 def deselect_volume(config: pytest.Config, items: list[pytest.Item]) -> None:
@@ -151,9 +150,8 @@ def pytest_runtest_protocol(item: pytest.Item) -> Iterator[None]:
 def pytest_runtest_call(item: pytest.Item) -> Iterator[None]:
     """A test marked `timing` asserts wall-clock bounds, and coverage tracing slows the measured code several times
     (CONTRIBUTING, "Tests marked `timing`"): its call runs without the tracer of `coverage run`, which goes on with the
-    next test. Both suites run these tests in a job of their own: the legacy suite without coverage (`test.yml`), the
-    platform suite one at a time under `coverage run` (`platform-runner.yml`, job `timing`, `-n 0`), never next to the
-    other xdist workers of a shard, whose load decided their bounds (run 49555973701).
+    next test. Only a measuring run of the response times runs these tests (ADR-3753), no job of CI, so never next to
+    the other xdist workers of a shard, whose load decided their bounds (run 49555973701).
 
     Its call also starts with the objects that the tests before it left in this worker, and its own fixtures, frozen
     (`heap.freeze`): the collector then scans only what the call itself makes, as a process of its own would, instead

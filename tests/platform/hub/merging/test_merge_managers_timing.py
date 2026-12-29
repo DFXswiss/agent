@@ -1,7 +1,8 @@
 """U-HUB-merging (timing, ADR-1660 owner decision of 2026-12-18, ADR-1191): the routes of the merge managers and the
 audit list's `target` filter answer each call within 100 ms in the hub's process, on a real PostgreSQL, and so does the
-target filter's one statement (`agent_hub.audit.query.target_window_statement`) for every combination with the other
-filters, on its first executions on a fresh connection (custom plans) and warm (prepared, generic plans allowed).
+target filter's one statement for an admin (`agent_hub.audit.query.target_window_statement`) for every combination with
+the other filters, on its first executions on a fresh connection (custom plans) and warm (prepared, generic plans
+allowed).
 
 Volume (`audit_rows`): `CI_AUDIT_ROWS` by default, `PRODUCTION_AUDIT_ROWS` (production's `hub.audit` held about 11.8
 million rows on 2026-12-14, ADR-1191) with `AGENT_HUB_AUDIT_TIMING_VOLUME=production`. Of the audit rows, oldest first:
@@ -16,9 +17,9 @@ Beside it 20,000 rows of `hub.merge_manager` of other organizations, and in the 
 (the admin and the timed person bring it to 99, one below `managers.MAX_LIVE`) and 1,000 ended ones.
 
 Statements (`cases`): every combination as an admin's first page, the pages behind a cursor deep in the organization's
-dense target (alone, with the group `org` and with the leaf `org.merge_freeze`), and a member's statements with the
-member clause of `list_audit` (the organization's target, the merge request's target with `wg`, and the group behind
-the deep cursor), and the largest cursor `decode_before` admits (`query.SEQ_MAX`, alone and with the leaf). For each
+dense target (alone, with the group `org` and with the leaf `org.merge_freeze`), and the largest cursor `decode_before`
+admits (`query.SEQ_MAX`, alone and with the leaf). A member's list reads other indexes in steps, which
+`tests/platform/hub/audit_api/test_walk.py` holds to their bound; here its calls are timed. For each statement
 the test asserts `EXPLAIN EXECUTE` of the real statement with its real parameters, as a forced custom and as a forced
 generic plan: both scans of `hub.audit` (the page and the window's size behind it, #1755) read
 `audit_org_target_newest` (or `audit_org_target_action_newest` for a leaf action), no other node reads the table, and
@@ -32,9 +33,10 @@ that and drops again), printed only, for the report "before" (hub-call inventory
 Cold first calls (`cold_cases`, #1755): first of all, right after the bulk load (no ANALYZE, no VACUUM, the rows'
 hint bits unset) and before any statement read the rows they read, each statement's very first execution on a new
 connection is timed below 100 ms - scattered targets whose every row lies on its own page of the table, on pages no
-other cold target uses (`COLD_ROWS`), alone, with a `wg` that matches nothing, as a member and with a group action that
-matches nothing, and the organization's dense target alone, with the leaf and with the group behind the deep cursor.
-Four more such statements run first as `EXPLAIN (ANALYZE, BUFFERS)`: a full page reads `limit + 1` rows of the target
+other cold target uses (`COLD_ROWS`), alone, with a `wg` that matches nothing and with a group action that matches
+nothing, and the organization's dense target alone, with the leaf and with the group behind the deep cursor; so is a
+member's first `list_audit` of a scattered target of which the member may read no row, which answers its end at once.
+Three more such statements run first as `EXPLAIN (ANALYZE, BUFFERS)`: a full page reads `limit + 1` rows of the target
 through `audit_org_target_newest` and never the window's size, a window that matches nothing reads
 `query.TARGET_SCAN` rows, never more, and each scan touches at most a page per row read plus `HEAP_SLACK`, so the bound
 of a cold request is a count of pages that does not depend on the disk or on what the operating system still caches.
@@ -99,7 +101,7 @@ COLD_GAP_MIN = 100
 """The fewest rows between two cold targets' rows: more than a page of the table holds (about 25 rows of the seed)."""
 HEAP_SLACK = 32
 """The pages besides the target's rows one scan of `hub.audit` may touch in the cold phase: the index's root, inner
-and leaf pages and the member clause's lookup (`assert_cold_first_calls`)."""
+and leaf pages (`assert_cold_first_calls`)."""
 SMALL_AUDIT_ROWS, SMALL_TARGET_ROWS, SMALL_FREEZE_EVERY = 200_000, 800, 16
 """The volume of the test every run executes, in place of `CI_AUDIT_ROWS`, `TARGET_ROWS` and `FREEZE_EVERY`: with the
 statistics of these rows PostgreSQL plans the index scans of the large table. It expects well over `query.TARGET_SCAN`
@@ -328,42 +330,29 @@ def prepare(
     return bench, deep
 
 
-Case = tuple[dict[str, str], str | None, int | None]
-"""The query filters of a list, the member who asks it (None: an admin) and its cursor's `seq` (None: the first
-page)."""
+Case = tuple[dict[str, str], int | None]
+"""The query filters of an admin's list and its cursor's `seq` (None: the first page)."""
 
 
-def cases(org: str, wg: str, admin: str, member: str, deep: int) -> dict[str, Case]:
-    """Every statement the test asserts and times: each combination as an admin's first page, pages behind a cursor deep
-    in the organization's dense target (alone, with a group and with a leaf action), and the member's statements, whose
-    clause names the member's workgroups and own rows (`list_audit`)."""
-    found: dict[str, Case] = {name: (raw, None, None) for name, raw in combinations(org, wg, admin).items()}
-    found["org target, deep cursor"] = ({"target": org}, None, deep)
-    found["org target&action group, deep cursor"] = ({"target": org, "action": "org"}, None, deep)
-    found["org target&action leaf, deep cursor"] = ({"target": org, "action": "org.merge_freeze"}, None, deep)
-    found["member: org target"] = ({"target": org}, member, None)
-    found["member: target&wg"] = ({"target": TARGET, "wg": wg}, member, None)
-    found["member: org target&action group, deep cursor"] = ({"target": org, "action": "org"}, member, deep)
+def cases(org: str, wg: str, admin: str, deep: int) -> dict[str, Case]:
+    """Every statement the test asserts and times: each combination as an admin's first page and pages behind a cursor
+    deep in the organization's dense target (alone, with a group and with a leaf action)."""
+    found: dict[str, Case] = {name: (raw, None) for name, raw in combinations(org, wg, admin).items()}
+    found["org target, deep cursor"] = ({"target": org}, deep)
+    found["org target&action group, deep cursor"] = ({"target": org, "action": "org"}, deep)
+    found["org target&action leaf, deep cursor"] = ({"target": org, "action": "org.merge_freeze"}, deep)
     # the largest cursor `decode_before` admits (a larger one is `400 request_invalid`): still a bigint bound
-    found["org target, largest cursor"] = ({"target": org}, None, query.SEQ_MAX)
+    found["org target, largest cursor"] = ({"target": org}, query.SEQ_MAX)
     leaf = {"target": org, "action": "org.merge_freeze"}
-    found["org target&action leaf, largest cursor"] = (leaf, None, query.SEQ_MAX)
+    found["org target&action leaf, largest cursor"] = (leaf, query.SEQ_MAX)
     return found
 
 
-def _clauses(
-    org: str, raw: dict[str, str], member: str | None, cursor: int | None
-) -> tuple[dict[str, Any], list[str], list[Any]]:
+def _clauses(org: str, raw: dict[str, str], cursor: int | None) -> tuple[dict[str, Any], list[str], list[Any]]:
     """The filters, the clauses and the parameters `list_audit` builds for the page of `raw` (`Case`)."""
     filters = query.parse_filters(raw)
     window = query.parse_window(raw.get("from"), raw.get("to"))
     clauses, params = ["org_id = %s", query.HIDDEN], list[Any]([UUID(org)])
-    if member is not None:
-        clauses.append(
-            "(actor_id = %s OR wg_id IN (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
-            " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL))"
-        )
-        params.extend([UUID(member), UUID(org), UUID(member)])
     if cursor is not None:
         clauses.append("seq < %s::bigint")
         params.append(cursor)
@@ -382,8 +371,8 @@ def statements(org: str, all_cases: dict[str, Case], *, base: bool = False) -> d
     """The statement and parameters per case: the window of `target_window_statement`, or with `base` the base's plain
     statement (`target` as a filter, ordered by `seq DESC`, limit 201)."""
     found: dict[str, tuple[str, list[Any]]] = {}
-    for name, (raw, member, cursor) in all_cases.items():
-        filters, clauses, params = _clauses(org, raw, member, cursor)
+    for name, (raw, cursor) in all_cases.items():
+        filters, clauses, params = _clauses(org, raw, cursor)
         if base:
             found[name] = (
                 f"SELECT {query.COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
@@ -498,25 +487,23 @@ def executions(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) -> 
     return found
 
 
-def cold_cases(org: str, wg: str, member: str, deep: int) -> tuple[dict[str, Case], dict[str, Case]]:
+def cold_cases(org: str, wg: str, deep: int) -> tuple[dict[str, Case], dict[str, Case]]:
     """The cold phase's statements (#1755), each on rows no statement read before it: the timed ones and the explained
     ones. A scattered target (`cold-0` to `cold-7`, `COLD_ROWS`) puts each of its rows on its own page of the table, on
     pages no other cold target uses, so each row the window reads is one more page; with a filter that matches nothing
-    the window is read whole."""
+    the window is read whole. `cold-2` is the member's (`member_first_call`)."""
     timed: dict[str, Case] = {
-        "scattered target": ({"target": "cold-0"}, None, None),
-        "scattered target&wg, nothing matches": ({"target": "cold-1", "wg": wg}, None, None),
-        "member: scattered target, nothing matches": ({"target": "cold-2"}, member, None),
-        "scattered target&action group, nothing matches": ({"target": "cold-3", "action": "org"}, None, None),
-        "org target": ({"target": org}, None, None),
-        "org target&action leaf": ({"target": org, "action": "org.merge_freeze"}, None, None),
-        "org target&action group, deep cursor": ({"target": org, "action": "org"}, None, deep),
+        "scattered target": ({"target": "cold-0"}, None),
+        "scattered target&wg, nothing matches": ({"target": "cold-1", "wg": wg}, None),
+        "scattered target&action group, nothing matches": ({"target": "cold-3", "action": "org"}, None),
+        "org target": ({"target": org}, None),
+        "org target&action leaf": ({"target": org, "action": "org.merge_freeze"}, None),
+        "org target&action group, deep cursor": ({"target": org, "action": "org"}, deep),
     }
     explained: dict[str, Case] = {
-        "scattered target": ({"target": "cold-4"}, None, None),
-        "scattered target&wg, nothing matches": ({"target": "cold-5", "wg": wg}, None, None),
-        "member: scattered target, nothing matches": ({"target": "cold-6"}, member, None),
-        "scattered target&action group, nothing matches": ({"target": "cold-7", "action": "org"}, None, None),
+        "scattered target": ({"target": "cold-4"}, None),
+        "scattered target&wg, nothing matches": ({"target": "cold-5", "wg": wg}, None),
+        "scattered target&action group, nothing matches": ({"target": "cold-7", "action": "org"}, None),
     }
     return timed, explained
 
@@ -530,6 +517,25 @@ def first_calls(connect: Connect, prepared: dict[str, tuple[str, list[Any]]]) ->
             connection.execute(statement, values).fetchall()
             found[name] = time.perf_counter() - started
     return found
+
+
+def member_first_call(connect: Connect, org: str, member: str) -> float:
+    """The seconds of a member's first list of a scattered target on a new connection. The member may read none of its
+    rows, more than a page of an admin looks at, so the page is empty and at its end."""
+    with connect() as connection:
+        started = time.perf_counter()
+        page = query.list_audit(
+            connection,
+            UUID(org),
+            UUID(member),
+            filters={"target": "cold-2"},
+            before=None,
+            limit=200,
+            window=query.Window(),
+        )
+        took = time.perf_counter() - started
+    assert (page["rows"], page["next_before"]) == ([], None), page
+    return took
 
 
 def _audit_scans(node: dict[str, Any]) -> list[tuple[str, int, int, int, int]]:
@@ -617,8 +623,9 @@ def assert_cold_first_calls(connect: Connect, org: str, wg: str, member: str, de
     the index), and the scan of the window's size behind a short page reads no page from outside shared buffers - so a
     request reads at most `query.TARGET_SCAN + HEAP_SLACK` pages from the disk, whatever the disk's random read time,
     and the test's bulk load leaving the pages in the operating system's cache changes none of these counts."""
-    timed, explained = cold_cases(org, wg, member, deep)
+    timed, explained = cold_cases(org, wg, deep)
     cold = first_calls(connect, statements(org, timed))
+    cold["member: scattered target, nothing readable"] = member_first_call(connect, org, member)
     for name, took in cold.items():
         print(f"ms statement cold first {name} {took * 1000:.1f}")
     plans_ = explained_first(connect, statements(org, explained))
@@ -654,11 +661,11 @@ def _report(kind: str, measured: dict[str, tuple[float, float]]) -> None:
 def test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_filters(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any]
 ) -> None:
-    """The first pages, the pages behind a cursor and the member's pages of one target (`cases`): both scans of the
-    audit go through the index of the filters, without statistics of the table and with them, for a custom and a
-    generic plan. A target scattered over the table costs the rows of one page of the list, or the window of
-    `query.TARGET_SCAN` rows where no row matches, and at most a page of the table per row."""
-    org, wg, member = str(checkpoints.scene.org), str(checkpoints.scene.wg), checkpoints.scene.reader.id
+    """An admin's first pages and pages behind a cursor of one target (`cases`): both scans of the audit go through the
+    index of the filters, without statistics of the table and with them, for a custom and a generic plan. A target
+    scattered over the table costs the rows of one page of the list, or the window of `query.TARGET_SCAN` rows where no
+    row matches, and at most a page of the table per row."""
+    org, wg = str(checkpoints.scene.org), str(checkpoints.scene.wg)
     deep = _audit(
         owner,
         org,
@@ -669,9 +676,9 @@ def test_each_page_of_a_target_reads_its_window_alone_through_the_index_of_its_f
         cold_rows=SMALL_COLD_ROWS,
         gap_min=SMALL_GAP_MIN,
     )
-    all_cases = cases(org, wg, checkpoints.scene.admin.id, member, deep)
+    all_cases = cases(org, wg, checkpoints.scene.admin.id, deep)
     windows, connect = statements(org, all_cases), _connects(checkpoints)
-    for name, (plan, _took) in explained_first(connect, statements(org, cold_cases(org, wg, member, deep)[1])).items():
+    for name, (plan, _took) in explained_first(connect, statements(org, cold_cases(org, wg, deep)[1])).items():
         assert_cold_scans(name, plan)
     assert_plans("no statistics", plans(connect, windows), all_cases)
     owner.execute("ANALYZE hub.audit")
@@ -684,7 +691,7 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
 ) -> None:
     bench, deep = prepare(checkpoints, owner, monkeypatch)
     org, wg, admin = str(checkpoints.scene.org), str(checkpoints.scene.wg), checkpoints.scene.admin.id
-    all_cases = cases(org, wg, admin, checkpoints.scene.reader.id, deep)
+    all_cases = cases(org, wg, admin, deep)
     windows = statements(org, all_cases)
     connect = _connects(checkpoints)
     print("audit rows", audit_rows())

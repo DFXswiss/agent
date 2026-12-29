@@ -5,14 +5,70 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
-import { type Entities, entitiesOf } from './overview';
+import { LIMIT, type ListPage, pageTotal } from '../org/pages';
+import {
+  type Entities,
+  entitiesOf,
+  type MonitoredDevice,
+  type MonitoredSession,
+  type MonitoredVm,
+  type MonitoredWorkvm,
+} from './overview';
 
-async function load(context: RequestsContext, query: Readonly<Record<string, string>>): Promise<Entities> {
+type Query = Readonly<Record<string, string>>;
+
+async function answered(context: RequestsContext, query: Query): Promise<Readonly<Record<string, unknown>>> {
   const target = `/v1/monitoring/overview?${new URLSearchParams(query).toString()}`;
   const body = await context.client.request('GET', target);
   if (!isRecord(body)) throw new HubError('unavailable', 200);
-  return entitiesOf(body);
+  return body;
 }
+
+const load = async (context: RequestsContext, query: Query): Promise<Entities> =>
+  entitiesOf(await answered(context, query));
+
+/** One page of a list of `query` after `before`: the rows `rowsOf` takes from its entities. */
+async function page<T, M>(
+  context: RequestsContext,
+  query: Query,
+  before: string | null,
+  rowsOf: (found: Entities) => { readonly rows: T[]; readonly meta?: M | undefined },
+): Promise<ListPage<T, M>> {
+  const body = await answered(context, { ...query, ...(before !== null && { before }), limit: String(LIMIT) });
+  const next = body.next_before;
+  if (!(next === null || typeof next === 'string')) throw new HubError('unavailable', 200);
+  return { ...rowsOf(entitiesOf(body)), nextBefore: next, truncated: body.truncated === true, ...pageTotal(body) };
+}
+
+/** One page of the VMs on a device, the newest first, each with the number of its sessions; beside them the device. The
+ *  overview of the organization holds only its most recently active sessions, so no list of a device is cut from it. */
+export const loadDeviceVms = (
+  context: RequestsContext,
+  org: string,
+  device: string,
+  before: string | null,
+): Promise<ListPage<MonitoredVm, MonitoredDevice>> =>
+  page(context, { org, part: 'device', device }, before, (found) => ({ rows: [...found.vms], meta: found.devices[0] }));
+
+/** A session of a VM with its work VMs. */
+export interface VmSession {
+  readonly session: MonitoredSession;
+  readonly workvms: readonly MonitoredWorkvm[];
+}
+
+/** One page of the sessions on a VM, the most recently active first. */
+export const loadSessionsOfVm = (
+  context: RequestsContext,
+  org: string,
+  vm: string,
+  before: string | null,
+): Promise<ListPage<VmSession>> =>
+  page(context, { org, part: 'vm', vm }, before, (found) => ({
+    rows: found.sessions.map((session) => ({
+      session,
+      workvms: found.workvms.filter((item) => item.session_id === session.session_id),
+    })),
+  }));
 
 /** The device and at most `limit` VMs of the user's workgroups on it, the newest first. */
 export const loadDevice = (context: RequestsContext, org: string, device: string, limit: number): Promise<Entities> =>

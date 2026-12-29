@@ -336,14 +336,14 @@ def test_every_statement_of_the_comparison_stays_within_100_ms(
     further = -writer.execute(parity_store.JOBS, (-parity_store.MOST, jobs, TASK)).fetchall()[-1][0]
     results, starts, changes = parity_store.RESULTS, parity_led.STARTS_MOST + 1, parity_led.CHANGES_MOST + 1
     old = -writer.execute("SELECT max(seq) FROM hub.audit").fetchall()[0][0]
-    led, long = (back, now, sorted(parity_led.PROOFS), WG), now - timedelta(days=30)
+    led, long = (back, now, sorted(parity_led.PROOFS), ORG, WG), now - timedelta(days=30)
     # each statement with its parameters and the rows it must find, so none is measured on an empty read
     timed: tuple[tuple[str, str, tuple[Any, ...], int], ...] = (
         ("repositories", parity_store.REPOS, (), 1),
         ("earlier results", parity_store.EARLIER, (ORG, str(repo), -parity_store.MOST, 0, results), results),
         ("results of long ago", parity_store.EARLIER, (ORG, str(repo), old + AUDIT // 2, 0, results), results),
         ("newer results", parity_store.EARLIER, (ORG, str(repo), -parity_store.MOST, old, results), 0),
-        ("changes of the setting", parity_led.CHANGES, (WG, changes), changes),
+        ("changes of the setting", parity_led.CHANGES, (ORG, WG, changes), changes),
         ("starts and stops", parity_led.PROCESSES, (now, now, starts), 2),
         ("starts and stops of long", parity_led.PROCESSES, (long, long, starts), starts),
         ("position", parity_led.POSITION, (ORG, now), 1),

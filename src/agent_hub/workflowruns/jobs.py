@@ -8,11 +8,12 @@ oldest first, each at most once.
    the user's right and the slot may have changed meanwhile: `refused` with the reason (`rights_lost` for a lost right,
    `run_changed` for a run with a newer attempt, `no_open_pull` when the branch belongs to another pull request than the
    one the request names, `led_by_other` when another orchestrator leads that one by now, `expired` after
-   `store.OPEN_FOR`). While the hub cannot write in the repository (`sender.Sender.held`: no writer for the
-   organization, or GitHub's answer does not decide on the repository yet) the request waits, and the next pages of the
-   pass leave out the other requests of that repository which have not expired: however many wait, they never hold a
-   request of another repository (ADR-2842), and a pass reads at most one page of waiting requests per repository.
-   Otherwise the claim is committed before the call.
+   `store.OPEN_FOR`; a re-run outside the list, kept in a table of its own, as `outside.judged` judges it, whose claim
+   also keeps the attempt it follows when the request did not know it). While the hub cannot write in the
+   repository (`sender.Sender.held`: no writer for the organization, or GitHub's answer does not decide on the
+   repository yet) the request waits, and the next pages of the pass leave out the other requests of that repository
+   which have not expired: however many wait, they never hold a request of another repository (ADR-2842), and a pass
+   reads at most one page of waiting requests per repository. Otherwise the claim is committed before the call.
 3. Outside every transaction the write (`sender.Sender.send`). Once it holds its token, right before the call to
    GitHub, the whole judgement of step 2 runs once more on the claimed row (`_gone`), since the token may have taken its
    time: the right, the repository, the pull request with its review and lead, the exact attempt of a re-run and the
@@ -40,7 +41,7 @@ from agent_hub.orchestration import gate
 from agent_hub.orchestration.holder import Holder
 from agent_hub.orchestration.store import Target as Led
 
-from . import catalog, routes, store, target
+from . import catalog, outside, routes, store, target
 from .sender import REFUSED, UNSETTLED, WAITING, Order, Outcome, Sender
 
 LOG = logging.getLogger("agent_hub.workflowruns")
@@ -49,35 +50,51 @@ LIMIT = 20
 STUCK = timedelta(minutes=15)
 """How long a claim may stay without an outcome, as `agent_hub.records.outside_write.STUCK`: far beyond the bounded
 call."""
-QUEUED = (
-    "SELECT id, org_id, repo, created_at FROM hub.workflow_run_request WHERE state = 'queued'"
+TABLES = {False: "hub.workflow_run_request", True: outside.TABLE}
+"""Where the requests stand: those of the coordinated repositories, and those outside the list (True)."""
+_QUEUED = " UNION ALL ".join(
+    f"(SELECT id, org_id, repo, created_at, {str(beyond).lower()} AS beyond FROM {table} WHERE state = 'queued'"
     " AND (created_at, id) > (%(after)s, %(last)s) AND NOT (created_at > %(open)s AND (org_id, repo) IN"
     " (SELECT w.org_id, w.repo FROM unnest(%(orgs)s::uuid[], %(repos)s::text[]) AS w (org_id, repo)))"
-    " ORDER BY created_at, id LIMIT %(limit)s"
+    " ORDER BY created_at, id LIMIT %(limit)s)"
+    for beyond, table in TABLES.items()
 )
-"""The next page of queued requests after a position (`after`, `last`), without those of the repositories found waiting
-(`orgs` and `repos`, pair by pair) that were asked after `open` and so have not expired: a walk of the partial index
-`workflow_run_request_queued`."""
+QUEUED = (
+    f"SELECT q.id, q.org_id, q.repo, q.created_at, q.beyond FROM ({_QUEUED}) AS q"
+    " ORDER BY q.created_at, q.id LIMIT %(limit)s"
+)
+"""The next page of queued requests of both tables after a position (`after`, `last`), without those of the repositories
+found waiting (`orgs` and `repos`, pair by pair) that were asked after `open` and so have not expired: a walk of the
+partial indexes `workflow_run_request_queued` and `workflow_run_outside_queued`."""
 FIRST = (datetime.min.replace(tzinfo=UTC), UUID(int=0))
 """The position before every request."""
-HELD = (
-    f"SELECT {store.COLUMNS} FROM hub.workflow_run_request WHERE id = %s AND state = 'queued'"
-    " FOR NO KEY UPDATE SKIP LOCKED"
-)
+HELD = {
+    beyond: f"SELECT {columns} FROM {TABLES[beyond]} WHERE id = %s AND state = 'queued' FOR NO KEY UPDATE SKIP LOCKED"
+    for beyond, columns in ((False, f"{store.COLUMNS}, false"), (True, outside.COLUMNS))
+}
 CLAIM = "UPDATE hub.workflow_run_request SET state = 'claimed', claimed_at = %s, head_sha = %s WHERE id = %s"
-RELEASE = "UPDATE hub.workflow_run_request SET state = 'queued', claimed_at = NULL WHERE id = %s AND state = 'claimed'"
+CLAIM_OUTSIDE = f"UPDATE {outside.TABLE} SET state = 'claimed', claimed_at = %s, run_attempt = %s WHERE id = %s"
+"""The claim of a re-run outside the list, with the attempt it follows (`outside.Rerun.attempt`)."""
+RELEASE = {
+    beyond: f"UPDATE {table} SET state = 'queued', claimed_at = NULL WHERE id = %s AND state = 'claimed'"
+    for beyond, table in TABLES.items()
+}
 """A claim whose write sent nothing and may still be sent (`sender.WAITING`)."""
 END = (
     "UPDATE hub.workflow_run_request SET state = %s, reason = %s, made_run_id = %s, ended_at = %s"
     " WHERE id = %s AND state = %s"
     " RETURNING id"
 )
-SETTLE = (
-    "UPDATE hub.workflow_run_request SET state = 'unsettled', reason = 'no_outcome', ended_at = %(now)s WHERE id IN"
-    " (SELECT id FROM hub.workflow_run_request WHERE state = 'claimed' AND claimed_at < %(before)s"
-    " ORDER BY claimed_at, id LIMIT %(limit)s FOR NO KEY UPDATE SKIP LOCKED) RETURNING id, org_id, action, actor_id,"
-    " agent_id"
+END_OUTSIDE = (
+    f"UPDATE {outside.TABLE} SET state = %s, reason = %s, ended_at = %s WHERE id = %s AND state = %s RETURNING id"
 )
+SETTLE = {
+    beyond: f"UPDATE {table} SET state = 'unsettled', reason = 'no_outcome', ended_at = %(now)s WHERE id IN"
+    f" (SELECT id FROM {table} WHERE state = 'claimed' AND claimed_at < %(before)s"
+    " ORDER BY claimed_at, id LIMIT %(limit)s FOR NO KEY UPDATE SKIP LOCKED) RETURNING id, org_id, "
+    f"{'%(rerun)s::text' if beyond else 'action'}, actor_id, agent_id"
+    for beyond, table in TABLES.items()
+}
 SENDER: list[Any] = [Sender()]
 """The writer of the passes (tests set a double)."""
 
@@ -85,7 +102,10 @@ SENDER: list[Any] = [Sender()]
 def _end(connection: Any, row: Any, outcome: Outcome, now: datetime, *, before: str) -> str:
     """End the request with `outcome` when it is still `before`, with its audit row; its state."""
     state, reason, made = outcome
-    ended = connection.execute(END, (state, reason, made, now, row[0], before)).fetchone()
+    if row[23]:
+        ended = connection.execute(END_OUTSIDE, (state, reason, now, row[0], before)).fetchone()
+    else:
+        ended = connection.execute(END, (state, reason, made, now, row[0], before)).fetchone()
     if ended is not None:
         store.audit(
             connection,
@@ -119,10 +139,12 @@ def _changed(connection: Any, row: Any, aim: target.Target, run: store.Run | Non
     return "led_by_other" if _led(connection, row, aim.number, now) else None
 
 
-def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) -> Order | str:
+def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) -> Order | outside.Rerun | str:
     """The order of a held request that still applies, else the reason it does not (step 2)."""
     if row[17] <= now - store.OPEN_FOR:
         return "expired"
+    if row[23]:
+        return outside.judged(connection, row, attempt=row[10])
     rerun = row[3] == catalog.RERUN
     try:
         entry, aim, run = store.judge(
@@ -147,13 +169,18 @@ def _judged(connection: Any, row: Any, now: datetime, switches: store.Switches) 
     return Order(row[1], entry, aim, row[9], bool(row[11])) if changed is None else changed
 
 
-def _gone(connection: Any, row: Any, order: Order, now: datetime, switches: store.Switches) -> str | None:
+def _gone(
+    connection: Any, row: Any, order: Order | outside.Rerun, now: datetime, switches: store.Switches
+) -> str | None:
     """Why the claimed `order` no longer applies, None while it does: step 2 once more, and the same repository at
     GitHub (its ID) and the same base and head of the pull request as claimed: the inputs of the write name both.
-    develop, staging and main have no base and carry no review of a head."""
+    develop, staging and main have no base and carry no review of a head, and a re-run outside the list names nothing
+    but its run."""
     again = _judged(connection, row, now, switches)
     if isinstance(again, str):
         return again
+    if isinstance(again, outside.Rerun) or isinstance(order, outside.Rerun):
+        return None
     if again.target.repository != order.target.repository:
         return "rights_lost"
     if again.target.base != order.target.base:
@@ -162,9 +189,12 @@ def _gone(connection: Any, row: Any, order: Order, now: datetime, switches: stor
     return "not_the_head" if moved else None
 
 
-def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches, sender: Any) -> tuple[str, Any, Any]:
-    """Step 2 for one request: the name it is counted by, and the held row and its order when it was claimed."""
-    row = connection.execute(HELD, (ident,)).fetchone()
+def _claim(
+    connection: Any, ident: UUID, now: datetime, switches: store.Switches, sender: Any, *, beyond: bool
+) -> tuple[str, Any, Any]:
+    """Step 2 for one request: the name it is counted by, and the held row and its order when it was claimed; `beyond`:
+    it is one outside the list."""
+    row = connection.execute(HELD[beyond], (ident,)).fetchone()
     if row is None:
         return "locked", None, None
     if sender.held(row[1], row[2]) is not None and row[17] > now - store.OPEN_FOR:
@@ -172,11 +202,16 @@ def _claim(connection: Any, ident: UUID, now: datetime, switches: store.Switches
     order = _judged(connection, row, now, switches)
     if isinstance(order, str):
         return _end(connection, row, Outcome(REFUSED, order), now, before="queued"), None, None
+    if isinstance(order, outside.Rerun):
+        connection.execute(CLAIM_OUTSIDE, (now, order.attempt, ident))
+        return "claimed", (*row[:10], order.attempt, *row[11:]), order
     connection.execute(CLAIM, (now, order.target.head_sha, ident))
     return "claimed", row, order
 
 
-def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.Switches, sender: Any) -> str:
+def _one(
+    pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.Switches, sender: Any, *, beyond: bool
+) -> str:
     """Steps 2 and 3 for one request; the name it is counted by."""
     now = clock()
 
@@ -186,7 +221,7 @@ def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.
 
     try:
         with transaction(pool) as connection:
-            name, row, order = _claim(connection, ident, now, switches, sender)
+            name, row, order = _claim(connection, ident, now, switches, sender, beyond=beyond)
         if row is None:
             return name
         try:
@@ -196,7 +231,7 @@ def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.
             outcome = Outcome(UNSETTLED, "failed")
         with transaction(pool) as connection:
             if outcome.state == WAITING:
-                connection.execute(RELEASE, (ident,))
+                connection.execute(RELEASE[beyond], (ident,))
                 return WAITING
             return _end(connection, row, outcome, clock(), before="claimed")
     except Exception:  # one request's failure never stops the others; a claim is never sent again
@@ -206,8 +241,9 @@ def _one(pool: Any, ident: UUID, clock: Callable[[], datetime], switches: store.
 
 def _settle(pool: Any, now: datetime) -> int:
     """Step 1: the claims without an outcome; their count."""
+    values = {"now": now, "before": now - STUCK, "limit": LIMIT, "rerun": catalog.RERUN}
     with transaction(pool) as connection:
-        rows = connection.execute(SETTLE, {"now": now, "before": now - STUCK, "limit": LIMIT}).fetchall()
+        rows = [row for settle in SETTLE.values() for row in connection.execute(settle, values).fetchall()]
         for ident, org, action, user, agent in rows:
             store.audit(
                 connection,
@@ -247,8 +283,8 @@ def run_pass(pool: Any, now: datetime, switches: store.Switches, sender: Any) ->
     after, handled, waiting = FIRST, 0, set[tuple[UUID, str]]()
     while handled < LIMIT:
         rows = _page(pool, after, waiting, clock())
-        for ident, org, repo, created in rows:
-            name = _one(pool, ident, clock, switches, sender)
+        for ident, org, repo, created, beyond in rows:
+            name = _one(pool, ident, clock, switches, sender, beyond=beyond)
             counted[name] = counted.get(name, 0) + 1
             after = (created, ident)
             if name == WAITING:

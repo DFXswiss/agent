@@ -27,7 +27,7 @@ import pytest
 from agent_doubles.github.repos import WorkflowJob, WorkflowRun, WorkflowStep
 from agent_guest.schema import SchemaSet
 from agent_runner import bulkio
-from agent_runner.github import actions, joblogs, ops, reach
+from agent_runner.github import actions, joblogs, ops, reach, rerun_facts
 from agent_runner.github.client import GitHubClient, GitHubError, GitHubOptions, RateGate, log_allowed
 from agent_runner.operations import records
 from agent_runner.operations.extensions import OperationContext, OperationFailed
@@ -575,7 +575,7 @@ def test_a_run_of_a_deleted_fork_is_not_the_task_s(store_dsn: str, tmp_path: Pat
         denied = await r.run(sid, "github.rerun", {"repo": REPO, "run_id": 9001})
         assert refused(denied) == "rights_denied"
         assert denied.answer is not None
-        assert denied.answer["error"]["message"] == actions.NOT_OWN
+        assert denied.answer["error"]["message"] == rerun_facts.NOT_OWN  # the kit's hub names no `limits.api`
         assert posted == []
 
     run10(store_dsn, MockDouble(), tmp_path, body)

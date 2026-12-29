@@ -119,8 +119,9 @@
 # these steps only a remainder. The checks of the two lists take the longest, so they run while the script waits for
 # older runs and reads GitHub, not after it. A run that broke or ran out of time has CLOSING_SECONDS more for its
 # `pending`. All of it ends before the limit of the job, because a run the job limit kills posts nothing.
-# Residual: when GitHub also does not answer in the closing time, that run posts nothing and ends red, and a run
-# GitHub kills or never starts posts nothing either; an older `success` then stands until the next judgement.
+# Residual: when GitHub does not answer in the closing time either, or refuses the status, that run posts nothing and
+# ends red, and a run GitHub kills or never starts posts nothing either; an older `success` then stands until the
+# next judgement.
 # Runs that GitHub skipped or cancelled are passed
 # over by their run conclusion without reading their jobs, which keeps the workflow token's request budget. A read
 # that GitHub answers with HTTP 502, 503 or 504 is read again a bounded number of times (RETRIES) before it counts as
@@ -648,11 +649,14 @@ jobs:
 
 
           def end_lists(started):
-              """End every check that still runs, with the commands it started."""
+              """End the process group of every check: a check that ended itself can leave a command it started, such as
+              a helper of its Git."""
               for process, _answer in started.values():
-                  if process.poll() is None:
+                  try:
                       os.killpg(process.pid, signal.SIGKILL)
-                      process.wait()
+                  except ProcessLookupError:
+                      pass  # nothing of the group runs any more
+                  process.wait()
 
 
           def list_item(repo, head, lists, name, kind, script, path):

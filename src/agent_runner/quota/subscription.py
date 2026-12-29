@@ -556,8 +556,8 @@ class SubscriptionPoller:
         if wanted is not None:
             at = time_text(reading.at(self.context, now))
             report = {"owner_id": owner, "unavailable": True, "fetched_at": at}
-            await self.enqueue(report | self._named(wanted, record_id))
-            self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
+            if await self.enqueue(report | self._named(wanted, record_id), opened):
+                self.line(f"need owner={owner} cause={wanted.cause} blocker={wanted.blocker}")
         return False
 
     async def with_need(
@@ -588,7 +588,8 @@ class SubscriptionPoller:
 
     async def enqueue(self, item: dict[str, Any], version: int | None = None) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled). The item names the owner alone, so the
-        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile."""
+        hub counts it for the login it holds: nothing is sent of a `version` whose login was replaced meanwhile, and no
+        login takes its place between the comparison and the end of the transaction that stores the item."""
         sync = runtime(self.context)
         if sync is None:
             return False
@@ -599,7 +600,7 @@ class SubscriptionPoller:
         state = self.owners.get(owner)
         read = None if version is None or state is None or state.record_id is None else (state.record_id, version)
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if read is not None and await cache.login_of(conn, owner, KIND) != read:
+            if read is not None and await cache.login_of(conn, owner, KIND, hold=True) != read:
                 self.line(f"item_dropped owner={owner}")
                 return False
             await sync.enqueue(conn, "quota", item)

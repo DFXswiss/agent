@@ -24,8 +24,9 @@ import {
 } from '../../../core/tasks/links';
 import { selectTaskRows } from '../../../core/attention/view';
 import type { StoreState } from '../../../core/store/store';
-import { type FailedPulls, titles } from '../../../core/tasks/list';
+import { type FailedPulls, titleList, titles, titleUnread } from '../../../core/tasks/list';
 import { loadOverview, type Overview, readableWorkgroups, selectOverview } from '../../../core/tasks/overview';
+import { pagesKey } from '../../../core/tasks/pages';
 import { loadTask, sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { formatNumber } from '../../../core/i18n';
@@ -374,9 +375,12 @@ export const linkAttributes = (item: LinkItem) => ({
  * The titles of the linked tasks that are read (only the shown links read their task, `useLinkedRow`): pulled for all
  * of them at once when the list rests for `TITLES_MS`, like the lists of the start page – never a pull per row, which
  * with hundreds of links read the workgroup's title pages hundreds of times (ADR-086 section 1). The answer names the
- * workgroups whose titles the last pull could not read; another `attempt` pulls again.
+ * workgroups whose titles the last pull could not read; another `attempt` pulls again. One pull reads a bounded number
+ * of pages; with `onward` (a search, which needs every title) the next one follows after a pause while a title is
+ * missing and the pulls get further back. One that gets no further - what it reads does not stay in the store - counts
+ * as failed, so that the reader can try again.
  */
-export function useLinkTitles(links: readonly TaskLink[], attempt = 0): FailedPulls {
+export function useLinkTitles(links: readonly TaskLink[], attempt = 0, onward = false): FailedPulls {
   const { app } = useAppEnv();
   const [failed, setFailed] = useState<FailedPulls>(NONE_FAILED);
   const ids = useMemo(() => links.map(otherTask), [links]);
@@ -385,16 +389,33 @@ export function useLinkTitles(links: readonly TaskLink[], attempt = 0): FailedPu
   useEffect(() => {
     if (rows.length === 0) return;
     let live = true;
-    const pull = async () => {
-      const found = await titles(app.tasks, rows);
-      if (live) setFailed(found.size === 0 ? NONE_FAILED : found);
+    let timer: ReturnType<typeof setTimeout>;
+    const stopped = new Map<string, string>();
+    // how far back the pulls got, by workgroup: only a pull that gets further is followed by another one, so they end
+    const reached = new Map<string, number>();
+    const pull = async (wanted: readonly TaskRow[]) => {
+      for (const [wg, code] of await titles(app.tasks, wanted)) stopped.set(wg, code);
+      if (!live) return;
+      let left: readonly TaskRow[] = [];
+      if (onward) {
+        const state = app.store.getState();
+        left = wanted.filter((row) => !stopped.has(row.wg_id) && titleUnread(state, row));
+        for (const [wg, org] of new Map(left.map((row) => [row.wg_id, row.org_id]))) {
+          const at = state.pages[pagesKey(titleList(org, wg))]?.before ?? Infinity;
+          if (at < (reached.get(wg) ?? Infinity)) reached.set(wg, at);
+          else stopped.set(wg, 'unavailable');
+        }
+        left = left.filter((row) => !stopped.has(row.wg_id));
+      }
+      setFailed(stopped.size === 0 ? NONE_FAILED : new Map(stopped));
+      if (left.length > 0) timer = setTimeout(() => void pull(left), TITLES_MS);
     };
-    const timer = setTimeout(() => void pull(), TITLES_MS);
+    timer = setTimeout(() => void pull(rows), TITLES_MS);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [app, rows, attempt]);
+  }, [app, rows, attempt, onward]);
   return failed;
 }
 

@@ -133,6 +133,8 @@ class FurtherPoller(OwnLogins):
     """Record ID -> (version, the platform can sign in with a mailbox, when that was read)."""
     logins: dict[str, tuple[int, asyncio.Task[Ended]]] = field(default_factory=dict)
     """Record ID -> (version, the platform's own login running for it)."""
+    broken: dict[str, Ended] = field(default_factory=dict)
+    """Record ID -> the end of its login in `logins` that gave no result (`own_logins`)."""
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
     """Record ID -> (version, blocker of the platform's last own login, when it may be tried again); kept through a
     restart in `runner.login_refusal` (`refusals.Known.failed`)."""
@@ -255,6 +257,7 @@ class FurtherPoller(OwnLogins):
             self.facts,
             self.mailboxes,
             self.logins,
+            self.broken,
             self.failed,
             self.relogged,
             self.restored,
@@ -344,17 +347,16 @@ class FurtherPoller(OwnLogins):
             return item
         if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
             read = await need.reread(self.context, item, now)
-            if read is None:
-                return item
-            if not read[1].empty:
-                return self.stored_again(*read)
+            if read is None or not read[1].empty:
+                return item if read is None else self.stored_again(*read)
             item = read[0]
-        self.sent[item.id] = (item.version, wanted, now)
         if wanted is not None:
             base = {"owner_id": item.owner, "subscription_id": item.id, "unavailable": True}
             at = time_text(read_of.at(self.context, now))
-            if await self.enqueue(item, {**base, "fetched_at": at, "need": wanted.body()}):
-                self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+            if not await self.enqueue(item, {**base, "fetched_at": at, "need": wanted.body()}):
+                return item  # judged of a login that was replaced meanwhile: the new one is judged at the next tick
+            self.line(f"need_reported id={item.id} cause={wanted.cause} blocker={wanted.blocker}")
+        self.sent[item.id] = (item.version, wanted, now)  # only now: one that could not be stored is reported again
         return item
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:

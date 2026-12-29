@@ -133,6 +133,17 @@ def clone_mib(capacity: Capacity, need: int) -> int:
     return max(need, capacity.optional.get(BASE, 0))
 
 
+def weighed_mib(capacity: Capacity, need: int) -> int:
+    """The disk in MiB `judge` weighs a work VM of the class disk `need` with on a device with `capacity`: what its
+    clone (`clone_mib`) is charged at the start (`start_mib`), or the whole clone on a device judged by the room of a
+    runner before DISK-MEASURED.md. The messages of a wait and of its refusal name it (`held.held_back`,
+    `starts.waited`)."""
+    clone = clone_mib(capacity, need)
+    figures = capacity.optional
+    legacy = ROOM in figures and not any(key in figures for key in MEASURED)
+    return clone if legacy else start_mib(clone)
+
+
 def judge(capacity: Capacity, need: int, *, reserved: Reserved = NONE, whole: bool = False) -> Fit:
     """Whether a device with `capacity` holds the disk `need` (MiB) of one work VM (module docstring); a device that
     reports the measured figures is judged by them (`judge_measured`, DISK-MEASURED.md), less `reserved`: what the hub

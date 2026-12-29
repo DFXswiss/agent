@@ -67,6 +67,7 @@
   "use.place": "Wähle „Nur messen“ oder mindestens einen Ort.",
   "use.measure": "Nur messen",
   "use.shared": "Für Sessions von …",
+  "use.own-sessions": "Deine eigenen Sessions",
   "use.pool": "Gemeinsamer Pool von DFX",
   "use.doubt": "Unklar: {names}. Ein früheres Speichern kann es geändert haben, deshalb ist die Anzeige hier vielleicht überholt. Was du hier nicht änderst, bleibt, wie es gespeichert ist; „Nur messen“ entzieht es.",
   "use.save": "Verwendung speichern",

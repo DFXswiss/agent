@@ -286,6 +286,8 @@ def _route_plans(connection: Any) -> None:
     raw = _scans(connection, mirror_figures.POSITION, (), "github_delivery_raw")
     assert len(raw) == 2, raw  # the newest stored delivery and the first one behind the position
     assert all("Index" in kind and found == "github_delivery_raw_pkey" for kind, found, _ in raw), raw
+    # the first one behind the position enters the key there; the newest one has at most `seq IS NOT NULL`
+    assert [cond for _, _, cond in raw if "p.seq" in cond] == ["(seq > p.seq)"], raw
     assert connection.execute("SELECT count(*) FROM hub.gh_position").fetchall() == [(3,)]
     mirror_timing._uses(connection, mirror_figures.TOTALS, ())
     assert re.findall(r" on (\w+)", plans["figures.TOTALS"]) == ["gh_total"]
@@ -439,6 +441,8 @@ def _gap_plans(connection: Any, now: Any, share: int = 1) -> None:
     _, stored_params, _ = plans["CLOSE_STORED"]
     raw = _scans(connection, store.CLOSE_STORED, stored_params, "github_delivery_raw")
     assert [(kind, found) for kind, found, _ in raw] == [("Index Scan", "github_delivery_raw_pkey")], raw
+    # it enters the key at the hook's cursor, the value bound as `after` (a small one is shown with quotes and its type)
+    assert re.fullmatch(rf"\(seq > '?{stored_params['after']}'?(::\w+)?\)", raw[0][2]), raw
     newest = _scans(connection, store.NEWEST_GAPS, {"hooks": store.MAX_HOOKS, "n": store.MAX_GAPS + 1})
     assert sorted(found for _, found, _ in newest) == [
         "gh_delivery_gap_failed",

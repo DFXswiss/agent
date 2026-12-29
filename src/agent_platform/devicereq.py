@@ -75,6 +75,9 @@ FAILURE_CODES = frozenset(
         "no_terminal",
     }
 )
+NOT_STORED, NOT_USABLE = "login_not_stored", "login_not_usable"
+"""The reasons of a login that ended with `token_invalid`: of a stored subscription (`stored` of the prepared request),
+whose own account alone is taken, and of any other login, also one followed by its request alone."""
 REQUEST_FAILED = "request_failed"
 REQUEST = "request"
 """The purpose of `GET /v1/me/devices` for any device request (03-api.md section 4.1)."""
@@ -686,9 +689,12 @@ def wait(account: Account, prepared: dict[str, Any], seconds: int, steps: frozen
 
 
 def finish(prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
-    """The result of a flow step; a failure is `device_request_failed` with its code."""
+    """The result of a flow step; a failure is `device_request_failed` with its code. A login that was not stored
+    (`token_invalid`) names the way out (`NOT_STORED`, `NOT_USABLE`)."""
     if found["step"] == "failed":
-        raise PlatformError("device_request_failed", failure=found["code"], request_id=prepared["id"])
+        login = prepared.get("kind") in LOGIN_KINDS and found["code"] == "token_invalid"
+        why = {"reason": NOT_STORED if prepared.get("stored") is True else NOT_USABLE} if login else {}
+        raise PlatformError("device_request_failed", failure=found["code"], request_id=prepared["id"], **why)
     return {"request_id": prepared["id"], "device_id": prepared["device"], **found}
 
 

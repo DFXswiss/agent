@@ -4,9 +4,11 @@
 // act; the account and the conditions are bound by the hub, which counts the confirmation for that one request alone.
 import type { AskedAct } from '../../core/personacts/acts';
 import { useI18n } from '../i18n';
+import type { PlacePages } from '../lists/PlacePages';
 import { ActingAccount, actName, Conditions } from './words';
 
-export function AskedActView({ asked }: { readonly asked: AskedAct }) {
+/** `pages`: the conditions passed over, ten at a time (`usePlacePages`); "Confirm" waits for the last. */
+export function AskedActView({ asked, pages }: { readonly asked: AskedAct; readonly pages: PlacePages }) {
   const { t } = useI18n();
   const { order, over, node } = asked;
   const lines: readonly (readonly [string, string])[] =
@@ -36,7 +38,7 @@ export function AskedActView({ asked }: { readonly asked: AskedAct }) {
         ))}
       </dl>
       <ActingAccount id={asked.account} />
-      {over.length > 0 && <Conditions codes={over} testId="confirmations.act.conditions" />}
+      {over.length > 0 && <Conditions shown={pages} confirms testId="confirmations.act.conditions" />}
       <p className="m-0 text-sm text-gray-700">{t(over.length > 0 ? 'acts.logged' : 'acts.named')}</p>
     </div>
   );
