@@ -2539,6 +2539,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "visual_facts",
                         "stale_head",
                         "not_reviewer",
+                        "no_change_yet",
                         "review_recorded",
                         "open_todos_limit",
                         "visual_recorded",
