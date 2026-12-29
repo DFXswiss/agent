@@ -1,9 +1,9 @@
-"""U-HUB-centralbuilds (timing, ADR-1191 section 6; V18 and V44 of docs/platform/hub-call-inventory/): the reports of the
-central image builds and the job's check for kept builds, measured at V18's volume, far above production's.
+"""U-HUB-centralbuilds (timing, ADR-1191 section 6; V18 and V44 of docs/platform/hub-call-inventory/): the reports of
+the central image builds and the job's check for kept builds, measured at V18's volume, far above production's.
 
 The volume is the fixture `seeded` of `test_routes_timing.py`: 200 rules of 10 versions with 10,000 builds in 60,000
-rows, 1,000,000 audit rows, and 100 builds for each kind of report. The routes take every kind of report the executor and
-the device send. Then the job's pass runs with the switch `central_builds` off while no build of a rule runs
+rows, 1,000,000 audit rows, and 100 builds for each kind of report. The routes take every kind of report the executor
+and the device send. Then the job's pass runs with the switch `central_builds` off while no build of a rule runs
 (`agent_hub.centralbuilds.jobs.run`): it is the check for kept builds alone (`store.unfinished`), the read of the rules
 and the newest row of each rule. With the switch on and no rule in force the pass runs the same two statements.
 

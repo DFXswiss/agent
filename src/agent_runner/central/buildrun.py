@@ -226,7 +226,7 @@ class State:
     reported: set[Reported] = field(default_factory=set)
     pending: dict[Reported, dict[str, str | None]] = field(default_factory=dict)
     """The report of every order carried out that the hub did not acknowledge yet: sent again as it is, so a step whose
-    report failed is never carried out twice (a second push or signature, or a later failure in place of its success)."""
+    report failed is not carried out twice (a second push or signature, or a later failure in place of its success)."""
     images: dict[str, tuple[str, str]] = field(default_factory=dict)
     """Build ID -> the digest and the revision tag an external build published, until its report names them."""
     channel: archive.Channel | None = None

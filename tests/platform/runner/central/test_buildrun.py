@@ -416,7 +416,7 @@ def test_an_upload_whose_archives_the_spool_dropped_ends_instead_of_waiting_fore
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A hub of #4027 with the switch off ordered nothing, so the executor dropped the archives of a build in `upload`;
-    ordered again, neither the executor nor the device has its file. The build ends, so its rule builds the next head."""
+    ordered again, neither executor nor device has its file. The build ends, so its rule builds the next head."""
     hub = Hub()
     context, registry, spool = _publishing(tmp_path, monkeypatch, hub)
     fetch = {**_judge(test_builds.BUILD_ID, 0), "state": "fetch", "step": "fetch", "placement": 0}
