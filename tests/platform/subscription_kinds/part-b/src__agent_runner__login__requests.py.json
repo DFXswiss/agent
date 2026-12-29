@@ -2,7 +2,6 @@
   "source": "src/agent_runner/login/requests.py",
   "why": "The login requests check and store one kind only.",
   "found": {
-    "kind": 2,
     "alias": 2
   }
 }
