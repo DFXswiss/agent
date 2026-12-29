@@ -304,6 +304,9 @@ def test_a_new_login_of_a_record_nobody_named_waits_until_the_round_has_an_answe
 
         await writer.tick(takes, [ALICE], NOW)
         assert (waits(record, 1), need.unnamed(env.context)) == (False, {ALICE: {record: 1}})
+        if version == 1:
+            hub.served.pop(record)
+            await synced(env)  # the device read a list without it: the list names no signature
         hub.add(subscription_body(email=None), owner=ALICE, version=version, record_id=record)
         other = hub.add(subscription_body(), owner=ALICE)
         await synced(env)
