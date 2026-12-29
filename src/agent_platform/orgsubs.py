@@ -234,14 +234,18 @@ def _with_records(answer: dict[str, Any]) -> list[dict[str, Any]]:
     return [{**row, "record": records.get(str(row.get("id")))} for row in rows_of(answer, "subscriptions")]
 
 
-def _opened(account: Account, org: str, row: dict[str, Any], keys: dict[int, bytes]) -> tuple[int, dict[str, Any]]:
+def _opened(
+    account: Account, org: str, row: dict[str, Any], keys: dict[int, bytes], *, shown: bool = False
+) -> tuple[int, dict[str, Any]]:
     """The version and body of a row of `_rows`, of either provider, opened with the organization's key after the check
-    of its author (`subscriptions.open_own`); `Unverifiable` with its code otherwise, `not_found` without its record."""
+    of its author (`subscriptions.open_own`, for a row that is only `shown` `subscriptions.open_shown`); `Unverifiable`
+    with its code otherwise, `not_found` without its record."""
     record_id = str(row.get("id"))
     if row["record"] is None:
         raise subscriptions.Unverifiable("not_found")
     found = {"owner_id": org, "record": row["record"]}
-    header, body = subscriptions.open_own(account, record_id, found, keys, org=org, kind=str(row.get("kind")))
+    opener = subscriptions.open_shown if shown else subscriptions.open_own
+    header, body = opener(account, record_id, found, keys, org=org, kind=str(row.get("kind")))
     return int(str(header["version"])), body
 
 
@@ -661,7 +665,7 @@ def _shown(
         "failure": subsummary.failure_of(row.get("failure")),
     }
     try:
-        version, body = _opened(account, owner.id, row, owner.keys)
+        version, body = _opened(account, owner.id, row, owner.keys, shown=True)
     except subscriptions.Unverifiable as error:
         entry["unverifiable"] = error.code
         return {**entry, **subaddresses.own_title(entry)}

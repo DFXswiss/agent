@@ -672,6 +672,7 @@ commands and options as `agent-platform <group> --help` lists them):
     Every own subscription of every provider is a row with its `id`, also one the hub does not list yet: `token_kind`, `expires_at`, `email` and `use` (whom it serves; `own_sessions` until its owner chose).
     A subscription's body counts only when the contract of its signed kind allows it, else the four are null, as when the record does not open; `credentials list` names such a record `unverifiable` with `params_invalid`, `diagnose` `<family>_unreadable`.
     A field that no kind's contract names, one a later version added, is passed over by the three commands; one of another kind's contract is not (ADR-1892).
+    `subscriptions list` and `subscriptions org` read a login by the same rule, and `credentials rotate` opens a primary one by it and seals the added field again.
     `email` is the address the login's token names, else the one its record keeps (`address_fallback` when the token cannot be decoded), else the one the hub stores sealed for its owner, null without any; `token_kind`, `origin` in `credentials list`, is `pasted_token` for a login whose record does not say where it comes from.
     `--steps` lists the tasks assigned to the user across all their organizations instead, the most urgent and oldest first (ADR-2911)
 - Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg]` **(ADR-904 S2c)**

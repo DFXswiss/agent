@@ -27,6 +27,7 @@ from agent_runner.crypto.log.state import ORG
 from agent_runner.crypto.log.verify import VerifiedLog, verify_log
 from agent_runner.crypto.subaddress import open_address, open_owner_address
 from agent_runner.quota.program_account import AUTH_CLAIM
+from tests.platform.kind_cases import body_of, each_kind
 
 from .fakes import onelist
 
@@ -1130,6 +1131,37 @@ def test_the_organizations_program_login_is_opened_and_titled_in_the_list(accoun
     assert found == expected
     # never a secret of the record
     assert "pasted-token" not in json.dumps(found)
+
+
+@each_kind()
+def test_the_organizations_list_reads_a_login_by_the_same_rule(account: Account, subscription_kind: str) -> None:
+    """A field a later version added is passed over, one of another kind's contract and a value the own contract does
+    not allow are refused, for both kinds."""
+    _with_key(account)
+    own = body_of(subscription_kind)
+    foreign: Json = {KIND: {"account_id": "account-1"}, PROGRAM: {"rate_limit_tier": "tier-1"}}[subscription_kind]
+    cases: dict[str, Json] = {
+        "exact": {},
+        "grown": {"added_later": "a-later-value"},
+        "foreign": foreign,
+        "forbidden": {"token": 5},
+    }
+
+    def shown(changed: Json) -> Json:
+        record = _program(account, kind=subscription_kind, plain=body_json({**own, **changed}))
+        if subscription_kind == PROGRAM:
+            account.hub.program_rows = [{"kind": PROGRAM, "record": record}]
+        else:
+            rid = record["header"]["id"]
+            account.hub.records, account.hub.owners = {rid: record}, {rid: account.org}
+        listed = orgsubs.org_list(account, SimpleNamespace(org=account.org), None)  # type: ignore[arg-type]
+        [row] = listed["subscriptions"]
+        return dict(row)
+
+    found = {case: shown(changed) for case, changed in cases.items()}
+    assert [found[case].get("unverifiable") for case in cases] == [None, None, "params_invalid", "params_invalid"]
+    assert found["exact"]["status"] == found["grown"]["status"]
+    assert "a-later-value" not in json.dumps(found)
 
 
 def _with_key(account: Account) -> None:

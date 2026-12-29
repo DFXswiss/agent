@@ -39,9 +39,10 @@ measure only). The token is created on the device and never printed here.
   provider needs (its status `unchecked`), `summary` is null and `summary_code` says why: the list comes back without
   asking for the same figures again.
   An own subscription whose account is already a subscription of one of the user's organizations (the hub's
-  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true` and as `next` the command that removes it; the
-  selection skips it meanwhile. Apart from them, under `shared` (ADR-703): every subscription of another owner the
-  user's sessions may use (the operator's pool, an organization's share; the hub's `shared`, none from an older hub),
+  `duplicate`, HOT-39, ADR-081 section 8) carries `duplicate: true`, which adds no `next` of its own: the selection
+  skips it only on a device that opens the organization's one, and elsewhere it still serves.
+  Apart from them, under `shared` (ADR-703): every subscription of another owner the user's sessions may use (the
+  operator's pool, an organization's share; the hub's `shared`, none from an older hub),
   grouped by the organization it is usable through (ADR-754, `shared_org`: the first organization its use names; the
   groups `{org_id, org, providers, subscriptions}` ordered by organization ID with the organization's verified name,
   then the operator's pool with `org_id` and `org` null), each subscription once and most room first - `provider` as
@@ -489,8 +490,8 @@ def contract_body(body: object) -> bool:
     required fields (`REQUIRED`), no field it does not name and each field as `CONTRACT` checks it (`expires_at` in the
     time form of a signed header, at most `MAX_SCOPES` scopes, `use.orgs` at most `MAX_ORGS` UUIDv7, each at
     most once). The address writers (`agent_platform.subaddresses`, ADR-1892) admit only such a body.
-    `status`, `diagnose` and `credentials list` check the same but for a field a later version added (`readable`);
-    every other operation keeps the lenient `valid_body`, which keeps such a field."""
+    The commands that only show a login and the opening of the rotation of `CK` check the same but for a field a later
+    version added (`readable`); every other operation keeps the lenient `valid_body`, which keeps such a field."""
     return (
         isinstance(body, dict)
         and all(name in body for name in REQUIRED)
@@ -680,6 +681,23 @@ def open_own(
     return checked, body
 
 
+def open_shown(
+    account: Account,
+    record_id: str,
+    answer: dict[str, Any],
+    keys: dict[int, bytes],
+    *,
+    org: str | None = None,
+    kind: str = KIND,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """`open_own` for a command that only shows the login: of either kind it opens exactly a `readable` body, so one
+    with a field a later version added too; `Unverifiable` with `params_invalid` for any other."""
+    header, body = open_own(account, record_id, answer, keys, org=org, kind=kind, added=True)
+    if not readable(kind, body):
+        raise Unverifiable("params_invalid")
+    return header, body
+
+
 OWN_SESSIONS = "own_sessions"
 """What `OwnRecord.shown` names for the record that serves the user's own sessions until its owner chooses a use."""
 
@@ -866,11 +884,14 @@ def _entry(
     meta: dict[str, Any],
     keys: dict[int, bytes],
     resigner: Resigner,
-    versions: dict[str, tuple[int, str]] | None = None,
+    versions: dict[str, tuple[int, str]],
+    *,
+    exact: bool,
 ) -> dict[str, Any] | None:
     """One own record of `list`; `versions` receives the version of its verified header and its signature (`sig`)
-    when it opened and its body passes `contract_body`. Whether it is the primary one, which decides its use and its
-    name, is what the hub answers with the opened record: the row was read before, and the mark may have ended since."""
+    when it opened (`open_shown`), with `exact` only when its contract allows its body exactly. Whether it is the
+    primary one, which decides its use and its name, is what the hub answers with the opened record: the row was read
+    before, and the mark may have ended since."""
     answer = fetch(account, meta["id"])
     if answer is None:
         return None
@@ -882,15 +903,14 @@ def _entry(
         **_reading(meta),
     }
     try:
-        header, body = open_own(account, meta["id"], answer, keys, kind=meta["kind"])
+        header, body = open_shown(account, meta["id"], answer, keys, kind=meta["kind"])
     except Unverifiable as error:
         # never usable, never offered to a session (ADR-082 section 9.14): no name, no use; the rotation of `CK` as
         # `next` only when it re-signs this record (a replaced agent of the user wrote it)
         hint = resigner.hint(answer.get("record")) if error.code == "author_not_writer" else {}
         return {**entry, "status": "unverifiable", "code": error.code, **hint}
-    if versions is not None and (second or contract_body(body)):
-        # only a body the contract allows exactly is admitted to the address writers (ADR-1892); `open_own` opens no
-        # other one of the second provider
+    if not exact or login_form(meta["kind"]).admits(body):
+        # only a body the contract allows exactly is admitted to the address writers (ADR-1892)
         versions[str(meta["id"])] = (int(str(header["version"])), str(answer["record"]["sig"]))
     reading, need = meta.get("reading"), meta.get("need")
     unreadable = isinstance(reading, dict) and reading.get("unreadable") is True
@@ -1036,7 +1056,7 @@ def overview(
     Without `named` the organizations' names and the titles of `shared` are not read (the callers that need the own
     entries only: `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's
     `address` of each shared row (`_shared_groups`); `versions` the version of the verified header and the signature
-    of every own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    of every own record whose body its contract allows exactly (`subaddresses.store` names both in each write).
     With `versions` the `email` of an own entry is the one its record names alone: the stored one comes from the list,
     which was read before the record and may speak of a former record of the same ID and version.
     `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
@@ -1048,7 +1068,9 @@ def overview(
     opener, owner = subaddresses.Opener(account), subaddresses.Owner(account.user_id, keys)
     resigner = Resigner(account)  # reads the logs only for a record a former author wrote
     seen: dict[str, tuple[int, str]] = {} if versions is None else versions
-    entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, seen)) is not None]
+    exact = versions is not None
+    read = (_entry(account, meta, keys, resigner, seen, exact=exact) for meta in found)
+    entries = [entry for entry in read if entry is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else the stored one of its account
         if versions is None and entry.get("email") is None and entry["id"] in seen:
