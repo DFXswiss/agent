@@ -5,7 +5,9 @@ judges the ticket right after that answer, and the next poll tells what it decid
 from __future__ import annotations
 
 import threading
+from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -24,6 +26,7 @@ from tests.platform.hub.capacity.test_work_start_later import (
     NEVER,
     ROOMY,
     USUAL,
+    Start,
     held,
     left,
     rivals,
@@ -411,6 +414,42 @@ def test_a_move_ends_the_reason_of_the_judgement_before_it(scene: Moves, session
         assert found.post().json() == {"state": "moving"}
     release_over(scene, found.session)
     assert found.post().json() == {"state": "waiting"}
+
+
+def test_a_move_told_by_a_request_older_than_the_judgement_ends_its_reason(scene: Moves) -> None:
+    """The request began before the judgement and saw the release after it: its clock says nothing about the order."""
+    found = start(scene, "work")
+    have(scene, "work", MINI_FULL)
+    found.post()
+    later.wait()
+    began = scene.now() - timedelta(seconds=1)
+    with scene.desk.hub.pool.connection() as db:
+        later.told(db, UUID(scene.short.id), found.request(), {"state": starts.MOVING}, began)
+    assert found.post().json() == {"state": "waiting"}
+
+
+def test_a_later_move_of_another_ticket_brings_no_reason_back(scene: Moves) -> None:
+    """The other ticket hears of its move after the lease of the first one, whose next poll is due."""
+    found = start(scene, "work")
+    _, session = scene.task(state="working")
+    other = Start(scene, "work", session, 2)
+    scene.desk.offline(scene.room)
+    have(scene, "work", MINI_FULL)
+    for one in (found, other):
+        one.post()
+    later.wait()
+    release_asked(scene, found.session)
+    with scene.desk.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SELECT 1 FROM hub.session WHERE id = %s FOR UPDATE", (found.session,))
+        assert found.post().json() == {"state": "moving"}
+    scene.desk.hub.clock.advance(int(starts.LEASE.total_seconds()) + 1)
+    release_asked(scene, session)
+    assert other.post().json() == {"state": "moving"}
+    release_over(scene, found.session)
+    due = found.post().json()
+    assert later.POLL_AFTER in due
+    assert later.HELD_BACK not in due
+    later.wait()
 
 
 def test_a_move_told_before_the_worker_kept_the_reason_ends_it_too(

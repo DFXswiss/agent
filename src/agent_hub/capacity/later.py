@@ -102,6 +102,7 @@ a rollout holds the caller's device closed `left` marks the ticket and names `ro
 
 from __future__ import annotations
 
+import itertools
 import logging
 import math
 import threading
@@ -458,22 +459,21 @@ def told(
     this request from writing the ticket (`starts._unjudged`)."""
     if answer["state"] == starts.MOVING:
         with _lock:
-            for old in [one for one, at in _moved.items() if now - at > starts.LEASE]:
-                del _moved[old]
-            _moved[_key(device, req)] = now
+            _moved[_key(device, req)] = Moved(now, next(_turns))
         return answer
     kept = _standing(db, device, req, answer, now)
     return answer if kept is None else {**answer, HELD_BACK: kept.answer[HELD_BACK]}
 
 
 def _last(key: Key) -> Found | None:
-    """What the last judgement of the ticket `key` answered, for its next request; a wait no more once a request that
-    began after that judgement answered `moving`, also when the worker keeps the wait only then."""
+    """What the last judgement of the ticket `key` answered, for its next request; a wait no more once a request
+    answered `moving` after that judgement (`Found.turn`), whatever their clocks say and whenever the worker keeps
+    it."""
     with _lock:
         kept, moved = _found.get(key), _moved.get(key)
     if kept is None or kept.final or moved is None:
         return kept
-    return kept if kept.at > moved else None
+    return kept if kept.turn > moved.turn else None
 
 
 def _standing(
@@ -532,12 +532,15 @@ class Refused:
 class Found:
     """What the worker's judgement at `at` answered and no request delivered yet (module docstring): the final answer
     `impossible`, or a wait with its `held_back`; `retry_at` is that of the ticket as the judgement left it. `again`:
-    the ticket's judgement before was final as well, and no poll came in time to tell it."""
+    the ticket's judgement before was final as well, and no poll came in time to tell it. `turn`: its place among the
+    judgements and the answers `moving` (`_turns`), taken while the judgement holds its rows, so a release asked after
+    it has a later one."""
 
     at: datetime
     retry_at: datetime
     answer: dict[str, Any]
     again: bool = False
+    turn: int = 0
 
     @property
     def stands(self) -> timedelta:
@@ -547,6 +550,14 @@ class Found:
     @property
     def final(self) -> bool:
         return bool(self.answer["state"] == starts.IMPOSSIBLE)
+
+
+@dataclass(frozen=True)
+class Moved:
+    """The last answer `moving` of a ticket's requests: when, and its place among the judgements (`Found.turn`)."""
+
+    at: datetime
+    turn: int
 
 
 def judge(
@@ -582,7 +593,7 @@ def judge(
     if answer["state"] == starts.IMPOSSIBLE:
         return Found(now, now, answer)
     if HELD_BACK in answer:
-        return Found(now, now + starts.RETRY, answer)
+        return Found(now, now + starts.RETRY, answer, turn=next(_turns))
     return _standing(db, device, req, answer, now)
 
 
@@ -609,7 +620,8 @@ _lock = threading.Lock()
 _pending: OrderedDict[Key, Entry] = OrderedDict()  # the tickets not judged yet, each once, oldest first
 _waiting: dict[Key, Wait] = {}  # since when each ticket without a judgement waits for it, over all its requests
 _found: dict[Key, Found] = {}  # what the worker's last judgement of a ticket answered, for `starts.LEASE`
-_moved: dict[Key, datetime] = {}  # when a request last answered `moving` for a ticket, for `starts.LEASE` (`_last`)
+_moved: dict[Key, Moved] = {}  # the last answer `moving` of a ticket, longer than a wait kept before it (`_keep`)
+_turns = itertools.count(1)  # the order of the judgements that wait and of the answers `moving` (`Found.turn`)
 _past: dict[Key, tuple[datetime, datetime]] = {}  # the first and last poll of a ticket past the backstop (`_graced`)
 _refused: dict[Key, Refused] = {}  # the refusals whose grant is not given back yet (module docstring)
 _drain: dict[str, Future[None]] = {}  # "drain": the one drain scheduled or running on the worker
@@ -817,6 +829,9 @@ def _keep(key: Key, found: Found | None, now: datetime) -> None:
             _found[key] = replace(found, again=again)
         else:
             _found.pop(key, None)  # granted, placed or closed: no final answer before it counts any more
+        # only here, on the worker, so never between a judgement and what is kept of it, nor before the wait it ends
+        for old in [one for one, last in _moved.items() if one not in _found and now - last.at > starts.LEASE]:
+            del _moved[old]
 
 
 def wait() -> None:
