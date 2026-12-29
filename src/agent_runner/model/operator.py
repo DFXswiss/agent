@@ -306,9 +306,9 @@ def serves_owner(owner: str, kind: str, body: Mapping[str, Any]) -> bool:
     A sealed use decides alone: it has to name the owner. The pool, which serves organizations, a use out of the form
     of its contract (`_in_form`) and a null one name nobody. Without a use a record serves its owner, but not one of
     the first program with a name or a note (`provision.unchosen`): that is the body of a further subscription without
-    a chosen use, which is measured only. The clients seal the owner's permission with the first name or note of a primary record. One of the
-    second program with a name and without a use still serves, because such primary records are in use from before the
-    clients sealed it."""
+    a chosen use, which is measured only. The clients seal the owner's permission with the first name or note of a
+    primary record. One of the second program with a name and without a use still serves, because such primary records
+    are in use from before the clients sealed it."""
     if "use" not in body:
         return not provision.unchosen(kind, body)
     use = body["use"]
