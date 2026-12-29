@@ -405,6 +405,44 @@ def test_program_login_on_a_device(tool: Tool, hub: HubFake, account: User) -> N
     assert tool.run("program", "login", "--request", github)[1]["reason"] == "request_kind"
 
 
+@each_kind()
+def test_a_login_says_when_the_kept_use_leaves_the_own_sessions_out(
+    subscription_kind: str, tool: Tool, hub: HubFake, account: User
+) -> None:
+    """Follow-up to #4174: a device keeps the record's use at a login, and no runner gives the own sessions a login
+    whose use does not name the user. So a login without an ID that ends well says it for either program, with what the
+    user does then; one without a use, or with one that names the user, says nothing. Without a use a name or a note
+    leaves the own sessions out of the first program's alone (`operator.serves_owner` of the runner)."""
+    hub.features = {"multi_agent": True}
+    state_of(hub).announce = True
+    org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).programs.add(device)
+    state_of(hub).options.add(device)
+    state_of(hub).parallel.add(device)
+    first = BY_KIND[subscription_kind].family == "claude"
+    command = ("claude", "login", *LOGIN_EMAIL) if first else ("program", "login")
+    login: Json = {"token": "t", "refresh_token": "r", "kind": "oauth_login", "email": "ada@example.com"}
+    if not first:
+        login["account_id"] = "acc"
+    uses: list[tuple[Json, bool]] = [
+        ({}, False),
+        ({"use": {"pool": False, "orgs": sorted([org, account.id])}}, False),
+        ({"use": {"pool": False, "orgs": [org]}}, True),
+        ({"use": {"pool": True, "orgs": []}}, True),
+        ({"use": {"pool": False, "orgs": []}}, True),
+        ({"name": "Seat"}, first),
+        ({"note": "reviews"}, first),
+        ({"name": "Seat", "use": {"pool": False, "orgs": [account.id]}}, False),
+    ]
+    for use, left_out in uses:
+        device_record(hub, account, device, subscription_kind, {**login, **use})
+        relay(hub).script[f"{command[0]}.login"] = [[({"step": "done"}, True)]]
+        code, done = tool.run(*command, "--wait", "5")
+        assert (code, done["step"]) == (0, "done"), done
+        assert done.get("own_sessions") is (False if left_out else None), use
+        assert ("chooses its use again" in (done.get("next") or "")) is left_out, use
+
+
 def test_a_program_login_by_hand_never_loses_the_mailbox_of_the_record(tool: Tool, hub: HubFake, account: User) -> None:
     """Review 2 of #3379, with runners of both versions: one that takes no options stores the login without the
     record's mailbox, so it gets no login of a stored record, whether this client read a mailbox in it or not; one that

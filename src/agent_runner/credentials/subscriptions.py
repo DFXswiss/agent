@@ -227,11 +227,14 @@ async def stands(conn: AsyncConnection[Any], owner: str, login: Login, *, primar
     """The record of `owner` is still cached as `login`: what was judged of it is about the login the record holds.
     Without a signature the version alone tells it. The copy that was read decides, the one under the owner (`primary`)
     or the one by the ID; the other one only once that copy is gone, because the record became a further or the primary
-    one. It stands no more either when the other copy holds a newer login (`newer`): a copy that is behind proves
-    nothing. In a transaction of the caller it stays so until the end of it: both rows are locked against every writer
-    (`cache.login_of` with `hold`), which locks no row of both caches and never the outbox in the same transaction, so
-    nobody waits in a circle."""
+    one. It stands no more either when the other copy holds a newer login (`newer`), or when this device knows of a
+    newer one that left its cache again (`cache.outlived`): a copy that is behind proves nothing.
+    In a transaction of the caller it stays so until the end of it: the lock of the record comes first
+    (`cache.lock_record`), so no login enters a cache that holds none, and both rows are locked against a writer that
+    puts another record in their place. The caller locks nothing before and only the outbox after it, and no writer
+    locks the outbox in the transaction that changes a cache, so nobody waits in a circle."""
     record_id, version, sig = login
+    await cache.lock_record(conn, record_id)
     # two statements: PostgreSQL takes no row lock in a UNION. The owner's row first, like a writer that replaces it and
     # then notes which login is gone (`cache.note_gone`)
     cur = await conn.execute(
@@ -247,7 +250,9 @@ async def stands(conn: AsyncConnection[Any], owner: str, login: Login, *, primar
     copies = [*own, *by_id] if primary else [*by_id, *own]
     if not copies or copies[0].version != version or sig not in (None, copies[0].state[1]):
         return False
-    return not any(newer(other, version, copies[0].record) for other in copies[1:])
+    if any(newer(other, version, copies[0].record) for other in copies[1:]):
+        return False
+    return not await cache.outlived(conn, copies[0].record)
 
 
 async def _store(conn: AsyncConnection[Any], found: Subscription) -> None:
@@ -631,13 +636,14 @@ async def put_sealed(
     kind: str = KIND,
     request_id: str | None = None,
     sealed: Mapping[str, object] | None = None,
+    renewed: bool = False,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int | None:
     """Write `record`, sealed as version `version + 1`, and cache it: the stored version, None after a
     `version_conflict`; any other refusal is `CredentialUnavailable("refused", code)`, transport errors propagate.
     `sig`: the signature of the record it replaces, None for a new one (`cache.send_expecting`). `sealed`: the address
-    fields of a login (`addresses.sealed`)."""
+    fields of a login (`addresses.sealed`). `renewed`: the login a renewal brought (`cache.send_expecting`)."""
     out: dict[str, Any] = {
         "owner_id": owner,
         "record": dict(record),
@@ -647,7 +653,8 @@ async def put_sealed(
     if request_id is not None:
         out["request_id"] = request_id
     send = functools.partial(cache._sync(context).client.request, "PUT", _target(record_id))
-    call = functools.partial(cache.send_expecting, functools.partial(addresses.write, send, owner=owner), out, sig)
+    write = functools.partial(addresses.write, send, owner=owner)
+    call = functools.partial(cache.send_expecting, write, out, sig, renewed=renewed)
     # the write and its caching under the record's lock, as a fetch: the answer of an earlier read never replaces it
     async with cache._fetch_lock(context, record_id, kind):
         try:
@@ -678,6 +685,7 @@ async def _put(
     request_id: str | None,
     kind: str = KIND,
     login: bool = False,
+    renewed: bool = False,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int | None:
@@ -697,6 +705,7 @@ async def _put(
         kind=kind,
         request_id=request_id,
         sealed=sealed,
+        renewed=renewed,
         delays=delays,
         sleep=sleep,
     )

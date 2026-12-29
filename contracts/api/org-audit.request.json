@@ -39,7 +39,7 @@
     "total": {
       "type": "string",
       "const": "true",
-      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task, to which every other filter applies; when the time of a request that searches more than 100 workgroups ends before they are found, the page may be partial, even without a row, without `total` and with `next_before` set, unless the request reaches the end of the rows asked for or more than 200 of them, which names their `total`; not with `before` or `target` (LISTS-ADMIN)"
+      "description": "the first page of the rows of `task` with their `total`, from the newest 250 rows of the task the reader may read, to which every other filter applies; instead the request goes down the rows asked for themselves, always for an admin when the rows of the task name more than 100 workgroups, also with `wg`, and for a member who reads more than 100 workgroups when its time ends before these 250 are found: then it names their `total` when it reaches their end or more than 200 of them, else the page has no `total`, `next_before` is set, and it may be full, partial or without a row; not with `before` or `target` (LISTS-ADMIN)"
     },
     "from": {
       "$ref": "../common.json#/$defs/time",

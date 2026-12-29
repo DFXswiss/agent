@@ -116,6 +116,8 @@ Every runner of this release announces the central functions it can take (`centr
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
 alone changes nothing.
 Since step P4 every runner also announces `central.revocation`, under the same rule.
+Since 2026-12-29 it also announces `central.program_renewal`, under the same rule: the executor takes the handed-over renewals of ChatGPT logins as well.
+Update the executor before the runner devices: until it announces that feature each runner device writes those renewals itself, and while the measurement runs centrally the hub takes such a write only from the device that claimed the renewal; any other row waits for the updated executor.
 
 Never name a host that provides VMs for sessions in a central certificate (step 4).
 
@@ -187,7 +189,7 @@ From this moment, once the executor's runner is connected:
   - Where: log of a runner device
   - Expected: no new `runner.quota reported` for owners of platform organizations
 - What: Hand-over
-  - Where: log of a runner device: `runner.central handed_over id=…`, later `runner.renewal pending_dropped … reason=handed_over_written`; log of the executor: `runner.central taken …`, `runner.central confirmed … outcome=written`
+  - Where: log of a runner device: `runner.central handed_over id=…`, later `runner.renewal pending_dropped … reason=handed_over_written` (`program_pending_dropped` for a ChatGPT login); log of the executor: `runner.central taken …`, `runner.central confirmed … outcome=written`
   - Expected: every pending row is gone within a few minutes
 - What: Audit
   - Where: audit of the hub
@@ -197,7 +199,7 @@ From this moment, once the executor's runner is connected:
   - Expected: every row of `runner.github_minted` on a runner device is gone within a few minutes
 - What: Nothing left
   - Where: `agent-runner doctor` on each runner device (`hardware_only`)
-  - Expected: no `store:subscription_renewal`
+  - Expected: no `store:subscription_renewal` and no `store:program_renewal`
 - What: No minted tokens left
   - Where: `agent-runner doctor` on each runner device (`hardware_only`)
   - Expected: no `store:github_minted`

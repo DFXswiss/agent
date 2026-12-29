@@ -305,6 +305,7 @@ def test_the_owner_moves_a_subscription_to_the_organization_and_back(desk: Any) 
     assert admin.browser.put(url, json={"record": returned, "expected_version": 2}).json() == {
         "state": "done",
         "version": 3,
+        "own_sessions": False,  # the item names no use, so the record is a further one
     }
     assert studio.rows("SELECT owner_id::text, owner_kind FROM hub.credential WHERE id = %s", record_id) == [
         (admin.id, "user")

@@ -703,6 +703,33 @@ describe('adding a subscription to the organization', () => {
     await waitFor(() => expect(screen.getByTestId('sublogin.failed')).toHaveAttribute('data-code', 'in_use'));
   });
 
+  it.each([
+    { ...BOTH[0]!, locale: 'en' as const, words: ['already has a subscription of this account', 'stays stored'] },
+    { ...BOTH[1]!, locale: 'de' as const, words: ['bereits ein Abo dieses Kontos', 'bleibt gespeichert'] },
+  ])('says that a second login of an account stays where an older hub takes none back ($program)', async (which) => {
+    const { program, login, place, known, locale, words } = which;
+    const seed = async (world: ManageWorld) => {
+      await fill(world);
+      const first = login({ name: 'Second', email: 'second@example.com' });
+      await world.put(known, first, { ...place, ts: '2026-01-01T00:00:00.000Z' });
+    };
+    const w = await page({}, undefined, seed, locale);
+    await start({ program, name: 'Twin' });
+    await waitFor(() => expect(w.d.sent).toHaveLength(1));
+    const { subscription_id: id } = (await w.d.opened(0)) as { subscription_id: string };
+    await w.put(id, login({ name: 'Twin', email: 'second@example.com' }), place);
+    // it can neither remove one state alone nor compare the signature of a write
+    w.hub.older = true;
+    w.hub.failPut = Array.from({ length: 4 }, () => new HubError('request_invalid', 400, { pointers: [''] }));
+    await w.d.respond(0, { step: 'done' }, true);
+    const kept = await screen.findByTestId('sublogin.unchecked');
+    expect(kept).toHaveAttribute('data-code', 'signature_hub_outdated');
+    for (const text of words) expect(kept).toHaveTextContent(text);
+    // the check did find the account
+    expect(kept).not.toHaveTextContent(/could not be checked|nicht prüfen/);
+    expect(await w.opened(id)).toHaveProperty('token');
+  });
+
   it.each(BOTH)('refuses a login of an account the organization already has ($program)', async (which) => {
     const { program, login, place, known, end } = which;
     const w = await page({}, undefined, async (world) => {
@@ -1617,8 +1644,8 @@ describe("the actions of the organization's subscriptions", () => {
   });
 
   it.each([
-    ['en', 'The hub must be updated first'],
-    ['de', 'Der Hub muss zuerst aktualisiert werden'],
+    ['en', 'The platform must be updated first'],
+    ['de', 'Die Plattform muss zuerst aktualisiert werden'],
   ] as const)('says at an older hub why the own login of the second provider stays (%s)', async (locale, words) => {
     const w = await page({ older: true }, '/subscriptions/manage/all', fill, locale);
     const own = await act(MINE, 'remove');
@@ -2027,6 +2054,52 @@ describe('moving a subscription', () => {
     expect(failed).toHaveTextContent(words);
     expect(w.owner(SEAT)).toBe('me');
     expect(w.hub.rows.get(SEAT)!.record).toBe(record);
+  });
+
+  it.each([
+    ['en', 'was replaced meanwhile', 'Nothing was changed'],
+    ['de', 'wurde inzwischen ersetzt', 'Es wurde nichts geändert'],
+  ] as const)('says that a login was replaced while it was changed or moved (%s)', async (locale, words, nothing) => {
+    const w = await page({}, '/subscriptions/manage/all', fill, locale);
+    // deleted and created again: the same ID and the same version, another login
+    const replace = (name: string) => async () => {
+      w.hub.rows.delete(SEAT);
+      await w.put(SEAT, body({ name, email: 'seat@example.com' }), { own: true });
+    };
+    const named = await act(SEAT, 'edit');
+    fireEvent.change(named.getByTestId('subcard.name'), { target: { value: 'Renamed' } });
+    w.hub.meanwhile = replace('Created again');
+    fireEvent.click(named.getByTestId('subcard.save'));
+    const failed = await named.findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'subscription_replaced');
+    for (const text of [words, nothing]) expect(failed).toHaveTextContent(text);
+    expect((await w.opened(SEAT)).name).toBe('Created again');
+    fireEvent.click(named.getByTestId('subcard.cancel'));
+    const seat = await act(SEAT, 'move');
+    w.before.item = replace('And again');
+    fireEvent.click(seat.getByTestId('submove.yes'));
+    const refused = await seat.findByTestId('submove.failed');
+    expect(refused).toHaveAttribute('data-code', 'subscription_replaced');
+    for (const text of [words, nothing]) expect(refused).toHaveTextContent(text);
+    expect([w.owner(SEAT), (await w.opened(SEAT)).name]).toEqual(['me', 'And again']);
+  });
+
+  it('says that a way back left the own sessions without a login, until the user closes that', async () => {
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      const named = body({ name: 'My seat', email: 'seat@example.com' });
+      await world.put(SEAT, named, { own: true, primary: true });
+    });
+    w.devices.older = true;
+    fireEvent.click((await act(SEAT, 'move')).getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('orgmanage.list')).toContain(SEAT));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE]));
+    fireEvent.click((await act(SEAT, 'move')).getByTestId('submove.yes'));
+    const said = await screen.findByTestId('submove.no-own-login');
+    expect(said).toHaveTextContent('your own sessions have no login of this provider');
+    fireEvent.click(screen.getByTestId('submove.close'));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
+    expect(w.hub.rows.get(SEAT)!.primary).toBe(false);
   });
 
   it('follows a move with `onChanged` where the caller has one list', async () => {

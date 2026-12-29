@@ -408,9 +408,10 @@ describe('changing a managed subscription', () => {
     await expect(labelManaged(w.t.context, { id: MINE }, { name: 'Mine' })).rejects.toMatchObject(outdated);
     await expect(logoutManaged(w.t.context, { id: MINE })).rejects.toMatchObject(outdated);
     const sent = w.t.client.of('PUT /v1/me/credentials/openai_subscription').map((call) => call.body as object);
-    // the words are asked for once more without `same_login`, and no write goes without the signature
+    // each is asked for once more without its word (`same_login`, `logout`), and no write goes without the signature
     expect(sent.map((put) => ['same_login' in put, 'expected_sig' in put])).toEqual([
       [true, true],
+      [false, true],
       [false, true],
       [false, true],
     ]);
@@ -547,8 +548,13 @@ describe('changing a managed subscription', () => {
         return answer(method, target, sent);
       };
     }
-    await changeSubscription(w.t.context, P2, (found) => void (found.note = 'again'));
-    expect(await w.opened(P2)).toMatchObject({ email: 'two@example.com', name: 'Newer', note: 'again' });
+    const change = () => changeSubscription(w.t.context, P2, (found) => void (found.note = 'again'));
+    await expect(change()).rejects.toMatchObject({ code: 'subscription_replaced' });
+    const newer = login({ email: 'two@example.com', name: 'Newer' });
+    expect(await w.opened(P2)).toEqual(newer);
+    // asked for anew, it changes the login that is there now
+    await change();
+    expect(await w.opened(P2)).toEqual({ ...newer, note: 'again' });
   });
 
   it('refuses a record that is gone, not the asked one or malformed, and without a session', async () => {
