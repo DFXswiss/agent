@@ -10,6 +10,7 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession } from '../../src/core/store/slices/tasks';
+import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
 import { loadTask } from '../../src/core/tasks/send';
 import { ModelSection } from '../../src/ui/settings/sections/model';
 import { ModelQuotasSection, section } from '../../src/ui/settings/sections/model-quotas';
@@ -326,6 +327,44 @@ describe('model access and quotas', () => {
     const shown = screen.getByTestId('model-quotas.operator');
     expect(shown.textContent).toBe(`Pool des Betreibers${text}`);
     expect(screen.getByTestId('model-quotas.section')).not.toHaveTextContent('team-a');
+  });
+
+  describe.each(SUBSCRIPTIONS)('the own limit of $family', ({ family, name }) => {
+    /** A hub that names the providers: a limit of `family` alone (or of both), the older field with another time. */
+    const shown = async (both: boolean, locale: 'en' | 'de') => {
+      const t = await taskWorld();
+      const limited = { at: AT, until: LATER, readable: true };
+      const providers = SUBSCRIPTIONS.map((entry) => ({
+        provider: entry.family,
+        windows: [],
+        unreadable: null,
+        limited: both || entry.family === family ? limited : null,
+      }));
+      const own = { ...QUOTAS.own, limited: { at: AT, until: null, readable: true }, providers };
+      t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => ({ ...QUOTAS, own }));
+      mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings', locale);
+      act(() => setActiveOrg(t.store, t.org));
+      return screen.findByTestId(`model-quotas.own.${family}`);
+    };
+
+    it('shows under the name of its provider, and no other one', async () => {
+      const part = await shown(false, 'en');
+      expect(within(part).getByRole('heading')).toHaveTextContent(new RegExp(`^Your ${name} subscription$`));
+      expect(screen.getByTestId(`model-quotas.own.${family}.limited`).textContent).toBe(
+        `Last observed limit: ${clock(AT)} – free from ${clock(LATER)}`,
+      );
+      for (const other of SUBSCRIPTIONS)
+        if (other.family !== family) expect(screen.queryByTestId(`model-quotas.own.${other.family}`)).toBeNull();
+      // the older field is not shown beside them
+      expect(screen.queryByTestId('model-quotas.own')).toBeNull();
+    });
+
+    it('shows beside the one of the other provider, in German too', async () => {
+      const part = await shown(true, 'de');
+      expect(within(part).getByRole('heading')).toHaveTextContent(new RegExp(`^Dein ${name}-Abo$`));
+      for (const entry of SUBSCRIPTIONS)
+        expect(screen.getByTestId(`model-quotas.own.${entry.family}.limited`)).toBeVisible();
+    });
   });
 
   it('names the last observed limit alone while its end is not known', async () => {

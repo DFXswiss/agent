@@ -58,11 +58,12 @@ exactly that child.
   step `accepted` once the start ran. A child whose request named no model and whose task has none starts bound to
   its parent's family and model (ADR-791 section 2), which the hub lists as its `binding`
   (`agent_hub.sessions.device_state`), as the hub binds a local child to its parent's (ADR-818 section 11); one whose
-  request named a model starts with the model the hub decided for it as a required model and without the listed
-  binding, also one to that model, as a local child with a model of its own (`prompts.resume.requested`): towards a
-  hub that decides the model access (`orders.obeys`) the required model its entry lists - the hub's
-  `session.requested_model`, which names the request's model or the one the hub put in its place (the base's model of
-  Review 2, ADR-1882 amendment of 2026-12-23) -, else the request's own (`decided_model`).
+  request named a model starts with the model the hub decided for it (`decided_model`): towards a hub that decides the
+  model access (`orders.obeys`) the model its entry lists. A required one - the hub's `session.requested_model`, which
+  names the request's model or the one the hub put in its place (the base's model of Review 2, ADR-1882 amendment of
+  2026-12-23) - drops the listed binding, also one to that model, as a local child with a model of its own
+  (`prompts.resume.requested`); one that is not required, or none, replaces a model its provider retired while the
+  child waited for a device. Only towards an older hub the request's own counts, as a required model.
 - `_deliver` gives the child the further instructions one per turn, under the child's lock, with the sender line of
   the parent (`turns.Turns.hand_over_waiting`), and answers step `accepted` for each, or step `refused` with the code
   of a hand-over that failed for good (a retryable failure is tried again at the next reconcile), or with
@@ -290,18 +291,19 @@ def chains(desired: Mapping[str, Any] | None) -> dict[str, str]:
     }
 
 
-def decided_model(desired: Mapping[str, Any] | None, item: Desired, model: object) -> str | None:
-    """The model a child placed here starts on when its request named `model` (its `model_id`), None for a request
-    that named none. Towards a hub that decides the model access (`orders.obeys`) the entry lists that child with the
-    model the hub decided its access for as a required model (`session.requested_model`: the request's, or the one the
-    hub put in its place, the base's model of Review 2, ADR-1882 amendment of 2026-12-23), and its order serves that
-    model: the entry's model counts. The request's own counts only towards an older hub, or an entry that names no
-    required model."""
+def decided_model(desired: Mapping[str, Any] | None, item: Desired, model: object) -> Desired:
+    """The entry `item` of a child placed here with the model it starts on, when its request named `model` (its
+    `model_id`); unchanged for a request that named none. Towards a hub that decides the model access (`orders.obeys`)
+    the entry's own model counts, never the request's (rule E-76): a required one is the model the hub decided for the
+    request (`session.requested_model`: the request's, or the one the hub put in its place, the base's model of
+    Review 2, ADR-1882 amendment of 2026-12-23) and drops a listed binding; one that is not required, or none - the
+    program's default -, stands in place of a model its provider retired since the request. The request's own model
+    counts only towards an older hub."""
     if not isinstance(model, str) or not model:
-        return None
-    if orders.obeys(desired) and item.model_required and item.model_id_pref:
-        return item.model_id_pref
-    return model
+        return item
+    if not orders.obeys(desired):
+        return requested_model(item, model)
+    return requested_model(item, item.model_id_pref) if item.model_required and item.model_id_pref else item
 
 
 def with_jobs(desired: Mapping[str, Any] | None) -> set[str]:
@@ -1091,10 +1093,10 @@ class Remote:
             await self._overdue(item)
             return
         self._forget(item.session_id)
-        desired = item  # the hub lists the parent's binding for a child without a model of its own (ADR-791 section 2)
-        requested = decided_model(self.env.desired, item, found.get("model_id"))
-        if requested is not None:
-            desired = requested_model(item, requested)
+        # the hub lists the parent's binding for a child without a model of its own (ADR-791 section 2)
+        desired = decided_model(self.env.desired, item, found.get("model_id"))
+        named = bool(found.get("model_id"))
+        starts_on = desired.model_id_pref if named else None
         self.c.specs[item.session_id] = ChildSpec(
             operation_id=first.operation_id,
             parent_id=parent_id,
@@ -1124,10 +1126,10 @@ class Remote:
                 actor_id=first.triggered_by,
                 created_at=at,
                 delivered_at=at,
-                requested_model=requested,  # no operation row of the request here: a resume and the week read it
+                requested_model=starts_on,  # no operation row of the request here: a resume and the week read it
             )
-            if requested is not None:
-                await instructions.starts_on(conn, first.operation_id, requested)  # recorded before its placement
+            if named:
+                await instructions.starts_on(conn, first.operation_id, starts_on)  # recorded before its placement
         try:
             # a start already scheduled is the same start; an ended one has left no task
             with contextlib.suppress(Exception):

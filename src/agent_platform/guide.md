@@ -3066,6 +3066,7 @@ and matches every subscription without an own mailbox by its address, exactly an
 mail account, or two, stays `unchanged`, and so does one whose mail account already serves a stored own mailbox
 (`in_use`), is matched by another named subscription too (`shared`; name one of them with `--id`) or does not name
 its webmail autologin switch (`autologin_unknown`).
+So does a subscription with a field a later version of the tool added that this one cannot write (`shown_only`): update the tool first.
 While a subscription or mailbox record does not open, nothing
 changes (`records_unverifiable`; `unverifiable` names the records to repair or remove, `unverifiable_subscriptions` the subscriptions among them with their `provider`).
 **Warning: without

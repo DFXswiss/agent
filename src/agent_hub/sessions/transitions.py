@@ -14,8 +14,11 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
 4. appends `session_transition` (`at` = device clock, `received_at` = hub clock, `reported_by`), updates the session
    (`state`, `state_reason`, `ready_at` = receive time of the first `prompt_delivering`, `first_working_at` = receive
    time of the first `working`, `ended_at` for `stopped`/`failed`, reported `agent_version`/`model_access`/
-   `model_id`; the first transition that reports a model access binds the session to that access's provider family
-   (`FAMILIES`) and to the model it reports, `bound_family`/`bound_model_id`, which never change afterwards, ADR-791;
+   `model_id`, each kept while the report leaves it out and `agent_version` and `model_id` cleared by one that names
+   null (`resets`); the first transition that reports a model access binds the session to that access's provider family
+   (`FAMILIES`) and to the model it reports, `bound_family`/`bound_model_id`, which never change afterwards, ADR-791 -
+   also not when the session's model is cleared: they say what its conversation began on, and the device state names
+   the model the hub decides now, `agent_hub.sessions.device_state`;
    a session that ends lists its children on other devices `stopping`, ADR-631 section 7,
    `agent_hub.operations.remote.stopping_children`; the model-quota wait, KOR-50, ADR-081 section 4: a `suspended`
    transition with
@@ -57,7 +60,7 @@ the sessions of the tasks one report of their pull requests completes); `record`
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, cast
@@ -134,6 +137,9 @@ MODEL_ACCESS = frozenset({"subscription", "api_key", "platform"})
 MODEL_QUOTA = "model_quota_exhausted"
 """The reason of a session paused because no allowed model access is left (ADR-081 section 4)."""
 NO_WAIT: tuple[datetime | None, bool] = (None, False)
+Details = dict[str, str | None]
+"""What a transition reports of the program, access and model of its session: a name left out is unchanged, None clears
+it."""
 _CLEARS = f"(k.ends OR (s.state = '{SUSPENDED}' AND s.state_reason = '{MODEL_QUOTA}'))"
 """SQL: the transition ends the session (`k.ends`) or leaves a quota pause (the row's old values)."""
 _ERROR_CODE_RE = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -158,8 +164,9 @@ _UPDATE_ALL = (
     " first_working_at = CASE WHEN k.state = 'working' THEN COALESCE(s.first_working_at, k.received_at)"
     " ELSE s.first_working_at END,"
     " ended_at = CASE WHEN k.state IN ('stopped', 'failed') THEN k.received_at ELSE s.ended_at END,"
-    " agent_version = COALESCE(k.agent_version, s.agent_version), model_access = COALESCE(k.model_access,"
-    " s.model_access), model_id = COALESCE(k.model_id, s.model_id),"
+    " agent_version = CASE WHEN k.no_version THEN NULL ELSE COALESCE(k.agent_version, s.agent_version) END,"
+    " model_access = COALESCE(k.model_access, s.model_access),"
+    " model_id = CASE WHEN k.no_model THEN NULL ELSE COALESCE(k.model_id, s.model_id) END,"
     f" bound_family = COALESCE(s.bound_family, {_FAMILY_OF}),"
     " bound_model_id = CASE WHEN s.bound_family IS NULL AND k.model_access IS NOT NULL THEN k.model_id"
     " ELSE s.bound_model_id END,"
@@ -167,8 +174,9 @@ _UPDATE_ALL = (
     f" dfx_choice = CASE WHEN k.sets THEN k.dfx_choice WHEN {_CLEARS} THEN false ELSE s.dfx_choice END,"
     f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::timestamptz[], %b::text[], %b::text[], %b::text[],"
-    " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[]) AS k(id, state, reason,"
-    " received_at, agent_version, model_access, model_id, sets, wait_until, dfx_choice, ends, at)"
+    " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[], %b::boolean[],"
+    " %b::boolean[]) AS k(id, state, reason, received_at, agent_version, model_access, model_id, sets, wait_until,"
+    " dfx_choice, ends, at, no_version, no_model)"
     " WHERE s.id = k.id RETURNING s.id, s.model_access, s.model_id"
 )
 """The session rows of several transitions in one statement (module docstring, step 4; the row's old values in every
@@ -187,7 +195,7 @@ class Step:
     reason: str | None
     at: datetime
     received_at: datetime
-    details: dict[str, str] | None = None
+    details: Details | None = None
     wait: tuple[datetime | None, bool] = NO_WAIT
 
 
@@ -262,7 +270,7 @@ def record(
     received_at: datetime,
     actor: Actor,
     effects: Effects,
-    details: dict[str, str] | None = None,
+    details: Details | None = None,
     derive: bool = True,
     wait: tuple[datetime | None, bool] = NO_WAIT,
     audits: list[AuditRow] | None = None,
@@ -332,6 +340,7 @@ def record_all(
             [each.wait[1] for each in steps],
             ends,
             [each.at for each in steps],
+            *([name in found and found[name] is None for found in reported] for name in ("agent_version", "model_id")),
         ),
     ).fetchall()
     models = {cast(UUID, row[0]): (cast(str | None, row[1]), cast(str | None, row[2])) for row in updated}
@@ -438,11 +447,13 @@ def _rewait(
     return applied
 
 
-def _details(agent_version: str | None, model_access: str | None, model_id: str | None) -> dict[str, str]:
+def _details(
+    agent_version: str | None, model_access: str | None, model_id: str | None, resets: Collection[str]
+) -> Details:
     if model_access is not None and model_access not in MODEL_ACCESS:
         raise HubError("request_invalid")
     found = {"agent_version": agent_version, "model_access": model_access, "model_id": model_id}
-    return {key: value for key, value in found.items() if value is not None}
+    return {key: value for key, value in found.items() if value is not None or key in resets}
 
 
 def apply(
@@ -457,6 +468,7 @@ def apply(
     agent_version: str | None = None,
     model_access: str | None = None,
     model_id: str | None = None,
+    resets: Collection[str] = (),
     wait: tuple[datetime | None, bool] = NO_WAIT,
     resync: bool = False,
     restored_object: str | None = None,
@@ -466,9 +478,10 @@ def apply(
 ) -> Applied:
     """Apply a reported transition in the caller's transaction (module docstring).
 
-    `reported_by` is the reporting device (None only for a hub-internal caller); refusals raise `HubError`. `wait` is
-    the reported `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused
-    transition (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
+    `reported_by` is the reporting device (None only for a hub-internal caller); refusals raise `HubError`. `resets`:
+    those of `agent_version` and `model_id` the session has none of any more (reported as null). `wait` is the reported
+    `(wait_until, dfx_choice)` (KOR-50). `resync` marks the runner's full current state after a refused transition
+    (HOT-44): it is taken from every state that has not begun to end (`derive.resync_step`).
     `restored_object`: the checkpoint a failed start had restored (`agent_hub.contexts.start_failures`).
     `cut_prompt`: the `stopping` and the `stopped` with `device_short` of a session whose waiting turn the device cut
     name the turn's prompt (ADR-631 section 6 step 3); it is recorded before the transition is handled
@@ -494,7 +507,7 @@ def apply(
     session = cast(SessionRow, lock_session(connection, session_id))
     if reported_by is not None and str(session.device_id) != str(reported_by):
         raise HubError("forbidden")
-    details = _details(agent_version, model_access, model_id)
+    details = _details(agent_version, model_access, model_id, resets)
     result = (resync_step if resync else step)(session.state, state)
     if result == REFUSED:
         raise TransitionRefused(session.state, state)

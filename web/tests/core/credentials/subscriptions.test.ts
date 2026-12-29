@@ -22,6 +22,7 @@ import {
   mirrorOfUse,
   newSubscriptionId,
   openSubscription,
+  primaryLoginDevices,
   providerOfKind,
   readingOf,
   removeSubscription,
@@ -33,7 +34,7 @@ import {
 } from '../../../src/core/credentials/subscriptions';
 import { isLabel, validRequestBody } from '../../../src/core/requests/bodies';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { blockOrg, logsIncomplete, type OrgsState } from '../../../src/core/store/slices/orgs';
+import { blockOrg, logsIncomplete, type OrgsState, setLog } from '../../../src/core/store/slices/orgs';
 import { openAddress } from '../../../src/core/crypto/subaddress';
 import { memberKey, ownedEntry } from '../../ui/addresses-world';
 import { actor, TS } from '../log/world';
@@ -309,6 +310,53 @@ describe('loadSubscriptions', () => {
 });
 
 describe('the login', () => {
+  it.each([
+    {
+      program: 'claude' as const,
+      older: ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel'],
+      feature: 'subscriptions.own_words',
+    },
+    {
+      program: 'openai' as const,
+      older: ['login.program', 'subscriptions.addresses'],
+      feature: 'login.program_options',
+    },
+  ])(
+    'chooses for the primary login of $program the first online device that keeps its record',
+    async ({ program, older, feature }) => {
+      const { t } = await world();
+      const others = [await actor('sub-second'), await actor('sub-third')];
+      for (const other of others) await t.world.admitDevice(t.me, other, [t.wg]);
+      setLog(t.store, t.org, t.world.log!);
+      const [first, second, third] = [t.device.id, ...others.map(({ id }) => id)].sort() as [string, string, string];
+      const row = (device: string, keeps: boolean, online = true) => ({
+        device_id: device,
+        kind: 'platform',
+        org_id: t.org,
+        wg_ids: [t.wg],
+        online,
+        last_seen_at: null,
+        features: keeps ? [...older, feature] : older,
+      });
+      const found = async (...devices: object[]) => {
+        t.client.on('GET /v1/me/devices', () => ({ devices }));
+        const { devices: offered, preselected, cause } = await primaryLoginDevices(t.context, program);
+        return [offered.map(({ device }) => device), preselected, cause];
+      };
+      expect(await found(row(first, true), row(second, true))).toEqual([[first, second], first, null]);
+      expect(await found(row(first, false), row(second, true), row(third, true))).toEqual([
+        [second, third],
+        second,
+        null,
+      ]);
+      // only an offline one keeps it: no device is online, and none is called outdated
+      expect(await found(row(first, false), row(second, true, false))).toEqual([[second], null, null]);
+      expect(await found(row(first, false), row(second, false))).toEqual([[], null, 'device_outdated']);
+      const missing = { ...row(first, true), features: ['login.cli_missing', feature] };
+      expect(await found(missing)).toEqual([[], null, 'login_cli_missing']);
+    },
+  );
+
   it('chooses an online device that announced subscriptions and sends the subscription', async () => {
     const { t } = await world();
     const item = (features: string[], online: boolean) => ({

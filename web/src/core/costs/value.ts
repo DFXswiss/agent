@@ -131,6 +131,8 @@ export interface ValuePerson extends ValueFigures {
 export interface ValueModel extends ValueFigures {
   /** Null: the model is not known (the hub lists it last). */
   readonly modelId: string | null;
+  /** The name of that model in the hub's catalog as the answer carries it (`labelledModel` checks it). */
+  readonly modelLabel?: unknown;
   readonly apiShare: number;
   readonly tokensShare: number;
 }
@@ -322,6 +324,7 @@ function modelRow(value: unknown): ValueModel {
   const row = record(value);
   return {
     modelId: orNull(row.model_id, text),
+    modelLabel: row.model_label,
     apiShare: share(row.api_share),
     tokensShare: share(row.tokens_share),
     ...figures(row),

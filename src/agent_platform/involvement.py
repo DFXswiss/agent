@@ -24,12 +24,13 @@ row shape is left out and counted (`unverified`).
   the pull request open already, CI-02) when no row of that operation says so yet.
 - `tasks`: every task those name, newest first (by the time of its last part), with its verified title, state, roles,
   first and last time, every session (main sessions and the subagents under them, each with `kind` `main` or
-  `subagent` and its own roles) and the people who asked it (`asked`); from the one read also its `number` and
-  `person`: the person behind the task's owner `{user_id, name, you, verified, owner_id, owner_kind}` - the name from
-  the organization's verified profile events, `verified` when the verified log knows the owner the hub names as the
-  person itself, or as an agent whose user is the person (who owns a task stays the hub's record) - else null (an
-  older hub). The title then comes from the newest
-  `task.meta` event the hub sent (null when it does not verify), else from the workgroup's titles.
+  `subagent`, its own roles, its `model_id` and `model_label`, the name the hub's catalog has for that model of any
+  provider, null without one and from an older hub) and the people who asked it (`asked`); from the one read also its
+  `number` and `person`: the person behind the task's owner `{user_id, name, you, verified, owner_id, owner_kind}` -
+  the name from the organization's verified profile events, `verified` when the verified log knows the owner the hub
+  names as the person itself, or as an agent whose user is the person (who owns a task stays the hub's record) - else
+  null (an older hub). The title then comes from the newest `task.meta` event the hub sent (null when it does not
+  verify), else from the workgroup's titles.
 - `platform`: whether any platform task took part; without one, `note` says so and how a person links it.
 - `truncated`: the hub cut a list (rows, tasks or the sessions of a task), so the answer is incomplete.
 - `unread`: the workgroups the hub says the user does not read (their tags were not looked at).
@@ -180,6 +181,7 @@ def _sessions(task: dict[str, Any], entries: list[dict[str, Any]]) -> list[dict[
                 "depth": session.get("depth"),
                 "kind": "main" if session.get("parent_session_id") is None else "subagent",
                 "model_id": session.get("model_id"),
+                "model_label": session.get("model_label"),
                 "state": session.get("state"),
                 "created_at": session.get("created_at"),
                 "ended_at": session.get("ended_at"),

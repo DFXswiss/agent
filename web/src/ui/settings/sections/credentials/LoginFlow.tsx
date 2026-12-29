@@ -8,12 +8,12 @@
 // (ADR-100 section 4): a check for humans in the device's login sandbox is shown as its picture (`HumanCheck`); the
 // owner's click goes to the device, "sign in myself" gives the automation up; the reason why the automation gave up is
 // named with the link. Where the device offers the sandbox's screen, the button that takes it over stands below
-// (ADR-106 section 3a). Only devices that can run the login are offered (never one whose login program
-// is missing; 2026-12-07), with the cause when none can. The second program's login (`program.login`, the owner's order
+// (ADR-106 section 3a). Only devices that can run the login and keep the name, note, use and mailbox of the record it
+// replaces are offered, by one rule for both programs (`primaryLoginDevices`, never one whose login program is missing;
+// 2026-12-07), with the cause when none can. The second program's login (`program.login`, the owner's order
 // of 2026-12-27: both log in alike) runs through the same flow, in the same words, with the same (i) on where the login
 // is stored (`OpenPage`); it differs only in how a person confirms: at the address with the code shown here
 // (`Confirm`), so nothing is pasted back, and its login names the account itself.
-// Neither names a record, so only devices that keep what the stored one holds are offered (`primaryLoginDevices`).
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import { isEmail } from '../../../../core/credentials/records';
 import {
