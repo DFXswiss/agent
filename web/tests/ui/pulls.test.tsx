@@ -1691,7 +1691,7 @@ describe('Who worked on it (ADR-650)', () => {
   });
 
   /** The hub's pages of a pull request twelve tasks worked on: ten that pushed, then the eleventh and the link's. */
-  async function twelve(t: TaskWorld, link: Awaited<ReturnType<typeof sealedRow>>) {
+  async function twelve(t: TaskWorld, link: { readonly tag: string }) {
     const id = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
     const pushed = await Promise.all(
       Array.from({ length: 11 }, async (_, index) => ({
