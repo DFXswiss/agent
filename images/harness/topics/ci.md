@@ -37,6 +37,10 @@
 <!-- for: op:github.rerun -->
 - Fix what your change caused, and re-run a check with `github.rerun` only when your change is not the cause.
   A check of the platform's own CI (`agent/<check>`) you read with `get_task` and `ci`, and run again with `ci.rerun`.
+  Its event holds the last 8 KiB of a red check; the full output is kept nowhere.
+  For the full output of a check that is no whole suite, check its commit out and run its command of `.agent/ci.json`
+  with `test.run` (`{ <command>; } > /workspace/ci.log 2>&1`, `files` `["ci.log"]`), then print a part of the file in a
+  later `test.run` that names the first in `files_from`.
   The repository's `CONTRIBUTING.md` may set its own rule for re-runs; it wins.
 <!-- for end -->
 <!-- for: op:github.workflow_dispatch -->

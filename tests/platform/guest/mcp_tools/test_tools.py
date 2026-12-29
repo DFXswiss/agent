@@ -394,6 +394,31 @@ def test_an_answer_about_another_object_is_unavailable(
     assert tool_json(result)["error"] == "unavailable"
 
 
+@pytest.mark.parametrize(
+    ("extra", "whole"),
+    [
+        ({}, True),
+        ({"ci": True}, True),
+        ({"ci_check": "ck-61dda3d0bf5e"}, False),
+        ({"ci": True, "ci_run": CHILD_ID}, False),
+        ({"ci_before": 7}, False),
+    ],
+)
+def test_a_question_about_ci_leaves_the_lists_of_the_task_out(
+    *, mcp: McpClient, session: Session, contracts_dir: Path, fake_runner: Runner, extra: dict[str, Any], whole: bool
+) -> None:
+    """Red on the old state: a task with hundreds of operations made the answer about one check too large to read."""
+    arguments = {"task_id": TASK_ID, **extra}
+    sent = answer_for(contracts_dir, "get_task", arguments)
+    sent["operations"] = sent["operations"] * 900
+    sent["ci"] = {"events": [], "next_before": None, "unverified": 0}
+    fake_runner(lambda kind, body, session_id: ok(sent))
+    result = mcp.tool("get_task", arguments)
+    assert result["isError"] is False
+    lists = () if whole else ("sessions", "operations")
+    assert tool_json(result) == {name: value for name, value in sent.items() if name not in lists}
+
+
 @pytest.mark.parametrize("code", ["not_found", "forbidden", "unavailable", "timeout", "params_invalid"])
 def test_runner_errors_are_passed_on(mcp: McpClient, session: Session, fake_runner: Runner, code: str) -> None:
     fake_runner(lambda kind, body, session_id: failure(code, "The runner says no."))
