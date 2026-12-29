@@ -429,6 +429,32 @@ def test_the_warm_up_plans_every_hub_table_in_statements_of_its_batch(
     assert parts == [pool_module.warm_part(offset) for offset in range(0, tables, pool_module.WARM_BATCH)]
 
 
+def test_a_connection_lent_without_the_warm_up_has_read_the_catalogs(migrated_db: HubDatabase) -> None:
+    """After a restart of the database under a running hub a connection gets `WARM_COUNT` and no part of the warm-up:
+    a statement of its own reads the system catalogs, not the borrower's first one (ADR-1191). The connection is idle
+    and has the hub's settings."""
+    sent: list[str] = []
+
+    class Cursor(psycopg.Cursor[Any]):
+        def execute(self, query: Any, *args: Any, **named: Any) -> Any:
+            sent.append(str(query))
+            return super().execute(query, *args, **named)
+
+    with pytest.MonkeyPatch.context() as patch, psycopg.connect(migrated_db.writer_url) as connection:
+        patch.setattr(pool_module, "TimedCursor", Cursor)
+        tables = pool_module.configure_cold(connection)
+        assert sent == [pool_module.SESSION, pool_module.WARM_COUNT]
+        assert connection.info.transaction_status == psycopg.pq.TransactionStatus.IDLE
+        assert not connection.autocommit
+        assert connection.execute(pool_module.WARM_COUNT).fetchone() == (tables,)
+    pool = pool_module.open_served_pool(parse_connection_string(migrated_db.writer_url), timeout=10)
+    try:
+        assert pool.opener is not None
+        assert pool.opener.cold is pool_module.configure_cold
+    finally:
+        pool.close()
+
+
 def test_the_warm_up_leaves_a_locked_table_cold_instead_of_waiting(migrated_db: HubDatabase) -> None:
     """`WARM` waits at most `WARM_LOCK_TIMEOUT` for the lock of one table: while another transaction holds an
     `ACCESS EXCLUSIVE` lock on a hub table, a new connection of the warm lane still opens, without an error."""

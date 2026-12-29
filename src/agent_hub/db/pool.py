@@ -182,10 +182,10 @@ WARM_LOCK_TIMEOUT: LiteralString = "10ms"
 """The longest the warm-up waits for the lock of one table (`warm_part`)."""
 
 
-WARM_BATCH = 40
+WARM_BATCH = 4
 """The tables of the schema `hub` one statement of the warm-up plans (`warm_part`): every statement of the hub stays
-within 100 ms (ADR-1191), and one statement over all of them took 100.3 and 101.0 ms while twenty connections were
-warmed on one CPU (`test_pool`, 2026-12-24); parts of 40 took at most 14.4 ms with the pool's three workers at once."""
+within 100 ms (ADR-1191), also on the first connection after a restart of the machine, which reads the catalog from the
+disk: there parts of 40 tables took up to 210 ms (F-PR3046 of the hub call inventory)."""
 
 
 _WARM_TABLES: LiteralString = (
@@ -194,7 +194,8 @@ _WARM_TABLES: LiteralString = (
 
 
 WARM_COUNT: LiteralString = "SELECT count(*)" + _WARM_TABLES
-"""The number of tables the warm-up plans, read once per connection before its parts (`configure_warm`)."""
+"""The number of tables the warm-up plans, read once per connection before its parts (`configure_warm`) and, for what
+it reads of the catalog on its way, on a connection without the warm-up (`configure_cold`)."""
 
 
 def warm_part(offset: int) -> LiteralString:
@@ -226,11 +227,11 @@ cold: its first statement on this connection builds its caches as without the wa
 block's own transaction only (`set_config` with `is_local`), so the connection keeps the hub's settings."""
 
 
-def configure_warm(connection: psycopg.Connection[Any]) -> None:
-    """`configure`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
-    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`)
-    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`). Last
-    the reads of a `subagent.request` are prepared on it (`agent_hub.operations.rehearsal`)."""
+def configure_cold(connection: psycopg.Connection[Any]) -> int:
+    """`configure`, then `WARM_COUNT`; the number of tables. A connection the served hub lends without the warm-up
+    (`agent_hub.db.opener`) gets this alone: after a restart of the database's machine its first statement otherwise
+    also reads from the disk the system catalogs every statement needs (up to 109.2 ms, V16.PR4260 of the hub call
+    inventory). The small statement takes that part, and the borrower waits no longer than before."""
     configure(connection)
     connection.autocommit = True
     try:
@@ -238,8 +239,15 @@ def configure_warm(connection: psycopg.Connection[Any]) -> None:
             found = connection.execute(WARM_COUNT, prepare=False).fetchone()
     finally:
         connection.autocommit = False
-    tables = int(found[0]) if found is not None else 0
-    for offset in range(0, tables, WARM_BATCH):
+    return int(found[0]) if found is not None else 0
+
+
+def configure_warm(connection: psycopg.Connection[Any]) -> None:
+    """`configure_cold`, then the parts of the warm-up (`warm_part`, each one simple query outside a transaction, under
+    `thread pool`) over the `WARM_COUNT` tables: the connections of both lanes of the served hub (`open_served_pool`)
+    opened before the hub serves, and later those that replace one that reached its age (`agent_hub.db.opener`). Last
+    the reads of a `subagent.request` are prepared on it (`agent_hub.operations.rehearsal`)."""
+    for offset in range(0, configure_cold(connection), WARM_BATCH):
         _session(connection, warm_part(offset))
     from agent_hub.operations import rehearsal  # noqa: PLC0415 - the operations use this module
 
@@ -418,7 +426,7 @@ def open_served_pool(
     the hub serves (`agent_hub.device.rehearsal.prepare`), and later on each connection that replaces one that reached
     its age, before it is lent (`HubPool.prepare_later`); on a connection without them the next read of the state
     prepares them (`agent_hub.device.routes`)."""
-    opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure)
+    opener = Opener(warm=configure_warm if rehearse is None else Rehearsed(rehearse), cold=configure_cold)
     opener.start()
     try:
         pool = _open_lanes(dsn, timeout, opener)
