@@ -767,8 +767,8 @@ PLACED_STATES = ("added", "removed", "modified", "changed", "unchanged")
 
 
 def as_github_sends(state: str, label: str) -> bool:
-    """GitHub names the old name of a renamed or copied file as a text, and none of any other."""
-    return (label == "an old name") is (state in MOVED_STATES)
+    """GitHub names the old name of a renamed or copied file as a text, and no key of an old name for any other."""
+    return label == ("an old name" if state in MOVED_STATES else "no old name")
 
 
 FORMS: list[tuple[str, Any, bool]] = [
