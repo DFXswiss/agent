@@ -66,7 +66,8 @@ class Rig:
 
     def __init__(self, env: Env, double: UsageDouble, auth: AuthPageDouble, kind: str) -> None:
         self.env = env
-        self.records = SubscriptionHub(env.hub).install()
+        # the state names the level that serves both kinds: only then an empty list proves that a record is gone
+        self.records = SubscriptionHub(env.hub, state_api=program_records.PERSONAL_API).install()
         self.hub = HandoverHub(env.hub).install()
         self.double = double
         self.auth = auth
@@ -86,7 +87,7 @@ class Rig:
     @property
     def renewals(self) -> int:
         """How often the provider was asked for a new login."""
-        return self.asked + self.auth.run.counters["refresh"]
+        return self.asked + self.auth.run.counters.get("refresh", 0)
 
     def poller(self) -> Pollers:
         return Pollers(self)

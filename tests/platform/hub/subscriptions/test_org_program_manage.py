@@ -1494,7 +1494,7 @@ def test_a_login_of_a_primary_record_writes_that_record_alone(desk: Any, subscri
             "record": record,
             "expected_version": version - 1,
             "request_id": request_id,
-            "address": own_address(record),
+            "address": own_address(),
         }
         return client.put(f"/v1/device/credentials/{admin.id}/{kind}", json=body)
 

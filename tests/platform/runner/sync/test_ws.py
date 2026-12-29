@@ -1055,7 +1055,7 @@ def test_login_program_is_announced_only_while_the_programs_login_command_resolv
     # a central executor runs the login itself (`login.program_login`): it announces the feature too
     relay_url = "https://relay.example/relay/v1"
     central = SimpleNamespace(login_argv=None, relay_url=relay_url, relay_listen=("127.0.0.1", 8443))
-    assert ws_module.features(SimpleNamespace(config=central, host=host))[-6:] == (
+    assert ws_module.features(SimpleNamespace(config=central, host=host))[-7:] == (
         ws_module.PROGRAM_LOGIN,
         *ws_module.RELAY_FEATURES,
         *ws_module.CENTRAL_FEATURES,
