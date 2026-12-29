@@ -81,7 +81,7 @@ import psycopg
 
 from agent_hub.agents import combinations, pinning, programs, relay
 from agent_hub.audit.recorder import unchanged
-from agent_hub.config import ModelCatalog
+from agent_hub.config import RETIRED, ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.device.features import TASK_MODEL
 from agent_hub.errors import HubError
@@ -466,12 +466,12 @@ def _family_model(
     accesses `_family_access` judged as those of a catalog model (`_own`, `_operator`, `_crossing` with the fallback
     settings `crossing`, `_summary`); an access the family does not have, or whose provider does not run the model
     (`programs.FamilyModel.kinds`, as a catalog model outside the kind's `allowed` list), is `not_offered`, the
-    family's table names no output limit (null), and the list prices are the catalog's, null for a model it does not
-    name."""
-    priced = catalog.models().get(item.model_id)
+    label, the day the provider retires it, the output limit and the list prices are the catalog's as for a catalog
+    model, for one it does not name the model ID and null."""
+    named = catalog.models().get(item.model_id, {})
     found: list[dict[str, Any]] = []
     for kind in ACCESSES:
-        if kind not in accesses or CATALOG_KIND[kind] not in item.kinds:
+        if kind not in accesses or not item.runs(CATALOG_KIND[kind]):
             found.append(_entry(kind, available=False, reason=NOT_OFFERED))
         elif kind == "subscription":
             found.append(_own(connection, accesses["user"], item.model_id, now, accesses[kind], program=family))
@@ -484,11 +484,11 @@ def _family_model(
     return {
         "provider_family": family,
         "model_id": item.model_id,
-        "label": item.model_id,
-        "retires": None,
+        "label": named.get("label", item.model_id),
+        "retires": named.get("retires"),
         "context_window": item.context_window,
-        "max_output": None,
-        "price_per_mtok": None if priced is None else dict(priced["price_per_mtok"]),
+        "max_output": named.get("max_output"),
+        "price_per_mtok": dict(named["price_per_mtok"]) if "price_per_mtok" in named else None,
         "available": state == AVAILABLE,
         "state": state,
         "until": until,
@@ -587,8 +587,17 @@ def _family_models(
         listed.extend(
             _family_model(connection, family, item, accesses=accesses, crossing=crossing, catalog=catalog, now=now)
             for item in items
+            if item.runs()
         )
     return listed
+
+
+def _family_retired(catalog: ModelCatalog) -> dict[str, dict[str, str]]:
+    """The retired models of the further programs' families in the form of `ModelCatalog.withheld`."""
+    models = catalog.models()
+    return {
+        model: {"label": models.get(model, {}).get("label", model), "reason": RETIRED} for model in programs.retired()
+    }
 
 
 def _model(
@@ -686,7 +695,7 @@ def org_models(
                 _model(connection, model, info, catalog=catalog, accesses=accesses, now=now, families=families)
                 for model, info in catalog.models().items()
                 # a further program's model is chosen from its family's table, never as a model of the catalog
-                if not programs.offered(model)
+                if not programs.known(model) and not catalog.retired(model)
             ),
             *(
                 _family_models(
@@ -706,6 +715,6 @@ def org_models(
         ],
         "withheld": [
             {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
-            for model, entry in catalog.withheld().items()
+            for model, entry in {**catalog.withheld(), **(_family_retired(catalog) if families else {})}.items()
         ],
     }

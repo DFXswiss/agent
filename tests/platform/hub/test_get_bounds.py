@@ -116,8 +116,9 @@ BOUNDS: dict[str, str] = {
     # ADR-1516: the organization's one setting of at most `pulls.overview.MAX_REPOS` (50) repositories, and one count
     # per repository of that setting
     "/v1/orgs/{org}/pull-overview": "capped:50",
-    # ADR-1153, amendment of 2026-12-26: at most `automerge.mergerules.RULES_MAX` rules and `REPOS_MAX` repositories
-    "/v1/orgs/{org}/merge-rules": "capped:100",
+    # ADR-1153, amendment of 2026-12-26: at most `automerge.mergerules.STORED_MAX` rules (`RULES_MAX` an admin saves and
+    # `SEEDED_MAX` the migrations seeded, ADR-3826) and `REPOS_MAX` repositories
+    "/v1/orgs/{org}/merge-rules": "capped:110",
     # ADR-695, addendum of 2026-12-28: at most `automerge.owners.OWNERS_MAX` persons
     "/v1/orgs/{org}/merge-owners": "capped:100",
     # ADR-3800, amendment of 2026-12-29: at most `workflowruns.releasebranches.NAMES_MAX` names

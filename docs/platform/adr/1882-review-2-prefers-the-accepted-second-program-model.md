@@ -84,7 +84,7 @@ What stood in the way:
    Where no such rule applies the answer carries no `review2_model` and Review 2, Review 1 and every other review run exactly as before; the refusal `review_rule=review2_model` names the model as well.
 6. **Truthful records.**
    A record names the model its review session ran with ([KONZEPT E-80](../KONZEPT.md#e-80)); `a38_models` checks every pass lane against the models the hub recorded for the task's subagent sessions, unchanged.
-   It now knows the provider `OpenAI` for a model number starting with `gpt-` and the label `GPT-6.3 Astra` of `gpt-6.3-astra` (`PROGRAM_LABELS`, kept a subset of the hub's family table by a test).
+   It now knows the provider `OpenAI` for a model number starting with `gpt-` and the label `GPT-6.3 Astra` of `gpt-6.3-astra` (the label of the model catalog, which names every model of the hub's family table; a test checks it).
 7. **The family's list.**
    `gpt-6.3-astra` joins the family `openai` with its provider's documented context window of 1,050,000 tokens; the family's default stays `gpt-5.2-codex`, and listing grants no access.
 8. **When the decision flips.**
@@ -974,11 +974,10 @@ Two people with one subscription each could therefore not lend it, while a secon
    As with every edit of which the hub cannot tell whether the login stayed, the claim ends with this write; only when the hub elects another device before the renewal is written, that device may ask the provider after 15 minutes, and the owner may have to log in again.
 5. A write of the primary record without `use` stays `403 forbidden` there, and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
    After the change they find no record, and a login through them stores a new one.
-   The sync service of the agent tool is such a login: where it runs, it stores the local login of the first program as a new record for the own sessions.
+   The sync service of the agent tool was such a login until the section "Built: the login of the computer finds its record by its ID": where it ran, it stored the local login of the first program as a new record for the own sessions.
 6. Beside point 4 no runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
-The login of the sync service does not find its record by its ID yet.
 Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
 ### Built: the clients name the own sessions in a use (2026-12-28)
@@ -1040,6 +1039,20 @@ A person's own login of the second provider was in the figures alone, with the s
    A false statement keeps limits and addresses of the writer's own subscription only, and a login by a device or a write without the field has the effects of before.
    Chosen over a digest of the account as `account_ref`, because a digest recognises an upload that names its account and never a record a device's login stored.
    A write with `same_login` that names no account leaves the account the last upload named, so the next upload of that account is still the same login (`accounts.login_kept`, #3378).
+
+### Built: the login of the computer finds its record by its ID (2026-12-28)
+
+The agent tool opens the person's own records before it creates one from the login of this computer, and writes into the one of the same token, else of the same address.
+The name, the note, the use and the mailbox stay.
+`connect`, `sync` and `watch` replace a login that is no login token only with `--replace`, as in the primary record; `setup-token`, which a person asks for, replaces the login of the record it finds without it.
+It writes only over the record in the state it compared, as every write since "A write replaces exactly the record it read": when that record changed or went meanwhile, it compares again, three times at most, and then ends with `version_conflict`.
+A record of the same token that names no address gets the login's, sealed for the person and the person's organizations in the same write, because no subscription is stored without its address ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6e).
+A record whose body names no address is known by the one the hub keeps beside it.
+Of several records of the address the login goes into the one of its own kind, and into a full login, which renews itself, only when no other names the address.
+A login token whose local address only a login of another kind has ends as `setup_token_kept` before the provider is asked, so the watching tool sends no request for it in every round.
+When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `claude sync` stores nothing (`own_unreadable`), because nobody asked for a second record; `claude connect` and `claude setup-token` create one.
+A login stored by the record's ID continues the person's tasks that failed for want of an access, as one stored by its kind does ([ADR-079](079-no-approval-as-precondition.md) section 4).
+The write only marks the person, and the hub continues right after the answer those tasks the record serves by its use (`model_retry.after_own_record`); a write that says the login stayed (`same_login`) continues none.
 
 ### Built: the need of every login
 

@@ -668,7 +668,7 @@ commands and options as `agent-platform <group> --help` lists them):
     With `--return-code`: fetches and opens the handover, checks the code, only then claims, stores the state and returns like `pair`; a pairing started without `--replace` that finds a pairing stored here meanwhile (the person confirmed it; the agent stored before stays active until it is revoked, ADR-432) is stored and journaled with a fixed reason (ADR-082 §9.14).
     Expired: `pairing_timeout`; a handover that does not open or a wrong code: `pairing_failed`
 - Command: `status [--steps]`
-  - Effect: hub, agent, user, organizations, credentials (kind, version, expiry, origin), devices.
+  - Effect: hub, agent, user, organizations, credentials (kind, version; of a subscription of every provider also `token_kind`, `expires_at` and `email`, null for what the record does not hold), devices.
     `--steps` lists the tasks assigned to the user across all their organizations instead, the most urgent and oldest first (ADR-2911)
 - Command: `mailbox signin [--id <mailbox_id>] [--provider microsoft|google] [--client-id] [--client-secret-stdin] [--authorize-url --token-url --scope] [--name --email --imap-host --imap-port --imap-user --purpose --wg]` **(ADR-904 S2c)**
   - Effect: the owner's one-time sign-in of a mailbox whose provider allows only its own sign-in (`agent_platform.mailsignin`): OAuth 2.0 authorization code with PKCE (`S256`) through a loopback redirect without a path (RFC 8252): `http://localhost:<free port>` for `--provider microsoft` (Entra ignores the port only of `localhost`;
@@ -686,6 +686,12 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
     An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
+    A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync` and `setup-token` then write into the own record of the same token, else of the same address, by its ID.
+    Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` replaces the login of the record it finds without `--replace`.
+    A record of the same token that names no address gets the login's, and the same write brings it sealed (`address`, `addresses`; ADR-1892 §6e); `sync` writes an unchanged token for that by the rule above.
+    Only the record in the state that was compared is written (`expected_sig`); when it changed or went meanwhile, the own records are compared again, three times at most, then `hub_refused` with `version_conflict`.
+    A record that names no address is known by the one the hub keeps beside it; of several of one address the one of the same kind of login is written, a full login only when no other names the address.
+    When none holds the login and the account of an own record is not known (it does not open, or nothing names its address), `sync` stores nothing (`own_unreadable`); `connect` and `setup-token` store a new record then.
 - Command: `claude watch [--interval 300]`, `claude service install|remove`
   - Effect: `sync` in a loop; a user-level launchd agent / systemd user unit running `watch`
 - Command: `claude setup-token --email`
@@ -1101,7 +1107,7 @@ commands and options as `agent-platform <group> --help` lists them):
     Errors: `invalid_argument` (reasons `wg`, `task`, `category`, `minutes`), `state_damaged` (`host.json`).
     The hub's long poll `POST /v1/me/host/poll` (held up to 20 s) is an open call under rule [E-87](../KONZEPT.md#e-87) until the owner decides ([ADR-1191](../adr/1191-every-hub-api-call-answers-within-100-ms.md) sections 5 and 6)
 - Command: `diagnose [--task <id>]`
-  - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry), last transition, with `reason` and `next` from fixed lists;
+  - Effect: why a task does not start: device, assignment, model access, credentials (incl. expiry; the subscription login of every provider, a finding only while none of them can be used), last transition, with `reason` and `next` from fixed lists;
     a running task is `session_start_stuck` while its newest session has waited more than ten minutes in its start,
     and `prompt_undelivered` while its queue (`GET /v1/tasks/{task}/queue`) holds a prompt for a session that runs no turn (`idle`, `suspended` or `resuming`, by the row's `session_id` among the task's sessions)
     that the hub marks `undelivered` for the reason `not_taken` or `session_paused`,

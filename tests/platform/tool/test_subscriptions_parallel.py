@@ -602,13 +602,12 @@ def test_mailbox_sets_clears_and_checks_the_own_mailbox(
     checked = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
     assert (checked["step"], checked["valid"], checked["device_id"]) == ("done", True, device)
     assert opened(hub, checked["request_id"]) == {"subscription_id": record_id}
-    if program is FIRST:
-        # a device whose login program is missing takes no mailbox check of a subscription either (it serves that login)
-        state_of(hub).cli_missing.add(device)
-        refused = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
-        assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing")
-        assert "mailbox check" in refused["next"]
-        state_of(hub).cli_missing.clear()
+    # a device whose login program is missing takes no mailbox check of a subscription either (it serves that login)
+    state_of(hub).cli_missing.add(device)
+    refused = tool.run("subscriptions", "mailbox", "--id", record_id, "--check", "--wait", "5")[1]
+    assert (refused["error"], refused["reason"]) == ("no_device", "login_cli_missing")
+    assert "mailbox check" in refused["next"]
+    state_of(hub).cli_missing.clear()
     code, ported = tool.run(*argv, "--mailbox-port", "143", stdin=PASSWORD)
     assert code == 0, ported
     assert stored(hub, account, record_id)["mailbox"] == {**BOX, "imap_port": 143}

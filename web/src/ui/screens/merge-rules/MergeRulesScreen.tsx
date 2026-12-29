@@ -78,13 +78,20 @@ function useRules(
 }
 
 /** What a rule says beside its repository and base. */
-type Choice = Pick<MergeRule, 'mergeAfter' | 'pulls' | 'repairIgnores' | 'verifiedRows'>;
+type Choice = Pick<MergeRule, 'mergeAfter' | 'pulls' | 'repairIgnores' | 'verifiedRows' | 'databaseNotice'>;
 
 /** A repository and base without a rule. */
-const DEFAULT: Choice = { mergeAfter: 'both', pulls: 'all', repairIgnores: false, verifiedRows: false };
+const DEFAULT: Choice = {
+  mergeAfter: 'both',
+  pulls: 'all',
+  repairIgnores: false,
+  verifiedRows: false,
+  databaseNotice: false,
+};
 
 const ignoresText = (rule: Choice) => `repos.rules.ignores.${rule.repairIgnores ? 'on' : 'off'}` as const;
 const rowsText = (rule: Choice) => `repos.rules.rows.${rule.verifiedRows ? 'on' : 'off'}` as const;
+const noticeText = (rule: Choice) => `repos.rules.notice.${rule.databaseNotice ? 'on' : 'off'}` as const;
 
 const ruleKey = (rule: StoredRule): string => `${rule.repo} ${rule.base}`;
 
@@ -125,6 +132,7 @@ function FirstRules({ org, value }: { readonly org: string; readonly value: Merg
     { id: 'pulls', header: t('repos.rules.pulls'), cell: (rule) => t(`repos.rules.pulls.${rule.pulls}`) },
     { id: 'ignores', header: t('repos.rules.ignores'), cell: (rule) => t(ignoresText(rule)) },
     { id: 'rows', header: t('repos.rules.rows'), cell: (rule) => t(rowsText(rule)) },
+    { id: 'notice', header: t('repos.rules.notice'), cell: (rule) => t(noticeText(rule)) },
     {
       id: 'set-at',
       header: t('repos.setting.stored'),
@@ -150,7 +158,7 @@ function FirstRules({ org, value }: { readonly org: string; readonly value: Merg
 }
 
 const GRID =
-  'md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)]';
+  'md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)_minmax(0,2fr)]';
 
 /** The column names of the full list, from `md`. */
 function RuleHead() {
@@ -166,6 +174,7 @@ function RuleHead() {
       <span>{t('repos.rules.pulls')}</span>
       <span>{t('repos.rules.ignores')}</span>
       <span>{t('repos.rules.rows')}</span>
+      <span>{t('repos.rules.notice')}</span>
       <span>{t('repos.setting.stored')}</span>
     </div>
   );
@@ -185,6 +194,7 @@ function RuleRow({ item }: RowProps<StoredRule>) {
       <span>{t(`repos.rules.pulls.${item.pulls}`)}</span>
       <span>{t(ignoresText(item))}</span>
       <span>{t(rowsText(item))}</span>
+      <span>{t(noticeText(item))}</span>
       <span>
         <TimeLabel at={Date.parse(item.setAt)} testId="merge-rules.set-at" />
       </span>
@@ -214,14 +224,14 @@ function RuleForm({ org, value, put }: FormProps) {
   const [saved, setSaved] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const stored = value.rules.find((rule) => rule.repo === repo && rule.base === base);
-  const { mergeAfter, pulls, repairIgnores, verifiedRows } = choice ?? stored ?? DEFAULT;
+  const { mergeAfter, pulls, repairIgnores, verifiedRows, databaseNotice } = choice ?? stored ?? DEFAULT;
   const target = (change: () => void) => {
     change();
     setChoice(null);
     setSaved(false);
   };
   const choose = (change: Partial<Choice>) => {
-    const next = { mergeAfter, pulls, repairIgnores, verifiedRows, ...change };
+    const next = { mergeAfter, pulls, repairIgnores, verifiedRows, databaseNotice, ...change };
     // both reviews and the release gate hold for every pull request
     setChoice(next.mergeAfter === 'review1' ? next : { ...next, pulls: 'all' });
     setSaved(false);
@@ -231,7 +241,8 @@ function RuleForm({ org, value, put }: FormProps) {
     setFailed(null);
     setSaved(false);
     try {
-      put(await saveMergeRule(app.tasks, org, { repo, base, mergeAfter, pulls, repairIgnores, verifiedRows }));
+      const rule = { repo, base, mergeAfter, pulls, repairIgnores, verifiedRows, databaseNotice };
+      put(await saveMergeRule(app.tasks, org, rule));
       setChoice(null);
       setSaved(true);
     } catch (error) {
@@ -338,6 +349,21 @@ function RuleForm({ org, value, put }: FormProps) {
           <option value="on">{t('repos.rules.rows.on')}</option>
         </select>
       </div>
+      <div className={FORM_LABEL}>
+        <label htmlFor={`${id}-notice`}>{t('repos.rules.notice')}</label>
+        <select
+          id={`${id}-notice`}
+          className={FORM_FIELD}
+          value={databaseNotice ? 'on' : 'off'}
+          // a release carries what its source took: a rule of `main` judges no notice
+          disabled={busy || base === 'main'}
+          onChange={(event) => choose({ databaseNotice: event.target.value === 'on' })}
+          data-testid="merge-rules.notice"
+        >
+          <option value="off">{t('repos.rules.notice.off')}</option>
+          <option value="on">{t('repos.rules.notice.on')}</option>
+        </select>
+      </div>
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={PRIMARY} disabled={busy} data-testid="merge-rules.save">
           {t('repos.setting.save')}
@@ -441,6 +467,7 @@ export function MergeRulesAllScreen() {
         t(`repos.rules.pulls.${rule.pulls}`),
         t(ignoresText(rule)),
         t(rowsText(rule)),
+        t(noticeText(rule)),
       ].join(' '),
     [t],
   );

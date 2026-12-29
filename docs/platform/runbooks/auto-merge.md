@@ -169,12 +169,13 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   An admin's finished draft that stays a draft then has `off`, a person's draft hold or another reason its page names; a session still at work holds nothing.
   Where the organization's setting names Review 1 for the repository and base, a clean Review 1 and green checks are enough while no review has recorded a merge blocker at the head: Review 2 follows the merge (ADR-1153, amendments of 2026-12-24, 2026-12-26 and 2026-12-27).
   A merge request whose head got a merge blocker after its assessment ends `assessment_failed` with the blocker `merge_blockers`.
-  An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins] [--repair-ignores on|off] [--verified-rows on|off]`.
+  An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins] [--repair-ignores on|off] [--verified-rows on|off] [--database-notice on|off]`.
   It counts with the hub's next decision, needs no deploy, and each change is the audit row `org.merge_rule` with the values before and after.
   With `--repair-ignores on` a pull request that ignores a test run merges only when the entry names the repair task or the overrun of 100 ms ([ADR-3374](../adr/3374-a-new-ignore-of-a-test-row-names-its-repair-task.md)); that value counts with the next build of the pull request's facts.
   With `--verified-rows on` no head of the repository, whatever its base, is Ready or merged until its light workflow named a green verdict on its heavy test rows ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); that value counts with the next build too.
   Set it only for a repository whose light workflow names that verdict in an annotation, as `platform-pr-check.yml` of DFXswiss/agent does; elsewhere every head would wait for it without an end.
   Where a head stays unjudged after several re-runs, start one new run of that workflow at the head.
+  With `--database-notice on` the hub judges the database change notice of a pull request into that base itself and holds a head whose text lacks the line; a pull request into another base of that repository passes it ([ADR-3826](../adr/3826-the-hub-judges-the-database-change-notice.md), amendment of 2026-12-28); it counts with the next build of the facts as well.
   For `main` the setting only adds a condition: with `--base main --merge-after release_gate` the hub merges a release only once the status `release gate` passed on its head, from the next build of its facts on, and `both` takes that back (ADR-1153, amendment of 2026-12-27).
   The check run `agent/approval` a device wrote on a head before the change is judged again on that pull request's next event or within an hour.
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.
@@ -359,6 +360,9 @@ The hub merges no release pull request by itself: an agent merges `develop` -> `
 - Shown: `earlier_open`
   - Meaning: the line `Merge order` of the text names an earlier pull request (`#N first`, `after #N`) that is still open
   - Remedy: nothing to do; the hold ends once that pull request is merged or closed; a wrong line, also of two pull requests that name each other, is corrected in the text
+- Shown: `no_change_yet`
+  - Meaning: the head changes no file against its base, so the hub neither sets it Ready nor merges it (ADR-695, addendum of 2026-12-29)
+  - Remedy: the task's session pushes the change, and the new head is reviewed; a pull request that needs none is closed
 - Shown: `review2`, `checks`, `draft_hold`, …
   - Meaning: a condition of §3 is missing on the head
   - Remedy: the task's session goes on as usual; nothing to do (missing light checks are started by the hub, "Missing light checks")

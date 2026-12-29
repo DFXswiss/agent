@@ -830,10 +830,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "platform updated the device."
     ),
     ("no_device", "login_cli_missing"): (
-        "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "
-        "the device that would take it, and such a device takes neither a subscription login nor the mailbox check of "
-        "a subscription; an operator installs it there (runner-installation.md §1, or the next release of the device "
-        "does it), then run the command again."
+        "No device can take this now: the login program of this subscription (Claude Code or Codex, at the version the "
+        "golden pins) is missing on the device that would take it, so that device takes no login and no mailbox check "
+        "of this subscription. The next release of the device installs it, or on an own Mac the installation or its "
+        "next maintenance run. By hand an operator can install only Claude Code (runner-installation.md §1), never "
+        "Codex (§4, `program_login_cli`). Run the command again once the program is there."
     ),
     ("no_device", "session_not_running"): (
         "The session runs on no device now; start it again (`agent-platform task prompt`) and run the command again."
@@ -1019,6 +1020,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "nothing was sent. It is switched per environment by the platform, not by a setting of yours: a person with "
         "write access starts them with the comment `/agent-ci run <head sha> [<check> ...]` on the pull request, and "
         "run the command again once it is switched on."
+    ),
+    ("invalid_argument", "run_unknown"): (
+        "The task holds no readable event of this run; nothing was sent. `agent-platform task ci --task <task_id>` "
+        "lists its runs; for a run whose events are missing use `agent-platform pr ci-start <pull> --head <sha> "
+        "--rerun --check <check>`."
+    ),
+    ("invalid_argument", "nothing_to_rerun"): (
+        "No check of this run ended without passing, so nothing was sent. Add `--all` to run every ended check again, "
+        "or name one with `--check`; a check that still runs is left alone."
     ),
     ("hub_refused", "workflow_run_not_kept"): (
         "The hub neither coordinates this repository for an organization of yours, nor does the organization's GitHub "

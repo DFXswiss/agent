@@ -1,6 +1,7 @@
 """U-HUB-monitoring (the unassigned entries page by page): `GET /v1/monitoring/overview?part=unassigned` - the VMs of an
 unlisted device and the sessions without a listed VM, in the order and with the number the whole overview gives
-(03-api.md section 4.11) -, and in the same way the VMs of a device and the sessions of a VM."""
+(03-api.md section 4.11) -, and in the same way the VMs of a device, the sessions of a VM and the work VMs of a
+session."""
 
 from __future__ import annotations
 
@@ -282,6 +283,17 @@ def test_nothing_unassigned_is_one_empty_page(watch: Watch) -> None:
         ({"part": "device", "device": "x"}, "/device"),
         ({"part": "vm", "vm": "x"}, "/vm"),
         ({"part": "unassigned", "vm": "vm-0a1b2c3d"}, "/vm"),
+        ({"part": "session"}, "/session"),
+        ({"part": "session", "session": "x"}, "/session"),
+        ({"part": "vm", "vm": "vm-0a1b2c3d", "session": "01930001-0000-7000-8000-000000000002"}, "/session"),
+        (
+            {
+                "part": "session",
+                "session": "01930001-0000-7000-8000-000000000002",
+                "before": paging.encode_cursor(paging.EPOCH, "vm-0a1b2c3d"),
+            },
+            "/before",
+        ),
         ({"device": "01930001-0000-7000-8000-000000000002"}, "/device"),
         ({"part": "vm", "vm": "vm-0a1b2c3d", "before": paging.encode_cursor(paging.EPOCH, "vm-0a1b2c3d")}, "/before"),
         ({"limit": "10"}, "/limit"),
@@ -390,6 +402,45 @@ def test_a_page_of_sessions_holds_at_most_its_limit_of_work_vms_of_each(watch: W
 
     assert read_page(2) == ([4, 1], ["wvm-0a000000", "wvm-0a000001", "wvm-0b000001"])
     assert read_page(9) == ([4, 1], [f"wvm-0a00000{number}" for number in range(4)] + ["wvm-0b000001"])
+
+
+def test_the_work_vms_of_a_session_come_in_pages_that_reach_every_one(watch: Watch) -> None:
+    """All work VMs of one session by ID, whatever the time of their samples, the session beside them on every page; one
+    whose deletion the runner confirmed, one without a sample for long and one of another session are on none."""
+    wg = watch.mine.default_wg
+    vm = watch.vm(watch.own, wg)
+    many, other = (active(watch, watch.session(watch.own, wg)[1], age, vm) for age in range(2))
+    names = [f"wvm-0c00000{number}" for number in range(5)]
+    for name, age in zip(names, (40, 5, 90, 5, 20), strict=True):
+        watch.sample("workvm", name, watch.own, age=age, session=many)
+    watch.sample("workvm", "wvm-0c000005", watch.own, age=5, session=many, state="deleted")
+    watch.sample("workvm", "wvm-0c000006", watch.own, age=3600, session=many)
+    watch.sample("workvm", "wvm-0c000007", watch.own, age=5, session=other)
+    params = {"org": watch.mine.id, "part": "session", "session": many}
+    rows, totals = walk(watch.member.browser, ROUTE, "workvms", limit=2, **params)
+    assert ([item["workvm_id"] for item in rows], totals) == (names, {5})
+    whole = overview(watch, watch.member)
+    assert rows == [by(whole["workvms"], "workvm_id")[name] for name in names]
+    first = get(watch, watch.member, part="session", session=many, limit="2").json()
+    last = get(watch, watch.member, part="session", session=many, limit="2", before=first["next_before"]).json()
+    assert first["sessions"] == last["sessions"] == [by(whole["sessions"], "session_id")[many]]
+    empty = active(watch, watch.session(watch.own, wg)[1], 3, vm)
+    none = get(watch, watch.member, part="session", session=empty).json()
+    assert (none["workvms"], none["total"], none["next_before"]) == ([], 0, None)
+    assert [item["session_id"] for item in none["sessions"]] == [empty]
+
+
+def test_a_session_the_reader_does_not_see_is_not_found(watch: Watch) -> None:
+    """One nobody has, one of a workgroup the member does not read, one that ended long ago; and nobody outside the
+    organization reads any of its sessions."""
+    own = watch.session(watch.own, watch.mine.default_wg)[1]
+    hidden = watch.session(watch.own, watch.hidden)[1]
+    old = watch.session(watch.own, watch.mine.default_wg)[1]
+    watch.desk.execute("UPDATE hub.session SET ended_at = %s WHERE id = %s", watch.now() - timedelta(hours=1), old)
+    assert get(watch, watch.member, part="session", session=own).status_code == 200
+    for session in (new_id(), hidden, old):
+        assert get(watch, watch.member, part="session", session=session).status_code == 404, session
+    assert get(watch, watch.other.founder, part="session", session=own).status_code == 404
 
 
 def test_the_sessions_of_a_vm_come_in_pages_with_their_work_vms(watch: Watch) -> None:

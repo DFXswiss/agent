@@ -46,6 +46,7 @@ OPEN_TO_A_PERSON = frozenset(
     {
         "waits_for",
         "earlier_open",
+        "no_change_yet",
         "draft_hold",
         "checks",
         "migrations",

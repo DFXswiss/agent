@@ -12,7 +12,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.agents import combinations, programs, relay
+from agent_hub.agents import combinations, programs, relay, retirement
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, choice, limits, quotas
@@ -30,10 +30,17 @@ CATALOG = json.loads(TEST_MODEL_CATALOG.read_text(encoding="utf-8"))
 CLAUDE = CATALOG["access"]["subscription"]["allowed"]
 PLATFORM = CATALOG["access"]["platform"]["allowed"]
 KINDS = ["subscription", "operator", "api_key", "platform"]
-RELAYED = [item.model_id for items in programs.FAMILY_MODELS.values() for item in items]
-"""The models of the relayed families (ADR-1027) in the order of their table."""
-LISTED = [model for model in CATALOG["models"] if model not in RELAYED]
+RELAYED = [item.model_id for items in programs.FAMILY_MODELS.values() for item in items if item.retires is None]
+"""The models of the relayed families (ADR-1027) in the order of their table, without the ended ones."""
+ENDED = [item.model_id for items in programs.FAMILY_MODELS.values() for item in items if item.retires is not None]
+LISTED = [model for model in CATALOG["models"] if model not in [*RELAYED, *ENDED]]
 """The catalog's own models; a family's model stands in the catalog only with its prices (CTR-02 decision 31a)."""
+
+
+@pytest.fixture(autouse=True)
+def day(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A day between the end days of the catalog: `ENDED` ended, no model of the first program did."""
+    monkeypatch.setattr(retirement, "today", lambda: "2026-12-29")
 
 
 def _models(keys: Keys, actor: Any = None) -> Json:
@@ -138,8 +145,11 @@ def test_the_list_without_any_access(keys: Keys) -> None:
     # the catalog's models in its order, then those of the relayed families (feature `multi_agent`, ADR-1027)
     assert [item["model_id"] for item in found["models"]] == LISTED + RELAYED
     assert found["withheld"] == [
-        {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
-        for model, entry in CATALOG["withheld"].items()
+        *(
+            {"model_id": model, "label": entry["label"], "reason": entry["reason"]}
+            for model, entry in CATALOG["withheld"].items()
+        ),
+        *({"model_id": model, "label": CATALOG["models"][model]["label"], "reason": "retired"} for model in ENDED),
     ]
     opus = next(item for item in found["models"] if item["model_id"] == "claude-opus-4-5")
     assert (opus["label"], opus["retires"], opus["available"]) == ("Claude Opus 4.5", "2027-01-22", False)
@@ -172,7 +182,8 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
     families come from their one table (`programs.FAMILY_MODELS`) with the family's context window and the caller's
     own records of the family as their accesses: for `openai` its API key and subscription under `CK` like the first
     program's (the owner decision of 2026-12-14), for the relayed `google` only its API key sealed to the central
-    executor."""
+    executor. On a day before the first of them ended."""
+    monkeypatch.setattr(retirement, "today", lambda: "2026-06-01")
     found = _models(keys)
     families = {item["model_id"]: item["provider_family"] for item in found["models"]}
     assert families == {
@@ -185,10 +196,13 @@ def test_every_model_names_its_family_and_the_relayed_families_models_follow(
         for listed in items:
             model = listed.model_id
             [entry] = [item for item in found["models"] if item["model_id"] == model]
-            assert (entry["label"], entry["context_window"]) == (model, windows[model])
-            assert (entry["retires"], entry["max_output"]) == (None, None)
-            # the catalog's list prices, null for a model it does not name (the third program's)
+            # the catalog's name, end date, output limit and list prices, the same as for a model of the first program;
+            # for a model it does not name (the third program's) the ID and null
             priced = CATALOG["models"].get(model)
+            named = priced or {}
+            assert (entry["label"], entry["context_window"]) == (named.get("label", model), windows[model])
+            assert (entry["retires"], entry["max_output"]) == (named.get("retires"), named.get("max_output"))
+            assert priced is None or (entry["label"] != model and entry["max_output"] is not None)
             assert (priced is not None) is (family == "openai")
             assert entry["price_per_mtok"] == (None if priced is None else priced["price_per_mtok"])
             assert priced is None or priced["context_window"] == windows[model]

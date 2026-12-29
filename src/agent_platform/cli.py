@@ -66,12 +66,14 @@ from agent_platform.commands import (
     with_account,
 )
 from agent_platform.credentials import ReadFirst, is_email, put_record, read_record, valid_body
+from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
 from agent_platform.subaddresses import token_address
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 # `claude connect` and `claude sync`: summary, example, search words, next step.
@@ -229,10 +231,10 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
         if not isinstance(item, dict):
             continue
         row = {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
-        if item.get("kind") == claude.KIND:
-            _, body = read_record(account, claude.KIND)
-            row["token_kind"] = None if body is None else body.get("kind")
-            row["expires_at"] = None if body is None else body.get("expires_at")
+        if item.get("kind") in SUBSCRIPTION_KINDS:
+            _, body = read_record(account, str(item["kind"]), devices=True)
+            shown = subscription_summary(body or {})
+            row |= {"token_kind": shown["origin"], "expires_at": shown["expires_at"], "email": shown["email"]}
         credentials.append(row)
     devices = account.call("GET", "/v1/me/devices").get("devices", [])
     return {

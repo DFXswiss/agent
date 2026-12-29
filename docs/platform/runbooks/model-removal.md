@@ -18,6 +18,13 @@ Line numbers are those of `develop` at `4ef743ad6`.
 - A removal rewrites no stored row: every value that named the model keeps naming it, and sections 4 to 7 say what each of them does then.
 - A merge is no release of production: an operator releases a commit of `main` by hand after its approval ([platform-release.md](platform-release.md), section 0).
 
+### A retired model
+
+Sections 4 to 7 hold for a model the catalog lost for another reason than its provider's retirement.
+A retired model - withheld with the reason `retired`, or past its day `retires` - is passed over wherever it is stored: the session runs the next model named for it, else the default of its program, and a workgroup default that names it refuses no task.
+The rule and its reasons: [ADR-1027](../adr/1027-agent-programs-provider-families-and-access-kinds.md), amendment of 2026-12-29.
+So a model its provider retired moves from `allowed` to `withheld` with that reason, never out of the catalog alone.
+
 ## 2. Steps after a removal
 
 1. Find the interval in which each environment's hub and runner devices offered the model, by the release records of the hosts, not by the branches.
@@ -259,6 +266,7 @@ Sections 4 to 7 correct the other four points; each holds for every later remova
 
 1. While the feature `multi_agent` is on, a workgroup default whose model the catalog no longer offers refuses every new task of the workgroup that inherits it, and nothing marks it: `GET /v1/workgroups/{wg}` shows the stored model as it is.
    Whether the hub should then fall back to the program's default model, or mark the default, is a decision of the owner; this runbook changes no behaviour.
+   A retired model is settled: the hub falls back (section 1, "A retired model").
 2. A task-handling setting of an organization that names a removed model cannot be changed in any field until that model is replaced (section 6).
 3. The repository has no operator command that lists stored values naming a model the catalog does not offer; the queries of section 2 are by hand.
 4. For #2154, whether production ran a commit with the two 5.6 models, and whether a production value names one, is open until a person checks section 3.

@@ -28,10 +28,14 @@ from tests.platform.hub.models.test_org_program_records import _sessions
 from tests.platform.hub.models.test_program_limits import _now, _record
 from tests.platform.hub.models.test_program_quota import announce, as_central
 from tests.platform.hub.models.test_review_child_org import _again
+from tests.platform.runner.conftest import _elected_at_an_older_hub
 from tests.platform.runner.credentials.identity_kit import ORG_A
 from tests.platform.runner.credentials.kit import ALICE
 from tests.platform.runner.quota import test_passing_renewal_failures as failures
 from tests.platform.runner.quota.test_program_quota import quota_items
+
+# the runner's scenes run here outside its suites: without this fixture no poller may renew, so none is ever refused
+__all__ = ["_elected_at_an_older_hub"]
 
 
 @pytest.fixture(autouse=True)
