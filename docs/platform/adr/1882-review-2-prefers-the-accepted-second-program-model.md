@@ -977,7 +977,7 @@ Two people with one subscription each could therefore not lend it, while a secon
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
 The login of the sync service does not find its record by its ID yet.
-Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+Still open of the decision, each to be built on its own (the name, the note, the mailbox and the logout by ID of the first program's primary record are built since 2026-12-29, below): the own sessions as a use of any number of records; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
 ### Built: the clients name the own sessions in a use (2026-12-28)
 
@@ -1277,6 +1277,28 @@ The owner ordered that no difference between the kinds remains.
 3. **The write is the one the second program's primary record has**: `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal.
    A hub that does not announce `subscriptions.primary_renewal` refuses it, so towards such a hub the record stays `manual`.
 4. **The owner's waiting tasks go on after it**, as after a login of a person ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
+
+No table, contract or feature token changes.
+
+### The primary record of the first program is one like the second's (2026-12-29)
+
+The runner and the agent tool still treated the primary record of the first program apart: with a name, a note or a use it did not count as the owner's own login, it could hold no mailbox, and its login ignored the one it held.
+The owner ordered that no difference between the kinds remains.
+This replaces the exceptions for that record in point 1 of "No login of the platform changes a record's account", in its point 5 and in point 4 of "A write replaces exactly the record it read".
+
+1. **Its body does not decide what it is.**
+   A primary record with a name, a note, a use or a mailbox is the owner's own login for the own sessions, for either program: the hub marks which record is the primary one, so the runner no longer guesses it from the fields.
+2. **The agent tool changes it by its ID**: `mailbox`, `rename`, `note`, `logout` and `login` take the primary record of either program.
+   The write goes to the endpoint of its kind, and an edit that leaves the login alone says so (`same_login`).
+3. **A login without an ID takes the record's own mailbox and address**, for both programs by one rule, and keeps its name, note, use and mailbox.
+   `claude login` therefore goes only to a device of `subscription_parallel`, as `program login` goes to one of `program_parallel`, and its automatic login waits for the person at a check for humans.
+4. **`subscriptions login --id` of the first program's primary record names the ID.**
+   An older runner refuses that ID, while without it it would store the login without the record's mailbox.
+   For the second program the device feature `login.program_options` already leaves such runners out, so its login of a record without own words stays without the ID.
+5. **The clients open it with the check of the whole contract.**
+   The agent tool and the web admitted for it only the form of a pasted token; a name or a mailbox would have made it unverifiable there and held up the rotation of the owner's credential key.
+
+What stays different follows from the provider alone: a pasted setup token names no account, so the login without an ID needs `--email` for it.
 
 No table, contract or feature token changes.
 

@@ -14,6 +14,7 @@ Design: [ADR-090](../adr/090-every-subscription-logged-in-centrally.md); rules [
    Name, note,
    use and "not logged in" therefore exist only on further subscriptions; the primary one is shown as
    `own sessions` and keeps serving the owner's own sessions as before.
+   Superseded on 2026-12-29 ([ADR-1882](../adr/1882-review-2-prefers-the-accepted-second-program-model.md)): the primary record takes every field of its contract, and the clients open it.
 3. **No endpoint moves the primary mark.**
    A hub-held mark would let a hub make a measure-only subscription serve the
    owner's own sessions (design review, finding 3); the GitHub pattern of ADR-078 has such an endpoint, this one

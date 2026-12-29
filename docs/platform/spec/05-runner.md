@@ -4771,8 +4771,8 @@ fill; a new ID creates it), `name`, `note` and, for `automatic`, `email` (the ad
 mailbox's).
 With `subscription_id` step 5 reads the current record (`GET /v1/device/subscriptions/{id}`), keeps its
 `name`, `note` and `use` unless the request names them, and stores `{token, email, kind:"setup_token", …}` with `PUT
-/v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the primary record is never written this way
-(`upstream_error`).
+/v1/device/subscriptions/{id}` (`credentials/subscriptions.py`); the ID of the owner's primary record logs that one
+in too, stored with `PUT /v1/device/credentials/{owner}/{kind}` (ADR-1882 as amended on 2026-12-29).
 A malformed field ends `upstream_error` before the program starts.
 The runner announces the
 feature `subscriptions`, so clients send these fields only to such a device - but only while its login program
@@ -4827,7 +4827,7 @@ KOR-73, ADR-100.
 It serves `program.login` as well (§10.2b, ADR-1882 as amended on 2026-12-27); "Second program" below names what its pages need besides.
 Same PTY start; instead of step 3 the runner drives the provider's pages itself:
 
-- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the further subscription's record, else the owner's single
+- **Mailbox:** the `mailbox` the request brings for its subscription (only with `subscription_id`, sealed to the device; stored with the login), else the own `mailbox` of the subscription's record (the primary one's too, also for a login without `subscription_id`), else the owner's single
   `mailbox` credential (`credential_missing` without any).
   Address: the request's `email`, else the record's,
   else the mailbox's own.
@@ -4854,7 +4854,7 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   the sign-in link (`https://` only), else – when the page has a code input – the six-digit code of the mail.
 - **Account:** the login is stored for the address the automation signed in with; a full login whose program reports
   no address or another address ends `token_invalid` and stores nothing.
-  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a `program.login` without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28).
+  Without `email` in the root it also replaces only a login of the same account (`token_invalid`), and a record whose former account nobody knows is never logged in with the general mailbox (`credential_missing`); a login of either program without `subscription_id` takes the mailbox and the address of the owner's primary record (ADR-1882 as amended on 2026-12-28 and 2026-12-29).
 - **Registration:** `account {name, birth_date?, consents?}` of the root (never stored or logged): name and date of
   birth are filled, only boxes whose consent was given are ticked (`account_missing`, `consent_missing` otherwise).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
@@ -5280,7 +5280,7 @@ device state no longer lists them, and the reconcile step `monitor` no longer ha
 
 With `subscription_id` the login runs `SUBSCRIPTION_LOGIN_ARGV` (default `claude auth login --claudeai`) instead of
 `LOGIN_ARGV`, with `--email <address>` appended when an address is known (the automatic login's, else the one the
-record holds); the primary record keeps the setup-token relay of §11.2.
+record holds), the primary record's ID included; only a login without `subscription_id` keeps the setup-token relay of §11.2.
 Same temporary directory, allow-list
 environment, `BROWSER` capture helper (so the device never opens a browser), PTY and cleanup as §11.2, and:
 

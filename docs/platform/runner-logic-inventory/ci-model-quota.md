@@ -345,10 +345,10 @@
 - risk: high
 
 ### MQ-23  Whether the owner has a usable own credential, and when to look again
-- where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `further` (127), `owner_secret` (133); `src/agent_runner/model/limits.py` `Limits.recheck` (111)
-- names: `agent_runner.model.access:owner_opened`, `agent_runner.model.access:MISSING`, `agent_runner.model.access:UNUSABLE`, `agent_runner.model.access:_own_step`, `agent_runner.model.provision:further`, `agent_runner.model.provision:FURTHER_FIELDS`, `agent_runner.model.limits:RECHECK_S`, `agent_runner.model.limits:Limits.recheck`
+- where: `src/agent_runner/model/access.py` `owner_opened`, `_opened` (224), `_own_step` (358), `duplicate` (505); `src/agent_runner/model/provision.py` `owner_secret`; `src/agent_runner/model/limits.py` `Limits.recheck` (111)
+- names: `agent_runner.model.access:owner_opened`, `agent_runner.model.access:MISSING`, `agent_runner.model.access:UNUSABLE`, `agent_runner.model.access:_own_step`, `agent_runner.model.provision:owner_secret`, `agent_runner.model.limits:RECHECK_S`, `agent_runner.model.limits:Limits.recheck`
 - kind: measure-decide, threshold, local-state
-- decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s; a record with the body of a further subscription counts as missing.
+- decides: the owner "belongs to own" when a record exists; a record this device cannot open makes the access unusable for 300 s.
 - inputs: this device's credential cache and `CK`.
 - hub knows today: that a record exists and the duplicates list; not whether a given device can open it.
 - two devices differ: a device without the owner's `CK` waits or fails while another starts the same session at once.
