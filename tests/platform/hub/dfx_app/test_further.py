@@ -228,6 +228,34 @@ def test_a_permission_withdrawn_from_one_installation_drops_only_its_tokens(
     assert len(world.gifts.mints()) == mints
 
 
+def test_a_withdrawal_counts_although_the_listing_fails_after_it(world: World, key: rsa.RSAPrivateKey) -> None:
+    """Review 2 of #4357, finding 4 (security): GitHub's answer for the further installation shows `contents: write`
+    withdrawn, and the listing of its repositories after it times out (`TRANSIENT`, which keeps the last verification).
+    The withdrawal counts all the same: its token of `merge` is dropped and no new one is minted, also after a second
+    check whose listing fails again; the reads and the provider's own installation go on. Red on develop: the failed
+    listing kept the old verification, so the token stayed kept and `merge` was granted until it was older than
+    `VERIFY_SECONDS`."""
+    made = _verified(world, key)
+    made.writer_token("merge", GIFT, tenant=TENANT)
+    gifts = GIFTS.installation_id
+    assert gifts in _merge_keys(made)
+    world.gifts.installation["permissions"]["contents"] = "read"
+    world.failing.append("listing")
+    for _check in range(2):  # a failed listing never brings the larger grant back
+        assert not isinstance(made.verify_further()[7373], Further)
+        assert gifts not in _merge_keys(made)
+        mints = len(world.gifts.mints())
+        with pytest.raises(DfxAppError, match="permission_missing"):
+            made.writer_token("merge", GIFT, tenant=TENANT)
+        assert len(world.gifts.mints()) == mints
+    assert _rest(_reader(world, made), GIFT).data == {}  # `contents: read` still reads
+    _own_works(world, made)
+    world.failing.clear()
+    world.gifts.installation["permissions"]["contents"] = "write"
+    made.verify_further()  # a check that passes in full grants it again
+    made.writer_token("merge", GIFT, tenant=TENANT)
+
+
 def test_a_token_minted_while_the_check_reads_the_withdrawal_is_dropped_when_the_check_is_taken(
     world: World, key: rsa.RSAPrivateKey
 ) -> None:
@@ -315,6 +343,7 @@ def test_without_a_further_installation_nothing_is_asked(world: World, key: rsa.
         ({"account": {"id": GIFTS.account_id, "login": "gift-org", "type": "User"}}, "further_mismatch"),
         ({"app_id": APP_ID + 1}, "further_mismatch"),
         ({"id": 1}, "further_mismatch"),
+        ({"permissions": None}, "further_mismatch"),  # no permission dictionary: no grant (Review 2 of #4357)
     ],
 )
 def test_a_definite_refusal_ends_that_installation_and_no_other(

@@ -77,6 +77,8 @@ class HandoverHub:
     posts: list[Json] = field(default_factory=list)
     confirms: list[Json] = field(default_factory=list)
     down: bool = False
+    answers: list[Json | tuple[int, Json]] = field(default_factory=list)
+    """The answers of the next hand-overs, before `answer`."""
 
     def install(self) -> HandoverHub:
         original = self.hub.route
@@ -87,10 +89,11 @@ class HandoverHub:
             if method == "POST" and target == TARGET:
                 self.hub.check("api/device-renewal-handovers-post.request.json", body)
                 self.posts.append(body)
-                if isinstance(self.answer, tuple):
-                    return self.answer
-                self.hub.check("api/device-renewal-handovers-post.response.json", self.answer)
-                return 200, dict(self.answer)
+                answer = self.answers.pop(0) if self.answers else self.answer
+                if isinstance(answer, tuple):
+                    return answer
+                self.hub.check("api/device-renewal-handovers-post.response.json", answer)
+                return 200, dict(answer)
             if method == "POST" and target == CONFIRM:
                 self.hub.check("api/device-renewal-handovers-confirm.request.json", body)
                 self.confirms.append(body)

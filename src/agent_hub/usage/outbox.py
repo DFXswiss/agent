@@ -39,14 +39,16 @@ and runs no handler).
 `quota`: the windows of one owner. Only the device that polls the owner's quota now (`agent_hub.usage.polling`; a
 central executor once one that takes the measurement is eligible for the owner, ADR-538 step P2) may report them; any
 other report - another eligible device, an owner the device may not serve - is `403 forbidden`, which the outbox
-acknowledges as `rejected` and audits as `outbox.rejected`. Each window keeps the newest fetch: an older report than the
-stored one (a late retry, a report of the previous polling device) leaves the row unchanged. A complete reading ends the
-windows it does not name, a partial one - the windows of an answer the central model relay passed on - none (`_whole`,
-`order.complete`). A report `unavailable: true` (the usage endpoint refused the owner's token) drops the owner's windows
-from before it, so while it is the newest `GET /v1/me/quotas` answers no rows and the web shows "not available" instead
-of an old snapshot (KOR-05). Which of a reading and a refusal counts, which windows stand, and since when the provider
-refuses, is one rule for both ways of keeping a reading, whatever order the reports arrive in
-(`agent_hub.subscriptions.order`).
+acknowledges as `rejected` and audits as `outbox.rejected`. Each window keeps its newest observation. A report older
+than the newest one (a late retry, a report of the previous polling device) still counts for what nothing newer is known
+of: a complete reading ends the windows from before it that it does not name, also when it is late, a partial one - the
+windows of an answer the central model relay passed on, or a report cut at the most windows it may name - ends none
+(`_whole`, `order.complete`). A report `unavailable: true` (the usage endpoint refused the owner's token) drops the
+owner's windows from before it, so while it is the newest `GET /v1/me/quotas` answers no rows and the web shows "not
+available" instead of an old snapshot (KOR-05). Which of a reading and a refusal counts, which windows stand, and since
+when the provider refuses, is one rule for both ways of keeping a reading, whatever order the reports arrive in
+(`agent_hub.subscriptions.order`). The reports of one subscription are kept one after the other: the first statement of
+each holds the record it is about (`agent_hub.subscriptions.outcomes.of_former`).
 
 With `subscription_id` (KOR-69, ADR-090 section 4) the reading belongs to that further subscription of the owner:
 it is kept in `hub.subscription_quota` (`agent_hub.subscriptions.store.store_reading`; by the same rule, a record
@@ -330,7 +332,7 @@ def _counts(item: ItemContext, body: QuotaBody, subscription: UUID | None, fetch
 def _whole(item: ItemContext, body: QuotaBody) -> bool:
     """The windows of the report are all the provider has for the subscription (`order.complete`)."""
     return not body.unavailable and order.complete(
-        (entry.window for entry in body.windows),
+        [entry.window for entry in body.windows],
         family=body.family,
         account_ref=body.account_ref,
         platform=item.push.platform_device,

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-merge-freeze.response.json",
   "title": "GET /v1/orgs/{org}/merge-freeze response",
-  "description": "Body of a successful response to GET /v1/orgs/{org}/merge-freeze (ADR-1660 section 6): the merge freeze of the organization. can_manage is true when the caller is a live merge manager of the organization (owner decision of 2026-12-18), who alone freezes and thaws.",
+  "description": "Body of a successful response to GET /v1/orgs/{org}/merge-freeze (ADR-1660 section 6): the merge freeze of the organization. can_manage is true when the caller is an active admin or a live merge manager of the organization (owner decisions of 2026-12-18 and 2026-12-29), who alone freeze and thaw.",
   "type": "object",
   "properties": {
     "frozen": {

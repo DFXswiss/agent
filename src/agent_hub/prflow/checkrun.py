@@ -34,14 +34,18 @@ GONE = frozenset({"refused:http_404", "refused:http_422"})
 """The answers to a change of a check run GitHub changes no more: it has none of that ID, or ended it itself, as it does
 after 14 days. The next write creates a new one."""
 _CODE = re.compile(r"[^a-z0-9_]")
-EXTERNAL = (
+_EXTERNAL = (
     " LEFT JOIN LATERAL (SELECT regexp_match(encode(substring(b.body"
     "   FROM position('\"external_id\"'::bytea IN b.body) FOR 80), 'escape'),"
     '   \'^"external_id"[[:space:]]*:[[:space:]]*"([0-9]{1,18}):([0-9]{1,9})"\') AS part'
-    "   FROM hub.github_delivery_raw b WHERE b.seq = c.seq) e ON true"
+    "   FROM hub.github_delivery_raw b WHERE b.seq = c.seq"
 )
+EXTERNAL = _EXTERNAL + ") e ON true"
 """The run and the attempt a check run `c` was sent for, `e.part`, from its `external_id` in the stored delivery that
 wrote it, by the primary key. In JSON a quote inside a text is escaped, so the first `"external_id"` is the key."""
+EXTERNAL_OF_RUNS = _EXTERNAL + " AND c.name <> %(light)s) e ON true"
+"""`EXTERNAL` for a read of many check runs: an entry of the light checks (`light`) was sent for no run, so its stored
+delivery is not read."""
 ORPHAN = (
     "SELECT c.id, c.status = 'completed' FROM hub.gh_check_run c" + EXTERNAL + ""
     " WHERE c.repository_id = %(repository)s AND c.head_sha = %(sha)s"

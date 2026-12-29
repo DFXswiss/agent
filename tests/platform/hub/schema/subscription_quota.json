@@ -8,7 +8,8 @@
     ["device_id", "uuid"],
     ["unreadable_since", "timestamp with time zone"],
     ["whole_at", "timestamp with time zone"],
-    ["windows_at", "jsonb"]
+    ["windows_at", "jsonb"],
+    ["mark", "text"]
   ],
   "indexes": [
     "(owner_id)"
@@ -18,7 +19,8 @@
     "columns": [
       "the newest reading of every non-primary subscription (KOR-69, migration 0033, ADR-090)",
       "unreadable_since: the first refused reading in a row (migration 20261229030002_subscription_quota_unreadable_since)",
-      "whole_at: the newest complete reading, windows_at: the time of each window (migration 20261229114500_quota_whole_at)"
+      "whole_at: the newest complete reading, windows_at: the time of each window (migration 20261229114500_quota_whole_at)",
+      "mark: the state the row was written with (migration 20261229131500_quota_mark)"
     ]
   }
 }

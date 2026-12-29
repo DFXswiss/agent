@@ -141,6 +141,7 @@ from typing import Any
 import psycopg
 
 from agent_runner import registry
+from agent_runner.contexts import involvement
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
@@ -477,6 +478,8 @@ class Pipeline:
         self.notify = notify
         self.sleep = sleep
         self.registrar = register.Registrar(client, clock=env.clock, sleep=sleep, random=random, log=env.log)
+        self.client = client
+        """The hub, also for its list of core repositories at the end of a write (`involvement.core_known`)."""
         self.trigger = asyncio.Event()
         self.running: dict[str, asyncio.Task[None]] = {}
         self.finished: set[str] = set()
@@ -1476,6 +1479,10 @@ class Pipeline:
         self, op: Operation, *, result: dict[str, Any] | None = None, failure: OperationFailed | None = None
     ) -> Operation:
         """`operation.result` event, then the transition, and the stored answer, in one transaction."""
+        core = None
+        if failure is None and op.type in involvement.WRITTEN:
+            # the hub's list before the transaction, so a write names its head also before any round read the list
+            core = await involvement.core_known(self.client, self.line)
         at, event_id = self.env.at(), uuid7()
         connection = _connection_of(op)
         if failure is None:
@@ -1495,6 +1502,9 @@ class Pipeline:
             status = "duplicate" if result.get("existing") is True else "succeeded"
             answer: dict[str, Any] = {"operation_id": op.id, "status": status, "result": result}
             transition: dict[str, Any] = {"operation_id": op.id, "state": "succeeded", "result_event_id": event_id}
+            head = involvement.written(op.type, op.org_id, op.params, result, core)
+            if head is not None:  # the head a write of a branch published (ADR-695 addendum of 2026-12-29)
+                transition["written"] = head
             fields: dict[str, object] = {"state": "succeeded", "result": result}
         else:
             code = known_code(failure.code)

@@ -35,10 +35,11 @@ Now the hub also decides a link whose pull request may be finished by its own re
   session once, `store._handed_tell`; an order on new facts may follow it in the same decision), but only the outcome
   of an attempt the state locked for the decision shows handed over before (`_handed_before`). A decision whose order
   never reached the executor (the hub's queue refused it, `_unhanded_order`) is rolled back whatever else it took, so
-  the pass counts no refusal of its own queue and stops no link for it. A refusal keeps its
-  facts and `MAX_REFUSALS` of one head stop the link (`store._against_head`; a refusal for the missing permission
-  `workflows` counts nothing and waits for a newer verification instead, `automerge.granted`), so the same head is
-  never ordered again in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695 section 7).
+  the pass counts no refusal of its own queue and stops no link for it. A refusal keeps its facts and `MAX_REFUSALS`
+  of one head stop the link (`store._against_head`; a refusal for the missing permission `workflows` counts nothing
+  and, where the hub watches the grant, waits for a newer verification instead, `automerge.granted`), so the same
+  head is never ordered again in a loop, and a `stopped` link stays stopped until a person sets it again (ADR-695
+  section 7).
   Any other decision is rolled back to its savepoint, so the device's next report decides it as before and nothing it
   alone delivers is marked delivered. A draft's Ready is decided in the device's report as well: since WP-29b (#1939)
   the hub writes it itself there (`store._readied`, its `ready` intent of the mode `hub`) and the report tells the
@@ -453,7 +454,7 @@ of the hub's requests `merge_request_key_hub`, one probe per link): its outcome 
 without waiting for a device's report and orders again at once where the outcome lets it - a refusal of a head that was
 pushed over meanwhile (`stale_head`) and a new finished head. A refusal of the same facts orders nothing again
 (`store._facts`), and `MAX_REFUSALS` of one head stop the link (`store._against_head`), a refusal for `workflows`
-aside (`store.Outcome.lacking`)."""
+aside (`store.Outcome.workflows`)."""
 _LINKS_OF = (
     "SELECT i.wg_id, i.epoch, i.tag, min(d.turn) AS turn,"
     " (array_agg(d.repo ORDER BY d.turn))[1] AS repo, (array_agg(d.number ORDER BY d.turn))[1] AS number"

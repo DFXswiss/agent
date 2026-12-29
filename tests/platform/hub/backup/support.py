@@ -1391,6 +1391,14 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, %s)",
                 (org, writer.id, writer.id, now, now),
             ),
+            (
+                # a push that moved a branch of the core repository, with its boundary commits (ADR-695, addendum of
+                # 2026-12-29): every column filled that a move allows, `created` belongs to a new branch alone
+                "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha,"
+                " created, boundaries, at) VALUES (%s, %s, %s, %s, 'work', repeat('b', 40), repeat('a', 40), false,"
+                " ARRAY[repeat('c', 40)], %s)",
+                (new_id(), org, self.task, core_repo, now),
+            ),
             # the organization's unique name and a former one (ADR-2813)
             (
                 "INSERT INTO hub.org_unique_name (name, org_id, set_by, set_at) VALUES (%s, %s, %s, %s),"
@@ -1929,8 +1937,8 @@ class Estate:
             ),
             (
                 'INSERT INTO hub.quota_snapshot (owner_id, "window", used_percent, resets_at, fetched_at, device_id,'
-                " whole_at) VALUES (%s, 'five_hour', 42.5, %s, %s, %s, %s)",
-                (writer.id, now + timedelta(hours=5), now, device.id, now),
+                " whole_at, mark) VALUES (%s, 'five_hour', 42.5, %s, %s, %s, %s, %s)",
+                (writer.id, now + timedelta(hours=5), now, device.id, now, "0" * 64),
             ),
             (
                 "INSERT INTO hub.quota_unreadable (owner_id, since, device_id, refused_at) VALUES (%s, %s, %s, %s)",
@@ -1944,7 +1952,7 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.subscription_quota (credential_id, owner_id, windows, unreadable, fetched_at,"
-                " device_id, whole_at, windows_at) VALUES (%s, %s, %s, false, %s, %s, %s, %s)",
+                " device_id, whole_at, windows_at, mark) VALUES (%s, %s, %s, false, %s, %s, %s, %s, %s)",
                 (
                     self.subscription,
                     writer.id,
@@ -1953,6 +1961,7 @@ class Estate:
                     device.id,
                     now,
                     Jsonb({"seven_day": now.isoformat()}),
+                    "0" * 64,
                 ),
             ),
             (

@@ -6,12 +6,13 @@ step: it reads the pull request as the hub keeps it (ADR-1137), asks the hub to 
 that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follows the request until it ended or
 `--wait` seconds passed, and answers either the merge commit or every blocker, one line each.
 
-- **Who may.** The hub decides: a person with write rights in the workgroup and a merge grant of that repository and
-  base (`merge grant-set`, set by a merge manager), through the web, the agent tool, a local agent or the person's
-  hosted orchestrator (ADR-1528, ADR-1750). An agent acting as a platform session is refused this route
-  (`mode_needs_instruction`): it asks for its own task's pull request with its operation `github.merge` (ADR-1905). A
-  refusal of the hub is a blocker line (`no_grant`, `forbidden`, `mode_needs_instruction`, `frozen`, ...), and nothing
-  is merged.
+- **Who may.** The hub decides: an admin of the organization, in every workgroup that is not archived and into a base
+  that is no release branch (ADR-1660, amendment of 2026-12-29), or a person with write rights in the workgroup who
+  holds a merge grant of that repository and base (`merge grant-set`, set by an admin or a merge manager), through the
+  web, the agent tool, a local agent or the person's hosted orchestrator (ADR-1528, ADR-1750). An agent acting as a
+  platform session is refused this route (`mode_needs_instruction`): it asks for its own task's pull request with its
+  operation `github.merge` (ADR-1905). A refusal of the hub is a blocker line (`no_grant`, `forbidden`,
+  `mode_needs_instruction`, `frozen`, ...), and nothing is merged.
 - **A draft.** The hub merges no draft. `pr merge` reports a draft as blocked (`draft`) without a request, with the
   step that takes it out of draft (`remediation`): `pr ready`, which hands the step to the pull request's task. `pr
   ready <pull>` sends that task's session one Ready order (`READY_TEXT`) for exactly the head the hub keeps (ADR-1905):
@@ -57,13 +58,11 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   answer.
 - **The hub's rows** are read in the form `merge target` reads them (`pullstate.valid_pull`, the base and the full
   head); a row out of form is `response_invalid`.
-- **Provisioning after a refused `no_grant`** (amendment of ADR-1822, 2026-12-20). Only when the hub itself refused the
-  request with `no_grant`, the blocked result carries `remediation`: the supported steps that provide the right
-  (ADR-1660 section 1 and its amendment of 2026-12-18), each with its exact command - an admin's `merge manager-set`
-  when the hub lists no live merge manager of the organization (`GET /v1/orgs/{org}/merge-managers`), then a merge
-  manager's `merge grant-set` for exactly the caller, the repository and the base. The tool judges no right
-  and no blocker itself: the hub decided the refusal, and the managers' list only chooses which steps to show; a list
-  that cannot be read shows both. The tool never grants, appoints or writes anything for it.
+- **Provisioning after a refused `no_grant`** (amendments of ADR-1822, 2026-12-20 and 2026-12-29). Only when the hub
+  itself refused the request with `no_grant`, the blocked result carries `remediation`: the one supported step that
+  provides the right with its exact command - the `merge grant-set` of an admin or a merge manager for exactly the
+  caller, the repository and the base. The tool judges no right and no blocker itself and reads nothing for the step:
+  the hub decided the refusal. The tool never grants or writes anything for it.
 - **Completion.** A `merged` answer is confirmed against the hub's own synchronized row of the pull request
   (`verified`, KONZEPT E-93): true only when that row is merged at exactly the head the request pinned. While that row
   does not show it merged yet, cannot be read, or shows it merged at another head (`verification` `head_mismatch`),
@@ -110,7 +109,7 @@ LOCAL_TEXTS = {
     "release_pull": "pr merge never merges into staging or main; a release is merge request --release.",
     "no_task": "The hub links the pull request to no task, and it merges only a pull request of a task.",
     "task_unreadable": "The workgroup of the pull request's task could not be read; name it with --wg.",
-    "forbidden": "You have no write rights in the workgroup.",
+    "forbidden": "You have no write rights in the workgroup and are no admin, or the workgroup is archived.",
     "mode_needs_instruction": (
         "An agent acting as a session asks for no merge here: it asks for its own task's merge with the operation"
         " github.merge (ADR-1905)."
@@ -124,9 +123,11 @@ LOCAL_TEXTS = {
 the request (ADR-1660 section 2). A refused request brings its own lines (`blockers`)."""
 METHODS = ("squash", "merge", "rebase")
 NOT_LIFTED = frozenset(
-    {"not_open", "release_pull", "stale_head", "base_mismatch", "not_mergeable", "conflict", "mode_needs_instruction"}
+    {"not_open", "release_pull", "stale_head", "base_mismatch", "conflict", "mode_needs_instruction"}
 )
-"""The blockers an act of the person does not pass over either."""
+"""The blockers an act of the person does not pass over either. `not_mergeable` is none of them: the hub names it also
+while only a rule of GitHub holds the merge, for example a missing approval, which the person may pass over where GitHub
+lets them (ADR-3726); the page of the act refuses a real conflict itself."""
 UNANSWERED = (
     "The hub did not answer as expected, so whether it holds a merge request is unknown and it may still merge:"
     " check with merge list --wg <wg_id> or merge show <request_id> --follow before asking again."
@@ -173,70 +174,35 @@ def lines_of(result: dict[str, Any]) -> list[str]:
 # --- provisioning after the hub's `no_grant` ---
 
 
-@dataclass
-class Provisioning:
-    """The supported steps that provide a merge right the hub refused (`no_grant`, module docstring): the organization's
-    merge managers are read at most once per command, only after such a refusal."""
-
-    account: Account
-    org: str
-    managers: dict[str, Any] | None = None
-    managers_read: bool = False
-
-    def _managers(self) -> dict[str, Any] | None:
-        if not self.managers_read:
-            self.managers_read = True
-            try:
-                self.managers = mergerequests.merge_managers(self.account, self.org)
-            except PlatformError:
-                self.managers = None
-        return self.managers
-
-    def grant_remedy(self, wg: str, repo: str, base: str) -> dict[str, Any]:
-        """The steps after the hub's `no_grant`, with the exact supported commands (ADR-1660 section 1 and its amendment
-        of 2026-12-18): a live merge manager of the organization sets the grant; when the hub lists none (or the list
-        cannot be read) an admin first appoints one. The tool sets nothing."""
-        person = self.account.user_id
-        listed = self._managers()
-        live = None if listed is None else [m["person_id"] for m in listed["managers"] if m.get("ended_at") is None]
-        steps: list[dict[str, str]] = []
-        if not live:
-            appoint = "an admin of the organization appoints a merge manager (never a session)"
-            steps.append(
-                {
-                    "who": appoint if live == [] else f"{appoint}, if the organization has none",
-                    "command": f"agent-platform merge manager-set --org {self.org} --person <user_id>",
-                }
-            )
-        steps.append(
+def _grant_remedy(run: Run, wg: str, repo: str, base: str) -> dict[str, Any]:
+    """The step after the hub's `no_grant` with its exact supported command (ADR-1660, amendment of 2026-12-29): an
+    admin or a merge manager of the organization sets the grant. The tool sets nothing."""
+    person = run.account.user_id
+    return {
+        "missing": "merge_grant",
+        "org_id": run.org,
+        "wg_id": wg,
+        "person_id": person,
+        "repo": repo.lower(),
+        "base": base,
+        "steps": [
             {
-                "who": "a merge manager of the organization grants it (never a session)",
+                "who": "an admin or a merge manager of the organization grants it (never a session)",
                 "command": f"agent-platform merge grant-set --wg {wg} --person {person}"
                 f" --repo {repo.lower()} --base {base}",
             }
-        )
-        return {
-            "missing": "merge_grant",
-            "org_id": self.org,
-            "wg_id": wg,
-            "person_id": person,
-            "repo": repo.lower(),
-            "base": base,
-            "can_manage": None if listed is None else listed.get("can_manage"),
-            "managers": live,
-            "steps": steps,
-        }
+        ],
+    }
 
 
 @dataclass
 class Run:
-    """The parts of one command: the account, the hub's reads, the workgroups and the provisioning steps."""
+    """The parts of one command: the account, the hub's reads and the workgroups."""
 
     account: Account
     hub: Hub
     org: str
     places: _Places
-    provisioning: Provisioning
 
 
 # --- the hub's row ---
@@ -341,7 +307,7 @@ def _ask(run: Run, wg: str, ref: str, row: dict[str, Any]) -> dict[str, Any]:
             raise
         refused = reason if isinstance(reason, str) else code
         if refused == "no_grant":
-            remedy = run.provisioning.grant_remedy(wg, repo, str(row["base"]))
+            remedy = _grant_remedy(run, wg, repo, str(row["base"]))
             return _blocked(ref, [_blocker(refused)], wg_id=wg, remediation=[remedy])
         return _blocked(ref, [_blocker(refused)], wg_id=wg)
     found = mergerequests.request_of(answer.get("request", answer))
@@ -493,7 +459,7 @@ def _failure(error: PlatformError) -> str:
 
 
 def _prepared(account: Account, hub: Hub, org: str, wg: str | None) -> Run:
-    return Run(account, hub, org, _Places(account, wg), Provisioning(account, org))
+    return Run(account, hub, org, _Places(account, wg))
 
 
 def _offered(result: dict[str, Any], command: str) -> dict[str, Any]:

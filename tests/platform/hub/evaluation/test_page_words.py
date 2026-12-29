@@ -35,10 +35,21 @@ BUILDERS = ("gates", "decision_of", "decided")
 """The functions of `decide` that put the blockers of a decision together."""
 SWITCHES = (features.MERGE_EXECUTOR, features.MERGE_CRITERIA_HUB, features.FINDING_CLASSES, features.RECORDS_DECIDE)
 NO_BLOCKERS = frozenset(
-    (*contract.VERDICTS, *SWITCHES, decide.ENDED, decide.SUPERSEDED, decide.ORIGIN, "facts", "merge_method", "open")
+    (
+        *contract.VERDICTS,
+        *SWITCHES,
+        decide.ENDED,
+        decide.SUPERSEDED,
+        decide.ORIGIN,
+        "facts",
+        "merge_method",
+        "from_owner",
+        "open",
+    )
 )
-"""Words of `decide` that are no blocker of its own: verdicts, switches, outcomes, the origin, the name of the merge
-method and the state of a pull request; `facts` is a rule of `assess.SOURCES`."""
+"""Words of `decide` that are no blocker of its own: verdicts, switches, outcomes, the origin, the provenance keys
+`merge_method` and `from_owner` (the merge owner's exemption, ADR-695, addendum of 2026-12-29) and the state of a pull
+request; `facts` is a rule of `assess.SOURCES`."""
 
 
 def _value(node: ast.AST) -> object:
