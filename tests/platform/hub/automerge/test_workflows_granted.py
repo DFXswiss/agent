@@ -13,12 +13,13 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from agent_hub.automerge import hubdecide, hubfacts, store
+from agent_hub.automerge import granted, hubdecide, hubfacts, store
 from agent_hub.dfx_app import jobs as verify_jobs
 from agent_hub.dfx_app.provider import Account, DfxAppProvider, Verified
 from agent_hub.merging import policy
@@ -31,6 +32,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 ACCOUNT = "dfxswiss"
 """The account of the repository of the seed's pull request (`dfxswiss/agent`)."""
 MINUTE = timedelta(minutes=1)
+MIGRATIONS = Path(__file__).resolve().parents[4] / "src" / "agent_hub" / "db" / "migrations"
 WOKEN: list[list[str]] = [[]]
 """The jobs the current test woke, in order (`fresh_memory`)."""
 
@@ -250,6 +252,14 @@ def test_a_failed_statement_is_repeated_at_the_next_pass(checkpoints: Checkpoint
         verify_jobs._granted(broken, {ACCOUNT: None}, {ACCOUNT: "write"})
     verified(checkpoints, "write", None, at(checkpoints, 4))
     assert verify_jobs._PENDING == {}
+
+
+def test_the_statement_names_the_reason_of_its_partial_index() -> None:
+    """The statement names the executor's reason as a literal, as the predicate of `merge_request_workflows_refused`
+    does (a parameter would prove no partial index), so both follow `merging.policy.WORKFLOWS_REFUSED`."""
+    assert f"m.reason = '{policy.WORKFLOWS_REFUSED}'" in granted._REFUSED
+    migration = MIGRATIONS / "20261228225500_auto_merge_state_refused.sql"
+    assert f"reason = '{policy.WORKFLOWS_REFUSED}'" in migration.read_text(encoding="utf-8")
 
 
 def test_the_grant_levels_come_from_the_kept_verifications_in_memory() -> None:
