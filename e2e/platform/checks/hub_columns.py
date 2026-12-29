@@ -400,6 +400,7 @@ subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker
 subscription_failure: metrics | credential_id:uuid owner_id:uuid cause:code failed_at:time
   device_id:uuid
 renewal_claim: credentials | credential_id:uuid device_id:uuid version:number claimed_at:time
+  claim_id:uuid
 quota_unopened: metrics | credential_id:uuid device_id:uuid version:number failed_at:time
 mailbox_use: credentials | credential_id:uuid owner_id:uuid wgs:json set_at:time
 personal_rules_use: credentials | credential_id:uuid owner_id:uuid wg_id:uuid set_at:time

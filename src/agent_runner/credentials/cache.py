@@ -420,7 +420,7 @@ async def fetch(context: Any, owner: str, kind: str, *, gone: str | None = None)
     login moved to it, ADR-1882 amendment) - and takes the cached one's place whatever its version, in one transaction
     under the cached row's lock (`_take`, the step of `replace`); every other kind keeps the guard by version alone (the
     Telegram bridge replaces its record itself, `replace`), unless the caller names the cached record as `gone`: the
-    owner's list proved that the hub holds that record no more (`subscriptions.sync_owner`; `quota.renewal`, step 7).
+    owner's list proved that it is the primary record no more (`subscriptions.read_primary`; `quota.renewal`, step 7).
     The fetches of one record run one after the other on this device (`_fetch_lock`: the read of the hub and the
     change of the cache under one lock), so the answer of an earlier read never replaces that of a later one; the purge
     of a `404` is decided under it as well, its listeners run after it."""
@@ -633,7 +633,14 @@ async def open_record(context: Any, owner: str, kind: str, record: object) -> di
 
 
 async def put_renewal(
-    context: Any, owner: str, kind: str, record: Mapping[str, Any], expected_version: int, *, sig: str | None
+    context: Any,
+    owner: str,
+    kind: str,
+    record: Mapping[str, Any],
+    expected_version: int,
+    *,
+    sig: str | None,
+    sealed: Mapping[str, object] | None = None,
 ) -> int | None:
     """Write `record` - sealed by the caller as version `expected_version + 1` - as the renewal of the owner's
     subscription login by the one renewing device, without a request: `PUT /v1/device/credentials/{owner}/{kind}`
@@ -643,14 +650,17 @@ async def put_renewal(
     `contracts/changes/second-program-direct-access.md`). The stored version (cached at once), None after
     `version_conflict` (the caller reads the current record and decides); any other refusal is
     `CredentialUnavailable("refused", code)`, transport errors propagate. `sig`: the signature of the record it replaces
-    (`send_expecting`)."""
-    body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True}
+    (`send_expecting`). `sealed`: the address fields (`addresses.sealed`) of a login the platform made itself
+    (`login.unattended`), by which the hub tells it from a renewal, as at a further record."""
+    from agent_runner.credentials import addresses  # noqa: PLC0415 - it imports this module
+
+    body_out = {"record": dict(record), "expected_version": expected_version, "renewal": True, **(sealed or {})}
+    send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
     # the write and its caching under the record's fetch lock (`_fetch_lock`), as a fetch: a fetch that read the hub
     # before this write never caches its answer after it
     async with _fetch_lock(context, owner, kind):
         try:
-            send = functools.partial(_sync(context).client.request, "PUT", _target(owner, kind))
-            answer = await send_expecting(send, body_out, sig)
+            answer = await send_expecting(functools.partial(addresses.write, send, owner=owner), body_out, sig)
         except HubRefusal as refusal:
             if refusal.code == "version_conflict":
                 return None
