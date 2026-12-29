@@ -262,6 +262,9 @@ def candidates(
         "tried_repos": [],
         "tried_numbers": [],
         "tried_builts": [],
+        # the first window of the sweep (`hubdecide._window`), as `test_hubdecide_timing.values_of` asks it
+        "after_repo": hubdecide.FINISHED_START[0],
+        "after_number": hubdecide.FINISHED_START[1],
     }
     owner.execute(
         "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_at)"
@@ -281,7 +284,7 @@ def candidates(
         )
         with hub.pool.connection() as connection:
             for name, statement in statements:
-                sql = statement.replace("{pulls}", "")
+                sql = statement.replace("{pulls}", "").replace("{window}", str(hubdecide.FINISHED_WINDOW_LIMIT))
                 print("pull requests found", name, case, len(connection.execute(sql, params).fetchall()))
                 measured[f"{name}, {case}"] = every_call(lambda c=connection, s=sql: c.execute(s, params).fetchall())
 
