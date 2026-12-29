@@ -50,6 +50,12 @@ Two things made it serial:
    Naming
    one with `--project` runs the whole suite before it, so `lanesOf` then starts every lane (`isAfterSuite`); with
    `--no-deps` it runs alone, in the main lane only (`--project=performance --no-deps`, one project name each).
+   Amendment 2026-12-29 (#4186): a run starts a lane only when it needs it.
+   `main` starts only for a project of its own, no longer in every run, and when the command names spec files, a lane starts only when one of its projects holds one of them.
+   The cause: a served hub holds 20 pooled connections and one of its live bus from its start, and its device double at least one more.
+   So the five hubs of a heavy run of the kind `playwright devices` wanted 110 connections, and PostgreSQL admits 97 by default (100 less 3 reserved ones): the run ended in the global setup, before its first test.
+   With the lanes of its files such a run has at most three hubs, about 66 connections.
+   A run of the whole suite in one piece starts all seven lanes and needs a server with `max_connections` of 200; no workflow and no heavy run starts one.
 2. **Ports**: the main lane keeps `WP_PORT_BASE+2` (hub), `+3` (probe server) and `+4` (device double);
    `e2e/performance.spec.ts` keeps `+5…+7`; lane n ≥ 1 takes `PORT + 6 + 2 (n − 1)` and the port after it.
    Six
