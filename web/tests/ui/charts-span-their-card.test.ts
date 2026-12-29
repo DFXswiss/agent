@@ -472,7 +472,8 @@ function items(array: ts.ArrayLiteralExpression, index: string | null, budget: B
           ? items(one, null, budget, depth + 1)
           : [],
     );
-    return certainly(item.expression) === null ? [...inner, ABSENT] : inner;
+    const sure = certainly(item.expression);
+    return sure !== null && ts.isArrayLiteralExpression(sure) ? inner : [...inner, ABSENT];
   });
 }
 
@@ -984,6 +985,10 @@ describe('every chart spans its card (ADR-3670)', () => {
       ["<div className={[...'flex-1 w-0'.split(' ')][1]}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
       ["<div className={[...cn('w-0 flex-1', open && 'p-2')][0]}><Chart id=\"t\" /></div>", 'a fixed width (w-0)'],
       ["<div style={{ width: ['120', [...'x'][1], 'px'].join('') }}><Chart id=\"t\" /></div>", 'width: 120px'],
+      [
+        "const a = { __proto__: [] } as any;\n<div style={{ width: ['120', ['x', ...a][1], 'px'].join('') }}><Chart id=\"t\" /></div>",
+        'width: 120px',
+      ],
       // an array as a style value is a text to React, and each array a spread may be gives a list of its own
       ['<div style={{ width: [\'120px\'] as any }}><Chart id="t" /></div>', 'a fixed width (width: 120px)'],
       [

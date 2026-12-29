@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-owners-put.response.json",
+  "title": "PUT /v1/orgs/{org}/merge-owners response",
+  "description": "ADR-695, addendum of 2026-12-28: the persons whose finished pull requests the hub merges at once, without the holds not_admin, not_eligible and protected_path; every other condition of a merge stays. The answer of GET after the change.",
+  "type": "object",
+  "properties": {
+    "owners": {
+      "description": "The named persons, the current ones first, then the ended ones, each newest change first.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "person_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "merges": {
+            "description": "whether the setting names the person now (false once an admin ended it)",
+            "type": "boolean"
+          },
+          "counts": {
+            "description": "whether the setting holds now: merges and the person is an active admin of the organization",
+            "type": "boolean"
+          },
+          "set_by": {
+            "description": "the admin of the newest change, null for a row the release of the setting brought",
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "set_at": {
+            "$ref": "../common.json#/$defs/time"
+          }
+        },
+        "required": [
+          "person_id",
+          "merges",
+          "counts",
+          "set_by",
+          "set_at"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "total": {
+      "description": "The number of named persons, ended ones included, also with limit.",
+      "type": "integer",
+      "minimum": 0
+    }
+  },
+  "required": [
+    "owners",
+    "total"
+  ],
+  "additionalProperties": false
+}

@@ -1001,18 +1001,21 @@ def test_every_reason_a_candidate_is_excluded_for(keys: Keys) -> None:
     assert _candidates(keys, session)[fable_full]["reason"] == "used_up"
     # nothing is eligible: the session waits for the earliest release - the end of the deferral of the deferred one
     assert waits == Order("subscription", SHARED, deferred, T0 + limits.DEFER, False)
-    # ... or, with a deferral that ends later, on the used-up subscription with the earliest release
+    # ... or, with a deferral that ends later, on the used-up subscription with the earliest release; it looks again
+    # before it, at the next try of the one used up for a time nobody knows (`Step.again`) - the time it waited for
+    # already, which stands (`recheck`)
     keys.execute("UPDATE hub.access_limit SET until = %s WHERE access_key = %s", LATER, deferred)
     waits = _decide(keys, session, T0)
     assert _candidates(keys, session)[deferred]["until"] == format_time(LATER)
-    assert waits == Order("subscription", SHARED, fable_full, soon, False)
-    assert _current(keys, session)[4] == {"until": format_time(soon), "dfx_choice": False}
+    again = T0 + limits.DEFER
+    assert waits == Order("subscription", SHARED, fable_full, again, False)
+    assert _current(keys, session)[4] == {"until": format_time(again), "dfx_choice": False}
     # no known release at all: the session waits on the used-up one until the time of the next try - never no access
     # for a subscription that is only used up (2026-12-14)
     _settings(keys, "subscription")
     used = [full, fable_full, refusing, refused, throttled, login, blocked, deferred, exhausted]
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = ANY(%s::uuid[])", used)
-    assert _decide(keys, session, T0) == Order("subscription", SHARED, unknown, T0 + limits.PROBE, False)
+    assert _decide(keys, session, T0) == Order("subscription", SHARED, unknown, again, False)
     # no subscription that serves the session at all: no access
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", unknown)
     assert _decide(keys, session, T0) == Order(reason=access.UNAVAILABLE)

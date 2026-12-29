@@ -462,6 +462,8 @@ def _raising(
     owner = desk.scene.writer.id
     broken, tries, attempted = _fail_again(desk, tasks, monkeypatch, case)
     at = desk.hub.clock.advance(1)
+    # the login of the new write, which each attempt asks for (`model_retry._arrived`)
+    access_cases.stored(desk, owner, case.kind, at)
     desk.execute(model_retry.MARK_SQL, owner, at, case.kind, at)
     measured = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", measured)

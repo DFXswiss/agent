@@ -16,6 +16,10 @@ the condition's reason.
   request never asks it (`agent_hub.mergepolicy.engine`). It comes first of the conditions on the facts, so everybody
   sees at once that a person merges it; what else the head misses (`beside_author`) still decides the start of its light
   checks and what its task is told.
+- **An owner's pull request** (`agent_hub.automerge.owners`, the owner's decision of 2026-12-28, ADR-695 addendum of
+  that day): a pull request of a person the organization names in `hub.org_merge_owner` (`from_owner` exactly `True`)
+  meets `not_admin`, `not_eligible` and `protected_path` (`owned`), and everything derived from `CHECKS` follows -
+  `ready_wanted`, `holding`, `author_alone`, `beside_author`. Every other condition holds for it as for anybody.
 - `waits_for`, `earlier_open` (`agent_hub.automerge.holds`): the pull request waits for a person
   (`agent_hub.personwaits`), or its line `Merge order` names an earlier pull request that is still open. They come
   before `draft`, so a held draft shows what it waits for, and hold Ready as well as the merge, whoever asked for it
@@ -239,6 +243,10 @@ class Facts:
     from_admin: bool = False
     """An admin's task created the pull request (`agent_hub.automerge.admins`), read by the same statement; false
     wherever nobody read it."""
+    from_owner: bool = False
+    """The pull request is a person's whose finished pull requests the hub merges at once (`agent_hub.automerge.owners`,
+    the owner's decision of 2026-12-28), read by the same statement; false wherever nobody read it. It lifts
+    `not_admin`, `not_eligible` and `protected_path` (`owners.LIFTED`) and nothing else."""
     summary_both: bool = True
     """The text has every summary block its repository requires (`hubfacts.SUMMARY_BOTH`); Ready alone asks it
     (`ready_wanted`), no condition of a merge does."""
@@ -319,15 +327,29 @@ def review2_holds(review2: object, *, after: bool) -> bool:
     return after is not True or review2 not in NOT_YET
 
 
+def owned(facts: Facts) -> bool:
+    """The pull request is a person's whose finished pull requests the hub merges at once (`Facts.from_owner`, module
+    docstring); anything but exactly `True` is not, also facts that carry no such field."""
+    return getattr(facts, "from_owner", False) is True
+
+
 def _unclassed(facts: Facts, conditions: Conditions) -> bool:
-    """`not_eligible` (module docstring): the head is in no class, no merge order covers the link and the hub does not
-    merge every finished pull request by itself."""
-    return conditions.merge_order is not True and conditions.self_merge is not True and not classed(facts)
+    """`not_eligible` (module docstring): the head is in no class, no merge order covers the link, the hub does not
+    merge every finished pull request by itself and the pull request is no owner's (`owned`)."""
+    lifted = conditions.merge_order is True or conditions.self_merge is True or owned(facts)
+    return not lifted and not classed(facts)
 
 
 def _not_admin(facts: Facts, conditions: Conditions) -> bool:
-    """`not_admin` (module docstring): no admin's pull request, and no admin's merge order covers it."""
-    return conditions.merge_order is not True and facts.from_admin is not True
+    """`not_admin` (module docstring): no admin's pull request, no owner's (`owned`), and no admin's merge order covers
+    it."""
+    return conditions.merge_order is not True and facts.from_admin is not True and not owned(facts)
+
+
+def _protected(facts: Facts) -> bool:
+    """`protected_path` (module docstring): the head changes a protected path (an unknown value counts as one), and the
+    pull request is no owner's (`owned`)."""
+    return facts.protected is not False and not owned(facts)
 
 
 def _release(facts: Facts) -> bool:
@@ -374,7 +396,7 @@ CHECKS: tuple[tuple[str, Missing], ...] = (
     ("changes_requested", lambda facts, _conditions, _now: facts.changes_requested is not False),
     ("pr_text", lambda facts, _conditions, _now: facts.wording is not True),
     ("merge_criteria", lambda facts, _conditions, _now: facts.criteria is not True),
-    ("protected_path", lambda facts, _conditions, _now: facts.protected is not False),
+    ("protected_path", lambda facts, _conditions, _now: _protected(facts)),
     ("merge_method", lambda facts, _conditions, _now: method_of(facts) is None),
     ("approvals", lambda facts, conditions, _now: _approvals(facts, conditions)),
     ("named_checks", lambda facts, conditions, _now: bool(conditions.checks) and facts.named_checks != "success"),

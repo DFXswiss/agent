@@ -1,0 +1,4 @@
+8e85d1a1,2026-12-28T22:30:45.274Z,12.7,,PUT /v1/device/credentials/{owner}/{kind}
+8e85d1a1,2026-12-28T22:31:25.907Z,26.5,,PUT /v1/device/subscriptions/{id}
+8e85d1a1,2026-12-28T22:31:31.849Z,17.0,,PUT /v1/me/credentials/{kind}
+8e85d1a1,2026-12-28T22:31:42.595Z,5.9,,PUT /v1/subscriptions/{id}

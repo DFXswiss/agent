@@ -177,6 +177,9 @@ It supersedes every sentence above, and every sentence of another ADR, that give
   A person's released record of the second program counts there only where the session's device opens it (`model.program_personal`).
   Otherwise the owner's own login would be skipped for a record the hub gives to no session.
   The placement asks the same rule before a device is chosen; there such a record counts while one of the candidates opens it (`agent_hub.scheduler.reach`).
+- The placement counts a released record only on a device for which the hub's verdict verifies it, as the decision there judges it: with the verified platform state on a platform device, without it on every other one (`agent_hub.scheduler.reach`).
+  It asks the catalog for a required model by the rule of the decision (`access.Reader.serves`): an access kind that does not allow the model opens nothing for the session, and an own access of it still counts as the owner's own.
+  It walks the steps of the provider family a session is bound to, whatever the owner prefers now (`access.plan`).
 - What still differs follows from data the hub does not have for the second program.
   It has no platform access for the family; and its models come from the family's table (`agents.combinations`), not from the catalog of the first program.
 
