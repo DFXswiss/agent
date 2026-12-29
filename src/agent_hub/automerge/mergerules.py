@@ -121,6 +121,35 @@ NOTICING: LiteralString = (
 """The three readers of one repository's rules that a build enforces, each by the primary key's organization and
 repository and the flag, without a bound (`STORED_MAX`): a bound cut by the order of the bases could leave out a rule
 that holds."""
+NOTICE_OWED = "notice_owed"
+"""The fact a deciding statement adds to kept facts as it reads them (`owes_notice`, `holds.FACTS`): whether a rule of
+the repository, of any base, has the hub judge the database change notice now. Every build of such a repository judges
+it (`noticing` names the bases, `hubfacts.build` marks its facts), so kept facts without the current mark of the
+judged evidence are of a build before the rule or of a hub before the mark (`hubfacts.evidence_owed`). No part of the
+facts key (`hubfacts.UNKEYED`)."""
+
+
+def owes_notice(repo_id: LiteralString) -> LiteralString:
+    """Whether a rule of the repository with the ID `repo_id` (a column of the statement) has the hub judge the database
+    change notice (`NOTICE_OWED`): the repository and the rules by their primary keys, a range of the latter's
+    organization and repository, at most `STORED_MAX` rows of one organization."""
+    return (
+        "EXISTS (SELECT 1 FROM hub.core_repo nr JOIN hub.core_merge_rule nm ON nm.org_id = nr.org_id"
+        f" AND nm.repo = lower(nr.full_name) WHERE nr.id = {repo_id} AND nm.database_notice)"
+    )
+
+
+NOTICED: LiteralString = (
+    "COALESCE((r.org_id, lower(r.full_name)) IN (SELECT nm.org_id, nm.repo FROM hub.core_merge_rule nm"
+    " WHERE nm.database_notice), false)"
+)
+"""`owes_notice` for the repository `r` (its row of `hub.core_repo`) in a statement over many pull requests: the few
+rules are read once per statement, as `NAMED` reads them (`hubfacts._OWED`)."""
+
+
+def with_notice(facts: LiteralString, repo_id: LiteralString) -> LiteralString:
+    """The kept `facts` (a column of the statement, null without kept facts) with `NOTICE_OWED` as it is now."""
+    return f"({facts} || jsonb_build_object('{NOTICE_OWED}', " + owes_notice(repo_id) + "))"
 _RULES: LiteralString = (
     "SELECT repo, base, merge_after, pulls, repair_ignores, verified_rows, database_notice, set_by, set_at,"
     " count(*) OVER () FROM hub.core_merge_rule WHERE org_id = %s ORDER BY repo, base LIMIT %s"

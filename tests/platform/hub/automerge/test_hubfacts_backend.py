@@ -733,6 +733,94 @@ def test_a_base_the_notice_does_not_concern_reads_no_comparison(rules: JudgedRul
     assert build(read, noticing=("next",))["checks"] == "success"
 
 
+class Compared:
+    """GitHub's comparison of a moved base with the head, which names `files`; the paths asked are recorded."""
+
+    def __init__(self, files: list[Any]) -> None:
+        self.files = files
+        self.asked: list[str] = []
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        self.asked.append(path)
+        return {"files": self.files}
+
+
+def files_moved(read: Compared, judged: list[Any], base: object = MOVED) -> bool:
+    """`hubfacts._files_moved` of a build that judged `judged` on the base `TIP`, whose last read names `base`."""
+    again = {"base": {"sha": base}, "head": {"sha": HEAD}, "changed_files": len(judged)}
+    return asyncio.run(hubfacts._files_moved(read, JUDGED, judged, {"base": {"sha": TIP}}, again))
+
+
+FILE = {"filename": "src/a.ts", "status": "modified"}
+RENAMED = {"filename": "src/b.ts", "status": "renamed", "previous_filename": "src/a.ts"}
+MALFORMED: list[Any] = [
+    "src/a.ts",
+    None,
+    {"filename": 7, "status": "modified"},
+    {"filename": "", "status": "modified"},
+    {"status": "modified"},
+    {"filename": "src/a.ts"},
+    {"filename": "src/a.ts", "status": 7},
+    {"filename": "src/a.ts", "status": ""},
+    {"filename": "src/b.ts", "status": "renamed", "previous_filename": 7},
+    {"filename": "src/b.ts", "status": "renamed", "previous_filename": None},
+    {"filename": "src/b.ts", "status": "renamed", "previous_filename": ""},
+]
+MALFORMED_IDS = [
+    "no object",
+    "null",
+    "a name that is no text",
+    "an empty name",
+    "no name",
+    "no state",
+    "a state that is no text",
+    "an empty state",
+    "an old name that is no text",
+    "a null old name",
+    "an empty old name",
+]
+
+
+@pytest.mark.parametrize("entry", MALFORMED, ids=MALFORMED_IDS)
+def test_the_same_entry_out_of_form_on_both_sides_moves_the_build(entry: Any) -> None:
+    """Review 2 of #4212: an entry out of form proves no file, so two lists that name the same one are no proof that
+    the moved base left the judged files as they were. Before, both read as the same names and states and the build
+    was kept."""
+    assert files_moved(Compared([entry]), [entry]) is True
+
+
+def test_an_entry_out_of_form_on_one_side_moves_the_build_where_it_reads_as_the_same() -> None:
+    """A null old name reads as no old name in the comparison of names and states: before, it proved the file."""
+    assert files_moved(Compared([{**FILE, "previous_filename": None}]), [FILE]) is True
+    assert files_moved(Compared([FILE]), [{**FILE, "previous_filename": None}]) is True
+
+
+def test_a_change_of_the_old_name_alone_moves_the_build() -> None:
+    """The same name and state with another old name is another file for the notice: a migration may be the old one."""
+    assert files_moved(Compared([{**RENAMED, "previous_filename": MIGRATION}]), [RENAMED]) is True
+    assert files_moved(Compared([RENAMED]), [RENAMED]) is False  # the same files keep the build
+
+
+@pytest.mark.parametrize(
+    "base", ["D" * 40, "d" * 39, "g" * 40, 7, None], ids=["upper case", "short", "no hex", "no text", "null"]
+)
+def test_a_moved_base_whose_sha_is_out_of_form_moves_the_build_without_a_read(base: object) -> None:
+    read = Compared([FILE])
+    assert files_moved(read, [FILE], base) is True
+    assert read.asked == []
+
+
+def test_a_list_out_of_form_is_judged_as_cut_and_ends_the_build(rules: JudgedRules) -> None:
+    """Review 2 of #4212: a build whose own list names an entry out of form judges the notice on the worst case of a
+    cut list, as for a list that does not read, and compares nothing at its last read (the world has no comparison: a
+    read of it would fail the build), so a moved base cannot move it again and again for the same answer."""
+    read = stamped_by(A_DEFINITION, {TIP: A_DEFINITION, MOVED: A_DEFINITION}, base_at(MOVED))
+    read.answers[f"/repos/{JUDGED}/pulls/{NUMBER}/files"] = [{"filename": "src/example/example.service.ts"}]
+    facts = build(read)
+    assert held(facts) == [[NOTICE.name, database_notice.MISSING]]
+    assert facts["checks"] == "failure"
+
+
 @pytest.mark.parametrize("moved", [MOVED, None], ids=["another definition", "no SHA"])
 def test_a_base_that_moved_to_another_definition_moves_the_build(rules: JudgedRules, moved: str | None) -> None:
     """The aggregate was judged under the definition of the old base: the build is not kept, and the next one judges
