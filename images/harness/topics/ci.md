@@ -41,8 +41,9 @@
   For the full output of a check that is no whole suite, check its commit out and run there, with
   `test.run`, the command that `.agent/ci.json` of the base branch names for the check, never the one of the head:
   `{ <command>; } > /workspace/ci.log 2>&1` with `files` `["ci.log"]`.
-  Export before it what the platform gives the command: `AGENT_CI_REPOSITORY` (owner/name), `AGENT_CI_PULL_REQUEST`
-  (its number), `AGENT_CI_HEAD_SHA` (all 40 characters) and `AGENT_CI_BASE_REF` (the base branch).
+  Export before it what the platform gives the command: `AGENT_CI_REPOSITORY` (the repository with its owner),
+  `AGENT_CI_PULL_REQUEST` (its number), `AGENT_CI_HEAD_SHA` (all 40 characters) and `AGENT_CI_BASE_REF` (the base
+  branch).
   Then print a part of the file in a later `test.run` of this session that names the first in `files_from`.
   The repository's `CONTRIBUTING.md` may set its own rule for re-runs; it wins.
 <!-- for end -->
