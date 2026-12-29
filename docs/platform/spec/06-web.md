@@ -416,7 +416,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - the chart shows the slots before the figures by age as a gap with one sentence since when they exist
   - Right: org:member (the workgroup's parts: wg:read; link, fix: wg:write)
 - Route: `/o/:org/pulls/repos/:owner/:name`
-  - One page: while the feature `pulls_one_page` is on, this address leads to `/o/:org/pulls/open?orepo=<owner>/<name>`, query kept, and every link to a repository leads there directly (ADR-1516 section 15); without it, as follows
+  - One page: while the feature `pulls_one_page` is on, this address leads to `/o/:org/pulls/open?orepo=<owner>/<name>` with its person, age, workgroup, order and search text kept, and every link to a repository leads there directly (ADR-1516 section 15); without it, as follows
   - Screen: the open pull requests of one repository of the setting, exactly the ones its count counts, a full-list sub-page in the shared shell (C4): search, three orders, the filter "Responsible person" of the filter bar (C5), the shared windowed list, which reads the next page of 50 while scrolling (`?pages=`, at most 20), and the way back
     - live and every 20 s while visible (ADR-1516 sections 5 and 6)
     - an order other than the newest number first reads every page before it shows a row
@@ -4106,6 +4106,7 @@ Until the setting names a task no run can start, and the page says so.
   When there are more than ten persons, "Show all {n}" leads to the sub-page `.../pulls/people` (`PullsPeopleScreen`, C3/C4).
   A person is named as the rows name them, never by an ID, and leads to the full list filtered to their pull requests older than 24 hours (`?age=stale&person=<user>`).
   The sub-page `.../pulls/people` is the sub-page shell (`FullListPage`, list `pulls.people`) with every person of the hub's `stale_people` as sent, a search over the names and the orders "Most first" (the hub's order) and "By name" (`?sort=name`).
+  While `pulls_one_page` is on it shows the persons in the hub's order only and offers no other.
   An empty `stale_people` makes it say that no person has an open pull request older than 24 hours; without `stale_people` (the feature off, an older hub) it says that the breakdown is not available and leads back to the pull requests, and states nothing about the persons.
   While the hub has a further page the way on is "Show all pull requests" without a number.
   The rows stand in the order "needs action first": a kept conflict, then past the bound, a stopped auto-merge, a link without a known state, the clean ones and the ended ones, the hub's order (newest first) within each; the order reads only the hub's fields, so it never moves while the rows read their state.
@@ -4147,7 +4148,8 @@ Until the setting names a task no run can start, and the page says so.
   The first column holds `owner/name#n` as the link to GitHub, the title, the author, the task and the responsible person; the task is left out in the task's own tab.
   Below them stand the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict and "Details".
   The second column holds the state in words with its tone, the conflict state and the checks; for a pull request of unknown state the reason in words, and after a failed read the kept state with the error, which wraps inside its column.
-  The third column holds the auto-merge line, without its reason where the second column says the same one already; the fourth says "Opened …" with the time GitHub opened the pull request, and "Linked …" for one a person linked whose time the hub does not know.
+  The third column holds the auto-merge line, without its reason where the second column says the same one already; the fourth says "Opened …" with the time GitHub opened the pull request, "Linked …" for one a person linked whose opening the hub does not name, and "Opened or linked …" where its two times are equal, because the answer then does not say which of the two it is.
+  Every state word, check and error text wraps inside its column, at every width.
   A link the hub stores as `ended` shows as merged or closed, never with a merge state kept from before.
   After "Link a pull request" the form says that the lists show the pull request once the hub has stored its state, among the open ones or under "State unknown".
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.

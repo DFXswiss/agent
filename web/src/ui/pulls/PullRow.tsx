@@ -129,8 +129,15 @@ function useFailure(): (code: string) => string {
 function MigrationSummary({ status }: { readonly status: MigrationStatus }) {
   const { t } = useI18n();
   return status === 'failed' ? (
-    <span data-testid="pulls.migrations.summary" data-status={status}>
-      <StateLabel label={t('pulls.migrations.blocked')} tone="bad" code="blocked" testId="pulls.migrations.state" />
+    // a sentence wider than its cell at every width: it wraps inside it (ADR-1516 section 15)
+    <span className="inline-flex min-w-0 max-w-full" data-testid="pulls.migrations.summary" data-status={status}>
+      <StateLabel
+        label={t('pulls.migrations.blocked')}
+        tone="bad"
+        code="blocked"
+        testId="pulls.migrations.state"
+        wrap
+      />
     </span>
   ) : (
     <span data-testid="pulls.migrations.summary" data-status={status}>
@@ -152,7 +159,7 @@ function ReaderLine({ reader }: { readonly reader: HubReader }) {
         time: formatClock(at, { locale, timeZone: localTimeZone(), now }),
       });
   return (
-    <span data-testid="pulls.reader" data-reader={reader.state}>
+    <span className="min-w-0 [overflow-wrap:anywhere]" data-testid="pulls.reader" data-reader={reader.state}>
       {words}
     </span>
   );
@@ -163,7 +170,7 @@ function VerdictLine({ verdict, applies }: { readonly verdict: Verdict; readonly
   const { t } = useI18n();
   return (
     <span
-      className="inline-flex min-w-0 flex-wrap items-center gap-x-2"
+      className="inline-flex min-w-0 max-w-full flex-wrap items-center gap-x-2"
       data-testid="pulls.verdict"
       data-outcome={verdict.outcome}
       data-head={verdict.head}
@@ -174,6 +181,7 @@ function VerdictLine({ verdict, applies }: { readonly verdict: Verdict; readonly
         tone={applies === false ? 'neutral' : verdict.outcome === 'passed' ? 'good' : 'bad'}
         code={verdict.outcome}
         testId="pulls.verdict.state"
+        wrap
       />
       {applies === false && <span className="text-gray-700">{t('pulls.verdict.outdated')}</span>}
     </span>
@@ -189,14 +197,8 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
       // "Open" is what every row of the workgroup's list is (it lists the open links only): there it is said to a
       // screen reader, not shown, where the conflict state beside it carries what differs; the task's tab lists every
       // link of the task, so it shows the word (Review 2, defect 3)
-      // a failed read's short state may wrap within the row on a phone (06-web.md section 12.3c, C12)
-      className={
-        hideOpen && state === 'open'
-          ? 'sr-only'
-          : display.kind === 'failed'
-            ? 'inline-flex min-w-0'
-            : 'inline-flex shrink-0'
-      }
+      // every state may wrap within its cell (06-web.md section 12.3c, C12; ADR-1516 section 15)
+      className={hideOpen && state === 'open' ? 'sr-only' : 'inline-flex min-w-0 max-w-full'}
       data-testid="pulls.state"
       data-state={state}
       data-at={display.kind === 'ended' ? (display.at ?? undefined) : undefined}
@@ -208,7 +210,7 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
         tone={STATE_TONE[state] ?? 'neutral'}
         code={state}
         testId="pulls.state.label"
-        wrap={display.kind === 'failed'}
+        wrap
       />
     </span>
   );
@@ -382,12 +384,13 @@ export function PullRow({
     <>
       {pull !== null && <StateWord display={display} hideOpen={showTask && conflict !== null} />}
       {conflict !== null && (
-        <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>
+        <span className="inline-flex min-w-0 max-w-full" data-testid="pulls.conflict" data-conflict={conflict}>
           <StateLabel
             label={t(`pulls.conflict.${conflict}`)}
             tone={CONFLICT_TONE[conflict]!}
             code={conflict}
             testId="pulls.conflict.label"
+            wrap
           />
         </span>
       )}

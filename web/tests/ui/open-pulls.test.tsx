@@ -1143,10 +1143,11 @@ describe('one entry "Pull Requests"', () => {
     });
     mount(t, PAGES, `/o/${t.org}/pulls/repos/example-org/app?sort=oldest`);
     expect(await screen.findByTestId('open-pulls.repo.capped')).toHaveTextContent(
-      'Only the newest 1,000 open pull requests are loaded',
+      'Only the newest open pull requests are loaded; the order covers those.',
     );
     expect(reads).toBe(20);
-    // no count of the whole list
+    // the hub's count is the one number: none of the loaded rows
+    expect(screen.getByTestId('open-pulls.repo.open')).toHaveTextContent(/1,050$/);
     expect(screen.queryByTestId('open-pulls.repo.count')).toBeNull();
     expect(screen.getAllByTestId('open-pulls.repo.row')[0]).toHaveAttribute('data-number', '51');
     // the end of the loaded rows is the end of the list: no page beyond the most is read

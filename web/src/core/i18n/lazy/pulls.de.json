@@ -52,6 +52,7 @@
   "filter.person.nobody": "Niemand",
   "age.opened": "Geöffnet",
   "age.linked": "Verknüpft",
+  "age.either": "Geöffnet oder verknüpft",
   "person.pending": "Verantwortlich: wird gelesen",
   "person.nobody": "Verantwortlich: niemand",
   "person.change": "Verantwortliche Person",

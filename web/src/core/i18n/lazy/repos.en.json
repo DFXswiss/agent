@@ -192,5 +192,5 @@
   "open.person": "Responsible person",
   "open.person.mine": "Mine",
   "open.person.hint": "A pull request counts when its responsible task is the chosen person's and lies in the default workgroup.",
-  "open.repo.capped": "Only the newest {count} open pull requests are loaded; the order covers those."
+  "open.repo.capped": "Only the newest open pull requests are loaded; the order covers those."
 }

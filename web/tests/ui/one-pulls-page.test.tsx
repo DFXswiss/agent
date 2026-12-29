@@ -988,8 +988,34 @@ describe('the list pages of a workgroup (switch on)', () => {
     const [first, second] = screen.getAllByTestId('pulls.item');
     expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent(/^Auto-merge: waiting$/);
     expect(within(second!).getByTestId('pulls.auto-merge')).toHaveTextContent('Auto-merge: waiting –');
-    expect(within(first!).getByTestId('pulls.age')).toHaveTextContent(/^Linked/);
-    expect(within(second!).getByTestId('pulls.age')).toHaveTextContent(/^Opened/);
+    // equal times say either of the two, so the row names neither as a fact
+    expect(within(first!).getByTestId('pulls.age')).toHaveTextContent(/^Opened or linked/);
+    expect(within(second!).getByTestId('pulls.age')).toHaveAttribute('data-kind', 'opened');
+  });
+
+  it('never says "Linked" beside an opening the hub answers as both times of a link', async () => {
+    const t = await taskWorld();
+    await scene(t);
+    // in a list by state the hub answers GitHub's opening as `created_at` too, and a link of a person names no session
+    const at = '2026-12-01T08:00:00.000Z';
+    const known = { person_id: t.me.id, state: 'open', state_reason: null, created_at: at };
+    const person = await sealedRow(t, { task: TASK, ref: A, linkedBy: t.me.id });
+    const session = await sealedRow(t, { task: TASK, ref: B });
+    const items = [
+      { ...person, ...known, opened_at: at },
+      { ...session, ...known, opened_at: at },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null, total: 2 }));
+    switches(t, true);
+    mount(t, ROUTES, page(t, 'all', '?person=all'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(2));
+    const ages = screen.getAllByTestId('pulls.age');
+    expect(ages.map((age) => [age.dataset.kind, age.dataset.at])).toEqual([
+      ['either', at],
+      ['opened', at],
+    ]);
+    expect(ages[0]).toHaveTextContent(/^Opened or linked/);
+    expect(ages[1]).toHaveTextContent(/^Opened(?! or)/);
   });
 
   it('never finds a link without details by the search', async () => {
@@ -1028,7 +1054,7 @@ describe('the list pages of a workgroup (switch on)', () => {
     expect(linkReads(t)).toEqual([]);
   });
 
-  it('shows the open and the old ones of every person, in the order of the hub or by name', async () => {
+  it('shows the open and the old ones of every person, in the order of the hub only', async () => {
     const t = await taskWorld();
     // `t.ada` is the signed-in user of this world, and the hub names each person once
     const other = await idOf('colleague');
@@ -1053,10 +1079,12 @@ describe('the list pages of a workgroup (switch on)', () => {
     expect(some).toHaveTextContent(/^older than 24 h 1 · should be 0$/);
     expect(some).toHaveClass('text-red-800');
     expect(some.closest('[data-testid="pulls.people.row"]')).toHaveAttribute('data-person', t.me.id);
-    fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'name' } });
-    await waitFor(() => expect(persons()).toEqual([other, t.me.id]));
-    fireEvent.change(screen.getByTestId('pulls.people.sort'), { target: { value: 'count' } });
-    await waitFor(() => expect(persons()).toEqual([t.me.id, other]));
+    // no order of the client's own: an address that asks for one by name shows the hub's
+    expect(screen.queryByTestId('pulls.people.sort')).toBeNull();
+    cleanup();
+    mount(t, ROUTES, page(t, 'people', '?sort=name'));
+    await waitFor(() => expect(screen.getAllByTestId('pulls.people.row')).toHaveLength(2));
+    expect(persons()).toEqual([t.me.id, other]);
   });
 
   it('says that nobody has an open pull request, and never so where the hub answers no numbers per person', async () => {

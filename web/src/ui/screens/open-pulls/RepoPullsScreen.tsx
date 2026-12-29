@@ -16,7 +16,8 @@
 // - The way back leads to the landing page with the chosen person. Each number leads to the pull request on GitHub, a link
 //   the person follows; the page itself reads only the Agent API.
 // - While the feature `pulls_one_page` is on this address leads to `/o/:org/pulls/open?orepo=<owner/name>` with the
-//   chosen person and age (ADR-1516 section 12): one list of open pull requests with one row design, ordered by the hub.
+//   chosen person, age, workgroup, order and search text (ADR-1516 section 15): one list of open pull requests with one
+//   row design, ordered by the hub.
 // - An entry the setting does not name is the hub's `not_found`: the page says so and shows no row.
 import '../../../core/i18n/lazy/repos';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
@@ -28,7 +29,7 @@ import { pullsOnePageOn } from '../../../core/work/features';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { ReadState } from '../../calm/ReadState';
 import { TimeLabel } from '../../calm/TimeLabel';
-import { addressWith, SORT_KEY } from '../../../core/calm/query';
+import { addressWith, SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
 import { useQueryParam } from '../../calm/useQuery';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -139,10 +140,14 @@ export function RepoPullsScreen() {
   const { app } = useAppEnv();
   const { person, age } = useNamedChoices();
   const [wg] = useQueryParam(WG_KEY);
+  const [sort] = useQueryParam(SORT_KEY);
+  const [text] = useQueryParam(SEARCH_KEY);
   if (!useStore(pullsOnePageOn, app.store)) return <RepoPulls />;
-  // the route names an owner, so the repository always has an address; the workgroup a person's list holds stays
+  // the route names an owner, so the repository always has an address; the workgroup a person's list holds stays, as do
+  // the search text and the order, whose "last change" has another name there
   const to = repoPullsPath(org, `${owner}/${name}`, person, age, true)!;
-  return <Navigate to={addressWith(to, { [WG_KEY]: wg })} replace />;
+  const kept = { [WG_KEY]: wg, [SORT_KEY]: sort === 'updated' ? 'changed' : sort, [SEARCH_KEY]: text };
+  return <Navigate to={addressWith(to, kept)} replace />;
 }
 
 function RepoPulls() {
@@ -216,6 +221,8 @@ function RepoPulls() {
       sorts={sorts}
       filters={filters}
       filteredByHub
+      // the hub's stored count in the intro is the one number of the page
+      uncounted
       intro={
         <>
           {answer !== null && (
@@ -228,7 +235,7 @@ function RepoPulls() {
           )}
           {answer !== null && capped && (
             <p className="text-sm text-gray-600" data-testid="open-pulls.repo.capped">
-              {t('repos.open.repo.capped', { count: formatNumber(answer.pulls.length, locale) })}
+              {t('repos.open.repo.capped')}
             </p>
           )}
         </>

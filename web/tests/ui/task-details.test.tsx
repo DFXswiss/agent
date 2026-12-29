@@ -151,7 +151,8 @@ describe('the sub-line of the head', () => {
     expect(pulls.map((pull) => pull.textContent)).toEqual(['#1', '#2', '#3']);
     expect(line).toHaveTextContent('#42·Research·#1,#2,#3,…');
     const more = within(line).getByTestId('task.subline.more');
-    expect(more.getAttribute('aria-label')).not.toMatch(/\d/);
+    // its name says of what, without a number
+    expect(more).toHaveAccessibleName('Show all pull requests');
     expect(more).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 

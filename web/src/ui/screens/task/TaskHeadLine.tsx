@@ -12,8 +12,8 @@ import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
 import '../../../core/i18n/lazy/analysis';
-import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/operations';
+import '../../../core/i18n/lazy/pulls';
 import { queryKey, taskPreview } from '../../../core/pulls/queries';
 import { linkList, listKey } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -121,7 +121,7 @@ export function TaskSubLine({
         <Link
           className={`${LINK} max-md:min-w-11 max-md:justify-center`}
           to={tab}
-          aria-label={t('calm.overview.show-all.more')}
+          aria-label={t('pulls.show-all.more')}
           data-testid="task.subline.more"
         >
           …

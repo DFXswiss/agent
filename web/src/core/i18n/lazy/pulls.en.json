@@ -52,6 +52,7 @@
   "filter.person.nobody": "Nobody",
   "age.opened": "Opened",
   "age.linked": "Linked",
+  "age.either": "Opened or linked",
   "person.pending": "Responsible: being read",
   "person.nobody": "Responsible: nobody",
   "person.change": "Responsible person",

@@ -82,7 +82,7 @@ function AutoMergeLine({ autoMerge, said }: { readonly autoMerge: AutoMerge; rea
   const code = autoMerge.state ?? autoMerge.setting;
   return (
     <div
-      className="flex flex-wrap items-center gap-x-4 text-sm"
+      className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm"
       data-testid="pulls.auto-merge"
       data-setting={autoMerge.setting}
       data-effective={String(autoMerge.effective)}
@@ -96,10 +96,10 @@ function AutoMergeLine({ autoMerge, said }: { readonly autoMerge: AutoMerge; rea
           {/* the state with its reason is a sentence: from `sm` on the row says it whole (wrapping, never sideways);
               a phone's row says the state alone and its "Details" the whole sentence (`AutoMergeReason`, calm pages
               C2 and C6: ten rows of the landing page within three screens) */}
-          <span className="max-sm:hidden">
+          <span className="min-w-0 max-w-full max-sm:hidden">
             <StateLabel label={full} tone={tone} code={code} testId="pulls.auto-merge.state" wrap />
           </span>
-          <span className="sm:hidden">
+          <span className="min-w-0 max-w-full sm:hidden">
             <StateLabel label={short} tone={tone} code={code} testId="pulls.auto-merge.state.short" wrap />
           </span>
         </>
