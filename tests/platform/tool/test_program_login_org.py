@@ -18,6 +18,7 @@ from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 
 ORG = "0193002d-0000-7000-8000-000000000042"
 DEVICE = "0193002d-0000-7000-8000-0000000000d1"
+USER = "0193002d-0000-7000-8000-0000000000a1"
 
 
 @pytest.fixture
@@ -81,7 +82,8 @@ def resumed(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
 def _viewing(org: str | None) -> Any:
     view = {"kind": PROGRAM_LOGIN, "device_id": DEVICE, "org_id": org}
     return SimpleNamespace(
-        call=lambda method, path: view if (method, path) == ("GET", f"/v1/device-requests/{REQUEST}") else {}
+        call=lambda method, path: view if (method, path) == ("GET", f"/v1/device-requests/{REQUEST}") else {},
+        user_id=USER,
     )
 
 
@@ -132,7 +134,7 @@ def test_the_automatic_login_of_the_primary_record_goes_to_a_device_that_takes_o
 
     monkeypatch.setattr(creds, "org_serving_device", chosen)
     monkeypatch.setattr(creds, "serving_device", chosen)
-    older = SimpleNamespace(call=lambda _method, _path: {})
+    older = SimpleNamespace(call=lambda _method, _path: {}, user_id=USER)
     argv = () if org is None else ("--org", org)
     named = () if email is None else ("--email", email)
     assert _run("--mode", "automatic", *argv, *named, account=older)["step"] == "done"
@@ -180,5 +182,7 @@ def test_a_check_for_humans_of_the_automatic_login_is_named_without_its_picture(
 
 
 def test_without_the_organization_the_login_stays_the_owners_own(sent: list[tuple[str, Any, Any]]) -> None:
-    assert _run("--wait", "5")["step"] == "done"
+    # a finished login of the user reads whom its record serves; this hub shows no record
+    account = SimpleNamespace(call=lambda _method, _path: {}, user_id=USER)
+    assert _run("--wait", "5", account=account)["step"] == "done"
     assert sent == [(PROGRAM_LOGIN, {"kind": creds.PROGRAM_KIND}, None)]
