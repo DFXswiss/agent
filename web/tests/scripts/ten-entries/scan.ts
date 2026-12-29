@@ -69,10 +69,8 @@ export const UNSHOWN: Readonly<Record<string, string>> = {
 /** The lists paged where they stand, each with the reason why no page of their own can show them. */
 export const IN_PLACE: Readonly<Record<string, string>> = {
   'src/ui/personacts/ActDialog.tsx': 'what the person passes over: the button waits until every page was opened',
-  'src/ui/personacts/PersonActs.tsx': 'what the person passes over: the button waits until every page was opened',
   'src/ui/settings/sections/confirmations/rows.tsx':
     'what the person passes over: the button waits until every page was opened',
-  'src/ui/release/ReleaseSection.tsx': 'what the person passes over: the button waits until every page was opened',
   'src/ui/release/ReleaseSign.tsx': 'what the person passes over: the button waits until every page was opened',
   'src/ui/subscriptions/NotComparedNote.tsx':
     'only the open flow of this browser knows these records: to leave the page would end it',

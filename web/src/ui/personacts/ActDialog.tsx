@@ -112,7 +112,7 @@ export function ActDialog({
         {target}
       </p>
       <ActingAccount id={asked.account} />
-      {conditions.length > 0 && <Conditions shown={shown} confirms testId="acts.dialog.conditions" />}
+      {conditions.length > 0 && <Conditions shown={shown} testId="acts.dialog.conditions" />}
       {order.act === 'merge' && (
         <label className={LABEL}>
           {t('acts.method')}

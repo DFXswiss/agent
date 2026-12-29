@@ -1451,12 +1451,17 @@ const SUB_PAGES: Readonly<
   // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten;
   // with `?list=release` every workgroup of its release action (ADR-1821 section 15), a second list of the same module,
   // with `?list=reviews` every organization that keeps the release, each with its reviews, and of one organization every
-  // record of its earlier heads, every finding of one review, every blocker of its stored decision and every task that
-  // worked on it
+  // record of its earlier heads, every finding of one review, every blocker of its stored decision, every task that
+  // worked on it and everything one act of a person passed over
   '/github/:owner/:repo/pull/:number/all': {
     landing: '/github/:owner/:repo/pull/:number',
     module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
-    view: ['src/ui/release/ReleaseReviewsAll.tsx', 'src/ui/records/RecordLists.tsx', 'src/ui/pulls/InvolvedAll.tsx'],
+    view: [
+      'src/ui/release/ReleaseReviewsAll.tsx',
+      'src/ui/records/RecordLists.tsx',
+      'src/ui/pulls/InvolvedAll.tsx',
+      'src/ui/personacts/PassedAll.tsx',
+    ],
   },
   // every start of checks of that pull request in one workgroup (docs/platform/pull-request-records.md, "The comments
   // end"): its section "Heavy checks" on the overview shows the newest five

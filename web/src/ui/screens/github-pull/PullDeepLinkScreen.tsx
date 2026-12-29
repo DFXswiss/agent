@@ -59,6 +59,7 @@ import {
   findPull,
   INVOLVED_LIST,
   LIST_KEY,
+  PASSED_LIST,
   RECORDS_LIST,
 } from '../../../core/pulls/deeplink';
 import { everythingQuery } from '../../../core/pulls/filters';
@@ -73,6 +74,7 @@ import { CiStartSection } from '../../cistart/CiStartSection';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { MergeRequestSection } from '../../merges/MergeRequestSection';
+import { PassedAll } from '../../personacts/PassedAll';
 import { PersonActs } from '../../personacts/PersonActs';
 import { type GrantPlace, ReleaseReviews, useGrantPlaces } from '../../release/ReleaseReviews';
 import { ReleaseReviewsAll } from '../../release/ReleaseReviewsAll';
@@ -125,7 +127,8 @@ export function PullDeepLinkScreen() {
 /** The sub-page of every link, with `?list=release` of every workgroup of the release action, or with `?list=reviews` of
  *  every organization with the reviews of the release (module comment). The lists of one organization: `?list=involved`
  *  every task that worked on it in a workgroup, `?list=records` every record of its earlier heads, `?list=findings`
- *  every finding of one review and `?list=blockers` everything its stored decision still misses. */
+ *  every finding of one review, `?list=blockers` everything its stored decision still misses and `?list=passed`
+ *  everything one act of a person passed over. */
 export function PullDeepLinkAllScreen() {
   const ref = useRoutePull();
   const [list] = useQueryParam(LIST_KEY);
@@ -135,6 +138,7 @@ export function PullDeepLinkAllScreen() {
   if (list === RECORDS_LIST) return <RecordsAll key={pullKey(ref)} pull={ref} />;
   if (list === FINDINGS_LIST) return <FindingsAll key={pullKey(ref)} pull={ref} />;
   if (list === BLOCKERS_LIST) return <BlockersAll key={pullKey(ref)} pull={ref} />;
+  if (list === PASSED_LIST) return <PassedAll key={pullKey(ref)} pull={ref} />;
   const page = (pull: PullRef, status: Status) =>
     list === RELEASE_LIST ? <AllReleases pull={pull} status={status} /> : <AllLinks pull={pull} status={status} />;
   return <Lookup key={pullKey(ref)} pull={ref} page={page} />;
