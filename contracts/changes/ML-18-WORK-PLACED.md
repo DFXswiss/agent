@@ -17,3 +17,4 @@ Spec: `docs/platform/runner-host-inventory.md` (ML-18, "Brief of ML-18"), `docs/
 - This change alters no runner: the calls of a placed VM need a stream between the devices, which follows with the runner's wiring after #1776.
   Every runner announces `work.placed` since [ML-18-ANNOUNCED.md](ML-18-ANNOUNCED.md); the acceptance run on `dev` with three devices is the condition for switching it on.
   In `dev` the switch goes on first, as the means of that run, by the owner's order of 2026-12-26; `stg` and `prd` need the passed run.
+  Later decision, 2026-12-29: by the owner's decision the switch went on in `stg` and `prd` with #4319, without that run as a condition; the run is not evidenced and stays left (package ML-18 of docs/platform/runner-host-inventory.md).
