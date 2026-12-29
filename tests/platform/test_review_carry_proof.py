@@ -448,6 +448,16 @@ def test_a_commit_that_only_changes_csv_files_keeps_the_review(clone: Clone) -> 
     assert clone.judge(clone.commit({}))[1]["valid"] is True
 
 
+def test_a_head_without_a_change_inherits_no_review(clone: Clone) -> None:
+    """As in the hub (`Reads.empty`): the only change is a list, and a commit of that list alone takes it back."""
+    clone.git("switch", "-q", "--detach", "pull~1")
+    clone.reviewed = clone.commit({LIST: rows(10, 1)})
+    code, found = clone.judge(clone.commit({LIST: rows(1, 1)}))
+    assert (code, found["reason"], found["files"]) == (1, "own_change", [])
+    clone.git("switch", "-q", "--detach", clone.reviewed)
+    assert clone.judge(clone.commit({LIST: rows(11, 1)}))[1]["valid"] is True
+
+
 def test_a_commit_of_too_many_csv_files_proves_nothing(clone: Clone) -> None:
     """As in the hub, whose answer of GitHub may be cut there."""
     clone.git("switch", "-q", "--detach", clone.reviewed)
