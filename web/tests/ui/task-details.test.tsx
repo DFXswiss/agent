@@ -162,18 +162,34 @@ describe('the sub-line of the head', () => {
     expect(within(line).queryByTestId('task.subline.more')).toBeNull();
   });
 
-  it('says "more than" past the bound of the count of the hub, never its sign for it as a number', async () => {
+  it('counts the rest from the total of the hub, and names no number where the hub stores none', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { number: 42 }) as TaskRow;
     const items = await Promise.all(
       [1, 2, 3, 4].map((number) => sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number }, linkedBy: t.me.id })),
     );
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: 'c', total: 10_001 }));
-    await loadQuery(t.context, t.org, t.wg, taskPreview(row.task_id));
-    mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={null} /> }], '/');
-    const more = screen.getByTestId('task.subline.more');
-    expect(more).toHaveTextContent('more than 9,997');
-    expect(more).toHaveAccessibleName('more than 9,997 more pull requests');
+    let answer: Record<string, unknown> = { items, next_cursor: 'c', total: 10_001 };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => answer);
+    const shown = async () => {
+      cleanup();
+      await loadQuery(t.context, t.org, t.wg, taskPreview(row.task_id));
+      mount(t, [{ path: '/', element: <TaskSubLine row={row} workgroup="Research" glance={null} /> }], '/');
+      return screen.queryByTestId('task.subline.more');
+    };
+    const counted = await shown();
+    expect(counted).toHaveTextContent(/^\+9,998$/);
+    expect(counted).toHaveAccessibleName('9,998 more pull requests');
+    // no total: more than three are read, or the hub has a further page - the way to them stands without a number
+    for (const uncounted of [
+      { items, next_cursor: null, total: null },
+      { items: items.slice(0, 2), next_cursor: 'c', total: null },
+    ]) {
+      answer = uncounted;
+      expect(await shown()).toHaveTextContent(/^…$/);
+      expect(screen.getByTestId('task.subline.more').getAttribute('aria-label')).not.toMatch(/\d/);
+    }
+    answer = { items: items.slice(0, 2), next_cursor: null, total: null };
+    expect(await shown()).toBeNull();
   });
 
   it('says "no pull request" when the glance has none', async () => {

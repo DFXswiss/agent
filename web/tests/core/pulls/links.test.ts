@@ -19,7 +19,7 @@ import {
   originOf,
   unlinkPull,
 } from '../../../src/core/pulls/links';
-import { parseUntold, UNTOLD_REASONS } from '../../../src/core/store/slices/pulls';
+import { parseUntold, UNKNOWN_REASONS, UNTOLD_REASONS } from '../../../src/core/store/slices/pulls';
 import { addKeys } from '../../../src/core/store/slices/orgs';
 import { linkList, listKey, listPage, type PullLink } from '../../../src/core/pulls/state';
 import { taskWorld, type TaskWorld } from '../tasks/world';
@@ -127,6 +127,26 @@ describe('isLinkRow', () => {
     for (const obligation of [5, { state: 'waived', opened_at: AT, fix: null }, { state: 'fix', opened_at: 1 }]) {
       expect(isLinkRow({ ...base, obligation })).toBe(false);
     }
+    // what the hub holds of the pull request (PULLS-LINK-STATES): a state with a reason of its own, or neither
+    expect(isLinkRow({ ...base, state: 'open', state_reason: null, opened_at: AT })).toBe(true);
+    expect(isLinkRow({ ...base, state: 'ended', state_reason: 'merged', opened_at: null })).toBe(true);
+    for (const reason of UNKNOWN_REASONS) {
+      expect(isLinkRow({ ...base, state: 'unknown', state_reason: reason })).toBe(true);
+    }
+    for (const fields of [
+      { state: 'open', state_reason: 'merged' },
+      { state: 'open' },
+      { state: 'ended', state_reason: null },
+      { state: 'unknown', state_reason: null },
+      { state: 'unknown', state_reason: 'weather' },
+      { state: 'lost', state_reason: null },
+      { state: 'toString', state_reason: null },
+      { state: 1, state_reason: null },
+      { state_reason: 'merged' },
+      { opened_at: 5 },
+    ]) {
+      expect(isLinkRow({ ...base, ...fields })).toBe(false);
+    }
     // a task's list marks a closed task's link the task watches (ADR-608, adopted links)
     expect(isLinkRow({ ...base, watching_task_id: OTHER })).toBe(true);
     expect(isLinkRow({ ...base, watching_task_id: 'task' })).toBe(false);
@@ -210,6 +230,13 @@ describe('openLink', () => {
     expect(await openLink(t.store, t.org, t.wg, 1, merged.tag, { ...merged, obligation: null })).not.toHaveProperty(
       'obligation',
     );
+    // the stored state with its reason and GitHub's opening time (PULLS-LINK-STATES)
+    const told = { ...device, state: 'unknown' as const, state_reason: 'not_tied', opened_at: null };
+    expect(await openLink(t.store, t.org, t.wg, 1, device.tag, told)).toMatchObject({
+      state: 'unknown',
+      stateReason: 'not_tied',
+      openedAt: null,
+    });
     const person = await row(t, { linkedBy: t.me.id });
     const { session_id: _unused, ...withoutSession } = person;
     const opened = await openLink(t.store, t.org, t.wg, 1, person.tag, withoutSession as never);

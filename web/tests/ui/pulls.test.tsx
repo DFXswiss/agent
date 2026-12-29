@@ -33,6 +33,7 @@ import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { nav } from '../../src/ui/screens/pulls/nav';
 import { PULLS_MAX_ROWS } from '../../src/ui/pulls/LinkList';
 import { useLinkQuery } from '../../src/ui/pulls/useLinkQuery';
+import { PULL_GRID_MENU } from '../../src/ui/pulls/columns';
 import { PullsAllScreen } from '../../src/ui/screens/pulls/PullsAllScreen';
 import { PullsObligationsScreen } from '../../src/ui/screens/pulls/PullsObligationsScreen';
 import { PullsPeopleScreen } from '../../src/ui/screens/pulls/PullsPeopleScreen';
@@ -289,25 +290,27 @@ describe('Pull requests screen', () => {
     expect(within(first).getByTestId('pulls.github')).toHaveTextContent('Org/App#7');
     expect(within(first).getByTestId('pulls.github')).toHaveAccessibleName('Org/App#7 on GitHub');
     expect(within(first).getByTestId('pulls.task')).toHaveTextContent('Task: Release notes');
-    // checks, task and author are the kind `extra` of the design's card tables: from 1181 px only (left out on a phone
-    // and up to 1180 px, as the prototype's pull requests at 1100 px); pull request, state and updated always
-    for (const cell of ['pulls.checks', 'pulls.cell.task', 'pulls.cell.author']) {
-      expect(within(first).getByTestId(cell)).toHaveClass('hidden');
-      expect(within(first).getByTestId(cell).className).toMatch(/min-\[1181px\]:(flex|block)/);
-    }
-    const head = screen.getAllByTestId('pulls.head')[0]!;
-    expect([...head.children].map((cell) => [cell.textContent, cell.className.includes('min-[1181px]:block')])).toEqual(
-      [
-        ['Pull request', false],
-        ['State', false],
-        ['Checks', true],
-        ['Task', true],
-        ['Author', true],
-        ['Updated', false],
-        ['Actions', false],
-      ],
+    // author, task and responsible person stand under the title at every width, a failed read's sentence in the cell of
+    // the state, the auto-merge in the one of what happens next: the columns of every list of pull requests
+    const who = within(first).getByTestId('pulls.cell.who');
+    expect(who).toContainElement(within(first).getByTestId('pulls.task'));
+    expect(who).toContainElement(within(first).getByTestId('pulls.person'));
+    expect(within(who).getByTestId('pulls.author')).toHaveTextContent('by acme-bot');
+    expect(who.className).not.toContain('hidden');
+    expect(within(first).getByTestId('pulls.checks').parentElement).toContainElement(
+      within(first).getByTestId('pulls.state'),
     );
-    expect(head.className).toContain('md:grid-cols-[minmax(0,3fr)_minmax(0,1.3fr)_minmax(0,1fr)_2.75rem]');
+    const head = screen.getAllByTestId('pulls.head')[0]!;
+    expect([...head.children].map((cell) => cell.textContent)).toEqual([
+      'Pull request',
+      'State and what blocks it',
+      'What happens next',
+      'Opened',
+      'Actions',
+    ]);
+    // the row stands on the same grid as its head
+    expect(first.className).toContain(PULL_GRID_MENU);
+    expect(head.className).toContain(PULL_GRID_MENU);
     // a device's link cannot be unlinked: the menu holds "Check again" only
     menu(first);
     expect(within(first).getByTestId('pulls.recheck')).toBeInTheDocument();
@@ -599,7 +602,12 @@ describe('row variants', () => {
     // a device without GitHub: the kept state stays, with "Connect GitHub"
     act(() => statuses(t, [[B, { status: 'failed', code: 'github_not_connected' }]]));
     await waitFor(() => expect(marked(B, 'pulls.connect')).toBe(true));
-    expect(within(item(B)).getByTestId('pulls.kept-failed')).toHaveAttribute('data-code', 'github_not_connected');
+    const failed = within(item(B)).getByTestId('pulls.kept-failed');
+    expect(failed).toHaveAttribute('data-code', 'github_not_connected');
+    // only the newest details are missing: the row never says beside a known state that the state could not be read,
+    // and the sentence breaks inside its own cell
+    expect(failed).toHaveTextContent(/^The newest details could not be read: /);
+    expect(failed).toHaveClass('min-w-0', '[overflow-wrap:anywhere]');
     expect(shown(B)).toEqual(['open', 'clean', 'platform']);
     // the read of the hub's row replaces the kept state in the row, live
     act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
@@ -2699,13 +2707,12 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
     mount(t, SCREEN, `/o/${t.org}/w/${t.wg}/pulls/all`);
     await waitFor(() => expect(item(A)).toBeDefined());
     const row = item(A);
-    // the age: opened by a session, older than 24 hours in the warning tone; a person's link says "Linked"
+    // the age: opened by a session; a person's link says "Linked". The time alone says how old it is: no badge repeats
+    // the filter "Age"
     const age = within(row).getByTestId('pulls.age');
-    expect(age).toHaveAttribute('data-stale', 'yes');
     expect(age).toHaveTextContent(/^Opened/);
-    expect(within(age).getByTestId('pulls.age.stale')).toHaveAttribute('data-tone', 'warn');
+    expect(row).not.toHaveTextContent('Older than');
     expect(within(item(B)).getByTestId('pulls.age')).toHaveTextContent(/^Linked/);
-    expect(within(item(B)).getByTestId('pulls.age')).toHaveAttribute('data-stale', 'no');
     // a person set by hand who is no member any more is still named and stays the chosen value
     expect(within(item(B)).getByTestId('pulls.person')).toHaveAttribute('data-person', SOMEONE);
     expect(within(item(B)).getByTestId('pulls.person')).toHaveAttribute('data-own', 'yes');

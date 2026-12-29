@@ -11,7 +11,15 @@ import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
 import { reviewVerdict, selectVerdict, verdictApplies } from '../../../src/core/pulls/verdict';
-import { canFix, displayOf, endedOf, levelCurrent, readsByItself, stateOf } from '../../../src/core/pulls/view';
+import {
+  canFix,
+  displayOf,
+  endedOf,
+  levelCurrent,
+  readsByItself,
+  stateOf,
+  storedOf,
+} from '../../../src/core/pulls/view';
 import type { PullWatch } from '../../../src/core/store/slices/pulls';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
@@ -107,6 +115,43 @@ describe('displayOf', () => {
     expect(readsByItself(null, kept('merged', true))).toBe(false);
     expect(readsByItself({ outcome: 'closed', at }, null)).toBe(false);
     expect(readsByItself({ outcome: 'closed', at }, kept('conflict', false))).toBe(false);
+    // the hub has no row of a pull request whose state it does not know
+    expect(readsByItself(null, null, { state: 'unknown', reason: 'not_core' })).toBe(false);
+    expect(readsByItself(null, null, { state: 'open', at })).toBe(true);
+  });
+
+  it('says of a link exactly what the hub stored (PULLS-LINK-STATES)', () => {
+    const at = '2026-12-12T09:00:00.000Z';
+    const url = 'https://github.com/Org/Repo/pull/4';
+    const link = { createdAt: 'linked', state: 'open' as const, stateReason: null };
+    expect(storedOf({ ...link, openedAt: at })).toEqual({ state: 'open', at });
+    expect(storedOf({ ...link, openedAt: null })).toEqual({ state: 'open', at: 'linked' });
+    expect(storedOf({ createdAt: 'linked', state: 'ended', stateReason: 'merged' })).toBeNull();
+    expect(storedOf({ createdAt: 'linked' })).toBeNull();
+    const unknown = storedOf({ createdAt: 'linked', state: 'unknown', stateReason: 'read_failed' });
+    expect(unknown).toEqual({ state: 'unknown', reason: 'read_failed' });
+    // an unknown one says why; only a read a person asked for shows in its place
+    const shown = { kind: 'unknown', reason: 'read_failed', url };
+    expect(displayOf(REF, null, null, null, unknown)).toEqual(shown);
+    expect(displayOf(REF, { status: 'failed', code: 'no_row' }, null, null, unknown)).toEqual(shown);
+    expect(stateOf(displayOf(REF, null, null, null, unknown))).toBe('unknown');
+    expect(displayOf(REF, { status: 'checking' }, null, null, unknown)).toEqual({ kind: 'checking' });
+    expect(displayOf(REF, ready(), null, null, unknown)).toMatchObject({ kind: 'found' });
+    // an open one without a kept merge state is open, whatever became of a read
+    const stored = { state: 'open', at } as const;
+    const open = { kind: 'kept', state: 'open', conflict: null, current: true, at, url, failed: null };
+    expect(displayOf(REF, null, null, null, stored)).toEqual(open);
+    expect(displayOf(REF, { status: 'checking' }, null, null, stored)).toEqual({ ...open, current: false });
+    expect(displayOf(REF, { status: 'failed', code: 'timeout' }, null, null, stored)).toEqual({
+      ...open,
+      failed: 'timeout',
+    });
+    // a kept state that still says merged or closed never contradicts it, a kept merge state says more
+    const kept = (value: PullWatch['state']): PullWatch => ({ state: value, checkedAt: at, current: true });
+    expect(displayOf(REF, null, null, kept('merged'), stored)).toEqual(open);
+    expect(displayOf(REF, null, null, kept('closed'), stored)).toEqual(open);
+    expect(displayOf(REF, null, null, kept('conflict'), stored)).toMatchObject({ conflict: 'conflict' });
+    expect(displayOf(REF, ready(), null, null, stored)).toMatchObject({ kind: 'found' });
   });
 
   it('shows the states of the status', () => {

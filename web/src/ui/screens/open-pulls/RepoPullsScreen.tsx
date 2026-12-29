@@ -13,9 +13,8 @@
 //   rows, and a live frame, "Reload" or the 20 s fallback reads the same pages again, one after the other in one read
 //   of the shared one-read-at-a-time hook of the landing page (`useOrgRead`): the pages the person asked for, never
 //   more (at most `MAX_PAGES`).
-// - The way back leads to the landing page with the chosen person and age, "All" named as `all`: an address of this page
-//   without a filter shows all, the landing page has defaults (`filters.ts`). Each number leads to the pull request on
-//   GitHub, a link the person follows; the page itself reads only the Agent API.
+// - The way back leads to the landing page with the chosen person. Each number leads to the pull request on GitHub, a link
+//   the person follows; the page itself reads only the Agent API.
 // - While the feature `pulls_one_page` is on this address leads to `/o/:org/pulls/open?orepo=<owner/name>` with the
 //   chosen person and age (ADR-1516 section 12): one list of open pull requests with one row design, ordered by the hub.
 // - An entry the setting does not name is the hub's `not_found`: the page says so and shows no row.
@@ -36,8 +35,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { openPullsPath, repoPullsPath, usePersonFilter, useOrgRead } from './OpenPullsScreen';
-import { AgeFilter } from './age';
-import { useAgeChoice, useNamedChoices, usePersonChoice } from './filters';
+import { useNamedChoices, usePersonChoice } from './filters';
 
 /** The key of the address that holds how many pages of 50 are loaded. */
 export const PAGES_KEY = 'pages';
@@ -68,14 +66,13 @@ async function readPages(
   repo: string,
   pages: number,
   person: string | null,
-  age: string | null,
   held: OpenList | null,
 ): Promise<OpenList> {
-  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person, age));
+  let answer = held ?? (await loadOpenList(tasks, org, repo, null, person));
   const pulls = [...answer.pulls];
   const first = Math.max(1, Math.ceil(pulls.length / OPEN_LIST_PAGE));
   for (let page = first; page < pages && answer.next !== null; page += 1) {
-    answer = await loadOpenList(tasks, org, repo, answer.next, person, age);
+    answer = await loadOpenList(tasks, org, repo, answer.next, person);
     if (answer.open === null) return { ...answer, pulls: [] };
     pulls.push(...answer.pulls);
   }
@@ -149,11 +146,8 @@ function RepoPulls() {
   const { t, locale } = useI18n();
   const { org, owner, name } = useParams() as { readonly org: string; readonly owner: string; readonly name: string };
   const repo = `${owner}/${name}`;
+  // no age: its filter belongs to the one page (ADR-1516 section 11), and this page shows only without that one
   const { person, ready } = usePersonChoice();
-  // the age of the filter at the top of the one page goes with the link here and stays the filter of this page
-  // (ADR-1516 section 11): the hub counts and lists only the pull requests older than it
-  const { age } = useAgeChoice();
-  // the way back names both choices, "All" as well: the one page has defaults, this page has none
   const named = useNamedChoices();
   const [pagesValue, setPages] = useQueryParam(PAGES_KEY);
   const [sortValue] = useQueryParam(SORT_KEY);
@@ -162,12 +156,12 @@ function RepoPulls() {
   const whole = sortValue === 'oldest' || sortValue === 'updated';
   const pages = whole ? MAX_PAGES : pagesOf(pagesValue);
   const load = useCallback(
-    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, age, held),
-    [org, repo, pages, person, age],
+    (tasks: TasksContext, held: OpenList | null) => readPages(tasks, org, repo, pages, person, held),
+    [org, repo, pages, person],
   );
   // the read is the repository's and the person's: a further page keeps the rows on screen (a focus that waits at the
   // end goes on to the first new row, any other stays) and is read alone; the newest `load` names the pages
-  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}\n${age ?? ''}`, ready ? load : null, (held) => {
+  const read = useOrgRead<OpenList>(org, `${repo}\n${person ?? ''}`, ready ? load : null, (held) => {
     return held.next !== null && held.pulls.length < pages * OPEN_LIST_PAGE;
   });
   const { reload, further } = read;
@@ -208,7 +202,8 @@ function RepoPulls() {
     <FullListPage<Row>
       title={t('repos.open.repo.title', { repo })}
       back={{ to: openPullsPath(org, named.person, named.age), label: t('repos.open.back') }}
-      listId="open-pulls.repo"
+      // the list of the open pull requests, whose place this page takes while the one page is off
+      listId="open-pulls.every"
       items={items}
       getKey={(item) => String(item.number)}
       Row={OpenPullRow}
@@ -220,8 +215,6 @@ function RepoPulls() {
       filteredByHub
       intro={
         <>
-          {/* the filter stands in every state of the read, also while a new age is read or after a failed read */}
-          <AgeFilter />
           {answer !== null && (
             <p className="text-sm text-gray-700" data-testid="open-pulls.repo.open">
               {t('repos.open.repo.count')}:{' '}

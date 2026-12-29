@@ -5,7 +5,7 @@
 // organization is not verified yet.
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OpenPullsScreen } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
+import { OpenPullsScreen, repoPullsPath } from '../../src/ui/screens/open-pulls/OpenPullsScreen';
 import { RepoPullsScreen } from '../../src/ui/screens/open-pulls/RepoPullsScreen';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
@@ -89,6 +89,32 @@ describe('the open pull requests of one repository', () => {
     fireEvent.change(search, { target: { value: 'change 8' } });
     await waitFor(() => expect(numbers()).toEqual(['8']));
     expect(screen.queryByTestId('open-pulls.repo.author')).toBeNull();
+  });
+
+  it('leads with the one page on to the list of every open pull request with the repository as its filter', async () => {
+    const t = await taskWorld();
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { pulls_one_page: true, pulls_stale_by_person: true } } as never,
+      })),
+    );
+    const reads = serve(t, () => ({ open: 1, pulls: [openPull(1)], next: null }));
+    const listed = [...PAGES, { path: '/o/:org/pulls/open', element: <p data-testid="open-list" /> }];
+    const { router } = mount(t, listed, `/o/${t.org}/pulls/repos/example-org/app?person=mine&age=3d`);
+    await screen.findByTestId('open-list');
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/pulls/open`);
+    const query = new URLSearchParams(router.state.location.search);
+    expect([query.get('orepo'), query.get('person')]).toEqual(['example-org/app', 'mine']);
+    expect(reads).toEqual([]);
+  });
+
+  it('names the address of a repository for either form of the list, and none without an owner', () => {
+    expect(repoPullsPath('o', 'example-org/app', 'mine', '3d')).toBe(
+      '/o/o/pulls/repos/example-org/app?person=mine&age=3d',
+    );
+    expect(repoPullsPath('o', 'example-org/app', '', '', true)).toBe('/o/o/pulls/open?orepo=example-org%2Fapp');
+    expect(repoPullsPath('o', 'app', '', '', true)).toBeNull();
   });
 });
 

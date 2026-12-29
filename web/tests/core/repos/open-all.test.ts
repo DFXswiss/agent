@@ -18,7 +18,7 @@ const ROW = {
   created_at: '2026-12-20T08:00:00.000Z',
   updated_at: '2026-12-22T09:00:00.000Z',
   changed_at: '2026-12-22T09:05:00.000Z',
-  state: 'review',
+  state: 'review_missing',
   blockers: ['checks_running', 'review2_missing'],
   task: { id: '01900000-0000-7000-8000-000000000020', number: 17 },
   task_hidden: false,
@@ -48,6 +48,14 @@ describe('the query of one page', () => {
       ).toString(),
     ).toBe('kind=release&repo=Example-Org%2FApp&state=ready&age=week&person=none&sort=state&after=after-id');
     expect(openAllQuery({ kind: 'feature', person: '' }, null).toString()).toBe('');
+    expect(openAllQuery({ kind: 'feature', next: '', wg: null }, null).toString()).toBe('');
+  });
+
+  it('names every kind, who acts next and the workgroup of the person', () => {
+    expect(openAllQuery({ kind: 'all' }, null).toString()).toBe('kind=all');
+    expect(
+      openAllQuery({ kind: 'all', state: 'red', next: 'session', wg: 'a-wg', person: 'a-user' }, null, 10).toString(),
+    ).toBe('kind=all&state=red&next=session&wg=a-wg&person=a-user&limit=10');
   });
 });
 
@@ -74,8 +82,8 @@ describe('the answer of the hub', () => {
         next: ROW.id,
       };
     });
-    const page = await loadOpenAll(t.context, t.org, { kind: 'feature', state: 'review' }, null);
-    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review`]);
+    const page = await loadOpenAll(t.context, t.org, { kind: 'feature', state: 'review_missing' }, null);
+    expect(targets).toEqual([`/v1/orgs/${t.org}/pulls/open-all?state=review_missing`]);
     expect(page.total).toBe(3);
     expect(page.uncounted).toBe(1);
     expect(page.next).toBe(ROW.id);
@@ -91,7 +99,7 @@ describe('the answer of the hub', () => {
       createdAt: ROW.created_at,
       updatedAt: ROW.updated_at,
       changedAt: ROW.changed_at,
-      state: 'review',
+      state: 'review_missing',
       blockers: ['checks_running', 'review2_missing'],
       task: { id: ROW.task.id, number: 17 },
       taskHidden: false,
@@ -109,11 +117,28 @@ describe('the answer of the hub', () => {
     expect(targets[2]).toBe(`/v1/orgs/${t.org}/pulls/open-all?kind=release&limit=10`);
   });
 
+  it('keeps the total as the hub gives it: none is null, never the number of its rows', async () => {
+    const t = await taskWorld();
+    let total: number | null = null;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-all`, () => ({
+      total,
+      uncounted: 0,
+      pulls: [ROW],
+      more: false,
+      next: null,
+    }));
+    expect((await loadOpenAll(t.context, t.org, { kind: 'all' }, null)).total).toBeNull();
+    total = 69;
+    expect((await loadOpenAll(t.context, t.org, { kind: 'all' }, null)).total).toBe(69);
+  });
+
   it('refuses every answer of another form', async () => {
     const t = await taskWorld();
     const answers: unknown[] = [
       null,
       { total: -1, uncounted: 0, pulls: [], more: false, next: null },
+      { uncounted: 0, pulls: [], more: false, next: null },
+      { total: 1, uncounted: 0, pulls: [{ ...ROW, state: 'review' }], more: false, next: null },
       { total: 0, uncounted: 0.5, pulls: [], more: false, next: null },
       { total: 0, uncounted: 0, pulls: {}, more: false, next: null },
       { total: 0, uncounted: 0, pulls: [], more: 'no', next: null },

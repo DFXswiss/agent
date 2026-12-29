@@ -53,8 +53,6 @@ export const LIST_IDS = [
   'github-owner.ignored-repos',
   // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
   'open-pulls.all',
-  // the open pull requests of one repository of that overview, loaded in pages of 50 (ADR-1516 section 5)
-  'open-pulls.repo',
   // every open pull request of the repositories of that overview on the one page, the feature and the release pull
   // requests, loaded in pages of 50 (ADR-1516 section 10)
   'open-pulls.every',
