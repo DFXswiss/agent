@@ -262,6 +262,14 @@ class RulesPutBody(RecordBody):
     wg: Annotated[str, Field(pattern=UUID7)]
 
 
+class ReplacedRecord(BaseModel):
+    """One stored record a rotation replaces, as the caller opened it (`records.rotate`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(pattern=UUID7)]
+    sig: Signature
+
+
 class RotateBody(BaseModel):
     """Body of `POST /v1/me/credentials/rotate`."""
 
@@ -269,6 +277,7 @@ class RotateBody(BaseModel):
     epoch: Annotated[int, Field(strict=True, ge=1, le=2**31 - 1)]
     wraps: list[dict[str, Any]] = Field(min_length=1, max_length=1000)
     records: list[dict[str, Any]] = Field(max_length=ROTATION_RECORDS)
+    replaced: list[ReplacedRecord] | None = Field(default=None, max_length=ROTATION_RECORDS)
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, once_more: bool = False) -> T:
@@ -504,6 +513,7 @@ async def rotate_credentials(context: Context, principal: CurrentPrincipal, body
             records=body.records,
             now=now,
             root_key=context.config.platform_root_key,
+            replaced={item.id: b64u_decode(item.sig) for item in body.replaced or ()},
         )
         kinds = dict(
             connection.execute(

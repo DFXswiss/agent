@@ -1173,9 +1173,13 @@ def rotate(
     now: datetime,
     root_key: bytes,
     author: Author | None = None,
+    replaced: Mapping[str, bytes] | None = None,
 ) -> Rotation:
     """Rotate the owner's `CK` and re-encrypt every record atomically (module docstring); `author` signs the records
-    and the wraps when it is not the owner (the owner's own-identity agent, ADR-082 section 9.5)."""
+    and the wraps when it is not the owner (the owner's own-identity agent, ADR-082 section 9.5). `replaced`: the
+    signature of each stored record the caller opened, by the record's ID: a record deleted and created again
+    meanwhile has the same ID and may have the same version, and is `version_conflict`, as is one stored again under
+    another ID. A record it does not name is compared by its version alone (a client from before the field)."""
     from agent_hub.subscriptions import accounts  # noqa: PLC0415 - the subscriptions area imports this module
 
     writer = author or owner
@@ -1184,15 +1188,16 @@ def rotate(
     if epoch != current + 1:
         raise HubError("version_conflict", detail={"expected": current + 1})
     _check_rotation_wraps(wraps, owner.id, epoch)
-    stored: dict[str, tuple[UUID, int]] = {}
-    optional: dict[str, tuple[UUID, int]] = {}
-    for kind, record_id, version, primary in connection.execute(
-        "SELECT kind, id, version, is_primary FROM hub.credential WHERE owner_id = %s FOR UPDATE", (owner.id,)
+    opened = replaced or {}
+    stored: dict[str, tuple[UUID, int, bytes]] = {}
+    optional: dict[str, tuple[UUID, int, bytes]] = {}
+    for kind, record_id, version, primary, sig in connection.execute(
+        "SELECT kind, id, version, is_primary, sig FROM hub.credential WHERE owner_id = %s FOR UPDATE", (owner.id,)
     ):
         if kind in MULTI_KINDS and not primary:
-            optional[str(record_id)] = (record_id, version)
+            optional[str(record_id)] = (record_id, version, bytes(sig))
         else:
-            stored[kind] = (record_id, version)
+            stored[kind] = (record_id, version, bytes(sig))
     updates: list[tuple[Any, ...]] = []
     rotated_kinds: list[str] = []
     for record in records:
@@ -1206,7 +1211,11 @@ def rotate(
         if previous is None or checked["version"] != previous[1] + 1:
             raise HubError("version_conflict")
         if checked["id"] != str(previous[0]):
+            if checked["id"] in opened:  # it was opened, and stored again under another ID since
+                raise HubError("version_conflict")
             raise HubError("request_invalid", detail={"pointers": ["/records"]})
+        if another(opened.get(str(previous[0])), previous[2]):
+            raise HubError("version_conflict")
         updates.append(
             (
                 checked["version"],

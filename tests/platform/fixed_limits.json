@@ -4277,6 +4277,7 @@
   },
   "contracts/api/me-credentials-rotate.request.json": {
    "/properties/records/maxItems": "answer",
+   "/properties/replaced/maxItems": "answer",
    "/properties/wraps/maxItems": "answer"
   },
   "contracts/api/me-devices.response.json": {
