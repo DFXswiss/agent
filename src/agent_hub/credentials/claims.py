@@ -22,9 +22,11 @@ asks the provider (`POST /v1/device/renewal-claims`), one rule for every subscri
   token is not sent a second time meanwhile. A device whose request ended without a new login says so (`give_back`), and
   the next one may ask at once. **A return ends exactly the claim it names**: every claim has an identifier of its own
   (`take`), which `carry` leaves as it is and the device's next claim replaces, so a delayed return never ends a newer
-  claim of the same device, whose request may be under way. A runner from before names none, and its return ends the
-  claim it holds. After `UNANSWERED` the elected device takes over, so a device that never comes back
-  leaves no login dead; a person can log in at any time.
+  claim of the same device, whose request may be under way. The identifier carries the time of its claim, and a return
+  counts only while the row still has that time: a hub set back to a release from before the identifiers grants the
+  next claim with a new time and leaves the former identifier in the row, which names no claim from then on. A runner
+  from before names none, and its return ends the claim it holds. After `UNANSWERED` the elected device takes over, so
+  a device that never comes back leaves no login dead; a person can log in at any time.
 
 A claim holds back devices alone, never a person: a login, a logout and every edit are stored at once, also the use that
 takes the mark of a primary record (`agent_hub.subscriptions.routes._released`). A renewal that waited on the device
@@ -37,7 +39,7 @@ or of a claim and a write, one is decided after the other.
 from __future__ import annotations
 
 from collections.abc import Sequence
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -63,7 +65,8 @@ _CLAIM = (
 _GIVE_BACK = (
     "UPDATE hub.renewal_claim r SET claimed_at = 'epoch' FROM hub.credential c WHERE c.id = r.credential_id"
     " AND c.owner_id = %(owner)s AND r.credential_id = %(record)s AND r.device_id = %(device)s"
-    " AND (%(claim)s::uuid IS NULL OR r.claim_id = %(claim)s::uuid)"
+    " AND (%(claim)s::uuid IS NULL OR (r.claim_id = %(claim)s::uuid"
+    " AND floor(extract(epoch FROM r.claimed_at) * 1000) = %(at)s::bigint))"
 )
 _CARRY = (
     "UPDATE hub.renewal_claim r SET version = c.version FROM hub.credential c WHERE c.id = r.credential_id"
@@ -72,6 +75,9 @@ _CARRY = (
 _FINISH = (
     "SELECT 1 FROM hub.renewal_claim WHERE credential_id = %s AND device_id = %s AND version = %s AND claimed_at > %s"
 )
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+_BELOW_THE_TIME = 80
+"""The bits of a UUIDv7 below its 48 bits of milliseconds."""
 
 
 def take(connection: Any, *, record: UUID, device: UUID, version: int, now: datetime) -> UUID | None:
@@ -80,7 +86,7 @@ def take(connection: Any, *, record: UUID, device: UUID, version: int, now: date
     held = (record, device, now - timedelta(seconds=CLAIM_S), version, now - UNANSWERED)
     if connection.execute(_OTHER, held).fetchone() is not None:
         return None
-    claim = UUID(uuid7(int(now.timestamp() * 1000)))
+    claim = UUID(uuid7((now - _EPOCH) // timedelta(milliseconds=1)))  # exact, as `_GIVE_BACK` compares it
     connection.execute(_CLAIM, (record, device, version, now, claim))
     return claim
 
@@ -89,7 +95,8 @@ def give_back(connection: Any, *, owner: UUID, record: UUID, device: UUID, claim
     """The device's request ended without a new login: its claim `claim` on the record of `owner` keeps nobody from the
     renewal and allows no write. One that is no longer the device's newest changes nothing; None: a runner that names
     none returns the one it holds."""
-    connection.execute(_GIVE_BACK, {"owner": owner, "record": record, "device": device, "claim": claim})
+    at = None if claim is None else claim.int >> _BELOW_THE_TIME
+    connection.execute(_GIVE_BACK, {"owner": owner, "record": record, "device": device, "claim": claim, "at": at})
 
 
 def carry(connection: Any, records: Sequence[UUID], *, writer: UUID | None = None) -> None:

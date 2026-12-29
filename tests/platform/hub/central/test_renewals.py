@@ -1055,6 +1055,35 @@ def test_a_late_return_ends_no_newer_claim_of_the_same_device(
     assert claim(desk, higher, writer, record, version=version)
 
 
+@EVERY_LOGIN
+def test_a_claim_an_older_hub_granted_again_does_not_end_with_the_former_identifier(
+    desk: Desk, pair: tuple[Actor, Actor], store: Store, primary: bool
+) -> None:
+    """A hub set back to a release from before the identifiers grants the device its next claim and leaves the former
+    identifier in the row. A late return that names it ends nothing: the other device waits for the request under way.
+    A return without an identifier, as that hub asks for, ends the claim the device holds."""
+    lower, higher = pair
+    writer = desk.scene.writer
+    record = store(desk, writer)
+    former = granted(desk, lower, writer, record)
+    passed(desk, 1, lower, higher)
+    rows = desk.world.rows(
+        "INSERT INTO hub.renewal_claim (credential_id, device_id, version, claimed_at) VALUES (%s, %s, 1, %s)"
+        " ON CONFLICT (credential_id, device_id) DO UPDATE SET version = EXCLUDED.version,"
+        " claimed_at = EXCLUDED.claimed_at RETURNING claim_id::text",
+        record["header"]["id"],
+        lower.id,
+        desk.hub.clock(),
+    )
+    assert rows == [(former,)]
+    assert not claim(desk, lower, writer, record, returned=True, claim_id=former)
+    online(desk, lower, ago=WINDOW)
+    passed(desk, CLAIM_S, higher)
+    assert not claim(desk, higher, writer, record)
+    assert not claim(desk, lower, writer, record, returned=True)
+    assert claim(desk, higher, writer, record)
+
+
 def released(desk: Desk, owner: Actor, record: Json, version: int) -> Any:
     """The owner chooses the use of the record, which takes the mark of a primary one."""
     header = record["header"]
