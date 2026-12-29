@@ -126,6 +126,8 @@
   "sign.no_grant": "Only a person with a live release grant approves a release, on the open pull request staging -> main.",
   "sign.checks.title": "Open checks of {name}",
   "sign.checks.none": "No check holds this release.",
+  "sign.conditions.title": "Open conditions of {name}",
+  "sign.conditions.none": "No condition holds this release.",
   "exception.required": "Required by GitHub and not passed",
   "exception.open": "Check the open checks ({count})",
   "exception.warning": "These checks did not pass. If you release anyway, your decision and their names are logged.",

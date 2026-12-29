@@ -98,12 +98,15 @@ OPERATION_TYPES = frozenset(
         "task.capture",
         "pull.note",
         "pull.note_list",
+        # ADR-889, addendum of 2026-12-29: only while `ci_start_action` is on (`agent_hub.cistart.operations`)
+        "ci.rerun",
     }
 )
 FEATURE_TYPES: Mapping[str, str] = MappingProxyType(
     {
         **dict.fromkeys(("milestone.list", "milestone.show", "milestone.link_pr", "milestone.link_task"), "milestones"),
         **dict.fromkeys(("task.todo_list", "task.todo_add", "task.todo_done", "task.todo_drop"), "task_todos"),
+        "ci.rerun": "ci_start_action",
     }
 )
 """The types of a feature (`agent_hub.features`): unknown while the feature is off (ADR-1049 section 10)."""

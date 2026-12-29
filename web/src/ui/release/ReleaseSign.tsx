@@ -7,7 +7,8 @@
 //   check or one that got worse takes it away (`covers`).
 // - `required`: the checks GitHub itself requires and that did not pass, for which no exception is possible.
 // - `approvals`: every approval the hub stored for the request.
-//
+// - `conditions`: every open condition the person's own act passes over, to read; the button that waits until they saw
+//   all of them stays on the page of the text, which pages through them.
 //
 // Up to ten open checks are named above the one button, which then says "Release anyway" with their number: pressing it is
 // the confirmation, and the gesture follows. The approval carries exactly the names and states the page showed, and the hub
@@ -56,7 +57,7 @@ import { useHubPages } from '../merges/pages';
 import { ListState } from '../merges/parts';
 import { type PullPlace, pullListPath, releasePlace, usePullPlace } from '../merges/place';
 import { usePlacePages } from '../lists/PlacePages';
-import { Unproven } from '../personacts/words';
+import { conditionAttributes, conditionKey, ConditionRow, Conditions, Unproven } from '../personacts/words';
 import { BUTTON as KIT_BUTTON, PRIMARY as KIT_PRIMARY } from '../screens/members/ActionDialog';
 import { useAppEnv } from '../shell/context';
 import { QUIET } from './ApprovalKeys';
@@ -215,6 +216,38 @@ function Signing({
         }
       />
     );
+  if (step === 'conditions') {
+    // what the person's own act passes over follows from the hub's overview of the release as well
+    const { overview, failed } = flow.state;
+    const found = view.kind === 'ready' && overview !== null ? gateOf(view, overview, null, open, rights).own : null;
+    const waits = status === 'ready' && view.kind === 'ready' && overview === null;
+    const state = waits ? ({ status: failed ? 'failed' : 'loading', code: null } as const) : read;
+    return (
+      <FullListPage<string>
+        title={t('release.sign.conditions.title', { name })}
+        back={{ to: signTo, label: t('release.sign.back') }}
+        listId="release.sign"
+        items={found?.conditions ?? []}
+        getKey={conditionKey}
+        Row={ConditionRow}
+        rowAttributes={conditionAttributes}
+        ready={state.status === 'ready'}
+        testId="release.sign.conditions"
+        empty={
+          <ListState
+            on
+            read={{ ...state, reload: flow.reread }}
+            words={{
+              loading: 'release.approve.loading',
+              failed: 'release.approve.failed',
+              none: 'release.sign.conditions.none',
+            }}
+            testId="release.sign.conditions"
+          />
+        }
+      />
+    );
+  }
   return (
     <FullListPage<Line>
       title={t('release.sign.title', { name })}
@@ -350,7 +383,11 @@ function Ready({
           {words(despite.totals.open)}
         </Link>
       )}
-      {own !== null && <OwnAct own={own} shown={conditions} confirms />}
+      {own !== null && (
+        <OwnAct own={own}>
+          <Conditions shown={conditions} testId="release.own.conditions" />
+        </OwnAct>
+      )}
       {wanted && own === null && lock !== null && despite === null && <LockedApproval code={lock} />}
       {/* a rollout shows no conditions: its sentence says that the release was merged already */}
       <Buttons view={view} gate={gate} flow={flow} shown={shown} unseen={own?.act === 'merge' && !conditions.all} />

@@ -164,7 +164,8 @@ registration runs in one transaction:
    task it captured (`request_task_id`). An accepted `task.capture` answers the open
    target of its ignored entry (`capture`), else assigns the one it names or a task it captures
    (`agent_hub.tasks.repairs`, ADR-2778). An accepted `pull.note` stores its note and tells the task responsible for
-   the pull request, a `pull.note_list` answers a page of the notes (`note`, `agent_hub.records.notes`, ADR-2925). A
+   the pull request, a `pull.note_list` answers a page of the notes (`note`, `agent_hub.records.notes`, ADR-2925). An
+   accepted `ci.rerun` stores the start of the named checks (`ci_start`, `agent_hub.cistart.operations`, ADR-889). A
    `subagent.request` of a task pinned to a
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
    (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
@@ -269,6 +270,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
+from agent_hub.cistart import operations as ci_operations
 from agent_hub.config import DEFAULT_DEVICE_ONLINE_SECONDS, DEFAULT_SUBAGENT_LIMITS, SubagentLimits
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.db import kept as kept_reads
@@ -501,6 +503,9 @@ class RegistrationRequest(Strict):
     pull_note: notes.PullNote | None = None
     """For a `pull.note` or `pull.note_list` that passed the local checks: the pull request, and for a note its class
     and head (ADR-2925, `agent_hub.records.notes`)."""
+    ci_rerun: ci_operations.CiRerun | None = None
+    """For a `ci.rerun` that passed the local checks: the pull request, its head and the checks that run again (ADR-889,
+    `agent_hub.cistart.operations`)."""
     pull_page: pullpage.PullPageFacts | None = None
     """For a `github.create_pull_request` or a `github.update_pull_request` that changes the text and passed the local
     checks, only from a runner of PR-2279: the repository in plaintext, whose page address the hub answers while its
@@ -526,8 +531,9 @@ class RegistrationRequest(Strict):
         """The error code comes exactly with `local_check: "rejected"` (the contract's `oneOf`); `label_ci` and
         `review_once` only with `local_check: "passed"` (the contract's `oneOf`); `mac_booking` only with a
         `mac.request` that passed; `dispatch_pull` only with a `github.workflow_dispatch` that passed; `task_capture`
-        only with a `task.capture` that passed; `pull_note` only with a `pull.*` type that passed; `handover`,
-        `boot_key` and `boot_sig` together, and only with `local_check: "passed"`."""
+        only with a `task.capture` that passed; `pull_note` only with a `pull.*` type that passed; `ci_rerun` only
+        with a `ci.rerun` that passed; `handover`, `boot_key` and `boot_sig` together, and only with
+        `local_check: "passed"`."""
         if (self.local_check == "rejected") != (self.error_code is not None):
             raise HubError("request_invalid", detail={"pointers": ["/error_code"]})
         if self.label_ci is not None and self.local_check != "passed":
@@ -553,6 +559,7 @@ class RegistrationRequest(Strict):
             ("rerun_target", self.rerun_target, frozenset({rerun.TYPE})),
             ("task_capture", self.task_capture, frozenset({TASK_CAPTURE})),
             ("pull_note", self.pull_note, notes.TYPES),
+            ("ci_rerun", self.ci_rerun, frozenset({ci_operations.TYPE})),
             ("pull_page", self.pull_page, pullpage.TYPES),
         ):
             if given is not None and (self.local_check != "passed" or self.type not in types):
@@ -796,12 +803,17 @@ def _executor(connection: Connection, operation: UUID) -> UUID | None:
 
 
 def _captured_again(
-    connection: Connection, request: RegistrationRequest, session: _Session, *, accepted: bool, switches: Switches
+    connection: Connection,
+    request: RegistrationRequest,
+    session: _Session,
+    *,
+    accepted: bool,
+    switches: Switches,
 ) -> dict[str, Any]:
     """`_replay`: the task a repeated `person.request` captured (`request_task_id`), the target of a repeated
     `task.capture` (`capture`, `agent_hub.tasks.repairs.replayed`), or the note of a repeated `pull.note` and the notes
-    as of now of a repeated `pull.note_list` (`note`, `agent_hub.records.notes`); nothing for every other
-    registration."""
+    as of now of a repeated `pull.note_list` (`note`, `agent_hub.records.notes`), nothing for every
+    other registration."""
     operation = UUID(request.operation_id)
     if request.type in notes.TYPES:
         if not accepted or request.pull_note is None:
@@ -910,7 +922,10 @@ def _replay(
         request=request,
     )
     body.update(compat.refusal_field(decision[1], request, knows=knows))
-    body.update(_captured_again(connection, request, session, accepted=decision[0] == "accepted", switches=switches))
+    accepted = decision[0] == "accepted"
+    body.update(_captured_again(connection, request, session, accepted=accepted, switches=switches))
+    # ADR-889: the start of a repeated `ci.rerun` as it stands now; nothing is ordered again
+    body.update(ci_operations.again(connection, request.type, session.wg_id, operation, now, accepted=accepted))
     executor = _executor(connection, operation)
     if executor is not None:
         body["executor_id"] = str(executor)
@@ -1128,7 +1143,8 @@ def _person_refusal(
     is `denied` `rights_denied` - only a person drops a to-do (`agent_hub.records.operations.refusal`); a `task.capture`
     without its entry, for a target it may not name or beyond the bound of its task is refused by
     `agent_hub.tasks.repairs.refusal`, which judges the `entry` the registration read once, and a `pull.note` or
-    `pull.note_list` without its pull request or for one the hub keeps no row of by `agent_hub.records.notes.refusal`.
+    `pull.note_list` without its pull request or for one the hub keeps no row of by `agent_hub.records.notes.refusal`;
+    a `ci.rerun` without its field is `rejected` `params_invalid` (`agent_hub.cistart.operations.refusal`).
     """
     if request.type in HUMAN_TYPES:
         return "rejected", QUESTION_REFUSED
@@ -1142,7 +1158,7 @@ def _person_refusal(
         return repairs.refusal(connection, request.task_capture, entry, task)
     if request.type in notes.TYPES:
         return notes.refusal(connection, request.type, request.pull_note, task, switches)
-    return None
+    return ci_operations.refusal(request.type, request.ci_rerun)
 
 
 def _answer_capture(
@@ -2089,6 +2105,11 @@ def _answer_work(
     if decided.accepted:
         _answer_todo(connection, outcome, request, task, decided.todo, switches=switches)
         _answer_note(connection, outcome, request, task, parent=decided.parent, now=now, switches=switches)
+        if request.ci_rerun is not None:
+            # ADR-889: the start of the named checks is stored, or refused with its reason
+            outcome.body[ci_operations.ANSWER] = ci_operations.order(
+                connection, task, request.ci_rerun, operation=decided.operation, session=decided.parent.id, now=now
+            )
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
