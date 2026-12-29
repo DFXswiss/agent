@@ -13,8 +13,8 @@ requests of the hub's own pass on 1,000 heads:
 - `owners.CORE` and `owners.ADMIN_OR_OWNER` where they sit: `holds.FACTS` in `hubfacts._KEPT_MANY`, `mergerules.FACT`
   and `ADMIN_OR_OWNER` in `reads._ROWS` (a report of 100 links) and the question of `prflow.ready._by_admin`;
 - the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
-- with `PUSHES` published heads on the branch of every finished pull request and the open writes of `owners.OPEN_MAX`
-  tasks (`HEADS`, ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_FREE` in them, and by themselves
+- with `PUSHES` published heads on the branch of every finished pull request and `owners.OPEN_MAX` open writes of as
+  many tasks (`HEADS`, ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_FREE` in them, and by themselves
   `owners.holds`, `merging.requests.owner_hold`, `heads.published` and `heads.attributed` (`heads_of`).
 
 The maximum, 99th percentile and median are printed only as an aid for reports; every call is asserted below 100 ms
@@ -80,14 +80,13 @@ SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.re
   %(now)s - make_interval(mins => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, open, at)
-SELECT {V7}, %(org)s, t.task_id, true, %(now)s - make_interval(secs => a)
-FROM (SELECT DISTINCT task_id FROM hub.core_pull_task WHERE org_id = %(org)s ORDER BY task_id
-  LIMIT {owners.OPEN_MAX}) t
-CROSS JOIN generate_series(1, 100) a
+SELECT {V7}, %(org)s, t.task_id, true, %(now)s - make_interval(secs => t.n)
+FROM (SELECT task_id, row_number() OVER (ORDER BY task_id) AS n FROM (SELECT DISTINCT task_id
+  FROM hub.core_pull_task WHERE org_id = %(org)s ORDER BY task_id LIMIT {owners.OPEN_MAX}) d) t
 """
 """The heads the owners' tasks published (ADR-695, addendum of 2026-12-29): `PUSHES` on the branch of every finished
-pull request, one of them its head, and 100 open writes of each of `owners.OPEN_MAX` tasks within the window, the most
-`owners.HEAD_FREE` asks one by one (each distinct task once)."""
+pull request, one of them its head, and an open write of each of `owners.OPEN_MAX` tasks within the window, the most
+`owners.HEAD_FREE` asks one by one (each of another task, so each is asked)."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -132,6 +131,7 @@ def selections(hub: Any, now: Any, name: str, measured: dict[str, list[float]], 
 def heads_of(
     owner: psycopg.Connection[Any],
     connection: psycopg.Connection[Any],
+    *,
     org: UUID,
     scene_: Any,
     one: tuple[UUID, int, Any],
@@ -244,7 +244,7 @@ def test_the_statements_of_the_merge_owners_stay_below_100_ms(
                 owners.put(connection, org_id, UUID(str(scene_.admin.id)), person, now=now)
 
         measured["owners.put, an end rolled back"] = timed(saved)
-        heads_of(owner, connection, org_id, scene_, one, now, measured)
+        heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {

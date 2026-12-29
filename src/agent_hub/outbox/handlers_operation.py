@@ -13,8 +13,8 @@ operation (`ref` = operation), which the runner sends earlier in the outbox.
 
 Effects: the operation row (`state`, `error_code`, `retryable`, `result_event_id`; `started_at` = receive time of
 `executing`, `finished_at` = receive time of a final state), an `operation_transition` row (`at` = device clock,
-`by_id` = device), the release of the operation's dedupe slot on `failed` and `expired` (02-data-model.md section 2.5), on `succeeded`
-of a push or rebase the head it published or an open row (`written`, `agent_hub.automerge.heads`),
+`by_id` = device), the release of the operation's dedupe slot on `failed` and `expired` (02-data-model.md section
+2.5), on `succeeded` of a push or rebase the head it published or an open row (`written`, `agent_hub.automerge.heads`),
 the audit row `operation.<state>` (actor: the operation's session as `main_agent`/`subagent` on behalf of the
 operation's stored `triggered_by` while it names an active member of the org, else nobody - `steps.on_behalf_of`,
 ADR-095 section 4, ADR-636; `device_id` the device; with the operation's `github_identity` and `triggered_by`), the

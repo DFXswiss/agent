@@ -80,6 +80,16 @@ def pushed(ops: Ops, session: str, **step: Any) -> str:
     return operation
 
 
+def opened_at_the_write(checkpoints: Checkpoints) -> None:
+    """The scene's pull request was opened when the hub received the write: the hub keeps both by its own clock, which
+    is the test's clock for the write and the database's for the scene's pull request."""
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET created_at = (SELECT max(at) FROM hub.core_head_write)"
+        " WHERE number = %s AND EXISTS (SELECT 1 FROM hub.core_head_write)",
+        NUMBER,
+    )
+
+
 def by(checkpoints: Checkpoints, session: str, who: str) -> None:
     """The session's task belongs to a member (the scene's reader) or to the merge owner."""
     person = checkpoints.scene.reader.id if who == "member" else creator(checkpoints)
@@ -119,6 +129,7 @@ def test_a_push_through_the_platform_counts_before_any_involvement_row(
         "elsewhere": {},
     }[written]
     pushed(ops, session, written=body)
+    opened_at_the_write(checkpoints)
     by(checkpoints, session, who)
     assert head_rows(checkpoints) == ([] if written == "elsewhere" else [(False, branch, body["head_sha"])])
     assert checkpoints.outbox.desk.rows("SELECT 1 FROM hub.core_pull_task WHERE role = 'pushed'") == []
@@ -126,13 +137,16 @@ def test_a_push_through_the_platform_counts_before_any_involvement_row(
     assert requests(checkpoints) == merged
 
 
-def test_a_write_that_names_no_head_holds_until_its_involvement_attributes_it(checkpoints: Checkpoints, ops: Ops) -> None:
+def test_a_write_that_names_no_head_holds_until_its_involvement_attributes_it(
+    checkpoints: Checkpoints, ops: Ops
+) -> None:
     """A runner from before names no `written`: the hub cannot know which pull request the member's push changed, so the
     owner's pull request falls back to the rules of everybody else (`protected_path`). The involvement row that then
     names another pull request ends the open write, and the hub decides again by itself - without a new process."""
     owners_pull(checkpoints)
     _task, session = checkpoints.outbox.session()
     operation = pushed(ops, session)
+    opened_at_the_write(checkpoints)
     by(checkpoints, session, "member")
     assert head_rows(checkpoints) == [(True, None, None)]
     assert hub_pass(checkpoints) == 0
@@ -146,6 +160,7 @@ def test_the_owners_own_write_without_a_head_holds_nothing(checkpoints: Checkpoi
     owners_pull(checkpoints)
     _task, session = checkpoints.outbox.session()
     pushed(ops, session)
+    opened_at_the_write(checkpoints)
     by(checkpoints, session, "owner")
     assert head_rows(checkpoints) == [(True, None, None)]
     assert hub_pass(checkpoints) == 1
@@ -174,18 +189,19 @@ def test_an_open_write_holds_only_pull_requests_opened_within_the_window_after_i
 
 
 @pytest.mark.parametrize(("count", "merged"), [(owners.OPEN_MAX, 1), (owners.OPEN_MAX + 1, 0)])
-def test_more_tasks_with_open_writes_than_the_hub_asks_hold_the_exemption(
+def test_more_open_writes_than_the_hub_asks_hold_the_exemption(
     checkpoints: Checkpoints, count: int, merged: int
 ) -> None:
-    """Open writes of the owner's own tasks hold nothing, as long as the hub can ask each task within the bound of the
-    statement (`owners.OPEN_MAX`); beyond it, it cannot tell, and the rules of everybody else hold."""
+    """Open writes of the owner's own task hold nothing, as long as the hub can read each of them within the bound of
+    the statement (`owners.OPEN_MAX`), also many of one task; beyond it, it cannot tell, and the rules of everybody else
+    hold."""
     owners_pull(checkpoints)
     desk = checkpoints.outbox.desk
     assert f"count(*) <= {owners.OPEN_MAX} " in owners.HEAD_FREE
     assert f" LIMIT {owners.OPEN_MAX + 1}) o)" in owners.HEAD_FREE
+    task, _session = checkpoints.outbox.session()
+    desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", creator(checkpoints), task)
     for _ in range(count):
-        task, _session = checkpoints.outbox.session()
-        desk.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", creator(checkpoints), task)
         desk.execute(
             "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, open, at)"
             " VALUES (gen_random_uuid(), %s, %s, true, now())",
@@ -299,7 +315,7 @@ def revoke(checkpoints: Checkpoints, how: str) -> None:
     or a member's push to its head is published (the row `heads.published` writes)."""
     desk = checkpoints.outbox.desk
     if how == "ended":
-        desk.execute("UPDATE hub.org_merge_owner SET ended_at = now() WHERE person_id = %s", creator(checkpoints))
+        desk.execute("UPDATE hub.org_merge_owner SET ended_at = set_at WHERE person_id = %s", creator(checkpoints))
     elif how == "demoted":
         desk.execute("UPDATE hub.org_member SET role = 'member' WHERE principal_id = %s", creator(checkpoints))
     else:
@@ -337,12 +353,14 @@ def test_a_revocation_during_the_assessment_is_never_written(checkpoints: Checkp
     assert writer.calls == []
     assert request_row(checkpoints) == ("queued", "owner_changed", False)
     run(checkpoints, Engine(refuse=("protected_path",)), writer)  # assessed again under everybody's rules
-    assert request_row(checkpoints) == ("refused", "protected_path", False)
+    assert request_row(checkpoints) == ("refused", executor.FAILED, False)  # its blocker: `protected_path`
     assert writer.calls == []
 
 
 @pytest.mark.parametrize("revoked", [True, False])
-def test_a_queued_request_on_a_revoked_exemption_leaves_the_merge_queue(checkpoints: Checkpoints, revoked: bool) -> None:
+def test_a_queued_request_on_a_revoked_exemption_leaves_the_merge_queue(
+    checkpoints: Checkpoints, revoked: bool
+) -> None:
     """A request GitHub holds in the merge queue rests on the exemption it was enqueued with (`owner_exempt`): each look
     asks it again and takes the request out when it no longer holds; while it holds, the request stays."""
     handed(checkpoints)

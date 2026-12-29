@@ -416,8 +416,8 @@ class VmStateBody(Strict):
 
 class WrittenHead(Strict):
     """The head a succeeded `github.push` or `github.rebase` published on a listed core repository of the core
-    organization (`agent_hub.automerge.heads`): the repository, the branch and the head, in the clear as the device names
-    a pull request of such a repository in its involvement rows (ADR-1137 section 6)."""
+    organization (`agent_hub.automerge.heads`): the repository, the branch and the head, in the clear as the device
+    names a pull request of such a repository in its involvement rows (ADR-1137 section 6)."""
 
     repo: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$")]
     branch: Annotated[str, StringConstraints(min_length=1, max_length=255)]

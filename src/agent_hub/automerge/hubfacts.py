@@ -176,7 +176,7 @@ from collections.abc import Awaitable, Callable, Collection, Iterable, Iterator,
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
-from typing import Any, cast
+from typing import Any, LiteralString, cast
 from uuid import UUID
 
 import psycopg
@@ -3589,6 +3589,11 @@ _KEPT_MANY_RECORDED = (
 """`_KEPT_MANY` with the review columns of each pull request, the classes their records confirm and the time of the
 Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), read only while the switch
 `records_decide` is on."""
+KEPT_NO_JIT: LiteralString = "SELECT pg_catalog.set_config('jit', 'off', true)"
+"""`kept_many` reads without JIT compilation, local to the caller's transaction (as
+`agent_hub.automerge.hubdecide.NO_JIT`): since the probes of `owners.HEAD_FREE` in `holds.FACTS` (ADR-695, addendum of
+2026-12-29) the estimate of a report of 100 links passes `jit_above_cost`, and compiling took 330 to 365 ms of each call
+that PostgreSQL planned with its values, the read itself 44 to 52 ms (the measuring run of #4172)."""
 
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
@@ -3642,6 +3647,7 @@ def kept_many(
     wanted = list(dict.fromkeys(keys))
     if not wanted:
         return {}
+    connection.execute(KEPT_NO_JIT)
     rows = connection.execute(
         _KEPT_MANY_RECORDED if records else _KEPT_MANY,
         {

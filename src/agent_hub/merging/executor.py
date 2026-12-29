@@ -354,8 +354,8 @@ _EXEMPT_SET = "owner_exempt = %s"
 def _owner_gone(connection: Connection, row: tuple[Any, ...], owned: bool | None) -> bool:
     """Whether the request used a merge owner's exemption - `owned` from the assessment in hand, else (None) the
     request's `owner_exempt` of its write - and that person's authority no longer holds its pull request now
-    (`owners.holds`: an ended merge owner, a person who is no admin any more, a head written by somebody else). One probe
-    of the primary key, then the owner's fact by the keys of the pull request only for such a request."""
+    (`owners.holds`: an ended merge owner, a person who is no admin any more, a head written by somebody else). One
+    probe of the primary key, then the owner's fact by the keys of the pull request only for such a request."""
     if owned is None:
         found = connection.execute(_EXEMPT, (row[ID],)).fetchone()
         owned = found is not None and found[0] is True

@@ -7384,7 +7384,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A runner that announced `model.access_order` sends the item, only to a hub with `subscriptions.api >= 6`; a new order is announced with the hint `reconcile`
 - `item_kind`: `operation_transition`
   - Body: `{operation_id,state:"executing"|"succeeded"|"failed"|"expired",error_code?,retryable?,result_event_id?,written?,at}`
-    `written` (only with `succeeded`, of a `github.push` or `github.rebase`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha}`, the head the write published on a listed core repository of the core organization, or `{}` for any other repository or a rebase that moved nothing; left out while the runner has not read the hub's list of core repositories yet (`agent_runner.contexts.involvement.written`); never null
+    `written` (only with `succeeded`, of a `github.push` or `github.rebase`; ADR-695 addendum of 2026-12-29): `{repo,branch,head_sha}`, the head published on a listed core repository, or `{}` for another repository or a rebase that moved nothing; left out until the runner has read the hub's list of core repositories (`agent_runner.contexts.involvement.written`); never null
   - Effect: operation row + transition + dedupe slot release on failure; on `succeeded` of a push or rebase a row of `core_head_write` (`agent_hub.automerge.heads`): the head, nothing for `{}`, an open row without `written`, which the operation's involvement row ends
 - `item_kind`: `usage`
   - Body: `{session_id,delta:{requests,input_tokens,…,cost_micro_usd},cost_basis,context_used_tokens,context_window_tokens,last_provider,model?,access_origin?,at?,triggered_by?,subscription_id?,subscription_unknown?}`

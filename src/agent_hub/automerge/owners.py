@@ -127,10 +127,10 @@ def _owner_task(task: LiteralString) -> LiteralString:
     )
 
 
-OPEN_MAX = 20
-"""The most tasks with an open write in an organization's window (`HEAD_FREE`) the hub asks one by one whose they are;
-with more, it cannot tell them apart within the bound of a statement (ADR-1191), and the exemption does not hold
-(`tests/platform/fixed_limits.json`)."""
+OPEN_MAX = 10
+"""The most open writes in an organization's window (`HEAD_FREE`) the hub asks one by one whose task they are; with
+more, it cannot read them all within the bound of a statement for every pull request it decides (ADR-1191), and the
+exemption does not hold (`tests/platform/fixed_limits.json`)."""
 HEAD_FREE: LiteralString = (
     "(SELECT NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT hw.task_id FROM hub.core_head_write hw"
     " WHERE hw.repo_id = c.repo_id AND hw.branch = c.head AND hw.at >= c.created_at - "
@@ -140,12 +140,12 @@ HEAD_FREE: LiteralString = (
     + ") AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT hh.task_id FROM hub.core_head_write hh"
     " WHERE hh.repo_id = c.repo_id AND hh.head_sha = c.head_sha AND NOT hh.open) h WHERE NOT "
     + _owner_task("h.task_id")
-    + ") AND (SELECT count(*) <= 20 AND COALESCE(bool_and("  # `OPEN_MAX`
+    + ") AND (SELECT count(*) <= 10 AND COALESCE(bool_and("  # `OPEN_MAX`
     + _owner_task("o.task_id")
-    + "), true) FROM (SELECT DISTINCT ho.task_id FROM hub.core_head_write ho WHERE ho.org_id = c.org_id AND ho.open"
+    + "), true) FROM (SELECT ho.task_id FROM hub.core_head_write ho WHERE ho.org_id = c.org_id AND ho.open"
     " AND ho.at >= c.created_at - "
     + RESOLVE_WINDOW
-    + " LIMIT 21) o) FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"  # `OPEN_MAX` + 1
+    + " LIMIT 11) o) FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"  # `OPEN_MAX` + 1
 )
 """The heads of the core pull request `p` (with `org_id`, `repo_id` and `number`; its row `c` by the unique key
 `(repo_id, number)`, so a caller's narrower projection of the row serves) are known to be no write of anybody else
@@ -153,9 +153,10 @@ HEAD_FREE: LiteralString = (
 published a head on its branch since `RESOLVE_WINDOW` before it was opened, nor its current head, and no such write of
 the organization from that time on is still open - a device that names no head (an older runner) leaves the hub unable
 to know which pull request it changed, so the exemption waits until its involvement row attributes it; with more than
-`OPEN_MAX` tasks of such open writes it waits as well. Three ranges of the partial indexes `core_head_write_branch`,
-`core_head_write_head` and `core_head_write_open`, which carry the task, so many writes of one task are asked once:
-each distinct task by the keys of `_TASK`."""
+`OPEN_MAX` such open writes it waits as well. Three ranges of the partial indexes `core_head_write_branch`,
+`core_head_write_head` and `core_head_write_open`, which carry the task: on the branch and the head many writes of one
+task are asked once, each distinct task by the keys of `_TASK`; of the open writes at most `OPEN_MAX` + 1 entries are
+read, each asked by those keys."""
 CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK
@@ -214,9 +215,7 @@ again once (`agent_hub.records.outside_merge.BUILD_DUE`); one held after it, a f
 with that person."""
 
 _LIVE: LiteralString = (
-    "SELECT "
-    + CORE
-    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    "SELECT " + CORE + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
 """Whether the core pull request `repo` `number` of the organization `org` is such a person's now (`CORE`): the

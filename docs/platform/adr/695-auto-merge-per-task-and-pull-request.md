@@ -858,7 +858,7 @@ A head of a listed core repository of the core organization gets a row with the 
 A transition without `written` - a runner from before, or one that has not read the hub's list of core repositories yet - gets an `open` row: the hub cannot know which pull request the write changed.
 An open row ends when the operation's involvement row attributes the write; the hub then decides the waiting pull requests again at once (`hubdecide.again`).
 The exemption holds only while no task of anybody else published a head on the pull request's branch since two days before it was opened, nor its current head, and no such write of the organization from that time on is still open.
-More than `owners.OPEN_MAX` (20) tasks with open writes in that window are more than one statement asks one by one within 100 ms, so the exemption does not hold then either.
+More than `owners.OPEN_MAX` (10) open writes in that window are more than one statement reads for every pull request it decides within 100 ms, so the exemption does not hold then either.
 An open write of a runner from before whose push named no pull request stays open; it holds only pull requests opened up to two days after it, and only under the rules of everybody else.
 A push directly on GitHub, outside the platform, still writes no row, as the addendum of 2026-12-28 says.
 

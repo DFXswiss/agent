@@ -473,7 +473,7 @@ def test_a_request_waits_quietly_for_the_build_of_the_switch(records: bool, monk
 
 
 class Links:
-    """A connection whose one statement (`hubfacts._KEPT_MANY_RECORDED`) finds `rows`."""
+    """A connection whose read (`hubfacts._KEPT_MANY_RECORDED`, after `hubfacts.KEPT_NO_JIT`) finds `rows`."""
 
     def __init__(self, rows: list[tuple[Any, ...]]) -> None:
         self.rows = rows
