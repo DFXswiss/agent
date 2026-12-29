@@ -30,7 +30,7 @@ import pytest
 
 from agent_cli.pg import PgError, _bin, create_database, drop_database, ensure_cluster, stop_cluster
 from agent_runner import taskkeys
-from agent_runner.contexts import offload
+from agent_runner.contexts import involvement, offload
 from agent_runner.encoding import b64u_encode
 from agent_runner.github import review_records
 from agent_runner.host import Account, Host
@@ -341,6 +341,15 @@ def _records_switch_off() -> Iterator[None]:
     review_records.PUBLISHED[0] = False
     yield
     review_records.PUBLISHED[0] = False
+
+
+@pytest.fixture(autouse=True)
+def _no_core_list_read() -> Iterator[None]:
+    """`agent_runner.contexts.involvement.LAST_CORE` is process state: every test starts as a process that has read no
+    list of the hub yet, so a succeeded push names no `written` unless the test reads the list itself."""
+    involvement.LAST_CORE.clear()
+    yield
+    involvement.LAST_CORE.clear()
 
 
 @pytest.fixture(autouse=True)

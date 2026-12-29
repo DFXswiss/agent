@@ -967,6 +967,7 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
     if head is not None and not outside.on(context.config.features):
         pull = head = None  # switched off since the device read `all_repositories`: the row stays opaque, as before
     counted = contained.on(context.config.features)
+    freed: list[bool] = []
     replayed = await _device_work(
         context,
         principal,
@@ -987,9 +988,12 @@ async def post_pr_involvement(context: Context, principal: ActiveDevice, body: I
             aliases=aliases,
             head=head,
             count_contained=counted,
+            freed=freed,
         ),
     )
     effects.flush()  # the frames of a link the row made (`store.new_link`)
+    if freed:  # after the commit: an open head that held a merge owner's pull request ended (`automerge.heads`)
+        hubdecide.again(every=True)
     return {"replayed": replayed}
 
 

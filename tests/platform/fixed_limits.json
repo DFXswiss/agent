@@ -2897,6 +2897,7 @@
    "UNLINKED_ASKED_LIMIT": "size"
   },
   "src/agent_hub/automerge/owners.py": {
+   "OPEN_MAX": "size",
    "OWNERS_MAX": "setting"
   },
   "src/agent_hub/automerge/unlinked.py": {

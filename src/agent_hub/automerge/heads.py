@@ -7,12 +7,13 @@ then the head a task of somebody else wrote would still count as the merge owner
 repository, branch and head when the operation succeeds, with its `succeeded` transition (`written`), and the hub keeps
 it here in the same transaction as the operation's end (`published`):
 
-- `{repo, branch, head_sha}` for a listed coordinated core repository of the operation's organization: a row with the
+- `{repo, branch, head_sha}` for a listed core repository of the operation's organization: a row with the
   repository's ID, the branch and the head;
 - `{}` (the write named no listed core repository, or a rebase found the branch up to date): no row;
 - no `written` at all (a runner from before this change, or one that has no list of the hub yet): an `open` row, since
   the hub cannot know which pull request the write changed. It ends with the operation's involvement row
-  (`attributed`, called by `agent_hub.contexts.involvement.register`), which attributes the write as before.
+  (`attributed`, called by `agent_hub.contexts.involvement.register`), which attributes the write as before; the
+  route then has auto-merge decide the waiting pull requests again at once (`hubdecide.again`).
 
 A repository the device names that is not such a repository of the organization (the hub unlisted it meanwhile) gets no
 row: no merge owner's exemption is decided there. Only `github.push` and `github.rebase` move a branch (`WRITES`); a
@@ -30,10 +31,10 @@ import psycopg
 Connection = psycopg.Connection[Any]
 WRITES = frozenset({"github.push", "github.rebase"})
 """The operation types that move a branch (`agent_runner.contexts.involvement.BRANCHED`)."""
-_REPO = (
-    "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated"
-)
-"""The listed coordinated core repository of the name, by `core_repo_listed_name`."""
+_REPO = "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL"
+"""The listed core repository of the name, by `core_repo_listed_name`: also one the hub reads only for the overview
+(not `coordinated`), so a repository that is coordinated later still knows who wrote its branches
+(`tests/platform/hub/pulls/test_coordinated_reads.py`, `READER`)."""
 _HEAD = (
     "INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, open, at)"
     " VALUES (%s, %s, %s, %s, %s, %s, false, %s) ON CONFLICT (operation_id) DO NOTHING"
@@ -72,6 +73,7 @@ def published(
         connection.execute(_HEAD, (operation, org, task, found[0], written.branch, written.head_sha, at))
 
 
-def attributed(connection: Connection, operation: UUID | str) -> None:
-    """The involvement row of `operation` attributes the write: its open row, if any, ends (module docstring)."""
-    connection.execute(_ATTRIBUTED, (operation,))
+def attributed(connection: Connection, operation: UUID | str) -> bool:
+    """The involvement row of `operation` attributes the write: its open row, if any, ends (module docstring). Whether
+    one ended: then a pull request it held may pass now, and the caller has auto-merge decide again after its commit."""
+    return connection.execute(_ATTRIBUTED, (operation,)).rowcount > 0

@@ -692,3 +692,52 @@ def test_a_replayed_registration_is_done(rig: Rig) -> None:
         assert await states(ck) == {first: "done"}
 
     run(rig, body)
+
+
+# --- the head of a write (ADR-695, addendum of 2026-12-29) ---
+
+HEAD = "c" * 40
+CORE: involvement.Core = (ORG, frozenset({REPO.lower(), "owner/reached"}), False, frozenset({"owner/reached"}))
+TIED = {"repo": REPO, "branch": BRANCH}
+
+
+@pytest.mark.parametrize(
+    ("kind", "org", "params", "result", "expected"),
+    [
+        ("github.push", ORG, TIED, {"sha": HEAD}, TIED),
+        ("github.push", ORG, {**TIED, "commit_sha": HEAD}, {}, TIED),
+        ("github.rebase", ORG, {"branch": BRANCH}, {"upstream": REPO, "new_sha": HEAD}, TIED),
+        ("github.rebase", ORG, {"branch": BRANCH}, {"up_to_date": True}, {}),
+        ("github.push", ORG, {"repo": "owner/elsewhere", "branch": BRANCH}, {"sha": HEAD}, {}),
+        ("github.push", ORG, {"repo": "owner/reached", "branch": BRANCH}, {"sha": HEAD}, {}),
+        ("github.push", OTHER_ORG, TIED, {"sha": HEAD}, {}),
+        ("github.push", ORG, {"repo": REPO}, {"sha": HEAD}, None),  # nothing to tie: the hub keeps it open
+        ("github.push", ORG, TIED, {"sha": "not-a-sha"}, None),
+        ("github.merge_base", ORG, {"repo": REPO, "number": 544}, {}, None),
+    ],
+)
+def test_a_write_names_its_head_for_a_listed_core_repository(
+    kind: str, org: str, params: dict[str, Any], result: dict[str, Any], expected: dict[str, str] | None
+) -> None:
+    """`written` of the `succeeded` transition (`involvement.written`): the head for a listed core repository of the
+    core organization, `{}` for any other repository or a rebase that moved nothing, nothing it could not tie."""
+    involvement.LAST_CORE[:] = [CORE]
+    found = involvement.written(kind, org, params, result)
+    assert found == (expected if not expected else {**expected, "head_sha": HEAD})
+
+
+def test_without_the_hubs_list_a_write_names_no_head() -> None:
+    """A process that has read no list of the hub yet leaves `written` out, so the hub keeps the write open until its
+    involvement row attributes it."""
+    assert involvement.LAST_CORE == []
+    assert involvement.written("github.push", ORG, {"repo": REPO, "branch": BRANCH}, {"sha": HEAD}) is None
+
+
+def test_a_round_keeps_the_hubs_list_for_the_heads(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        await op(ck, "github.comment", pull(body="x"))
+        assert await involvement.round(ck.contexts) == 1
+        assert len(involvement.LAST_CORE) == 1
+
+    run(rig, body)

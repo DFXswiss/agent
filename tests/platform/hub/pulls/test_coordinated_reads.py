@@ -38,6 +38,9 @@ READER = {
     "personwaits.py": "the end of a pull request's wait for a person: the migration filled it for every listed"
     " repository and the situation of a task names it there, so a person's setting ends it in an overview-only one"
     " too (ADR-1517 section 8)",
+    "automerge/heads.py": "the heads the platform's writes published (ADR-695, addendum of 2026-12-29): kept for every"
+    " listed repository, also an overview-only one, so one that is coordinated later still knows who wrote its"
+    " branches; the merge owner's exemption that reads them asks `coordinated` itself (`owners.holds`)",
 }
 """The modules that take every listed repository on purpose, with their reason."""
 

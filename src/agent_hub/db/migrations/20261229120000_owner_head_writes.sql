@@ -29,9 +29,9 @@ CREATE TABLE hub.core_head_write (
   CHECK (open = (repo_id IS NULL))
 );
 
-CREATE INDEX core_head_write_branch ON hub.core_head_write (repo_id, branch, at) WHERE NOT open;
-CREATE INDEX core_head_write_head ON hub.core_head_write (repo_id, head_sha) WHERE NOT open;
-CREATE INDEX core_head_write_open ON hub.core_head_write (org_id, at) WHERE open;
+CREATE INDEX core_head_write_branch ON hub.core_head_write (repo_id, branch, at) INCLUDE (task_id) WHERE NOT open;
+CREATE INDEX core_head_write_head ON hub.core_head_write (repo_id, head_sha) INCLUDE (task_id) WHERE NOT open;
+CREATE INDEX core_head_write_open ON hub.core_head_write (org_id, at) INCLUDE (task_id) WHERE open;
 
 CREATE TRIGGER core_head_write_history AFTER UPDATE OR DELETE ON hub.core_head_write
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'operation_id', '', '', '');

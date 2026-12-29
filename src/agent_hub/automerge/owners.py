@@ -127,23 +127,35 @@ def _owner_task(task: LiteralString) -> LiteralString:
     )
 
 
+OPEN_MAX = 20
+"""The most tasks with an open write in an organization's window (`HEAD_FREE`) the hub asks one by one whose they are;
+with more, it cannot tell them apart within the bound of a statement (ADR-1191), and the exemption does not hold
+(`tests/platform/fixed_limits.json`)."""
 HEAD_FREE: LiteralString = (
-    "(SELECT NOT EXISTS (SELECT 1 FROM hub.core_head_write hw WHERE hw.repo_id = c.repo_id AND hw.branch = c.head"
-    " AND hw.at >= c.created_at - " + RESOLVE_WINDOW + " AND NOT hw.open AND NOT " + _owner_task("hw.task_id") + ")"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_head_write hh WHERE hh.repo_id = c.repo_id AND hh.head_sha = c.head_sha"
-    " AND NOT hh.open AND NOT " + _owner_task("hh.task_id") + ")"
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_head_write ho WHERE ho.org_id = c.org_id AND ho.open"
-    " AND ho.at >= c.created_at - " + RESOLVE_WINDOW + " AND NOT " + _owner_task("ho.task_id") + ")"
-    " FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"
+    "(SELECT NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT hw.task_id FROM hub.core_head_write hw"
+    " WHERE hw.repo_id = c.repo_id AND hw.branch = c.head AND hw.at >= c.created_at - "
+    + RESOLVE_WINDOW
+    + " AND NOT hw.open) w WHERE NOT "
+    + _owner_task("w.task_id")
+    + ") AND NOT EXISTS (SELECT 1 FROM (SELECT DISTINCT hh.task_id FROM hub.core_head_write hh"
+    " WHERE hh.repo_id = c.repo_id AND hh.head_sha = c.head_sha AND NOT hh.open) h WHERE NOT "
+    + _owner_task("h.task_id")
+    + ") AND (SELECT count(*) <= 20 AND COALESCE(bool_and("  # `OPEN_MAX`
+    + _owner_task("o.task_id")
+    + "), true) FROM (SELECT DISTINCT ho.task_id FROM hub.core_head_write ho WHERE ho.org_id = c.org_id AND ho.open"
+    " AND ho.at >= c.created_at - "
+    + RESOLVE_WINDOW
+    + " LIMIT 21) o) FROM hub.core_pull c WHERE c.repo_id = p.repo_id AND c.number = p.number)"  # `OPEN_MAX` + 1
 )
 """The heads of the core pull request `p` (with `org_id`, `repo_id` and `number`; its row `c` by the unique key
 `(repo_id, number)`, so a caller's narrower projection of the row serves) are known to be no write of anybody else
 (module docstring, "Written by somebody else"; `agent_hub.automerge.heads`): no push or rebase of a task of anybody else
 published a head on its branch since `RESOLVE_WINDOW` before it was opened, nor its current head, and no such write of
 the organization from that time on is still open - a device that names no head (an older runner) leaves the hub unable
-to know which pull request it changed, so the exemption waits until its involvement row attributes it. Three ranges of
-the partial indexes `core_head_write_branch`, `core_head_write_head` and `core_head_write_open`, each row's task by the
-keys of `_TASK`."""
+to know which pull request it changed, so the exemption waits until its involvement row attributes it; with more than
+`OPEN_MAX` tasks of such open writes it waits as well. Three ranges of the partial indexes `core_head_write_branch`,
+`core_head_write_head` and `core_head_write_open`, which carry the task, so many writes of one task are asked once:
+each distinct task by the keys of `_TASK`."""
 CORE: LiteralString = (
     "((SELECT CASE WHEN COALESCE(bool_or(by.created), false) THEN bool_and("
     + _TASK

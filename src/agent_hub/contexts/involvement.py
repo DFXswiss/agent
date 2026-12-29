@@ -14,8 +14,9 @@ retries while the operation's registration or its last transition is still on it
 session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
 row takes the operation's ID, the session's task and the hub's time of the operation's end. The same row again - also
 sealed anew, as a retry does; the stored body stays - is `replayed`; the operation's ID with another tag or role is
-`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A row and its replay end the open head of the operation that its
-`succeeded` transition left (`agent_hub.automerge.heads.attributed`, ADR-695 addendum of 2026-12-29). A new row of
+`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A row and its replay end the
+open head of the operation that its `succeeded` transition left (`agent_hub.automerge.heads.attributed`, ADR-695
+addendum of 2026-12-29; `freed`). A new row of
 `github.create_pull_request` or `github.merge_base` (`LINKING`) for a tag no link names yet links it to the session's
 task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
 amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is. For a core repository (ADR-1137
@@ -183,8 +184,11 @@ def register(
     aliases: Sequence[tuple[int, str]] = (),
     head: str | None = None,
     count_contained: bool = False,
+    freed: list[bool] | None = None,
 ) -> bool:
-    """Store a device's row (module docstring); True for a replay. `count_contained` (switch `task_todos` on): a new
+    """Store a device's row (module docstring); True for a replay. `freed` gets True when the row ended an open head
+    (`heads.attributed`), so the route has auto-merge decide again after the commit. `count_contained` (switch
+    `task_todos` on): a new
     task link of a merged pull request queues the count of its repository's release pull requests as the last statement
     (`agent_hub.records.contained.queue_linked`). A new row of a role in `LINKING` links a tag
     nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link). `pull`, the pull
@@ -229,7 +233,8 @@ def register(
         (operation_id, session.wg_id, epoch, tag, session.task_id, session.session_id, role, sealed, operation[3], now),
     ).fetchone()
     # the write is attributed now: an open head of it (an older runner named none) ends (`automerge.heads`)
-    heads.attributed(connection, operation_id)
+    if heads.attributed(connection, operation_id) and freed is not None:
+        freed.append(True)
     if stored is None:
         _replay(connection, session, device, operation_id, (epoch, tag, role), aliases=aliases, now=now)
         return True

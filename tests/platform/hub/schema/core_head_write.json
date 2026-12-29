@@ -11,9 +11,9 @@
   ],
   "primary_key": ["operation_id"],
   "indexes": [
-    "(repo_id, branch, at) WHERE (NOT open)",
-    "(repo_id, head_sha) WHERE (NOT open)",
-    "(org_id, at) WHERE open"
+    "(repo_id, branch, at) INCLUDE (task_id) WHERE (NOT open)",
+    "(repo_id, head_sha) INCLUDE (task_id) WHERE (NOT open)",
+    "(org_id, at) INCLUDE (task_id) WHERE open"
   ],
   "plaintext_allowed": [
     "repo_id",
