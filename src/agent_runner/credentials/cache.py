@@ -272,6 +272,7 @@ async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
     before = [listener for kinds, listener in _listeners(context).before if kind in kinds]
     if before:
         await _before_purge(context, owner, kind, before)
+    settled(context, owner, kind, asking(context))
     async with session(context.pool) as conn, conn.transaction():
         current = await cached(conn, owner, kind)
         if current is not None:
@@ -305,7 +306,9 @@ def _fetch_lock(context: Any, owner: str, kind: str) -> asyncio.Lock:
     the hub and changes the cache under it; `put` and `put_renewal` send the record and cache it under it;
     `current_slot` reads the hub and purges on its `404` under it. So a read's answer never changes the cache after a
     later read or write did. Not under it: `cache.replace` (its compare-and-swap on the cached ID decides), `purge`
-    called by others, and the listeners of a purge or a stored record. `put` reads its slot before it takes the lock
+    called by others, and the listeners of a purge or a stored record. A fetch by its ID that caches a primary record
+    of the second program under its owner takes this lock of the owner inside its own (`subscriptions._fetched`), never
+    the other way round. `put` reads its slot before it takes the lock
     (`current_slot` takes it for its own read, the caller's `slot` may fetch). Not re-entrant: nothing that holds it
     fetches or reads a slot."""
     found = getattr(context, FETCHES, None)
@@ -769,6 +772,7 @@ async def _written(
     A record of any other kind takes the place of a higher version of its ID as well: the hub stored it just now, over
     the version this device refused as a rollback, and no read of the record ran since (`_fetch_lock`), so the higher
     version is one the hub no longer holds. A GitHub account connected again would stay on its former token else."""
+    settled(context, owner, kind, asking(context))
     async with session(context.pool) as conn, conn.transaction():
         if not await _stands_in(context, conn, owner, kind, record, before=before):
             _line(context, f"former_not_cached owner={owner} kind={kind} version={version}")
@@ -934,6 +938,7 @@ async def _fetched(context: Any, owner: str, kind: str, record: dict[str, Any], 
             stored = await taken(conn, record, functools.partial(_take_fetched, context, conn, owner, kind, record))
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict")
+        settled(context, owner, kind, asked)
         answered(context, owner, str(header["id"]), kind, asked)
     except RecordRefused as failure:
         failure.record = record
@@ -1028,6 +1033,31 @@ def asking(context: Any) -> Asked:
     order = getattr(context, FETCHED, 0) + 1
     setattr(context, FETCHED, order)
     return Asked(order, _sync(context).wall())
+
+
+SETTLED = "credentials_settled"
+
+
+def _settled(context: Any) -> dict[tuple[str, str], int]:
+    """`(owner, kind)` -> the place among the fetches (`Asked.order`) of what this device learnt last of the owner's
+    record: a fetch that cached one, a deletion, or an own write."""
+    found = getattr(context, SETTLED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, SETTLED, found)
+    return cast(dict[tuple[str, str], int], found)
+
+
+def settled(context: Any, owner: str, kind: str, asked: Asked) -> None:
+    """The owner's cached record of `kind`, or that there is none, is what the hub said to the fetch `asked`. A read of
+    a record by its ID that began before says nothing about which one is the owner's (`subscriptions._as_primary`)."""
+    seen = _settled(context)
+    seen[owner, kind] = max(asked.order, seen.get((owner, kind), 0))
+
+
+def settled_after(context: Any, owner: str, kind: str, asked: Asked) -> bool:
+    """This device learnt of the owner's record of `kind` (`settled`) after the fetch `asked` began."""
+    return _settled(context).get((owner, kind), 0) > asked.order
 
 
 def _verified(context: Any) -> dict[tuple[str, str], int]:

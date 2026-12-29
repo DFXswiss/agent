@@ -81,7 +81,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import AsyncIterator, Mapping, Sequence
-from contextlib import AsyncExitStack, asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -408,7 +408,9 @@ async def _fetched(
         header, _key = await verify(context, record_id, owner, record, kind)
         cache.answered(context, record_id, record_id, kind, asked)
         found = Subscription(record_id, owner, primary, cast(int, header["version"]), cast(dict[str, Any], record))
-        async with session(context.pool) as conn, conn.transaction():
+        # a primary record of the second program goes to its owner's cache (`_as_primary`), under the owner's lock
+        owners = cache._fetch_lock(context, owner, kind) if primary and kind != KIND else nullcontext()
+        async with owners, session(context.pool) as conn, conn.transaction():
             stored = await cache.taken(conn, found.record, functools.partial(_take, context, conn, found, kind, asked))
         if not stored:  # raised once the transaction is stored, which wrote the record into no cache
             raise RecordRefused("version_conflict", primary_of=owner if primary else None)
@@ -434,15 +436,20 @@ async def _as_primary(
     context: Any, conn: AsyncConnection[Any], found: Subscription, kind: str, asked: cache.Asked
 ) -> bool:
     """Cache the owner's primary record of the second program where a read of the owner would (`cache.fetch`), in the
-    caller's transaction: the hub said now that it is the primary one, and a version it withdrew something with must not
-    be forgotten before the owner is read. False when a newer version of it is cached there. Another record stays there
-    when a later read of the owner found it; else it gives way, and the owner is read again."""
+    caller's transaction and under the owner's fetch lock: the hub said now that it is the primary one, and a version it
+    withdrew something with must not be forgotten before the owner is read. False when a newer version of it is cached
+    there. Another record gives way to it. What this device learnt of the owner after this read began (`cache.settled`)
+    stays, another record as well as a deletion: this login only stays in mind (`cache.note_gone`). In both cases the
+    owner is read again."""
     current = await cache.cached(conn, found.owner, kind)
     held = None if current is None else str(current[1]["header"]["id"])
-    if held not in (None, found.id):
-        if cache._verified(context).get((str(held), kind), 0) > asked.order:
+    if held != found.id:
+        late = cache.settled_after(context, found.owner, kind, asked)
+        if late or held is not None:
+            cache.unread(context).add(found.owner)
+        if late:
+            await cache.note_gone(conn, found.record)
             return True
-        cache.unread(context).add(found.owner)
     return await cache._take_fetched(context, conn, found.owner, kind, found.record)
 
 
@@ -963,7 +970,9 @@ async def reseal(context: Any, found: Subscription) -> bool:
         return False
     try:
         async with opened(context, found) as body:
-            stored = await _put(context, found.owner, found.id, found.state, body, request_id=None, kind=found.kind)
+            stored = await _put(
+                context, found.owner, found.id, found.state, body, request_id=None, kind=found.kind, words=found.record
+            )
     except (CredentialUnavailable, HubRefusal, HubTransportError) as exc:
         reason = exc.reason if isinstance(exc, CredentialUnavailable) else type(exc).__name__
         _line(context, f"reseal_failed id={found.id} reason={reason}")

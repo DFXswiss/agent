@@ -1305,6 +1305,48 @@ def test_the_new_primary_record_is_read_whether_the_renewal_of_the_former_one_is
     run(store_dsn, kind, ALICE, body)
 
 
+@EVERY_LOGIN
+def test_a_renewal_a_withdrawal_overtook_is_sealed_anew(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """Right before the renewed login is sent the other cache reads version 5, which withdrew the release, and the hub
+    is back at version 2: the renewal is written without the release and is not lost."""
+    before, waiting = cache.before_write, [True]
+    released, withdrawn = (
+        {**login_of(kind, "0"), "use": {"pool": pool, "orgs": orgs}}
+        for pool, orgs in ((True, [ORG_A, owner]), (False, [owner]))
+    )
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.store_login(released, 2)
+        await scene.notice()
+        base, slot_of = scene.hub.served[scene.id], (owner, scene.record_kind)
+
+        async def overtaken(*args: Any) -> Any:
+            if waiting:
+                waiting.clear()
+                of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": not scene.primary}
+                scene.hub.add(withdrawn, version=5, record_id=scene.id, ts=WALL - 10, **of)
+                if scene.primary:
+                    assert await subscriptions.fetch(scene.env.context, scene.id, scene.record_kind) is not None
+                    scene.env.hub.records[slot_of] = base.record
+                else:
+                    assert await cache.fetch(scene.env.context, *slot_of) is not None
+                    del scene.env.hub.records[slot_of]
+                scene.hub.served[scene.id] = base
+            return await before(*args)
+
+        monkeypatch.setattr(cache, "before_write", overtaken)
+        await scene.tick(NOW)
+        await passed(scene, 30, SOON)
+        assert f"write_overtaken id={scene.id} version=3" in scene.env.log()
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["use"]) == ("access-1", withdrawn["use"])
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+
+    run(store_dsn, kind, owner, body)
+
+
 HELD = {"refresh_token": "r"}
 MARK = {"relogin": renewal.RELOGIN}
 
