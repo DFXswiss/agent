@@ -374,7 +374,7 @@ def _context(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub) -> Any:
 def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     hub = Hub(failing=1)
     context = _context(tmp_path, monkeypatch, hub)
-    outcomes = iter([("build", None), ("build", None), (builds.WAITING, None), (builds.UNREACHABLE, None)])
+    outcomes = iter([("build", None), (builds.WAITING, None), (builds.UNREACHABLE, None)])  # one per step carried out
 
     async def run(self: builds.Steps, order: Mapping[str, Any]) -> tuple[str, str | None]:
         return next(outcomes)
@@ -398,12 +398,11 @@ def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.
     assert len(hub.posted) == 2  # the waiting step reported nothing
 
 
-def test_the_executor_reports_the_upload_and_then_the_publication(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The hub orders one step, `publish`, in the states `upload` and `publish` with the same attempt: each is carried
-    out and reported once by one daemon, and again for another placement of the build."""
-    hub = Hub()
+def _publishing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub
+) -> tuple[Any, test_builds.Registry, Path]:
+    """An executor of a root-signed branch rule whose steps run for real against the doubles of GitHub and the registry:
+    its context, the registry and its spool."""
     context = _context(tmp_path, monkeypatch, hub)
     context.config.platform_root_key = _root_context().config.platform_root_key
     registry = test_builds.Registry()
@@ -412,7 +411,78 @@ def test_the_executor_reports_the_upload_and_then_the_publication(
     )
     spool = tmp_path / buildrun.SPOOL
     spool.mkdir()
+    return context, registry, spool
+
+
+def test_an_upload_whose_archives_the_spool_dropped_ends_instead_of_waiting_forever(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hub of #4027 with the switch off ordered nothing, so the executor dropped the archives of a build in `upload`;
+    ordered again, neither the executor nor the device has its file. The build ends, so its rule builds the next head."""
+    hub = Hub()
+    context, registry, spool = _publishing(tmp_path, monkeypatch, hub)
+    fetch = {**_judge(test_builds.BUILD_ID, 0), "state": "fetch", "step": "fetch", "placement": 0}
+    _step(context, {"central": {"builds": [fetch]}})
+    assert [path.name for path in spool.iterdir()] == [f"{test_builds.BUILD_ID}.head"]
+    upload = {**fetch, "state": "upload", "step": "publish", "placement": 1}
+    _step(context, {"central": {"builds": [upload]}})
+    assert _reported(hub) == [("fetched", None)]  # the device uploads: the step waits
+    _step(context, {"central": {"builds": []}})
+    assert list(spool.iterdir()) == []
+    for _ in range(2):
+        _step(context, {"central": {"builds": [upload]}})
+    assert _reported(hub) == [("fetched", None), ("error", "image_missing")]
+    assert registry.calls == []
+
+
+def test_a_publication_whose_report_failed_is_reported_again_and_not_published_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub misses the report twice: the image is pushed once, and its success is what the hub gets, although the
+    archive is gone by then, for which the step carried out again would report `image_missing`."""
+    hub = Hub(failing=2)
+    context, registry, spool = _publishing(tmp_path, monkeypatch, hub)
+    size, sha = test_builds._image(spool)
+    order = {**_judge(test_builds.BUILD_ID, 0), "state": "publish", "step": "publish", "placement": 1}
+    desired = {"central": {"builds": [{**order, "size": size, "sha256": sha}]}}
+    _step(context, desired)
+    builds.Spool(spool).image(test_builds.BUILD_ID).unlink()
+    _step(context, desired)
+    assert (hub.failing, hub.posted) == (0, [])
+    for _ in range(2):
+        _step(context, desired)
+    assert _reported(hub) == [("published", None)]
+    assert registry.calls == [("publish", HEAD, "beta", True)]
+    assert buildrun.state_of(context).pending == {}
+
+
+def test_the_executor_forgets_the_reports_of_builds_no_longer_ordered(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = Hub()
+    context, _registry, _spool = _publishing(tmp_path, monkeypatch, hub)
+    taken, missed = _judge("b1", 0), _judge("b2", 0)
+    _step(context, {"central": {"builds": [taken]}})
+    hub.failing = 1
+    _step(context, {"central": {"builds": [taken, missed]}})
+    kept = buildrun.state_of(context)
+    assert (kept.reported, set(kept.pending)) == ({buildrun.reported_as(taken)}, {buildrun.reported_as(missed)})
+    _step(context, {"central": {"builds": [{**taken, "state": "building", "step": None}]}})
+    assert (kept.reported, kept.pending) == ({buildrun.reported_as(taken)}, {})  # `b1` is still ordered, `b2` ended
+    _step(context, {"central": {"builds": []}})
+    assert kept.reported == set()
+    assert _reported(hub) == [("build", None)]
+
+
+def test_the_executor_reports_the_upload_and_then_the_publication(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub orders one step, `publish`, in the states `upload` and `publish` with the same attempt: each is carried
+    out and reported once by one daemon, and again for another placement of the build."""
+    hub = Hub()
+    context, registry, spool = _publishing(tmp_path, monkeypatch, hub)
     order = {**_judge(test_builds.BUILD_ID, 0), "state": "upload", "step": "publish", "placement": 1}
+    builds.Spool(spool).head(test_builds.BUILD_ID).write_bytes(b"head")
     _step(context, {"central": {"builds": [order]}})
     assert hub.posted == []  # the device still uploads
     size, sha = test_builds._image(spool)
@@ -431,16 +501,22 @@ def test_the_executor_reports_the_upload_and_then_the_publication(
 def test_the_report_of_an_external_image_names_its_digest_and_tag(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    hub = Hub()
+    """Also when the first report of it failed: the next pass sends the same digest and signs nothing again."""
+    hub = Hub(failing=1)
     context = _context(tmp_path, monkeypatch, hub)
     digest = "sha256:" + "d" * 64
+    signed: list[str] = []
 
     async def run(self: builds.Steps, order: Mapping[str, Any]) -> tuple[str, str | None]:
+        signed.append(str(order["build_id"]))
         self.images[str(order["build_id"])] = (digest, "0.28.3-a2732768-r1")
         return "published", None
 
     monkeypatch.setattr(builds.Steps, "run", run)
-    _step(context, {"central": {"builds": [{"build_id": "b1", "state": "publish", "step": "publish", "attempt": 0}]}})
+    order = {"build_id": "b1", "state": "publish", "step": "publish", "attempt": 0}
+    for _ in range(3):
+        _step(context, {"central": {"builds": [order]}})
+    assert signed == ["b1"]
     assert hub.posted == [
         {
             "build_id": "b1",

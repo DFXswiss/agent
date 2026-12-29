@@ -86,8 +86,15 @@ def test_the_device_reports_its_build(desk: Desk, executor: Actor) -> None:
     assert "central_builds" not in desk.client(executor).get("/v1/device/state").json()
     for body in (
         {"build_id": build, "outcome": "built", "size": 3},  # without its SHA-256
+        {"build_id": build, "outcome": "built", "sha256": "c" * 64},  # without its size
         {"build_id": build, "outcome": "failed"},  # without its reason
         {"build_id": build, "outcome": "started", "reason": "exit"},
+        # the archive's size and SHA-256 come with `built` alone, one of them as little as both
+        {"build_id": build, "outcome": "started", "size": 3},
+        {"build_id": build, "outcome": "started", "sha256": "c" * 64},
+        {"build_id": build, "outcome": "started", "size": 3, "sha256": "c" * 64},
+        {"build_id": build, "outcome": "failed", "reason": "exit", "size": 3},
+        {"build_id": build, "outcome": "failed", "reason": "exit", "sha256": "c" * 64},
     ):
         assert client.post(REPORTS, json=body).status_code == 400, body
     assert client.post(REPORTS, json={"build_id": build, "outcome": "started"}).json() == {"state": "building"}

@@ -13,8 +13,10 @@
 - **The pass** (`builds_step`, reconcile step 74): while this installation acts as a central executor
   (`agent_runner.central.role.acting`), every order of `central.builds` that names a step is carried out once per
   state, placement and attempt the hub names (`reported_as`) and reported to `POST /v1/device/central-builds/steps`; a
-  step whose image archive is not complete yet waits for it and reports nothing. Then the spool keeps only the files
-  of the builds still ordered, and `seams.keep` forgets the others.
+  step whose image archive is not complete yet waits for it and reports nothing. A report the hub did not take is kept
+  (`State.pending`) and sent again by the next pass, without carrying the step out again, until the hub takes it or
+  orders something else. Then the spool and the kept orders (`State.forget`) keep only the builds still ordered, and
+  `seams.keep` forgets the others.
 - **The reads at GitHub** (`AppReads`): an installation token of the rule's App (`github_app` record), narrowed at
   GitHub to the rule's repository and the permission Contents read (`agent_runner.github.app.mint`), kept in memory for
   one step only; the branch's head, GitHub's comparison and the head's tarball. Each request counts in the daemon's
@@ -40,7 +42,7 @@ import contextlib
 import functools
 import os
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -217,15 +219,24 @@ def reported_as(order: Mapping[str, Any]) -> Reported:
 
 @dataclass
 class State:
-    """What the executor keeps between passes: the verified rule versions (also in its local store) and the orders it
-    reported."""
+    """What the executor keeps between passes: the verified rule versions (also in its local store), the orders it
+    reported and the reports the hub did not take yet."""
 
     rules: builds.Rules
     reported: set[Reported] = field(default_factory=set)
+    pending: dict[Reported, dict[str, str | None]] = field(default_factory=dict)
+    """The report of every order carried out that the hub did not acknowledge yet: sent again as it is, so a step whose
+    report failed is never carried out twice (a second push or signature, or a later failure in place of its success)."""
     images: dict[str, tuple[str, str]] = field(default_factory=dict)
-    """Build ID -> the digest and the revision tag an external build published, until its report reached the hub."""
+    """Build ID -> the digest and the revision tag an external build published, until its report names them."""
     channel: archive.Channel | None = None
     server: archive.Server | None = None
+
+    def forget(self, ordered: Collection[str]) -> None:
+        """Keep the reported orders and the pending reports of the builds still ordered alone (`ordered`, their IDs):
+        the hub never orders an ended build again, so its keys would only grow for the daemon's lifetime."""
+        self.reported = {key for key in self.reported if key[0] in ordered}
+        self.pending = {key: body for key, body in self.pending.items() if key[0] in ordered}
 
 
 _state: dict[int, State] = {}
@@ -390,20 +401,23 @@ async def builds_step(run: Run) -> None:
         key, build = reported_as(order), str(order["build_id"])
         if order["step"] is None or key in kept.reported:
             continue
-        outcome, reason = await steps_of(context, kept, build).run(order)
-        if outcome == builds.WAITING:
-            continue
-        body = {"build_id": build, "step": str(order["step"]), "outcome": outcome, "reason": reason}
-        published = kept.images.get(build) if outcome == "published" else None
-        if published is not None:  # an external rule's image: the digest a consumer pins and its revision tag
-            body.update({"digest": published[0], "tag": published[1]})
+        if key not in kept.pending:
+            outcome, reason = await steps_of(context, kept, build).run(order)
+            if outcome == builds.WAITING:
+                continue
+            body = {"build_id": build, "step": str(order["step"]), "outcome": outcome, "reason": reason}
+            published = kept.images.pop(build, None) if outcome == "published" else None
+            if published is not None:  # an external rule's image: the digest a consumer pins and its revision tag
+                body.update({"digest": published[0], "tag": published[1]})
+            kept.pending[key] = body
         try:
-            await cache._sync(context).client.request("POST", TARGET, body)
+            await cache._sync(context).client.request("POST", TARGET, kept.pending[key])
         except (HubRefusal, HubTransportError):
-            continue  # reported again at the next pass
+            continue  # the same report again at the next pass, the step is not carried out again
         kept.reported.add(key)
-        kept.images.pop(build, None)
+        del kept.pending[key]
     ordered = [str(order["build_id"]) for order in orders]
+    kept.forget(ordered)
     await asyncio.to_thread(keep_spool, context, ordered)
     buildseams.keep(context, ordered)
 

@@ -1519,6 +1519,25 @@ def test_the_build_loop_keeps_one_commit_of_one_image_once(
         assert states == [loop.JUDGE, loop.WAITING]
 
 
+def test_an_upload_without_its_archives_ends_and_the_rule_builds_its_next_head(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    """The executor's `image_missing` of a build in `upload` (`agent_runner.central.builds`) ends it, so it keeps its
+    rule from no newer head."""
+    with records(executor, *BOTH) as connection:
+        now, stuck = desk.hub.clock(), replace(_build_in(loop.UPLOAD, executor), device=executor.id, placements=1)
+        _fixed_task(connection)
+        store.append(connection, stuck, now)
+        assert _decide(desk, connection, {RULE_ID: store.Read(NEWER)}).rows == 0  # it runs: the newer head waits
+        answer = store.step_report(
+            connection, UUID(executor.id), stuck.id, step="publish", outcome="error", reason="image_missing", now=now
+        )
+        assert answer == {"state": loop.ERROR}
+        assert _decide(desk, connection, {RULE_ID: store.Read(NEWER)}).rows == 2
+        built = store.newest(connection, [RULE_ID])[RULE_ID]
+        assert (built.head, built.state) == (NEWER, loop.JUDGE)
+
+
 # -- the switch `central_builds` (`store` module docstring, The switch) ------------------------------------------------
 
 
@@ -1533,7 +1552,8 @@ def test_an_unfinished_build_is_found_by_the_newest_row_of_its_rule_through_the_
     desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
 ) -> None:
     """Off, only a running build counts; on, a waiting one too; a removed rule's build counts as well. The one
-    statement on the builds reads the index of the rule, whatever the history holds."""
+    statement on the builds reads the index of the rule, whatever the history holds; the plan of the read of the rules
+    before it: `test_seams.py`."""
     with records(executor) as connection:
         assert not store.unfinished(connection, ordering=True)  # a rule without a build
         for removed in (False, True):

@@ -529,7 +529,8 @@ Checks after the hub release, each read-only:
    `error` with `refused`: the fourth placement of the build was refused (each earlier one refused or lost); the hub judges the same head again at its next poll.
 
 Way back of the hub part: the switch `central_builds` off; the tables stay, and the hub orders no new build any more and finishes those that run.
-No device changes by it, and the channel tags stay on the last image pushed.
+No device changes by it.
+A channel tag may still move after the switch went off, until the running builds are finished; from then on it stays on the last image pushed.
 
 ## 11. Operations of P4: the protocol and the execution (part 6)
 

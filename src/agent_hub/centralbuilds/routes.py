@@ -68,8 +68,9 @@ class StepReport(Closed):
 
 
 class DeviceReport(Closed):
-    """`placement` comes with `refused` and only with it: the placement the device was ordered when it refused the VM
-    before it existed (`loop.on_refused`, ADR-1774 section 1.4)."""
+    """`size` and `sha256` come with `built`, both, and only with it. `placement` comes with `refused` and only with it:
+    the placement the device was ordered when it refused the VM before it existed (`loop.on_refused`, ADR-1774 section
+    1.4)."""
 
     build_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     outcome: Literal["started", "built", "failed"]
@@ -80,8 +81,10 @@ class DeviceReport(Closed):
 
     @model_validator(mode="after")
     def _fits(self) -> DeviceReport:
-        built = self.size is not None and self.sha256 is not None
-        if (self.outcome == "built") != built or (self.outcome == "failed") != (self.reason is not None):
+        built = self.outcome == "built"
+        if (self.size is not None) != built or (self.sha256 is not None) != built:
+            raise ValueError("archive")
+        if (self.outcome == "failed") != (self.reason is not None):
             raise ValueError("outcome")
         if (self.reason == loop.REFUSED) != (self.placement is not None):
             raise ValueError("placement")
