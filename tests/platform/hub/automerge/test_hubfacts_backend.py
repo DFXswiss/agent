@@ -857,15 +857,46 @@ def unidentified(state: str, ident: int, creator: object = NO_CREATOR) -> dict[s
 
 @pytest.mark.parametrize(
     "creator",
-    [NO_CREATOR, None, {}, {"login": None}, {"login": ""}, {"login": 7}],
-    ids=["no creator", "null", "empty", "no login", "empty login", "no text"],
+    [
+        NO_CREATOR,
+        None,
+        {},
+        {"login": None},
+        {"login": ""},
+        {"login": 7},
+        {"login": "   "},
+        {"login": "\t\n"},
+        {"login": " someone"},
+        {"login": "some one"},
+        {"login": "some_one"},
+        {"login": "jos\u00e9"},
+        {"login": "a" * 40},
+        {"login": "someone[bot] "},
+    ],
+    ids=[
+        "no creator",
+        "null",
+        "empty",
+        "no login",
+        "empty login",
+        "no text",
+        "only spaces",
+        "only whitespace",
+        "a leading space",
+        "a space inside",
+        "another sign",
+        "another letter",
+        "too long",
+        "a trailing space",
+    ],
 )
 def test_a_newer_entry_of_an_unidentified_creator_leaves_the_aggregate_unread(
     rules: JudgedRules, creator: object
 ) -> None:
     """Merge blocker of Review 2 of #3884: a newer `agent/ci` failure whose creator does not read may be the
     controller's own; it is unproven, so the head is held as unread and the build notes `UNREAD`. Before, the entry was
-    passed over and the controller's older success counted."""
+    passed over and the controller's older success counted. A login no GitHub account can have (`reviews.LOGIN_RE`)
+    reads as no account either (Review 2 of #4212): before, a login of only whitespace passed as another account's."""
     listed = [unidentified("failure", 80, creator), posted("success", ident=70)]
     facts, faults = built_with_faults(listing(finished(), listed), triage=True)
     assert (facts["checks"], facts["light_missing"], facts["triage"]["checks"]) == ("pending", True, "pending")
@@ -876,8 +907,8 @@ def test_a_newer_entry_of_an_unidentified_creator_leaves_the_aggregate_unread(
 def test_an_unidentified_entry_below_the_controllers_newest_one_changes_nothing(rules: JudgedRules) -> None:
     """Only an entry above the controller's newest status is unproven; one below it is older and decides nothing, and
     an entry readably of another account is passed over as before."""
-    foreign = posted("success", login="someone-else", ident=90)
-    listed = [foreign, posted("success", ident=80), unidentified("failure", 70)]
+    foreign, bot = posted("success", login="someone-else", ident=90), posted("success", login="other-app[bot]", ident=85)
+    listed = [foreign, bot, posted("success", ident=80), unidentified("failure", 70)]
     facts, faults = built_with_faults(listing(finished(), listed))
     assert (facts["checks"], held(facts), faults) == ("success", [], [])
 

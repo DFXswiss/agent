@@ -1597,10 +1597,12 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
     no page after the first is ever asked ahead (`learn` keeps none for `warm`, `_ahead`), and no other answer of these
     pages outlives its build (`_COMMON_RE`, `_fixed`, `heldchecks.Head.answer` take none; `AppRead.again` asks only
     the pull request; a conditional request gives GitHub's current page). An entry of the context whose creator does
-    not read (`gate.status_of` names none: no `creator`, no login, or one that is no text) above the first one of
-    `login` is unproven: it may be the controller's own newer failure, so the older status below it never counts and
-    the answer is None, never that older one (merge blocker of Review 2 of #3884). An entry readably of another account
-    is passed over as before and never counts. None where the order does not hold, such an unidentified entry stands
+    not read (`gate.status_of` names none: no `creator`, no login, or one that is no text; or a text no GitHub account
+    can have, `reviews.LOGIN_RE`: empty, only whitespace, with a space, another sign or letter, or longer than 39
+    characters) above the first one of `login` is unproven: it may be the controller's own newer failure, so the older
+    status below it never counts and the answer is None, never that older one (merge blocker of Review 2 of #3884, the
+    forms of a login of Review 2 of #4212). An entry readably of another account is passed over as before and never
+    counts. None where the order does not hold, such an unidentified entry stands
     above the status of `login`, or that status is not found within `CHECK_PAGES` full pages; `(newest, None)` where
     the list ends without one."""
     path = f"/repos/{repo}/commits/{head}/statuses"
@@ -1619,7 +1621,7 @@ async def _newest_own(read: Any, repo: str, head: str, login: str) -> Newest | N
             if status.context != platform_light.STATUS:
                 continue
             creator = status.creator
-            if not isinstance(creator, str) or not creator:
+            if not isinstance(creator, str) or reviews.LOGIN_RE.fullmatch(creator) is None:
                 return None  # whose it is does not read: an older status of `login` below it proves nothing
             newest = item if newest is None else newest
             if creator == login:
