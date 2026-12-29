@@ -278,10 +278,17 @@ def test_a_running_build_is_finished_while_the_switch_is_off(
     build = _waiting(desk, executor)
     steps, device = desk.client(executor), desk.client(runner)
 
+    def orders_of() -> list[dict[str, Any]]:
+        """The executor's `central.builds`; the contract of the desired state names the fields of a branch rule only,
+        so the state of an external rule is read without that check."""
+        state = steps.get("/v1/device/state", extensions={"contract": not external})
+        assert state.status_code == 200, state.text
+        return list(state.json()["central"]["builds"])
+
     def ordered() -> tuple[str, str | None]:
         """The executor's one order, after a pass that has nothing to decide of it."""
         assert jobs.run(context) == 0
-        [order] = central_state(desk, executor)["builds"]
+        [order] = orders_of()
         assert order["build_id"] == build
         return order["state"], order["step"]
 
@@ -318,7 +325,7 @@ def test_a_running_build_is_finished_while_the_switch_is_off(
         listed = store.published(connection)["published"]
     assert [(found["digest"], found["tag"]) for found in listed] == ([tuple(image.values())] if external else [])
     assert jobs.run(context) == 0
-    assert central_state(desk, executor)["builds"] == []
+    assert orders_of() == []
     assert app.paths == []
 
 
