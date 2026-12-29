@@ -104,7 +104,7 @@ PUSHES = 10
 DEFAULT_PUSHES = 1000
 """The delivered pushes of each repository's default branch on its current line (`hub.core_default_head`)."""
 STAMP = 1_700_000_000
-"""GitHub's time of the seed's first push of each default branch (`stamp`, epoch seconds); each later one a second on."""
+"""GitHub's time of the seed's first push of a default branch (`stamp`, epoch seconds); each later one a second on."""
 HEADS = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)

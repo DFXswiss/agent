@@ -77,7 +77,7 @@ BEGIN
         SELECT x.boundaries FROM hub.core_head_write x
         WHERE x.repo_id = repo AND x.head_sha = proof.sha AND x.boundaries IS NOT NULL
           AND EXISTS (SELECT 1 FROM hub.core_default_head d WHERE d.repo_id = repo AND d.sha = x.base_sha
-            AND d.line = current)
+            AND d.line = kept_line)
         ORDER BY x.at DESC, x.operation_id DESC LIMIT 1
       ) n CROSS JOIN LATERAL unnest(n.boundaries) AS b (sha)
     ) CYCLE sha SET looped USING way, bounded AS MATERIALIZED (
@@ -86,7 +86,7 @@ BEGIN
       SELECT DISTINCT ON (x.head_sha) x.task_id, x.head_sha FROM hub.core_head_write x
       WHERE x.repo_id = repo AND x.head_sha IN (SELECT sha FROM bounded) AND x.boundaries IS NOT NULL
         AND EXISTS (SELECT 1 FROM hub.core_default_head d WHERE d.repo_id = repo AND d.sha = x.base_sha
-          AND d.line = current)
+          AND d.line = kept_line)
       ORDER BY x.head_sha, x.at DESC, x.operation_id DESC
     )
     SELECT CASE WHEN (SELECT count(*) FROM bounded) <= 200
