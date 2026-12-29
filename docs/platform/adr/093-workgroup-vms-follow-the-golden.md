@@ -690,7 +690,7 @@ the next pass or is held, and which sessions a switch by hand continues without 
   `api/objects.json#/$defs/vm_upgrade_view`; the device's `vm_upgrade` of the outbox is unchanged).
   Nothing new is
   stored, so reports stored before carry the fields as soon as they are read.
-  Since 2026-12-29 (KONZEPT E-101) the hub stores what it derives when the report is stored, with the numbers of the holds and sessions.
+  Since 2026-12-29 ([E-101](../KONZEPT.md#e-101)) the hub stores what it derives when the report is stored, with the numbers of the holds and sessions.
   `hub.vm.upgrade_shown` holds it, kept by a trigger (migration `20261229181000_vm_upgrade_shown`), so a read derives nothing.
 - The web client shows these fields (an unknown `status` reads `held`, so a VM never reads as moving by itself); the
   agent tool prints them with `wg vm-switch`.
