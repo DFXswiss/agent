@@ -8,7 +8,9 @@ task or session is taken, and the caller's own open ticket of that size ends wit
 judged as before, and with the switch off (or only `work_vm_one_core`, which the runner applies) a larger start is
 judged as before too. The test VM of `test.run` is no work VM of the rule (a wrong reading of the owner's words,
 corrected on 2026-12-24): the kind `run` is never capped, and a larger ticket of the kind `work` is judged as before
-while the session has a running `test.run` of the asking device.
+while the session has a running `test.run` of the asking device - from `KEPT_DISK_VERSION` on only when its source names
+it the test VM (`scope` `run`, contracts/changes/ML-18-PLACED-VM-SCOPE.md); an older runner names no scope and is judged
+by the running `test.run` alone.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.capacity import later, starts
+from agent_hub.device.runner_version import KEPT_DISK_VERSION
 from agent_hub.features import WORK_VM_ONE_CORE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.sessions import work_cap
 from tests.platform import feature_switches
@@ -188,6 +191,44 @@ def test_the_local_start_of_a_larger_test_vm_is_judged_as_before(scene: Moves, c
     assert answer["state"] in ("grant", "waiting", "moving"), answer
     assert answer.get("reason") != work_cap.CAP
     assert tickets(scene, session)[0][:2] == (cpus, "work")
+
+
+def kept(scene: Moves) -> None:
+    """The asking device runs a runner of `KEPT_DISK_VERSION`, which names the scope of its work starts."""
+    scene.desk.execute("UPDATE hub.device SET runner_version = %s WHERE id = %s", KEPT_DISK_VERSION, scene.short.id)
+
+
+@pytest.mark.parametrize("scope", [None, "task", "session", "browser"])
+@pytest.mark.parametrize("cpus", LARGER)
+def test_an_ordinary_larger_start_during_a_test_run_is_refused(scene: Moves, cpus: int, scope: str | None) -> None:
+    """The defect of #4329: a running `test.run` exempted every start of the session. A runner of `KEPT_DISK_VERSION`
+    names what the VM is for, so an ordinary scope and a start that names none are refused with the rule, also while
+    the session's `test.run` runs (`starts._exempt`)."""
+    _, session = scene.task(state="working")
+    kept(scene)
+    operation(scene, session)
+    body = {**sized(session, cpus), **({"scope": scope} if scope else {})}
+    assert scene.fleet.client(scene.short).post(PATH, json=body).json() == work_cap.start_refused(cpus, 1)
+    assert tickets(scene, session) == []
+
+
+@pytest.mark.parametrize("cpus", LARGER)
+def test_a_named_test_vm_during_its_test_run_is_judged_as_before(scene: Moves, cpus: int) -> None:
+    """The test VM its source names (`scope` `run`) keeps its size while the session's `test.run` runs."""
+    _, session = scene.task(state="working")
+    kept(scene)
+    operation(scene, session)
+    answer = scene.fleet.client(scene.short).post(PATH, json={**sized(session, cpus), "scope": "run"}).json()
+    assert answer["state"] in ("grant", "waiting", "moving", "placed", "unplaced"), answer
+    assert answer.get("reason") != work_cap.CAP
+
+
+def test_a_named_test_vm_without_a_test_run_is_refused(scene: Moves) -> None:
+    """The source's word alone lifts nothing: without a running `test.run` the named test VM is refused as well."""
+    _, session = scene.task(state="working")
+    kept(scene)
+    answer = scene.fleet.client(scene.short).post(PATH, json={**sized(session, 4), "scope": "run"}).json()
+    assert answer == work_cap.start_refused(4, 1)
 
 
 def test_a_larger_test_vm_gets_its_grant_and_one_not_free_now_waits(scene: Moves) -> None:

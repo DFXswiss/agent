@@ -41,6 +41,7 @@ from agent_runner.workvm.jobs import WorkVmError
 from agent_runner.workvm.manager import WorkVms
 from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.work_cap import Cap
 
 from .kit import ORG, SESSION, START, TASK, WG, World, session
 from .test_remote_calls_stream import PLACEMENT, A, B
@@ -357,6 +358,108 @@ def test_a_runner_without_placements_ends_a_start_answered_placed(world: World) 
         world.run(body)
     assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
     assert (rows(world), world.calls) == ([], [])
+
+
+ONE_CORE = Cap(1, frozenset({"task", "session", "browser"}))
+"""The hub's one-core rule of the session scopes (`work_cap_scopes`), as it comes while a ticket waits."""
+
+
+def capped(vms: WorkVms) -> Callable[[], Coroutine[Any, Any, None]]:
+    """A hook of `HubSide.on_poll`: the hub's cap comes while the poll is on its way."""
+
+    async def comes() -> None:
+        vms.deps.work_max_cpus = lambda: ONE_CORE
+
+    return comes
+
+
+def test_a_cap_that_comes_while_the_ticket_waits_ends_the_start_before_its_next_poll(world: World) -> None:
+    """The defect of #4329: a start the hub held waiting kept its size when the cap came and was placed with it. The
+    cap is judged again before each poll: the start ends with `vm_size_invalid` and its ticket closes."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", answer("placed"), answer("running"))
+        hub.on_poll = {1: capped(vms)}
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert caught.value.code == "vm_size_invalid"
+        return hub
+
+    hub = world.run(body)
+    assert hub.actions == ["poll", "close"]
+    assert (hub.cancelled, rows(world), world.calls) == ([], [], [])
+
+
+def test_a_cap_that_comes_with_the_placement_ends_it_before_it_is_taken(world: World) -> None:
+    """The answer `placed` comes with the cap: the placement is not taken, nothing is recorded, the ticket closes (the
+    hub withdraws the unstarted placement of a closed ticket)."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", answer("placed"), answer("running"))
+        hub.on_poll = {2: capped(vms)}
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert caught.value.code == "vm_size_invalid"
+        return hub
+
+    hub = world.run(body)
+    assert hub.actions == ["poll", "poll", "close"]
+    assert (hub.cancelled, rows(world), world.calls) == ([], [], [])
+
+
+def test_a_cap_that_comes_after_the_placement_was_taken_ends_it_before_it_runs(world: World) -> None:
+    """The placement was taken and its VM does not run yet when the cap comes: the start ends, and so does the
+    placement on its target."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("accepted"), answer("running"))
+        hub.on_poll = {2: capped(vms)}
+        wire(world, vms, hub)
+        with pytest.raises(OperationFailed) as caught:
+            await vms.request(session(), {"cpus": 4})
+        assert caught.value.code == "vm_size_invalid"
+        return hub
+
+    hub = world.run(body)
+    assert [placement for placement, _ in hub.cancelled] == [PLACEMENT]
+    assert hub.actions[-1] == "close"
+    assert [state for state, *_ in rows(world)] == ["deleted"]
+
+
+def test_a_placed_vm_that_runs_when_the_cap_comes_is_kept_as_one_of_this_device(world: World) -> None:
+    """A VM that runs already on its target is held as a VM of this device that booted before the cap: the start takes
+    it, nothing ends it."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide(answer("placed"), answer("running"))
+        hub.on_poll = {2: capped(vms)}
+        wire(world, vms, hub)
+        await vms.request(session(), {"cpus": 4})
+        return hub
+
+    hub = world.run(body)
+    assert hub.cancelled == []
+    assert rows(world) == [("running", None, PLACEMENT, True)]
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_each_poll_names_the_scope_only_while_the_hub_takes_it(world: World, named: bool) -> None:
+    """The source says what the VM is for (`scope`) in every poll, and only to a hub that names `work_start_scope`, so
+    an older hub never gets a field it refuses."""
+
+    async def body(vms: WorkVms) -> HubSide:
+        hub = HubSide("waiting", answer("placed"), answer("running"))
+        wire(world, vms, hub)
+        vms.deps.names_scope = lambda: named
+        await vms.request(session(), {"cpus": 4})
+        return hub
+
+    hub = world.run(body)
+    polls = [body for body in hub.asked if body["action"] == "poll"]
+    assert len(polls) == 3
+    assert [body.get("scope") for body in polls] == (["task"] * 3 if named else [None] * 3)
 
 
 @pytest.mark.parametrize(

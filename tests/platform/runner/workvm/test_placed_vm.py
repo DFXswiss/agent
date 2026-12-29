@@ -25,6 +25,7 @@ import pytest
 
 from agent_runner import bulkio, sealfile
 from agent_runner.crypto.encoding import format_time
+from agent_runner.metrics import workvm as workvm_metrics
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.runplace.source import Keys
 from agent_runner.runplace.target import REPORT_TRIES
@@ -450,6 +451,93 @@ def test_a_placed_vm_of_several_cores_starts_while_the_cap_holds_for_the_session
         target.follow([])
         await over(target)
         assert reports.life() == [("accepted", None), ("started", None), ("ended", "withdrawn")]
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("scope", ["task", "session", "browser", None])
+def test_an_ordinary_placed_vm_above_the_cap_is_refused(world: World, scope: str | None) -> None:
+    """The defect of #4329: the target held no placed VM to the cap, so an ordinary work VM above one core the hub
+    placed started. While the hub names scopes (`work_start_scope`) an order of an ordinary scope, and one that names
+    none, is an ordinary work VM: refused with `vm_size_invalid` before any VM is obtained."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+        vms.deps.names_scope = lambda: True
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([{**order(cpus=2), **({"scope": scope} if scope else {})}])
+        await over(target)
+        assert reports.life() == [("refused", "vm_size_invalid")]
+        assert await records.live(vms.deps.db) == []
+
+    world.run(body)
+    assert world.instances == {}
+
+
+def test_an_ordinary_placed_vm_above_the_bound_of_work_vms_is_refused(world: World) -> None:
+    """Without a cap an ordinary placed VM is held to the bound of this device's work VMs (8), not to the larger one
+    of its test VMs."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.names_scope = lambda: True
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([{**order(cpus=12), "scope": "task"}])
+        await over(target)
+        assert reports.life() == [("refused", "limit_exceeded")]
+
+    world.run(body)
+    assert world.instances == {}
+
+
+@pytest.mark.parametrize("cpus", [2, 12])
+def test_a_placed_test_vm_named_so_starts_under_the_cap_and_is_sampled_as_one(world: World, cpus: int) -> None:
+    """The order names the test VM (`scope` `run`): it starts with its cores under the cap of the session scopes, and
+    its metric samples name the purpose `test_run` (to-do 01a2c18b), until its end takes the entry out."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+        vms.deps.names_scope = lambda: True
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        target.follow([{**order(cpus=cpus), "scope": "run"}])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        assert (vm.scope, vm.cpus) == (PLACED_SCOPE, cpus)
+        assert vms.placed_scopes == {vm.id: "run"}
+        assert workvm_metrics.purpose_of(vms, vm) == "test_run"
+        assert workvm_metrics.purpose_of(vms, vm, ended=True) == "test_run"
+        assert vms.placed_scopes == {}
+        target.follow([])
+        await over(target)
+
+    world.run(body)
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_an_order_without_scope_follows_the_hub_that_sent_it(world: World, named: bool) -> None:
+    """An order without `scope`: from a hub that names scopes an ordinary work VM (one core starts); from a hub before
+    them the VM of #4329, held to the bound of the test VMs alone, whose two cores start. Both are sampled `work`."""
+
+    async def body(vms: WorkVms) -> None:
+        vms.deps.work_max_cpus = lambda: Cap(1, frozenset({"task", "session", "browser"}))
+        vms.deps.names_scope = lambda: named
+        vms.deps.settings = replace(vms.deps.settings, run_max_cpus=12)
+        reports = Reports()
+        target = carrier(vms, reports)
+        cpus = 1 if named else 2
+        target.follow([order(cpus=cpus)])
+        await until(lambda: ("started", None) in reports.life())
+        (vm,) = await records.live(vms.deps.db)
+        assert vm.cpus == cpus
+        assert vms.placed_scopes == ({vm.id: "task"} if named else {})
+        assert workvm_metrics.purpose_of(vms, vm) == "work"
+        target.follow([])
+        await over(target)
 
     world.run(body)
 
