@@ -160,6 +160,8 @@ export function CredentialsSection() {
       />
     );
   };
+  // what a token entered by hand says of the use it kept, unless the finished login above it says it
+  const unused = (program: Program, state: typeof claude) => state.unused && connected[program] === undefined;
   return (
     <div className="flex flex-col gap-6" data-testid="credentials.section">
       {refreshError !== null && (
@@ -178,7 +180,12 @@ export function CredentialsSection() {
       />
       <OrgKasLogins round={kasRound} now={now} />
       <ApiKey stored={stored('anthropic_api_key')} onSaved={load} />
-      <ProgramSubscription provider="claude" stored={claude.stored} onSaved={load}>
+      <ProgramSubscription
+        provider="claude"
+        stored={claude.stored}
+        unused={unused('claude', claude)}
+        onSaved={load}
+      >
         {login('claude', claude)}
       </ProgramSubscription>
       <Mailbox stored={stored('mailbox')} onSaved={load} />
@@ -187,7 +194,12 @@ export function CredentialsSection() {
         // the first program's (the owner decision of 2026-12-14, ADR-1027)
         <>
           <ApiKey kind="openai_api_key" stored={stored('openai_api_key')} onSaved={load} />
-          <ProgramSubscription provider="openai" stored={openai.stored} onSaved={load}>
+          <ProgramSubscription
+            provider="openai"
+            stored={openai.stored}
+            unused={unused('openai', openai)}
+            onSaved={load}
+          >
             {login('openai', openai)}
           </ProgramSubscription>
         </>

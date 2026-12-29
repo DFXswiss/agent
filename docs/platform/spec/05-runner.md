@@ -5134,6 +5134,7 @@ account; the boundary stays the workgroup's allow-list, checked formally and aud
 when it holds the same GitHub account (`user_id`), creates the primary record when there is none and otherwise adds a
 record (`PUT /v1/device/github-identities/{id}`).
 The primary record it read when it decided this is the only one it replaces: when another connection stored another record there meanwhile, the first write is refused already (`upstream_error`) and that record stays (`credentials.cache.ReadFirst`).
+Without `identity_id` the device reads the account again before every write as well: another account stored meanwhile under the same record ID is refused in the same way and stays, while a changed release of the same account is kept (`connect_store._Chosen`).
 `release_wg` (ADR-636: a connection made in the waiting card of a
 task or with `agent-platform github connect --release-wg`) adds that workgroup to the stored record's release `use.wgs`, next to the release a
 reconnect of the same account carries over (`connect_store._release`, at most 50 workgroups).

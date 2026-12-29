@@ -8,9 +8,10 @@ request, and returns the record ID of the identity it filled:
   ID is read with `GET /v1/device/github-identities/{id}` for its version: `404`, a record of another owner or an
   organization's record is `CredentialUnavailable("missing")` (the device never learns or reveals whose it is).
 - otherwise (and always for the operator's copy, `replace_primary`, which replaces the primary record as before)
-  `U`'s primary record is read (`cache.fetch`, then opened in memory): it is updated when it holds the same
+  `U`'s primary record is read (`_primary_slot`, opened in memory): it is updated when it holds the same
   GitHub account (`user_id`) or cannot be opened (as before KOR-47, a new connection replaces a record that no
-  longer verifies); there is none: it is created. These are the legacy path `cache.put` (`PUT
+  longer verifies); there is none: it is created. The account is read again with every write attempt: another one
+  stored meanwhile, also under the same record ID, is refused and stays (`_Chosen`). These are the legacy path `cache.put` (`PUT
   /v1/device/credentials/{U}/github`, the hub makes a first record primary).
 - else a **new** record with a new UUIDv7 ID: `PUT /v1/device/github-identities/{id}` `{owner_id, record,
   expected_version: 0, request_id}`.
@@ -38,6 +39,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
 from typing import Any, cast
 
 from agent_runner.credentials import cache, identities
@@ -190,8 +192,8 @@ async def _cache(flow: Flow, identity_id: str) -> None:
 
 
 async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any] | None]:
-    """`(version, record ID, signature, carried fields)` of the user's primary record as the hub holds it now: the
-    fields of `_primary_body`, None when this device refused it (`cache.replaceable`) - an older version of the one it
+    """`(version, record ID, signature, carried fields)` of the user's primary record as the hub holds it now: its
+    `user_id`, `signing_key` and `use`, None when this device refused it (`cache.replaceable`) - an older version of the one it
     holds may name a release the owner withdrew - or it does not open (its version and ID still count, as in
     `cache.current_slot`); `(0, new ID, None, None)` without one."""
     record, refused = await cache.replaceable(flow.context, flow.user, KIND)
@@ -212,16 +214,42 @@ async def _primary_slot(flow: Flow) -> tuple[int, str, str | None, dict[str, Any
     return cast(int, header["version"]), str(header["id"]), cache.signature(record), previous
 
 
-async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str | None, first: cache.ReadFirst) -> str:
+@dataclass(frozen=True)
+class _Chosen:
+    """The primary record `store` chose by itself to replace, because it holds the account of the connection or none
+    this device can read: the account it named (None: not read) and its signature."""
+
+    account: int | None
+    sig: str | None
+
+    def stands(self, account: int | None, sig: str | None, connected: object) -> bool:
+        """Whether the record read now, with `account` and `sig`, may still be replaced by the account `connected`: it
+        holds that account - a release changed meanwhile changes nothing about it -, or it is the very record that
+        could not be read before."""
+        if account is not None:
+            return account == connected
+        return self.account is None and sig is not None and sig == self.sig
+
+
+async def _put_primary(
+    flow: Flow,
+    body: Mapping[str, object],
+    release_wg: str | None,
+    first: cache.ReadFirst,
+    chosen: _Chosen | None = None,
+) -> str:
     """The legacy write of the user's primary record; its record ID. Every attempt reads the primary record again,
     carries its signing key and release into a copy of `body` (`_carry`, `_release`) and writes that copy pinned to the
     version it was read from (`cache.put` with `slot`): a release a device changed meanwhile - also one withdrawn - is
     read again and kept, never overwritten (ADR-636). Every attempt, the first one too, writes only over the record
     `store` decided on (`first`): another one that took its place, also a new one where there was none, is refused
-    (`cache.ANOTHER_RECORD`) and stays."""
+    (`cache.ANOTHER_RECORD`) and stays. So is another account stored under the same record ID, when nobody ordered the
+    replacement but `store` chose it (`chosen`; None: the request named the record, or the operator's copy)."""
 
     async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
         version, record_id, sig, previous = await _primary_slot(flow)
+        if version > 0 and chosen is not None and not chosen.stands(_account(previous), sig, body["user_id"]):
+            raise CredentialUnavailable("refused", cache.ANOTHER_RECORD)
         built = dict(body)
         _carry(built, previous, primary=True)
         _release(built, release_wg)
@@ -242,16 +270,6 @@ async def _put_primary(flow: Flow, body: Mapping[str, object], release_wg: str |
         found = await cache.cached(conn, flow.user, KIND)
     assert found is not None  # `put` caches what it stored
     return str(found[1]["header"]["id"])
-
-
-async def _primary_body(flow: Flow) -> dict[str, Any] | None:
-    """`user_id`, `signing_key` and `use` of the user's primary record, None when it cannot be read or opened."""
-    try:
-        await _again(flow, lambda: cache.fetch(flow.context, flow.user, KIND), "read")
-        async with cache.opened(flow.context, flow.user, KIND) as opened:
-            return {key: opened[key] for key in ("user_id", "signing_key", "use") if key in opened}
-    except (RecordRefused, CredentialUnavailable):
-        return None
 
 
 def _account(previous: Mapping[str, Any] | None) -> int | None:
@@ -299,9 +317,12 @@ async def store(
         return identity_id
     if primary_version == 0:
         return await _put_primary(flow, body, release_wg, first)
-    previous = await _primary_body(flow)
-    if replace_primary or _account(previous) in (None, body["user_id"]):
+    if replace_primary:
         return await _put_primary(flow, body, release_wg, first)
+    _version, _id, sig, previous = await _again(flow, lambda: _primary_slot(flow), "read")
+    account = _account(previous)
+    if account in (None, body["user_id"]):
+        return await _put_primary(flow, body, release_wg, first, _Chosen(account, sig))
     created = uuid7()
     _carry(body, None, primary=False)
     await put_identity(flow, created, body, 0)

@@ -410,7 +410,8 @@ def _set_program_token(account: Account, args: argparse.Namespace, context: Cont
     (`email_required`, ADR-1892 section 6e). The account the token names goes with it (`account_ref`,
     `agent_runner.quota.program_account.ref_of`), so the hub refuses one that already is a subscription of the user's
     organization, as for the first program; a hub from before 2026-12-27 takes the field for the first program alone,
-    and the token is then stored without it."""
+    and the token is then stored without it. The answer says when the use kept in the record leaves the own sessions
+    out (`creds.left_out`), as the first program's does."""
     kind = "openai_subscription"
     body: dict[str, Any] = {"token": _printable(context.read_stdin())}
     if args.expires_at is not None:
@@ -425,7 +426,11 @@ def _set_program_token(account: Account, args: argparse.Namespace, context: Cont
         body["email"] = args.email
     ref = program_account.ref_of(body)
     named = {} if ref is None else {"account_ref": ref}
-    return _store_program(account, kind, body, named)
+    try:
+        return {**_store_program(account, kind, body, named), **creds.left_out(account, kind)}
+    except PlatformError as error:
+        creds.add_incomplete(account, error, kind)
+        raise
 
 
 def _store_program(account: Account, kind: str, body: dict[str, Any], named: dict[str, str]) -> dict[str, Any]:

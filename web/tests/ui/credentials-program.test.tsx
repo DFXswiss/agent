@@ -152,7 +152,13 @@ describe('the second agent program’s subscription login', () => {
 
   it('keeps the name and the note of the stored login when a new token replaces it', async () => {
     const words = { name: 'Seat', note: 'for reviews' };
-    const login = { token: 'test-program-login-before', refresh_token: 'test-program-refresh', kind: 'oauth_login' };
+    const login = {
+      token: 'test-program-login-before',
+      refresh_token: 'test-program-refresh',
+      kind: 'oauth_login',
+      account_id: 'account-before',
+      expires_at: EXPIRY,
+    };
     const t = await shown(true, { ...login, ...words, email: 'seat@example.com' });
     const save = async (token: string) => {
       fireEvent.change(await screen.findByTestId('openai-subscription.input'), { target: { value: token } });
@@ -161,9 +167,7 @@ describe('the second agent program’s subscription login', () => {
     };
     await save(TOKEN);
     // the login before goes as a whole, and with it its address: the new token names its own
-    const body = await opened(t, 'openai_subscription');
-    expect(body).toMatchObject({ ...words, token: TOKEN, email: EMAIL });
-    for (const gone of ['refresh_token', 'kind']) expect(body).not.toHaveProperty(gone);
+    expect(await opened(t, 'openai_subscription')).toEqual({ ...words, token: TOKEN, email: EMAIL });
     expect(t.hub.records.get('openai_subscription')!.version).toBe(2);
     noSecrets();
   });
@@ -339,6 +343,42 @@ describe('a token of the first provider entered by hand', () => {
       ['has space', EMAIL],
     ] as const)
       expect(longTokenBody(token, email)).toBeNull();
+  });
+});
+
+describe.each([
+  { provider: 'claude', kind: 'claude_subscription', token: 'test-long-token-not-real-0005' },
+  { provider: 'openai', kind: 'openai_subscription', token: TOKEN },
+] as const)('the use a token of $provider entered by hand keeps', ({ provider, kind, token }) => {
+  const at = (part: string) => `${provider}-subscription.${part}`;
+
+  it.each([
+    { state: 'leaves the own sessions out', own: false, named: false },
+    { state: 'names the own sessions', own: true, named: false },
+    // a runner gives the own sessions no named login of the first provider without a use
+    { state: 'is missing beside a name', own: kind === 'openai_subscription', named: true },
+  ])('is to be chosen again when it $state', async ({ own, named }) => {
+    const t = await programWorld();
+    const login = { token: 'test-login-before', email: EMAIL, ...(provider === 'claude' && { kind: 'setup_token' }) };
+    const kept = named ? { name: 'Mine' } : { use: { pool: false, orgs: own ? [t.me.id] : [] } };
+    await seed(t, kind, { ...login, ...kept });
+    t.client.on('GET /v1/me/devices', () => ({ devices: [] }));
+    t.client.on('GET /v1/me/model-credentials', () => ({ credentials: [], executors: [] }));
+    setConfig(t.store, { models: {}, defaults: {}, features: { multi_agent: true } } as unknown as PlatformConfig);
+    mount(t, [{ path: '/settings', element: <CredentialsSection /> }], '/settings');
+    fireEvent.change(await screen.findByTestId(at('input')), { target: { value: token } });
+    if (provider === 'claude') fireEvent.change(screen.getByTestId(at('email')), { target: { value: EMAIL } });
+    // nothing is said before a token is saved
+    expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+    fireEvent.click(screen.getByTestId(at('save')));
+    expect(await screen.findByTestId(at('saved'))).toBeVisible();
+    expect(await opened(t, kind)).toMatchObject({ ...kept, token });
+    if (own) expect(screen.queryByTestId(at('choose-use'))).toBeNull();
+    else
+      expect(await screen.findByTestId(at('choose-use'))).toHaveTextContent(
+        'Your own sessions do not use this subscription yet',
+      );
+    expect(document.body.innerHTML).not.toContain(token);
   });
 });
 
