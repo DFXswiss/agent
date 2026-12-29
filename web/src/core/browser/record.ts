@@ -131,7 +131,8 @@ export class ActionRecord {
   /** The newest entry held before the catch-up under way or owed, null without one: it reads back to there, whatever its
    *  failed attempts and the live frames brought meanwhile. */
   #held: number | null = null;
-  /** The newest entry held when a pull was asked for while another read was under way. */
+  /** The newest entry held when a pull was asked for while another read was under way; during the first read the newest
+   *  event of its page, as a live frame says nothing of what was missed before it. */
   #asked: number | null = null;
   #timer: unknown = null;
   #stopped = false;
@@ -226,7 +227,7 @@ export class ActionRecord {
     if (this.#stopped) return;
     if (this.#busy) {
       this.#again = true;
-      this.#asked ??= this.#newest();
+      if (this.#oldest !== undefined) this.#asked ??= this.#newest();
       return;
     }
     this.#again = false;
@@ -241,6 +242,7 @@ export class ActionRecord {
           if (this.#stopped) return false;
           this.#add(read);
           if (first) this.#oldest = next;
+          if (first && this.#again) this.#asked = Math.max(0, ...read.map((entry) => entry.scopeSeq));
           if (first || next === null || next <= held) {
             this.#held = null;
             return true;
