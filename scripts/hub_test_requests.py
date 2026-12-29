@@ -13,7 +13,9 @@ The runner (RUN-09: request service, GitHub device flow, credential cache) is no
   writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10); a login that names a further
   subscription (`subscription_id` of its request) writes exactly that one (`PUT /v1/device/subscriptions/{id}`) and
   keeps its name, note, use and mailbox, as the runner does; the hub lists it once its measurement has an outcome,
-  which the device reports then (`measured`, `scripts/hub_test_metrics.py`). Answers
+  which the device reports then (`measured`, `scripts/hub_test_metrics.py`). The code of a login is a request of its
+  own that names no subscription: its `store` step names the one of the login it finishes (`"subscription_id"`), which
+  the runner knows from the chain. Answers
   `{"request_id", "kind", "body"}` (the opened request body). With `"request_id"` that open request is answered
   instead of the newest, with `"skip": [request_id, ...]` the newest open one not named there (logins side by side,
   KOR-73). A step `{"picture": {"frame", "image"}}` posts the picture of a check for humans to the hub's relay instead
@@ -251,6 +253,7 @@ def answer(
             _post_picture(signed, identity, kem_pub, device=device, user=user, kind=kind, request_id=request_id, **step)
             continue
         if "store" in step:
+            named = step["store"].get("subscription_id", opened.get("subscription_id"))
             _store_credential(
                 pool,
                 signed,
@@ -259,10 +262,10 @@ def answer(
                 user=user,
                 request_id=request_id,
                 store=dict(step["store"]),
-                subscription_id=opened.get("subscription_id"),
+                subscription_id=named,
             )
-            if step["store"].get("kind") == "claude_subscription" and opened.get("subscription_id") is not None:
-                measured(device, user, str(opened["subscription_id"]))
+            if step["store"].get("kind") == "claude_subscription" and named is not None:
+                measured(device, user, str(named))
         seq += 1
         header = {
             "v": 1,
