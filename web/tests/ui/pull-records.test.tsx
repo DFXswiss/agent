@@ -927,7 +927,7 @@ describe('the list pages of the records', () => {
     expect(await screen.findByTestId('records.findings.all.empty')).toHaveTextContent('names no findings');
   });
 
-  it('shows everything the stored decision misses, with a search over the words', async () => {
+  it('shows everything the stored decision misses, with a search over the words and their order', async () => {
     const t = await taskWorld();
     const codes = Array.from({ length: 12 }, (_, index) => (index === 11 ? 'draft' : 'checks'));
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
@@ -937,6 +937,20 @@ describe('the list pages of the records', () => {
     expect(t.client.of(PULL_ROUTE(t)).every((call) => !call.target.includes('?'))).toBe(true);
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'is a draft' } });
     await waitFor(() => expect(screen.getAllByTestId('records.decision.blocker')).toHaveLength(1));
+    cleanup();
+    // in the order of the decision, or by the words; the address keeps the choice
+    t.client.on(PULL_ROUTE(t), () =>
+      pullAnswer({ head_records: [], decision: decision('blocked', ['draft', 'checks', 'frozen']) }),
+    );
+    const { router } = page(t, `list=blockers&org=${t.org}`);
+    const words = () => screen.getAllByTestId('records.decision.blocker').map((row) => row.textContent!);
+    await waitFor(() => expect(words()).toHaveLength(3));
+    const given = words();
+    const named = [...given].sort((a, b) => a.localeCompare(b, 'en'));
+    expect(named).not.toEqual(given);
+    fireEvent.change(screen.getByTestId('records.decision.blockers.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(words()).toEqual(named));
+    expect(new URLSearchParams(router.state.location.search).get('sort')).toBe('name');
     cleanup();
     // no decision of this head, and an address without an organization
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
