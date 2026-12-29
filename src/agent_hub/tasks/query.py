@@ -1520,13 +1520,8 @@ def ordered_page(
         values, task = _decode_cursor(before, order, [form for _sql, _desc, form in keys])
         sql, more = _after(keys, values, task)
         clauses, params = [*clauses, sql], [*params, *more]
-    ordering = ", ".join(f"{sql} {'DESC' if descending else 'ASC'}" for sql, descending, _form in keys)
-    picked = ", ".join(sql for sql, _desc, _form in keys)
-    found = connection.execute(
-        f"SELECT {rows.TASK_COLUMNS}, {picked} FROM hub.task t WHERE {' AND '.join(clauses)}"
-        f" ORDER BY {ordering}, t.id DESC LIMIT %s",
-        [*params, limit + 1],
-    ).fetchall()
+    ordering = [(sql, descending) for sql, descending, _form in keys]
+    found = rows.task_rows(connection, " AND ".join(clauses), [*params, limit + 1], ordering)
     width = len(keys)
     page = found[:limit]
     last = page[-1] if len(found) > limit else None
