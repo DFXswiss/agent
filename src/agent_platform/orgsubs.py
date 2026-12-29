@@ -1165,8 +1165,9 @@ def _back(account: Account, org: str, job: str) -> dict[str, Any]:
 def _org_records(account: Account, org: str, keys: dict[int, bytes]) -> list[tuple[str, int, dict[str, Any]]]:
     """Every record of the organization opened with its key: its subscriptions of both providers, its KAS login (kind
     `kas`, ADR-418 as amended on 2026-12-23) and its company GitHub records, as `(kind, version, body)` with the record
-    ID in `body["__id"]` and, but for GitHub, the `ts` of its header in `body["__ts"]`. The sealed records come with the list, in one request, also those it does not name yet
-    (`_every`); one the list names without its record is `not_found`, and nothing is rotated without it."""
+    ID in `body["__id"]` and, but for GitHub, the `ts` of its header in `body["__ts"]`. The sealed
+    records come with the list, in one request, also those it does not name yet (`_every`); one the list names
+    without its record is `not_found`, and nothing is rotated without it."""
     found: list[tuple[str, int, dict[str, Any]]] = []
     answer = sublist.of_org(account, org, sealed=True)
     log = account.org_log(org)
