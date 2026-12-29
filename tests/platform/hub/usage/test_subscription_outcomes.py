@@ -27,7 +27,7 @@ from tests.platform.hub.usage.support import PROGRAMS, Meter, window
 CLAUDE, PROGRAM = "claude_subscription", "openai_subscription"
 
 
-def _record(meter: Meter, owner: Actor, kind: str = CLAUDE, *, primary: bool = False) -> str:
+def _record(meter: Meter, owner: Actor, kind: str = CLAUDE, *, primary: bool = False, further: bool = False) -> str:
     record = new_id()
     meter.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
@@ -39,7 +39,7 @@ def _record(meter: Meter, owner: Actor, kind: str = CLAUDE, *, primary: bool = F
         secrets.token_bytes(64),
         meter.hub.clock(),
         meter.hub.clock(),
-        primary or kind == PROGRAM,  # a person's record of the second program is the one of its kind
+        (primary or kind == PROGRAM) and not further,  # without either a second-program record is the primary one
     )
     return record
 
@@ -243,6 +243,28 @@ def test_a_removed_further_record_is_none_a_report_without_an_id_may_be_about(me
     meter.execute("DELETE FROM hub.credential WHERE id = %s", further)
     record = _record(meter, writer, primary=True)
     assert meter.status("quota", _failure(writer, "unreachable", before), meter.low) == ("ok", None)
+    assert _pending(meter, record) == set()
+
+
+@pytest.mark.parametrize("then", ["kept", "removed"])
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize(("kind", "family"), PROGRAMS)
+def test_a_moved_further_record_is_none_a_report_without_an_id_may_be_about(
+    meter: Meter, kind: str, family: str | None, marked: bool, then: str
+) -> None:
+    """Whether its new owner has it as the primary one (`marked`) or removes it later says nothing about this one."""
+    writer = meter.scene.writer
+    further, before = _record(meter, writer, kind, further=True), meter.time()
+    meter.hub.clock.advance(1)
+    meter.execute(
+        "UPDATE hub.credential SET owner_id = %s, is_primary = %s WHERE id = %s", meter.scene.reader.id, marked, further
+    )
+    if then == "removed":
+        meter.execute("DELETE FROM hub.credential WHERE id = %s", further)
+    meter.hub.clock.advance(1)
+    record = _record(meter, writer, kind, primary=True)
+    named = {} if family is None else {"family": family}
+    assert meter.status("quota", _failure(writer, "unreachable", before, **named), meter.low) == ("ok", None)
     assert _pending(meter, record) == set()
 
 

@@ -77,7 +77,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session as store_session
-from agent_runner.quota import account, need, outcome, refusals, renewal, unopened
+from agent_runner.quota import account, need, outcome, refusals, renewal, replaced, unopened
 from agent_runner.quota import reading as read_of
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
@@ -154,6 +154,8 @@ class FurtherPoller(OwnLogins):
     handed: set[str] = field(default_factory=set)
     """Record ID of every renewal a central executor writes (`central.renewals.hand`), as of this tick: this device
     neither writes it nor renews the record again."""
+    signed: replaced.Signed = field(default_factory=dict)
+    """The login last seen of each record (`replaced`); it stays while the record is gone."""
     login: Any = unattended.login
     """The platform's own login (`login.unattended.login`; tests replace it)."""
     clock: Callable[[], float] = time.monotonic
@@ -224,6 +226,8 @@ class FurtherPoller(OwnLogins):
             for item in found:
                 seen.add(item.id)
                 read_of.begin(self.context)
+                if replaced.seen(self.signed, item.login):
+                    await self.anew(item)
                 if now >= self.reseal_after.get(item.id, float("-inf")):
                     if await subscriptions.reseal(self.context, item):
                         continue  # measured at the next tick, with the re-sealed version
@@ -271,15 +275,21 @@ class FurtherPoller(OwnLogins):
         if per_record is self.logins and known is not None:
             known[1].cancel()
 
-    def stored_again(self, item: subscriptions.Subscription, found: need.Facts) -> subscriptions.Subscription:
-        """The hub holds another login under the ID and the version of the record judged here: nothing known of the
-        former one holds for it, and it is measured at once, or once the wait after a `429` ended."""
+    async def anew(self, item: subscriptions.Subscription) -> None:
+        """Another login was stored under the ID of the record known here (`replaced`): nothing known of the former one
+        holds for it, and it is measured at once, or once the wait after a `429` ended."""
         for per_record in self.per_record():
             self.drop(item.id, per_record)
         until = self.limited.get(item.id, 0.0)
         self.records[item.id] = OwnerState(next_at=until, limited_until=until)
-        self.facts[item.id] = (item.version, found)
+        await replaced.forget(self.context, item.id)
         self.line(f"stored_again id={item.id}")
+
+    async def stored_again(self, item: subscriptions.Subscription, found: need.Facts) -> subscriptions.Subscription:
+        """The hub holds another login (`anew`) under the ID and the version of the record judged here."""
+        replaced.seen(self.signed, item.login)
+        await self.anew(item)
+        self.facts[item.id] = (item.version, found)
         return item
 
     async def facts_of(self, item: subscriptions.Subscription) -> need.Facts | None:
@@ -347,7 +357,7 @@ class FurtherPoller(OwnLogins):
             if read is None:
                 return item
             if not read[1].empty:
-                return self.stored_again(*read)
+                return await self.stored_again(*read)
             item = read[0]
         self.sent[item.id] = (item.version, wanted, now)
         if wanted is not None:
@@ -515,7 +525,7 @@ class FurtherPoller(OwnLogins):
                 state.next_at = now  # measured again at the next tick, with the new token
                 return
             async with store_session(self.context.pool) as conn:
-                stands = await subscriptions.stands(conn, item.owner, item.id, item.version)
+                stands = await subscriptions.stands(conn, item.owner, item.login)
             if not stands:  # a new login under the same ID meanwhile: measured at once at the next tick
                 self.line(f"answer_dropped id={item.id} status={status}")
                 return
@@ -562,7 +572,7 @@ class FurtherPoller(OwnLogins):
         sync = runtime(self.context)
         assert sync is not None  # the task runs on an enrolled device only
         async with store_session(self.context.pool) as conn, conn.transaction():
-            if not await subscriptions.stands(conn, item.owner, item.id, item.version):
+            if not await subscriptions.stands(conn, item.owner, item.login):
                 self.line(f"item_dropped id={item.id}")
                 return False
             await sync.enqueue(conn, "quota", {**reading, **read_of.copy_of(self.desired, item.record)})

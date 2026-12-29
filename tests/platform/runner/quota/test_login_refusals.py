@@ -16,7 +16,7 @@ from agent_runner.login import unattended
 from agent_runner.quota import program_renewal, refusals
 from agent_runner.quota.own_logins import RETRY_S as RETRY_AFTER
 from agent_runner.quota.program_quota import RECORDS_API
-from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RENEW_BEFORE_S, RETRY_S
+from agent_runner.quota.renewal import EARLY_RETRY_S, REFUSED_AGAIN_S, RELOGIN, RENEW_BEFORE_S, RETRY_S
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 
@@ -118,6 +118,53 @@ def test_a_login_that_replaces_a_renewed_one_gets_its_own_renewal(store_dsn: str
         assert provider.reads[-1] == "access-2"
         assert await scene.causes() == []
         assert (True, None) in await scene.items()
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_login_stored_again_under_the_same_version_gets_its_own_renewal(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """The record was removed and stored again: its first version was refused before, but as another login."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(DENIED)
+        await scene.tick(NOW)
+        assert (provider.asked, await scene.causes()) == (1, ["renewal_failed"])
+        former = scene.hub.served[scene.id].record["sig"]
+        provider.refused.add("access-new")
+        scene.store_login(login_of(kind, "new"), 1)
+        await scene.notice()
+        async with scene.env.pool.connection() as conn:
+            assert not await subscriptions.stands(conn, owner, (scene.id, 1, former))
+            stored = (scene.id, 1, scene.hub.served[scene.id].record["sig"])
+            assert await subscriptions.stands(conn, owner, stored)
+        await scene.tick(NOW + 1)  # within the wait of the refused renewal
+        assert (provider.reads[-1], provider.asked) == ("access-new", 2)
+        await scene.tick(NOW + 2)
+        assert provider.reads[-1] == "access-1"
+        assert await scene.causes() == ["renewal_failed"]
+        assert (True, None) in await scene.items()
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_record_without_a_login_stored_again_under_the_same_version_is_told_with_its_need(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """What the login before it needed - nothing - is not said of the one in its place."""
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused.clear()
+        await scene.tick(NOW)
+        assert (await scene.causes(), (True, None) in await scene.items()) == ([], True)
+        ended = {name: value for name, value in login_of(kind, "new").items() if name not in ("token", "refresh_token")}
+        scene.store_login({**ended, "relogin": RELOGIN}, 1)
+        await scene.notice()
+        await scene.tick(NOW + 1)
+        assert await scene.causes() == ["renewal_failed"]
 
     run(store_dsn, kind, owner, body)
 

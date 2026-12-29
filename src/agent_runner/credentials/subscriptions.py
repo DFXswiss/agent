@@ -126,6 +126,11 @@ def check_account(previous: Mapping[str, object], fields: Mapping[str, object]) 
         raise CredentialUnavailable("refused", OTHER_ACCOUNT)
 
 
+Login = tuple[str, int, str | None]
+"""One stored login: the record ID, the version and the signature of the sealed record. The first two alone name no
+login: a record removed and stored again has both again."""
+
+
 @dataclass(frozen=True)
 class Subscription:
     """A cached, verified subscription record (metadata; the body stays encrypted)."""
@@ -143,6 +148,10 @@ class Subscription:
     @property
     def kind(self) -> str:
         return str(cast(Mapping[str, Any], self.record.get("header") or {}).get("kind", KIND))
+
+    @property
+    def login(self) -> Login:
+        return self.id, self.version, self.record.get("sig")
 
 
 COLUMNS = "id::text, owner_id::text, is_primary, version, record"
@@ -180,14 +189,18 @@ async def cached_of(conn: AsyncConnection[Any], owner: str, kind: str = KIND) ->
     return [_row(row) for row in await cur.fetchall()]
 
 
-async def stands(conn: AsyncConnection[Any], owner: str, record_id: str, version: int) -> bool:
-    """The record `record_id` of `owner` is still cached at `version`, by its ID or as the owner's primary one: what
-    was judged of that version is about the login the record holds."""
+async def stands(conn: AsyncConnection[Any], owner: str, login: Login) -> bool:
+    """The record of `owner` is still cached as `login`, by its ID or as the owner's primary one: what was judged of it
+    is about the login the record holds. Without a signature the version alone tells it."""
+    record_id, version, sig = login
     cur = await conn.execute(
-        "SELECT 1 FROM runner.subscription_cache WHERE id = %s AND owner_id = %s AND version = %s"
+        "SELECT 1 FROM runner.subscription_cache WHERE id = %(id)s::uuid AND owner_id = %(owner)s"
+        " AND version = %(version)s"
+        " AND record->>'sig' = COALESCE(%(sig)s::text, record->>'sig')"
         " UNION ALL SELECT 1 FROM runner.credential_cache"
-        " WHERE owner_id = %s AND record->'header'->>'id' = %s AND version = %s",
-        (record_id, owner, version, owner, record_id, version),
+        " WHERE owner_id = %(owner)s AND record->'header'->>'id' = %(id)s::uuid::text AND version = %(version)s"
+        " AND record->>'sig' = COALESCE(%(sig)s::text, record->>'sig')",
+        {"id": record_id, "owner": owner, "version": version, "sig": sig},
     )
     return await cur.fetchone() is not None
 
