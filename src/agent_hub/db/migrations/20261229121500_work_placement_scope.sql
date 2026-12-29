@@ -9,8 +9,8 @@
 -- scope was named, by a placement of the previous hub code or a request without it; the target takes it for an ordinary
 -- work VM.
 --
--- Written once by the insert of the placement and never changed, so the history trigger of
--- `20261227132217_work_placement_missing` needs no change.
+-- Written once by the insert of the placement and never changed, so the history trigger `work_placement_history` in
+-- force, as `20261227192456_work_placement_stopped` created it last, needs no change.
 --
 -- Additive: one column that may be NULL, without a default, so no row is rewritten and the previous hub code runs on
 -- this schema unchanged.

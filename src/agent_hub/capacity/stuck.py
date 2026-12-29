@@ -56,7 +56,7 @@ look while the request is out of the queue is an open owner decision.
 
 The end of a released session moves the task as every move of ADR-631 does (`prompts.carry_over`: the next session on
 the target, `task.moved`, the cooldown). A work VM stays on its session's device while the switch `work_vm_anywhere` is
-off, the device lacks `work.placed` or its runner is below version 181 or unknown (`runner_version.KEPT_DISK_VERSION`),
+off, the device lacks `work.placed` or its runner is below `runner_version.KEPT_DISK_VERSION` or unknown,
 so the session moves; with all three (ML-18, second part, `agent_hub.workplace.store`) the work VM itself goes to any
 device with room and no session moves for it: a stuck start of such a device is placed anew instead (`place_anew`: its
 open tickets of the kind `work` are due at once, so the next poll judges every eligible device), and the rule records

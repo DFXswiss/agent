@@ -137,7 +137,7 @@ records true (its target passed the same tests). `hub.work_start.room_elsewhere`
 the kind `work` that waited more than 60 s, or got no grant, while it was true waited only because the start is bound
 to its session's device. That binding is not a rule (D-2020-14) and ends with the second part of ML-18
 (`agent_hub.workplace.store`): while the switch `work_vm_anywhere` is on, the caller announced `work.placed` and its
-runner is of version 181 or newer (`agent_hub.device.runner_version.KEPT_DISK_VERSION`), a start
+runner is of `agent_hub.device.runner_version.KEPT_DISK_VERSION` or newer, a start
 of the kind `work` - a main session's and a subagent's alike - is placed on the first eligible device with room by the
 order of ADR-1452, the caller's own device one candidate among the others, without `stay()`, `stays` or a move of its
 task (`rebalance.consider` is not called), and a judgement without a placement records `room_elsewhere` false (no
@@ -145,8 +145,8 @@ other device had room, or it would have been placed there). Otherwise the caller
 a work VM starts on, a subagent's and a CI check's included (`pinned`), and a main session reaches another device only
 by the move of its task (`_move`). The kind `ci` stays on its controller until ML-20.
 The switch gates only new placements. A ticket the hub placed while it was on and that comes back on this path (the
-switch went off, or its caller lacks `work.placed` or version 181) is never answered as the caller's own grant: a grant
-on another device than its caller, a live placement or a size of another class (`_foreign`) makes it judged anew under
+switch went off, or its caller lacks `work.placed` or `KEPT_DISK_VERSION`) is never answered as the caller's own
+grant: a grant on another device than its caller, a live placement or a size of another class (`_foreign`) makes it judged anew under
 the placement lock in the caller's class, its unstarted placement withdrawn (`work.withdraw`: the target deletes the
 VM); a close ends that placement too (`_close`), and a closed ticket whose VM started on a placement answers it. The
 placement's reports and its cancel stay served (`agent_hub.workplace.routes`); a VM that runs is ended by its source or,
@@ -463,8 +463,8 @@ def _admit(
 
     if pinned:
         # Today's state, not a rule (module docstring, "Room elsewhere"): a CI check runs on its controller and, while
-        # the switch `work_vm_anywhere` is off, the caller lacks `work.placed` or its runner is below version 181 or
-        # unknown (`runner_version.KEPT_DISK_VERSION`), a subagent's work VM starts on its session's device, so only
+        # the switch `work_vm_anywhere` is off, the caller lacks `work.placed` or its runner is below
+        # `runner_version.KEPT_DISK_VERSION` or unknown, a subagent's work VM starts on its session's device, so only
         # the caller's device is judged for the grant - and a disk it can never hold ends the start. With the switch
         # on, the feature and the version a work start never reaches here (`agent_hub.workplace.store`, where nothing
         # is pinned but the kind `ci`). Without a grant the other devices are judged for the record (their reservations
@@ -1851,8 +1851,9 @@ def dispatch(
         raise HubError("request_invalid")
     task_id, vm_class = _owner(db, device, req)
     key = (req.session_id, req.ticket, device, req.kind)
-    # ML-18 (module docstring, "Room elsewhere"): behind `work_vm_anywhere` a work start of a caller (version 181+) with
-    # `work.placed` is placed on any eligible device (`agent_hub.workplace.store`); one statement, only while it is on.
+    # ML-18 (module docstring, "Room elsewhere"): behind `work_vm_anywhere` a work start of a caller with `work.placed`
+    # and `KEPT_DISK_VERSION` or newer is placed on any eligible device (`agent_hub.workplace.store`); one statement,
+    # only while it is on.
     # The switch gates only new placements: a ticket placed while it was on is settled on the path of today's answers
     # once it is off (`_unjudged`, `_foreign`, `_close`), and its placement's reports and cancel are served as before
     placed = req.kind == "work" and work.anywhere(db, switches, device)
