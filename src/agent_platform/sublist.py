@@ -24,6 +24,7 @@ removed -, so such a login is never removed at such a hub (`discard`).
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
@@ -32,6 +33,8 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of
 from agent_platform.hub import segment
 from agent_platform.subaddresses import CLAUDE_KIND, PROGRAM_KIND
+from agent_runner.crypto.encoding import format_time
+from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
 
 LIST = {"list": "one"}
 """The query that asks for the one list."""
@@ -279,6 +282,17 @@ def put_over(account: Account, path: str, put: dict[str, Any], newer: tuple[str,
             raise PlatformError("hub_refused", reason=SIGNATURE_OUTDATED)
         without = left_out.pop(0)
         put = {field: value for field, value in put.items() if field != without}
+
+
+def signed_at(kind: str, replaced: object) -> str:
+    """The `ts` a version of a record of `kind` is signed with: the own time, and for a subscription never one before
+    `replaced`, the `ts` of the verified header it replaces (None for a new record). A device refuses every version
+    signed before the login that was stored again (05-runner.md section 10.6), so after a version of a clock that ran
+    ahead the own time alone would keep this one, for example a withdrawn release, from the devices."""
+    now = format_time(datetime.now(UTC))
+    if kind not in SUBSCRIPTION_KINDS or not isinstance(replaced, str):
+        return now
+    return max(now, replaced)  # one fixed form in UTC: the order of the texts is the order of the times
 
 
 Seen = tuple[int, str]
