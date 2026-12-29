@@ -4909,7 +4909,7 @@ def test_the_release_source_check_fails_a_case_variant(tmp_path: Path, env: dict
         ({"state": "closed"}, {}, "pull request #7 is closed, not open"),
         ({"base": "develop"}, {}, "develop is no release branch"),
         ({"head_repo": ""}, {}, "not from develop of "),
-        # another head that does not contain the commit of the run did not replace it, and an unread relation proves none
+        # another head without the commit of the run did not replace it, and an unread relation proves nothing
         ({"head_sha": "b" * 40}, {"FAKE_RELATION": "behind"}, "which does not replace it (behind)"),
         ({"head_sha": "b" * 40}, {"FAKE_RELATION": "diverged"}, "which does not replace it (diverged)"),
         ({"head_sha": "b" * 40}, {}, "HTTP 404"),
@@ -5797,7 +5797,8 @@ RELEASE_SOURCE_RULE = (
     "right after it opened a release pull request, by a dispatch on the head branch with the pull request's number; "
     "a run whose head a newer one replaced is outdated, not failed: it posts the commit status `release source "
     "branch` as `pending` on its older head and ends without a red result, and only the run of the current head "
-    "decides. GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run posts its result last as "
+    "decides. GitHub does not evaluate the check run of a dispatched run for a required check, so the dispatched run "
+    "posts its result last as "
     "the commit status `release source branch` on the commit it checked, which the rulesets of `staging` and `main` "
     "evaluate. Marking a release pull request ready for review starts no run of the check: the result of its head "
     "stands already."
