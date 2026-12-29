@@ -2584,6 +2584,8 @@ The record is bound to the request, never read from what the session runs on whe
 - Where a subscription the runner cannot name may have served the request, the item carries `subscription_unknown: true` beside the null, only to a hub with `subscriptions.usage_unknown`; the hub then keeps the access kind `unknown` (`hub.token_usage`).
 
 Deltas of different subscriptions are not merged.
+Where such a request is charged (`access_origin` `operator` or `platform`) and the hub takes them (`subscriptions.usage_parts`), a merged item names the requests it adds up in `parts`, each with its time and delta, at most 100 (`model.merge`).
+So the hub judges each one by the use the subscription had then.
 
 ### 6.3 Control, idle, resume, stop
 
@@ -4266,12 +4268,14 @@ An entry under `models` opens no access: Codex's models are listed there with th
   When the list comes while such an answer is being stored, the login leaves right after, and the sessions that hold it lose it (`cache.left_out`).
   So does a login whose deletion the device learns while its own write of it is under way, and any such login when the read or the write is cancelled at whatever place (`cache.storing`).
   Exactly that login leaves both places, told by its signature, never one that was stored meanwhile (`cache.recall`).
-  The first version of an own write stays until the owner is read with the next reconcile, because the deletion may be the one of the record before it, stored again under its ID.
+  It leaves each place on its own, so a failure at one never keeps it in the other.
+  The first version of an own write leaves too and is read again at once, because the deletion may be the one of the record before it, stored again under its ID, and only the hub can tell.
   An empty list of the second program counts only once the hub says that it serves that kind: until then it refuses such an answer and purges nothing.
+  Only a read that is cut short before it has that proof takes the login it just stored back, because nobody else would ask for it; one that is still there comes back with the next reconcile.
   A copy this device wrote after it asked for the list, by the ID or under the owner, is maybe newer than the list: it is read again once every copy the list proves gone has left and the other records of the list are up to date, and only an answer to that read removes it.
   Each of the two copies has its own time of writing (`cache.wrote`): a later login under the owner keeps no old copy by the ID, and the other way round.
   While that read brings no answer the copy stays, and the owner is read with the next reconcile.
-  A copy under the owner whose record the hub still answers there, also in a former version, counts as newer than the list from then on (`subscriptions._gone_at_owner`).
+  A copy under the owner whose record the hub still answers there, also in a former version, counts as newer than the list from the beginning of that read on, unless this device learnt of a deletion since (`subscriptions._gone_at_owner`).
   When any of these reads is cancelled after the deletion is proven, the copies leave and the sessions hear of it before the cancellation goes on (`cache.finished`), and the owner is read with the next reconcile.
   An entry of the pool whose login is no longer the present one leaves the pool before the record is read again, and one whose newer login is held here already gives way once that one is opened, or leaves when the opening fails or is cancelled (`model.operator._shared_entry`).
   Before an opened login serves, and before an entry of the pool is kept on, the device asks once more whether a cache still holds this very login and none newer is known (`cache.serves`).

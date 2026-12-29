@@ -986,6 +986,7 @@
   "src/agent_hub/outbox/bodies.py": {
    "MAX_INT4": "integer",
    "MAX_ITEMS": "page",
+   "MAX_PARTS": "answer",
    "disk_limit_bytes": "size",
    "limited": "page",
    "limited_at": "time",
@@ -1766,6 +1767,9 @@
   "src/agent_runner/model/dfxkey.py": {
    "MAX_ENVELOPE": "size",
    "MAX_KEY_BYTES": "size"
+  },
+  "src/agent_runner/model/merge.py": {
+   "MAX_PARTS": "answer"
   },
   "src/agent_runner/model/operator.py": {
    "MAX_BYTES": "size",
@@ -5727,6 +5731,7 @@
    "/$defs/body_job_memory/properties/step_ms/maximum": "time",
    "/$defs/body_metrics/properties/samples/maxItems": "answer",
    "/$defs/body_operator_quota/properties/subscriptions/maxItems": "answer",
+   "/$defs/body_usage/properties/parts/maxItems": "answer",
    "/$defs/body_quota/anyOf/0/properties/windows/maxItems": "answer",
    "/$defs/body_quota/anyOf/2/properties/unopened/maximum": "integer",
    "/$defs/body_runtime/oneOf/0/properties/cpus/maximum": "integer",

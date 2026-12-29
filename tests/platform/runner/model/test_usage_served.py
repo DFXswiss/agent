@@ -21,7 +21,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache
-from agent_runner.model import access, gateways, operator, ordered, orders, served
+from agent_runner.model import access, gateways, operator, ordered, orders, served, usage
 from agent_runner.model.operator import Entry, Use
 from agent_runner.subagents import guest_features
 from tests.platform.kind_cases import each_kind
@@ -227,6 +227,19 @@ async def held(found: FKit) -> list[str] | None:
 async def unknown(found: FKit) -> list[bool]:
     """Whether each `usage` item says that its subscription is not known, in order."""
     return [item.get("subscription_unknown", False) for item in await found.kit.of_kind("usage")]
+
+
+@pytest.mark.parametrize("origin", ["operator", "platform", "own", None])
+def test_the_parts_are_named_only_where_the_hub_judges_each_request(origin: str | None) -> None:
+    """A charged request a subscription served, with its time, towards a hub that takes them."""
+    hub = {"subscriptions": {"usage_parts": True}}
+    item = {"access_origin": origin, "subscription_id": RECORD, "at": "2026-12-29T18:00:01.000Z"}
+    assert usage._judged_each(hub, item) is (origin in ("operator", "platform"))
+    for older in (None, {}, {"subscriptions": {"usage_parts": 1}}, {"subscriptions": {"api": 11}}):
+        assert not usage._judged_each(older, item)
+    for lacking in ("subscription_id", "at"):
+        assert not usage._judged_each(hub, {name: value for name, value in item.items() if name != lacking})
+    assert not usage._judged_each(hub, {**item, "subscription_id": None})
 
 
 @pytest.mark.parametrize("program", [None, SECOND])

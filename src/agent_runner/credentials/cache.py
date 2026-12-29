@@ -1192,6 +1192,13 @@ def by_id(record_id: str) -> str:
     return f"record:{record_id}"
 
 
+def confirmed(context: Any, copy: str, kind: str, asked: Asked) -> None:
+    """The hub still answered the `copy`'s record to the read `asked`: the copy counts as written when that read began,
+    never later, so a list asked for since then may still say that it is gone."""
+    writes = _writes(context)
+    writes[copy, kind] = max(writes.get((copy, kind), 0), asked.order)
+
+
 def wrote(context: Any, copy: str, kind: str) -> None:
     """This device writes the `copy` now: the one under an owner, or `by_id`; or the hub answered now that its record
     stands (`subscriptions._gone_at_owner`). Only that says that a copy is newer than a list of the owner; what this
@@ -1242,36 +1249,73 @@ async def storing(context: Any, *, own: bool = False) -> AsyncIterator[Held]:
         await finished(_left_behind(context, held, own=own))
         raise
     if own:
-        await finished(_left_behind(context, held, own=own))
+        for reading in await finished(_left_behind(context, held, own=own)):
+            await reading()
 
 
-async def _left_behind(context: Any, held: Held, *, own: bool) -> None:
+async def _left_behind(context: Any, held: Held, *, own: bool) -> list[Callable[[], Awaitable[object]]]:
     """Recall each login of `held` whose record this device learnt to be gone since the fetch or the write began
-    (`_gone_since`). Not the first version of an own write: the deletion may be the one of the record before it, stored
-    again under its ID. Then, and after an empty list nobody proved yet, the owner is only read with the next reconcile.
+    (`_gone_since`). After a fetch that was cut short an empty list nobody proved yet counts too: its reader found no
+    copy here, so it asked for no proof, and nobody else would; a login that is still there comes back with the read of
+    the owner at the next reconcile. The first version of an own write leaves as well, but the deletion may be the one
+    of the record before it, stored again under its ID: only the hub can tell, so the answered reads put it back at once
+    (`_read_again`). After such a list an own write stays, and the owner is only read again.
     A failure is logged: the caller raises what ended the block, and the owner is read again."""
+    again: list[Callable[[], Awaitable[object]]] = []
     for record, asked in held:
         if _generation_id(record) is None:
             continue
         gone = _gone_since(context, record, asked)
-        if gone or unlisted(context, record, asked, unproven=True):
+        maybe = gone or unlisted(context, record, asked, unproven=True)
+        if maybe:
             unread(context).add(str(record["header"]["owner"]))
-        if gone and not (own and record["header"]["version"] == 1):
+        if gone or (maybe and not own):
             try:
-                await recall(context, record)
+                left = await recall(context, record)
             except Exception as exc:
                 _line(context, f"recall_failed id={record['header']['id']} error={type(exc).__name__}")
+                continue
+            if own and record["header"]["version"] == 1:
+                again += [functools.partial(_read_again, context, record, primary=primary) for primary in left]
+    return again
 
 
-async def recall(context: Any, record: Mapping[str, Any]) -> None:
-    """The subscription login `record` leaves both caches, with the listeners of a purge: exactly this login, by its
-    signature, so one that was stored meanwhile stays."""
+async def _read_again(context: Any, record: Mapping[str, Any], *, primary: bool) -> None:
+    """Read the login a write of this device stored and `recall` took back, into the cache it left. A failure is
+    logged: the owner is read again with the next reconcile."""
     from agent_runner.credentials import subscriptions  # noqa: PLC0415 - it imports this module
 
-    header, sig = record["header"], signature(record)
-    if sig is not None:
-        await purge(context, str(header["owner"]), str(header["kind"]), sig=sig)
-        await subscriptions.purge(context, str(header["id"]), str(header["kind"]), sig=sig)
+    header = record["header"]
+    owner, record_id, kind = str(header["owner"]), str(header["id"]), str(header["kind"])
+    try:
+        await (fetch(context, owner, kind) if primary else subscriptions.fetch(context, record_id, kind))
+    except Exception as exc:
+        _line(context, f"read_again_failed id={record_id} error={type(exc).__name__}")
+
+
+async def recall(context: Any, record: Mapping[str, Any]) -> list[bool]:
+    """The subscription login `record` leaves both caches, with the listeners of a purge: exactly this login, by its
+    signature, so one that was stored meanwhile stays. Each cache on its own: a failure at one keeps the login in no
+    other one, and is raised afterwards. The caches it left: True for the one under the owner, False for the one by
+    the ID."""
+    from agent_runner.credentials import subscriptions  # noqa: PLC0415 - it imports this module
+
+    header, sig, left, failures = record["header"], signature(record), list[bool](), list[Exception]()
+    if sig is None:
+        return left
+    for primary in (True, False):
+        try:
+            if primary:
+                found = await purge(context, str(header["owner"]), str(header["kind"]), sig=sig)
+            else:
+                found = await subscriptions.purge(context, str(header["id"]), str(header["kind"]), sig=sig)
+        except Exception as exc:
+            failures.append(exc)
+        else:
+            left += [primary] if found else []
+    if failures:
+        raise failures[0]
+    return left
 
 
 def _gone_since(context: Any, record: Mapping[str, Any], asked: Asked) -> bool:

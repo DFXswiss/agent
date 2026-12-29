@@ -1337,6 +1337,11 @@
               "const": true,
               "description": "contract change USAGE-SERVED-BY, ADR-103 section 1: the hub accepts usage.subscription_unknown; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and the runner then leaves the field out"
             },
+            "usage_parts": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change USAGE-PARTS: the hub accepts usage.parts; sent by every hub of that change, whatever its switches; absent from an older hub, and the runner then leaves the field out"
+            },
             "primary_renewal": {
               "type": "boolean",
               "const": true,

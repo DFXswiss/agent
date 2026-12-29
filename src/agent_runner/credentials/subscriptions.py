@@ -420,10 +420,12 @@ async def _gone_at_owner(
     again, which removes it, or puts the owner's present record in its place. When that read brings no answer, or a
     record that does not verify, whatever ID it names, the copy goes all the same and the owner is read with the next
     reconcile. It stays when the hub still answers this record for the owner, also a former version of it, which is
-    refused once it verified (`version_conflict`): from then on it is newer than the list (`cache.wrote`). It stays also
+    refused once it verified (`version_conflict`): it is newer than the list then (`cache.confirmed`), but for a
+    deletion this device learnt since that read began. It stays also
     while its deletion is not `proven`: then only an answer of this read removes it. `owners`: those whose copy it is,
     None for everyone's. A caller whose read is cut short lets the copy leave without one (`_withdrawn`)."""
     for owner in await _owners(context, record_id, kind) if owners is None else owners:
+        asked = cache.asking(context)
         try:
             await cache.fetch(context, owner, kind)
         except (HubRefusal, HubTransportError, RecordRefused) as exc:
@@ -431,8 +433,8 @@ async def _gone_at_owner(
             header = answer.get("header") if isinstance(answer, Mapping) else None
             verified = isinstance(exc, RecordRefused) and exc.code == "version_conflict"
             still = verified and isinstance(header, Mapping) and header.get("id") == record_id
-            if still:
-                cache.wrote(context, owner, kind)
+            if still and isinstance(answer, Mapping) and not cache._gone_since(context, answer, asked):
+                cache.confirmed(context, owner, kind, asked)
             elif not proven or await cache.purge(context, owner, kind, record_id=record_id):
                 cache.unread(context).add(owner)
 

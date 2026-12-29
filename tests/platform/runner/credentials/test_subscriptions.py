@@ -1549,7 +1549,8 @@ def test_a_read_cancelled_while_it_asks_for_the_proof_keeps_no_deleted_login(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool, proven: bool
 ) -> None:
     """An empty list comes while the login is stored, and the read asks for its proof. The reader of the list gets that
-    proof first, and the waiting read is cancelled: the login leaves once the deletion is `proven`, else it stays."""
+    proof first, or found no copy and asked for none, and the waiting read is cancelled: the login leaves in both cases,
+    and one the hub still holds comes back with the next read."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
@@ -1566,12 +1567,18 @@ def test_a_read_cancelled_while_it_asks_for_the_proof_keeps_no_deleted_login(
                 cache.proved(env.context, ALICE, kind, order[0])
             raise asyncio.CancelledError
 
-        monkeypatch.setattr(cache, "taken", ending)
-        monkeypatch.setattr(subscriptions, "_served", asking)
-        with pytest.raises(asyncio.CancelledError):
+        async def read() -> None:
             await (cache.fetch(env.context, ALICE, kind) if primary else subscriptions.fetch(env.context, record, kind))
-        assert await _held(env, record, kind, primary=primary) == (None if proven else 1)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(cache, "taken", ending)
+            patched.setattr(subscriptions, "_served", asking)
+            with pytest.raises(asyncio.CancelledError):
+                await read()
+        assert await _held(env, record, kind, primary=primary) is None
         assert ALICE in cache.unread(env.context)
+        await read()
+        assert await _held(env, record, kind, primary=primary) == 1
 
     run(store_dsn, body)
 
@@ -1684,18 +1691,85 @@ def test_a_login_deleted_while_this_device_writes_it_is_not_kept(
 
 
 @EVERY_KIND
-def test_a_new_record_written_after_a_deletion_stays_until_the_owner_is_read(store_dsn: str, kind: str) -> None:
-    """The deletion this device learnt while it wrote version 1 may be the one of the record before it."""
+@EITHER_CACHE
+@pytest.mark.parametrize("deleted", [False, True], ids=["stored-again", "deleted"])
+def test_a_new_record_whose_deletion_this_device_learnt_is_read_again_at_once(
+    store_dsn: str, *, kind: str, primary: bool, deleted: bool
+) -> None:
+    """The deletion this device learnt while it wrote version 1 may be the one of the record before it, or already the
+    one of the new login: only the hub can tell."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         await env.add_ck()
         record = uuid7()
         async with cache.storing(env.context, own=True) as held:
             asked = cache.asking(env.context)
+            held.append((await _take_login(env, hub, record, kind, RELEASED, at=(1, 0, primary)), asked))
             cache.dropped(env.context, record, kind)
-            held.append((await _take_login(env, hub, record, kind, RELEASED, at=(1, 0, False)), asked))
-        assert await _held(env, record, kind, primary=False) == 1
+            if deleted:
+                hub.served.pop(record, None)
+                env.hub.records.pop((ALICE, kind), None)
+        assert await _held(env, record, kind, primary=primary) == (None if deleted else 1)
         assert ALICE in cache.unread(env.context)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@EITHER_CACHE
+def test_a_failure_at_one_cache_keeps_no_deleted_login_in_the_other(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, primary: bool
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record = uuid7()
+
+        async def failing(*_args: Any, **_options: Any) -> Any:
+            raise OSError("the table is locked")
+
+        async def cut_short() -> None:
+            async with cache.storing(env.context) as held:
+                asked = cache.asking(env.context)
+                held.append((await _take_login(env, hub, record, kind, RELEASED, at=(1, 0, primary)), asked))
+                cache.listed(env.context, ALICE, kind, [])
+                monkeypatch.setattr(subscriptions if primary else cache, "_delete", failing)
+                raise asyncio.CancelledError
+
+        with pytest.raises(asyncio.CancelledError):
+            await cut_short()
+        assert await _held(env, record, kind, primary=primary) is None
+        assert ALICE in cache.unread(env.context)
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("since", [False, True], ids=["asked-before", "asked-since"])
+def test_a_confirmation_never_overrides_a_deletion_learnt_since_it_was_asked_for(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, *, kind: str, since: bool
+) -> None:
+    """An old list left the owner's login out, and the hub still answers it to the read that asks once more. Before
+    that answer is here the login is deleted, and a second list says so, asked for before that read or `since`. The
+    second list is cut short: its deletion counts, not the older answer."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        await env.add_ck()
+        record, client = uuid7(), cache._sync(env.context).client
+        await _take_login(env, hub, record, kind, RELEASED, at=(5, 0, True))
+        request, lists = client.request, [cache.asking(env.context)]
+
+        async def answered_late(*args: Any, **options: Any) -> Any:
+            answer = await request(*args, **options)
+            if since:
+                lists.append(cache.asking(env.context))
+            cache.listed(env.context, ALICE, kind, [])
+            return answer
+
+        monkeypatch.setattr(client, "request", answered_late)
+        await subscriptions._gone_at_owner(env.context, record, kind, owners=[ALICE], proven=False)
+        assert await _held(env, record, kind, primary=True) == 5
+        await subscriptions._cut_list(env.context, ALICE, kind, {}, lists[-1])
+        assert await _held(env, record, kind, primary=True) is None
 
     run(store_dsn, body)
 

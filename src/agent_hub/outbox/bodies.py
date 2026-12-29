@@ -493,6 +493,17 @@ class UsageDelta(Strict):
     cost_micro_usd: Count
 
 
+MAX_PARTS = 100
+"""The most requests one `usage` item names on its own (`UsageBody.parts`)."""
+
+
+class UsagePart(Strict):
+    """One request of a `usage` item that adds up several: when it was made and what it used."""
+
+    at: Time
+    delta: UsageDelta
+
+
 class UsageBody(Strict):
     """`usage`: counters to add, the latest context fill and the provider."""
 
@@ -518,10 +529,14 @@ class UsageBody(Strict):
     subscription_unknown: Literal[True] | None = None
     """A subscription may have served the request and the runner cannot say which (ADR-103 section 1; only towards a hub
     with `subscriptions.usage_unknown`): the access kind of the request is not known either."""
+    parts: list[UsagePart] | None = Field(default=None, min_length=2, max_length=MAX_PARTS)
+    """The requests `delta` adds up, each with its time (only towards a hub with `subscriptions.usage_parts`): whether a
+    subscription was its owner's own is judged for each of them. Absent for a single request, where nothing is charged
+    by the subscription, and from an older runner."""
 
     @model_validator(mode="after")
-    def _unknown_is_true(self) -> UsageBody:
-        _absent_not_null(self, ("subscription_unknown",))
+    def _optional_not_null(self) -> UsageBody:
+        _absent_not_null(self, ("subscription_unknown", "parts"))
         return self
 
 
