@@ -235,7 +235,7 @@ class SubscriptionHub:
 
 def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:
     """For a scene without a store: this device caches no record by ID, and the hub knows none."""
-    from agent_runner.credentials import program_records, subscriptions  # noqa: PLC0415
+    from agent_runner.credentials import cache, program_records, subscriptions  # noqa: PLC0415
 
     @asynccontextmanager
     async def no_store(_pool: Any) -> AsyncIterator[Any]:
@@ -244,10 +244,11 @@ def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:
     async def nothing(*_args: Any) -> None:
         return None
 
-    async def elsewhere(*_args: Any) -> bool:
+    async def no(*_args: Any) -> bool:
         return False
 
     monkeypatch.setattr(program_records, "session", no_store)
-    monkeypatch.setattr(program_records, "_known_elsewhere", elsewhere)
+    monkeypatch.setattr(program_records, "_known_elsewhere", no)
+    monkeypatch.setattr(cache, "superseded", no)
     monkeypatch.setattr(subscriptions, "cached", nothing)
     monkeypatch.setattr(subscriptions, "fetch", nothing)

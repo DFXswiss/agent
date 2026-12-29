@@ -761,8 +761,8 @@ WITHDRAWN = {"name": "Present", "use": {"pool": False, "orgs": [ALICE]}}
 @pytest.mark.parametrize("named", [True, False], ids=["by-id", "without-an-id"])
 def test_a_login_never_undoes_a_withdrawal_only_the_copy_by_id_saw(store_dsn: str, kind: str, named: bool) -> None:
     """The owner's cache holds version 3, the one by ID version 6, which withdrew the release, and the hub serves
-    version 4, which has it. The login keeps no release, is the present one at once and is not signed after version 6,
-    which is taken again when the hub returns to it."""
+    version 4, which has it. The login keeps no release and is the present one at once, signed after version 6, which is
+    taken again when the hub returns to it."""
 
     async def body(env: Env, hub: SubscriptionHub) -> None:
         env.hub.renewers.add(ALICE)
@@ -778,7 +778,7 @@ def test_a_login_never_undoes_a_withdrawal_only_the_copy_by_id_saw(store_dsn: st
         assert await program_records.store_login(env.context, ALICE, asked[0], fresh, asked[1], kind=kind) == 5
         assert hub.opened(record) == {**fresh, **WITHDRAWN}
         written = hub.served[record].record
-        assert written["header"]["ts"] == withdrawal["header"]["ts"]
+        assert cache.later(written["header"], withdrawal["header"])
         async with env.pool.connection() as conn, conn.transaction():
             assert await subscriptions.stands(conn, ALICE, (record, 5, written["sig"]), primary=True)
         hub.served[record] = Served(ALICE, True, withdrawal)
@@ -842,6 +842,31 @@ def test_a_release_is_judged_on_no_copy_this_device_knows_a_newer_login_of(store
         found = await subscriptions.present(env.context, record, kind)
         assert found is not None
         assert found.record == withdrawal
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_an_organization_opens_no_login_this_device_knows_a_newer_one_of(store_dsn: str, kind: str) -> None:
+    """Version 6 by ID left its cache, and the hub serves version 4 under the organization: that one is not opened,
+    neither from the cache nor after another read, until the hub returns to version 6."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        record = hub.add(login("present"), owner=ORG_A, kind=kind, version=6, ts=WALL + 10)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
+        present = hub.served[record].record
+        hub.add(login("former"), owner=ORG_A, kind=kind, primary=True, record_id=record, version=4, ts=WALL + 5)
+        assert await cache.fetch(env.context, ORG_A, kind) == hub.served[record].record
+        assert await subscriptions.purge(env.context, record, kind)
+        for _again in range(2):
+            with pytest.raises(CredentialUnavailable):
+                async with program_records.opened(env.context, ORG_A, kind, record):
+                    pass
+        hub.served[record] = Served(ORG_A, True, present)
+        env.hub.records[(ORG_A, kind)] = present
+        await cache.fetch(env.context, ORG_A, kind)
+        async with program_records.opened(env.context, ORG_A, kind, record) as (header, opened):
+            assert (header["version"], opened["token"]) == (6, "present")
 
     run(store_dsn, body)
 
