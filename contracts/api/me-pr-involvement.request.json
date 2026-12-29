@@ -42,9 +42,17 @@
   "anyOf": [
     {
       "description": "with made, any limit",
+      "properties": {
+        "at": {},
+        "before": {},
+        "limit": {},
+        "made": {},
+        "sort": {}
+      },
       "required": [
         "made"
-      ]
+      ],
+      "additionalProperties": false
     },
     {
       "description": "without it, never a page without a task",
@@ -53,7 +61,7 @@
         "before": {},
         "limit": {
           "type": "string",
-          "pattern": "^[1-9]"
+          "pattern": "^[1-9][0-9]?$"
         },
         "sort": {}
       },

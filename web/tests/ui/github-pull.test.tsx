@@ -576,16 +576,27 @@ describe('the reviews of a release', () => {
       return Math.max(...most) > 10 && !/^\/v1\/scopes\/[^/]+\/events$/.test(path!) ? [target] : [];
     });
     expect(above).toEqual([]);
-    // and none asks for a list without a number: a route without one is named here, with why it is no list of the page
-    const LISTS = ['limit', 'blockers', 'conditions', 'people'];
-    const NO_LIST: Readonly<Record<string, string>> = {};
+    // and none asks for a list without a number: only these requests go without one, each with why it is no list of the
+    // page. A new one belongs here only when the page shows no list of its answer
+    const wg = `/v1/workgroups/${t.wg}`;
+    const noList: Readonly<Record<string, string>> = {
+      'GET /v1/me/credentials/github': 'one record: the account of the person',
+      'GET /v1/wraps': 'the wrapped keys the browser opens names with',
+      'PUT /v1/me/github-account': 'names the account of the person to the hub',
+      [`GET /v1/tasks/${TASK}`]: 'one task',
+      [`GET /v1/orgs/${t.org}/release-reviews`]: 'the two reviews of a release, with at most ten workgroups',
+      [`GET ${wg}/merge-grants`]: 'whether the person holds a grant (`holdsGrant`)',
+      [`GET ${wg}/pulls/DFXswiss/agent/${EXAMPLE.number}/merge-conditions`]: 'a tree the hub bounds to ten a level',
+      [`GET ${wg}/release-approvals`]: 'the one request of the proposed text',
+    };
     const unbounded = t.client.calls.flatMap(({ method, target }) => {
       const [path, search] = target.split('?');
       const query = new URLSearchParams(search);
       const route = `${method} ${path}`;
-      return LISTS.some((name) => query.has(name)) || route in NO_LIST ? [] : [route];
+      const bounded = ['limit', 'blockers', 'conditions', 'people'].some((name) => query.has(name));
+      return bounded || route in noList ? [] : [route];
     });
-    expect([...new Set(unbounded)].sort()).toEqual([]);
+    expect(unbounded).toEqual([]);
   });
 
   it('bring at most ten workgroups to the page and every one to its list, the granted ones first', async () => {
