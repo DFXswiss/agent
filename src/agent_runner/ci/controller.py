@@ -717,7 +717,8 @@ class Run:
     order: int = 0
     """The place of that status in the order in which the statuses of all checks arose (`Controller._order`)."""
     withheld: bool = False
-    """The status was still to be posted when a waiting `failure` stopped it (`Controller._protect`): it is owed again
+    """The status is to be posted once more (`Controller._ask_again`), or was still to be posted when a waiting
+    `failure` stopped it (`Controller._protect`): that one is owed again
     when something else than GitHub's answer ends that wait (`Controller._overtake`), unless GitHub took a newer result
     of another pull request there (`Controller._replaced`)."""
 
@@ -1456,9 +1457,8 @@ class Controller:
     a followed head reports an older `failure` that may give way to it (`_order`, `_failing`, `_outdone`)."""
     settled: dict[tuple[str, str, str], tuple[int, bool]] = field(default_factory=dict)
     """By place (`Leftover.place`) a followed head reports or a last word waits for: the order (`_order`) of the newest
-    `failure` GitHub took there that stayed, or came from another pull request while one waits, and whether it is still
-    the newest status. Until GitHub takes a `success`, whatever ends or goes there, nobody posts an older `success`
-    over it (`_taken`, `_ask_again`)."""
+    `failure` GitHub took there, and whether it is still the newest status. Until GitHub takes a `success`, whatever
+    ends or goes there, nobody posts an older `success` once more (`_taken`, `_ask_again`)."""
     reports: bool = True
     """The runner takes reports (`_report`); False once it answered `unknown_op` (an older runner)."""
     ending: list[tuple[Head, float]] = field(default_factory=list)
@@ -3733,8 +3733,7 @@ class Controller:
                     run.posted, run.withheld = run.want, False
                     if state in ("success", "failure"):
                         self._replaced(head, run)
-                    place = (head.repository.key, head.sha, run.check.context)
-                    self._taken(place, state, run.order, stayed=self._stays_on(head.repository, head.sha, place[2]))
+                    self._taken((head.repository.key, head.sha, run.check.context), state, run.order)
         if head.repository.aggregated and head.runs:
             summary = head.summary()
             if summary != head.summary_posted and await self._status(
@@ -3799,21 +3798,22 @@ class Controller:
 
     def _replaced(self, head: Head, run: Run) -> None:
         """GitHub took the result of `run`: an older status of another pull request that a waiting `failure` had stopped
-        (`Run.withheld`) is not owed any more, since it would follow that newer result."""
+        or that was to be posted once more (`Run.withheld`) is not owed any more, since it would follow that newer
+        result."""
         for beside in self.heads.values():
             if beside is not head and (beside.repository.key, beside.sha) == (head.repository.key, head.sha):
                 for other in beside.runs:
                     if other.withheld and other.check.context == run.check.context and other.order < run.order:
                         other.posted, other.withheld = other.counted, False
 
-    def _taken(self, place: tuple[str, str, str], state: str, order: int, *, stayed: bool) -> None:
-        """GitHub took a status of a check (`state`, its `order`) on `place`. A `failure` that `stayed`, or was taken
-        while one waits there, is remembered (`settled`): the merge gate judges by the newest result, so it stands until
-        a `success` is taken, also below a later `pending` or `error`."""
+    def _taken(self, place: tuple[str, str, str], state: str, order: int) -> None:
+        """GitHub took a status (`state`) on `place`, with its `order` when it is the result of a check, else 0. A
+        check's `failure` is remembered (`settled`): the merge gate judges by the newest result, so it stands until a
+        `success` is taken, also below a later `pending` or `error`."""
         known = self.settled.get(place)
         if state == "success":
             self.settled.pop(place, None)
-        elif state == "failure" and (stayed or known is not None):
+        elif state == "failure" and order:
             self.settled[place] = (max(order, known[0] if known is not None else 0), True)
         elif known is not None:
             self.settled[place] = (known[0], False)
@@ -3914,11 +3914,11 @@ class Controller:
         for head, run in self._reporters(item, number):
             if run is None:
                 head.summary_posted = None
-            elif run.want is not None and run.want[0] == "success" and run.order < failed:
-                continue
-            elif newest and (run.want is None or run.want[0] != "success"):
-                continue
             else:
+                state = run.want[0] if run.want is not None else None
+                if (state == "success" and run.order < failed) or (newest and state not in {"success", "failure"}):
+                    continue
+                run.withheld = run.withheld or run.posted == run.want  # a repeat: not owed after a newer result
                 run.posted = None
             asked = True
         return asked or newest
@@ -3959,7 +3959,7 @@ class Controller:
                     self._drop(item, error.kind)
                 continue
             self.leftovers.remove(item)
-            self._taken(item.place, item.state, item.order, stayed=item.stays is not None)
+            self._taken(item.place, item.state, item.order)
             if item.stays is not None:
                 for _head, run in self._reporters(item, item.stays):
                     if run is not None:

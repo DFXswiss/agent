@@ -1453,7 +1453,69 @@ def test_a_newer_failure_stays_beside_an_older_success_when_the_waiting_one_goes
     for _ in range(2):
         _tick(control, poll=False)
     assert control.leftovers == []
+    assert _results(github) == ["success", "failure", "failure"]  # 9 posts its own once more
+
+
+def test_a_held_success_does_not_follow_a_failure_taken_before_the_wait(tmp_path: Path) -> None:
+    """Review 2 of #4148 (security): 9 passed, then GitHub took the `failure` of 8, and that of 7 waits with the old
+    `success` of 9 held behind it. 8 and 7 close: the `success` is older than the `failure` of 8 and is not posted."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "develop", Pull(8, SHA, "main"))
+    for number, state in ((9, "passed"), (8, "failed")):
+        link.finish(checks[number], state)
+        _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("failure", 7), ("success", None)]
+    for number in (8, 7):
+        github.open = [pull for pull in github.open if pull.number != number]
+        asyncio.run(control.poll())
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
     assert _results(github) == ["success", "failure"]
+
+
+def test_a_repeat_is_not_posted_over_a_newer_failure(tmp_path: Path) -> None:
+    """Review 2 of #4148 (security): 8 passed, the `failure` of 7 waits and 7 closes, so 8 and 9 are to post once more.
+    In that tick the check of 9, accepted before 8, fails: 8 does not post its older `success` after that."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"), first=True)
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    github.open = [pull for pull in github.open if pull.number != 7]
+    asyncio.run(control.poll())
+    github.fail["status"] = []
+    link.finish(checks[9], "failed")
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["success", "failure"]
+
+
+def test_a_newer_success_is_the_last_word_after_a_failure_github_took(tmp_path: Path) -> None:
+    """Review 2 of #4148: GitHub took the `failure` of 7 that waited and refuses the later `success` of 9, which then
+    gets a newer head. The `success` is the newest result, so it is posted and does not give way to 8."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
+    link.finish(checks[8])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    github.fail["status"] = []
+    _tick(control, poll=False)
+    assert _results(github) == ["success", "failure"]
+    github.fail["status"] = ["server_error"] * 100
+    link.finish(checks[9])
+    _tick(control, poll=False)
+    github.open = [*github.open[:2], Pull(9, NEW, "other", draft=True)]
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("success", None)]
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["success", "failure", "success"]
 
 
 @pytest.mark.parametrize("scene", ["taken", "refused", "late"])
