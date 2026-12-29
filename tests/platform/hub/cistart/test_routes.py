@@ -601,6 +601,21 @@ def test_a_rerun_is_a_duplicate_only_of_an_open_one_of_the_same_check(checkpoint
     assert ask(checkpoints, writer, 62) == _refusal("duplicate")
 
 
+def test_a_rerun_of_another_workgroup_holds_none_up(checkpoints: Checkpoints) -> None:
+    """Any workgroup may ask for a rerun of a release no task leads, and the controller refuses the wrong one: until
+    then that one is no duplicate of the right one's."""
+    writer = checkpoints.scene.writer
+    release(checkpoints, 64, "develop", "staging", fork=None, branch=HEAD)
+    unled(checkpoints, 68, like=64)
+    status, foreign = ask(checkpoints, writer, 68, checks=["flow"], rerun=True)
+    assert status == 200, foreign
+    other_workgroup(checkpoints, foreign["id"])
+    status, own = ask(checkpoints, writer, 68, checks=["flow"], rerun=True)
+    assert status == 200, own
+    assert [item["id"] for item in device_open(checkpoints)[1]["reruns"]] == [own["id"]]
+    assert ask(checkpoints, writer, 68, checks=["flow"], rerun=True) == _refusal("duplicate")
+
+
 def test_a_rerun_needs_write_rights_a_person_and_a_name(checkpoints: Checkpoints) -> None:
     scene = checkpoints.scene
     reviewed(checkpoints, 63)

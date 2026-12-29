@@ -49,10 +49,10 @@ A start with `rerun` runs named checks of the head that ended again, whatever th
 GitHub (ADR-889, amendment of 2026-12-29). It needs the same write rights and the current head of the open pull
 request, and differs in three points. It is not refused for a missing Review 1: the checks ran already, and the
 controller holds every check of a head without one anyway. A release pull request no task leads (`Pull.led`) counts as
-the workgroup's own as well (`RELEASE`): only the controller knows which workgroup bears a repository's releases, so
-the device reads `wg_id` with the start and refuses one of another workgroup. And it is a `duplicate` only of an open
-rerun of the head that names one of its checks. The device reads the reruns in a list of their own (`reruns`), never
-in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
+the workgroup's own as well (`RELEASE`): only the controller knows which workgroup bears a head's run, so the device
+reads `wg_id` with the start and refuses one of another workgroup. And it is a `duplicate` only of an open rerun of the
+head by the same workgroup that names one of its checks. The device reads the reruns in a list of their own (`reruns`),
+never in `starts`: a runner or controller from before it would take one and start nothing for a check that failed.
 """
 
 from __future__ import annotations
@@ -161,9 +161,10 @@ OPEN_HEAD = (
 the light checks only, and neither is a rerun, which runs ended checks only."""
 OPEN_RERUN = (
     "SELECT id FROM hub.ci_start WHERE org_id = %s AND repo = %s AND number = %s AND head_sha = %s AND state = 'open'"
-    " AND created_at > %s AND rerun AND checks && %s::text[] LIMIT 1"
+    " AND created_at > %s AND rerun AND checks && %s::text[] AND wg_id = %s LIMIT 1"
 )
-"""An open rerun of the head that names one of the checks, which makes another one a duplicate."""
+"""An open rerun of the head by the workgroup that names one of the checks, which makes another one of it a duplicate.
+One of another workgroup does not: the controller may refuse that one, and it would hold the check up until then."""
 INSERT = (
     "INSERT INTO hub.ci_start (id, org_id, wg_id, repo, number, head_sha, checks, actor_id, state, created_at,"
     " rerun)"
@@ -383,7 +384,7 @@ def create(
 
     found = pull(connection, org=org, wg=wg, repo=name, number=number, records=records)
     # a release no task leads has no workgroup of its own: its rerun is taken, and the controller compares the workgroup
-    # with the release rule's; one a task of another workgroup leads is that workgroup's alone
+    # with the one that bears the head's run; one a task of another workgroup leads is that workgroup's alone
     if found is None or not (found.linked or (rerun and found.release and not found.led)):
         raise HubError("not_found")
     if found.state != "open":
@@ -396,7 +397,7 @@ def create(
     _lock(connection, org, name, number)
     since = now - timedelta(seconds=OPEN_FOR_S)
     asked: tuple[Any, ...] = (org, name, number, head_sha, since)
-    double = connection.execute(OPEN_RERUN, (*asked, names)) if rerun else connection.execute(OPEN_HEAD, asked)
+    double = connection.execute(OPEN_RERUN, (*asked, names, wg)) if rerun else connection.execute(OPEN_HEAD, asked)
     if double.fetchone() is not None:
         raise refuse("duplicate")
     ident = UUID(uuid7(int(now.timestamp() * 1000)))

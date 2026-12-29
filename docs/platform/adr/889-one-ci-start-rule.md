@@ -427,5 +427,8 @@ Until now a check that failed or passed never ran again on its head: only an `er
 3. The hub refuses no rerun for a missing Review 1, because a check that ended had started under the rule already.
    The controller's own hold stays, so nothing runs on a head without its Review 1 ([ADR-902](902-no-ci-before-review-1.md)).
 4. A release pull request a task leads takes a rerun only from a workgroup of its tasks, like every other pull request.
-   One no task leads has no workgroup at the hub, so the hub takes its rerun from any workgroup of the organization, and the controller, whose release rule names the workgroup of the repository, refuses another one's (`unknown_check`).
+   One no task leads has no workgroup at the hub, so the hub takes its rerun from any workgroup of the organization, and the controller decides.
+   The controller takes a rerun only for the workgroup that bears the head's run, which is the repository's for a release rule and else that of the task the head is attributed to, and refuses every other one (`unknown_check`).
+   So a rerun of a pull request with tasks of two workgroups counts only from the one whose task bears the run.
+   An open rerun blocks a second one of the same check only within its workgroup, so no workgroup holds up another one's.
 5. A heavy check the restart of a runner cut runs again once by itself ([ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md), amendment of 2026-12-28); this addendum changes nothing there.

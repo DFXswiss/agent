@@ -27,14 +27,13 @@ from agent_runner.ci.github import Commands, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
 
-from .kit import REPO, SHA
+from .kit import REPO, SHA, WG
 from .test_controller import DEFINITION, HEAVY_DEFINITION, NEW, FakeLink, _controller, _tick
 
 START = "01930000-0000-7000-8000-000000000001"
 OTHER = "01930000-0000-7000-8000-000000000002"
 THIRD = "01930000-0000-7000-8000-000000000003"
 FOURTH = "01930000-0000-7000-8000-000000000004"
-WG = "01930000-0000-7000-8000-00000000000a"
 OWN = "own"
 """The mark of a start the hub ordered itself in this file's `Hub` (`own_start`)."""
 
@@ -918,12 +917,15 @@ def test_a_rerun_of_a_check_whose_start_got_no_answer_keeps_its_key(tmp_path: Pa
     assert len(set(_lint_keys(link))) == 1
 
 
-def test_a_rerun_of_a_release_counts_only_for_the_workgroup_of_its_repository(tmp_path: Path) -> None:
-    """The hub cannot tell whose a release is, the controller can: another workgroup's rerun starts nothing."""
+@pytest.mark.parametrize("release", [True, False])
+def test_a_rerun_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path, release: bool) -> None:
+    """The hub cannot tell whose a release is that no task it knows leads, the controller can: another workgroup's
+    rerun starts nothing, whether a release rule or the task that opened the pull request bears the run."""
     control, link, _github, clock, _logs = _ended(tmp_path, "failed", HEAVY_DEFINITION)
     head = control.heads[(REPO.lower(), 7)]
-    assert head.attribution is not None
-    head.attribution = replace(head.attribution, basis=RELEASE_BASIS)
+    assert head.attribution is not None and not head.attribution.release
+    if release:
+        head.attribution = replace(head.attribution, basis=RELEASE_BASIS)
     link.hub.starts[OTHER] = rerun(wg=THIRD)
     _ticks(control, clock, 3)
     assert (link.hub.ended[OTHER][:2], _lints(link)) == (("refused", "unknown_check"), 1)

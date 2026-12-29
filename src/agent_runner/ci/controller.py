@@ -133,8 +133,8 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`comments_fresh`), since the runner's read rests after the hub answered `404`.
    A member's **rerun** (the runner's list `reruns`, ADR-889, amendment of 2026-12-29) takes the same way with its
    names marked (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light
-   one that failed or passed, one that never started starts, and an open one goes on. A release rule's head runs one
-   again only for the workgroup of its repository (`StartIntent.wg`), else the start ends `unknown_check`.
+   one that failed or passed, one that never started starts, and an open one goes on. It counts only from the
+   workgroup that bears the head's run (`StartIntent.wg`, `_start_judged`), else the start ends `unknown_check`.
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
    Without the file nothing runs. A file that does not fit gets the status `error` on the context `agent/ci` with the
@@ -2654,14 +2654,15 @@ class Controller:
 
     def _start_judged(self, intent: StartIntent) -> str | None:
         """The end of an intent by the definition its head is followed with (`_start_end`), None while it waits. A
-        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. The head of
-        a release rule belongs to no task, so the hub cannot tell whose it is: a rerun of it (`StartIntent.wg`) counts
-        only from the workgroup of its repository."""
+        refusal is final, so a name no check holds waits while the start may be one the hub ordered itself. A rerun
+        (`StartIntent.wg`) counts only from the workgroup that bears the head's run - of the repository for a release
+        rule's head, else of the task the head is attributed to: the hub cannot tell whose a release is while it knows
+        no task of it, and may learn the task later than this controller."""
         head = self.heads.get((intent.repo, intent.number))
         if head is None or head.sha != intent.sha:
             return None
         bearer = head.attribution
-        if intent.wg is not None and bearer is not None and bearer.release and bearer.owner.wg_id != intent.wg:
+        if intent.wg is not None and (bearer is None or bearer.owner.wg_id != intent.wg):
             return UNKNOWN_CHECK
         if all(any(orders_check(check, {name}) for check in head.checks) for name in intent.names):
             return "taken"
