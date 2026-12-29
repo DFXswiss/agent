@@ -103,8 +103,9 @@ ADR-030 (receipts, handler chains).
     Operation registration and pings are HUB-12/HUB-15 (extensions).
 16. **usage**: `device:session`; counters add up, `cost_basis`, context fill and provider are the latest values.
 17. **quota**: the owner must be a user with access to a workgroup the device is assigned to (the device may use the
-    owner's credentials); `quota_poll_owners` (which device polls) is HUB-14's. A report older than the stored window is
-    ignored.
+    owner's credentials); `quota_poll_owners` (which device polls) is HUB-14's. A report older than the stored window
+    leaves that window as it is; what else a late report changes says the one rule of the readings
+    ([02-data-model](../spec/02-data-model.md) `quota_unreadable`, corrected 2026-12-29).
     `resets_at: null` is stored as NULL (column made nullable in migration 0002, ADR-030); a window listed twice
     in one item is `request_invalid`.
 18. **metrics**: every sample must be the device itself, its VM or a session on it; one foreign or unknown entity refuses

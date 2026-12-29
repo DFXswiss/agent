@@ -391,9 +391,9 @@ pr_involvement: contexts | id:uuid@ids wg_id:uuid@ids epoch:number tag:code task
   user_id:uuid@ids role:code sealed:code@ciphertext at:time created_at:time
 principal: ids | id:uuid kind:code created_at:time disabled_at:time
 quota_snapshot: metrics | owner_id:uuid window:code used_percent:number resets_at:time severity:code
-  fetched_at:time device_id:uuid whole_at:time
+  fetched_at:time device_id:uuid whole_at:time mark:code
 subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unreadable:flag fetched_at:time
-  device_id:uuid unreadable_since:time whole_at:time windows_at:json
+  device_id:uuid unreadable_since:time whole_at:time windows_at:json mark:code
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
@@ -672,7 +672,7 @@ core_pull_change: corepulls | id:uuid org_id:uuid repo_id:uuid number:number at:
   to_value:clear cause:code delivery_seq:number
 core_pull_decision: corepulls | repo_id:uuid number:number org_id:uuid head_sha:code assessed_sha:code verdict:code
   blockers:clear rule_version:code assessed_at:time facts_built_at:time source_changed_at:time freeze_revision:number
-  repo_revision:number rules:clear ready_sha:code
+  repo_revision:number rules:clear ready_sha:code blockers_total:number
 core_pull_facts: corepulls | repo_id:uuid number:number org_id:uuid head_sha:code base_ref:clear facts:clear
   checks_read:flag merge_sha:code failure:code built_at:time source_read_at:time
 core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid created_at:time removed_at:time

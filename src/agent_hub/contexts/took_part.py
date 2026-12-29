@@ -9,7 +9,12 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
 
 - **Order:** the time a task last took part (its newest involvement row, or its link), newest first, then its ID. A
   task that takes part again between two pages moves to the front: it is missing on the later pages until the list is
-  read again. Every other task keeps its place.
+  read again. Every other task keeps its place. `sort=oldest` is the same order the other way round
+  (contracts/changes/LISTS-TOOK-PART-SORT.md): there such a task moves to the end, so it stands once more on a later
+  page. Both orders come from the parts read for the total, so neither needs an index or a statement of its own, and
+  both hold the tasks of these parts, not only those of a page: of the whole list up to `PARTS_MAX` parts, and past
+  them of the parts that were read, the case in which `total` is null.
+  The hub has no order by title or person: it knows both only sealed.
 - **Total:** the tasks of all named places, whatever the page. The parts (a task under one place) are read by one
   probe of `pr_involvement_part (wg_id, epoch, tag, task_id, at)` each, so neither the number of rows a task has nor
   the size of the table counts, and at most `PARTS_MAX` of them. With more, `total` is null, never a number, and the
@@ -27,7 +32,9 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
 - **Made** (`made=1`): who answers for the pull request may have taken part long before the tasks of the page, so a
   client that asks for it gets, whatever the page, `made`: the `MADE_MAX` oldest rows of all named places in which a
   session created or adopted the pull request (partial index `pr_involvement_made`), each with its place. The hub does
-  not decide who made it, for it cannot verify a row: the client takes the oldest one that opens.
+  not decide who made it, for it cannot verify a row: the client takes the oldest one that opens. With it `limit=0` asks
+  for no task at all: a client with more epochs than one request takes has its ten tasks from the first requests and
+  still needs the links and `made` of the others.
 """
 
 from __future__ import annotations
@@ -139,13 +146,14 @@ def _task_key(text: str) -> UUID:
     return UUID(text)
 
 
-def window(before: str | None, limit: str | None) -> paging.Window | None:
-    """The page a request asks for, None without either parameter (`400 request_invalid` for a malformed one)."""
+def window(before: str | None, limit: str | None, *, made: bool = False) -> paging.Window | None:
+    """The page a request asks for, None without either parameter (`400 request_invalid` for a malformed one); only with
+    `made` it may hold no task (`limit` 0)."""
     if before is None and limit is None:
         return None
     count = PAGE_DEFAULT
     if limit is not None:
-        if limit not in {str(number) for number in range(1, PAGE_MAX + 1)}:
+        if limit not in {str(number) for number in range(0 if made else 1, PAGE_MAX + 1)}:
             raise HubError("request_invalid", detail={"pointers": ["/limit"]})
         count = int(limit)
     return paging.Window(
@@ -158,6 +166,13 @@ def made_wanted(value: str | None) -> bool:
     if value not in (None, "1"):
         raise HubError("request_invalid", detail={"pointers": ["/made"]})
     return value is not None
+
+
+def oldest_first(value: str | None) -> bool:
+    """`sort` of the query: `oldest`, or `newest`, the order without it (`400 request_invalid` for anything else)."""
+    if value not in (None, "newest", "oldest"):
+        raise HubError("request_invalid", detail={"pointers": ["/sort"]})
+    return value == "oldest"
 
 
 def _made(connection: Connection, named: list[Place]) -> list[tuple[Place, dict[str, Any]]]:
@@ -186,9 +201,10 @@ def _sessions(
 
 
 def _order(
-    links: Mapping[Place, dict[str, Any]], parts: Sequence[tuple[Any, ...]]
+    links: Mapping[Place, dict[str, Any]], parts: Sequence[tuple[Any, ...]], oldest: bool
 ) -> tuple[list[tuple[datetime, UUID]], dict[UUID, list[Place]]]:
-    """Every task with the time it last took part, newest first, and the places each has rows under."""
+    """Every task with the time it last took part, newest first or with `oldest` the other way round, and the places
+    each has rows under."""
     last: dict[UUID, datetime] = {}
     places: dict[UUID, list[Place]] = {}
     for wg, epoch, tag, task, at in parts:
@@ -197,7 +213,7 @@ def _order(
     for link in links.values():
         task, at = UUID(link["task_id"]), parse_time(link["created_at"])
         last[task] = max(at, last.get(task, at))
-    return sorted(((at, task) for task, at in last.items()), reverse=True), places
+    return sorted(((at, task) for task, at in last.items()), reverse=not oldest), places
 
 
 def _rows(
@@ -266,17 +282,19 @@ def read(
     now: datetime,
     online_seconds: int,
     made: bool = False,
+    oldest: bool = False,
 ) -> Page:
     """The page of the tasks of the named places (module docstring), with `made` also the rows that made the pull
-    request."""
+    request, with `oldest` in the order `sort=oldest`."""
     named = list(dict.fromkeys(wanted))
     if not named:
         return Page({}, [], None, 0, None, [] if made else None)
     links = involvement.links(connection, named, now=now, online_seconds=online_seconds)
     parts = connection.execute(_PARTS, (*involvement.columns(named), PARTS_MAX + 1)).fetchall()
-    order, places = _order(links, parts[:PARTS_MAX])
+    order, places = _order(links, parts[:PARTS_MAX], oldest)
     total = None if len(parts) > PARTS_MAX else len(order)
-    behind = order if page.before is None else [entry for entry in order if entry < page.before]
+    last = page.before
+    behind = order if last is None else [entry for entry in order if (entry > last if oldest else entry < last)]
     listed, more = paging.cut(behind, page.limit)
     tasks = [task for _at, task in listed]
     rows, short = _rows(connection, [(place, task) for task in tasks for place in places.get(task, [])])
@@ -317,5 +335,5 @@ def read(
             ],
             "tasks_truncated": False,
         }
-    after = paging.encode_cursor(listed[-1][0], str(listed[-1][1])) if more else None
+    after = paging.encode_cursor(listed[-1][0], str(listed[-1][1])) if listed and more else None
     return Page(answers, tasks, after, total, first_review, _made(connection, named) if made else None)
