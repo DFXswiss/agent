@@ -464,7 +464,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-23
 - **Regel:** Jeder Kunde kann alles Weitere vollautomatisch von seinem KI-Agenten einrichten lassen – auch sein
-  Claude-Abo durch Übertragen des vorhandenen Auth-Tokens; nichts davon setzt ein Terminal beim Nutzer voraus.
+  Abo (Claude oder OpenAI) durch Übertragen des vorhandenen Auth-Tokens; nichts davon setzt ein Terminal beim Nutzer voraus.
 - **Wortlaut:** „das muss aber auch mittels übertragung der auth token ganz unkompliziert möglich sein! zwingend! und
   alles vollautomatisch von dir erledigt, nicht dass ich das selber machen will!!! jeder Kunde von uns muss dass alles
   vollautomatisch von seinem ki agent einrichten lassen können, das einzige was der nutzer noch selber macht ist ein
@@ -524,7 +524,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-07 – Betreiber-Abos für freigegebene Organisationen
 
 - **Datum:** 2026-11-23
-- **Regel:** Freigegebene Organisationen nutzen die Claude-Abos des Betreibers auf dem Plattform-Gerät, ohne selbst
+- **Regel:** Freigegebene Organisationen nutzen die Abos des Betreibers auf dem Plattform-Gerät, ohne selbst
   etwas zu verbinden.
   **Geschärft durch [E-62](#e-62)** (2026-12-03): Die Abos des Betreibers meldet der zentrale Ausführungsdienst der
   Plattform an und nutzt sie über das zentrale Modell-Relay, nie ein Runner-Gerät
@@ -974,7 +974,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-31 – Alle Abos zentral anmelden, nichts läuft lokal
 
 - **Datum:** 2026-11-25
-- **Regel:** Jedes Claude-Abo eines Nutzers hat eine eigene Anmeldung auf einem Plattformgerät, wird dort gemessen und
+- **Regel:** Jedes Abo eines Nutzers, ob Claude oder OpenAI, hat eine eigene Anmeldung auf einem Plattformgerät, wird dort gemessen und
   erneuert und nie auf einen Rechner des Nutzers übertragen; genutzt wird es nur für die Sitzungen, für die der
   Inhaber es einzeln einschaltet (Voreinstellung: nur messen).
 - **Wortlaut:** „… das will ich! und zwar zentral, und zwar für alle meine abos! ich will nichts local laufen lassen,
@@ -986,7 +986,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
-  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen.
+  hinzufügen“, „Jetzt anmelden“) und Verwaltung in den Einstellungen.
   **Geändert durch
   [E-61](#e-61)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
   (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
@@ -1969,7 +1969,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
   Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist).
   Claude Code läuft in
-  der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person.
+  der VM des Tasks auf den Abos der Plattform, nie auf dem Rechner der Person.
   `window new` fragt nichts: es
   legt den Task an, dessen Hauptsession ohne ersten Prompt startet, und hängt das Fenster an, sobald ihre Pane da ist
   (bis dahin sagt eine Zeile, dass sie startet).
@@ -3652,14 +3652,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Anweisung vom 2026-12-14 (10:05 UTC) hat die Plattform als Anweisung des Auftraggebers bestätigt, gesendet über seinen Orchestrator.
   Sie berichtet die Worte des Auftraggebers „entscheide das selbst“ und im selben Text die Wahl des Orchestrators, Entscheid A mit seinen vier Bedingungen.
   Wer die Übertragung berichtet, ist also dieselbe Partei, die gewählt hat: der Orchestrator; gesendet hat diese Anweisung der Auftraggeber (von der Plattform bestätigt).
-  **Entscheid A**: Runner-Geräte dürfen `openai_api_key` und `openai_subscription` auf dem direkten Weg genau so öffnen, wie sie die Zugangsdaten des ersten Programms öffnen.
+  **Entscheid A**: Runner-Geräte dürfen `openai_api_key` und `openai_subscription` auf dem direkten Weg genau so öffnen, wie sie die Zugangsdaten von Claude öffnen.
   Das ersetzt den Entscheid vom 2026-12-12 „nie über ein Runner-Gerät“ für die Familie `openai` und gilt nur bis P6 von [ADR-538](adr/538-a-runner-is-only-hardware.md).
-  **Die Abweichung von E-62 wird damit breiter:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
+  **Die Abweichung von E-62 wird damit breiter:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen von Claude Code.
   Vier verbindliche Bedingungen:
-  1. Jeder Schutz der Zugangsdaten des ersten Programms gilt auch für sie, nachgewiesen mit denselben, erweiterten Tests.
+  1. Jeder Schutz der Zugangsdaten von Claude gilt auch für sie, nachgewiesen mit denselben, erweiterten Tests.
   2. Dieser Nachtrag hält den Entscheid fest.
   3. Zuerst DEV; Staging und Produktion nur über den normalen Release-Weg, und dort bleibt `multi_agent` aus, bis die Abnahme auf DEV bestanden ist.
-  4. Sonst ändert sich nichts am Sicherheitsmodell; würde A eine Eigenschaft schwächen, die das erste Programm heute hat, hält die Arbeit an und meldet es.
+  4. Sonst ändert sich nichts am Sicherheitsmodell; würde A eine Eigenschaft schwächen, die Claude Code heute hat, hält die Arbeit an und meldet es.
 
   Die frühere Anweisung des Auftraggebers vom 2026-12-14 (06:39 UTC) sagt wörtlich: „If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it.“
   Bedingung 4 der Anweisung zu Entscheid A (10:05 UTC) setzt diesen Satz um.
@@ -3852,7 +3852,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
 - **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
   #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3
-  (seit dem Nachtrag vom 2026-12-14 nur noch für Google; Codex nimmt den doppelten Weg des ersten Programms),
+  (seit dem Nachtrag vom 2026-12-14 nur noch für Google; Codex nimmt den doppelten Weg von Claude Code),
   das dieselbe Aufgabe vorher baut: #1028 (P2) und #1029 (P3 Teil 1, Boot-Schlüssel), dann #1030 (P3 Teil 2, das Relay
   mit einer Schnittstelle je Providerfamilie), danach #1027.
 - **Nachtrag 2026-12-14 (owner decision 14.12.2026, Pull Request #1069):** „codex und claude vollständig identisch
@@ -3862,17 +3862,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   gehostete und der Haupt-Orchestrator, erfasste Aufgaben und Analysen, dieselbe Seite für den Modellzugang und
   derselbe Umgang mit Zugangsdaten.
   `openai_api_key` und `openai_subscription` sind Datensätze des Owners unter
-  seinem `CK` wie die Claude-Datensätze und nehmen den doppelten Weg des ersten Programms: das zentrale Modell-Relay,
+  seinem `CK` wie die Claude-Datensätze und nehmen den doppelten Weg von Claude Code: das zentrale Modell-Relay,
   solange eines online ist, sonst den direkten Weg (der Runner öffnet den Datensatz und gibt ihn dem Gateway der VM,
   das ihn einsetzt; Codex hält nur das Gateway-Token).
   Damit gilt Punkt 1 für OpenAI nicht mehr.
   **Das erweitert die offene
   Abweichung von [E-62](#e-62) auf die Familie `openai`:** zwei neue Arten von Zugangsdaten öffnen Runner-Geräte und
-  geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen des ersten Programms.
+  geben sie dem Gateway der VM, und Login und Erneuerung von OpenAI laufen auf den Wegen von Claude Code.
   Das darf nach [E-78](#e-78) Punkt 8 nur der Auftraggeber.
   Die Anweisung vom 2026-12-14 (10:05 UTC), von der Plattform als Anweisung des Auftraggebers bestätigt und über seinen Orchestrator gesendet, berichtet seine Worte „entscheide das selbst“ und im selben Text die Wahl des Orchestrators; wer die Übertragung berichtet, ist also die Partei, die gewählt hat.
-  Entscheid A: Runner-Geräte öffnen die Zugangsdaten von OpenAI auf dem direkten Weg genau so wie die des ersten Programms, anstelle von Punkt 1,
-  nur bis P6 von ADR-538 und unter den vier Bedingungen des Nachtrags zu E-78 vom 2026-12-14 (gleicher Schutz mit erweiterten Tests, dieser Nachtrag, zuerst DEV mit `multi_agent` aus in Staging und Produktion bis zur Abnahme, Anhalten und Melden, wenn A eine heutige Eigenschaft des ersten Programms schwächen würde).
+  Entscheid A: Runner-Geräte öffnen die Zugangsdaten von OpenAI auf dem direkten Weg genau so wie die von Claude, anstelle von Punkt 1,
+  nur bis P6 von ADR-538 und unter den vier Bedingungen des Nachtrags zu E-78 vom 2026-12-14 (gleicher Schutz mit erweiterten Tests, dieser Nachtrag, zuerst DEV mit `multi_agent` aus in Staging und Produktion bis zur Abnahme, Anhalten und Melden, wenn A eine heutige Eigenschaft von Claude Code schwächen würde).
   Der
   ChatGPT-Plan-Login ist erlaubt wie ein Claude-Abo.
   Es bleiben drei Sicherheitsausnahmen: das Abnahme-Gate der
@@ -3923,7 +3923,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11, `src/agent_hub/features.json`).
   Mit den Agentenprogrammen von [E-81](#e-81) (Entscheide des Auftraggebers vom 2026-12-13, ADR-1012 §7): die
   Standardkombination der Arbeitsgruppe mit Modell geht dem Modell der Rolle vor; die Orchestrator-Session läuft
-  mit dem ersten und dem zweiten Programm (Pull Request #3390); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
+  mit Claude Code und mit Codex (Pull Request #3390); ein Modell der Rolle gilt nur, wenn die Kombination des Tasks es zulässt.
 
 <a id="e-83"></a>
 
@@ -4609,7 +4609,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-23
 - **Rule:**
   1. **The default.**
-     The platform's default for a session without a chosen model is `claude-opus-5-6`: the Opus model the first agent program takes for its own choice (`first_program_defaults.opus` of the catalog), and in DFX's setting the model of the executor and of the single session ([E-82](#e-82) point 3).
+     The platform's default for a session without a chosen model is `claude-opus-5-6`: the Opus model Claude Code takes for its own choice (`first_program_defaults.opus` of the catalog), and in DFX's setting the model of the executor and of the single session ([E-82](#e-82) point 3).
      The value is the hub's ([E-76](#e-76)).
   2. **An explicit choice stays.**
      A model a person, a task or an organization chose explicitly stays as it is, and so does every model a task or session has stored.
@@ -5235,10 +5235,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute (`develop` b426e32): Die Regel ist noch nicht umgesetzt, und was folgt, ist eine Lücke, keine Ausnahme.
     Die Wahl des messenden Geräts nimmt für eine Organisation jedes Gerät, das ihren Schlüssel hält, und für eine Person ohne geeigneten zentralen Ausführer die Wahl von vorher (`agent_hub.usage.polling`).
     Unter den Geräten liest jedes einer Arbeitsgruppe der Organisation zugeordnete Gerät ihren Schlüssel (Regel W2), und ein Abo einer Organisation geht nur an eine Session, deren eigenes Gerät ihn hält (`eligible_owners`).
-    Seit dem Entscheid des Auftraggebers vom 2026-12-23 („das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos“, [ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), Nachtrag vom 2026-12-23) gilt das auch für das Abo des zweiten Agent-Programms einer Organisation.
-    Es teilt diese Lücke mit ihren Abos des ersten Programms (eine Regel, `access.released_owners`), statt E-95 vor Gate 3 allein zu folgen; beide wechseln mit Gate 3 gemeinsam.
-    Auch das Lesen der Kontingente teilt die Lücke, für Personen wie Organisationen: Beide Programme haben eine Wahl des messenden Geräts und eine Regel für seine Berichte (`agent_hub.usage.polling.polls_for`), das gewählte Gerät misst und erneuert die Abos beider Programme.
-    Ausgenommen ist das Erneuern der eigenen Hauptanmeldung einer Person beim ersten Programm (`claude_subscription` mit Refresh-Token): Das macht nur ein zentraler Ausführer ([ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), „Built: the need of every login“).
+    Seit dem Entscheid des Auftraggebers vom 2026-12-23 („das von mir hinterlegte gpt abo muss gleich hinterlegt sein wie die 77 claude abos“, [ADR-1882](adr/1882-review-2-prefers-the-accepted-second-program-model.md), Nachtrag vom 2026-12-23) gilt das auch für das OpenAI-Abo einer Organisation.
+    Es teilt diese Lücke mit ihren Claude-Abos (eine Regel, `access.released_owners`), statt E-95 vor Gate 3 allein zu folgen; beide wechseln mit Gate 3 gemeinsam.
+    Auch das Lesen der Kontingente teilt die Lücke, für Personen wie Organisationen: Beide Anbieter haben eine Wahl des messenden Geräts und eine Regel für seine Berichte (`agent_hub.usage.polling.polls_for`), das gewählte Gerät misst und erneuert die Abos beider Anbieter, auch die eigene Hauptanmeldung einer Person.
     Ohne geeigneten zentralen Ausführer ist das ein Gerät, das den Schlüssel des Owners nach der bestehenden Regel schon hält; kein weiteres Gerät bekommt dafür einen Schlüssel.
     Mit einem geeigneten zentralen Ausführer misst und erneuert kein anderes Gerät eines der beiden; beide verlassen die Lücke gemeinsam.
     Auf dem Hub-Host läuft noch kein zentraler Ausführer.
@@ -5441,7 +5440,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
     dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm.
     Seit 2026-12-14 breiter: Entscheid A, den der Orchestrator des Auftraggebers wählte und mit dessen Worten „entscheide das selbst“ in der von der Plattform bestätigten Anweisung des Auftraggebers vom 2026-12-14 (10:05 UTC) berichtete ([E-78](#e-78), Nachtrag vom 2026-12-14), erweitert die Abweichung auf die Familie `openai`:
-    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen des ersten Programms (gebaut mit #1071 auf der Seite des Hubs und #1070 auf der Seite von Runner und Gast; nur bis P6 und unter den vier Bedingungen des Nachtrags)
+    die Datensätze `openai_api_key` und `openai_subscription` unter dem `CK` des Owners, die der Runner auf dem direkten Weg öffnet und dem Gateway der VM gibt, und Login und Erneuerung von OpenAI auf den Wegen von Claude Code (gebaut mit #1071 auf der Seite des Hubs und #1070 auf der Seite von Runner und Gast; nur bis P6 und unter den vier Bedingungen des Nachtrags)
   - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
 - Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
   - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
