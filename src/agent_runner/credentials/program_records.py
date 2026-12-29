@@ -41,7 +41,8 @@ that record:
   Every login is stored with its account's address (`addresses`, ADR-1892 section 6e), by which the hub tells the
   platform's own one from a renewal.
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
-  request names neither the record nor its words, as an older client's.
+  request names neither the record nor its words, as an older client's. The first name or note of a primary record
+  seals its owner's permission for the own sessions with it (`subscriptions.own_permission`).
 """
 
 from __future__ import annotations
@@ -278,7 +279,7 @@ async def _store_primary(
             raise CredentialUnavailable("refused", subscriptions.OTHER_ACCOUNT)
         if record_id is not None and current != record_id:  # also a new one at the version of `started`
             raise CredentialUnavailable("refused", "not_found")
-        return version, current, sig, {**kept, **fields}
+        return version, current, sig, {**kept, **fields, **subscriptions.own_permission(owner, kept, fields)}
 
     if request_id is not None:
         return await cache.put(context, owner, kind, fields, request_id, delays=delays, sleep=sleep, slot=slot)

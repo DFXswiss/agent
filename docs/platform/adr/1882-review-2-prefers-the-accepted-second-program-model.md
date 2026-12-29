@@ -1308,10 +1308,16 @@ The runner and the agent tool still treated the primary record of the first prog
 The owner ordered that no difference between the kinds remains.
 This replaces the exceptions for that record in point 1 of "No login of the platform changes a record's account", in its point 5 and in point 4 of "A write replaces exactly the record it read".
 
-1. **Its body does not decide what it is.**
-   A primary record with a name, a note or a mailbox is the owner's own login for the own sessions, for either program: the hub marks which record is the primary one, so the runner no longer guesses it from the fields.
-   Its sealed use still holds, by one check for both programs (`operator.serves_owner`): a record with a use gives its token to the own sessions only when that use names the owner, on the direct path and at the relay (`access_refused` with `sealed_use`).
-   Without it the hub could give the own sessions a subscription its owner only measures or released to an organization.
+1. **It takes a name, a note and a mailbox, and its sealed use says that it serves the owner.**
+   A primary record with them is the owner's own login for the own sessions, for either program.
+   The hub marks which record is the primary one but cannot open it, so the runner checks the sealed body (`operator.serves_owner`): a record with a use gives its token to the own sessions only when that use names the owner, on the direct path and at the relay (`access_refused` with `sealed_use`).
+   Without this check the hub could give the own sessions a subscription its owner only measures or released to an organization.
+   The first name or note of a primary record of either program therefore seals the use that names the owner alone, in the body and not in the request, where it would end the mark.
+   The agent tool, the web and the login on the device do it only when the record had no name, note or use before; one that had is not given the permission, since it may be measured only.
+   The web's own store of a pasted login of the second program, which the person makes for the own sessions, seals it with the name it keeps as well.
+   A choice of the use ends that permission together with the mark.
+   Without a use a record of the first program with a name or a note is refused: a further one whose owner has not chosen its use looks the same, and no primary one with a name is older than this decision.
+   One of the second program without a use still serves, because primary ones with a name and without a use are in use; this difference ends when no such record is left.
    Such a record is still measured and renewed; its owner chooses its use again, which makes it a further one, and logs in anew for the own sessions.
 2. **The agent tool changes it by its ID**: `mailbox`, `rename`, `note`, `logout` and `login` take the primary record of either program.
    The write goes to the endpoint of its kind, and an edit that leaves the login alone says so (`same_login`).
@@ -1345,8 +1351,10 @@ The owner ordered that no difference between the kinds remains.
    At an organization a record of the first program is a further one, because an organization holds a primary record of the second program alone (`records.ORG_PRIMARY_KINDS`, the constraint `credential_org_check`).
    Back at the person a record of either program is the login of the own sessions again while the person holds none of its kind, else a further one.
    The first program's came back as a further one before, so a move there and back took the login away from the own sessions.
+   A record with a name or a note comes back with the use that names the person alone in place of the organization's (point 1 of the section above); its item names the empty use, so it can become the primary one.
+   On the way there that use becomes the one that names the organization, else the record would serve nobody there.
    A record set to measure only stays a further one as well: its item names no use, because its sealed use would refuse the own sessions.
-   A record whose use names the pool, an organization or the person stays a further one all the same: a chosen use ends the mark, and with the mark it would be taken from those it serves (`orgowned._returns_further`).
+   A record whose item names the pool, an organization or the person stays a further one all the same: a chosen use ends the mark, and with the mark it would be taken from those it serves (`orgowned._returns_further`).
    In doubt it is a further one too: when the item names no use, as an older client's, and while a device of the person has not announced `subscriptions.own_words`, because the hub cannot read whether the sealed body holds a name or a note, with which an older runner takes a primary record for a further one.
    Both programs follow this one rule.
    The marks of a used-up quota and the newest reading that the hub keeps under the owner of a primary record go with it: to its ID when it leaves (`store.carry`), back to the owner when it returns as the primary one (`store.carry_back`).

@@ -587,11 +587,26 @@ describe('changes', () => {
     expect(hub.puts).toEqual([]);
     if (kind === 'claude_subscription') listed(['subscriptions.own_words']);
     await labelSubscription(t.context, A, { name: 'Mine' });
-    expect((await hub.opened(A)).name).toBe('Mine');
+    // with the user's permission for the own sessions, in the body alone: a use in the request would end the mark
+    const own = { pool: false, orgs: [t.me.id] };
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', use: own });
+    expect(['use' in hub.puts.at(-1)!.body, hub.rows.get(A)!.primary]).toEqual([false, true]);
     // a record that has a name already loses nothing by a further word
     listed([]);
     await labelSubscription(t.context, A, { note: 'for reviews' });
-    expect((await hub.opened(A)).note).toBe('for reviews');
+    expect(await hub.opened(A)).toMatchObject({ note: 'for reviews', use: own });
+    // a chosen use ends the mark, and with it the permission that was sealed for it
+    const use = { pool: false, orgs: [t.org] };
+    expect(await setSubscriptionUse(t.context, A, NOBODY, use)).toEqual(use);
+    expect(await hub.opened(A)).toMatchObject({ name: 'Mine', use });
+  });
+
+  it.each(KINDS)('of a $kind that has a name and no use get no permission by another name', async (one) => {
+    // it may be a further one the user only measures, which the hub names as the primary one
+    const { t, hub } = await world();
+    await hub.add(A, one.login({ name: 'Old' }), { kind: one.kind, primary: true });
+    await labelSubscription(t.context, A, { name: 'New', note: 'for reviews' });
+    expect(await hub.opened(A)).toEqual(one.login({ name: 'New', note: 'for reviews' }));
   });
 
   it("seals no change the contract of the record's program refuses", async () => {

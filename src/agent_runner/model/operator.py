@@ -66,7 +66,7 @@ from typing import Any
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
 from agent_runner.crypto.log.platform import PlatformState
-from agent_runner.model import limits, orders
+from agent_runner.model import limits, orders, provision
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.sessions import records as session_records
@@ -295,13 +295,21 @@ def sealed_use_allows(context: Any, owner: str, value: object, org_id: str) -> b
     return use is not None and sealed_allows(platform_of(context)(), use, org_id)
 
 
-def serves_owner(owner: str, body: Mapping[str, Any]) -> bool:
-    """The opened record `body` of `owner` may serve the owner's own sessions, one rule for the records of either
-    program on every path that gives its token to them (`model.access.owner_opened`, `relay.resolver`): it has no use,
-    or its sealed use names the owner. The hub alone says which record is the primary one, so without this check it
-    could give the own sessions a subscription its owner only measures or released to others; a use out of form and the
-    pool, which serves organizations, name no owner."""
-    use = _use(owner, 0, body.get("use"))
+def serves_owner(owner: str, kind: str, body: Mapping[str, Any]) -> bool:
+    """The opened record `body` of `kind` of `owner` may serve the owner's own sessions, on every path that gives its
+    token to them (`model.access.owner_opened`, `relay.resolver`). The hub alone says which record is the primary one,
+    so without this check it could give the own sessions a subscription its owner only measures or released to others.
+
+    A sealed use decides alone: it has to name the owner. The pool, which serves organizations, a use out of form and
+    a null one name nobody. Without a use a record serves its owner, but not one of the first program with a name or a
+    note (`provision.unchosen`): that is the body of a further subscription without a chosen use, which is
+    measured only. The clients seal the owner's permission with the first name or note of a primary record. One of the
+    second program with a name and without a use still serves, because such primary records are in use from before the
+    clients sealed it."""
+    if "use" not in body:
+        return not provision.unchosen(kind, body)
+    value = body["use"]
+    use = None if value is None else _use(owner, 0, value)
     return use is not None and owner in use.orgs
 
 

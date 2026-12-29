@@ -697,6 +697,30 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
 
 
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@pytest.mark.parametrize("words", [{"name": "Seat"}, {"note": "reviews"}])
+@pytest.mark.parametrize("sealed", [True, False])
+def test_a_named_record_comes_back_with_its_owners_permission(
+    account: Account, kind: str, words: Json, sealed: bool
+) -> None:
+    """The permission for the own sessions becomes the organization's use on the way there, else the record would serve
+    nobody there. Back at the person a named record holds the permission in place of the organization's use, and the
+    item names the empty use, with which the hub may make it the login of the own sessions again."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    _with_key(account)
+    account.hub.own_program = _own_program(account, _login())
+    own, theirs = ({"pool": False, "orgs": [owner]} for owner in (account.user_id, account.org))
+    rid = account.own("seat@example.com", kind, **words, **({"use": own} if sealed else {}))
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    held = account.hub.program[rid] if kind == PROGRAM else account.hub.records[rid]
+    served = theirs if sealed or kind == KIND else None
+    assert (_open_org(account, held).get("use"), account.hub.uses) == (served, {rid: served})
+    orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+    assert _opened(account, rid, account.ck[1])["use"] == own
+    assert account.hub.uses == {rid: {"pool": False, "orgs": []}}
+
+
 def test_another_refusal_of_an_item_is_passed_on(account: Account) -> None:
     """`_put_item` leaves the use out only where the hub does not know a field of the body: `/use` is a hub that knows
     the field and refuses this use."""

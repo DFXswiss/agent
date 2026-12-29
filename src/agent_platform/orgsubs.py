@@ -848,7 +848,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
                 return {"id": record_id, "state": "failed", "reason": subaddresses.UNKNOWN}
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
-            _seal_use(body, org, target, kind)
+            _seal_use(body, org, account.user_id, kind, back=target is not None)
             record = _sealed(account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind)
             used = _item_use(body, target)
         finally:
@@ -874,30 +874,37 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         return moved if taken else {**moved, "use_not_taken": True}
 
 
-def _seal_use(body: dict[str, Any], org: str, target: str | None, kind: str) -> None:
+def _seal_use(body: dict[str, Any], org: str, person: str, kind: str, *, back: bool) -> None:
     """The use of a moved record at its new owner (ADR-1882, amendment of 2026-12-27; `store` of the web's
-    `transfer.ts`). To the organization (`target` None) a record of the first program without a use names the
+    `transfer.ts`). To the organization a record of the first program without a use names the
     organization, because a runner from before that change refuses one that names none; every runner opens an
-    organization's record of the second program without one. Back at the person a use that names this organization alone
-    ends, for both programs: it is the organization's own, and a person's record serves others only by the person's
-    choice."""
-    own = subscriptions.org_use(org)
-    if target is None:
-        if kind == subscriptions.KIND:
-            body.setdefault("use", own)
-    elif body.get("use") == own:
-        del body["use"]
+    organization's record of the second program without one. The use that names the `person` alone, the permission for
+    the own sessions, names the organization there. `back` at the person a use that names this organization alone ends,
+    for both programs: it is the organization's own, and a person's record serves others only by the person's choice.
+    One with a name or a note then holds the permission for the own sessions in its place, without which a runner may
+    refuse it as the person's login (`operator.serves_owner` of the runner)."""
+    theirs, own = subscriptions.org_use(org), subscriptions.own_use(person)
+    if not back:
+        if body.get("use") == own:
+            body["use"] = theirs
+        elif kind == subscriptions.KIND:
+            body.setdefault("use", theirs)
+    elif body.get("use", theirs) == theirs:
+        body.pop("use", None)
+        if subscriptions.WORDS & set(body):
+            body["use"] = own
 
 
 def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
     """The mirror of the moved record's use: the one its body holds; for a record that comes back to a person without
-    one the empty use, since a person's record without a use serves nobody; none for an organization's record of the
-    second program without one, which serves that organization. A record that comes back with the use that names nobody
-    (`use --measure`) names none either: with the empty use the hub would make it the login of the own sessions, which
-    its sealed use refuses, and without one it stays a further record that serves nobody."""
+    one, or with the one for the person's own sessions alone, the empty use, with which the hub may make it their login;
+    none for an organization's record of the second program without one, which serves that organization. A
+    record that comes back with the use that names nobody (`use --measure`) names none either: with the empty use the
+    hub would make it the login of the own sessions, which its sealed use refuses, and without one it stays a further
+    record that serves nobody."""
     if target is not None and body.get("use") == {"pool": False, "orgs": []}:
         return {}
-    if "use" in body:
+    if "use" in body and (target is None or body["use"] != subscriptions.own_use(target)):
         return {"use": dict(body["use"])}
     return {} if target is None else {"use": {"pool": False, "orgs": []}}
 

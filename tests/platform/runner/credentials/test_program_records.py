@@ -30,7 +30,7 @@ from agent_runner.sessions.records import time_text
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
 from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, opened_addresses
-from .subscription_kit import PROGRAM_KIND, SubscriptionHub, subscription_body
+from .subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 DESIRED = {"subscriptions": {"api": program_records.API}}
@@ -678,6 +678,36 @@ def test_a_persons_login_without_an_id_keeps_the_words_of_the_stored_record(stor
         fresh = login("fresh")
         assert await program_records.store_login(env.context, ALICE, None, fresh, request) == 4
         assert hub.opened(own) == fresh
+
+    run(store_dsn, body)
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@pytest.mark.parametrize("word", ["name", "note"])
+@pytest.mark.parametrize(
+    ("former", "use"),
+    [
+        ({}, {"pool": False, "orgs": [ALICE]}),
+        ({"name": "Former"}, None),
+        ({"note": "Former"}, None),
+        ({"use": {"pool": False, "orgs": []}}, {"pool": False, "orgs": []}),
+    ],
+    ids=["unnamed", "name", "note", "measured"],
+)
+def test_the_first_words_of_a_primary_record_seal_its_owners_permission(
+    store_dsn: str, former: dict[str, Any], use: dict[str, Any] | None, word: str, kind: str
+) -> None:
+    """A runner refuses the own sessions a named record of the first program without a use, so the login that brings the
+    first name or note seals the use that names the owner, for either kind. One that had them without a use, or with
+    another one, keeps what it says: no login lets a record that is measured only serve them."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("one", **former), owner=ALICE, kind=kind, primary=True)
+        fresh = login("fresh", **{word: "Seat"})
+        assert await program_records.store_login(env.context, ALICE, record, fresh, None, kind=kind) == 2
+        assert (hub.opened(record).get("use"), hub.served[record].primary) == (use, True)
+        assert "use" not in env.hub.writes[-1]  # it would end the mark of the primary record
 
     run(store_dsn, body)
 

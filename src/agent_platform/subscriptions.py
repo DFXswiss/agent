@@ -1087,6 +1087,11 @@ def org_use(org: str) -> dict[str, Any]:
     return {"pool": False, "orgs": [org]}
 
 
+def own_use(user: str) -> dict[str, Any]:
+    """The use of a person's record that serves the person's own sessions alone, in the form of `org_use`."""
+    return org_use(user)
+
+
 def shown_use(account: Account, use: dict[str, Any]) -> dict[str, Any]:
     """A use of the user's own subscription as the tool shows it: `own` true and the organizations alone when it names
     the user itself, the use for the own sessions; every other one as it is."""
@@ -1696,13 +1701,18 @@ WORDS = frozenset({"name", "note"})
 OWN_WORDS_OUTDATED = "own_words_device_outdated"
 
 
-def _own_words(account: Account, before: set[str], body: dict[str, Any]) -> None:
+def _first_words(before: set[str], body: dict[str, Any]) -> bool:
+    """An edit gave the user's primary record its first name or note: the fields it had `before` hold no name, note or
+    use. Then, and only then, the owner's permission for the own sessions is sealed with it (`own_use`), because a
+    runner refuses them a named record of the first program without one. One that had a name without a use is not
+    given it: it may be a further one its owner only measures."""
+    return not before & {*WORDS, "use"} and bool(WORDS & set(body))
+
+
+def _own_words(account: Account) -> None:
     """The first name or note of the user's primary record of the first program needs every device's runner to know it
     (`devicereq.OWN_WORDS`): an older one takes a record with a name, note or use for a further one, so the own sessions
-    would find no access there. `no_device` with the devices that must update first; nothing is written. The fields the
-    record had `before` decide: one that has a name, note or use already gains nothing by the refusal."""
-    if before & {*WORDS, "use"} or not WORDS & set(body):
-        return
+    would find no access there. `no_device` with the devices that must update first; nothing is written."""
     lacking = devicereq.without_feature(account, devicereq.OWN_WORDS)
     if lacking:
         raise PlatformError("no_device", reason=OWN_WORDS_OUTDATED, devices=lacking)
@@ -1727,10 +1737,12 @@ def change(
     `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
     either provider is changed like a further one. `released`: the edit names whom the record serves, which the owner
     chooses for every record: the primary one of either provider is written by its ID with that use, and the hub ends
-    its mark. Every write names the signature of the record it opened, so one deleted and created again meanwhile is
-    `version_conflict` like a newer version. `only`: the change is made to the record in this state alone, in every
-    attempt; `compared`: and only while that other record is in its state (`sublist.Compared`). An edit that gives an
-    address to a record of the user that named none brings it sealed in the same write (`_new_login`)."""
+    its mark. The first name or note of a primary record seals the owner's permission with it (`_first_words`); the
+    request names no use, which would end the mark. Every write names the signature of the record it opened, so one
+    deleted and created again meanwhile is `version_conflict` like a newer version. `only`: the change is
+    made to the record in this state alone, in every attempt; `compared`: and only while that other record is in its
+    state (`sublist.Compared`). An edit that gives an address to a record of the user that named none brings it sealed
+    in the same write (`_new_login`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
@@ -1746,6 +1758,8 @@ def change(
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
+        if released and org is None and answer.get("primary") is True and body.get("use") == own_use(account.user_id):
+            del body["use"]  # sealed with a name for the mark a chosen use ends, no choice of the owner
         before, login_before, fields = _used_orgs(body), _login_of(body), set(body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
         (edit if kind == KIND or program_edit is None else program_edit)(body)
@@ -1753,8 +1767,10 @@ def change(
         login_before.clear()
         version = int(str(header["version"]))
         try:
-            if primary and org is None and kind == KIND:
-                _own_words(account, fields, body)
+            if primary and org is None and _first_words(fields, body):
+                if kind == KIND:
+                    _own_words(account)
+                body["use"] = own_use(account.user_id)
             named = _released(account, header, body, before, org)
             given = subaddresses.body_address(kind, body) if email is None else None
             if org is None and (given is not None or (primary and not same)):

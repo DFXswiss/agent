@@ -42,6 +42,7 @@ import {
   openSubscription,
   type Program,
 } from '../credentials/subscriptions';
+import { hasWords, isUseOf, useOf } from '../credentials/use';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError, type RequestsContext, requestErrorCode } from '../requests/client';
@@ -199,16 +200,18 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
 /** The body a moved record holds at its new owner (ADR-1882, amendment of 2026-12-27; `_seal_use` of
  *  `agent_platform.orgsubs`). At the organization a record of the first provider without a use names the organization,
  *  because a runner from before that change refuses one that names none; every runner opens an organization's record of
- *  the second provider without one. Back at the user a use that names this organization alone ends, for both:
- *  it is the organization's own, and a person's record serves others only by the person's choice. */
+ *  the second provider without one. The use that names the user alone, the permission for the own sessions, names the
+ *  organization there. Back at the user a use that names this organization alone ends, for both: it is the
+ *  organization's own, and a person's record serves others only by the person's choice. One with a name or a note then
+ *  holds the permission for the own sessions in its place, without which a runner may refuse it as the user's login. */
 function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
   if (move.direction === 'to_org') {
-    if (move.provider !== 'claude' || body.use !== undefined) return body;
-    return { ...body, use: { pool: false, orgs: [move.org] } };
+    const unnamed = move.provider === 'claude' && body.use === undefined;
+    return unnamed || isUseOf(body.use, move.userId) ? { ...body, use: useOf(move.org) } : body;
   }
   const { use, ...rest } = body;
-  const own = isUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === move.org;
-  return own ? rest : body;
+  if (use !== undefined && !isUseOf(use, move.org)) return body;
+  return hasWords(rest) ? { ...rest, use: useOf(move.userId) } : rest;
 }
 
 /** Seals the opened record for its new owner and stores it as the job's item: whether the hub took whom it serves
@@ -219,7 +222,7 @@ async function store(
   job: string,
   login: OpenedLogin,
 ): Promise<'stored' | 'stored-without-use' | 'outdated'> {
-  const body = { ...servedBy(move, login.body), email: login.email };
+  const body: Record<string, unknown> = { ...servedBy(move, login.body), email: login.email };
   const { epoch, key } = await targetKey(context, move);
   const toOrg = move.direction === 'to_org';
   const owner = toOrg ? move.org : move.userId;
@@ -242,9 +245,10 @@ async function store(
   const item = { record, expected_version: login.version, expected_sig: login.sig, ...address };
   // the mirror of the sealed use, as every write of a record sends it; one that comes back set to measure only names
   // none, so it stays a further one: with the empty use the hub would make it the login of the own sessions, which its
-  // sealed use refuses
+  // sealed use refuses. One that serves the user's own sessions alone names the empty one: it may become their login
   const measured = !toOrg && isUse(body.use) && !body.use.pool && body.use.orgs.length === 0;
-  const use = measured ? {} : mirrorOfUse(body, toOrg ? move.org : undefined);
+  const mirrored = !toOrg && isUseOf(body.use, move.userId) ? {} : body;
+  const use = measured ? {} : mirrorOfUse(mirrored, toOrg ? move.org : undefined);
   let stored: 'stored' | 'stored-without-use' = 'stored';
   try {
     // a hub from before 2026-12-28 knows no `expected_sig` here, one from before 2026-12-27 no `use` either

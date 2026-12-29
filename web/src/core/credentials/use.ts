@@ -15,6 +15,16 @@ export interface SubscriptionUse {
 export const servesOwn = (use: Pick<SubscriptionUse, 'orgs'>, owner: string | null): boolean =>
   owner !== null && use.orgs.includes(owner);
 
+/** The use that serves `owner` alone: an organization's own, or the permission for a person's own sessions. */
+export const useOf = (owner: string): SubscriptionUse => ({ pool: false, orgs: [owner] });
+
+/** Whether a sealed use is the one that serves `owner` alone (`useOf`). */
+export const isUseOf = (use: unknown, owner: string): boolean =>
+  isContractUse(use) && !use.pool && use.orgs.length === 1 && use.orgs[0] === owner;
+
+/** Whether a body holds a name or a note. */
+export const hasWords = (body: Readonly<Record<string, unknown>>): boolean => 'name' in body || 'note' in body;
+
 /** The organizations a use of `owner`'s record names: never the owner itself (`servesOwn`). */
 export const orgsOf = (use: Pick<SubscriptionUse, 'orgs'>, owner: string | null): string[] =>
   use.orgs.filter((org) => org !== owner);

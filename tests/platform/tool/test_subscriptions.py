@@ -958,13 +958,17 @@ def test_the_own_login_of_either_provider_is_managed_by_its_id(
     named = tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")[1]
     assert (named["subscription_id"], named["version"]) == (rid, 2)
     tool.run("subscriptions", "note", "--id", rid, "--note", "reviews")
-    assert held(hub, account, kind) == {**login, "name": "Seat", "note": "reviews"}
+    # the first name seals the owner's permission for the own sessions, in the body alone: a use in the request would
+    # end the mark of the primary record
+    own = {"pool": False, "orgs": [account.id]}
+    assert held(hub, account, kind) == {**login, "name": "Seat", "note": "reviews", "use": own}
+    assert not any("use" in put for put in state_of(hub).kind_puts)
     tool.run("subscriptions", "note", "--id", rid, "--clear")
     out = tool.run("subscriptions", "logout", "--id", rid)[1]
     assert (out["status"], out["revoke_at"]) == ("not_logged_in", page)
     # what each contract says of a record without a login: the first's keeps its kind, the second's why there is none
     left = {"kind": "setup_token"} if kind == KIND else {"relogin": "logged_out"}
-    assert held(hub, account, kind) == {"name": "Seat", "email": "gpt@example.com", **left}
+    assert held(hub, account, kind) == {"name": "Seat", "email": "gpt@example.com", "use": own, **left}
     assert state_of(hub).puts == []  # the hub takes the user's primary record by its kind alone
     # the owner's words are no new login, the logout is none of them; an older hub knows neither the field nor the
     # signature, and the newer one is left out first
@@ -986,6 +990,33 @@ def test_the_own_login_of_either_provider_is_managed_by_its_id(
     assert (account.id, kind) not in hub.credentials
     again = tool.run("subscriptions", "remove", "--id", rid)[1]
     assert (again["status"], "revoke_at" in again) == ("removed", False)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_name_never_gives_a_record_without_a_use_the_own_sessions(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """A record that has a name and no use may be a further one its owner only measures, which the hub names as the
+    primary one: a further name or note seals no permission into it."""
+    rid = own_login(hub, account, kind, name="Seat")
+    tool.run("subscriptions", "rename", "--id", rid, "--name", "New")
+    tool.run("subscriptions", "note", "--id", rid, "--note", "reviews")
+    found = held(hub, account, kind)
+    assert (found["name"], found["note"], "use" in found) == ("New", "reviews", False)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_chosen_use_replaces_the_permission_sealed_with_a_name(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    """A chosen use ends the mark of the primary record, so the permission a name sealed for it ends as well: the
+    record does not go on to say that it serves the own sessions."""
+    rid = own_login(hub, account, kind)
+    tool.run("subscriptions", "rename", "--id", rid, "--name", "Seat")
+    row = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}[rid]
+    assert row["use"] == "own_sessions"  # shown as before
+    assert tool.run("subscriptions", "use", "--id", rid, "--org", ORG)[1]["use"] == {"pool": False, "orgs": [ORG]}
+    assert state_of(hub).puts[-1]["use"] == {"pool": False, "orgs": [ORG]}
 
 
 @BOTH

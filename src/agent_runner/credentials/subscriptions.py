@@ -118,6 +118,19 @@ def kept_fields(kind: str, previous: Mapping[str, object], fields: Mapping[str, 
     return kept
 
 
+WORDS = frozenset({"name", "note"})
+
+
+def own_permission(owner: str, kept: Mapping[str, object], fields: Mapping[str, object]) -> dict[str, object]:
+    """The use a login with `fields` seals into the owner's primary record beside what it `kept` of the former body:
+    the one that names the owner, when the login brings the record's first name or note, since a named record of the
+    first program without a use serves nobody (`model.operator.serves_owner`). A record that had a name, a note or a
+    use keeps what it says: a login never lets one that is measured only serve the own sessions."""
+    if {*WORDS, "use"} & set(kept) or "use" in fields or not WORDS & set(fields):
+        return {}
+    return {"use": {"pool": False, "orgs": [owner]}}
+
+
 OTHER_ACCOUNT = "other_account"
 
 

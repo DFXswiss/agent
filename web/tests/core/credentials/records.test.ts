@@ -478,6 +478,29 @@ describe('putCredential', () => {
     expect(sigs().slice(2)).toEqual([sig, undefined]);
   });
 
+  it('keeps the name of the login it replaces with the permission for the own sessions', async () => {
+    const t = await credWorld();
+    const kind = 'openai_subscription';
+    t.client.on(`GET /v1/me/credentials/${kind}`, () => ({ record: t.hub.records.get(kind)!.record }));
+    t.client.on(`PUT /v1/me/credentials/${kind}`, (sent) => t.hub.put(kind, sent as never));
+    const login = { token: 'program-token', email: 'program@example.com' };
+    const nobody = { pool: false, orgs: [] };
+    for (const [former, use] of [
+      [{ name: 'Seat' }, { use: { pool: false, orgs: [t.me.id] } }],
+      [{ name: 'Seat', use: nobody }, { use: nobody }],
+      [{}, {}],
+    ] as const) {
+      await seed(t, kind, { ...login, ...former });
+      await putCredential(t.context, kind, login);
+      const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+      const { body } = await openRecord(t.context, kind, t.hub.records.get(kind)!.record, keys);
+      expect(body).toEqual({ ...login, ...former, ...use });
+    }
+    // the request itself names none: it would end the mark of the primary record
+    const sent = t.client.of(`PUT /v1/me/credentials/${kind}`).map((call) => call.body as object);
+    expect(sent.some((item) => 'use' in item)).toBe(false);
+  });
+
   it('retries once after a version conflict or a stale epoch', async () => {
     const t = await credWorld();
     let conflicts = 1;

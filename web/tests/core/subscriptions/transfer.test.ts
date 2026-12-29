@@ -128,6 +128,30 @@ describe('a move to an organization', () => {
   });
 
   it.each([
+    ['claude', SEAT, body, { name: 'Mine' }],
+    ['openai', MINE, programBody, { note: 'for reviews' }],
+  ] as const)('gives a named login of %s back with the permission for the own sessions', async (...one) => {
+    const [provider, id, login, words] = one;
+    const w = await filled();
+    const own = { pool: false, orgs: [w.t.me.id] };
+    const theirs = { pool: false, orgs: [w.t.org] };
+    // one sealed with the permission, and one that has none yet
+    for (const use of [{ use: own }, {}]) {
+      const content = login({ email: 'own@example.com', ...words, ...use });
+      await w.put(id, content, { program: provider === 'openai', own: true, primary: true });
+      await compared(w.t.context, w.t.org, { provider, id });
+      // the permission becomes the organization's use, else the record would serve nobody there
+      const served = provider === 'claude' || 'use' in use ? theirs : undefined;
+      expect([w.owner(id), (await w.opened(id)).use]).toEqual(['org', served]);
+      await moveBack(w.t.context, w.t.org, provider, id);
+      expect(await w.opened(id)).toEqual({ ...content, use: own });
+      // the item names the empty use, so the hub makes it the login of the own sessions again
+      expect((writes(w).at(-1)!.body as { use?: unknown }).use).toEqual({ pool: false, orgs: [] });
+      expect(w.hub.rows.get(id)!.primary).toBe(true);
+    }
+  });
+
+  it.each([
     ['further', 'claude', FURTHER, body],
     ['further', 'openai', FURTHER, programBody],
     ['primary', 'claude', SEAT, body],

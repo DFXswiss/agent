@@ -196,13 +196,27 @@ def test_a_record_this_device_cannot_use_refuses_the_order(store_dsn: str) -> No
 
 
 @each_kind()
-def test_a_primary_record_with_the_owners_words_is_the_owners_own_login(store_dsn: str, subscription_kind: str) -> None:
+@pytest.mark.parametrize("use", [None, {"pool": False, "orgs": [OWNER]}], ids=["no-use", "owner"])
+@pytest.mark.parametrize("words", [{}, {"name": "Mine"}, {"note": "for reviews"}], ids=["unnamed", "name", "note"])
+def test_a_primary_record_with_the_owners_words_is_the_owners_own_login(
+    store_dsn: str, subscription_kind: str, words: dict[str, str], use: dict[str, Any] | None
+) -> None:
+    """With the owner's sealed permission the words change nothing, for either kind. Without a use a named record of
+    the first program is a further one its owner only measures, whatever the hub says of it; one of the second program
+    serves, because such primary records are in use."""
+
     async def body(env: Env) -> None:
-        login = {name: value for name, value in body_of(subscription_kind).items() if name != "use"}
-        login.update(name="Mine", note="for reviews")
+        login = body_of(subscription_kind)
+        for name in ("name", "note", "use"):
+            login.pop(name, None)
+        login |= {**words, "mailbox": {}, **({} if use is None else {"use": use})}
         store_record(env, subscription_kind, login)
         found = await model_kit(env)
         opened = await access.owner_opened(found.session_env, desired().owner_id, subscription_kind)
+        if use is None and words and subscription_kind == "claude_subscription":
+            assert opened == access.SEALED_USE
+            assert f"kind={subscription_kind} reason=sealed_use" in "\n".join(found.lines)
+            return
         assert isinstance(opened, access.Opened)
         assert opened.secret == login["token"]
         assert "credential_unusable" not in "\n".join(found.lines)
@@ -218,11 +232,12 @@ def test_a_primary_record_with_the_owners_words_is_the_owners_own_login(store_ds
         ({"pool": False, "orgs": [ANOTHER]}, False),
         ({"pool": True, "orgs": []}, False),
         ({"pool": False, "orgs": "everybody"}, False),
+        (None, False),
         ({"pool": False, "orgs": [ANOTHER, OWNER]}, True),
     ],
 )
 def test_the_sealed_use_of_a_primary_record_holds_for_the_own_sessions(
-    store_dsn: str, subscription_kind: str, use: dict[str, Any], served: bool
+    store_dsn: str, subscription_kind: str, use: dict[str, Any] | None, served: bool
 ) -> None:
     """The hub names the primary record, so a record its owner only measures or released to others would give the own
     sessions its token: the runner refuses it for either kind unless the sealed use names the owner."""

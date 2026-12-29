@@ -78,7 +78,7 @@ import {
   sealingKey,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
-import { MAX_ORGS, type SubscriptionUse } from './use';
+import { hasWords, isUseOf, MAX_ORGS, type SubscriptionUse, useOf } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -1064,15 +1064,17 @@ const loginOf = (body: Readonly<Record<string, unknown>>): string =>
  *  note, use and mailbox at a login (`agent_runner.sync.ws.FEATURES`). */
 const OWN_WORDS = 'subscriptions.own_words';
 
+/** Whether an edit gave the user's primary record its first name or note. Then, and only then, the user's permission
+ *  for the own sessions is sealed with it, because a runner refuses them a named record of the first provider without
+ *  one. One that had a name without a use is not given it: it may be a further one its owner only measures. The twin of
+ *  `agent_platform.subscriptions._first_words`. */
+const firstWords = (before: Readonly<Record<string, unknown>>, body: Readonly<Record<string, unknown>>): boolean =>
+  !hasWords(before) && !('use' in before) && hasWords(body);
+
 /** The first name or note of the user's primary record of the first provider waits until every device of the user knows
  *  it: an older runner takes a record with a name, note or use for a further one, so the own sessions would find no
  *  access there. The twin of `agent_platform.subscriptions._own_words`. */
-async function checkOwnWords(
-  context: RequestsContext,
-  before: Readonly<Record<string, unknown>>,
-  body: Readonly<Record<string, unknown>>,
-): Promise<void> {
-  if ('name' in before || 'note' in before || 'use' in before || !('name' in body || 'note' in body)) return;
+async function checkOwnWords(context: RequestsContext): Promise<void> {
   const devices = await eligibleDevices(context);
   if (devices.some(({ features }) => features?.includes(OWN_WORDS) !== true)) refuse('own_words_device_outdated');
 }
@@ -1105,11 +1107,18 @@ async function changeOnce(
     (await readStoredAddress(context, { id, version, owner, org }, keys.opening)) ??
     refuse(ADDRESS_REQUIRED);
   const body: Record<string, unknown> = { ...opened.body, email };
+  // sealed with a name for the mark a chosen use ends, no choice of the user
+  const marked = org === undefined && (answer as Record<string, unknown>).primary !== false;
+  if (released && marked && isUseOf(body.use, userId)) delete body.use;
   const login = loginOf(body);
   edit(body, provider, primary);
   // an edit the provider's contract does not allow is never sealed
   if (!isBodyOf(provider, body)) refuse('invalid_argument');
-  if (org === undefined && primary && provider === 'claude') await checkOwnWords(context, opened.body, body);
+  if (org === undefined && primary && firstWords(opened.body, body)) {
+    if (provider === 'claude') await checkOwnWords(context);
+    // in the body alone: a use in the request would end the mark of the own sessions
+    body.use = useOf(userId);
+  }
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address

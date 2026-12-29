@@ -55,7 +55,7 @@ import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kind
 import { putKnown } from '../subscriptions/newer';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
-import { isContractUse, type SubscriptionUse } from './use';
+import { hasWords, isContractUse, type SubscriptionUse, useOf } from './use';
 
 export type CredentialKind =
   | 'github'
@@ -857,11 +857,14 @@ export async function loadCredentials(context: RequestsContext): Promise<readonl
  *  never the replaced record's. */
 const KEPT: Partial<Record<CredentialKind, readonly string[]>> = { openai_subscription: ['name', 'note', 'use'] };
 
-/** `body` with the words of the stored record it replaces (`KEPT`). A record that does not open is replaced, as a
- *  device's login does it, unless only a missing log keeps it closed: then nothing is stored, so no word is lost. */
+/** `body` with the words of the stored record it replaces (`KEPT`), and with the permission of its `owner` for the own
+ *  sessions when it then has a name or a note and no use: the user stores this login for them. A record that
+ *  does not open is replaced, as a device's login does it, unless only a missing log keeps it closed: then nothing is
+ *  stored, so no word is lost. */
 async function withKept(
   context: RequestsContext,
   kind: CredentialKind,
+  owner: string,
   body: unknown,
   stored: unknown,
   keys: readonly OwnKey[],
@@ -878,7 +881,8 @@ async function withKept(
     return body;
   }
   const kept = Object.entries(previous as Record<string, unknown>).filter(([name]) => names.includes(name));
-  return { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
+  const whole: Record<string, unknown> = { ...Object.fromEntries(kept), ...(body as Record<string, unknown>) };
+  return hasWords(whole) && !('use' in whole) ? { ...whole, use: useOf(owner) } : whole;
 }
 
 async function putOnce(context: RequestsContext, kind: CredentialKind, body: unknown): Promise<number> {
@@ -905,7 +909,7 @@ async function putOnce(context: RequestsContext, kind: CredentialKind, body: unk
     author: userId,
     ts: formatTime(context.now()),
     key: key.key,
-    body: await withKept(context, kind, body, stored, owned.opening),
+    body: await withKept(context, kind, userId, body, stored, owned.opening),
     signer: identity.sig.privateKey,
   });
   // only over the record that was read: one deleted and created again may have its ID and its version

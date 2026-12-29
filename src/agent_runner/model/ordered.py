@@ -15,8 +15,8 @@ This is the only way a session of this device gets a model access:
   the hub's `until` and `dfx_choice` (`_waits`, `model.pauses`; `model.session_request` keeps its first prompt
   back). It never waits (below); `resolve(env, desired)` is the same for a start, which may wait in its own task.
 - `provide(env, desired, order)` - the runner's own check of the ordered access (ADR-090 section 3):
-  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`) and its sealed use, if it has
-    one, names the owner (else `sealed_use`, `operator.serves_owner`); for a session of the second
+  * `own`: the owner's record of that kind opens on this device (`access.owner_opened`) and its sealed use names
+    the owner or it needs none (else `sealed_use`, `operator.serves_owner`); for a session of the second
     agent program the record of its family, `openai_api_key` or `openai_subscription` (`_program_own`, owner decision
     of 2026-12-14: the same direct path as the first program where the VM does not take the relay form; its
     organization's or a person's released subscription, `shared`, opened on this device like the first program's,

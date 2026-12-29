@@ -201,10 +201,16 @@ def _models(catalog: Catalog, kind: str) -> list[dict[str, Any]]:
     return [{"model_id": model, "context_window": window} for model, window in catalog.allowed_models(kind)]
 
 
+def unchosen(credential_kind: str, body: Mapping[str, Any]) -> bool:
+    """The body of a `claude_subscription` with a name or a note and without a use: a further subscription whose owner
+    has not chosen its use yet, measured only and never the owner's own access (`operator.serves_owner`)."""
+    return credential_kind == "claude_subscription" and "use" not in body and bool({"name", "note"} & set(body))
+
+
 def owner_secret(credential_kind: str, body: Mapping[str, Any]) -> str | None:
     """The secret of a decrypted owner credential, or None when the body does not carry a usable one, by one rule for
-    either kind: the name, the note and the mailbox beside a login change nothing. Whom the token may serve is the
-    caller's check: the own sessions `operator.serves_owner`, an organization `operator.sealed_use_allows`."""
+    either kind, whatever stands beside the login. Whom the token may serve is the caller's check: the own sessions
+    `operator.serves_owner`, an organization `operator.sealed_use_allows`."""
     value = body.get(SECRET_FIELDS[credential_kind])
     if not isinstance(value, str) or not _TOKEN_RE.fullmatch(value):
         return None
