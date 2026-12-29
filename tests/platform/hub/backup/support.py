@@ -659,6 +659,11 @@ class Estate:
                 (org, core_repo, "e" * 40, "b" * 40, pull_record, "c" * 40, "d" * 40, "f" * 40, now),
             ),
             (
+                # a verdict that waited for an observation of the hub (ADR-4405)
+                "INSERT INTO hub.pull_record_wait (operation_id, org_id, first_at) VALUES (%s, %s, %s)",
+                (new_id(), org, now),
+            ),
+            (
                 "INSERT INTO hub.task_todo_item (id, org_id, wg_id, task_id, position, origin, record_id,"
                 " record_position, repo_id, number, session_id, created_at, state, state_at, done_repo_id,"
                 " done_number, done_head_sha, done_session_id)"

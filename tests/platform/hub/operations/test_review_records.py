@@ -535,8 +535,8 @@ def test_the_reader_compares_no_comment_with_a_record(ops: Ops, monkeypatch: pyt
     assert ops.desk.rows("SELECT count(*) FROM hub.core_review WHERE comment_id IS NOT NULL") == [(2,)]
 
 
-def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) -> None:
-    """The reader's write of #7 at `HEAD` (`agent_hub.pulls.store.write_pull`) with one review comment per body, under
+def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False, head: str = HEAD) -> None:
+    """The reader's write of #7 at `head` (`agent_hub.pulls.store.write_pull`) with one review comment per body, under
     the switch the reader passes (`records_decide` for a coordinated repository)."""
     now = ops.hub.clock()
     kept = pull_store.Repo(repo, UUID(str(ops.desk.org)), REPO, None, "develop", None, "ok", 60, None, ())
@@ -550,7 +550,7 @@ def read_pull(ops: Ops, repo: UUID, *bodies: str, records_decide: bool = False) 
         state="open",
         base="develop",
         head="feature",
-        head_sha=HEAD,
+        head_sha=head,
         base_sha=HEAD,
         merged_by=None,
         created_at=now,

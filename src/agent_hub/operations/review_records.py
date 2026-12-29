@@ -148,15 +148,25 @@ reads its background synchronizer makes anyway (`_outside_head`, `_core_head`).
 - `stale_head` answers a verdict only when an observation of the hub's own that began after the verdict first came
   names another head: its read of the row (`head_read_at`), or a completed reconciliation of the core repository
   (`hub.core_repo.reconciled_at`). It names the head the hub keeps.
-- Until there is one the registration is `503 unavailable` with `Retry-After` (`Decision.again`): nothing is stored,
-  nothing waits inside the request, and the runner sends it again. After `WAIT` - at once where the hub's newest read
-  named the verdict's head already, or does not read the row - the record is stored at the head it names
-  (`Decision.unseen`). It counts for nothing until the hub keeps that head: every count, Ready, merge and start reads
-  the records of the kept head alone.
+- Until there is one the registration is `503 unavailable` with `Retry-After` (`Decision.again`): nothing of it is
+  stored but when it first came (`agent_hub.records.awaited`, a row by its operation, so neither a restart nor other
+  verdicts move the end of the wait), nothing waits inside the request, and the runner sends it again. `WAIT` after it
+  first came - at once where the hub's newest read named the verdict's head already, or does not read the row - the
+  record is stored for the head it names (`Decision.unseen`), under a kind of its own (`store.NewRecord.unseen`): it
+  decides nothing, writes no row of `hub.core_review`, sends no signal and asks for no read. The transaction that makes
+  the hub keep that head makes the record count (`agent_hub.records.unseen`).
+- The answer to such a record says so (`{accepted: true, counts: false, head_sha: <the kept head>}`, `field`), to a
+  runner that reads it (`details`).
+- A second record of the run at such a head is `review_recorded`: the first one stands, as at a kept head. Outside the
+  core repositories a verdict with the same number of findings of each class that names a proven newer read confirms the
+  stored one instead (`Decision.confirms`): nothing is stored twice, the row takes the head of the read, and the record
+  counts. The dedupe slot does not hold it (`Decision.slotless`), because the session that repeats its verdict holds
+  that slot itself.
 
 The waiting and the moved head are decided after the authorization and the dedupe slot (`refusal`): a refused verdict
 and a repetition wait for nothing and move nothing, and `record` moves the head in the transaction of the accepted one,
-whose audit row names the head the row left (`review_record_moved`) or still keeps (`review_record_unseen`).
+whose audit row names the head the row left (`review_record_moved`) or still keeps (`review_record_unseen`) and the
+record it confirmed (`review_record_confirmed`).
 
 The decision keeps what H3f decided (`outcome`): `accepted` for a stored record, else its reason, in the detail
 `review_record` of the registration's audit row (`agent_hub.operations.steps.audit_step`, absent when H3f decided
@@ -179,7 +189,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 from uuid import UUID
 
 import psycopg
@@ -243,7 +253,8 @@ REASONS = (
 `note_instead` only of a plain comment (`decide_plain`)."""
 HEAD_NOTE, TASK_NOTE, ADMIN_NOTE = "review_record_head", "review_record_task", "review_record_admin"
 MOVED_NOTE, UNSEEN_NOTE = "review_record_moved", "review_record_unseen"
-NOTES = (HEAD_NOTE, TASK_NOTE, ADMIN_NOTE, MOVED_NOTE, UNSEEN_NOTE)
+CONFIRMED_NOTE = "review_record_confirmed"
+NOTES = (HEAD_NOTE, TASK_NOTE, ADMIN_NOTE, MOVED_NOTE, UNSEEN_NOTE, CONFIRMED_NOTE)
 """The details of the registration's audit row beside the outcome (`Decision.notes`), in the order a repetition reads
 them."""
 SHOWN_NOTES = ((HEAD_NOTE, "head_sha"), (TASK_NOTE, "task_id"))
@@ -366,6 +377,11 @@ class RecordFacts(Strict):
             automerge_class=self.automerge_class,
         )
 
+    def counted(self) -> tuple[int, int, int]:
+        """The number of its merge blockers, to-dos and hints, as a stored record keeps them."""
+        given = [finding.cls for finding in self.findings]
+        return given.count("merge_blocker"), given.count("task_todo"), given.count("hint")
+
     def given_findings(self) -> tuple[store.Finding, ...]:
         """The findings as given, each with its `reopens`, which the hub checks (`store.check`) before it decides."""
         return tuple(
@@ -434,6 +450,8 @@ class VisualFacts(Strict):
     defects: Annotated[int, Field(ge=0, le=MAX_GIVEN_COUNT)]
     files: Annotated[int, Field(ge=0, le=MAX_GIVEN_COUNT)]
     digest: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{64}$")]
+    details: Literal[True] | None = None
+    """As of `RecordFacts`."""
 
     def visual(self) -> store.Visual:
         return store.Visual(self.base_sha, self.result, self.defects, self.files, self.digest)
@@ -453,6 +471,15 @@ class PlainComment(Strict):
 
     repo: _REPO_NAME
     number: _NUMBER
+
+
+class Confirms(NamedTuple):
+    """The stored record of a head the hub does not keep yet that a repeated verdict confirms (`Decision.confirms`): its
+    ID, the row of its pull request (`hub.pull_record_pull`) and its head."""
+
+    record: UUID
+    pull: UUID
+    head: str
 
 
 @dataclass(frozen=True)
@@ -475,7 +502,8 @@ class Decision:
     """The review a person started whose result the release record is (`agent_hub.release.review_runs`), held."""
     slotless: bool = False
     """The dedupe slot does not decide the registration (`agent_hub.operations.dedupe`): the comment of a started
-    review's task, which the review itself keeps to one result (`agent_hub.operations.release_records`)."""
+    review's task, which the review itself keeps to one result (`agent_hub.operations.release_records`), and a verdict
+    that confirms a stored record (`confirms`), whose slot the first one holds."""
     kept_head: str | None = None
     """The head the hub keeps, of a verdict refused with `stale_head`."""
     kept_task: UUID | None = None
@@ -484,14 +512,17 @@ class Decision:
     by_admin: UUID | None = None
     """The admin of the organization who owns the session's task, when that task gave the record of a pull request of
     another task."""
-    again: int | None = None
-    """The seconds after which the runner sends the registration again: the verdict waits for the hub's next read
-    (module docstring, "A head the hub does not keep yet")."""
+    again: awaited.Waiting | None = None
+    """The verdict waits for the hub's next observation, and the runner sends the registration again (module docstring,
+    "A head the hub does not keep yet")."""
     moved: tuple[str, datetime] | None = None
     """The head the row leaves for that of the record, and when the hub accepted the session's read that named the
     new one (`record`)."""
     unseen: str | None = None
     """The head the hub still keeps while the accepted record stands at another one."""
+    confirms: Confirms | None = None
+    """The stored record this verdict makes count: it stores none of its own (module docstring, "A head the hub does not
+    keep yet")."""
 
     def notes(self) -> dict[str, str]:
         """What the audit row keeps beside the outcome (`NOTES`), so a repetition answers the same."""
@@ -501,6 +532,7 @@ class Decision:
             ADMIN_NOTE: self.by_admin,
             MOVED_NOTE: None if self.moved is None else self.moved[0],
             UNSEEN_NOTE: self.unseen,
+            CONFIRMED_NOTE: None if self.confirms is None else self.confirms.record,
         }
         return {name: str(value) for name, value in found.items() if value is not None}
 
@@ -511,7 +543,7 @@ class _Head:
     refused as `stale`, waiting (`again`), or taken - with the read that moves the row (`began`), else unseen."""
 
     stale: bool = False
-    again: int | None = None
+    again: awaited.Waiting | None = None
     began: datetime | None = None
 
 
@@ -525,6 +557,14 @@ class _Asked:
     task: UUID
     now: datetime
     switches: Switches
+
+    def since(self, connection: Connection) -> datetime:
+        """When the verdict first came (`awaited.since`)."""
+        return awaited.since(connection, self.operation, self.org, self.now)
+
+    def waits(self) -> _Head:
+        """The verdict goes on waiting."""
+        return _Head(again=awaited.Waiting(self.operation, self.org, self.now, AGAIN_S))
 
 
 def misplaced(operation_type: str, local_check: str, named: Mapping[str, object | None]) -> str | None:
@@ -803,15 +843,26 @@ def _decide(
         raise busy()
     asked = _Asked(operation, org, task, now, switches)
     refused, head = _pull_refused(connection, pull, repo, facts.head_sha, asked)
-    if refused is None and store.review_recorded(connection, repo, facts.number, facts.head_sha, facts.run) is not None:
+    unseen = _unseen(pull, facts.head_sha)
+    if refused is None and _recorded(connection, repo, facts, unseen=unseen is not None):
         refused = "review_recorded"
     if refused is None:
         refused = review.todo_refusal(new.findings, found)
     if refused is not None:
         return Decision(reason=refused, kept_head=_kept_head(refused, pull), again=head.again)
     return Decision(
-        record=new, todo_task=review.todo_task_of(new.findings, found), unseen=_unseen(pull, facts.head_sha)
+        record=replace(new, unseen=unseen is not None),
+        todo_task=review.todo_task_of(new.findings, found),
+        unseen=unseen,
     )
+
+
+def _recorded(connection: Connection, repo: UUID, facts: RecordFacts, *, unseen: bool) -> bool:
+    """Whether a review record of the run exists at the head of a core pull request: one that counts
+    (`store.review_recorded`), and at a head the hub does not keep yet (`unseen`) also one that counts for nothing yet
+    (`store.unseen_recorded`), so the first one stands there too."""
+    given = (connection, repo, facts.number, facts.head_sha, facts.run)
+    return store.review_recorded(*given) is not None or (unseen and store.unseen_recorded(*given) is not None)
 
 
 def _kept_head(refused: str, pull: tuple[Any, ...] | None) -> str | None:
@@ -862,19 +913,28 @@ def _decide_outside(
             return Decision(reason="other_task", kept_task=pull.task)
         admin = row[0]
     refused, head = _outside_refused(connection, pull, facts, _Asked(operation, org, task, now, switches))
+    decided = Decision(
+        kept_task=None if admin is None else pull.task,
+        by_admin=admin,
+        moved=None if head.began is None else (pull.head, head.began),
+    )
+    if refused is None and pull.head != facts.head_sha:
+        # a record of the run that counts for nothing yet stands, unless this verdict repeats it with a newer read
+        stored = store.unseen_recorded_outside(connection, pull.id, facts.head_sha, facts.run)
+        if stored is not None and head.began is not None and stored[1:] == facts.counted():
+            return replace(decided, confirms=Confirms(stored[0], pull.id, facts.head_sha), slotless=True)
+        refused = None if stored is None else "review_recorded"
     if refused is None:
         refused = review.todo_refusal(placeholder.findings, found)
     if refused is not None:
         return Decision(reason=refused, kept_head=pull.head if refused == "stale_head" else None, again=head.again)
     new = facts.new_record(org=org, wg=wg, repo=pull.id, session=session, task=task, at=now, todos=todos)
-    kept = pull.head == facts.head_sha
-    return Decision(
-        record=replace(new, outside=True),
+    unseen = pull.head != facts.head_sha and head.began is None
+    return replace(
+        decided,
+        record=replace(new, outside=True, unseen=unseen),
         todo_task=review.todo_task_of(placeholder.findings, found),
-        kept_task=None if admin is None else pull.task,
-        by_admin=admin,
-        moved=None if head.began is None else (pull.head, head.began),
-        unseen=pull.head if not kept and head.began is None else None,
+        unseen=pull.head if unseen else None,
     )
 
 
@@ -902,7 +962,7 @@ def _outside_head(connection: Connection, pull: outside.Held, facts: RecordFacts
     the row's head, or the hub read the pull request as merged at another one. Taken at once with a session's read that
     moves the row, where the hub's newest read named the head already, and where neither the hub reads the row nor the
     registration names a read that may still end."""
-    since = awaited.FIRST.first(asked.operation, asked.now)
+    since = asked.since(connection)
     if pull.named != facts.head_sha and (
         pull.state == "merged" or (pull.head_read_at is not None and pull.head_read_at >= since)
     ):
@@ -915,46 +975,46 @@ def _outside_head(connection: Connection, pull: outside.Held, facts: RecordFacts
     )
     if began is not None:
         return _Head(began=began if pull.moves(began) else None)
-    if pull.named == facts.head_sha or asked.now - since > WAIT:
+    if pull.named == facts.head_sha or asked.now - since >= WAIT:
         return _KNOWN
     reads = outside_read.acting(asked.switches) and outside_read.readable(pull, asked.now)
-    return _Head(again=AGAIN_S) if reads or named else _KNOWN
+    return asked.waits() if reads or named else _KNOWN
 
 
 def _core_head(connection: Connection, repo: UUID, asked: _Asked) -> _Head:
     """What the hub knows of a head that is not the one the row of the core pull request keeps (module docstring, "A
     head the hub does not keep yet"): stale once a reconciliation that began after the verdict first came left the row
     at its head, taken after `WAIT`."""
-    since = awaited.FIRST.first(asked.operation, asked.now)
+    since = asked.since(connection)
     row = connection.execute(RECONCILED, (repo,)).fetchone()
     if row is not None and row[0] is not None and row[0] >= since:
         return _Head(stale=True)
-    return _KNOWN if asked.now - since > WAIT else _Head(again=AGAIN_S)
+    return _KNOWN if asked.now - since >= WAIT else asked.waits()
 
 
 def refusal(decision: Decision | None) -> tuple[str, str] | None:
     """The refusal of the record's check as `(state, code)`, None when it passes or its reason refuses nothing
-    (`Decision.refuses`, else `ACCEPTING`). A verdict that waits for the hub's next read (`Decision.again`) is
-    `errors.busy` here, after the authorization and the dedupe slot: the transaction and the slot go back."""
+    (`Decision.refuses`, else `ACCEPTING`). A verdict that waits for the hub's next read (`Decision.again`) raises
+    `awaited.Waits` here, after the authorization and the dedupe slot: the transaction and the slot go back."""
     if decision is None or decision.reason is None:
         return None
     if decision.again is not None:
-        raise busy(decision.again)
+        raise awaited.Waits(decision.again)
     refuses = decision.reason not in ACCEPTING if decision.refuses is None else decision.refuses
     return ("rejected", CODE) if refuses else None
 
 
 def outcome(decision: Decision | None, *, state: str, refused: bool) -> str | None:
     """What the record's check decided for the registration's decision `state` (module docstring): its reason when it
-    itself refused (`refused`), the decision's `accepted_as` for an accepted registration that stores its record, the
-    reason of an accepted one that stores none (`ACCEPTING`); None when it decided nothing or another check decided."""
+    itself refused (`refused`), the decision's `accepted_as` for an accepted registration that stores its record or
+    confirms the stored one, the reason of an accepted one that stores none (`ACCEPTING`); None when it decided nothing or another check decided."""
     if decision is None:
         return None
     if refused:
         return decision.reason
     if state != "accepted":
         return None
-    stores = decision.record is not None or decision.notice is not None
+    stores = decision.record is not None or decision.notice is not None or decision.confirms is not None
     return decision.accepted_as if stores else decision.reason
 
 
@@ -965,13 +1025,15 @@ def field(
     stored record (`ANSWERS`, for example `{"review_record": {"accepted": true}}`), `{name: {"refused": <reason>}}`,
     empty for None. To a runner that reads them (`details`, `RecordFacts.details`) a reason also names the head the hub
     keeps (`head_sha`) and the task the pull request belongs to (`task_id`), where the audit row keeps them
-    (`notes`)."""
+    (`notes`), and a record stored for a head the hub does not keep yet says that it does not count (`counts` false)
+    and the head the hub kept (`head_sha`)."""
     if found is None:
         return {}
+    shown = notes if details and notes is not None else {}
     answer = ANSWERS.get(name, {}).get(found)
     if answer is not None:
-        return {name: dict(answer)}
-    shown = notes if details and notes is not None else {}
+        kept = shown.get(UNSEEN_NOTE)
+        return {name: {**answer, **({} if kept is None else {"counts": False, "head_sha": kept})}}
     return {name: {"refused": found} | {key: value for note, key in SHOWN_NOTES if (value := shown.get(note))}}
 
 
@@ -981,6 +1043,15 @@ def replayed(
     """The answer's field of a repetition: the one field of `ANSWERS` its audit row keeps (`kept`, by field), with what
     it keeps beside it (`notes`, `field`); empty when it keeps none."""
     return next((field(found, name, notes, details=details) for name, found in kept.items() if found is not None), {})
+
+
+def _seen(
+    connection: Connection, pull: UUID, head: str, began: datetime, switches: Switches, now: datetime
+) -> None:
+    """The row `pull` takes the head of a session's read (`outside.seen`), and each record that counts from now on asks
+    for the light checks as one given at the kept head does (`outside_light.mark`)."""
+    for confirmed in outside.seen(connection, pull, head, began=began, now=now):
+        outside_light.mark(connection, confirmed, switches=switches, now=now)
 
 
 def record(
@@ -1000,6 +1071,10 @@ def record(
     if decision.notice is not None:
         decision.notice.store(connection)
         return
+    if decision.confirms is not None and decision.moved is not None:
+        # the verdict repeats a stored record: the row takes the head of its read, and that record counts
+        _seen(connection, decision.confirms.pull, decision.confirms.head, decision.moved[1], switches, now)
+        return
     if decision.record is None:
         return
     if decision.record.kind != "review":
@@ -1018,7 +1093,7 @@ def record(
         return
     if decision.moved is not None:
         # the row takes the head of the session's read before the record is stored there, so its counts are the row's
-        outside.seen(connection, decision.record.repo, decision.record.head, began=decision.moved[1], now=now)
+        _seen(connection, decision.record.repo, decision.record.head, decision.moved[1], switches, now)
     # the review record with the to-dos of its findings (`records.review.store_review`): while findings open to-dos
     # (`review.classes`) the task the registration held (`todo_task`, None when no finding opens a to-do) and the
     # findings with their `reopens`; off neither, and the statements are those of before the switches
@@ -1032,10 +1107,12 @@ def record(
         # there, and the hub's own way follows later behind a switch of its own. With the switch
         # `pull_records_outside_hub` a clean Review 1 record of the row's head marks the hub's start of its light checks
         # (`outside_light.mark`, one statement by the row's primary key); off it writes nothing
-        outside_light.mark(connection, found, switches=switches, now=now)
+        if not found.unseen:
+            outside_light.mark(connection, found, switches=switches, now=now)
         return
     # the record decides (switch `records_decide`, a listed coordinated repository): the row of `hub.core_review` with
-    # the record as its source and the review columns of `hub.core_pull`, in this transaction; off it writes nothing
+    # the record as its source and the review columns of `hub.core_pull`, in this transaction; off, and for a record of a
+    # head the hub does not keep yet, it writes nothing and nothing below follows
     decided = store.decide_review(connection, stored, switches=switches, now=now)
     if decided.changed:
         effects.org_frame(found.org, frames.FRAME, {"org_id": str(found.org)})

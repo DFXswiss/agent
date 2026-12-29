@@ -1,0 +1,14 @@
+{
+  "verdict_id": "01930051-0000-7000-8000-000000000001",
+  "repo": "example-org/example-repo",
+  "number": 7,
+  "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "outcome": "passed",
+  "profile": "review",
+  "review_record": {
+    "accepted": true,
+    "counts": false,
+    "head_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "message": "review_record=not_counted: The record is stored, but the hub keeps another head of this pull request."
+  }
+}

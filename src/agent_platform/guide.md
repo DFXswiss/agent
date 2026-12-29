@@ -1279,7 +1279,11 @@ While the switch `test_run_files` is on, a run can hand over named result files 
 A test run can name models and a token limit (`model`): its VM then gets model access of its own for the lifetime of the run, and without that access the run ends `error` before its command starts (ADR-2970).
 What a pull request tests and measures says [`images/harness/topics/tests.md`](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md).
 The platform holds `agent a38 run`, `agent a38 job` and its CI checks of a head until Review 1 of that head without a merge blocker (ADR-655).
-In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there; elsewhere, and for a review whose verdict stored no record because of `not_core` or `other_task`, it is the defect-free Review 1 comment of the head.
+In a listed, coordinated core repository that Review 1 is the record of `review.verdict` the hub stored for the head, and a review comment is refused there.
+In a repository the organization does not list, it is that record too once the hub keeps the pull request, because a task created, pushed to or rebased it through the platform.
+A session of that task, or of a task that belongs to an admin of the organization, gives a record that counts there; a verdict of any other task stores none (`other_task`), and a review comment does not take its place.
+Where the hub keeps no such pull request (`not_core`), it is the defect-free Review 1 comment of the head.
+A record whose verdict answers `counts: false` counts once the hub keeps its head (ADR-4405).
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.

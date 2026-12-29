@@ -93,6 +93,10 @@
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
       "description": "the head the hub still kept when it accepted the review record of another one, because no observation of its own decided within the wait (ADR-4405); the record counts nothing until the hub keeps its head; missing otherwise"
     },
+    "review_record_confirmed": {
+      "$ref": "../common.json#/$defs/uuid",
+      "description": "the stored review record of a head the hub did not keep that the accepted verdict made count, by repeating it with a newer read of the pull request (ADR-4405); the verdict stored none of its own; only with review_record_moved, missing otherwise"
+    },
     "local_ci_record": {
       "type": "string",
       "enum": [

@@ -1,0 +1,9 @@
+{
+  "type": "review.verdict",
+  "error_code": null,
+  "duplicate_of": null,
+  "local_check": "passed",
+  "review_record": "accepted",
+  "review_record_moved": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "review_record_confirmed": "01930052-0000-7000-8000-000000000001"
+}

@@ -157,14 +157,17 @@ A record has two halves.
 - The hub checks the clear facts: the head is the head it keeps for the pull request, the session may review this pull request, and no other review record of the same run exists for the head.
   For a pull request outside the core repositories, from the last step on, the head checked is the head of its row in `hub.pull_record_pull`, and the right to review follows from the task of that row and the task of the session.
   The right to give a record stays with the row's task and the tasks of the organization's admins.
-  A verdict of a session of any other task is accepted without a record (`other_task`), names the row's task, and its review stays a comment.
+  A verdict of a session of any other task is accepted without a record (`other_task`) and names the row's task; while the records decide, no comment takes that record's place.
   A record an admin's task gives past the row's task is stored and decides as one of the row's task, and its audit row names both ([ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
   Another head than the kept one refuses nothing by itself, also in a core repository, and no verdict makes anybody read GitHub (ADR-4405).
   Outside the core repositories an accepted verdict takes the head from the session's own finished `github.get_pull_request` of the same pull request, which the runner names with the record.
   Without one the runner sends the registration again until an observation the hub makes on its own schedule names a head.
   When that is another one, the verdict is refused `stale_head`, with the kept head.
-  After 3 minutes without such an observation the record is stored at the head it names, and it counts for nothing until the hub keeps that head.
-  The session then reads the pull request, and gives the verdict once more only when GitHub still names its head.
+  The 3 minutes of that wait run from the first time the verdict came, by a row the hub keeps (`hub.pull_record_wait`).
+  After them the record is stored at the head it names as a kind of its own, `unseen_review`, which no decision reads; the answer names `counts: false` and the head the hub keeps.
+  In the transaction in which the hub's row takes that head, the hub writes the `review` with the same facts, time, giver and findings beside it (`agent_hub.records.unseen`), and that one counts as every other.
+  Outside the core repositories the same verdict given again with a newer read of the session takes that head as well.
+  After `stale_head` the session reads the pull request, and gives the verdict once more only when GitHub still names its head.
 - In the transaction that accepts the registration the hub writes the record row, one row per finding and, for a core repository, the row of `hub.core_review` and the review columns of `hub.core_pull`; the last two only while `records_decide` is on, which is turned on in the one activation, so a review is never counted from a record and from a comment.
   The rows are those the reader writes today from a parsed comment, with the record as their source instead of a comment ID.
   Everything that reads them today, the merge assessment, the plan of the pull request flow, the coordinator and the Pull Requests page, reads the same columns and does not change.
@@ -949,7 +952,8 @@ Every switch stays off until the one activation turns them on together; no step 
   This step lands in two pull requests: the first builds the rows, the records, their routes and the to-dos, and the second (#2399) builds the prompts of the sessions; the light checks on the record and Ready from the record wait for the hub's own access to those repositories (section "Light checks, Ready and the prompts outside the core repositories").
   #2399 is merged, and the owner decided that the switch `pull_records_all_repositories` goes on without waiting for the hub's own access to those repositories.
   With the switch on a review of such a pull request is stored as a record.
-  Without a row it is accepted without a record as `not_core`, and from a session of another task than the row's and of no admin as `other_task`; either way it stays a comment.
+  Without a row it is accepted without a record as `not_core` and stays a comment.
+  From a session of another task than the row's and of no admin it is accepted without a record as `other_task`; while the records decide, no comment takes that record's place.
   At another head than a later read of the hub named it is refused as `stale_head`, at a head whose last read by the hub found no changed file as `no_change_yet`, and a second one of the same run as `review_recorded`.
   A `task_todo` finding of such a record opens a to-do of the row's task while `finding_classes` and `task_todos` are on (section "What a review does with the list").
   A to-do of the row's task is done by such a pull request at the row's head, and the to-do names the row.

@@ -360,6 +360,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pull_record", ORG_ROWS, append_only=True),
     # the comparisons of a new head with the head a review record names (ADR-2930), after the record (foreign key)
     TableRule("pull_record_comparison", ORG_ROWS, append_only=True),
+    # when a verdict that waits for an observation of the hub first came (ADR-4405)
+    TableRule("pull_record_wait", ORG_ROWS, append_only=True),
     TableRule("task_todo_item", ORG_ROWS),
     TableRule("pull_finding", ORG_ROWS, append_only=True),
     TableRule("core_check", ORG_ROWS),

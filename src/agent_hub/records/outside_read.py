@@ -53,12 +53,12 @@ that read, and the writer decides it from them, as `prflow.ready` does with the 
 `agent_hub.records.outside.MOVED`: a push of another account, GitHub's own update of a branch or a merge published
 another way names no registration, and the row would keep the old head for good. No verdict, start or other request
 asks for a read or moves a row's turn (KONZEPT E-93): one that names another head than the row keeps is decided by the
-reads this schedule makes anyway (`agent_hub.operations.review_records`). A Review 1 record without a merge blocker that
-was stored at a head before the row kept it asks for the light checks of that head on the read that names it (`LIGHT`),
-as `outside_light.MARK` does for a record at the kept head.
+reads this schedule makes anyway (`agent_hub.operations.review_records`). A review record stored for a head before the
+row kept it counts from the read that names the head (`agent_hub.records.unseen`), and a Review 1 without a merge blocker
+then asks for the light checks of that head (`LIGHT`), as `outside_light.MARK` does for a record at the kept head.
 
-Two statements per row besides `DUE`: `WRITE` and `LIGHT` (the row by its primary key), in a transaction of their own
-after the call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its
+Three statements per row besides `DUE`: `WRITE`, `unseen.CONFIRM_OUTSIDE` (two more only when it confirms a record) and
+`LIGHT`, each by the row's primary key, in a transaction of their own after the call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its
 history trigger).
 """
 
@@ -81,7 +81,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.features import PULL_RECORDS_OUTSIDE_HUB
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.pulls.graphql import GUARD_FILE
-from agent_hub.records import outside
+from agent_hub.records import outside, unseen
 
 LOG = logging.getLogger("agent_hub.records")
 READ_SECONDS = 60.0
@@ -444,5 +444,6 @@ async def read_due(context: Any, client: Any, scope: Any, budget: Budget = BUDGE
         with transaction(context.pool) as connection:
             params = write_params(row, state, facts, context.clock(), began=began)
             connection.execute(WRITE, params)
+            unseen.confirm_outside(connection, row[0], now=params["now"])
             connection.execute(LIGHT, params)
     return len(rows)

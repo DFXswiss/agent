@@ -2,45 +2,59 @@
 head than the hub keeps.
 
 The head the hub keeps may lag behind GitHub's, so another head alone never refuses a record. The registration is
-answered `503 unavailable` with `Retry-After` (`errors.busy`): nothing is stored, no request waits for GitHub
+answered `503 unavailable` with `Retry-After` (`Waits`): nothing of it is stored, no request waits for GitHub
 (ADR-1191), nothing is read because of it (KONZEPT E-93), and the runner sends the same registration again. A read the
 hub's background synchronizer began on its own schedule after the verdict first came decides it, or the bounded wait
 ends (`agent_hub.operations.review_records`).
 
-`FIRST` keeps when each waiting verdict first came, by its operation and in the hub's own time, so no device's clock
-decides. It lives in the memory of the one hub process: after a restart a verdict waits anew, and the runner's own
-deadline bounds that.
+`hub.pull_record_wait` (migration `20261229201500_unseen_review`) keeps when each waiting verdict first came, by its
+operation and in the hub's own time, so no device's clock decides and neither a restart nor the number of waiting
+verdicts moves the end of a wait. The registration's transaction is rolled back with the `503`, so the route writes the
+row in a transaction of its own right after it (`keep`, one insert by the primary key; the first one stands), and the
+next registration of the operation reads it (`since`, one row by the primary key).
 """
 
 from __future__ import annotations
 
-import threading
-from datetime import datetime, timedelta
+from datetime import datetime
+from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
-KEPT_MAX = 1000
-"""The most entries of a `Times`; beyond it the oldest goes."""
-KEPT_FOR = timedelta(minutes=30)
-"""How long an entry of a `Times` stays: longer than a runner sends one registration again (10 minutes)."""
+from agent_hub.errors import HubError
+
+SINCE: LiteralString = "SELECT first_at FROM hub.pull_record_wait WHERE operation_id = %s AND org_id = %s"
+KEEP: LiteralString = (
+    "INSERT INTO hub.pull_record_wait (operation_id, org_id, first_at) VALUES (%s, %s, %s)"
+    " ON CONFLICT (operation_id) DO NOTHING"
+)
 
 
-class Times:
-    """The time something first came, by its ID, at most `limit` entries of the last `KEPT_FOR`."""
+class Waiting(NamedTuple):
+    """A verdict that waits: its operation, its organization, the hub's time of this registration and the seconds after
+    which the runner sends it again."""
 
-    def __init__(self, limit: int = KEPT_MAX) -> None:
-        self.limit = limit
-        self._lock = threading.Lock()
-        self._first: dict[UUID, datetime] = {}
-
-    def first(self, ident: UUID, now: datetime) -> datetime:
-        """When `ident` first came: `now` for a new one."""
-        with self._lock:
-            for old in [key for key, at in self._first.items() if at < now - KEPT_FOR]:
-                del self._first[old]
-            if ident not in self._first and len(self._first) >= self.limit:
-                del self._first[min(self._first, key=lambda key: self._first[key])]
-            return self._first.setdefault(ident, now)
+    operation: UUID
+    org: UUID
+    now: datetime
+    after: int
 
 
-FIRST = Times()
-"""When each waiting verdict first came, by its operation."""
+class Waits(HubError):
+    """The answer to a verdict that waits: `503 unavailable` with `Retry-After`, as `errors.busy`; the route keeps when
+    it first came (`keep`)."""
+
+    def __init__(self, waiting: Waiting) -> None:
+        super().__init__("unavailable", headers={"Retry-After": str(waiting.after)})
+        self.waiting = waiting
+
+
+def since(connection: Any, operation: UUID, org: UUID, now: datetime) -> datetime:
+    """When the verdict `operation` first came: `now` for one that comes for the first time."""
+    row = connection.execute(SINCE, (operation, org)).fetchone()
+    found: datetime = now if row is None else row[0]
+    return found
+
+
+def keep(connection: Any, waiting: Waiting) -> None:
+    """Keep when the verdict first came; a later registration of the operation changes nothing."""
+    connection.execute(KEEP, (waiting.operation, waiting.org, waiting.now))

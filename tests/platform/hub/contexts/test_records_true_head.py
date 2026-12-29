@@ -11,7 +11,11 @@ through the device API on a real PostgreSQL:
 - no verdict makes the hub read GitHub;
 - a pull request of another task takes the record of a task of an admin of the organization, audited with both, and
   answers every other task `other_task` with the task it belongs to;
-- a core pull request waits for the reader's next reconciliation the same way.
+- a core pull request waits for the reader's next reconciliation the same way;
+- a record stored for a head the hub does not keep yet decides nothing and queues no read, and counts from the
+  transaction of each writer that moves the kept head to it, in core and outside repositories; its answer says so, and
+  the same verdict with a newer read makes it count;
+- neither a restart nor other verdicts move the end of a wait.
 
 Red on the old state: another head than the kept one was `stale_head` at once, and the session of another task got
 `not_core`, whoever owned it."""
@@ -19,6 +23,8 @@ Red on the old state: another head than the kept one was `stale_head` at once, a
 from __future__ import annotations
 
 import asyncio
+import importlib
+from collections.abc import Callable
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -30,29 +36,34 @@ from agent_hub import features
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import review_records
 from agent_hub.pulls import handoff
+from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.queue import DirtyQueue
-from agent_hub.records import awaited, outside_read
+from agent_hub.records import awaited, outside, outside_read
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_involvement import OTHER, TAG, done, involve
 from tests.platform.hub.contexts.test_ready_outside_hub import ANSWER, Installation, Reader, by_admin, context
 from tests.platform.hub.contexts.test_records_outside import HEAD, NEWER, REPO, fresh_budget, noted, rows
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_review_records import ACCEPTED, refused, seed, told, verdict
+from tests.platform.hub.operations.test_review_records import (
+    ACCEPTED,
+    REVIEW_COLUMNS,
+    pull_counts,
+    read_pull,
+    record_reviews,
+    refused,
+    seed,
+    told,
+    verdict,
+)
+from tests.platform.hub.operations.test_review_records import REPO as CORE
 
 __all__ = ["fresh_budget"]
 ON = features.Switches("local", frozenset(features.FEATURES))
 PULL: dict[str, Any] = {"repo": REPO, "number": 544, "findings": []}
-AT = datetime(2026, 12, 29, 12, 0, tzinfo=UTC)
 GRACE_S = 301
 """A little more than `agent_hub.records.outside.GRACE`."""
 READ = "github.get_pull_request"
-
-
-@pytest.fixture(autouse=True)
-def fresh_waits(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The verdicts that wait live in the hub's memory: each test starts with none."""
-    monkeypatch.setattr(awaited, "FIRST", awaited.Times())
 
 
 @pytest.fixture
@@ -134,7 +145,9 @@ def test_the_read_of_the_session_moves_a_lagging_row_and_the_record_is_stored(op
     assert (audited(ops), heads(ops)) == ([("accepted", None, None, None)], [(HEAD, None)])
     # the read is no newer than itself: the same one never moves the row back
     old = verdict(ops, session, **PULL, head_sha=HEAD, read={**read, "head_sha": HEAD}, details=True)
-    assert told(ops.register(old).json()) == ACCEPTED  # at the head the hub's newest read named, which counts nothing
+    # at the head the hub's newest read named: the record is stored and counts for nothing, as the answer says
+    uncounted_at = {"accepted": True, "counts": False, "head_sha": NEWER}
+    assert told(ops.register(old).json()) == ("accepted", None, uncounted_at, False)
     assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
     assert heads(ops)[-1] == (None, NEWER)
 
@@ -277,9 +290,9 @@ def test_a_verdict_does_not_wait_for_a_read_that_does_not_come(ops: Ops, why: st
     ops.hub.clock.advance(1)  # the read of `created` began before the verdict first came
     if why == "waited":
         waits(ops, body)
-        ops.hub.clock.advance(review_records.WAIT.total_seconds())
+        ops.hub.clock.advance(review_records.WAIT.total_seconds() - 1)
         waits(ops, body)
-        ops.hub.clock.advance(1)
+        ops.hub.clock.advance(1)  # the wait ends at exactly `WAIT`
     assert told(ops.register(body).json()) == ACCEPTED
     assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
     assert ops.desk.rows("SELECT head_sha, blockers FROM hub.pull_record") == [(NEWER, 1)]
@@ -399,23 +412,246 @@ def test_a_core_pull_request_is_stale_only_after_a_later_reconciliation(
     _repo, session, _queue = core(ops, monkeypatch)
     body = verdict(ops, session, head_sha=NEWER, findings=[], details=True)
     waits(ops, body)
-    ops.hub.clock.advance(5 if why == "reconciled" else review_records.WAIT.total_seconds() + 1)
+    ops.hub.clock.advance(5 if why == "reconciled" else review_records.WAIT.total_seconds())
     if why == "reconciled":
         ops.desk.execute("UPDATE hub.core_repo SET reconciled_at = %s", ops.hub.clock())
         kept = {"refused": "stale_head", "head_sha": HEAD}
         assert told(ops.register(body).json()) == ("rejected", "params_invalid", kept, False)
         return
-    assert told(ops.register(body).json()) == ACCEPTED
+    stored = {"accepted": True, "counts": False, "head_sha": HEAD}
+    assert told(ops.register(body).json()) == ("accepted", None, stored, False)
     assert heads(ops) == [(None, HEAD)]
 
 
-def test_the_waiting_times_are_bounded() -> None:
-    """`awaited.Times`: at most `limit` entries, each for `KEPT_FOR`, the oldest out first."""
-    times, idents = awaited.Times(limit=2), [uuid4() for _ in range(3)]
-    for index, ident in enumerate(idents):
-        assert times.first(ident, AT + timedelta(seconds=index)) == AT + timedelta(seconds=index)
-    assert times.first(idents[1], AT + timedelta(seconds=9)) == AT + timedelta(seconds=1)
-    again = AT + timedelta(seconds=10)
-    assert times.first(idents[0], again) == again  # the oldest went for the third
-    late = AT + awaited.KEPT_FOR + timedelta(minutes=1)
-    assert times.first(idents[2], late) == late
+@pytest.mark.parametrize("what", ["restart", "pressure"])
+def test_neither_a_restart_nor_other_verdicts_move_the_end_of_a_wait(ops: Ops, what: str) -> None:
+    """Red on the old state: the time a verdict first came lived in the memory of the hub, which a restart lost and the
+    thousand and first waiting verdict pushed out; the verdict then waited its three minutes anew."""
+    _task, session = created(ops)
+    ops.hub.clock.advance(1)
+    body = verdict(ops, session, **PULL, head_sha=NEWER)
+    waits(ops, body)
+    if what == "restart":
+        importlib.reload(awaited)
+    elif hasattr(awaited, "FIRST"):  # the old state: as many other verdicts as it kept
+        for _ in range(awaited.KEPT_MAX):
+            awaited.FIRST.first(uuid4(), ops.hub.clock())
+    else:
+        ops.desk.execute(
+            "INSERT INTO hub.pull_record_wait SELECT gen_random_uuid(), %s, %s FROM generate_series(1, 1500)",
+            ops.desk.org,
+            ops.hub.clock(),
+        )
+    ops.hub.clock.advance(review_records.WAIT.total_seconds() - 1)
+    waits(ops, body)
+    ops.hub.clock.advance(1)
+    assert told(ops.register(body).json()) == ACCEPTED
+
+
+def unseen_core(ops: Ops, monkeypatch: pytest.MonkeyPatch, **change: Any) -> tuple[Any, str, DirtyQueue]:
+    """`core` with a review record of #7 at `NEWER` that was accepted after the whole wait, and nothing queued."""
+    monkeypatch.setattr(pull_store, "review2_model", lambda repo, base: None)
+    repo, session, queue = core(ops, monkeypatch)
+    body = verdict(ops, session, head_sha=NEWER, **change)
+    waits(ops, body)
+    ops.hub.clock.advance(review_records.WAIT.total_seconds())
+    assert told(ops.register(body).json()) == ACCEPTED
+    return repo, session, queue
+
+
+BLOCKER = {"class": "merge_blocker", "harm": "data"}
+
+
+def counting(ops: Ops) -> tuple[Any, ...]:
+    """What the hub counts of the review records of #7: the merge blockers at its head, the review columns, the review
+    rows and, of `REVIEW_COLUMNS`, whether each run stands on the head."""
+    on_head = ops.desk.rows("SELECT review1_on_head, review2_on_head FROM hub.core_pull")[0]
+    return pull_counts(ops)[2], ops.desk.rows(REVIEW_COLUMNS)[0], record_reviews(ops), tuple(map(bool, on_head))
+
+
+def test_a_core_record_the_wait_ended_for_decides_nothing_and_queues_no_read(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-93 also after the timeout. Red on the old state: the record went through `store.decide_review`, which
+    wrote a review row and put the pull request into the reader's queue."""
+    _repo, session, queue = unseen_core(ops, monkeypatch, findings=[BLOCKER, {"class": "task_todo"}])
+    assert queue.stats() == {"waiting": 0, "reading": 0, "dropped": 0}
+    assert counting(ops) == (0, (0, None, None, 0, None, None), [], (False, False))
+    # of the first record of a run at a head it stays the one, also while it counts for nothing
+    second = verdict(ops, session, head_sha=NEWER, findings=[])
+    ops.register(second)
+    ops.hub.clock.advance(review_records.WAIT.total_seconds())
+    assert told(ops.register(second).json()) == refused("review_recorded")
+    assert queue.stats()["waiting"] == 0
+
+
+def by_reader(ops: Ops, repo: Any, head: str) -> None:
+    ops.hub.clock.advance(1)
+    read_pull(ops, repo, records_decide=True, head=head)
+
+
+def by_delivery(ops: Ops, repo: Any, head: str) -> None:
+    """A webhook delivery of #7 at `head`, handed to the hub without a call to GitHub."""
+    ops.hub.clock.advance(1)
+    now = datetime.now(UTC) + timedelta(days=3650)  # GitHub's time, newer than the one `seed` wrote
+    fields = {
+        "title": "Invented change",
+        "author": "dev-one",
+        "draft": True,
+        "labels": [],
+        "state": "open",
+        "base": "develop",
+        "head": "feature",
+        "head_sha": head,
+        "created_at": now,
+        "updated_at": now,
+        "merged_by": None,
+        "merged_at": None,
+        "closed_at": None,
+    }
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        (listed,) = [found for found in handoff.listed_repos(connection, CORE) if found.id == repo]
+        assert handoff.write_pull(connection, listed, 7, fields=fields, seq=1, now=ops.hub.clock())
+
+
+@pytest.mark.parametrize("move", [by_reader, by_delivery])
+def test_a_core_record_counts_from_the_transaction_that_moves_the_head_to_it(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, move: Callable[[Ops, Any, str], None]
+) -> None:
+    """The writer of the kept head makes the record count with it - its blocker, its review row and the review columns -
+    and asks for no read; the finding keeps the to-do it opened."""
+    repo, _session, queue = unseen_core(ops, monkeypatch, findings=[BLOCKER, {"class": "task_todo"}])
+    move(ops, repo, "7" * 40)  # another head than the record's: still nothing
+    assert counting(ops)[0] == 0
+    assert counting(ops)[2] == []
+    if move is by_delivery:
+        ops.desk.execute("UPDATE hub.core_pull SET updated_at = now()")
+    move(ops, repo, NEWER)
+    assert counting(ops) == (
+        1,
+        (1, "defects", NEWER, 0, None, None),
+        [(1, NEWER, "defects", 1, None, None)],
+        (True, False),
+    )
+    assert queue.stats()["waiting"] == 0
+    given = ops.desk.rows("SELECT run, session_id, task_id, at, passes, models FROM hub.pull_record")
+    assert len(given) == 2
+    assert given[0] == given[1]
+    found = ops.desk.rows("SELECT position, class, harm, todo_id FROM hub.pull_finding ORDER BY position, record_id")
+    assert found[0] == found[1]
+    assert found[2] == found[3]
+    assert ops.desk.rows("SELECT todos_left FROM hub.core_pull") == [(1,)]
+    assert ops.desk.rows("SELECT count(*) FROM hub.task_todo_item") == [(1,)]
+    # a second move to the head writes nothing again
+    if move is by_delivery:
+        ops.desk.execute("UPDATE hub.core_pull SET updated_at = now()")
+    move(ops, repo, "7" * 40)
+    if move is by_delivery:
+        ops.desk.execute("UPDATE hub.core_pull SET updated_at = now()")
+    move(ops, repo, NEWER)
+    assert ops.desk.rows("SELECT count(*) FROM hub.pull_record") == [(2,)]
+
+
+def outside_reviews(ops: Ops) -> tuple[Any, ...]:
+    """What every reader of the review records of `REPO#544` finds: its kept blockers, those Ready and the merge read
+    and the review records the device reads, at the kept head."""
+    with ops.hub.pool.connection() as connection:
+        row = connection.execute(
+            f"SELECT p.open_blockers, {outside.BLOCKERS_1}, {outside.BLOCKERS_2}, p.id, p.head_sha"
+            " FROM hub.pull_record_pull p"
+        ).fetchone()
+        assert row is not None
+        found = connection.execute(outside.REVIEWS, (row[3], row[4])).fetchall()
+    return row[0], row[1], row[2], [(run, blockers) for run, blockers, _models, _at in found]
+
+
+NOTHING = (0, None, None, [])
+
+
+@pytest.mark.parametrize("by", ["push", "read of the hub", "read of a session"])
+def test_an_outside_record_counts_from_the_statement_that_moves_the_head_to_it(ops: Ops, by: str) -> None:
+    """Each of the three writers of the row's head makes the record count with it. Red on the old state: the stored row
+    was an ordinary review record, told apart from a counting one by its audit row alone."""
+    _task, session = created(ops)
+    ops.hub.clock.advance(GRACE_S)
+    body = verdict(ops, session, **{**PULL, "findings": [BLOCKER]}, head_sha=NEWER)
+    waits(ops, body)
+    ops.hub.clock.advance(review_records.WAIT.total_seconds())
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert outside_reviews(ops) == NOTHING
+    assert ops.desk.rows("SELECT count(*) FROM hub.pull_record WHERE kind IN ('review', 'carried_review')") == [(0,)]
+    if by == "push":
+        assert noted(ops, session, "github.push", "pushed", head=NEWER) == (200, {"replayed": False})
+    elif by == "read of the hub":
+        due(ops)
+        assert reads(ops, NEWER) == 1
+    else:
+        ops.hub.clock.advance(1)
+        clean = {**PULL, "run": 2}
+        moved = verdict(ops, session, **clean, head_sha=NEWER, read=seen(ops, session, NEWER))
+        assert told(ops.register(moved).json()) == ACCEPTED
+        assert outside_reviews(ops) == (1, 1, 0, [(1, 1), (2, 0)])
+        return
+    assert outside_reviews(ops) == (1, 1, None, [(1, 1)])
+
+
+def uncounted(ops: Ops, session: str, **change: Any) -> dict[str, Any]:
+    """A clean Review 1 of `NEWER`, given with a read two minutes after a push: stored, and it counts for nothing."""
+    ops.hub.clock.advance(GRACE_S)
+    assert noted(ops, session, "github.push", "pushed", head=HEAD) == (200, {"replayed": False})
+    ops.hub.clock.advance(120)
+    asked = {**PULL, "head_sha": NEWER, "details": True, **change}
+    body = verdict(ops, session, dedupe="same", **asked, read=seen(ops, session, NEWER))
+    stored = {"accepted": True, "counts": False, "head_sha": HEAD}
+    assert told(ops.register(body).json()) == ("accepted", None, stored, False)
+    assert told(ops.register(body).json()) == ("accepted", None, stored, True)  # a repetition answers the same
+    assert outside_reviews(ops) == NOTHING
+    return asked
+
+
+def test_a_repeated_verdict_with_a_newer_read_makes_the_stored_record_count(ops: Ops) -> None:
+    """Red on the old state: the repetition was `duplicate` or `review_recorded` and moved nothing, so in a repository
+    the hub cannot read the record counted for nothing for good."""
+    task, session = created(ops)
+    asked = uncounted(ops, session)
+    ops.hub.clock.advance(GRACE_S)
+    # another result does not replace the stored one, and moves nothing
+    other = {**asked, "findings": [BLOCKER]}
+    differs = verdict(ops, session, **other, read=seen(ops, session, NEWER))
+    assert told(ops.register(differs).json()) == refused("review_recorded")
+    assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
+    again = verdict(ops, session, dedupe="same", **asked, read=seen(ops, session, NEWER))
+    assert told(ops.register(again).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    assert outside_reviews(ops) == (0, 0, None, [(1, 0)])
+    [(first,)] = ops.desk.rows("SELECT id::text FROM hub.pull_record WHERE kind <> 'review'")
+    assert _details(ops, "review_record", "review_record_moved", "review_record_confirmed")[-1] == (
+        "accepted",
+        HEAD,
+        first,
+    )
+    # it counts as one given at the kept head: the light checks of the head are asked for
+    assert ops.desk.rows("SELECT light_head FROM hub.pull_record_pull") == [(NEWER,)]
+    assert told(ops.register(verdict(ops, session, **asked)).json()) == refused("review_recorded")
+
+
+@pytest.mark.parametrize("why", ["another workgroup", "another key", "older than the tag"])
+def test_an_admins_read_counts_where_the_hub_cannot_compare_the_tags(ops: Ops, why: str) -> None:
+    """The tag of a pull request is made with the key of a workgroup in one epoch, so a read of an administrator's task
+    in another workgroup never carries that of the row's registration. Red on the old state: it moved nothing."""
+    task, _session = created(ops)
+    if why == "older than the tag":
+        ops.desk.execute("UPDATE hub.pull_record_pull SET noted_by = NULL")
+    else:
+        changed = "wg_id = gen_random_uuid()" if why == "another workgroup" else "epoch = epoch + 1"
+        ops.desk.execute(
+            f"UPDATE hub.pr_involvement SET {changed}, tag = %s WHERE id = (SELECT noted_by FROM hub.pull_record_pull)",
+            OTHER,
+        )
+    other, stranger = ops.session()
+    by_admin(ops, other)
+    ops.hub.clock.advance(GRACE_S)
+    body = verdict(ops, stranger, **PULL, head_sha=NEWER, read=seen(ops, stranger, NEWER), details=True)
+    assert told(ops.register(body).json()) == ACCEPTED
+    assert rows(ops) == [(REPO.lower(), 544, NEWER, task, 0, 0)]
+    assert outside_reviews(ops) == (0, 0, None, [(1, 0)])

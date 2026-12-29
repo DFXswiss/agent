@@ -762,6 +762,11 @@
             "digest": {
               "type": "string",
               "pattern": "^[0-9a-f]{64}$"
+            },
+            "details": {
+              "type": "boolean",
+              "const": true,
+              "description": "the runner reads what the answer names beside the outcome (ADR-4405), only toward a hub of limits.api 21 or later; missing otherwise"
             }
           },
           "required": [

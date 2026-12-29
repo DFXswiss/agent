@@ -22,6 +22,8 @@ repository the hub's App may not read the `github.get_pull_request` of a session
 record names (`agent_hub.operations.review_records`, `READ`, `SEEN`). A read never writes a row, a task or a workgroup,
 and never moves the head back (`MOVED`). The head of a session's read is the word of its device, as the head of a
 registered push is; it never counts as the hub's own observation (`head_read_at`), and the hub's next read corrects it.
+Each of the three writes makes the review records given for the head before the row kept it count, in its transaction
+(`agent_hub.records.unseen`).
 
 Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE` and `HELD` by
 `pull_record_pull_key`, `SEEN` and `READ` by primary keys.
@@ -47,7 +49,7 @@ from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES
-from agent_hub.records import lists
+from agent_hub.records import lists, store, unseen
 
 NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
 """The involvement roles whose new row names the head of a pull request outside the core repositories (module
@@ -123,16 +125,20 @@ SEEN: LiteralString = (
 writes no row, task or workgroup, and no `head_read_at`, which the hub's own reads alone set."""
 READ: LiteralString = (
     "SELECT o.decided_at FROM hub.operation o JOIN hub.pr_involvement i ON i.id = o.id"
-    " JOIN hub.pull_record_pull p ON p.id = %(pull)s JOIN hub.pr_involvement n ON n.id = p.noted_by"
+    " JOIN hub.pull_record_pull p ON p.id = %(pull)s LEFT JOIN hub.pr_involvement n ON n.id = p.noted_by"
+    " AND n.wg_id = i.wg_id AND n.epoch = i.epoch"
     " WHERE o.id = %(operation)s AND o.org_id = %(org)s AND o.task_id = %(task)s"
     " AND o.type = 'github.get_pull_request' AND o.state = 'succeeded' AND i.role = 'read'"
-    " AND (i.wg_id, i.epoch, i.tag) = (n.wg_id, n.epoch, n.tag)"
+    " AND (n.id IS NULL OR n.tag = i.tag)"
 )
-"""When the hub accepted a session's finished read of exactly the pull request of the row, by four primary keys: a
-succeeded `github.get_pull_request` of the task in the organization whose involvement row carries the same opaque tag
-(ADR-650) as the row's newest registration (`noted_by`). `decided_at` is the hub's own time, and the runner asks GitHub
-only after it; no time a device names (`created_at`) counts. The hub knows neither the repository in clear nor the
-answer of GitHub."""
+"""When the hub accepted a session's finished read of the pull request of the row, by four primary keys: a succeeded
+`github.get_pull_request` of the task in the organization. `decided_at` is the hub's own time, and the runner asks
+GitHub only after it; no time a device names (`created_at`) counts. The hub knows neither the repository in clear nor
+the answer of GitHub, only the opaque tag of the pull request (ADR-650), which a workgroup's key of one epoch makes. A
+read of the workgroup and epoch of the row's newest registration (`noted_by`) must carry its tag. Tags of two
+workgroups or epochs never compare, and a row older than `noted_by` has none: such a read - of an administrator's task in
+another workgroup, or after a change of the key - counts on the word of the device, as the head of a registered push
+does, and only for a task that may give the record (`agent_hub.operations.review_records._decide_outside`)."""
 HELD: LiteralString = (
     "SELECT id, head_sha, task_id, coalesce(facts ->> 'no_change_yet' = 'true', false), head_read_at,"
     " facts ->> 'head_sha', state, read_at, created_at, head_at, noted_at"
@@ -233,7 +239,7 @@ def note(
 ) -> bool:
     """Write the row of the pull request `pull` (`owner/name`, number) at `head` for `task` (`NOTE`); `at` is the hub's
     time of the end of the operation `by`. True when the row is new or moved, False when a newer registration holds
-    it."""
+    it. The review records given for the head before the row kept it count from now on (`unseen.confirm_outside`)."""
     params = {
         "id": uuid7(int(now.timestamp() * 1000)),
         "org": org,
@@ -246,7 +252,11 @@ def note(
         "by": by,
         "now": now,
     }
-    return connection.execute(NOTE, params).fetchone() is not None
+    row = connection.execute(NOTE, params).fetchone()
+    if row is None:
+        return False
+    unseen.confirm_outside(connection, row[0], now=now)
+    return True
 
 
 def kept_by_one(
@@ -270,10 +280,12 @@ def read_of(connection: Any, pull: UUID, operation: UUID | str, *, org: UUID, ta
     return None if row is None else row[0]
 
 
-def seen(connection: Any, pull: UUID, head: str, *, began: datetime, now: datetime) -> None:
+def seen(connection: Any, pull: UUID, head: str, *, began: datetime, now: datetime) -> list[store.Record]:
     """Take the head a session's read named into the row `pull` (`SEEN`); `began` is the hub's time from before the
-    read (`read_of`). Nothing where `MOVED` does not hold."""
+    read (`read_of`). Nothing where `MOVED` does not hold. The review records given for the head the row keeps now that
+    count from now on (`unseen.confirm_outside`)."""
     connection.execute(SEEN, {"pull": pull, "seen": head, "began": began, "now": now})
+    return unseen.confirm_outside(connection, pull, now=now)
 
 
 class Held(NamedTuple):

@@ -2263,7 +2263,9 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
    the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
    A start an admin gave past the review rule (`past_review` of `GET /v1/device/ci-starts`, [ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)) lifts step 5's hold for exactly the checks it orders, at its head and for the workgroup that bears the head's run, once the hub confirmed it.
-   The ledger keeps the release with its checks and its workgroup (`controller.Controller.past_review`, `controller.Exemption`), and `controller.Head.passed` names the released checks.
+   The ledger keeps the release (`controller.Controller.past_review`, `controller.Exemption`) with its head, its workgroup, the version of the definition it was given for, the checks it was given for and has not begun, and per begun check the one run it began, and `controller.Head.passed` names the released checks.
+   A begun check keeps its release through its own run alone: the resume of that run after a restart, a new key of it while it is still queued, and the hub's own retry of it.
+   Every other order or run of the check drops it, also after a restart (`Controller._new_run`, `_order_again`, `_pause`), so a later start of anybody needs Review 1; another head, another definition, another bearing workgroup and the end of the pull request drop the whole release.
    While no workgroup bears the run yet the start waits; one of another workgroup is refused `unknown_check`.
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).

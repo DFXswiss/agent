@@ -56,6 +56,10 @@ Writes
   reader alone reads). A fixed number of statements, each by a key or one index range; no GitHub call and no stored
   decision in the caller's transaction. The caller sends the frame `pulls` after its commit when the answer says
   `changed`.
+- A review record of a head the hub does not keep yet (`NewRecord.unseen`, ADR-4405, migration
+  `20261229201500_unseen_review`) is stored under a kind of its own (`lists.UNSEEN`) by the same path and answered as a
+  review that is `unseen`: its findings and to-dos are written, and it decides nothing - `decide_review` writes nothing
+  for it and asks for no read - until `agent_hub.records.unseen` writes the review beside it.
 - `carry_record` (ADR-2930, migration `20261226150000_review_carry`): the copy of a clean review record for a later head
   that only takes the base branch in or changes only CSV files (ADR-3588), stored under a kind of its own
   (`lists.CARRIED`) and answered as a review that names the reviewed head (`Record.carried`); written by
@@ -226,11 +230,12 @@ INSERTS: dict[str, tuple[LiteralString, str]] = {
 other kind takes the review's statement, whose conflict clause never applies to it."""
 VISUAL_CHANGED: LiteralString = (
     "UPDATE hub.core_pull SET changed_at = %(at)s WHERE repo_id = %(repo)s AND number = %(number)s"
-    " AND (changed_at IS NULL OR changed_at < %(at)s)"
+    " AND head_sha = %(head)s AND (changed_at IS NULL OR changed_at < %(at)s)"
 )
-"""A visual review record moves the pull request's `changed_at`, as a review row does (trigger
-`core_review_changed`), so the kept facts of its head are built again with it (`agent_hub.automerge.hubfacts`,
-`_CHANGED`); key `core_pull_repo_id_number_key`, the row `LOCK_PULL` holds."""
+"""A visual review record of the kept head moves the pull request's `changed_at`, as a review row does (trigger
+`core_review_changed`), so the kept facts of that head are built again with it (`agent_hub.automerge.hubfacts`,
+`_CHANGED`); one of a head the hub does not keep yet says nothing about the kept one and moves nothing (ADR-4405). Key
+`core_pull_repo_id_number_key`, the row `LOCK_PULL` holds."""
 VISUAL_OF_HEADS: LiteralString = (
     "SELECT k.repo_id, k.number, r.head_sha, r.visual_base_sha, r.visual_result, r.visual_defects, r.visual_files,"
     " r.visual_digest, r.at, r.id FROM unnest(%(repos)s::uuid[], %(numbers)s::integer[]) AS k(repo_id, number)"
@@ -251,6 +256,10 @@ INSERT_OUTSIDE_RECORD: LiteralString = (
 )
 """The record of a pull request outside the core repositories (`NewRecord.outside`: `repo` is its row of
 `hub.pull_record_pull`); nothing for a second review record of the run and head (`pull_record_outside_review`)."""
+INSERT_UNSEEN: LiteralString = INSERT_RECORD.replace("kind = 'review'", "kind = 'unseen_review'")
+INSERT_UNSEEN_OUTSIDE: LiteralString = INSERT_OUTSIDE_RECORD.replace("kind = 'review'", "kind = 'unseen_review'")
+"""A review record of a head the hub does not keep yet (`NewRecord.unseen`); nothing for a second one of the run and
+head (`pull_record_unseen`, `pull_record_outside_unseen`)."""
 INSERT_CARRIED: LiteralString = (
     "INSERT INTO hub.pull_record (id, org_id, wg_id, repo_id, number, kind, head_sha, session_id, task_id, at, run,"
     " passes, models, blockers, todos, hints, automerge_class, pull_id, " + CARRIED_COLUMNS + ") SELECT %(id)s,"
@@ -559,6 +568,16 @@ REVIEW_RECORDED: LiteralString = (
     " AND run = %s AND kind = 'review'"
 )
 """The review record of a run at a head, if any (`pull_record_review`, one probe): the check of a new review record."""
+UNSEEN_RECORDED: LiteralString = (
+    "SELECT id, blockers, todos, hints FROM hub.pull_record WHERE repo_id = %s AND number = %s AND head_sha = %s"
+    " AND run = %s AND kind = 'unseen_review'"
+)
+UNSEEN_RECORDED_OUTSIDE: LiteralString = (
+    "SELECT id, blockers, todos, hints FROM hub.pull_record WHERE pull_id = %s AND head_sha = %s AND run = %s"
+    " AND kind = 'unseen_review'"
+)
+"""The review record of a run given for a head before the hub kept it (`pull_record_unseen`,
+`pull_record_outside_unseen`, one probe): read only for a verdict that names such a head."""
 PULL_OF: LiteralString = (
     "SELECT p.repo_id, p.head_sha, p.open_blockers, p.todos_left, p.contained_open_todos"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
@@ -695,6 +714,9 @@ class NewRecord:
     automerge_class: str | None = None
     """The auto-merge class a review record confirms (`lists.AUTOMERGE_CLASSES`), None for none and for every other
     kind."""
+    unseen: bool = False
+    """A review record of a head the hub does not keep yet (ADR-4405): stored as `lists.UNSEEN`, so it counts for
+    nothing."""
 
 
 @dataclass(frozen=True)
@@ -764,10 +786,13 @@ class Record:
     """As of `NewRecord`."""
     carried: Carried | None = None
     """The review a carried record comes from, None for a review of the head itself and every other kind."""
+    unseen: bool = False
+    """As of `NewRecord`: the stored kind is `lists.UNSEEN`, the record counts for nothing."""
 
     def api(self) -> dict[str, Any]:
         """The record in an answer of the Agent API (docs/platform/pull-request-records.md, "Shapes"); a review names
-        the auto-merge class it confirms, null for none, and `carried` the review it was carried over from."""
+        the auto-merge class it confirms, null for none, and `carried` the review it was carried over from; one given
+        for a head the hub did not keep yet says `unseen`."""
         review = None
         if self.kind == "review":
             review = {
@@ -777,6 +802,7 @@ class Record:
                 "counts": self.counts,
                 "automerge_class": self.automerge_class,
                 "carried": None if self.carried is None else self.carried.api(),
+                **({"unseen": True} if self.unseen else {}),
             }
         return {
             "codes": None if self.codes is None else list(self.codes),
@@ -910,9 +936,10 @@ class Page:
 
 def _record(row: Sequence[Any]) -> Record:
     """A record of `READ_COLUMNS`: a row without a repository names its row of `hub.pull_record_pull` (`outside`), a
-    carried review is a `review` that names where it comes from (`carried`)."""
+    carried review is a `review` that names where it comes from (`carried`), one of a head the hub did not keep yet a
+    `review` that is `unseen`."""
     counts = None
-    kind = "review" if row[5] == lists.CARRIED else row[5]
+    kind = "review" if row[5] in (lists.CARRIED, lists.UNSEEN) else row[5]
     if kind == "review":
         counts = {"merge_blocker": int(row[13]), "task_todo": int(row[14]), "hint": int(row[15])}
     outside = row[3] is None
@@ -939,7 +966,13 @@ def _record(row: Sequence[Any]) -> Record:
         outside=outside,
         automerge_class=row[36],
         carried=None if row[40] is None else Carried(row[40], row[41], row[42]),
+        unseen=row[5] == lists.UNSEEN,
     )
+
+
+def record_of(row: Sequence[Any]) -> Record:
+    """`_record` for `agent_hub.records.unseen`, which writes a record by a statement of its own."""
+    return _record(row)
 
 
 def _ci(row: Sequence[Any]) -> CiFacts:
@@ -1193,14 +1226,13 @@ def insert_record(
         if reopened:  # only with a `todo_task` (checked above)
             _owned(connection, new.org, todo_task, reopened)
         # outside the core repositories only review records (`INSERT_OUTSIDE_RECORD`), every other kind on its own path
-        statement, duplicate = (
-            (INSERT_OUTSIDE_RECORD, "review_recorded") if new.outside else INSERTS.get(new.kind, INSERTS["review"])
-        )
+        statement, duplicate = _insert_of(new)
         inserted = connection.execute(statement, _record_params(new, record_id, counts)).fetchone()
         if inserted is None:
             raise _refuse("conflict", duplicate)
         if new.visual is not None:
-            connection.execute(VISUAL_CHANGED, {"at": new.at, "repo": new.repo, "number": new.number})
+            changed = {"at": new.at, "repo": new.repo, "number": new.number, "head": new.head}
+            connection.execute(VISUAL_CHANGED, changed)
         if todo_task is not None and todo_findings:
             if reopened:
                 _reopen_done(connection, new.org, todo_task, reopened, new.at)
@@ -1248,8 +1280,17 @@ def insert_record(
         visual=new.visual,
         outside=new.outside,
         automerge_class=new.automerge_class,
+        unseen=new.unseen,
     )
     return Stored(record, findings, [todo_of[i] for i in opening], reopened)
+
+
+def _insert_of(new: NewRecord) -> tuple[LiteralString, str]:
+    """The statement that writes `new` and the reason of a duplicate (`INSERTS`): a review record of a head the hub does
+    not keep yet (`unseen`) by its own, every other kind by the one of its kind."""
+    if new.kind == "review" and new.unseen:
+        return (INSERT_UNSEEN_OUTSIDE if new.outside else INSERT_UNSEEN), "review_recorded"
+    return (INSERT_OUTSIDE_RECORD, "review_recorded") if new.outside else INSERTS.get(new.kind, INSERTS["review"])
 
 
 def _record_params(new: NewRecord, record_id: UUID, counts: dict[str, int]) -> dict[str, Any]:
@@ -1266,7 +1307,7 @@ def _record_params(new: NewRecord, record_id: UUID, counts: dict[str, int]) -> d
         "wg": new.wg,
         "repo": new.repo,
         "number": new.number,
-        "kind": new.kind,
+        "kind": lists.UNSEEN if review and new.unseen else new.kind,
         "head": new.head,
         "session": new.session,
         "task": new.task,
@@ -1578,12 +1619,11 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
     record = stored.record
     if record.kind != "review" or record.counts is None or not switches.enabled(RECORDS_DECIDE):
         return Decided(False)
+    if record.unseen:  # it counts for nothing until the hub keeps its head (`agent_hub.records.unseen`)
+        return Decided(False)
     if connection.execute(COORDINATED, (record.repo, record.org)).fetchone() is None:
         return Decided(False)
-    blockers = record.counts["merge_blocker"]
-    run = int(record.run or 0)
-    models = set(record.models or ())
-    clean_review1 = run == 1 and blockers == 0
+    clean_review1 = record.run == 1 and record.counts["merge_blocker"] == 0
     with connection.transaction():
         # planned on the facts of the head as they are before the record's review row makes them stale
         planned = (
@@ -1591,30 +1631,33 @@ def decide_review(connection: Any, stored: Stored, *, switches: Any, now: dateti
             if clean_review1
             else None
         )
-        row = connection.execute(
-            INSERT_REVIEW,
-            {
-                "id": _new_id(now),
-                "record": record.id,
-                "run": run,
-                "head": record.head,
-                "result": "defects" if blockers else "no_defect",
-                "defects": blockers,
-                "model": next(iter(models)) if run == 2 and len(models) == 1 else None,
-                "at": record.at,
-                "now": now,
-                "blocks": (blockers > 0) if run == 2 else None,
-                "repo": record.repo,
-                "number": record.number,
-                "org": record.org,
-            },
-        ).fetchone()
-        if row is None:
+        if not write_review_row(connection, record, now):
             return Decided(False)
         changed = kept.write_reviews(connection, record.repo, record.number, now)
         if planned is not None:
             flow.record_planned(connection, planned, switches=switches, now=now)
     return Decided(changed, read=True)
+
+
+def write_review_row(connection: Any, record: Record, now: datetime) -> bool:
+    """The row of `hub.core_review` of the review record (`INSERT_REVIEW`); False when it has one already."""
+    blockers, run, models = (record.counts or {}).get("merge_blocker", 0), int(record.run or 0), set(record.models or ())
+    values = {
+        "id": _new_id(now),
+        "record": record.id,
+        "run": run,
+        "head": record.head,
+        "result": "defects" if blockers else "no_defect",
+        "defects": blockers,
+        "model": next(iter(models)) if run == 2 and len(models) == 1 else None,
+        "at": record.at,
+        "now": now,
+        "blocks": (blockers > 0) if run == 2 else None,
+        "repo": record.repo,
+        "number": record.number,
+        "org": record.org,
+    }
+    return connection.execute(INSERT_REVIEW, values).fetchone() is not None
 
 
 # ----------------------------------------------------------------------------------------------------------- reads
@@ -1683,6 +1726,7 @@ def head_records(
     slots = [
         (kind, run, kind_type)
         for kind in lists.STORED_KINDS
+        if kind != lists.UNSEEN  # it counts for nothing at any head; once the head is kept its `review` is there
         for run in (lists.REVIEW_RUNS if kind in ("review", lists.CARRIED) else (0,))
         for kind_type in _types(kind)
     ]
@@ -1856,6 +1900,8 @@ def outside_names(connection: Any, pulls: Sequence[UUID]) -> dict[UUID, str]:
     return {row[0]: row[1] for row in connection.execute(OUTSIDE_NAMES, (list(pulls),)).fetchall()}
 
 
+UnseenFacts = tuple[UUID, int, int, int]
+"""A review record of a head the hub does not keep yet: its ID, merge blockers, to-dos and hints."""
 ReviewFacts = tuple[int, int, tuple[str, ...]]
 """The facts of a review record: merge blockers, to-dos and the model of each lane."""
 
@@ -1864,6 +1910,20 @@ def review_recorded(connection: Any, repo: UUID, number: int, head: str, run: in
     """The review record of `run` at `head` of a pull request (`REVIEW_RECORDED`), None without one."""
     row = connection.execute(REVIEW_RECORDED, (repo, number, head, run)).fetchone()
     return None if row is None else (int(row[0]), int(row[1]), tuple(row[2]))
+
+
+def unseen_recorded(connection: Any, repo: UUID, number: int, head: str, run: int) -> UnseenFacts | None:
+    """The review record of `run` given for `head` before the hub kept it (`UNSEEN_RECORDED`), None without one."""
+    return _unseen_facts(connection.execute(UNSEEN_RECORDED, (repo, number, head, run)).fetchone())
+
+
+def unseen_recorded_outside(connection: Any, pull: UUID, head: str, run: int) -> UnseenFacts | None:
+    """`unseen_recorded` of a pull request outside the core repositories, by its row (`UNSEEN_RECORDED_OUTSIDE`)."""
+    return _unseen_facts(connection.execute(UNSEEN_RECORDED_OUTSIDE, (pull, head, run)).fetchone())
+
+
+def _unseen_facts(row: Sequence[Any] | None) -> UnseenFacts | None:
+    return None if row is None else (row[0], int(row[1]), int(row[2]), int(row[3]))
 
 
 def review_recorded_outside(connection: Any, pull: UUID, head: str, run: int) -> ReviewFacts | None:

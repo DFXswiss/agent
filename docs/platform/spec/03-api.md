@@ -829,7 +829,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     `ci_start` is `{id, repo, number, head_sha, checks, rerun, past_review, awaits_head, actor_id, state, reason, created_at, ended_at, device_id}`: a start of the checks `checks` of exactly `head_sha`, 0-20 names of `.agent/ci.json`, light or heavy, none for every heavy check.
     `actor_id` is the member who asked, null for a start the hub ordered itself ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     It starts them as the comment `/agent-ci run <head sha> [<check> ...]` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
-    Refusals: `403 forbidden` without write rights; a session `403 mode_needs_instruction`; `404 not_found` for a pull request the hub does not keep, or one no task of the workgroup is linked to.
+    Refusals: `403 forbidden` without write rights, also for an admin without a grant in an archived workgroup; a session `403 mode_needs_instruction`; `404 not_found` for a pull request the hub does not keep, or one no task of the workgroup is linked to.
     A pull request of a repository the organization does not list at all is judged by its row of `hub.pull_record_pull`, in the workgroup of that row (ADR-4405); one of a repository listed for the overview only stays `404 not_found`.
     Further `409 conflict` reason `not_open`, `review1_missing` (no defect-free Review 1 of exactly that head; the head of a release, `develop` -> `staging` or `staging` -> `main` of the repository's own branches, needs none) or `duplicate` (a member's start of the head is open), each audited `pr.ci_start` with result `denied`.
     Another `head_sha` than the kept one refuses nothing by itself: the start is stored `open` with `awaits_head` true, judged by the Review 1 record of the head it names, and no device reads it before the hub keeps that head.
@@ -8311,19 +8311,25 @@ Every other reason is `rejected` with `params_invalid` and answers `review_recor
 to the to-dos from findings, a part of its own); nothing is stored.
 While `pull_records_all_repositories` is on as well, a repository the organization does not list at all is checked
 against the pull request's row of `hub.pull_record_pull`: without a row the verdict is accepted and answers
-`review_record:{refused:"not_core"}`, and for a session of another task than the row's `{refused:"other_task"}`, storing
-nothing (the review stays a comment); a session whose task belongs to an active admin of the organization gives the
+`review_record:{refused:"not_core"}` (the review stays a comment), and for a session of another task than the row's
+`{refused:"other_task"}` (while the records decide, no comment takes its place), storing nothing; a session whose task belongs to an active admin of the organization gives the
 record all the same, and the audit row names the row's task and the admin (`review_record_task`, `review_record_admin`).
 Another head than the kept one refuses nothing by itself, and no registration makes anybody read GitHub (ADR-4405, `agent_hub.records.awaited`).
 Outside the core repositories the hub takes the verdict's head on the word of the operation `read` names.
 The hub verifies that it is a succeeded `github.get_pull_request` of the session's task in the organization, registered with the same opaque tag as the row's newest registration, so a read of exactly this pull request.
+Two tags are comparable only within one workgroup and key epoch; where the row's newest registration names none of them, the device's word that it read this pull request counts, as it does for the head.
 Its time is the hub's own time of accepting it; `created_at` of the device counts for nothing.
 The hub does not verify `head_sha` of `read`: it is the word of the device, as the head of a registered push is, it never counts as an observation of the hub, and the hub's next read corrects it.
 An accepted verdict moves the row to it, in its own transaction and after every other check, when the read began after every read and registration the row keeps and at least five minutes after the last registration; the audit row then names the head the row left (`review_record_moved`).
-Else the hub answers `503 unavailable` with `Retry-After` (15 seconds), storing nothing; the runner sends the registration again.
+Else the hub answers `503 unavailable` with `Retry-After` (15 seconds); the runner sends the registration again.
+It stores nothing of the registration, only when it first came (`hub.pull_record_wait`, by the operation's ID), so neither a restart of the hub nor other verdicts move the end of the wait.
 `stale_head` answers once an observation the hub's synchronizer made on its own schedule and began after the verdict first came names another head: a read of the row, or a completed reconciliation of the core repository.
 After 3 minutes, and at once where the hub's newest read named the verdict's head or the hub does not read the pull request, the record is stored at the head it names.
-Its audit row then names the head the hub still keeps (`review_record_unseen`), and the record counts for nothing until the hub keeps its own.
+Its audit row then names the head the hub still keeps (`review_record_unseen`), and a registration with `details` is answered `review_record:{accepted:true,counts:false,head_sha}` with that head, also when it is repeated.
+Such a record is of the kind `unseen_review`: no decision, no count and no signal reads it, and it makes nobody read GitHub.
+The transaction in which the hub's row takes the record's head writes the `review` with the same facts beside it, which counts from then on (`agent_hub.records.unseen`): the hub's read, a delivery or a registration in a core repository, and outside them the hub's read, a registration or a session's read with an accepted verdict.
+A second record of the same run at that head is `review_recorded`; outside the core repositories the same verdict (equal counts per class) with a newer proven read of the session stores none of its own but takes the head and makes the stored one count (`review_record_confirmed` in its audit row).
+A visual review record of such a head is answered with `counts:false` too, and it counts once the hub keeps the head, since only the kept head's are read.
 `no_change_yet` also refuses a head the row does not keep yet, when the hub's newest read named it and found no changed file.
 While `finding_classes` and `task_todos` are on as well, a `task_todo` finding of such a record opens a to-do of the
 row's task, read by keys without a lock (`agent_hub.records.review.RESPONSIBLE_OUTSIDE`) and held with the session's
@@ -8350,7 +8356,7 @@ alone keeps writing.
 The audit row of the decision keeps what H3f decided (detail `review_record`: `accepted` or the reason; absent when it
 decided nothing, also when an earlier check refused with the same code), and a repetition answers exactly that, read
 with the audit row the repetition reads anyway.
-The verdict's result names it for the session (`review_record:{accepted:true}` or `{refused,message}`).
+The verdict's result names it for the session (`review_record:{accepted:true}`, `{accepted:true,counts:false,head_sha,message}` or `{refused,message}`).
 H3g, the local CI record of a `github.comment` that posts a local CI report (docs/platform/pull-request-records.md, "The local CI record"; `agent_hub.operations.local_ci_records`), is decided only while the switches `pull_records` and `pull_records_local_ci` are on, else the field is ignored and the registration is decided and answered as before.
 A runner names `local_ci_record:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs:[{id,result,exit_code,duration_ms,timeout_ms,digest}]}` for a report of schema `dfx-local-ci/v2`, `digest` the SHA-256 in lower-case hex of the job's definition (`agent_cli.local_ci_gate.job_digest`); on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
 It is sent only to a hub with `limits.api` 13 (the device state's `limits.api` is 13 since this change) whose device state publishes `limits.local_ci_record` true.
@@ -8372,7 +8378,7 @@ a release pull request (else `not_release`), its kept head (else `stale_head`), 
 `not_core` and `not_kept` refuse nothing there: the comment is posted and answers `release_record:{refused}`; every other reason rejects the registration after the dedupe slot (`params_invalid`, answering `release_record:{refused}`), and nothing is stored or posted.
 The audit row of the decision keeps what it decided (detail `release_record`), a repetition answers exactly that, and the comment's result names it for the session.
 H3f (visual), the visual review record of a `review.verdict` (docs/platform/pull-request-records.md, "The visual review as a record"; `agent_hub.operations.review_records`), is decided only while the switches `pull_records` and `pull_records_visual_review` are on, else the field is ignored and the registration is decided and answered as before.
-A runner names `visual_record:{repo,number,head_sha,base_sha,result,defects,files,digest}` for a verdict whose parameters name `visual`, never beside `review_record`, sent only to a hub with `limits.api` 13; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
+A runner names `visual_record:{repo,number,head_sha,base_sha,result,defects,files,digest,details?}` (`details` as in `review_record`, only to a hub with `limits.api` 21) for a verdict whose parameters name `visual`, never beside `review_record`, sent only to a hub with `limits.api` 13; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
 The hub checks it as a review record, in this order: `not_core`, `visual_facts` (the reviewed head another full SHA than the head, an approval exactly without a defect, the limits of `agent_hub.records.lists`), `not_kept`, `stale_head` (after the same wait as a review record) and `not_reviewer`; there is no `review_recorded`, and the newest visual record of a reviewed head decides (ADR-1525).
 `not_core` and `not_kept` refuse nothing and answer `review_record:{refused}`; every other reason rejects the registration after the dedupe slot (`params_invalid`, answering `review_record:{refused}`), and nothing is stored.
 An accepted one stores the record in the accepting transaction and answers `review_record:{accepted:true}`, or `{accepted:true,decides:true}` while `records_decide` is on as well: the record alone counts, and the session posts no visual review comment.

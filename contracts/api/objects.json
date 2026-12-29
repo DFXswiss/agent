@@ -13707,6 +13707,11 @@
                       "type": "null"
                     }
                   ]
+                },
+                "unseen": {
+                  "type": "boolean",
+                  "const": true,
+                  "description": "of a record stored for a head the hub did not keep (ADR-4405): it counts for nothing itself; once the hub keeps the head, the review that counts stands beside it. Missing on every other record"
                 }
               },
               "required": [

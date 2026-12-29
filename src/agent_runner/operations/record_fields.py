@@ -45,6 +45,12 @@ def _read_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:
     return {name: review_record.read_field(facts, None) for name, facts in found.items()}
 
 
+def _visual_read_field(op_type: str, params: Mapping[str, Any]) -> dict[str, Any]:
+    """`visual_record` with `details`; empty for a verdict without `visual`."""
+    found = review_record.visual_field(op_type, params, enabled=True)
+    return {name: review_record.read_field(facts, None) for name, facts in found.items()}
+
+
 KINDS: tuple[Kind, ...] = (
     Kind(
         name="review",
@@ -116,6 +122,16 @@ KINDS: tuple[Kind, ...] = (
         refused=lambda decision: decision.record_refused,
         message=review_record.message,
         named=lambda decision: decision.record_named,
+    ),
+    # the same of a visual review's facts, whose field it replaces; the visual review's line keeps and words the answer
+    Kind(
+        name="visual_read",
+        types=frozenset({review_record.TYPE}),
+        hub_takes=review_record.hub_takes_read,
+        field=_visual_read_field,
+        kept=lambda decision: {},
+        refused=lambda decision: None,
+        message=review_record.message,
     ),
     Kind(
         name="release",

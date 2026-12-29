@@ -14,7 +14,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner.github import review_once
-from agent_runner.operations import failures, pipeline, register
+from agent_runner.operations import failures, pipeline, record_fields, register
 from agent_runner.operations import review_record as record
 
 TYPE = "review.verdict"
@@ -92,6 +92,46 @@ def test_a_reason_names_what_the_hub_named_beside_it() -> None:
     op = SimpleNamespace(type=TYPE, params={"repo": "invented-org/invented-core", "number": 7}, checked=None)
     error = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), decided)
     assert error["message"] == record.message("stale_head", {"head_sha": head})
+
+
+def test_a_record_that_does_not_count_yet_names_the_kept_head_and_the_next_step() -> None:
+    """ADR-4405: a record stored for a head the hub does not keep yet comes with `counts` false and the kept head; the
+    pipeline keeps both and the verdict's result says what makes it count. Half of the answer is no decision."""
+    head = "b" * 40
+    for beside in ({}, {"decides": True}):
+        answer = {"accepted": True, **beside, "counts": False, "head_sha": head}
+        assert record.parse(answer) == (True, None)
+        assert record.decides(answer) is bool(beside)
+        decided = register.parse_decision({"state": "accepted", "review_record": answer})
+        assert (decided.review_record, decided.record_named) == (True, {"head_sha": head})
+        kept = pipeline._answered(cast(Any, SimpleNamespace(type=TYPE)), decided)
+        assert kept == {"review_record": answer}
+        named = record.result(kept)["review_record"]
+        assert {name: value for name, value in named.items() if name != "message"} == answer
+        assert named["message"].startswith("review_record=not_counted: The record is stored")
+        assert f"keeps the head {head}" in named["message"]
+        assert "github.get_pull_request" in named["message"]
+        assert len(named["message"]) <= 1000
+    for bad in (
+        {"accepted": True, "counts": False},
+        {"accepted": True, "head_sha": head},
+        {"accepted": True, "counts": True, "head_sha": head},
+        {"accepted": True, "counts": False, "head_sha": "b" * 39},
+        {"accepted": True, "counts": False, "head_sha": head, "x": 1},
+    ):
+        with pytest.raises(ValueError, match="decision"):
+            record.parse(bad)
+
+
+def test_a_visual_record_asks_for_the_details_only_of_a_hub_that_takes_them() -> None:
+    changed = {"status": "modified", "path": "web/a.png", "sha": "c" * 40}
+    params = {"repo": "invented-org/invented-core", "number": 7, "head_sha": "a" * 40, "outcome": "passed"}
+    params["visual"] = {"base_sha": "b" * 40, "defects": 0, "files": [changed]}
+    for api, details in ((record.HUB_READ - 1, None), (record.HUB_READ, True)):
+        taken = record_fields.taken({"limits": {"api": api}})
+        found = record_fields.fields(TYPE, params, taken)
+        assert set(found) == {"visual_record"}
+        assert found["visual_record"].get("details") is details
 
 
 def test_a_hub_of_the_read_gets_it_with_the_facts() -> None:
