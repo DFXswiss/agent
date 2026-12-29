@@ -22,7 +22,7 @@
 //   that the window leaves stays in the document at the window's edge, with its own position. Live inflow that would
 //   drop it anchors the window (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus
 //   moves to the nearest row still shown (the next one, else the previous one), else to the first row, and the list
-//   forgets the row (no anchor on a row that is gone).
+//   forgets the row (no anchor on a row that is gone); a caller that places the focus itself says so (`focusPlaced`).
 // - The end behind which older rows wait is a stop of the Tab key ("Loading…"), so a keyboard user who is faster than
 //   the hub does not walk out of the list: the focus brings the next rows, waits there and goes to the nearest new row
 //   once they are there, or to the last row when it was the end of the list. The next Tab leaves the list.
@@ -178,6 +178,9 @@ export type WindowedListProps<T> = Content<T> & {
   /** The window of `renderWindow` stands also without a row (a table whose head holds its filters, groups that are all
    *  collapsed), so nothing in it is built anew when the last row goes; `empty` is not shown then. */
   readonly frame?: boolean;
+  /** The caller itself gives the focus of a row that leaves the list its next place (a move into a collapsed group,
+   *  whose header takes it): the list then moves it to no other row. */
+  readonly focusPlaced?: boolean;
 };
 
 interface Snapshot {
@@ -578,6 +581,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (focused === null || holding !== null || moved.current === focused) return;
     const key = focused;
     moved.current = key;
+    if (props.focusPlaced === true) return; // the caller places it
     if (document.activeElement !== document.body) return; // focus went elsewhere meanwhile
     const index = previous.indexOf(key);
     for (let distance = 1; distance < previous.length; distance += 1) {

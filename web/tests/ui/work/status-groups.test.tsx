@@ -280,6 +280,32 @@ describe('the status groups of the task list', () => {
     await waitFor(() => expect(rowIn('inProgress', A)).not.toBeNull());
   });
 
+  it('give the focus to the header of a collapsed target, not to the row beside the moved one', async () => {
+    const C = '0190f000-0000-7000-8000-00000000000c';
+    const t = await workWorld();
+    // a second row in "To do": the list has a row left to move the focus to
+    serve(t).push(taskRow(t, { task_id: C, status: 'todo', main_session_id: null, state: 'idle', number: 3 }));
+    let refuse: (value: unknown) => void = () => undefined;
+    t.client.on(`PUT /v1/tasks/${A}/fields`, () => new Promise((_, reject) => (refuse = reject)));
+    await mount(t);
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    const begun = () => within(section('inProgress')).getByTestId('tasks.group.header');
+    fireEvent.click(begun());
+    await waitFor(() => expect(rowIn('inProgress', B)).toBeNull());
+    const handle = () => within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.handle');
+    act(() => handle().focus());
+    fireEvent.keyDown(handle(), { key: ' ' });
+    fireEvent.keyDown(handle(), { key: 'ArrowDown' });
+    fireEvent.keyDown(handle(), { key: 'Enter' });
+    await within(section('inProgress')).findByTestId('tasks.group.pending');
+    expect(rowIn('todo', C)).not.toBeNull();
+    expect(document.activeElement).toBe(begun());
+    // refused: the row is back beside the other one, and its handle has the focus again
+    await act(async () => refuse(new HubError('conflict', 409, { reason: 'transition' })));
+    await waitFor(() => expect(rowIn('todo', A)).not.toBeNull());
+    expect(document.activeElement).toBe(handle());
+  });
+
   it('give the focus parked on a collapsed header to the waiting row once the group is expanded', async () => {
     const t = await workWorld();
     serve(t);
