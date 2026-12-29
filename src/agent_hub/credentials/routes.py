@@ -617,13 +617,12 @@ async def put_device_credential(
         stored = records.stored_epoch(connection, owner_id, kind, owner_kind)
         if stored is None:
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
-        epoch, header_text = stored
         return renewal.may_renew(
             connection,
             owner=owner_id,
             device=device,
-            epoch=epoch,
-            header_text=header_text,
+            epoch=stored[0],
+            header_text=stored[1],
             now=now,
             root_key=context.config.platform_root_key,
         )

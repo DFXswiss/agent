@@ -399,8 +399,8 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     # alphabetical nor by key, so the test proves the tool keeps the hub's order
     blocked = [SPENT, NAMED, POOL, PRIMARY, other]
     # the provider refuses seat-b and seat-a (the hub's need: a login); the primary one too, which is also a
-    # `duplicate` (its `next` removes it); the device of Zeta stored a need without a blocker, which wins over the
-    # block: renewing
+    # `duplicate` (its `next` logs it in like every other one); the device of Zeta stored a need without a blocker,
+    # which wins over the block: renewing
     needs, since = state_of(hub).needs, "2026-12-14T08:00:00.000Z"
     needs[SPENT] = needs[NAMED] = needs[PRIMARY] = {"cause": "provider_refused", "blocker": "manual", "since": since}
     needs[POOL] = {"cause": "token_refused", "blocker": None, "since": since}
@@ -423,7 +423,7 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
     assert code == 0, listed
     entries = {item["id"]: item for item in listed["subscriptions"]}
     assert (entries[POOL]["status"], "next" in entries[POOL]) == ("renewing", False)
-    assert entries[PRIMARY]["next"] == f"agent-platform subscriptions remove --id {PRIMARY}"
+    assert entries[PRIMARY]["next"] == f"agent-platform subscriptions login --id {PRIMARY}"
     assert [item["id"] for group in listed["shared"] for item in group["subscriptions"]] == [other]
     # the shared one of the pool whose address does not open here: its ID
     assert listed["shared"][0]["subscriptions"][0]["title"] == other
@@ -439,7 +439,7 @@ def test_the_subscriptions_behind_a_reason_are_named_with_the_login_of_an_own_on
                 _row(SPENT, ADDRESS, next=f"agent-platform subscriptions login --id {SPENT}"),
                 _row(NAMED, ADDRESS, next=f"agent-platform subscriptions login --id {NAMED}"),
                 _row(POOL, ADDRESS),
-                _row(PRIMARY, ADDRESS),
+                _row(PRIMARY, ADDRESS, next=f"agent-platform subscriptions login --id {PRIMARY}"),
                 _row(other, other),
             ],
         },

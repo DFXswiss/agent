@@ -350,7 +350,7 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
         (False, True, (), None),
     ],
 )
-def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(  # noqa: PLR0917 - the cases
+def test_the_reviewer_goes_to_a_device_whose_verdict_verifies_the_record(
     monkeypatch: pytest.MonkeyPatch,
     there: bool,
     elsewhere: bool,

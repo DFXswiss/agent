@@ -698,15 +698,15 @@ def test_a_further_subscription_moves_with_its_use(account: Account, kind: str, 
     # no job is left behind
     assert [item["state"] for job in account.hub.jobs.values() for item in job["items"]] == ["done", "done"]
     assert _own_ids(account) == {rid, other}
-    # the record has a name, so back at the person it holds the permission for the own sessions where it held no use
-    assert _opened(account, rid, account.ck[1]).get("use") == (use or {"pool": False, "orgs": [account.user_id]})
+    # without a name or a note the record holds no permission for the own sessions of the person
+    assert _opened(account, rid, account.ck[1]).get("use") == use
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 @pytest.mark.parametrize("pool", [True, False])
 def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Account, kind: str, pool: bool) -> None:
-    """A sealed use that names the organization alone is the organization's, for either program: back at the person the
-    named record holds the permission for the own sessions alone. Any other use is the person's choice and stays."""
+    """A sealed use that names the organization alone is the organization's, for either program: back at the person a
+    record without a name or a note names nobody. Any other use is the person's choice and stays."""
     if account.hub.older and kind == PROGRAM:
         return  # it holds no further record of the second program
     _with_key(account)
@@ -717,8 +717,7 @@ def test_the_organizations_own_use_ends_when_a_record_comes_back(account: Accoun
     assert account.hub.uses == {rid: use}
     orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
     assert account.hub.uses == {rid: use if pool else {"pool": False, "orgs": []}}
-    own = {"pool": False, "orgs": [account.user_id]}
-    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else own)
+    assert _opened(account, rid, account.ck[1]).get("use") == (use if pool else None)
 
 
 def _back_at_the_person(account: Account, rid: str) -> Json:

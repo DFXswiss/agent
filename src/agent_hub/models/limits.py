@@ -557,9 +557,7 @@ _END_REPORTED = (
 )
 
 
-def carry_reported(
-    connection: Connection, owner: UUID, record: UUID, now: datetime, *, org: UUID | None = None
-) -> int:
+def carry_reported(connection: Connection, owner: UUID, record: UUID, now: datetime, *, org: UUID | None = None) -> int:
     """The limit an older runner reported of the owner's own subscription (`hub.quota_limit`) that still holds, kept as
     an `exhausted` mark under its record's ID (`agent_hub.subscriptions.store.carry`). It is what a runner said, as a
     provider's `retry_after`, so a reading that shows the record free ends it as well (`read`). It names no session, and

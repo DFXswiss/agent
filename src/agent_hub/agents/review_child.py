@@ -336,9 +336,7 @@ def _access(
 
     holders: Iterable[tuple[UUID, UUID | None, dict[UUID, frozenset[Opening]], str]] = ()
     if org is not None and subscribed and not own.barred and not placed.everywhere():
-        holders = _holders(
-            connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes, kinds=placed.kinds
-        )
+        holders = _holders(connection, org, owner=owner, kind=kind, admin_on=admin_on, takes=takes, kinds=placed.kinds)
     for holder, primary, found, needs in holders:
         free = set(found)
         if found and now is not None:
@@ -521,9 +519,7 @@ def _holders(
     from agent_hub.models import access  # noqa: PLC0415 - as in `_access`
     from agent_hub.subscriptions import opening, shared  # noqa: PLC0415 - the same
 
-    def of_holder(
-        holder: UUID, primary: UUID | None, records: Mapping[UUID, Where]
-    ) -> dict[UUID, frozenset[Opening]]:
+    def of_holder(holder: UUID, primary: UUID | None, records: Mapping[UUID, Where]) -> dict[UUID, frozenset[Opening]]:
         needs = {record: None if record == primary else PROGRAM_RECORDS for record in records}
         orgs = frozenset({str(holder)})
         return {
@@ -556,9 +552,7 @@ def _holders(
         pooled = {record for record, ways in opens.items() if all(way.pooled for way in ways)}
         verified = _verified(connection, released, kind, kinds, pooled)
         usable = {record: on for records in verified.values() for record, on in records.items()}
-        found = {
-            record: frozenset(replace(way, where=on) for way in opens[record]) for record, on in usable.items()
-        }
+        found = {record: frozenset(replace(way, where=on) for way in opens[record]) for record, on in usable.items()}
         yield org, None, found, PROGRAM_PERSONAL
 
 
