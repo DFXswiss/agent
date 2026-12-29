@@ -5774,42 +5774,6 @@
             },
             {
               "type": "object",
-              "description": "the record is stored for a head the hub does not keep yet and counts for nothing until the hub keeps it (ADR-4405)",
-              "properties": {
-                "accepted": {
-                  "type": "boolean",
-                  "const": true
-                },
-                "decides": {
-                  "type": "boolean",
-                  "const": true
-                },
-                "counts": {
-                  "type": "boolean",
-                  "const": false
-                },
-                "head_sha": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
-                  "description": "the head the hub keeps"
-                },
-                "message": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 1000,
-                  "description": "what makes the record count"
-                }
-              },
-              "required": [
-                "accepted",
-                "counts",
-                "head_sha",
-                "message"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
               "properties": {
                 "refused": {
                   "type": "string",

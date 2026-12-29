@@ -360,7 +360,7 @@ REPLAY_AUDIT = (
     "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
     " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended',"
     " detail->>'review_record_head', detail->>'review_record_task', detail->>'review_record_admin',"
-    " detail->>'review_record_moved', detail->>'review_record_unseen', detail->>'review_record_confirmed'"
+    " detail->>'review_record_moved'"
     " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
@@ -368,7 +368,7 @@ REPLAY_AUDIT = (
 the record's field (`review_record`, then from the fifth column on every other field of `review_records.ANSWERS` in its
 order; a row keeps at most one of them), of a to-do operation the digest of its clear field and whether its work was
 refused (`_replay`, #2328), whether check H3b ended its review comment (`review_ended`,
-contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), and in its last six columns what a review record's row keeps beside
+contracts/changes/PULL-RECORDS-REVIEW-ENDED.md), and in its last four columns what a review record's row keeps beside
 its outcome (`review_records.NOTES`, contracts/changes/REVIEW-RECORD-NOT-STRICTER.md).
 
 The organization, the operation and `seq > 0` (true of every row) are the key and the predicate of the index

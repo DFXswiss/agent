@@ -1091,7 +1091,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: ci-start
   - Screen: screens/github-pull (the section "Heavy checks": a member with write rights starts the checks of the head the hub keeps, every heavy one or named ones, light or heavy, as the comment `/agent-ci run` does; only while the switch `ci_start_action` is on, docs/platform/pull-request-records.md "The comments end")
-  - Command: `pr ci-start --head --check --wg --rerun --past-review`
+  - Command: `pr ci-start --head --check --wg --rerun`
   - State: done
 - Action: ci-rerun
   - Screen: – (agent only: the failed or aborted checks of a platform CI run again on the same head, ADR-889, amendment of 2026-12-29; `--rerun` of `pr ci-start` asks the same by name)
@@ -2610,12 +2610,6 @@ persons.
 - Step: next:ci_start_action_off
   - Way without a person: `pr ci-start --head` once the platform switches it on for this hub (per environment, no setting of the account); until then the heavy checks start only with a comment at GitHub by an account with write access (docs/platform/pull-request-records.md, "The comments end")
   - Kind: outside
-- Step: next:other_workgroup
-  - Way without a person: `pr ci-start --head` finds the workgroup that created the pull request by itself; `pr ci-start --head --wg` names it, with the ID from `wg list --org` (ADR-4405)
-  - Kind: built
-- Step: next:ci_start_session
-  - Way without a person: `pr ci-start --head` by the local agent or the hosted orchestrator of the account, for an admin's account also `pr ci-start --head --past-review`; the session of a task runs ended checks again with its operation ci.rerun (ADR-4405)
-  - Kind: built
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`
   - Kind: person

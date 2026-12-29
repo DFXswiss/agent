@@ -93,7 +93,6 @@
   "starts.all.invalid": "This is not the address of the starts of a pull request.",
   "start.reason.not_open": "The pull request is not open.",
   "start.reason.not_the_head": "This is not the current head of the pull request.",
-  "start.reason.other_workgroup": "The checks of this pull request are borne by the workgroup whose session created it. Start them there.",
   "start.reason.review1_missing": "This head has no clean Review 1, neither one of its own nor one kept from an earlier head.",
   "start.reason.duplicate": "A start of this head waits for the CI controller already.",
   "start.reason.unknown_check": "A name is no check of the base's .agent/ci.json.",

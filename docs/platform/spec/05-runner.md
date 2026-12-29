@@ -2936,7 +2936,7 @@ Deltas of different subscriptions are not merged.
   after the update also every older one of the store (the back-fill).
   A read counts once per session and pull request; outside the core repositories, while the hub keeps those, every
   `github.get_pull_request` that showed a head is registered, without naming the repository or the head
-  ([ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
+  ([ADR-4405](../adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md)).
   A push or rebase finds its pull request through
   an operation of the same task that names that head and waits up to two days for one; only then another task's
   operation counts, the one nearest in time to the push.

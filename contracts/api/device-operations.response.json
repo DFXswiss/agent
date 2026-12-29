@@ -301,35 +301,6 @@
             },
             {
               "type": "object",
-              "description": "only to a registration with details (ADR-4405): the record is stored for a head the hub does not keep yet and counts for nothing until the hub keeps it",
-              "properties": {
-                "accepted": {
-                  "type": "boolean",
-                  "const": true
-                },
-                "decides": {
-                  "type": "boolean",
-                  "const": true
-                },
-                "counts": {
-                  "type": "boolean",
-                  "const": false
-                },
-                "head_sha": {
-                  "type": "string",
-                  "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$",
-                  "description": "the head the hub keeps"
-                }
-              },
-              "required": [
-                "accepted",
-                "counts",
-                "head_sha"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "object",
               "properties": {
                 "refused": {
                   "type": "string",
@@ -570,7 +541,7 @@
             },
             {
               "type": "object",
-              "description": "no start was stored: no open pull request of the workgroup and no release of the repository's own branches (not_found), an owner of the task without write rights (rights_denied), or params_invalid with its reason: the pull request is not open, the commit is not its head (only from a hub of before ADR-4405: the start waits for the hub to keep its head), another workgroup bears its checks (other_workgroup: a session of it created the pull request outside the core repositories), an open rerun of the head names one of the checks, a named check has no final result on the head (not_ended: a session starts no check for the first time), or on a repetition that the first registration was refused",
+              "description": "no start was stored: no open pull request of the workgroup and no release of the repository's own branches (not_found), an owner of the task without write rights (rights_denied), or params_invalid with its reason: the pull request is not open, the commit is not its head, an open rerun of the head names one of the checks, a named check has no final result on the head (not_ended: a session starts no check for the first time), or on a repetition that the first registration was refused",
               "properties": {
                 "error": {
                   "type": "string",
@@ -585,7 +556,6 @@
                   "enum": [
                     "not_open",
                     "not_the_head",
-                    "other_workgroup",
                     "duplicate",
                     "not_ended",
                     "first_refused"
@@ -785,7 +755,7 @@
         },
         "review_record": {
           "type": "object",
-          "description": "review.verdict rejected params_invalid by check H3f (docs/platform/pull-request-records.md), also on a repetition (the reason the registration was refused with): the reason, so the session reads review_record=<reason> - review_facts, findings_limit, harm_missing or finding (the facts break the closed lists or limits, or a to-do a finding names to open again has no responsible task, belongs to another task or is not done), stale_head (an observation the hub made after the verdict first came names another head, ADR-4405; head_sha names that head, only to a registration with details), not_reviewer (the session's task has no link of the pull request; never outside the core repositories, where such a verdict is accepted with other_task), no_change_yet (the head changes no file against its base, so there is nothing to review), review_recorded (a review record of the same run exists for the head), or open_todos_limit (the task's list of to-dos is full); for a visual_record also visual_facts (the reviewed head is the head or no full SHA, an approval names defects or a rejection none, or a count is out of its limits); for a github.comment that named visual_comment visual_recorded (the switches records_decide and pull_records_visual_review are on for a listed coordinated core repository: the visual review record decides, no visual review comment is posted); for a github.comment that named plain_comment note_instead (the pull request is one of a listed and coordinated core repository: the note goes to pull.note, ADR-2925); nothing was stored",
+          "description": "review.verdict rejected params_invalid by check H3f (docs/platform/pull-request-records.md), also on a repetition (the reason the registration was refused with): the reason, so the session reads review_record=<reason> - review_facts, findings_limit, harm_missing or finding (the facts break the closed lists or limits, or a to-do a finding names to open again has no responsible task, belongs to another task or is not done), stale_head (an observation the hub made after the verdict first came names another head, ADR-4405), head_not_seen (the hub keeps another head and within the wait of three minutes neither an observation of its own nor a proven read of the session's task named the verdict's, ADR-4405: the same verdict given again is decided anew; beside both head_sha names the kept head, only to a registration with details), not_reviewer (the session's task has no link of the pull request; never outside the core repositories, where such a verdict is accepted with other_task), no_change_yet (the head changes no file against its base, so there is nothing to review), review_recorded (a review record of the same run exists for the head), or open_todos_limit (the task's list of to-dos is full); for a visual_record also visual_facts (the reviewed head is the head or no full SHA, an approval names defects or a rejection none, or a count is out of its limits); for a github.comment that named visual_comment visual_recorded (the switches records_decide and pull_records_visual_review are on for a listed coordinated core repository: the visual review record decides, no visual review comment is posted); for a github.comment that named plain_comment note_instead (the pull request is one of a listed and coordinated core repository: the note goes to pull.note, ADR-2925); nothing was stored",
           "properties": {
             "refused": {
               "type": "string",
@@ -796,6 +766,7 @@
                 "finding",
                 "visual_facts",
                 "stale_head",
+                "head_not_seen",
                 "not_reviewer",
                 "no_change_yet",
                 "review_recorded",

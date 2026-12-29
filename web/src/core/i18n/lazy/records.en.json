@@ -59,7 +59,6 @@
   "review.counts": "Merge blockers: {blockers} · To-dos: {todos} · Hints: {hints}",
   "review.carried.patch": "Still valid from the head {head}: the new head only takes the base branch in, and the pull request's own change is the same.",
   "review.carried.lists": "Still valid from the head {head}: since then its own commits changed only CSV files, and a merge of the base branch conflicted at most in Markdown and CSV files.",
-  "review.unseen": "Stored for a head the hub did not know yet: this entry itself does not count. Once the hub knows the head, the review that counts stands beside it.",
   "review.lapsed": "Review {run} of the head {head} no longer counts: {reason}.",
   "review.lapsed.own_commit": "the pull request has a new commit of its own that changes more than CSV files",
   "review.lapsed.other_branch": "the pull request took in another branch than its base branch",

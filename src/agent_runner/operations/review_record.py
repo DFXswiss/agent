@@ -24,9 +24,7 @@ verdict, and the hub checks and stores them (`agent_hub.operations.review_record
   of the form `REASON_RE` (a later hub may name one this runner does not know). Beside
   a reason the hub names the head it keeps (`head_sha`) and the task the pull request belongs to
   (`task_id`), read by `names(value)`. `message(reason, named)` is the session's sentence,
-  `review_record=<reason>: ...`, with a generic sentence for a reason it does not know. A record stored for a head the
-  hub does not keep yet comes as `{accepted: true, counts: false, head_sha}` with the head it keeps; the session reads
-  what makes it count (`UNCOUNTED`).
+  `review_record=<reason>: ...`, with a generic sentence for a reason it does not know.
 - `kept(stored, reason)` / `result(checked)`: what of an accepted answer the pipeline keeps with the checks, and the
   field `review_record` the verdict's result names from it (`agent_runner.reviews.executors.verdict`), so the session
   reads whether its record was stored.
@@ -218,6 +216,12 @@ REFUSED_SENTENCES: Mapping[str, str] = {
         " another one. Read the pull request with github.get_pull_request: review the head it names; if that is the"
         " verdict's, give the verdict again."
     ),
+    "head_not_seen": (
+        "The hub keeps {head} of this pull request and has not seen the head the verdict names, which is not known to"
+        " be outdated; nothing is stored. Read the pull request again with github.get_pull_request, at least five"
+        " minutes after its last push through the platform. If GitHub still shows the verdict's head, give the same"
+        " verdict again: it is decided anew, and outside the core repositories that read brings the head."
+    ),
     "not_reviewer": (
         "This session's task has no link of this pull request, so it does not review it. Read it once with"
         " github.get_pull_request, which links it to the task, then give the verdict again."
@@ -245,15 +249,6 @@ REFUSED_SENTENCES: Mapping[str, str] = {
 with an accepted verdict, every other one with its rejection. `{task}` and `{head}` are what the hub names beside the
 reason (`message`)."""
 UNKNOWN_SENTENCE = "The hub stored no review record of this verdict."
-UNCOUNTED = (
-    "not_counted: The record is stored, but the hub keeps the head {head} of this pull request, so the record counts"
-    " for nothing yet: no Ready or merge reads it, and no check starts by it. It counts by itself once the hub keeps"
-    " the verdict's head, at its next read of GitHub or the next push through the platform, unless the hub would refuse"
-    " the same verdict then. In a repository the hub cannot read, wait until five minutes after the last push of the"
-    " pull request, read it with github.get_pull_request, and if that shows the verdict's head, give the same verdict"
-    " once more: that makes this record count."
-)
-"""The session's sentence of a record stored for a head the hub does not keep yet, with the head it keeps."""
 
 
 def message(reason: str, named: Mapping[str, str] | None = None) -> str:
@@ -278,19 +273,11 @@ def parse(value: object) -> tuple[bool, str | None]:
 
 
 def _accepted(value: object) -> bool:
-    """`{accepted: true}`, with `decides: true` for a visual review record that alone counts, and with `counts: false`
-    and `head_sha` for a record of a head the hub does not keep yet."""
+    """`{accepted: true}`, or `{accepted: true, decides: true}` of a visual review record the record alone counts
+    for."""
     if not isinstance(value, Mapping) or value.get("accepted") is not True:
         return False
-    beside = set(value) - {"accepted"}
-    if "decides" in beside and value["decides"] is not True:
-        return False
-    beside -= {"decides"}
-    if not beside:
-        return True
-    head = value.get("head_sha")
-    formed = isinstance(head, str) and NAMED["head_sha"].fullmatch(head) is not None
-    return beside == {"counts", "head_sha"} and value["counts"] is False and formed
+    return set(value) == {"accepted"} or (set(value) == {"accepted", "decides"} and value["decides"] is True)
 
 
 def decides(value: object) -> bool:
@@ -315,8 +302,7 @@ def parse_refused(value: object) -> str | None:
 
 
 def names(value: object) -> dict[str, str]:
-    """What the hub named beside the reason of a parsed answer, or beside a stored record that does not count yet
-    (`NAMED`), empty without."""
+    """What the hub named beside the reason of a parsed answer (`NAMED`), empty without."""
     return {name: str(value[name]) for name in NAMED if name in value} if isinstance(value, Mapping) else {}
 
 
@@ -324,39 +310,26 @@ def kept(
     stored: bool, reason: str | None, *, decided: bool = False, named: Mapping[str, str] | None = None
 ) -> dict[str, Any]:
     """What of an accepted answer of a `review.verdict` the pipeline keeps with the checks (`DATA`): the stored record
-    (with `decides` when the record alone counts, `decided`, and with `counts` false and the head the hub keeps when it
-    `named` one) or the reason the hub stored none with what it `named` beside it; empty when the answer named
-    neither."""
+    (with `decides` when the record alone counts, `decided`) or the reason the hub stored none with what it `named`
+    beside it; empty when the answer named neither."""
     if stored:
-        return {DATA: _stored(decided, (named or {}).get("head_sha"))}
+        return {DATA: {"accepted": True, "decides": True} if decided else {"accepted": True}}
     if reason is not None:
         return {DATA: {"refused": reason, **(named or {})}}
     return {}
 
 
-def _stored(decided: bool, head: str | None) -> dict[str, Any]:
-    """The answer of a stored record: `decides` when it alone counts, and `counts` false with the `head` the hub keeps
-    while it keeps another one than the verdict's."""
-    found: dict[str, Any] = {"accepted": True}
-    if decided:
-        found["decides"] = True
-    return found if head is None else {**found, "counts": False, "head_sha": head}
-
-
 def result(checked: Mapping[str, Any] | None) -> dict[str, Any]:
     """The field `review_record` of the verdict's result (`contracts/ops/objects.json` `result_review_verdict`) from
-    what the pipeline kept (`kept`): `{accepted: true}`, with a sentence that names the next step (`UNCOUNTED`) while
-    the record does not count yet, or `{refused, message}` with the session's sentence; empty when nothing was kept or
-    the kept value is out of form."""
+    what the pipeline kept (`kept`): `{accepted: true}`, or `{refused, message}` with the session's sentence; empty when
+    nothing was kept or the kept value is out of form."""
     found = (checked or {}).get(DATA)
     try:
         stored, reason = parse(found)
     except ValueError:
         return {}
     if stored:
-        head = names(found).get("head_sha")
-        said = {} if head is None else {"message": f"{PREFIX}{UNCOUNTED.replace('{head}', head)}"}
-        return {DATA: {**_stored(decides(found), head), **said}}
+        return {DATA: {"accepted": True, "decides": True} if decides(found) else {"accepted": True}}
     if reason is not None:
         return {DATA: {"refused": reason, "message": message(reason, names(found))}}
     return {}

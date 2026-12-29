@@ -7,7 +7,7 @@ answered `503 unavailable` with `Retry-After` (`Waits`): nothing of it is stored
 hub's background synchronizer began on its own schedule after the verdict first came decides it, or the bounded wait
 ends (`agent_hub.operations.review_records`).
 
-`hub.pull_record_wait` (migration `20261229201500_unseen_review`) keeps when each waiting verdict first came, by its
+`hub.pull_record_wait` (migration `20261229224200_pull_record_wait`) keeps when each waiting verdict first came, by its
 operation and in the hub's own time, so no device's clock decides and neither a restart nor the number of waiting
 verdicts moves the end of a wait. The registration's transaction is rolled back with the `503`, so the route writes the
 row in a transaction of its own right after it (`keep`, one insert by the primary key; the first one stands), and the

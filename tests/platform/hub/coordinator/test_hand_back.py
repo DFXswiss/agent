@@ -1039,8 +1039,9 @@ HAND_BACK_OUTSIDE_BEFORE = (
     " Where the platform answers review_record not_core - it keeps no row of the pull request -, the review stays a"
     " comment. After other_task only a record of the task it names or of an admin's task counts, and no comment takes"
     " its place."
-    " Where it refuses review_record=stale_head, read the head with github.get_pull_request and give the verdict once"
-    " more when GitHub still names the head you reviewed; after a second refusal the review stays a comment."
+    " Where it refuses review_record=stale_head or review_record=head_not_seen, follow the step its message names and"
+    " give the verdict once more when GitHub still names the head you reviewed; after a second refusal the review stays"
+    " a comment."
 )
 """Steps 2 and 2a of a hand-back outside the core repositories before the switch `pull_records_outside_hub`, which
 hand nothing to a person (ADR-2911): with that switch off the hand-back stays exactly these; who gives a counting record

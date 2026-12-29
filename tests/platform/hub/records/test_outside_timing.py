@@ -12,7 +12,7 @@ records of its earlier heads with their total, the findings of the round's recor
 person's to-do of the task done by it at the round's head (`POST /v1/tasks/{task}/todos/{todo}/done`), and the device's
 review facts of the round's head with and without the number and of the round's earlier head without it (`GET
 /v1/device/core-reviews/...`, `agent_hub.pulls.device_reviews` outside the core list, #2433). After the rounds the
-verdicts of a head the hub does not keep yet and of another task (`_true_heads`, ADR-4405). Every request and every
+verdicts of a head the hub does not keep and of another task (`_true_heads`, ADR-4405). Every request and every
 statement of those routes must hold the bound, no percentile (ADR-1191 section 2); the test prints the figures of the
 hub call inventory. The test marked `timing` holds the bound; the test of every run (ADR-3753) makes one round of the
 same calls beside a few pull requests, with the same answers and statements, and judges no time."""
@@ -29,7 +29,7 @@ import psycopg
 import pytest
 
 from agent_hub.http import timing
-from agent_hub.operations import limits
+from agent_hub.operations import limits, review_records
 from agent_hub.records import outside, store
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.conftest import (
@@ -197,9 +197,10 @@ def _calls(
 
 
 def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: dict[str, list[float]]) -> None:
-    """The verdicts of ADR-4405, `ROUNDS` times each: one of a head the hub does not keep yet, which waits for its read
-    (`503`), the same head with the session's own read of GitHub, which moves the row, one of another task
-    (`other_task`), and one of another task of an admin, which stores the record."""
+    """The verdicts of ADR-4405, `ROUNDS` times each: one of a head the hub does not keep, which waits for its read
+    (`503`) and is refused after the wait (`head_not_seen`), the same head with the session's own read of
+    GitHub, which moves the row, one of another task (`other_task`), and one of another task of an admin, which
+    stores the record."""
     other, stranger = ops.session()
     # a row the hub reads, so a verdict of another head waits for that read
     owner.execute(
@@ -213,6 +214,10 @@ def _true_heads(ops: Ops, owner: psycopg.Connection[Any], session: str, took: di
         waiting, ms = _timed(partial(ops.register, body))
         assert waiting.status_code == 503, waiting.text
         took.setdefault("record that waits", []).append(ms)
+        ops.hub.clock.advance(review_records.WAIT.total_seconds())
+        ended, ms = _timed(partial(ops.register, body))
+        assert told(ended.json())[2] == {"refused": "head_not_seen"}
+        took.setdefault("record after the wait", []).append(ms)
         # a finished read registered for the same pull request, whose tag the hub compares (`outside.READ`)
         shown = done(ops, session, "github.get_pull_request")
         assert involve(ops, session, shown, "read") == (200, {"replayed": False})

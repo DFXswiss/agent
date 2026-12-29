@@ -20,8 +20,7 @@ class StartRequest(BaseModel):
     """Body of `POST /v1/workgroups/{wg}/ci-starts`: the checks `checks` of exactly `head_sha` of pull request `number`
     of `repo`, light or heavy, as the comment command names them; no names (absent or empty) start every heavy check
     of the base's definition. `rerun`: the named checks ended and run again on the same head, whatever their end
-    was; it needs at least one name. `past_review`: an admin starts them although the head's Review 1 is missing
-    (ADR-4405); a rerun needs none, so the two exclude each other."""
+    was; it needs at least one name."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Repo
@@ -29,24 +28,22 @@ class StartRequest(BaseModel):
     head_sha: Sha
     checks: list[CheckName] = Field(default_factory=list, max_length=CHECKS_MAX)
     rerun: bool = False
-    past_review: bool = False
 
     @model_validator(mode="after")
     def _rerun_names_checks(self) -> StartRequest:
-        if self.rerun and (not self.checks or self.past_review):
-            raise ValueError("a rerun names the checks that run again and needs no Review 1")
+        if self.rerun and not self.checks:
+            raise ValueError("a rerun names the checks that run again")
         return self
 
 
 class EndRequest(BaseModel):
     """Body of `POST /v1/device/ci-starts/{start}`: the controller took the start (`taken`, `reason` null) or refused
-    it with a reason only it can judge (`refused`: `unknown_check`, or `other_workgroup` for a start of another
-    workgroup than the one that bears the head's checks); the head and the open pull request the hub judges itself
-    (`store.state_of`)."""
+    it with the one reason only it can judge (`refused`, `unknown_check`); the head and the open pull request the hub
+    judges itself (`store.state_of`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     outcome: Literal["taken", "refused"]
-    reason: Literal["unknown_check", "other_workgroup"] | None
+    reason: Literal["unknown_check"] | None
 
     @model_validator(mode="after")
     def _reason_with_refused(self) -> EndRequest:

@@ -1101,29 +1101,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "workflow-run list --repo <owner>/<name>` shows what it permits where."
     ),
     ("hub_refused", "ci_start_not_kept"): (
-        "The hub keeps no such pull request, neither of a repository it coordinates for your organizations nor of one "
-        "a task of them worked on; nothing was sent. Check the reference. A pull request in another repository is kept "
-        "once a session of a task creates it, pushes to its branch or takes it over; then run the command again."
-    ),
-    ("hub_refused", "review1_missing"): (
-        "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "
-        "and its verdict recorded (`review.verdict` with its record in a session of the pull request's task), then run "
-        "the command again. An admin of the organization starts the platform's checks without it with "
-        "`agent-platform pr ci-start <pull> --head <sha> --past-review`; the audit names that."
-    ),
-    ("hub_refused", "other_workgroup"): (
-        "The checks of this pull request are borne by another workgroup, the one whose session created it; nothing "
-        "was started. Run the command again with `--wg` and the ID of that workgroup (`agent-platform wg list "
-        "--org <org_id>`), or without `--wg`: the hub names it where it knows it."
-    ),
-    ("hub_refused", "ci_start_session"): (
-        "An agent acting as a session of a task starts no checks here; nothing was started. It runs ended checks again "
-        "with its operation `ci.rerun`. A start is ordered by the user, their local agent or their hosted orchestrator "
-        "with this command, an admin's past the missing Review 1 with `--past-review` as well."
-    ),
-    ("hub_refused", "not_the_head"): (
-        "The head of the pull request moved, or the hub does not know its newest one yet; nothing was started. Run "
-        "the command again in a few minutes."
+        "The hub keeps no such pull request of a repository it coordinates for your organizations; nothing was sent. "
+        "Check the reference (`agent-platform pr show <pull>`), or name the workgroup with `--wg`."
     ),
     ("hub_refused", "ci_start_no_task"): (
         "The hub links the pull request to no task, so it cannot tell the workgroup; nothing was sent. Name the "

@@ -49,9 +49,6 @@ from tests.platform.hub.pulls.routes.test_pulls_read_timing import V7
 from tests.platform.hub.tasks.support import audit_rows
 
 TAKEN = {"state": "taken", "automatic": False}
-LISTS = ("starts", "automatic", "reruns", "session_reruns", "past_review", "outside")
-NOTHING_OPEN: dict[str, object] = {**{name: [] for name in LISTS}, "cut": False}
-"""The device's read without an open start."""
 """The answer to the end of a member's start."""
 
 
@@ -80,9 +77,8 @@ def test_a_writer_starts_the_heavy_checks_of_the_reviewed_head(checkpoints: Chec
 
 
 def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: Checkpoints) -> None:
-    """The comment command's codes: `not_open`, `review1_missing` - also of another head than the kept one, which has no
-    clean record (ADR-4405) -, and `duplicate` for an open start of the head; each one audited `denied`, no start
-    stored. While `records_decide` is on (the test hub's state) a clean
+    """The comment command's codes: `not_open`, `not_the_head`, `review1_missing`, and `duplicate` for an open start of
+    the head; each one audited `denied`, no start stored. While `records_decide` is on (the test hub's state) a clean
     Review 1 comment of the head counts for nothing: only its review record holds the column (`review_source.held`)."""
     desk, writer = checkpoints.outbox.desk, checkpoints.scene.writer
     pull(checkpoints, 42)
@@ -95,7 +91,7 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
     review_row(checkpoints, 42, record=False)  # the clean Review 1 comment of the head, parsed before the activation
     assert ask(checkpoints, writer, 42) == _refusal("review1_missing")
     review_row(checkpoints, 42)
-    assert ask(checkpoints, writer, 42, head_sha="e" * 40) == _refusal("review1_missing")
+    assert ask(checkpoints, writer, 42, head_sha="e" * 40) == _refusal("not_the_head")
     status, first = ask(checkpoints, writer, 42)
     assert status == 200, first
     assert ask(checkpoints, writer, 42) == _refusal("duplicate")
@@ -107,7 +103,7 @@ def test_every_refusal_of_the_hub_is_answered_at_once_and_audited(checkpoints: C
         ("refused", "review1_missing"),
         ("refused", "review1_missing"),
         ("refused", "review1_missing"),
-        ("refused", "review1_missing"),
+        ("refused", "not_the_head"),
         ("requested", None),
         ("refused", "duplicate"),
         ("refused", "not_open"),
@@ -129,7 +125,7 @@ def test_the_head_of_a_release_starts_without_a_review_1(
     writer = checkpoints.scene.writer
     fork, branch = (False, None) if proof == "facts" else (None, HEAD)
     release(checkpoints, 70, head, base, fork=fork, branch=branch)
-    assert ask(checkpoints, writer, 70, head_sha="e" * 40)[1]["awaits_head"] is True
+    assert ask(checkpoints, writer, 70, head_sha="e" * 40) == _refusal("not_the_head")
     status, body = ask(checkpoints, writer, 70, checks=["test", "coverage"])
     assert status == 200, body
     assert (body["head_sha"], body["checks"], body["state"]) == (HEAD, ["coverage", "test"], "open")
@@ -199,7 +195,10 @@ def test_the_controller_takes_a_start_once(checkpoints: Checkpoints) -> None:
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "taken") == (200, TAKEN)
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("ended")
-    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     events = [row[3]["event"] for row in audit_rows(desk, store.AUDIT)]
     assert events == ["requested", "taken"]
     assert listed(checkpoints, writer, 48)[1]["starts"][0]["state"] == "taken"
@@ -235,7 +234,10 @@ def test_an_open_start_no_controller_took_expires(checkpoints: Checkpoints) -> N
     assert status == 200, made
     older = timedelta(seconds=store.OPEN_FOR_S + 1)  # the start made that long ago, as the hub's clock reads it
     desk.execute("UPDATE hub.ci_start SET created_at = created_at - %s WHERE id = %s", older, made["id"])
-    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     assert device_end(checkpoints, made["id"], "taken") == _refusal("expired")
     assert listed(checkpoints, writer, 50)[1]["starts"][0]["state"] == "expired"
     assert ask(checkpoints, writer, 50)[0] == 200
@@ -255,7 +257,10 @@ def test_a_start_whose_head_was_pushed_over_reads_not_the_head(checkpoints: Chec
     status, made = ask(checkpoints, writer, 52)
     assert status == 200, made
     set_pull(checkpoints, 52, head_sha="e" * 40)
-    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_the_head")
     assert listed(checkpoints, writer, 52)[1]["starts"][0]["state"] == "not_the_head"
     assert desk.rows("SELECT state, reason, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [
@@ -272,7 +277,10 @@ def test_a_start_whose_pull_request_closed_reads_not_open(checkpoints: Checkpoin
     status, made = ask(checkpoints, writer, 53)
     assert status == 200, made
     set_pull(checkpoints, 53, state="closed")
-    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     assert device_end(checkpoints, made["id"], "refused", "unknown_check") == _refusal("not_open")
     assert listed(checkpoints, writer, 53)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state FROM hub.ci_start WHERE id = %s", made["id"]) == [("open",)]
@@ -288,7 +296,10 @@ def test_a_start_of_a_repository_read_only_for_the_overview_reads_not_open(check
     assert status == 200, made
     coordinated, kept = "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s", repo_id(checkpoints)
     desk.execute(coordinated, False, kept)
-    assert device_open(checkpoints) == (200, NOTHING_OPEN)
+    assert device_open(checkpoints) == (
+        200,
+        {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+    )
     assert device_end(checkpoints, made["id"], "taken") == _refusal("not_open")
     assert listed(checkpoints, writer, 59)[1]["starts"][0]["state"] == "not_open"
     assert desk.rows("SELECT state, ended_at FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
@@ -314,7 +325,10 @@ def test_a_device_neither_reads_nor_ends_a_start_of_another_workgroup(checkpoint
     assert status == 200, made
     other_workgroup(checkpoints, made["id"])
     for device in (None, checkpoints.scene.other_device):
-        assert device_open(checkpoints, device) == (200, NOTHING_OPEN)
+        assert device_open(checkpoints, device) == (
+            200,
+            {"starts": [], "automatic": [], "reruns": [], "session_reruns": [], "cut": False},
+        )
         assert device_end(checkpoints, made["id"], "taken", device=device) == (404, {"error": "not_found"})
     assert desk.rows("SELECT state, device_id FROM hub.ci_start WHERE id = %s", made["id"]) == [("open", None)]
     assert [row[3]["event"] for row in audit_rows(desk, store.AUDIT)] == ["requested"]
@@ -583,11 +597,10 @@ def test_a_writer_runs_ended_checks_again_without_a_review_1(checkpoints: Checkp
     writer = checkpoints.scene.writer
     pull(checkpoints, 61)
     assert ask(checkpoints, writer, 61, checks=["coverage"]) == _refusal("review1_missing")
-    status, unseen = ask(checkpoints, writer, 61, checks=["coverage"], rerun=True, head_sha="e" * 40)
-    assert (status, unseen["state"], unseen["awaits_head"]) == (200, "open", True)
+    assert ask(checkpoints, writer, 61, checks=["coverage"], rerun=True, head_sha="e" * 40) == _refusal("not_the_head")
     status, body = ask(checkpoints, writer, 61, checks=["flow", "coverage"], rerun=True)
     assert (status, body["checks"], body["rerun"], body["state"]) == (200, ["coverage", "flow"], True, "open")
-    assert [item["rerun"] for item in listed(checkpoints, writer, 61)[1]["starts"]] == [True, True]
+    assert [item["rerun"] for item in listed(checkpoints, writer, 61)[1]["starts"]] == [True]
     status, found = device_open(checkpoints)
     assert (status, found["starts"], found["automatic"], found["cut"]) == (200, [], [], False)
     (again,) = found["reruns"]

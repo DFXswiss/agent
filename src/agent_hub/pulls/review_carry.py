@@ -16,10 +16,12 @@ list, file or switch names one.
   A release pull request is never due either.
   - `DUE`: a listed coordinated repository, by its rows of `hub.core_pull`; its working branch is the counting base
     (`derive.counting_base`, `ELIGIBLE`).
-  - `DUE_OUTSIDE`: every other repository, by the rows of `hub.pull_record_pull` whose head a session named within
-    `OUTSIDE_WINDOW`; its working branch is GitHub's default branch. Such a row names no base branch, so the comparison
-    first reads the pull request (`Reads.pull`); it needs the hub's installation to reach the repository, no switch
-    (`outside_on`). A repository listed for the overview only keeps its review comments and has no record to carry.
+  - `DUE_OUTSIDE`: every other repository, by the rows of `hub.pull_record_pull` whose head a registration or the hub's
+    own read named within `OUTSIDE_WINDOW`; its working branch is GitHub's default branch. A head only the read behind a
+    verdict named (`records.outside.SEEN`) is not due before the hub's own read names it: no verdict makes the hub read
+    GitHub (KONZEPT E-93, ADR-4405). Such a row names no base branch, so the comparison first reads the pull request
+    (`Reads.pull`); it needs the hub's installation to reach the repository, no switch (`outside_on`). A repository
+    listed for the overview only keeps its review comments and has no record to carry.
 - **Judged** (`judge`), with the reader's read-only App, never in a request:
   1. from the new head back along the first parent to the reviewed head every commit is a merge of two parents whose
      second one is on the base branch (`other_branch`), or a commit of one parent that changed nothing but CSV files
@@ -165,13 +167,15 @@ DUE_OUTSIDE: LiteralString = (
     " FROM hub.pull_record_pull p CROSS JOIN LATERAL "
     + _OPEN.replace("{pull}", "y.pull_id = p.id")
     + " WHERE p.org_id = %(org)s AND p.head_at > %(since)s AND p.state IS DISTINCT FROM 'merged'"
+    " AND (p.head_seen_at IS NULL OR p.head_seen_at <= p.head_at)"
     " AND " + _CLEAN + " AND x.head_sha <> p.head_sha AND NOT EXISTS (SELECT 1 FROM hub.core_repo r"
     " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND r.unlisted_at IS NULL) AND"
     + _UNCOMPARED.replace("{pull}", "c.pull_id = p.id").replace("{head}", "p.head_sha")
     + " ORDER BY x.at DESC, p.number DESC, x.run LIMIT %(limit)s"
 )
-"""The runs to compare outside the core repositories: the rows of the organization whose head was named since `since`
-(`pull_record_pull_head_at`), their records by `pull_record_outside_by_pull`, the comparison by its key."""
+"""The runs to compare outside the core repositories: the rows of the organization whose head a registration or the
+hub's own read named since `since` (`pull_record_pull_head_at`; `head_seen_at` newer than `head_at`: a session's read
+alone named it), their records by `pull_record_outside_by_pull`, the comparison by its key."""
 PENDING: LiteralString = (
     "SELECT x.run FROM hub.core_pull p CROSS JOIN LATERAL "
     + _OPEN.replace("{pull}", "y.repo_id = p.repo_id AND y.number = p.number")

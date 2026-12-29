@@ -22,11 +22,9 @@ repository the hub's App may not read the `github.get_pull_request` of a session
 record names (`agent_hub.operations.review_records`, `READ`, `SEEN`). A read never writes a row, a task or a workgroup,
 and never moves the head back (`MOVED`). The head of a session's read is the word of its device, as the head of a
 registered push is; it never counts as the hub's own observation (`head_read_at`), and the hub's next read corrects it.
-Each of the three writes makes the review records given for the head before the row kept it count, in its transaction,
-where a verdict of that moment would (`agent_hub.records.unseen`).
 
-Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE`, `CREATED` and `HELD` by
-`pull_record_pull_key`, `HELD_BY_ID`, `SEEN` and `READ` by primary keys.
+Every statement is one row by key: `LISTED` by `core_repo_listed_name`, `NOTE` and `HELD` by `pull_record_pull_key`,
+`SEEN` and `READ` by primary keys.
 `note` runs under the global audit lock its caller takes, so its lock order is the registration's: the audit lock, the
 task, the row of this table (`agent_hub.operations.review_records` holds the row the same way after the task's row).
 
@@ -49,7 +47,7 @@ from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import PULL_RECORDS, PULL_RECORDS_ALL_REPOSITORIES
-from agent_hub.records import lists, store, unseen
+from agent_hub.records import lists
 
 NOTED = frozenset({"created", "adopted", "pushed", "rebased"})
 """The involvement roles whose new row names the head of a pull request outside the core repositories (module
@@ -79,13 +77,13 @@ _READ_LATER: LiteralString = f"({_NEWEST} >= EXCLUDED.head_at + {_GRACE})"
 """A read of GitHub that began `GRACE` after the registration's operation ended named the row's head already."""
 NOTE: LiteralString = (
     "INSERT INTO hub.pull_record_pull AS p (id, org_id, wg_id, repo, number, head_sha, task_id, head_at, noted_at,"
-    " noted_by, created_wg_id, created_at, updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s,"
-    " %(task)s, %(at)s, %(at)s, %(by)s, %(created)s, %(now)s, %(now)s)"
+    " noted_by, created_at, updated_at) VALUES (%(id)s, %(org)s, %(wg)s, %(repo)s, %(number)s, %(head)s, %(task)s,"
+    " %(at)s, %(at)s, %(by)s, %(now)s, %(now)s)"
     " ON CONFLICT (org_id, repo, number) DO UPDATE SET wg_id = EXCLUDED.wg_id, task_id = EXCLUDED.task_id,"
     " noted_at = EXCLUDED.noted_at, noted_by = EXCLUDED.noted_by, updated_at = EXCLUDED.updated_at,"
-    " created_wg_id = COALESCE(EXCLUDED.created_wg_id, p.created_wg_id),"
     f" head_sha = CASE WHEN {_READ_LATER} THEN p.head_sha ELSE EXCLUDED.head_sha END,"
     f" head_at = CASE WHEN {_READ_LATER} THEN p.head_at ELSE EXCLUDED.head_at END,"
+    f" head_seen_at = CASE WHEN {_READ_LATER} THEN p.head_seen_at END,"
     f" open_blockers = CASE WHEN {_READ_LATER} OR p.head_sha = EXCLUDED.head_sha THEN p.open_blockers ELSE "
     + _COUNTED.replace("{head}", "EXCLUDED.head_sha")
     + " END WHERE COALESCE(p.noted_at, p.head_at) < EXCLUDED.noted_at RETURNING id"
@@ -94,15 +92,9 @@ NOTE: LiteralString = (
 workgroup; a registration of an operation that ended before the one the row keeps changes nothing (`noted_at`), and
 `noted_by` names the operation, whose involvement row carries the opaque tag of the pull request (`READ`). The
 head of a registration that arrives after a later read of GitHub (`_READ_LATER`) stays the read's; the task and the
-workgroup move all the same. At a new head the merge blockers are those of the review records of that head (`_COUNTED`;
-none unless the head returns to an earlier one). `created_wg_id` keeps the workgroup whose session created the pull
-request, whoever pushes to it later (`note`)."""
-CREATED: LiteralString = (
-    "UPDATE hub.pull_record_pull SET created_wg_id = %(created)s WHERE org_id = %(org)s AND repo = %(repo)s"
-    " AND number = %(number)s AND created_wg_id IS NULL"
-)
-"""The workgroup of a creation that is registered after a later push of the same pull request (`pull_record_pull_key`);
-nothing else of the row changes, so it stays when the hub reads it."""
+workgroup move all the same. A head it does take is the registration's, so no session's read names it any more
+(`head_seen_at`). At a new head the merge blockers are those of the review records of that head (`_COUNTED`;
+none unless the head returns to an earlier one)."""
 MOVED: LiteralString = (
     "(p.head_sha IS DISTINCT FROM %(seen)s::text AND %(seen)s::text IS NOT NULL"
     f" AND COALESCE(p.noted_at, p.head_at) + {_GRACE} <= %(began)s::timestamptz"
@@ -132,8 +124,9 @@ SEEN: LiteralString = (
 )
 """The head a session's read of the pull request named, for its row (primary key), by the same rule (`MOVED`): it
 writes no row, task or workgroup, and no `head_read_at`, which the hub's own reads alone set. Neither does it write
-`head_at` or `updated_at`: both choose the rows the hub reads next (`outside_read.DUE`,
-`agent_hub.pulls.review_carry.DUE_OUTSIDE`), and no verdict makes anybody read GitHub (KONZEPT E-93)."""
+`head_at` or `updated_at`: both choose the rows the hub reads next (`outside_read.DUE`), and no verdict makes anybody
+read GitHub (KONZEPT E-93). While `head_seen_at` is newer than `head_at` a session's read alone names the head, and the
+comparison of its reviews waits for the hub's own read (`agent_hub.pulls.review_carry.DUE_OUTSIDE`)."""
 READ: LiteralString = (
     "SELECT o.decided_at FROM hub.operation o JOIN hub.pr_involvement i ON i.id = o.id"
     " JOIN hub.pull_record_pull p ON p.id = %(pull)s LEFT JOIN hub.pr_involvement n ON n.id = p.noted_by"
@@ -150,16 +143,13 @@ read of the workgroup and epoch of the row's newest registration (`noted_by`) mu
 workgroups or epochs never compare, and a row older than `noted_by` has none: such a read - of an administrator's task
 in another workgroup, or after a change of the key - counts on the word of the device, as the head of a registered push
 does, and only for a task that may give the record (`agent_hub.operations.review_records._decide_outside`)."""
-_HELD: LiteralString = (
+HELD: LiteralString = (
     "SELECT id, head_sha, task_id, coalesce(facts ->> 'no_change_yet' = 'true', false), head_read_at,"
     " facts ->> 'head_sha', state, read_at, created_at, head_at, noted_at, head_seen_at"
-    " FROM hub.pull_record_pull WHERE "
+    " FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
 )
-HELD: LiteralString = _HELD + "org_id = %s AND repo = %s AND number = %s FOR NO KEY UPDATE"
 """The row of the pull request, held to the end of the registration of a review record (key `pull_record_pull_key`, as
 `Held`)."""
-HELD_BY_ID: LiteralString = _HELD + "id = %s FOR NO KEY UPDATE"
-"""`HELD` by the primary key, for the confirmation of a record (`agent_hub.records.unseen`)."""
 BY_NUMBER: LiteralString = (
     "SELECT id, number, head_sha FROM hub.pull_record_pull WHERE org_id = %s AND repo = %s AND number = %s"
 )
@@ -190,12 +180,6 @@ _UNLISTED: LiteralString = (
     " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = ANY(%(orgs)s) AND r.full_name = %(name)s"
     " AND r.unlisted_at IS NULL) LIMIT %(same)s"
 )
-NOT_LISTED: LiteralString = (
-    " AND NOT EXISTS (SELECT 1 FROM hub.core_repo r WHERE r.org_id = %(org)s"
-    " AND r.full_name = %(repo)s AND r.unlisted_at IS NULL)"
-)
-"""The same rule for one organization, which the start of the checks reads (`agent_hub.cistart.store.PULL_OUTSIDE`): a
-repository it lists, also one only for the overview, is never outside the core list (`core_repo_listed_name`)."""
 SEVERAL_BY_NUMBER: LiteralString = (
     "SELECT p.id, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p WHERE p.org_id = ANY(%(orgs)s)"
     " AND p.repo = %(name)s AND p.number = %(number)s" + _UNLISTED
@@ -250,13 +234,10 @@ def note(
     at: datetime,
     now: datetime,
     by: UUID | None = None,
-    created: bool = False,
 ) -> bool:
     """Write the row of the pull request `pull` (`owner/name`, number) at `head` for `task` (`NOTE`); `at` is the hub's
-    time of the end of the operation `by`, and `created` says that it created the pull request, so `wg` is the workgroup
-    the CI controller attributes the checks to (`created_wg_id`, `agent_runner.ci.links`). True when the row is new or
-    moved, False when a newer registration holds it. The review records given for the head before the row kept it count
-    from now on where a verdict would count now (`unseen.confirm_outside`)."""
+    time of the end of the operation `by`. True when the row is new or moved, False when a newer registration holds
+    it."""
     params = {
         "id": uuid7(int(now.timestamp() * 1000)),
         "org": org,
@@ -267,16 +248,9 @@ def note(
         "task": task,
         "at": at,
         "by": by,
-        "created": wg if created else None,
         "now": now,
     }
-    row = connection.execute(NOTE, params).fetchone()
-    if row is None:
-        if created:
-            connection.execute(CREATED, params)
-        return False
-    unseen.confirm_outside(connection, row[0], now=now)
-    return True
+    return connection.execute(NOTE, params).fetchone() is not None
 
 
 def kept_by_one(
@@ -300,12 +274,10 @@ def read_of(connection: Any, pull: UUID, operation: UUID | str, *, org: UUID, ta
     return None if row is None else row[0]
 
 
-def seen(connection: Any, pull: UUID, head: str, *, began: datetime, now: datetime) -> list[store.Record]:
+def seen(connection: Any, pull: UUID, head: str, *, began: datetime) -> bool:
     """Take the head a session's read named into the row `pull` (`SEEN`); `began` is the hub's time from before the
-    read (`read_of`). Nothing where `MOVED` does not hold. The review records given for the head the row keeps now that
-    count from now on (`unseen.confirm_outside`)."""
-    moved = connection.execute(SEEN, {"pull": pull, "seen": head, "began": began}).rowcount
-    return unseen.confirm_outside(connection, pull, now=now) if moved else []
+    read (`read_of`). Whether the row moved: not where `MOVED` does not hold."""
+    return bool(connection.execute(SEEN, {"pull": pull, "seen": head, "began": began}).rowcount)
 
 
 class Held(NamedTuple):
@@ -342,10 +314,4 @@ class Held(NamedTuple):
 def held(connection: Any, org: UUID, full_name: str, number: int) -> Held | None:
     """The row of the pull request held to the end of the transaction (`HELD`); None without."""
     row = connection.execute(HELD, (org, full_name.lower(), number)).fetchone()
-    return None if row is None else Held(*row)
-
-
-def held_by_id(connection: Any, pull: UUID) -> Held | None:
-    """`held` by the ID of the row (`HELD_BY_ID`)."""
-    row = connection.execute(HELD_BY_ID, (pull,)).fetchone()
     return None if row is None else Held(*row)

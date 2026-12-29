@@ -10,7 +10,6 @@ Amended by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-ma
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that rule never serves `DFXswiss/agent`, where a heavy suite starts only on a person's order.
 Since [ADR-2852](2852-the-hub-measures-develop-every-night.md) the hub's measuring run starts the heavy test runs of `develop` every night by itself, in test VMs and not on GitHub; no check of a pull request starts one.
 Rule 4 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): on a pull request a heavy suite starts by hand only once every light check of the head is green.
-Amended by [ADR-4405](4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md) for the platform command: it also starts the checks of a pull request outside the core repositories, and an admin's explicit start passes over the missing Review 1 for the checks it orders.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -431,8 +430,8 @@ Until now a check that failed or passed never ran again on its head: only an `er
    The controller's own hold stays, so nothing runs on a head without its Review 1 ([ADR-902](902-no-ci-before-review-1.md)).
 4. A release pull request a task leads takes a rerun only from a workgroup of its tasks, like every other pull request.
    One no task leads has no workgroup at the hub, so the hub takes its rerun from any workgroup of the organization, and the controller decides.
-   The controller takes a rerun only for the workgroup that bears the head's run, which is the repository's for a release rule and else that of the task the head is attributed to, and refuses every other one (`other_workgroup`, since [ADR-4405](4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
-   It also refuses a rerun that names a heavy check without a run on the head under its current definition, whoever asks (`unknown_check`): it knows the runs from its own ledger, never from a status of the head, so a rerun never starts a heavy suite for the first time.
+   The controller takes a rerun only for the workgroup that bears the head's run, which is the repository's for a release rule and else that of the task the head is attributed to, and refuses every other one (`unknown_check`).
+   It also refuses a rerun that names a heavy check without a run on the head under its current definition, whoever asks: it knows the runs from its own ledger, never from a status of the head, so a rerun never starts a heavy suite for the first time.
    A member starts such a check with a plain start.
    So a rerun of a pull request with tasks of two workgroups counts only from the one whose task bears the run.
    An open rerun blocks a second one of the same check only within its workgroup, and the members' starts of the workgroups of a device take turns on its page, so no workgroup holds up another one's.

@@ -12,7 +12,7 @@ from typing import Final, Literal, LiteralString
 RecordKind = Literal["review", "local_ci", "visual_review", "release", "closing", "notice"]
 RECORD_KINDS: Final = ("review", "local_ci", "visual_review", "release", "closing", "notice")
 """The kinds a record is given and answered with: what it replaces of today's comments ("What a record is");
-`hub.pull_record.kind` stores two more (`STORED_KINDS`)."""
+`hub.pull_record.kind` stores one more (`STORED_KINDS`)."""
 HUB_KINDS: Final = ("closing", "notice")
 """The kinds the hub gives itself: no session, no sealed half, facts only as codes. A `notice` may also come from a
 session, with its sealed half (migration `20261223201000_pull_record_codes`)."""
@@ -21,11 +21,7 @@ CARRIED: Final = "carried_review"
 """The stored kind of a review record carried over to a head that only takes the base branch in (ADR-2930) or changes
 only CSV files (ADR-3588), migration `20261226150000_review_carry`: written by `agent_hub.records.store.carry_record`
 alone, answered as a `review` that names the review it comes from (`Record.carried`)."""
-UNSEEN: Final = "unseen_review"
-"""The stored kind of a review record of a head the hub does not keep yet (ADR-4405), migration
-`20261229201500_unseen_review`: answered as a `review` that says so (`Record.unseen`). No statement that decides
-something names it, so it counts for nothing until `agent_hub.records.unseen` writes the `review` beside it."""
-STORED_KINDS: Final = (*RECORD_KINDS, CARRIED, UNSEEN)
+STORED_KINDS: Final = (*RECORD_KINDS, CARRIED)
 """`hub.pull_record.kind`: every stored kind, the order of the CHECK `pull_record_kind_check`."""
 DECIDING: Final[LiteralString] = (
     "x.kind IN ('review', 'carried_review') AND (x.kind = 'review' OR (SELECT true FROM hub.pull_record o"

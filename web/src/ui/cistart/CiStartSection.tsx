@@ -10,8 +10,8 @@
 //   and offers no control.
 // - The newest `SHOWN_HERE` starts of the pull request in the workgroup (a calm overview, ADR-796): their state in
 //   words - as the hub reads an open one also `not_the_head`, `not_open` or `expired` - and the reason of a refused one
-//   (the controller's `unknown_check` or `other_workgroup`), read again on "Read again" and after a new start; "Show
-//   all {n}" with the hub's number leads to the sub-page of every start (`CiStartsAll.tsx`) once the hub holds more.
+//   (the controller's `unknown_check`), read again on "Read again" and after a new start; "Show all {n}" with the hub's
+//   number leads to the sub-page of every start (`CiStartsAll.tsx`) once the hub holds more.
 import { useCallback, useEffect, useId, useState } from 'react';
 import {
   type CiStart,

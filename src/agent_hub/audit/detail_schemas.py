@@ -2014,10 +2014,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],
             "review_record_moved": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
-            "review_record_unseen": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
-            "review_record_confirmed": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
-            ],
             "local_ci_record": [
                 {
                     "type": "string",
@@ -2551,6 +2547,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "finding",
                         "visual_facts",
                         "stale_head",
+                        "head_not_seen",
                         "not_reviewer",
                         "no_change_yet",
                         "review_recorded",
@@ -3328,22 +3325,11 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reason": [
                 {
                     "type": "string",
-                    "enum": [
-                        "not_open",
-                        "not_the_head",
-                        "review1_missing",
-                        "duplicate",
-                        "not_ended",
-                        "unknown_check",
-                        "other_workgroup",
-                    ],
+                    "enum": ["not_open", "not_the_head", "review1_missing", "duplicate", "not_ended", "unknown_check"],
                 },
                 {"type": "null"},
             ],
             "checks": [{"type": "integer", "minimum": 0, "maximum": 20}],
-            "passed_over": [{"type": "string", "enum": ["review1_missing"]}],
-            "by_admin": [{"type": "boolean", "enum": [True]}],
-            "awaits_head": [{"type": "boolean", "enum": [True]}],
         },
         "required": ["event", "state", "reason", "checks"],
     },

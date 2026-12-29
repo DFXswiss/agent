@@ -53,7 +53,7 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import a38_reviews, derive, review_source, rules, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import new_id
-from agent_hub.records import contained, unseen
+from agent_hub.records import contained
 from agent_hub.records.lists import DECIDING
 
 READ_ERRORS = frozenset({"not_installed", "forbidden"})
@@ -715,9 +715,7 @@ def changed_files_of(pull: Pull, before: dict[str, Any] | None) -> dict[str, Any
 def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cause: str, now: datetime) -> Written:
     """One pull request in full (module docstring); `cause` is `read` or `reconcile`. A new pull request or a changed
     title writes the title's task link in the same transaction (`tasks.link_title`); the repository's claim lock is
-    taken before the row's (`tasks.lock_claims`). A new head makes the review records given for it before the hub kept
-    it count where a verdict would count now, by the row and the links as this read leaves them
-    (`agent_hub.records.unseen`, ADR-4405)."""
+    taken before the row's (`tasks.lock_claims`)."""
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=pull.title)
     before = _before(connection, repo, pull.number)
     mergeable, merge_head, merge_base, current, pending = _merge_state(pull, before, now)
@@ -826,9 +824,6 @@ def write_pull(connection: Any, repo: Repo, pull: Pull, context: Context, *, cau
     if not context.records_decide:
         reviews = _write_reviews(connection, repo, pull, reviewed, now, classes=context.classes)
         mark_unlisted(connection, repo, pull.number, [comment.comment_id for comment, _review in reviewed])
-    if before is not None and before["head_sha"] != pull.head_sha:
-        # judged by the row this read just wrote: the review records given for this head before the hub kept it
-        unseen.confirm(connection, repo.id, pull.number, pull.head_sha, decides=context.records_decide, now=now)
     if context.count_contained and contained.moves_count(before, values, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     answered = before is None or any(before[name] != values[name] for name in _COLUMNS if name not in _BUMPS)

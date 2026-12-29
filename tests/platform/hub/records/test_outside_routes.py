@@ -173,7 +173,6 @@ def test_the_records_the_findings_and_the_todos_of_a_pull_request_outside(
         "number": 3,
         "head_sha": SHA_A,
         "task_id": str(pull.task),
-        "wg_id": str(pull.wg),
         "counts": {"open_blockers": 1, "todos_left": 1},
         "created_at": answer["pull"]["created_at"],
         "updated_at": answer["pull"]["updated_at"],

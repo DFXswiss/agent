@@ -1,9 +1,7 @@
-"""The one rule by which a review record counts at the head the hub keeps (ADR-4405).
+"""The one rule by which a review record counts at a head (ADR-4405).
 
-A review record gets its place at a head in two ways: the verdict names the head the hub keeps
-(`agent_hub.operations.review_records`), or it was given before the hub kept that head and the hub takes the head later
-(`agent_hub.records.unseen`). Both ask `refused` here, with what the pull request's row says at that moment, so a
-record the verdict of the same moment would not get stored never counts by the second way either:
+A verdict names the head the hub keeps, or outside the core repositories one its session's proven read moves the row to
+(`agent_hub.operations.review_records`). Both ask `refused` here, with what the pull request's row says at that moment:
 
 1. the task that gives it may give one: a core pull request is linked to it (`not_reviewer`); outside the core
    repositories the row belongs to it or an admin of the organization owns it now (`giver`, `other_task`);
@@ -49,12 +47,11 @@ def refused(*, giver: str | None, unchanged: bool, recorded: Callable[[], bool])
 
 
 def core(connection: Any, pull: Sequence[Any], repo: UUID, number: int, *, head: str, run: int | None) -> str | None:
-    """`refused` for a core pull request, whose row `pull` is as `PULL` reads it (the head first, then the link, the
-    change last). What the row knows of its own head says nothing about another `head`. A record of a kind without runs
-    (`run` None) is never recorded already."""
+    """`refused` for a core pull request at the head it keeps, whose row `pull` is as `PULL` reads it (the head first,
+    then the link, the change last). A record of a kind without runs (`run` None) is never recorded already."""
     return refused(
         giver=None if pull[1] else "not_reviewer",
-        unchanged=pull[0] == head and bool(pull[-1]),
+        unchanged=bool(pull[-1]),
         recorded=lambda: run is not None and store.review_recorded(connection, repo, number, head, run) is not None,
     )
 

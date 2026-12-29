@@ -19,12 +19,11 @@ type Client = Pick<TasksContext, 'client'>;
  *  pull request it keeps (`not_the_head`, `not_open`) or its age (`expired`). */
 export const START_STATES = ['open', 'taken', 'refused', 'not_the_head', 'not_open', 'expired'] as const;
 export type StartState = (typeof START_STATES)[number];
-/** The reasons of a refused start: the hub's at once, the controller's (`unknown_check`, `other_workgroup`) on the stored
- *  start; each has words in de and en (`ci.start.reason.<code>`). */
+/** The reasons of a refused start: the hub's at once, the controller's `unknown_check` on the stored start; each has
+ *  words in de and en (`ci.start.reason.<code>`). */
 export const START_REASONS = [
   'not_open',
   'not_the_head',
-  'other_workgroup',
   'review1_missing',
   'duplicate',
   'unknown_check',

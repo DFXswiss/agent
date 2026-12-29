@@ -73,6 +73,7 @@
         "finding",
         "visual_facts",
         "stale_head",
+        "head_not_seen",
         "not_reviewer",
         "no_change_yet",
         "review_recorded",
@@ -85,7 +86,7 @@
     "review_record_head": {
       "type": "string",
       "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$",
-      "description": "only with review_record stale_head (ADR-4405): the head the hub kept of the pull request when it refused the record; missing on rows written before"
+      "description": "only with review_record stale_head or head_not_seen (ADR-4405): the head the hub kept of the pull request when it refused the record; missing on rows written before"
     },
     "local_ci_record": {
       "type": "string",

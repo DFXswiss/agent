@@ -20,8 +20,6 @@ conditions of its own.
 Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the newest staging head: the release gate starts the heavy suites there (see the addendum at the end).
 Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 11 (the default CI budget) neither a push nor the release gate starts a heavy suite.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): no release of `DFXswiss/agent` needs a heavy run on its head.
-Amended by [ADR-4405](4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md) for the platform CI controller: an admin of the organization starts exactly the checks they order of a head without its Review 1, by an explicit, audited start.
-Every other check of that head, everything that starts by itself, and every start of a session still wait for Review 1.
 In every core repository the release into `main` needs fresh results of the heavy tests, as [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) says.
 Amended narrowly by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision it records with its date): the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that rule never serves `DFXswiss/agent`.

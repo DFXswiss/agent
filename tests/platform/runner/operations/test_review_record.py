@@ -94,35 +94,26 @@ def test_a_reason_names_what_the_hub_named_beside_it() -> None:
     assert error["message"] == record.message("stale_head", {"head_sha": head})
 
 
-def test_a_record_that_does_not_count_yet_names_the_kept_head_and_the_next_step() -> None:
-    """ADR-4405: a record stored for a head the hub does not keep yet comes with `counts` false and the kept head; the
-    pipeline keeps both and the verdict's result says what makes it count. Half of the answer is no decision."""
+def test_a_head_the_hub_has_not_seen_names_the_kept_head_and_the_step_that_works() -> None:
+    """ADR-4405: `head_not_seen` never says that the head is outdated, names the kept one, that nothing was stored and
+    the read after which the same verdict is decided anew; the pipeline's error carries exactly that sentence."""
     head = "b" * 40
-    for beside in ({}, {"decides": True}):
-        answer = {"accepted": True, **beside, "counts": False, "head_sha": head}
-        assert record.parse(answer) == (True, None)
-        assert record.decides(answer) is bool(beside)
-        decided = register.parse_decision({"state": "accepted", "review_record": answer})
-        assert (decided.review_record, decided.record_named) == (True, {"head_sha": head})
-        kept = pipeline._answered(cast(Any, SimpleNamespace(type=TYPE)), decided)
-        assert kept == {"review_record": answer}
-        named = record.result(kept)["review_record"]
-        assert {name: value for name, value in named.items() if name != "message"} == answer
-        assert named["message"].startswith("review_record=not_counted: The record is stored")
-        assert f"keeps the head {head}" in named["message"]
-        assert "wait until five minutes after the last push" in named["message"]
-        assert "read it with github.get_pull_request" in named["message"]
-        assert "give the same verdict once more" in named["message"]
-        assert len(named["message"]) <= 1000
-    for bad in (
-        {"accepted": True, "counts": False},
-        {"accepted": True, "head_sha": head},
-        {"accepted": True, "counts": True, "head_sha": head},
-        {"accepted": True, "counts": False, "head_sha": "b" * 39},
-        {"accepted": True, "counts": False, "head_sha": head, "x": 1},
+    answer = {"refused": "head_not_seen", "head_sha": head}
+    decided = register.parse_decision({"state": "rejected", "error_code": "params_invalid", "review_record": answer})
+    assert (decided.record_refused, decided.record_named) == ("head_not_seen", {"head_sha": head})
+    op = SimpleNamespace(type=TYPE, params={"repo": "invented-org/invented-core", "number": 7}, checked=None)
+    said = str(pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), decided)["message"])
+    assert said == record.message("head_not_seen", {"head_sha": head})
+    for part in (
+        f"keeps the head {head}",
+        "not known to be outdated",
+        "nothing is stored",
+        "github.get_pull_request, at least five minutes after its last push through the platform",
+        "give the same verdict again",
     ):
-        with pytest.raises(ValueError, match="decision"):
-            record.parse(bad)
+        assert part in said, part
+    assert "keeps another head" in record.message("head_not_seen")
+    assert "newer head" not in said
 
 
 def test_a_visual_record_asks_for_the_details_only_of_a_hub_that_takes_them() -> None:

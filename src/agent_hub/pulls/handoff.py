@@ -23,10 +23,8 @@ bounds that read them (`agent_hub.pulls.device_pull`, `agent_hub.supervision.fac
   computed from `hub.core_check`; a new pull request is inserted with the fields the payload lacks at their defaults
   (the reader fills them). A payload without one of these fields writes nothing. A new pull request or a changed
   title also writes the title's task link (`agent_hub.pulls.tasks.link_title`, ADR-1137 section 6), under the
-  repository's claim lock taken before the row's (`tasks.lock_claims`). A new head makes the review records given for it
-  before the hub kept it count, in the same transaction (`agent_hub.records.unseen`, ADR-4405). A payload that takes the
-  pull request out of draft and changes nothing else is noted with the row's `changed_at` before and after it
-  (`Read.readied`, ADR-3487).
+  repository's claim lock taken before the row's (`tasks.lock_claims`). A payload that takes the pull request out of
+  draft and changes nothing else is noted with the row's `changed_at` before and after it (`Read.readied`, ADR-3487).
 - `check_run`, `check_suite`, `status`: one row of `hub.core_check` per run, suite or status context of a head that is
   the head of a pull request or a listed branch, or that the payload names a pull request for; the newer `updated_at`
   wins (a run's completion, else its start). A run or suite the hub already holds is matched by GitHub's ID, so a
@@ -95,8 +93,7 @@ from agent_hub.github_access import IN_EFFECT
 from agent_hub.pulls import derive, linked, tasks, told
 from agent_hub.pulls.queue import QUEUE, DirtyQueue, Key
 from agent_hub.pulls.sync import new_id
-from agent_hub.records import contained, unseen
-from agent_hub.records import store as record_store
+from agent_hub.records import contained
 from agent_hub.sessions.effects import Effects
 from agent_hub.webhooks import store
 from agent_hub.webhooks.deliveries import repo_of
@@ -544,25 +541,9 @@ def write_pull(
         linked = tasks.link_title(
             connection, org_id=repo.org_id, pull=(repo.id, number), title=fields["title"], now=now
         )
-    if old is not None and moved:
-        _confirm(connection, repo, number, fields["head_sha"], now)
     if count_contained and contained.moves_count(old, fields, linked=linked is not None):
         contained.queue_repo(connection, repo.id, now)  # last: after the pull request's row and its links
     return True
-
-
-def _confirm(connection: Any, repo: Repo, number: int, head: str, now: datetime) -> None:
-    """The review records given for `head` before the hub kept it count from now on where a verdict would count now
-    (`agent_hub.records.unseen.confirm`), in the transaction that moved the row to it, by the row and the links as the
-    payload leaves them: it names no number of changed files, so only what the hub knew of the head before can say that
-    it changes nothing. While the records decide in a coordinated repository the review columns follow."""
-    from agent_hub.automerge import review_columns  # noqa: PLC0415 - auto-merge imports the pulls area
-
-    decides = (
-        review_columns.records()
-        and connection.execute(record_store.COORDINATED, (repo.id, repo.org_id)).fetchone() is not None
-    )
-    unseen.confirm(connection, repo.id, number, head, decides=decides, now=now)
 
 
 def _known_head(connection: Any, repo: Repo, head_sha: str) -> bool:

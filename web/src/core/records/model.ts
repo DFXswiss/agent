@@ -181,8 +181,6 @@ export interface ReviewFacts {
   readonly counts: Readonly<Record<FindingClass, number>>;
   /** Of a review carried over; null for a review of the head itself, absent from a hub before ADR-2930. */
   readonly carried?: Carried | null;
-  /** The record was stored for a head the hub did not keep and counts for nothing itself (ADR-4405). */
-  readonly unseen?: true;
 }
 
 /** `hub.pull_record.ci_outcomes`: the result of one job of a local CI record. */
@@ -391,7 +389,6 @@ export const isReviewCarry = (value: unknown): value is ReviewCarry =>
 function isReview(value: unknown): value is ReviewFacts {
   if (!isRecord(value) || !(value.run === 1 || value.run === 2)) return false;
   if (!(value.carried === undefined || value.carried === null || isCarried(value.carried))) return false;
-  if (!(value.unseen === undefined || value.unseen === true)) return false;
   if (!Number.isSafeInteger(value.passes) || (value.passes as number) < 1 || (value.passes as number) > MAX_PASSES)
     return false;
   const models = value.models;

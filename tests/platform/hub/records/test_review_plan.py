@@ -478,13 +478,13 @@ def test_outside_the_reasons_of_the_row(row: Any, reason: str) -> None:
     assert connection.sent == [outside.HELD, *expected]
 
 
-def test_outside_a_head_nobody_reads_is_stored_where_the_verdict_names_it() -> None:
+def test_outside_a_head_nobody_reads_is_refused_at_once_with_the_kept_one() -> None:
     """The switch off, the hub reads no pull request outside the core repositories: no wait could decide the head."""
     connection = Connection({outside.HELD: outside_row("b" * 40, named="b" * 40)})
     decided = decide_outside(connection, facts(HINT), todos=True, held=None)
-    assert (decided.reason, decided.again, decided.moved, decided.unseen) == (None, None, None, "b" * 40)
-    assert decided.record is not None
-    assert decided.record.head == HEAD
+    assert (decided.reason, decided.record, decided.again, decided.moved) == ("head_not_seen", None, None, None)
+    assert decided.kept_head == "b" * 40
+    assert review_records.refusal(decided) == ("rejected", "params_invalid")
 
 
 OUTSIDE_ON = Switches(

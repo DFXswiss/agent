@@ -4713,7 +4713,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   A release into `main` goes the same way beside its approval, and a release merged on GitHub is rolled out by an approval given after the merge ([ADR-1821](adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 16).
   The hub's own merges and those of sessions keep every condition; the limits stand in ADR-3726, "Limits".
   The re-run of workflow runs in every repository, also outside those the hub coordinates, is [ADR-3800](adr/3800-re-run-of-workflow-runs-in-every-repository.md), pull request #3800.
-  Review records at the true head, the record of an admin's task and an admin's start of checks without a Review 1 are [ADR-4405](adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md), pull request #4405.
+  Review records at the true head and the record of an admin's task are [ADR-4405](adr/4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md), pull request #4405.
 
 <a id="e-103"></a>
 

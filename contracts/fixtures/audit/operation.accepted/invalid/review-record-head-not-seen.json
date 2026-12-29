@@ -3,6 +3,5 @@
   "error_code": null,
   "duplicate_of": null,
   "local_check": "passed",
-  "review_record": "accepted",
-  "review_record_unseen": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  "review_record": "head_not_seen"
 }

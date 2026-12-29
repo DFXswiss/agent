@@ -567,11 +567,6 @@ function Review({ org, pull, row }: { readonly org: string; readonly pull: PullR
           {t(`records.review.carried.${review.carried.proof}`, { head: review.carried.head_sha.slice(0, SHORT) })}
         </p>
       )}
-      {review.unseen && (
-        <p className="m-0 text-sm text-gray-700" data-testid="records.review.unseen">
-          {t('records.review.unseen')}
-        </p>
-      )}
       <p className="m-0 font-mono text-xs text-gray-700 [overflow-wrap:anywhere]" data-testid="records.review.models">
         {t('records.review.models', { models: review.models.join(', ') })}
       </p>

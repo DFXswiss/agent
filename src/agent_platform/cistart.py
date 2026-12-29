@@ -23,21 +23,12 @@ calls GitHub and decides nothing (KONZEPT E-58).
   A run without a check to run again is `invalid_argument` `nothing_to_rerun`, an unknown one `run_unknown`; a check
   still open runs on and is left out. `pr ci-start --rerun --check <check>` asks the same for a run whose events
   cannot be read. The hub needs no Review 1 for it.
-- **An admin's start past the review rule** (ADR-4405). `pr ci-start --past-review` starts exactly the checks it orders
-  although the head's Review 1 is missing; the hub takes it from an admin of the organization only, in every workgroup
-  of it, and its audit names the rule passed over. The admin's local agent and hosted orchestrator order it for them; an
-  agent acting as a session does not. A Review 1 the hub finds is passed over by nobody: the start is an ordinary one.
-- **A head the hub does not keep yet** (ADR-4405). The hub stores the start `open` with `awaits_head`; the controller
-  takes it once the hub keeps that head, and it reads `not_the_head` when the hub then keeps another one.
-- **The workgroup.** `--wg`, else the workgroup of the task the hub links to the pull request (as `pr merge` finds it),
-  or, for a pull request in a repository no organization of the user lists, the one its checks are charged to as the
-  hub knows it: that of the session that created it, else that of the row its task keeps (`_outside`); a pull request
-  the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task `ci_start_no_task`.
-- **Refusals.** The hub's refusal comes as it is, with its `reason`: `forbidden` (no write rights and no admin),
-  `mode_needs_instruction` (an agent acting as a session, shown as `ci_start_session`), `not_found` (the pull request
-  is linked to no task of the workgroup) and `conflict` with `not_open`, `other_workgroup`, `review1_missing` or
-  `duplicate`; a start the controller refused shows its reason in `pr ci-starts` (`unknown_check`, `other_workgroup`,
-  the latter with what to do, `ELSEWHERE`).
+- **The workgroup.** `--wg`, else the workgroup of the task the hub links to the pull request (as `pr merge` finds it);
+  a pull request the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task `ci_start_no_task`.
+- **Refusals.** The hub's refusal comes as it is, with its `reason`: `forbidden` (no write rights),
+  `mode_needs_instruction` (an agent acting as a session), `not_found` (the pull request is linked to no task of the
+  workgroup) and `conflict` with `not_open`, `not_the_head`, `review1_missing` or `duplicate`; a start the controller
+  refused shows its reason in `pr ci-starts` (`unknown_check`).
 """
 
 from __future__ import annotations
@@ -62,12 +53,8 @@ CHECK_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,39}")
 """A check name as the comment command reads it (`agent_runner.ci.github.COMMAND`)."""
 CHECKS_MAX = 20
 """The most names one start carries (`agent_hub.cistart.models.CHECKS_MAX`)."""
-CONFLICT_REASONS = ("not_open", "other_workgroup", "review1_missing", "duplicate")
+CONFLICT_REASONS = ("not_open", "not_the_head", "review1_missing", "duplicate")
 """Why the hub refuses a start with `409 conflict` (`agent_hub.cistart.store`)."""
-ELSEWHERE = "other_workgroup"
-"""The reason of a start in another workgroup than the one that bears the head's checks."""
-SESSION = "ci_start_session"
-"""The hub's `mode_needs_instruction` of a start: an agent acting as a session asked."""
 RERUN_WORDS = "ci rerun re-run retry again restart failed aborted jobs check wiederholen erneut neu starten"
 WORDS = "ci checks heavy schwer start starten prüfungen run agent-ci suite"
 
@@ -78,36 +65,15 @@ def enabled(account: Account) -> bool:
     return isinstance(features, dict) and features.get(FEATURE) is True
 
 
-def _outside(account: Account, orgs: list[str], repo: str, number: int) -> str | None:
-    """The workgroup a pull request in a repository no organization of the user lists is started in, from its row
-    (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}/records`); None when none keeps one."""
-    owner, name = repo.lower().split("/")
-    for org in orgs:
-        path = f"/v1/orgs/{segment(org)}/pulls/{segment(owner)}/{segment(name)}/{number}/records?limit=1"
-        try:
-            pull = account.call("GET", path).get("pull")
-        except PlatformError as error:
-            if error.fields.get("status") == 404:
-                continue
-            raise
-        if isinstance(pull, dict):
-            found = pull.get("wg_id")  # an older hub names only the task
-            return found if isinstance(found, str) else str(sessions.task_row(account, str(pull["task_id"]))["wg_id"])
-    return None
-
-
 def _workgroup(account: Account, repo: str, number: int, wg: str | None) -> str:
     """`--wg`, else the workgroup of the pull request's task as the hub keeps it (module docstring)."""
     if wg is not None:
         return str(uuid_argument(wg))
-    hub, orgs = Hub(account), prmerge._orgs(account, None)
-    org = prmerge._org_of(hub, orgs, repo)
+    hub = Hub(account)
+    org = prmerge._org_of(hub, prmerge._orgs(account, None), repo)
     row = None if org is None else hub.row(org, repo, number)
     if row is None:
-        place = _outside(account, orgs, repo, number) if org is None else None
-        if place is None:
-            raise PlatformError("hub_refused", reason="ci_start_not_kept")
-        return place
+        raise PlatformError("hub_refused", reason="ci_start_not_kept")
     task = prmerge._task_of(row)
     if task is None:
         raise PlatformError("hub_refused", reason="ci_start_no_task")
@@ -115,25 +81,15 @@ def _workgroup(account: Account, repo: str, number: int, wg: str | None) -> str:
 
 
 def refusal(error: PlatformError) -> PlatformError:
-    """The hub's `409 conflict` of a start with its `reason`, and its refusal of a session (`SESSION`, module
-    docstring); any other refusal as it came."""
+    """The hub's `409 conflict` of a start with its `reason` (module docstring); any other refusal as it came."""
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
-    if code == "mode_needs_instruction":
-        reason = SESSION
-    elif code != "conflict" or reason not in CONFLICT_REASONS:
-        return error
-    return PlatformError("hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason)
+    if code == "conflict" and reason in CONFLICT_REASONS:
+        return PlatformError("hub_refused", hub_error=code, status=error.fields.get("status"), reason=reason)
+    return error
 
 
 def ci_start(
-    account: Account,
-    ref: str,
-    *,
-    head: str,
-    checks: list[str],
-    wg: str | None,
-    rerun: bool = False,
-    past_review: bool = False,
+    account: Account, ref: str, *, head: str, checks: list[str], wg: str | None, rerun: bool = False
 ) -> dict[str, Any]:
     """`pr ci-start` (module docstring): the stored start as the hub answered it."""
     if not enabled(account):
@@ -146,25 +102,19 @@ def ci_start(
         raise PlatformError("invalid_argument", reason="check")
     if rerun and not names:
         raise PlatformError("invalid_argument", reason="check")
-    if rerun and past_review:  # a rerun needs no Review 1
-        raise PlatformError("invalid_argument", reason="past_review")
     place = _workgroup(account, repo, number, wg)
     body: dict[str, Any] = {"repo": repo.lower(), "number": number, "head_sha": head, "checks": names}
     if rerun:
         body["rerun"] = True  # an older hub refuses the field instead of starting something else
-    if past_review:
-        body["past_review"] = True  # an older hub refuses this one as well
     try:
         start = account.call("POST", f"/v1/workgroups/{segment(place)}/ci-starts", body)
     except PlatformError as error:
         raise refusal(error) from None
     shown = f"{repo}#{number}"
-    waits = "once the hub keeps this head" if start.get("awaits_head") is True else "on its next poll"
     lines = [
         f"{start.get('state')}: {shown} {head[:12]} checks={','.join(names) or 'every heavy check'}"
-        + (" rerun" if rerun else "")
-        + (" past the missing Review 1" if start.get("past_review") is True else ""),
-        f"  > the CI controller takes it {waits}: pr ci-starts {shown}",
+        + (" rerun" if rerun else ""),
+        "  > the CI controller takes it on its next poll: pr ci-starts " + shown,
     ]
     return {"pull": shown, "wg_id": place, "start": start, "lines": lines}
 
@@ -199,8 +149,7 @@ def _line(item: dict[str, Any]) -> str:
     names = ",".join(str(name) for name in checks) if isinstance(checks, list) else ""
     reason = item.get("reason")
     shown = f"{item.get('state')}: {str(item.get('head_sha'))[:12]} checks={names or 'heavy'}"
-    shown += "".join(f" {flag}" for flag in ("rerun", "past_review", "awaits_head") if item.get(flag) is True)
-    return shown + (f" reason={reason}" if reason else "")
+    return shown + (" rerun" if item.get("rerun") is True else "") + (f" reason={reason}" if reason else "")
 
 
 def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None = None) -> dict[str, Any]:
@@ -217,11 +166,6 @@ def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None 
     if isinstance(listed, list):
         starts = [item for item in listed if isinstance(item, dict)]
     lines = [_line(item) for item in starts]
-    if any(item.get("reason") == ELSEWHERE for item in starts):
-        lines.append(
-            "  > other_workgroup: the checks are borne by the workgroup whose session created the pull request; start"
-            f" them there: pr ci-start {repo}#{number} --head <sha> --wg <wg_id>"
-        )
     cut = found.get("cut") is True
     following = str(starts[-1].get("id")) if cut and starts else None
     if following is not None:  # the workgroup it read, given or resolved, so the next page reads the same list
@@ -230,8 +174,7 @@ def ci_starts(account: Account, ref: str, *, wg: str | None, before: str | None 
 
 
 def _start(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    asked = {"rerun": args.rerun, "past_review": args.past_review}
-    return ci_start(account, args.pull, head=args.head, checks=args.check or [], wg=args.wg, **asked)
+    return ci_start(account, args.pull, head=args.head, checks=args.check or [], wg=args.wg, rerun=args.rerun)
 
 
 def _rerun(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -249,8 +192,8 @@ def register(tree: Tree) -> None:
         "ci-start",
         _start,
         "start the checks of exactly this head (every heavy one, or each --check) as the comment /agent-ci run does;"
-        " the hub checks write rights, the open pull request, its head and the head's Review 1 (only while"
-        " ci_start_action is on)",
+        " the hub checks write rights, the head, the open pull request and its Review 1 (only while ci_start_action is"
+        " on)",
         writes=True,
         example="agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>",
         words=WORDS,
@@ -266,11 +209,6 @@ def register(tree: Tree) -> None:
         "--rerun",
         action="store_true",
         help="run each --check again on this head whatever its end was (no Review 1 needed)",
-    )
-    start.add_argument(
-        "--past-review",
-        action="store_true",
-        help="start them although the head's Review 1 is missing (an admin of the organization only; audited)",
     )
     listed = tree.command(
         group,

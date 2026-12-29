@@ -1283,7 +1283,7 @@ In a listed, coordinated core repository that Review 1 is the record of `review.
 In a repository the organization does not list, it is that record too once the hub keeps the pull request, because a task created, pushed to or rebased it through the platform.
 A session of that task, or of a task that belongs to an admin of the organization, gives a record that counts there; a verdict of any other task stores none (`other_task`), and a review comment does not take its place.
 Where the hub keeps no such pull request (`not_core`), it is the defect-free Review 1 comment of the head.
-A record whose verdict answers `counts: false` counts once the hub keeps its head (ADR-4405).
+A verdict refused `head_not_seen` stored nothing: the hub keeps another head and has not seen the verdict's yet, so the pull request is read again and the same verdict given again (ADR-4405).
 The one exception are the CI checks of the release
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold.
@@ -1440,27 +1440,18 @@ agent-platform pr merge --all --repo <owner>/<name>                 # every open
 
 **Start heavy checks** (docs/platform/pull-request-records.md, "The comments end"): `pr ci-start` starts the checks of exactly one head as the comment `/agent-ci run <head sha> [<check> ...]` does - every heavy check of the base's `.agent/ci.json`, or each `--check`, light or heavy.
 It exists only while the hub has the switch `ci_start_action` on; otherwise the command ends `hub_refused` with `ci_start_action_off`, and the comment is the only way.
-The hub checks write rights, that the pull request is open and that the head's Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `other_workgroup`, `review1_missing`, `duplicate`).
-Name the head GitHub shows: a start of a head the hub does not keep yet is stored with `awaits_head`, and its checks start once the hub keeps that head.
-It serves a pull request outside the core repositories as well, once a task created it, pushed to it or rebased it through the platform; the workgroup is found without `--wg`.
-There every start is given in the workgroup that bears the head's checks, the one whose session created the pull request.
-Another one is refused `other_workgroup`, by the hub or later by the controller (`pr ci-starts`): start it again with `--wg` of that workgroup.
-An admin of the organization starts checks in each of its workgroups that is not archived, and with `--past-review` also those of a head without its Review 1.
-That starts the ordered checks alone, for the workgroup that bears the head's run: every other check still waits for the review.
-The hub audits it as passed over, and the review stays missing for Ready and the merge.
-Use `--past-review` only when your user orders exactly that; their local agent and their hosted orchestrator may, an agent acting as a session may not.
+The hub checks write rights, that the head is the current head of the open pull request and that its Review 1 counts no defect, stores the start and answers at once; refusals come with their reason (`not_open`, `not_the_head`, `review1_missing`, `duplicate`).
 The head of a release pull request (`develop` -> `staging`, `staging` -> `main`) gets no Review 1 and needs none here.
 The CI controller takes the start on its next poll, at most once.
 A check that ended runs again by a plain start only when its status is `error` (also a cancelled one), or as a heavy check `failure` (after a restart of the controller a heavy one whatever its end).
 Every other ended one needs `--rerun`, else the start is `taken` and nothing runs.
-`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over or never was the head, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`, `other_workgroup`).
+`pr ci-starts` shows one page of the starts, newest first, with their state - `not_the_head`, `not_open` or `expired` when the head was pushed over, the pull request closed or no controller took it within an hour - and, for a start the controller refused, the reason (`unknown_check`).
 `--before` with the page's `next` shows older ones.
-Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`ci_start_session`).
+Start heavy checks only on your user's explicit order: an agent acting as a session is refused (`mode_needs_instruction`).
 Start them only once every light check of the head is green (ADR-3478); the hub does not check it.
 
 ```
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --check <check>  # start the named checks of exactly that head (no --check: every heavy check); --wg <wg_id>
-agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --past-review    # an admin's start past the missing Review 1 of that head
 agent-platform pr ci-start <owner>/<name>#<n> --head <sha> --rerun --check <check>  # run an ended check again whatever its end was (task ci-rerun reads the names from the run)
 agent-platform pr ci-starts <owner>/<name>#<n>                              # one page of the starts with their state and reason; --before <start> for older ones
 ```

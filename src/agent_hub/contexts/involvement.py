@@ -378,7 +378,6 @@ def _pull_rows(
             at=at,
             now=now,
             by=UUID(operation_id),
-            created=role == "created",
         )
         return False
     if head is None or (listed and core):

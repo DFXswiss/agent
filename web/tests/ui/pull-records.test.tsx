@@ -200,20 +200,6 @@ describe('the records of the head', () => {
     }
   });
 
-  it('says of a record of a head the hub did not know that it does not count itself (ADR-4405)', async () => {
-    const t = await taskWorld();
-    const record = reviewRecord(R1, 1, {});
-    t.client.on(PULL_ROUTE(t), () =>
-      pullAnswer({
-        head_records: [{ ...record, review: { ...record.review, unseen: true } }],
-        counts: counts(0, 0),
-      }),
-    );
-    features(t, { pull_records: true });
-    show(t);
-    expect(await screen.findByTestId('records.review.unseen')).toHaveTextContent('this entry itself does not count');
-  });
-
   it('says that the platform keeps no records of a pull request the hub has no row of', async () => {
     const t = await taskWorld();
     features(t, { pull_records: true });
