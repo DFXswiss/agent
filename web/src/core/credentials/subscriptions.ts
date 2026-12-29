@@ -1118,7 +1118,11 @@ async function changeOnce(
   // sealed with a name for the mark a chosen use ends, no choice of the user
   const marked = org === undefined && (answer as Record<string, unknown>).primary !== false;
   if (released && marked && isUseOf(body.use, userId)) delete body.use;
+  const before = isUse(body.use) ? body.use.orgs : [];
   const login = loginOf(body);
+  // a write of the use ends the mark of the own sessions, so the record first gets the use the mark stands for:
+  // the edit changes that one, and the own sessions end only by it
+  if (released && org === undefined && (answer as Record<string, unknown>).primary === true) body.use = soleUse(userId);
   edit(body, provider, primary);
   // an edit the provider's contract does not allow is never sealed
   if (!isBodyOf(provider, body)) refuse('invalid_argument');
@@ -1128,7 +1132,6 @@ async function changeOnce(
     body.use = soleUse(userId);
   }
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
-  const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address
   // from the same step, and a use that is set again also stores it for the ones it was released to before
   // - the user itself, the use for the own sessions, is no organization
@@ -1276,8 +1279,9 @@ export class UseChanged extends RequestError {
  *  the person left alone stays as another device set it meanwhile. "Only measure" with a release the person has not seen
  *  is refused (`UseChanged`): neither withdrawing it unseen nor leaving it would be what was chosen. A choice both sides
  *  changed is the same one on both, as each is only on or off. Nothing allowed is sealed as the empty use (as the tool's
- *  `subscriptions use --measure`): a record without any use would serve the organization it moves to. Returns the use the
- *  record then holds. */
+ *  `subscriptions use --measure`): a record without any use would serve the organization it moves to. The record that
+ *  serves the own sessions without a use holds the one that names the person (`servesOwn`): it stays beside what is
+ *  added, and "only measure" is refused unless it was seen. Returns the use the record then holds. */
 export async function setSubscriptionUse(
   context: RequestsContext,
   id: string,

@@ -965,7 +965,9 @@ Two people with one subscription each could therefore not lend it, while a secon
    Only this write of the owner ends the mark, with a use the owner sealed in the record: the hub still cannot make a subscription serve anybody its owner did not choose.
 2. From then on it is a record like every other one: it serves the sessions its use releases it for, the owner's own ones there included, and is measured, limited and renewed by its ID.
    These are the sessions of the organizations the use names, with the pool of an operator those of the organizations the pool serves, and those of an admin's private organization while [ADR-1907](1907-an-admins-private-organization-uses-the-organizations-accesses.md) is switched on.
-   A session of the owner anywhere else no longer runs on it; the web says so before the owner chooses.
+   A person's hosted orchestrator is served there as well: its main session in the person's private organization runs on the subscriptions of the first organization by ID in which the person is an active member, its device acts and a verified record can be opened ([ADR-320](320-hosted-orchestrator.md), `agent_hub.models.access.pool_org`).
+   It needs neither an admin role nor ADR-1907, and it uses the person's own access only where no organization serves it.
+   A session of the owner anywhere else no longer runs on it, unless the use names the own sessions as well (section "Built: the own sessions as a use").
    A repeat of the stored bytes seals no use, so it is `409 version_conflict` while the record has its mark.
    The web saves a release only with at least one place chosen; to serve nobody is the choice "only measure".
    The empty use ("only measure") serves nobody.
@@ -1015,6 +1017,7 @@ A person with several subscriptions could not say that a second one serves the o
 1. The own sessions are a use like an organization: the sealed `use.orgs` of a person's record names the person itself, exactly as the use of an organization's record names that organization, and the hub's mirror (`hub.subscription_use`) does the same.
    Any number of a person's records of either program can have it, beside organizations and the pool; no migration and no new form of the record is needed.
 2. Such a record serves every session of its owner, in whatever organization, and nobody else's: no reading of the rule for organizations asks for a person's ID, and `agent_hub.subscriptions.shared.own_used` reads the owner's records alone.
+   The hosted orchestrator is the exception it is for the marked record: while an organization serves it, it runs on that organization's subscriptions, and only without one on the person's own (`agent_hub.models.access.pooled`).
    The check for a doubled account takes the person's ID for no organization (`agent_hub.subscriptions.accounts`).
 3. `PUT /v1/subscriptions/{id}` takes `use.own` true with the write that adds this use.
    `400 request_invalid` at `/use/own` answers it without the owner in `orgs` or for a record of an organization.
@@ -1029,8 +1032,12 @@ A person with several subscriptions could not say that a second one serves the o
    A session served by the central relay needs the announcement of every central executor that may serve it.
    The runner checks what it checks for an organization: the row names the owner, and the sealed use of a record of exactly that person does (`agent_runner.model.operator.own`).
    A record without a sealed use never serves the own sessions.
-7. The web says `use.own` true with the write that gives the use again to a record that lost it, and on no other one.
-   What the clients show and keep, and what ends with a move to an organization, the section above says.
+7. The web and the agent tool name such a use the own sessions and never list the person among the organizations.
+   The form "Use" offers it as a place of every own subscription, and the tool as `use --own`; for the marked record both start from the own sessions as chosen, so its owner adds an organization without losing them.
+   A write of the use gives them to the marked record before what the person changed is written onto it, as such a write ends the mark.
+   Only the person's own choice ends it: in the web the box or "Only measure", in the tool `--no-own` or `--measure`.
+   In the tool only `use --own` gives it: the person's own ID as an organization of `use`, `add` or `add-many` stays refused.
+   What ends with a move to an organization, the section above says.
 8. The placement counts these records as own ones on the devices that open them (`agent_hub.scheduler.reach`), and on every other device judges the session as before.
    They bar the organizations' subscriptions there also where the marked record gives way to one of its account, and the paid DFX access like the marked one.
 9. The marked record and the others ask one thing of the sealed use: it names the owner.
@@ -1044,7 +1051,7 @@ Only a client older than those of the section above shows the person as an organ
 
 This closes "the own sessions as a use of any number of records", which the section "Built: every subscription of a person takes a use (2026-12-28)" names as still open.
 
-Still open here: the choice in the web form "Use" and in the agent tool; the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
+Still open here: the reviewer's and the agent's choice of a program, which still ask for the marked record alone.
 
 ### Built: one list and one shape
 
@@ -1372,7 +1379,8 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    The first name or note of a primary record of either program therefore seals the use that names the owner alone, in the body and not in the request, where it would end the mark.
    The agent tool, the web and the login on the device do it only when the record had no name, note or use before; one that had is not given the permission, since it may be measured only.
    The web's own store of a pasted login of the second program, which the person makes for the own sessions, seals it with the name it keeps as well.
-   A choice of the use ends that permission together with the mark.
+   That permission is no use the hub knows, so a first choice of the use starts from the own sessions like that of a record without a name.
+   The mark ends then; the own sessions stay a use of the record until the person ends them (section "Built: the own sessions as a use", point 7).
    Without a use a record of the first program with a name or a note is refused: a further one whose owner has not chosen its use looks the same, and no primary one with a name is older than this decision.
    One of the second program without a use still serves, because primary ones with a name and without a use are in use; this difference ends when no such record is left.
    Such a record is still measured and renewed; its owner chooses its use again, which makes it a further one, and logs in anew for the own sessions.
