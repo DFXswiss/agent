@@ -145,6 +145,7 @@ COUNTS: dict[str, int] = {
     "subagent_siblings": 30,
     "live_sessions": 20,
     "community_messages": 2_000,
+    "community_mutes": 120,
     "pr_links": 1_000,
     "task_links": 1_000,
     "log_queries": 500,
@@ -268,7 +269,9 @@ timeline shows (ten) and more than one page of its full list `/o/:org/topics/:to
 `credits`: the credit entries of the volume org, more than one page of 50; its usage covers the 30 days of the billing
 page for `value_people` members (`Seeder.billing`).
 `founder_passkeys`: the sign-in passkeys of the founder, more than the ten of the member's dialog.
-`ended_agents`, `push_devices`: the ended agents and the push devices of the joined user (`Seeder.own_devices`)."""
+`ended_agents`, `push_devices`: the ended agents and the push devices of the joined user (`Seeder.own_devices`).
+`community_mutes`: the members muted in the community, more than one page of 100 of their list `/community/mutes`, which
+a moderator alone reads (`web/e2e/volume/community.spec.ts` gives the browser user that role for its visit)."""
 READ_CORE_SECONDS = 60.0
 """How often the core repository of `core_pulls` is marked read again (`Seeder.read_core`), the reader's interval."""
 FLEET_ONLINE = 3
@@ -838,7 +841,7 @@ class Seeder:
         lap("children, watchers, work logs, topics, automation rules and to-dos")
         self.platform_invites(counts["platform_invites"])
         lap("platform invites")
-        self.community(founder, counts["community_messages"])
+        self.community(founder, counts["community_messages"], members[: counts["community_mutes"]])
         lap("community")
         return {
             "org": org.id,
@@ -2724,10 +2727,11 @@ class Seeder:
         for part in chunks(bodies, 500):
             self.director.append(*part)
 
-    def community(self, founder: Actor, count: int) -> None:
-        """`count` community messages of the founder over the last 20 days, sealed under the community key.
+    def community(self, founder: Actor, count: int, muted: Sequence[Actor] = ()) -> None:
+        """`count` community messages of the founder over the last 20 days, sealed under the community key, and the
+        members `muted`.
 
-        The lane of a volume project has no other community member (decisions/HOT-21.md): the founder creates epoch 1
+        No other member of a lane holds the key (decisions/HOT-21.md; `community_mutes`): the founder creates epoch 1
         with its self-wrap (14-community.md section 4.2, the first member) and holds the key, so it hands the key to
         the browser users of the volume project when they first open the community (`serve_community`).
         """
@@ -2762,6 +2766,17 @@ class Seeder:
             with self.pool.connection() as connection, connection.transaction():
                 for at, message in part:
                     community_store.post(connection, user, message, at)
+        self.community_mutes(founder, muted)
+
+    def community_mutes(self, founder: Actor, members: Sequence[Actor]) -> None:
+        """The members `members` join the community and are muted by the founder, one an hour up to now; they hold no
+        key and write nothing, so the founder stays the only one who hands the key out."""
+        start = now() - timedelta(hours=len(members))
+        with self.pool.connection() as connection, connection.transaction():
+            for index, member in enumerate(members):
+                at = start + timedelta(hours=index)
+                community_store.join(connection, UUID(member.id), at)
+                community_store.set_mute(connection, UUID(founder.id), UUID(member.id), True, at)
 
     # --- the founder as community key holder ---
 
