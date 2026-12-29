@@ -17,7 +17,7 @@ So the figures of a list are those of the last pass, at most about `SECONDS` old
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -38,7 +38,10 @@ BATCH = 25
 """The most tasks of one statement."""
 ENTITIES = 25
 """The most sessions and work VMs with live rollups of one statement: each has one rollup per five minutes since the
-fold cursor, which stands about the raw retention (7 h) behind. With both bounds a batch takes some 10 ms (#4196)."""
+fold cursor, which stands about the raw retention (7 h) behind. With these bounds a batch takes some 10 ms (#4196)."""
+SESSIONS = 250
+"""The most sessions of the tasks of one statement, a task with more of them alone: each session brings its usage, its
+totals and its reservations. 25 tasks of 200 sessions each took over 400 ms in one statement."""
 WALK = 1000
 """The tasks a pass takes of the walk."""
 
@@ -128,8 +131,8 @@ _REFRESH = f"WITH {_LIVE}, now_is AS MATERIALIZED ({_NOW}){_KEEP}"
 _PART = (
     f"WITH {_LIVE} SELECT (SELECT l.cpu FROM live l), (SELECT l.mem FROM live l), (SELECT e.amount FROM live_egress e)"
 )
-"""The live sums of some entities of one task. Every row of `live` and `live_egress` belongs to one entity, so the sums
-and peaks of the parts add up to those of the task."""
+"""The live sums of some entities of one task. Every rollup belongs to one entity and the egress is rounded per entity,
+so the sums of the parts add up to those of the task, and its memory peak is the largest of theirs."""
 _WHOLE = (
     "WITH live AS (SELECT %(task)s::uuid AS task_id, %(cpu)s::float8 AS cpu, %(mem)s::bigint AS mem),"
     f" live_egress AS (SELECT %(task)s::uuid AS task_id, %(amount)s::numeric AS amount) {_NOW}"
@@ -139,6 +142,7 @@ _KEEP_ONE = (
     f"WITH now_is AS (SELECT %s::uuid AS id, {', '.join(f'%s::bigint AS {column}' for column in KEPT.values())}){_KEEP}"
 )
 """Keep the figures `_WHOLE` answered."""
+_SESSIONS_OF = "SELECT s.task_id, count(*) FROM hub.session s WHERE s.task_id = ANY(%s) GROUP BY s.task_id"
 _AT_WORK = (
     "SELECT s.task_id FROM hub.session s WHERE s.ended_at IS NULL"
     " UNION SELECT s.task_id FROM hub.wg w JOIN hub.session s ON s.wg_id = w.id AND s.ended_at >= %s"
@@ -173,17 +177,25 @@ def live_entities(connection: Connection) -> Live:
     return found
 
 
-def _batches(tasks: Sequence[UUID], live: Live) -> Iterator[list[UUID]]:
-    """The tasks in batches of at most `BATCH` tasks and `ENTITIES` live entities, a task with more of them alone."""
+def _sessions(connection: Connection, tasks: Sequence[UUID]) -> dict[UUID, int]:
+    """The number of sessions of each of the tasks that has one, on the index `session_task`."""
+    with connection.transaction():
+        _no_jit(connection)
+        return dict(connection.execute(_SESSIONS_OF, (list(tasks),), prepare=False).fetchall())
+
+
+def _batches(tasks: Sequence[UUID], live: Live, sessions: Mapping[UUID, int]) -> Iterator[list[UUID]]:
+    """The tasks in batches of at most `BATCH` tasks, `ENTITIES` live entities and `SESSIONS` sessions, a task with more
+    of them alone."""
     batch: list[UUID] = []
-    held = 0
+    entities = rows = 0
     for task in tasks:
-        entities = len(live.get(task, ()))
-        if batch and (len(batch) == BATCH or held + entities > ENTITIES):
+        its_entities, its_rows = len(live.get(task, ())), sessions.get(task, 0)
+        if batch and (len(batch) == BATCH or entities + its_entities > ENTITIES or rows + its_rows > SESSIONS):
             yield batch
-            batch, held = [], 0
+            batch, entities, rows = [], 0, 0
         batch.append(task)
-        held += entities
+        entities, rows = entities + its_entities, rows + its_rows
     if batch:
         yield batch
 
@@ -195,7 +207,8 @@ def _named(entities: Sequence[tuple[str, str, UUID]]) -> dict[str, list[Any]]:
 
 def _refresh_large(connection: Connection, task: UUID, entities: Sequence[tuple[str, str, UUID]], now: datetime) -> int:
     """Compute and keep the figures of one task with more than `ENTITIES` live entities; the number of changed rows.
-    Its live sums are read in parts of `ENTITIES`, so no statement grows with the task. All reads see one snapshot: a
+    Its live sums are read in parts of `ENTITIES`, so no statement grows with the live entities; the one over its stored
+    rows (`_WHOLE`) still grows with its sessions, to 26 ms warm at 5,000 of them. All reads see one snapshot: a
     fold that commits meanwhile is wholly in the stored totals or wholly in the parts. The write follows in a
     transaction of its own, because a row changed since the snapshot would refuse it there."""
     with connection.transaction():
@@ -230,7 +243,7 @@ def refresh(connection: Connection, tasks: Sequence[UUID], now: datetime) -> int
     for."""
     live = live_entities(connection)
     changed = 0
-    for batch in _batches(tasks, live):
+    for batch in _batches(tasks, live, _sessions(connection, tasks)):
         entities = [(kind, entity, task) for task in batch for kind, entity in live.get(task, ())]
         if len(entities) > ENTITIES:
             changed += _refresh_large(connection, batch[0], entities, now)
