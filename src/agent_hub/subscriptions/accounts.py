@@ -24,7 +24,8 @@ a sealed record still holds a login, and a record that was logged out keeps its 
 which no device measures any more. So it blocks nobody's own login of that account, whichever program it is of. After a
 write that may have changed the login the record counts again with the next measurement of the new version, which the
 device takes at once; from an older runner, which does not name the copy it read, with the next one at least `SETTLED`
-later. Until then an own login stored before is no duplicate either. A renewal by a device, a transfer
+later. That wait is one of the records above alone, of either program: a person's primary record knows none, and there
+the naming of its upload stays (`NAME`). Until then an own login stored before is no duplicate either. A renewal by a device, a transfer
 (`login_renewed`) and a key rotation (`logins_kept`) keep the login and carry the naming on.
 
 - `refuse_duplicate(connection, user, ref, kind)`: `409 subscription_duplicate_account` when `ref` is an organization's
@@ -37,8 +38,8 @@ later. Until then an own login stored before is no duplicate either. A renewal b
 - `duplicate_owners(connection, owners, kind)`: the owners among `owners` (all owners when None) whose primary record is
   a duplicate.
 - `substitutes(owner, kind)`: the records that make the owner's own one a duplicate. Whoever gives a session its access
-  skips a duplicate only for one of them that is verified and that the session's device opens
-  (`agent_hub.subscriptions.opening`).
+  skips a duplicate only for one of them that serves the session's organization, that is verified and that the
+  session's device opens (`agent_hub.subscriptions.opening`).
 - `same(connection, owner, ref, kind)`: an upload of the owner's primary record is a login of the account its current
   version was named with - the upload of that version named `ref` and no measurement of another account replaced
   the naming since; never for an upload that names no account, and never by a measured naming alone. A new version
@@ -66,9 +67,11 @@ FIRST = walk_kinds()[0]
 """The kind a caller means that names none: the one the walk of the access decision reads."""
 
 SETTLED = "interval '1 minute'"
-"""How long after a new version of a record a reading that does not name the copy it read (an older runner) may still
-come from the token of the former one: a device reads the changed record at its next pass, every 30 seconds. Such a
-reading names no account of the new version (`NAME`)."""
+"""How long after a new version of a record that can be an organization's subscription (`RELEASABLE`, of either kind) a
+reading that does not name the copy it read (an older runner) may still come from the token of the former one: a device
+reads the changed record at its next pass, every 30 seconds. Such a reading names no account of the new version
+(`NAME`). A first version has no former token, and a person's primary record is no organization's subscription: a
+reading of either counts at once."""
 NAMED_NOW = "(hc.version = 1 OR h.seen_at >= hc.updated_at)"
 """SQL over a naming `h` of the record `hc`: it names the login of the record's current version. A first version was
 never logged out, so every naming is of its login, also one by a device whose clock is behind the hub's."""
@@ -76,6 +79,14 @@ never logged out, so every naming is of its login, also one by a device whose cl
 # a subscription of the kind naming the account that the one rule releases for an organization of the user (module
 # docstring): its mirrored use lists an organization the user and its owner are both active members of. A primary record
 # is an organization's here (`RELEASABLE`)
+_SHARED_ORGS = (
+    " FROM jsonb_array_elements_text(u.orgs) o(value) WHERE "
+    + OWNER_IN_ORG.format(owner="{user}", org="o.value")
+    + " AND "
+    + OWNER_IN_ORG.format(owner="hc.owner_id", org="o.value")
+)
+"""SQL over a use `u` of the record `hc`: the organizations it names that `{user}` and the record's owner are both
+active members of."""
 _HOLDING = (
     " FROM hub.subscription_account h"
     " JOIN hub.credential hc ON hc.id = h.credential_id AND hc.kind = %(kind)s AND "
@@ -83,10 +94,8 @@ _HOLDING = (
     + " JOIN hub.subscription_use u ON u.credential_id = h.credential_id"
     " WHERE h.account_ref = {ref} AND "
     + NAMED_NOW
-    + " AND EXISTS (SELECT 1 FROM jsonb_array_elements_text(u.orgs) o(value) WHERE "
-    + OWNER_IN_ORG.format(owner="{user}", org="o.value")
-    + " AND "
-    + OWNER_IN_ORG.format(owner="hc.owner_id", org="o.value")
+    + " AND EXISTS (SELECT 1"
+    + _SHARED_ORGS
     + ")"
 )
 HOLDS = f"SELECT EXISTS (SELECT 1{_HOLDING.format(ref='%(ref)s', user='%(user)s')})"
@@ -97,14 +106,15 @@ DUPLICATES = (
     f" AND EXISTS (SELECT 1{_HOLDING.format(ref='p.account_ref', user='p.owner_id')}) ORDER BY p.owner_id"
 )
 SUBSTITUTES = (
-    "SELECT s.id, s.owner_id, s.owner_kind, s.is_primary FROM hub.subscription_account p"
+    "SELECT s.id, s.owner_id, s.owner_kind, s.is_primary, s.orgs FROM hub.subscription_account p"
     " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = %(kind)s AND c.is_primary AND c.owner_kind = 'user'"
-    " CROSS JOIN LATERAL (SELECT hc.id, hc.owner_id, hc.owner_kind, hc.is_primary"
+    " CROSS JOIN LATERAL (SELECT hc.id, hc.owner_id, hc.owner_kind, hc.is_primary,"
+    f" ARRAY(SELECT o.value{_SHARED_ORGS.format(user='p.owner_id')} ORDER BY o.value) AS orgs"
     f"{_HOLDING.format(ref='p.account_ref', user='p.owner_id')}) s"
     " WHERE p.account_ref IS NOT NULL AND p.owner_id = %(owner)s ORDER BY s.id"
 )
-"""The records that make the owner's primary one a duplicate (`DUPLICATES`), each with its owner, that one's kind and
-its primary mark (`substitutes`)."""
+"""The records that make the owner's primary one a duplicate (`DUPLICATES`), each with its owner, that one's kind,
+its primary mark and the organizations whose sessions it serves by name (`substitutes`)."""
 NAME = (
     "INSERT INTO hub.subscription_account (credential_id, owner_id, account_ref, seen_at, source)"
     " SELECT c.id, c.owner_id, %(ref)s,"

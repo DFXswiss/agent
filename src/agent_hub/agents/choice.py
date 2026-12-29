@@ -704,7 +704,9 @@ class Shared:
 
 def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mapping[str, UUID], given: Shared) -> Choice:
     """The program of the subscription a task takes (module docstring): the own ones are judged first, and the
-    organization's are read only when the crossing rules let them serve the owner."""
+    organization's are read only when the crossing rules let them serve the owner - while an own one bars them, on the
+    devices alone where every own one gives way (`_given_up`) and only once no own one is free, as the reviewer's
+    request (`review_child._access`) and the placement (`reach.Subscriptions.given_up`) judge them."""
     _in_turn(connection, asked)
     models = _models(connection, asked, facts)
     held = _own(connection, asked, own, given.seen)
@@ -714,9 +716,14 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
     rules = access.Settings(own_to_dfx=facts.crossing)
     barred = access.barred(rules, own=any(found.item.reason != REFUSED for found in mine), pool_used_up=False)
     theirs: list[Judged] = []
+    best = _best(mine)
     if access.OPERATOR not in barred:
         theirs = _organization(connection, asked, given, models)
-    best, other = _best(mine), _best(theirs)
+    elif best is None and (free := _given_up(held, mine)):
+        there = replace(given.seen, devices=[device for device in given.seen.devices if device.id in free])
+        logins = [item for item in given.logins if there.on(item)]
+        theirs = _organization(connection, asked, Shared(logins, there), models)
+    other = _best(theirs)
     keeps = best is not None and (other is None or not access.outranks(other.item.rank, best.item.rank))
     won = best if keeps else other
     if won is not None:
@@ -735,6 +742,14 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
         return Choice(DEFAULT, False)
     *_order, name, program, source, on = min(waiting)
     return Choice(program, False, key=_key(asked, program, name, source), devices=frozenset(on))
+
+
+def _given_up(held: Iterable[Access], judged: Iterable[Judged]) -> frozenset[str]:
+    """The devices on which every own subscription that bars the organization's (`judged`: not refused, no login
+    needed) gives way to another record of its account (`Access.yields`)."""
+    barring = {found.item.key for found in judged if found.item.reason != REFUSED}
+    yields = [item.yields for item in held if item.key in barring]
+    return frozenset.intersection(*yields) if yields else frozenset()
 
 
 def _key(asked: Asked, program: str, name: str, source: str) -> str:
@@ -758,7 +773,13 @@ def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], seen: Se
         family = KEY_FAMILY[program]
         runs = [device.id for device in seen.devices if program in device.programs]
         yields = opening.yields_on(
-            connection, asked.user, family, runs, lambda: platform_state(connection, asked.root_key)
+            connection,
+            asked.user,
+            family,
+            runs,
+            lambda: platform_state(connection, asked.root_key),
+            org=asked.org,
+            private=asked.admin_on,
         )
         item = Access(program, limits.own_key(asked.user, family), asked.user, record, None, own=True, yields=yields)
         if not yields or seen.on(item):

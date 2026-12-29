@@ -38,17 +38,26 @@ def _scene(
     held: tuple[UUID, str, bool] | None = (MEMBER, "user", False),
     announced: dict[str, frozenset[str]] | None = None,
     verified: bool = True,
+    orgs: tuple[UUID, ...] = (ORG,),
+    admin: dict[str, tuple[str, ...]] | None = None,
 ) -> None:
     """The own login of `OWNER` names the account of `RECORD` (`held`: its owner, that one's kind and its primary mark;
-    None: no other record names it). `keys`: by device, the owners whose credential key it holds."""
+    None: no other record names it), which serves the sessions of `orgs`. `keys`: by device, the owners whose credential
+    key it holds; `admin`: by device, the organizations the session's private one is served for there."""
     features = announced or {}
     machines = [Machine(name, features.get(name, EVERY), name == PLATFORM) for name in (A, B, PLATFORM) if name in keys]
 
     def owners(_connection: Any, devices: Any, asked: Any) -> dict[str, set[str]]:
         return {device: keys[device] & set(asked) for device in devices}
 
+    def admin_orgs(_connection: Any, org: Any, owner: Any, devices: Any, *, on: bool) -> dict[str, tuple[str, ...]]:
+        assert (org, owner, on) == (ORG, OWNER, True)
+        return {device: found for device, found in (admin or {}).items() if device in devices}
+
+    served = [str(org) for org in orgs]
+    monkeypatch.setattr(shared, "admin_orgs_by_device", admin_orgs)
     judged = verdict.VERIFIED if verified else verdict.UNVERIFIABLE
-    monkeypatch.setattr(kept, "rows", lambda *_: [] if held is None else [(RECORD, *held)])
+    monkeypatch.setattr(kept, "rows", lambda *_: [] if held is None else [(RECORD, *held, served)])
     monkeypatch.setattr(verdict, "of_records", lambda *_args, **_kinds: {RECORD: judged})
     monkeypatch.setattr(opening, "owners_by_device", owners)
     monkeypatch.setattr(opening, "named", lambda _c, devices: [item for item in machines if item.id in set(devices)])
@@ -59,10 +68,28 @@ def _family(kind: str) -> str | None:
     return None if kind in shared.walk_kinds() else BY_KIND[kind].family
 
 
-def _yields(kind: str) -> tuple[frozenset[str], opening.Yields]:
+def _yields(kind: str, *, private: bool = False) -> tuple[frozenset[str], opening.Yields]:
     """Where the own login gives way: on the devices given, and in the organization."""
-    on = opening.yields_on(NONE, OWNER, _family(kind), [A, B], lambda: None)
-    return on, opening.yields_in(NONE, OWNER, _family(kind), ORG, lambda: None)
+    on = opening.yields_on(NONE, OWNER, _family(kind), [A, B], lambda: None, org=ORG, private=private)
+    return on, opening.yields_in(NONE, OWNER, _family(kind), ORG, lambda: None, private=private)
+
+
+@each_kind()
+def test_a_record_of_another_organization_takes_no_own_logins_place(
+    monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """The border between organizations: every device opens the record of the same account, but it is released for
+    another organization of the owner, so no session of this one runs on it - unless this one is an admin's private
+    organization, and then only on a device that admits it (`model.admin_private`)."""
+    other, both = UUID(int=8), {str(OWNER), str(MEMBER)}
+    keys = {A: both, B: both}
+    _scene(monkeypatch, keys, orgs=(other,))
+    assert _yields(subscription_kind) == _yields(subscription_kind, private=True) == (frozenset(), opening.Yields())
+    _scene(monkeypatch, keys, orgs=(other,), admin={B: (str(other),)})
+    assert _yields(subscription_kind) == (frozenset(), opening.Yields())  # the switch is off
+    assert _yields(subscription_kind, private=True) == (frozenset({B}), opening.Yields(frozenset({B})))
+    _scene(monkeypatch, keys, orgs=(ORG, other))
+    assert _yields(subscription_kind) == (frozenset({A, B}), opening.Yields(frozenset({A, B}), everywhere=True))
 
 
 @each_kind()
@@ -109,13 +136,13 @@ def test_the_feature_of_the_other_record_decides_as_well(
     announced = {A: frozenset[str](), B: frozenset({feature} if feature else ())}
     _scene(monkeypatch, keys, held=held, announced=announced)
     found = opening.substitutes(NONE, OWNER, _family(subscription_kind), lambda: None)
-    assert found == (Opening(str(held[0]), needs),)
+    assert found == (Opening(str(held[0]), needs, orgs=frozenset({str(ORG)})),)
     assert _yields(subscription_kind)[0] == ({A, B} if needs is None else {B})
 
 
 def test_a_new_child_goes_to_a_device_that_opens_its_access(monkeypatch: pytest.MonkeyPatch) -> None:
     """`serving`: by the owner's key, the feature and, for the operator's pool, a platform device; while no device holds
-    the key yet the runners alone decide, and with none of those either there is no condition."""
+    the key yet the runners alone decide, and with none of those either no device serves - never every one."""
     member = str(MEMBER)
     _scene(monkeypatch, {A: {member}, B: set(), PLATFORM: {member}}, announced={B: EVERY, PLATFORM: EVERY, A: EVERY})
     machines = opening.of_org(NONE, ORG, None)
@@ -125,7 +152,56 @@ def test_a_new_child_goes_to_a_device_that_opens_its_access(monkeypatch: pytest.
     assert opening.serving(NONE, machines, {pooled, Opening(member)}) == frozenset({A, PLATFORM})
     stranger = str(UUID(int=9))
     assert opening.serving(NONE, machines, {Opening(stranger, pooled=True)}) == frozenset({PLATFORM})
-    assert opening.serving(NONE, machines[:2], {pooled}) is None
+    assert opening.serving(NONE, machines[:2], {pooled}) == frozenset()
+    assert opening.serving(NONE, [], {Opening(member)}) == frozenset()
+
+
+def _reviewer(monkeypatch: pytest.MonkeyPatch, keys: dict[str, set[str]], holders: list[Any], *, own: bool) -> Any:
+    """`review_child._access` of the second program, the only one with a reviewer of its own, where every record is
+    free: `keys` as in `_scene`, `holders` what `_holders` reads, `own`: the task's owner holds a login."""
+    from agent_hub.agents import review_child  # noqa: PLC0415
+    from agent_hub.models import access  # noqa: PLC0415
+
+    _scene(monkeypatch, keys, held=None)
+    asked: list[UUID] = []
+
+    def read(*_args: Any, **_named: Any) -> Any:
+        for item in holders:
+            asked.append(item[0])
+            yield item
+
+    monkeypatch.setattr(review_child, "_holders", read)
+    monkeypatch.setattr(access, "has_record", lambda _connection, _owner, kind: own and kind == "openai_subscription")
+    monkeypatch.setattr(access, "crosses", lambda *_: False)
+    found, reason = review_child._access(
+        NONE, combinations.CODEX, task=UUID(int=9), owner=OWNER, org=ORG, model=None, now=None
+    )
+    return (None if found is None else (found.devices, found.needs)), reason, asked
+
+
+def test_a_reviewer_goes_to_the_devices_of_every_usable_holder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #3711: the first holder's record opens on one device and the next one's on another. Both take the
+    reviewer, since the placement leaves the parent's out; a holder is read only while a device opens nothing yet."""
+    org, member = str(ORG), str(MEMBER)
+    primary = (ORG, RECORD, {RECORD: Opening(org)}, PROGRAM_RECORDS)
+    lent = (MEMBER, None, {UUID(int=6): Opening(member, PROGRAM_PERSONAL)}, PROGRAM_PERSONAL)
+    pooled = (MEMBER, None, {UUID(int=7): Opening(member, PROGRAM_PERSONAL, pooled=True)}, PROGRAM_PERSONAL)
+    found = _reviewer(monkeypatch, {A: {org}, B: {member}}, [primary, lent], own=False)
+    assert found == ((frozenset({A, B}), None), None, [ORG, MEMBER])
+    found = _reviewer(monkeypatch, {A: {org}, B: {org, member}}, [primary, lent], own=False)
+    assert found == ((frozenset({A, B}), None), None, [ORG])
+    # the pool alone reaches no device here, so it serves nobody and hides neither the next holder nor the fallback
+    found = _reviewer(monkeypatch, {A: {member}, B: {member}}, [pooled], own=False)
+    assert found == (None, "no_device", [MEMBER])
+    found = _reviewer(monkeypatch, {A: {member}, B: {member}}, [pooled, lent], own=False)
+    assert found == ((frozenset({A, B}), PROGRAM_PERSONAL), None, [MEMBER, MEMBER])
+
+
+def test_a_reviewer_on_an_own_login_goes_to_the_devices_that_open_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The own login is free and bars the others, so a device without its owner's key gets no reviewer."""
+    lent = (MEMBER, None, {UUID(int=6): Opening(str(MEMBER), PROGRAM_PERSONAL)}, PROGRAM_PERSONAL)
+    found = _reviewer(monkeypatch, {A: {str(OWNER)}, B: {str(MEMBER)}}, [lent], own=True)
+    assert found == ((frozenset({A}), None), None, [])
 
 
 def test_the_opening_of_a_release_is_the_one_of_its_rule() -> None:

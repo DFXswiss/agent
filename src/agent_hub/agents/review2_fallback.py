@@ -25,7 +25,9 @@ the base's `review2_model` instead (`agent_hub.operations.register`). The reason
   (`stalled` before `vm_ready`, ADR-2928), which say nothing about the program or the model;
 - `no_device`: no other device of the workgroup could ever start the reviewer - no active one the scheduler could take
   announces the program's runtime and takes a remote child (`agent_hub.operations.placement.startable`), decided before
-  the registration's checks judge the request; the next attempt of a refused reviewer falls back by the same rule
+  the registration's checks judge the request -, or no device of the organization takes the records that are free, such
+  as one of the operator's pool alone while no platform device runs the program (`agent_hub.agents.review_child`); the
+  next attempt of a refused reviewer falls back by the same rule
   (`agent_hub.sessions.child_retry.startable`).
 
 **Devices that cannot take the reviewer now are no reason** (ADR-1882 amendment of 2026-12-26): while the devices that
@@ -35,8 +37,8 @@ where the parent's own device, which never starts it, had room for the base's mo
 first child ends once it waited `agent_hub.sessions.child_retry.OVERDUE`, and an attempt waits as every attempt does.
 
 The next attempt of a reviewer a device refused for lack of capacity is judged again by the same access rule before a
-device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota` or
-`credential`, as a request at that moment would.
+device is sought (`agent_hub.sessions.child_retry.usable`): with no usable access it falls back with `quota`,
+`credential` or `no_device`, as a request at that moment would.
 
 **A task of the preferred model's own program** falls back for the same reasons: its reviewer is an ordinary child of
 the task on the preferred model while its access is usable, and on a fallback a child of the first program with its own

@@ -50,6 +50,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
     LATER,
     T0,
+    _account,
     _candidates,
     _child,
     _current,
@@ -57,6 +58,7 @@ from tests.platform.hub.models.test_access import (
     _further,
     _limit,
     _private_org,
+    _record,
     _session,
     _settings,
     _task,
@@ -80,7 +82,9 @@ from tests.platform.hub.models.test_review_child import ASTRA, _accepted
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.urgency.support import kept_as_computed
+from tests.platform.kind_cases import each_kind
 
+OPENAI_KIND = "openai_subscription"
 WITHOUT = Switches("local", frozenset(FEATURES) - {ADMIN_PRIVATE_ACCESSES})
 """The test hub's switches with `admin_private_accesses` off."""
 without_the_switch = pytest.mark.parametrize("switches", [WITHOUT], ids=["admin-private-off"])
@@ -168,6 +172,35 @@ def _scene(keys: Keys) -> tuple[str, str, str]:
     session = _session(keys, keys.device, org_id=private)
     _task(keys, session, org_id=private)
     return private, record, session
+
+
+@each_kind()
+def test_an_own_login_gives_way_to_an_admins_organizations_record_only_where_the_device_admits_it(
+    keys: Keys, bound: None, subscription_kind: str
+) -> None:
+    """The border between organizations: the scene's organization holds a record of the account of the writer's own
+    login. A session of the writer's private organization runs on it while its device admits such an order
+    (`model.admin_private`) and the writer is an admin there; else that record serves no session here and
+    the own login stays."""
+    private, _record_of_the_reader, session = _scene(keys)
+    writer, second = keys.bill.scene.writer.id, subscription_kind == OPENAI_KIND
+    if second:
+        _pin(keys, session)
+    _record(keys, writer, subscription_kind)
+    [(own,)] = keys.rows(
+        "SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, subscription_kind
+    )
+    held = org_further(keys, keys.bill.scene.admin, 20, subscription_kind, primary=second)
+    _account(keys, own, held)
+    owns = Order("subscription", "own")
+    given = _decide(keys, session, T0)
+    assert given is not None
+    assert given.source == SHARED
+    _admits(keys, keys.device, admits=False)
+    assert _decide(keys, session, T0 + timedelta(seconds=1)) == owns
+    _admits(keys, keys.device)
+    _role(keys, keys.org, writer, "member")
+    assert _decide(keys, session, T0 + timedelta(seconds=2)) == owns
 
 
 def _served(order: Order | None, record: str) -> bool:

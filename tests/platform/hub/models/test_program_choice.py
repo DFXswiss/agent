@@ -1280,6 +1280,36 @@ def test_an_own_login_stays_while_no_device_opens_the_credentials_of_the_releasi
     assert _order(keys, session)[:3] == ("subscription", "own", None)
 
 
+@both
+def test_a_used_up_own_login_leaves_the_organizations_to_the_devices_where_it_gives_way(keys: Keys, kind: str) -> None:
+    """The own login is used up and, without the crossing, keeps the organization's away. On the one device that opens
+    the organization's subscription of the same account it gives way, so that one serves there now instead of the wait
+    for the own one; of another account it bars it on every device."""
+    keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.issuer.id)
+    _features(keys, keys.issuer, *RUNS)
+    _desk(keys).online(keys.issuer, ROOM)
+    writer = keys.bill.scene.writer.id
+    own, held = _own(keys, kind, 0), org_further(keys, keys.bill.scene.admin, 0, kind)
+    mine = limits.own_key(writer, None if kind == FIRST else FAMILY[kind])
+    _mark(keys, mine)
+
+    def chosen() -> tuple[str, str | None]:
+        scene, config = keys.bill.scene, keys.hub.config
+        asked = choice.Asked(
+            UUID(writer), UUID(keys.org), UUID(scene.wg), config.platform_root_key, keys.hub.clock()
+        )
+        with keys.hub.pool.connection() as connection:
+            found = choice.decide(connection, asked, combinations.FULL_PROGRAMS)
+        return found.program, found.access
+
+    if kind == SECOND:  # a task of the first program alone compares nothing (`choice._chosen`)
+        assert chosen() == (PROGRAM[kind], mine)
+    _account(keys, own, held)
+    better = _shared(keys, SECOND, 90) if kind == FIRST else None  # so both programs are compared
+    assert better != held
+    assert chosen() == (PROGRAM[kind], held)
+
+
 def test_a_token_file_of_a_device_takes_no_part(keys: Keys) -> None:
     """A leftover snapshot of a platform device is read by nothing, also with the grant (ADR-538)."""
     _shared(keys, SECOND, 60)

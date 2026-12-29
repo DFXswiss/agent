@@ -2868,7 +2868,8 @@ def _walked(
 ) -> Order:
     """The order the walk of the session's steps gives (module docstring), the same for both agent programs, the
     rule of a duplicate account included: an own login gives way only where the session's device opens a verified
-    record of the same account that serves in its place (`agent_hub.subscriptions.opening`). A
+    record of the same account that serves the session's organization in its place
+    (`agent_hub.subscriptions.opening`). A
     hosted orchestrator whose family production logs bar goes through the walk, which leaves every step out
     (`Outcome.logs`)."""
     program = _program(facts)
@@ -2887,8 +2888,17 @@ def _walked(
         )
         duplicate = bool(others) and _kept(
             kept,
-            ("duplicate", facts.device, others),
-            lambda: bool(opening.opened_on(connection, [facts.device], others)),
+            ("duplicate", facts.device, facts.org, facts.owner, others),
+            lambda: bool(
+                opening.opened_on(
+                    connection,
+                    [facts.device],
+                    others,
+                    owner=facts.owner,
+                    org=facts.org,
+                    private=facts.admin_on,
+                )
+            ),
         )
         out = _staying(reader, runs, duplicate) or walk(
             facts.preference,

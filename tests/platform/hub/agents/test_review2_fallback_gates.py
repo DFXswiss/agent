@@ -302,9 +302,11 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     monkeypatch.setattr(limits, "active", lambda *_: {})
     monkeypatch.setattr(shared, "org_further", lambda *_: ())
     _opening(monkeypatch)  # no device opens a further or a released record
-    monkeypatch.setattr(opening, "yields_in", lambda *_: opening.Yields())  # the own login is no duplicate
-    monkeypatch.setattr(opening, "of_org", lambda *_: [])
-    monkeypatch.setattr(opening, "serving", lambda *_: None)
+    # the own login is no duplicate, and the one device opens every record
+    monkeypatch.setattr(opening, "yields_in", lambda *_, **_switch: opening.Yields())
+    device = frozenset({"device"})
+    monkeypatch.setattr(opening, "of_org", lambda *_: [opening.Machine("device", frozenset(), False)])
+    monkeypatch.setattr(opening, "reach", lambda *_: opening.Reach(device, device))
     monkeypatch.setattr(review_child, "_verified", lambda _connection, held, _kind: held)
     monkeypatch.setattr(review2_fallback, "judged", judged)
     monkeypatch.setattr(review2_fallback, "quota_used_up", lambda *_, **_named: "own" in used_up.split())

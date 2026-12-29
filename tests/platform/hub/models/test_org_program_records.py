@@ -437,6 +437,67 @@ def test_the_next_attempt_of_a_refused_reviewer_needs_the_feature_for_a_further_
     assert swept() == ([keys.issuer.id], [keys.issuer.id])
     _features(keys, keys.issuer, *RETRYING)
     assert swept() == ([], [])
+    # only a login of the operator's pool is free, and the one platform device does not run the program: the other
+    # device announced both features, but its walk refuses the pool, so the attempt waits instead of going there
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [primary, further])
+    _pool_beside_the_program(keys)
+    assert swept() == ([], [])
+    keys.bill.platform(keys.issuer)
+    assert swept() == ([keys.issuer.id], [keys.issuer.id])
+
+
+def _pool_beside_the_program(keys: Keys) -> str:
+    """The organization has a login of the second program through the operator's pool alone. Both devices announced
+    that they open such a one, but the platform device (the parent's) lacks the program and the other one is none."""
+    keys.execute("UPDATE hub.org SET platform_access = true WHERE id = %s", keys.org)
+    owner = keys.bill.scene.reader.id
+    _grant_operator_subscriptions(keys, owner)
+    _features(keys, keys.device, *(name for name in RETRYING if name != CODEX_RUNTIME), PROGRAM_PERSONAL)
+    _features(keys, keys.issuer, *RETRYING, PROGRAM_PERSONAL)
+    keys.bill.platform(keys.device)
+    _kind(keys, keys.issuer, "org")  # the scene made it a platform device
+    return _persons(keys, owner, orgs=[], pool=True, kind=KIND)
+
+
+def test_a_reviewer_falls_back_while_no_platform_device_runs_the_program_for_the_pool(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No device takes the only free login, which is no permission for every device: the request falls back at once."""
+    session, ops, primary, further = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [primary, further])
+    pooled = _pool_beside_the_program(keys)
+    assert _model(keys, _child(keys, ops, session)) == (None, FABLE)
+    assert _reasons(keys) == [review2_fallback.NO_DEVICE]
+    keys.bill.platform(keys.issuer)
+    child = _child(keys, ops, session)
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", pooled)
+
+
+@pytest.mark.parametrize("retried", [False, True], ids=["request", "retry"])
+def test_a_reviewer_goes_to_the_device_that_opens_another_holders_login(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, retried: bool
+) -> None:
+    """Review 2 of #3711: only the parent's device, where no reviewer starts, opens the organization's free primary
+    login; the other one opens a free login a member released. The request, and the next attempt of a refused reviewer,
+    run there on that one instead of falling back with `no_device`."""
+    session, ops, _primary, further = _reviewers(keys, monkeypatch, announced=False)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", further)
+    keys.execute("DELETE FROM hub.key_wrap WHERE scope = 'cred' AND recipient_id = %s", keys.issuer.id)
+    lent = _persons(keys, keys.bill.scene.reader.id, kind=KIND)
+    keys.execute(
+        "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s", PROGRAM_PERSONAL, keys.issuer.id
+    )
+    if retried:
+        _task, refused = _assigned_reviewer(keys, ops, session, parent=False, other=False)
+        _features(keys, keys.issuer, *RETRYING, PROGRAM_PERSONAL)
+        child = _refused_attempt(keys, refused)
+    else:
+        child = _child(keys, ops, session)
+        assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", child) == [(keys.issuer.id,)]
+    assert _model(keys, child) == (CODEX, ASTRA)
+    assert _order(keys, child)[:3] == ("subscription", "shared", lent)
+    assert _reasons(keys) == []
 
 
 @pytest.mark.parametrize(

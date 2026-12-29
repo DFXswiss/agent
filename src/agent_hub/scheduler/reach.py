@@ -405,9 +405,13 @@ def _own_yields(
     if access.own_refusal(connection, person, held, walk.own_kind) is not None:
         return None
     if devices is None:
-        found = opening.yields_in(connection, person, family, asked.org, lambda: asked.platform)
+        found = opening.yields_in(
+            connection, person, family, asked.org, lambda: asked.platform, private=asked.private
+        )
         return None if found.everywhere else frozenset()
-    yields = opening.yields_on(connection, person, family, devices, lambda: asked.platform)
+    yields = opening.yields_on(
+        connection, person, family, devices, lambda: asked.platform, org=asked.org, private=asked.private
+    )
     return None if yields and yields.issuperset(devices) else yields
 
 
@@ -417,18 +421,21 @@ def paid_barred(
     walk: Walk,
     org: UUID | str,
     platform: Callable[[], PlatformState | None],
+    *,
+    private: bool,
 ) -> bool:
     """Whether an own subscription bars the paid DFX access for a session of `owner` that is not stored yet, by the
     rule of the access walk (`agent_hub.models.access.barred`): without the owner's setting to cross, also one its
     provider refused or that needs a login, which bars nothing else. One that gives way to an organization's
     subscription of its account wherever a session of `org` could run on it is none the owner has
-    (`agent_hub.subscriptions.opening.yields_in`, asked with the verified state `platform` reads)."""
+    (`agent_hub.subscriptions.opening.yields_in`, asked with the verified state `platform` reads and
+    the switch `admin_private_accesses`, `private`)."""
     from agent_hub.subscriptions import opening  # noqa: PLC0415 - its imports reach the scheduler
 
     if connection.execute(_OWN, (owner, [walk.own_kind])).fetchone() is None:
         return False
     family = None if walk.program is None else walk.program.family
-    if opening.yields_in(connection, UUID(str(owner)), family, org, platform).everywhere:
+    if opening.yields_in(connection, UUID(str(owner)), family, org, platform, private=private).everywhere:
         return False
     return not _crosses(connection, owner, task=None, session=None)
 

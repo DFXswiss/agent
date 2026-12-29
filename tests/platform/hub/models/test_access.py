@@ -1416,7 +1416,10 @@ def test_a_duplicate_stays_while_no_device_opens_the_credentials_of_the_releasin
         with keys.hub.pool.connection() as connection:
             found = opening.substitutes(connection, UUID(writer), family, lambda: None)
             assert [item.owner for item in found] == [reader]
-            assert opening.yields_on(connection, UUID(writer), family, [keys.device.id], lambda: None) == frozenset()
+            on = opening.yields_on(
+                connection, UUID(writer), family, [keys.device.id], lambda: None, org=keys.org, private=False
+            )
+            assert on == frozenset()
         assert _decide(keys, session, T0) == Order("subscription", "own")
         assert _own_offered(keys, subscription_kind) == {True}
     finally:

@@ -17,6 +17,7 @@ from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.models import access, choice, limits, quotas
 from agent_hub.models import routes as model_routes
+from agent_hub.scheduler import settings
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.models.support import Keys
@@ -268,21 +269,23 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
 def test_an_own_login_of_an_account_the_organization_holds_offers_nothing_of_its_own(keys: Keys, kind: str) -> None:
     """The rule of the walk in the picker, for either program (`opening.yields_in`): such a login is no own access.
     It offers nothing itself, and the organization's subscription of the account is offered without the setting to
-    cross; one of another account keeps the organization's away."""
-    from tests.platform.hub.models.test_access import _account, org_credential, org_further  # noqa: PLC0415 - as above
+    cross; one of another account keeps the organization's away. The organization's only device that runs sessions
+    holds its credential key (`_own_login`, `org_further`), so the organization's subscription serves on every one."""
+    from tests.platform.hub.models.test_access import _account, _own_login, org_further  # noqa: PLC0415 - as above
 
     second = kind == "openai_subscription"
     listed = [item.model_id for item in programs.FAMILY_MODELS["openai"] if combinations.SUBSCRIPTION in item.kinds]
     model = listed[0] if second else "claude-opus-4-8"
-    writer, admin = str(keys.bill.scene.writer.id), keys.bill.scene.admin
-    _record(keys, writer, kind)
-    [(own,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, kind)
-    held = org_credential(keys, keys.org, kind, primary=True) if second else org_further(keys, admin, 20, kind)
-    offered = _access(_models(keys), model)
-    assert (offered["subscription"], offered["operator"]) == ((True, None, None), (False, "dfx_setting", None))
-    _account(keys, own, held)
-    offered = _access(_models(keys), model)
-    assert (offered["subscription"], offered["operator"]) == ((False, "no_access", None), (True, None, None))
+    try:
+        _session, own = _own_login(keys, kind)
+        held = org_further(keys, keys.bill.scene.admin, 20, kind, primary=second)
+        offered = _access(_models(keys), model)
+        assert (offered["subscription"], offered["operator"]) == ((True, None, None), (False, "dfx_setting", None))
+        _account(keys, own, held)
+        offered = _access(_models(keys), model)
+        assert (offered["subscription"], offered["operator"]) == ((False, "no_access", None), (True, None, None))
+    finally:
+        settings.unbind()
 
 
 def test_off_the_list_is_the_catalogs_without_families(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
