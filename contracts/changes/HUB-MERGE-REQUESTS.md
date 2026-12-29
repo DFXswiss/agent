@@ -20,7 +20,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - The card says what the hub does and offers no control that asks for a merge: no confirmation of a merge, no button for one, no word of a request that is missing.
 - It shows one line of state: the hub merges once every condition holds, the merge waits in its queue, runs, happened (with `merged_at`), or ended at this head with its reason and what happens next.
 - It shows the conditions of the merge as the tree of the hub (below) while the pull request is open: how many of the points hold and which do not, one segment per point, and every point with what lies under it.
-- The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
+- The approval of a person is a condition only of a release into `main`: for DFXswiss/agent the card points to the production release of the page (ADR-1821), for another repository a person with write access, or an admin of the organization while the workgroup is not archived, approves the shown head there, which sends `POST /v1/workgroups/{wg}/merge-requests` for exactly that target.
 - It reads the pull request, its tree and the list of the workgroup again every 30 seconds while the pull request is open, no merge waits or runs and the page is visible.
 
 ## The tree of the merge conditions

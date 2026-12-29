@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-pr-link-auto-merge-put.request.json",
   "title": "PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge request",
-  "description": "Body of PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge (03-api.md section 4.6, ADR-695 section 10 point 1): a person with wg:write sets auto-merge of one pull-request link - on, off or inherit (the task's working mode decides) - with optional extra conditions (decision D1); the setting replaces the link's previous one, and conditions absent or a field absent means none (0, [], 0).",
+  "description": "Body of PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge (03-api.md section 4.6, ADR-695 section 10 point 1): a person with wg:write, or an admin of the organization while the workgroup is not archived, sets auto-merge of one pull-request link - on, off or inherit (the task's working mode decides) - with optional extra conditions (decision D1); the setting replaces the link's previous one, and conditions absent or a field absent means none (0, [], 0).",
   "type": "object",
   "properties": {
     "setting": {

@@ -197,7 +197,7 @@ def further_reading(
         "fetched_at": format_time(fetched_at),
         "device_id": str(device),
         "unreadable": unreadable,
-        "windows": [] if windows is None else list(windows),
+        "windows": order.windows_of(windows),
     }
     return Reading(shown, (since or fetched_at) if unreadable else None)
 
@@ -563,7 +563,7 @@ def family_reading(connection: Connection, owner: UUID | str, family: str) -> di
     row = connection.execute(FAMILY_READING, (owner, kind)).fetchone()
     if row is None:
         return None
-    return {"windows": [] if row[0] is None else list(row[0]), "unreadable": row[1], "fetched_at": row[2]}
+    return {"windows": order.windows_of(row[0]), "unreadable": row[1], "fetched_at": row[2]}
 
 
 @dataclass(frozen=True)

@@ -693,7 +693,8 @@ commands and options as `agent-platform <group> --help` lists them):
     When the stored login replaced one that renewed itself, the result says so with `replaced` `oauth_login`, from the body that write replaced; the record does not renew itself any more (ADR-1882).
 - Command: `claude sync`
   - Effect: store the local token again when it changed; never replaces a `setup_token` record (unless `--replace`); retries a `409 version_conflict` once on the new version
-    An unchanged token is written once more while the stored record has no address and the local login knows one, and only when that write gets an address and the profile endpoint names the account (otherwise the answer is `unchanged`, so there is never a write per round); a record stored without one gets it on the next sync
+    An unchanged token is written once more while the stored record has no address and the local login knows one, and only when the profile endpoint names the account and its address, or names the account while the hub keeps an address beside a further record.
+    Otherwise the answer is `unchanged`, for `connect` as well, so there is never a write per round and the address of the local login alone is never added; a record stored without one gets it on the next sync
     A user without a primary record may hold the login in a record whose use they chose (ADR-1882): `connect`, `sync`, `setup-token` and `credentials set-subscription` of either program then write into the own record of the same token, else of the same address and account ID, else of the same address alone, by its ID.
     The address alone counts only while every record it finds names the same account ID, or none, and has the same use; where exactly one side names an account ID, only for a record that serves neither the pool nor an organization.
     While the account of an own record is not known (it does not open, or nothing names its address), the address alone never decides for a record that serves the pool or an organization.
@@ -704,13 +705,13 @@ commands and options as `agent-platform <group> --help` lists them):
     The address finds a record only when it is proven to be the one of this very token: the provider named the account and the address for it, the token names the address itself, or the person typed it with the token (`--email`).
     The address of the local login is no proof, because the keychain may hold the login of another account; without a proof only the same token, or the account ID the token names, finds a record, whomever that one serves.
     `sync` then stores nothing while the user has further records and no primary one (`own_unproven`), and `waiting` names those of the local address whose `login_token` it would renew; `connect` stores the login as the primary one.
-    The same token in a record whose address nothing names is not written while the provider refuses it (`unchanged`).
+    The same token in a record whose address nothing names is not written while the provider refuses it or names the account without an address (`unchanged`).
     `connect` and `sync` write a login token into every record of the address that holds a `login_token` and has the same use, each only in the state that was compared.
     The answer names the further ones in `renewed`, and in `waiting` those that changed meanwhile or were refused, which the next `sync` writes; a record its owner logged out stays out beside another one.
     The hub refuses an account twice for a primary record alone; `setup-token` and `credentials set-subscription` write one record.
     Its name, note, use and mailbox stay; `connect` and `sync` keep a record that is no `login_token` as above (`setup_token_kept`), and `setup-token` and `credentials set-subscription` replace the login of the record they find without `--replace`.
     When the use of that record leaves the own sessions out, every answer about it has `own_sessions` `false`, and `next` names the login that serves them (`claude login` or `program login`) before the command of the use.
-    A record that names no address gets one with the login (ADR-1892 §6e): the address the provider named for the token, else the one the hub keeps beside the record, else the local login's.
+    A record that names no address gets one with the login (ADR-1892 §6e): the address the provider or the token itself named, else the one the hub keeps beside the record, else the one the person typed, and never the local login's.
     Before the login is stored no current address the hub keeps is written over: only the missing ones and those of an older epoch are added with the kept address (`PUT /v1/subscriptions/{id}/addresses`, at most 50 in one request), and a refusal there leaves the record as it was.
     Another address than the kept one goes with the write of the login itself, so a refused login changes no stored address.
     `sync` writes an unchanged token for that by the rule above; when that write gets no verified address, the answer `unchanged` still names the record, whom it serves and `next`.

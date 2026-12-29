@@ -33,20 +33,23 @@ FIVE, WEEK, FABLE = "five_hour", "seven_day", "weekly:Fable"
 COMPLETE, PARTIAL, CUT, REFUSED = "complete", "partial", "cut", "refused"
 MOST = 16
 """The windows of a cut report: the most the contract allows in one."""
-Used = dict[str, int]
+Used = dict[str, float]
 Report = tuple[int, str, Used]
 """The minute of the observation, its sort and the use of the windows it names."""
+KEPT = {33.333333333: 33.333332, 99.999999: 100.0}
+"""What the hub keeps of a use with more digits than single precision has; any other one stays as it is."""
+USES = (10, 50, 100, 33.3, 99.9999, *KEPT)
 EITHER = pytest.mark.parametrize("named", [False, True], ids=["own", "named"])
 
 REPORTS: tuple[Report, ...] = (
     (1, COMPLETE, {FIVE: 10, WEEK: 100}),
     (2, PARTIAL, {FIVE: 100}),
-    (2, COMPLETE, {FIVE: 30, FABLE: 40}),
+    (2, COMPLETE, {FIVE: 99.999999, FABLE: 40}),
     (3, REFUSED, {}),
-    (3, COMPLETE, {WEEK: 50}),
-    (4, CUT, {FIVE: 15}),
+    (3, COMPLETE, {WEEK: 99.999999}),
+    (4, CUT, {FIVE: 33.333333333}),
 )
-"""Two of them at one time twice: two readings with another use, a refusal and a reading."""
+"""Two of them at one time twice: two readings whose uses are kept as one, a refusal and a reading."""
 
 
 def _of(minute: int) -> int:
@@ -65,9 +68,14 @@ def _filled(sort: str, used: Used) -> Used:
 class Row:
     """A window as the hub stores it: its use, and the minute and the device it was observed at."""
 
-    used: int
+    used: float
     minute: int
     device: int
+
+
+def _rows(minute: int, sort: str, used: Used) -> dict[str, Row]:
+    """The windows of a report as the hub shows them once it kept them."""
+    return {name: Row(KEPT.get(value, value), minute, _of(minute)) for name, value in _filled(sort, used).items()}
 
 
 @dataclass
@@ -90,7 +98,7 @@ class Model:
         """Of each window the newest naming that no later complete reading or refusal followed, else the higher use."""
         if not self.seen or not self.newest()[1]:
             return {}
-        floor, best = self.floor() or 0, dict[str, tuple[int, int, Row]]()
+        floor, best = self.floor() or 0, dict[str, tuple[int, float, Row]]()
         for minute, _complete, windows in self.seen:
             for name, row in (windows or {}).items():
                 if minute >= floor and (name not in best or (minute, row.used) > best[name][:2]):
@@ -115,7 +123,7 @@ class Model:
     def report(self, minute: int, sort: str, used: Used) -> None:
         """A report under the hub of now."""
         before = self.state()
-        named = {name: Row(value, minute, _of(minute)) for name, value in _filled(sort, used).items()}
+        named = _rows(minute, sort, used)
         self.seen.append((minute, sort in {COMPLETE, REFUSED}, None if sort == REFUSED else named))
         if before != self.state():
             self.hidden = {}
@@ -133,7 +141,7 @@ class Model:
     def former(self, minute: int, sort: str, used: Used) -> None:
         """A report under the hub from before the stored times (`Former`). What it changed is one whole reading of its
         newest time from then on; what it left alone stays what it was."""
-        named = {name: Row(value, minute, _of(minute)) for name, value in _filled(sort, used).items()}
+        named = _rows(minute, sort, used)
         before = self.standing() | self.hidden
         refused = self.newest()[0] if self.seen and not self.newest()[1] else None
         if not self.with_owner:
@@ -267,14 +275,14 @@ class Subscription:
         /v1/me/quotas` shows the same windows of a primary record."""
         reading = store.reading_of(self.connection, self.record, self.owner, self.with_owner)
         windows = [] if reading is None else reading["windows"]
-        found = {item["window"]: int(item["used_percent"]) for item in windows}
+        found = {item["window"]: item["used_percent"] for item in windows}
         if self.primary:
             [entry] = [
                 entry
                 for entry in own_quotas(self.connection, self.owner, self.now)[0]
                 if entry["provider"] == BY_KIND[self.kind].family
             ]
-            assert {item["window"]: int(item["used_percent"]) for item in entry["windows"]} == found
+            assert {item["window"]: item["used_percent"] for item in entry["windows"]} == found
             assert (entry["unreadable"] is not None) is (reading is not None and reading["unreadable"])
         usable = tuple(quotas.subscription_state(windows, self.now, fable=fable) is None for fable in (False, True))
         return None if reading is None else (reading["unreadable"], found), (usable[0], usable[1])
@@ -327,7 +335,7 @@ def _steps(chosen: random.Random, moves: bool) -> list[Step]:
             steps.append(("move", None))
         sort = chosen.choices([COMPLETE, PARTIAL, CUT, REFUSED], [5, 4, 1, 2])[0]
         names = chosen.sample([FIVE, WEEK, FABLE], chosen.randint(1, 3))
-        used = {} if sort == REFUSED else {name: chosen.choice([10, 50, 100]) for name in names}
+        used = {} if sort == REFUSED else {name: chosen.choice(USES) for name in names}
         steps.append(("former" if former else "report", (chosen.randint(1, 8), sort, used)))
     return steps
 

@@ -4324,8 +4324,7 @@
    "/properties/orchestrators/maxItems": "page"
   },
   "contracts/api/me-quotas.response.json": {
-   "/properties/providers/maxItems": "answer",
-   "/properties/quotas/maxItems": "answer"
+   "/properties/providers/maxItems": "answer"
   },
   "contracts/api/me-recovery-begin.response.json": {
    "/properties/options/properties/allowCredentials/maxItems": "answer"
@@ -4422,7 +4421,6 @@
   "contracts/api/objects.json": {
    "/$defs/one_subscription/properties/limits/maxItems": "page",
    "/$defs/one_subscription/properties/use/properties/orgs/maxItems": "open",
-   "/$defs/own_quota/properties/windows/maxItems": "answer",
    "/$defs/pull_finding/properties/position/maximum": "integer",
    "/$defs/pull_record/properties/codes/anyOf/0/maxItems": "answer",
    "/$defs/pull_record/properties/number/maximum": "integer",
@@ -4555,7 +4553,6 @@
    "/$defs/session_row/properties/controls/maxItems": "answer",
    "/$defs/session_subscriptions/properties/served/items/properties/token_share/maximum": "integer",
    "/$defs/session_subscriptions/properties/served/maxItems": "answer",
-   "/$defs/shared_subscription_reading/properties/windows/maxItems": "answer",
    "/$defs/shared_subscription_row/properties/tasks/items/properties/sessions/maxItems": "answer",
    "/$defs/shared_subscription_row/properties/tasks/maxItems": "answer",
    "/$defs/shared_subscription_row/properties/via/properties/orgs/maxItems": "open",
@@ -4574,7 +4571,6 @@
    "/$defs/sprint_health/properties/tasks/properties/total/maximum": "integer",
    "/$defs/step_confirmation_fields/additionalProperties/anyOf/1/maximum": "integer",
    "/$defs/step_confirmation_fields/maxProperties": "answer",
-   "/$defs/subscription_reading/properties/windows/maxItems": "answer",
    "/$defs/task_children/properties/completed/maximum": "open",
    "/$defs/task_children/properties/inProgress/maximum": "open",
    "/$defs/task_children/properties/todo/maximum": "open",
@@ -4705,7 +4701,6 @@
   "contracts/api/org-quotas.response.json": {
    "/properties/operator/properties/subscriptions/maxItems": "answer",
    "/properties/own/properties/providers/maxItems": "answer",
-   "/properties/own/properties/windows/maxItems": "answer",
    "/properties/subscriptions/maxItems": "page"
   },
   "contracts/api/org-support.response.json": {
@@ -4857,8 +4852,6 @@
    "/$defs/preview/properties/x/maxItems": "answer",
    "/$defs/section/properties/groups/maxItems": "answer",
    "/$defs/section/properties/subscriptions/maxItems": "open",
-   "/$defs/subscription/properties/factors/maxItems": "answer",
-   "/$defs/subscription/properties/uncounted/maxItems": "answer",
    "/$defs/variant/properties/history/anyOf/0/properties/lines/items/properties/values/maxItems": "page",
    "/$defs/variant/properties/history/anyOf/0/properties/lines/maxItems": "answer",
    "/$defs/variant/properties/history/anyOf/0/properties/step/maximum": "integer",

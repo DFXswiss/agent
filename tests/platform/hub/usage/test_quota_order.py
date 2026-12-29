@@ -63,7 +63,7 @@ CASES: dict[str, tuple[tuple[Report, ...], Callable[[Sequence[Report]], int | No
 FIVE, WEEK, FABLE = "five_hour", "seven_day", "weekly:Fable"
 WHOLE, PART = True, False
 """A reading of the usage document, and one of the windows an answer of the provider named."""
-Windows = dict[str, int]
+Windows = dict[str, float]
 Usable = tuple[bool, bool | None]
 CUT = [f"weekly:Model{number:02}" for number in range(order.NAMED_AT_MOST)]
 
@@ -119,6 +119,22 @@ SETS: dict[str, tuple[tuple[tuple[int, bool, Windows], ...], Windows, tuple[bool
         ((1, WHOLE, {FIVE: 30, FABLE: 10}), (1, PART, {FIVE: 20, WEEK: 100})),
         {FIVE: 30, WEEK: 100, FABLE: 10},
         (False, False),
+    ),
+    # 99.999999 is kept as 100 whichever of the two arrives first
+    "two uses that are kept as one": (
+        ((1, WHOLE, {FIVE: 99.999999, WEEK: 33.333333333}), (1, WHOLE, {FIVE: 100, WEEK: 33.333332})),
+        {FIVE: 100, WEEK: 33.333332},
+        (False, False),
+    ),
+    "a use of more digits than are kept": (
+        ((1, WHOLE, {FIVE: 5}), (2, WHOLE, {FIVE: 33.3, WEEK: 99.999999})),
+        {FIVE: 33.3, WEEK: 100},
+        (False, False),
+    ),
+    "a use below 100 that is kept as it is": (
+        ((1, WHOLE, {FIVE: 99.9999}), (1, WHOLE, {FIVE: 33.333333333})),
+        {FIVE: 99.9999},
+        (True, True),
     ),
 }
 """The readings with the use of their windows, the windows that stand after them, and whether the subscription is then
@@ -368,13 +384,14 @@ def test_a_refusal_ends_the_windows_before_it_in_every_order(meter: Meter, subsc
     """As a complete reading without windows does; one the provider refused last leaves none."""
     subscription = Reports(meter, subscription_kind, named)
     subscription.relayed()
+    worked: dict[int, tuple[bool, Windows]] = {1: (WHOLE, {FIVE: 10, WEEK: 100}), 3: (PART, {FIVE: 20})}
     found = {}
     for arrived in permutations((1, 2, 3)):
         for minute in arrived:
             if minute == 2:
                 subscription.refuse(minute)
             else:
-                subscription.read(minute, *((WHOLE, {FIVE: 10, WEEK: 100}) if minute == 1 else (PART, {FIVE: 20})))
+                subscription.read(minute, *worked[minute])
         found[arrived] = subscription.shown()
         subscription.refuse(4)
         assert subscription.shown()[0] == {}
@@ -460,27 +477,39 @@ def test_the_same_windows_stored_again_after_a_rollback_are_a_newer_reading(
 
 @each_kind()
 @EITHER
-def test_a_use_of_minus_zero_keeps_the_times_of_its_window(meter: Meter, subscription_kind: str, named: bool) -> None:
-    """`jsonb` keeps -0.0 as 0: the mark is that of the stored windows all the same."""
+@pytest.mark.parametrize(("used", "kept_as"), [(-0.0, 0), (33.333333333, 33.333332), (99.999999, 100)])
+def test_a_use_of_any_form_keeps_the_times_of_its_window(
+    meter: Meter, subscription_kind: str, named: bool, used: float, kept_as: float
+) -> None:
+    """`jsonb` keeps -0.0 as 0, and the hub before kept the number with every digit the device sent, under the same
+    mark: the mark is that of the stored windows all the same, and every reader shows the use as it is kept now."""
     subscription = Reports(meter, subscription_kind, named)
     owner, device = UUID(subscription.writer.id), UUID(meter.low.id)
     with storing(meter.hub.pool) as connection:
         [(record,)] = connection.execute("SELECT id FROM hub.credential WHERE owner_id = %s", (owner,)).fetchall()
         at = subscription.at(1)
         if subscription.with_owner:
-            order.worked(connection, owner, at, device, [(FIVE, -0.0, None, None)], whole=False)
+            order.worked(connection, owner, at, device, [(FIVE, used, None, None)], whole=False)
             kept = order.of_owner(connection, owner)
         else:
-            listed = [{"window": FIVE, "used_percent": -0.0, "resets_at": None, "severity": None}]
+            listed = [{"window": FIVE, "used_percent": used, "resets_at": None, "severity": None}]
             told: dict[str, Any] = {"owner": owner, "windows": listed, "fetched_at": at, "device": device}
             if subscription_kind == SUBSCRIPTION:
                 store.store_reading(connection, subscription=record, whole_at=None, **told)
             else:
                 family = BY_KIND[subscription_kind].family
                 store.store_family_reading(connection, family=family, record=record, whole=False, **told)
+            [(written,)] = connection.execute("SELECT windows FROM hub.subscription_quota").fetchall()
+            assert written == [{**listed[0], "used_percent": kept_as}]
+            connection.execute("UPDATE hub.subscription_quota SET windows = %s::jsonb", (json.dumps(listed),))
             kept = store._kept(connection, store._KEPT_RECORD, {"id": record})
     assert kept is not None
     assert (kept.at, kept.whole) == (at, None)  # without its mark it would be a whole reading
+    assert [window.used for window in kept.windows] == [kept_as]
+    usable = kept_as < 100
+    assert subscription.shown() == ({FIVE: kept_as}, subscription.usable(whole=usable, fable=usable))
+    if not named:
+        assert subscription.quotas() == {FIVE: kept_as}
 
 
 @pytest.mark.parametrize("known", [True, False], ids=["parts", "before"])
@@ -513,7 +542,7 @@ def test_a_report_of_the_most_windows_ends_none(meter: Meter, named: bool) -> No
     [kind] = [kind for kind in BY_KIND if by_owner(kind, True)]
     subscription = Reports(meter, kind, named)
     subscription.relayed()
-    models = {f"weekly:Model{number:02}": 1 for number in range(order.NAMED_AT_MOST)}
+    models: Windows = {f"weekly:Model{number:02}": 1 for number in range(order.NAMED_AT_MOST)}
     first = dict(list(models.items())[: order.NAMED_AT_MOST - 1])
     subscription.read(1, WHOLE, {**first, FABLE: 100})  # cut as well, and the first one: every window it names stands
     subscription.read(2, WHOLE, models)
@@ -522,6 +551,27 @@ def test_a_report_of_the_most_windows_ends_none(meter: Meter, named: bool) -> No
         assert subscription.quotas() == {**models, FABLE: 100}
     subscription.read(3, WHOLE, {FIVE: 5})
     assert subscription.shown() == ({FIVE: 5}, (True, True))
+
+
+@EITHER
+def test_the_answers_name_every_window_of_many_cut_reports(meter: Meter, named: bool) -> None:
+    """Eight cut reports with other models leave 114 windows; the client checks each answer against its contract."""
+    [kind] = [kind for kind in BY_KIND if by_owner(kind, True)]
+    subscription = Reports(meter, kind, named)
+    subscription.relayed()
+    windows: Windows = {}
+    for minute in range(1, 9):
+        models = {f"weekly:Model{minute}-{number:02}": minute for number in range(order.NAMED_AT_MOST - 2)}
+        subscription.read(minute, WHOLE, {FIVE: minute, WEEK: 100, **models})
+        windows |= {FIVE: minute, WEEK: 100, **models}
+    assert len(windows) == 114
+    assert subscription.shown() == (windows, (False, False))
+    summary = subscription.writer.browser.get("/v1/me/subscriptions/summary?list=one").json()
+    [row] = summary["general"]["subscriptions"]
+    assert {item["window"] for item in [*row["factors"], *row["uncounted"]]} == set(windows)
+    if not named:
+        assert subscription.quotas() == windows
+        assert len(subscription.writer.browser.get("/v1/me/quotas").json()["quotas"]) == 114
 
 
 def _read_or_waits(meter: Meter, read: threading.Event) -> None:

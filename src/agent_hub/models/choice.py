@@ -96,7 +96,7 @@ from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
-from agent_hub.subscriptions import opening
+from agent_hub.subscriptions import opening, order
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import released_in, walk_kinds
@@ -434,7 +434,7 @@ def _entries(
         found.append(
             {
                 "state": limits.BLOCKED if record in stale else state,
-                "windows": [] if windows is None or unreadable else list(windows),
+                "windows": [] if unreadable else order.windows_of(windows),
                 "until": None if limit is None or limit.until is None else format_time(limit.until),
             }
         )
