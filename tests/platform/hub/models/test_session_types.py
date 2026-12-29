@@ -18,7 +18,7 @@ from uuid import UUID
 
 import pytest
 
-from agent_hub.agents import combinations, pinning, session_types
+from agent_hub.agents import combinations, hosted_choice, pinning, session_types
 from agent_hub.agents.combinations import ALLOWED
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import (
@@ -884,6 +884,60 @@ def test_the_placement_of_the_hosted_orchestrator_takes_what_its_decision_takes_
     found, lacking = host.placed()
     assert found.served == {device.id: frozenset({first}), other.id: frozenset({first})}
     assert (found.hosted, found.own, lacking) == (frozenset({device.id, other.id}), None, set())
+
+
+@BOTH
+def test_a_logged_out_subscription_of_the_first_organization_hides_no_login_of_the_second(
+    keys: Keys, bound: None, named: dict[str, str]
+) -> None:
+    """The choice of the program, the placement and the decision take the first organization by ID with a login, for
+    either program. Red before: all three stopped at the first one with a subscription. With both logged out the session
+    waits for a login, on the first one, never on its owner's own subscription."""
+    host = _Orchestrator(keys, named)
+    device, other = host.devices
+    if host.second:
+        _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)
+    program = named["agent_program"]
+
+    def ends(record: str) -> None:
+        keys.execute("UPDATE hub.credential SET ended_version = version WHERE id = %s", record)
+
+    def chosen() -> tuple[str | None, frozenset[str]]:
+        root, now = keys.hub.config.platform_root_key, keys.hub.clock()
+        with keys.hub.pool.connection() as connection:
+            return hosted_choice.program(connection, UUID(host.writer), UUID(host.wg), root, now)
+
+    def counted() -> dict[str, frozenset[str]]:
+        """What the login of a failed one is judged by (`model_kinds.pooled`)."""
+        ids = [device.id, other.id]
+        with keys.hub.pool.connection() as connection:
+            walk = reach.walked(connection, host.task(host.sessions[device.id]), host.writer)
+            return reach.hosted_records(connection, host.private, host.writer, walk, ids, platform=None)
+
+    first, later = host.held(keys.org), host.held(host.later)
+    ends(first)
+    assert chosen() == (program, frozenset({program}))
+    assert host.decided(device) == Order("subscription", SHARED, later)
+    assert counted() == {device.id: frozenset({later}), other.id: frozenset({first})}
+    # the other device acts in the first organization alone: it is left out while a login serves elsewhere
+    waiting = host.decided(other)
+    assert waiting is not None
+    assert waiting.kind is None
+    found, lacking = host.placed()
+    assert found.served == {device.id: frozenset({later}), other.id: frozenset()}
+    assert (found.hosted, lacking) == (frozenset({device.id, other.id}), {other.id})
+    assert host.left_out() == {other.id}
+
+    ends(later)
+    assert chosen() == (None, frozenset({program}))
+    for each in host.devices:
+        waiting = host.decided(each)
+        assert waiting is not None
+        assert waiting.kind is None
+    assert counted() == dict.fromkeys((device.id, other.id), frozenset({first}))
+    found, lacking = host.placed()
+    assert (found.served, lacking) == (dict.fromkeys((device.id, other.id), frozenset({first})), set())
+    assert host.left_out() == set()
 
 
 @BOTH

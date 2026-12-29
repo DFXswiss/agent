@@ -2045,10 +2045,10 @@ def acting_orgs(
     return found
 
 
-def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
-    """The organization has subscriptions for a session on the device, by the reads and the two conditions of its pool
-    (`_shared`), for either agent program: a record that verifies by the hub's verdict and that the device may open.
-    One without such a record serves nothing, so the next organization is asked. The access kind the task is pinned to
+def _served(connection: Connection, facts: Facts, org: UUID) -> frozenset[UUID]:
+    """The subscriptions the organization has for a session on the device, by the reads and the two conditions of its
+    pool (`_shared`), for either agent program: the records that verify by the hub's verdict and that the device may
+    open, logged-out ones included. One without such a record serves nothing. The access kind the task is pinned to
     is not asked, for either program: the hosted orchestrator runs on the organization's subscriptions (`pooled`), and
     on its owner's own access only where no organization serves it. The session's device opens the record for the same
     organizations (`agent_runner.model.ordered._served_opened`): an active user membership of the owner is enough, for
@@ -2070,7 +2070,9 @@ def _served(connection: Connection, facts: Facts, org: UUID) -> bool:
     reads = _kept_reads(connection, scope)
     opened = _opened_owners(connection, scope, reads)
     judged = zip(reads.releases, reads.verdicts, strict=True)
-    return any(verdict == summary.VERIFIED and release.owner in opened for release, verdict in judged)
+    return frozenset(
+        release.id for release, verdict in judged if verdict == summary.VERIFIED and release.owner in opened
+    )
 
 
 def pool_org(connection: Connection, facts: Facts) -> UUID | None:
@@ -2079,15 +2081,34 @@ def pool_org(connection: Connection, facts: Facts) -> UUID | None:
     `orchestrator` (the name the hub gives only to the tasks it created as hosted orchestrators and locks there,
     ADR-320 section 3; since ADR-912 with its read-only lookups) in the private organization of its owner, the first
     organization by ID the owner is an active user member of, in which the device acts (`orchestrator_orgs`) and that
-    has subscriptions for it (`_served`: verified ones the device may open); None for every other session. The placement
-    asks the same of every candidate device (`agent_hub.scheduler.reach`)."""
+    has a subscription for it (`_served`: a verified one the device may open) that holds a login; only while none has
+    one the first with a logged-out one, so the session waits for a login. None for every other session. The placement
+    asks the same of every candidate device (`agent_hub.scheduler.reach`), and so does the choice of the program
+    (`agent_hub.agents.hosted_choice`). Of several organizations the logins of the first one with a
+    subscription are read in one statement, those of all others, only when it has none, in one more."""
     if facts.depth != 0:
         return None
     profile = effective(connection, facts.session)
     if profile is None or profile.name != ORCHESTRATOR:
         return None
     serving = orchestrator_orgs(connection, facts.org, facts.owner, [facts.device]).get(str(facts.device), [])
-    return next((org for org in serving if _served(connection, facts, org)), None)
+    held = ((org, records) for org in serving if (records := _served(connection, facts, org)))
+    first = next(held, None)
+    if first is None:
+        return None
+    if len(serving) == 1 or _logins(connection, facts, first[1]):
+        return first[0]
+    rest = list(held)
+    logins = _logins(connection, facts, frozenset[UUID]().union(*(records for _org, records in rest)))
+    return next((org for org, records in rest if records & logins), first[0])
+
+
+def _logins(connection: Connection, facts: Facts, records: frozenset[UUID]) -> set[UUID]:
+    """Those of `records` that hold a login (`records.with_login`), read once per pass; no statement without one."""
+    kept = None if facts.verified is None else facts.verified.shared
+    key = ("logins", tuple(sorted(str(record) for record in records)))
+    found: set[UUID] = _kept({} if kept is None else kept, key, lambda: with_login(connection, records))
+    return found
 
 
 def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:

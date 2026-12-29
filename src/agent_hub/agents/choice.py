@@ -29,7 +29,8 @@ which subscription a session runs on is the access decision's, made anew for eve
   one as little as one of the organization (`records.LOGGED_IN`): it never decides the program. It still keeps the
   access kind as it would with a login, so the task waits for a login of either program: an own one as every own
   subscription that needs a login does (`Facts.ended`, `_held_kind`), with DFX access only by the crossing and an own
-  API key not in its place; one of the organization (`Access.login`, `defaults._pooled`) whatever the crossing says.
+  API key not in its place; one of the organization (`Access.login`, `defaults._pooled`) whatever the crossing says. A
+  hosted orchestrator goes on to an own API key beside an own one, of either program (`Asked.hosted`).
   One counts only on the devices for whose kind the hub's verdict verifies its record, for either program, as in the
   walk: with the verified platform state on a platform device, without it on every other one (`_where`,
   `verdict.where`).
@@ -219,6 +220,9 @@ class Asked:
     ended: bool = False
     """An organization that would serve the hosted orchestrator holds a subscription of the second program its owner
     logged out of (`hosted_choice.combination`): as one among the logins here (`Choice.ended`)."""
+    hosted: bool = False
+    """The task is a hosted orchestrator, which walks its owner's own accesses (`hosted_choice.combination`): an own API
+    key serves it beside an own subscription they logged out of (`_held_kind`)."""
 
 
 @dataclass(frozen=True)
@@ -239,13 +243,14 @@ class Facts:
         """The creator's own records of `kinds` (`SUBSCRIPTIONS`, `API_KEYS`), by program."""
         return {program: UUID(self.records[kind]) for program, kind in kinds.items() if kind in self.records}
 
-    def gates(self) -> bool:
-        """A task on a subscription waits for a login of the creator (`_held_kind`: they logged out of every own one,
-        and hold an API key or do not allow the crossing), which its access walk would not do without a pin: it goes on
-        to an own API key, and it reads only the records of its own program (`Combination.gated`). The same for both
-        programs; a creator who prefers API keys keeps theirs."""
-        held = bool(self.own(SUBSCRIPTIONS)) or self.preference == combinations.API_KEY
-        return bool(self.ended) and not held and (bool(self.own(API_KEYS)) or not self.crossing)
+    def gates(self, program: str) -> bool:
+        """The access walk of `program` would reach DFX access without the creator's crossing, past an own subscription
+        of the other program they logged out of: it reads only the records of its own program (`Combination.gated`). An
+        own record of its own program bars DFX access there itself (`access.walk`): a subscription also without a login,
+        an API key also where the device cannot use it. Only `auto` goes on to DFX access past the own accesses."""
+        if self.preference != "auto" or self.crossing or not self.ended:
+            return False
+        return program not in {*self.ended, *self.own(SUBSCRIPTIONS), *self.own(API_KEYS)}
 
 
 @dataclass(frozen=True)
@@ -402,7 +407,7 @@ def decide(connection: Connection, asked: Asked, among: frozenset[str]) -> Combi
     if among == combinations.FULL_PROGRAMS:
         ahead = _ahead(connection, asked)
         kind, choice = _chosen(connection, asked, ahead, asked.kind or ahead.facts.preference)
-        gated = kind == combinations.SUBSCRIPTION and (choice.ended or ahead.facts.gates())
+        gated = kind == combinations.SUBSCRIPTION and (choice.ended or ahead.facts.gates(choice.program))
         return replace(_of(choice.program, kind), by_hub=True, access=choice.key, gated=gated)
     facts = _facts(connection.execute(FACTS, _asking(asked)))
     preference = asked.kind or facts.preference
@@ -516,22 +521,25 @@ def _first_kind(connection: Connection, asked: Asked, facts: Facts, preference: 
     return _kind(connection, asked, preference, own=held, logins=False, dfx=facts.dfx_key and not barred)
 
 
-def _held_kind(own: object, keys: object, ended: object, *, crossing: bool) -> str | None:
+def _held_kind(own: object, keys: object, ended: object, *, crossing: bool, hosted: bool = False) -> str | None:
     """The access kind of the owner's own accesses: `own` subscriptions first, then API keys; None without any. A
     subscription they logged out of (`ended`) keeps the kind as every own one that needs a login: the task waits for a
-    login and never takes the paid API key in its place, nor DFX access, unless the owner allows that `crossing`."""
-    if own or (ended and (keys or not crossing)):
+    login and never takes the paid API key in its place, nor DFX access, unless the owner allows that `crossing`. A
+    `hosted` orchestrator takes the API key in its place, which needs no consent (`Asked.hosted`)."""
+    if own or (ended and (not hosted if keys else not crossing)):
         return combinations.SUBSCRIPTION
     return combinations.API_KEY if keys else None
 
 
-def _own_kind(facts: Facts, seen: Seen, user: UUID) -> str | None:
+def _own_kind(facts: Facts, seen: Seen, asked: Asked) -> str | None:
     """The access kind the creator's own accesses set for `auto` (module docstring): of those a device opens, else -
     while the crossing is not allowed - of those they hold; None when the task may go on to the organization's."""
     own, keys, ended, crossing = facts.own(SUBSCRIPTIONS), facts.own(API_KEYS), facts.ended, facts.crossing
-    there = [seen.opening(held, user) for held in (own, keys, ended)]
-    opened = _held_kind(*there, crossing=crossing)
-    return opened if opened is not None or crossing else _held_kind(own, keys, ended, crossing=crossing)
+    there = [seen.opening(held, asked.user) for held in (own, keys, ended)]
+    opened = _held_kind(*there, crossing=crossing, hosted=asked.hosted)
+    if opened is not None or crossing:
+        return opened
+    return _held_kind(own, keys, ended, crossing=crossing, hosted=asked.hosted)
 
 
 def _kind(
@@ -585,7 +593,8 @@ def _chosen(
     opened_by = owners_by_device(connection, [device.id for device in devices], owners)
     seen = Seen(devices, opened_by, str(asked.org), admin)
     logins = [item for item in logins if seen.on(item)]
-    mine, last = _own_kind(facts, seen, asked.user), _held_kind(own, keys, facts.ended, crossing=facts.crossing)
+    mine = _own_kind(facts, seen, asked)
+    last = _held_kind(own, keys, facts.ended, crossing=facts.crossing, hosted=asked.hosted)
     kind = _kind(connection, asked, preference, own=mine, logins=bool(logins), dfx=facts.dfx_key, last=last)
     # one its owner logged out of has kept the kind and takes no further part
     first = replace(first, ended=first.ended or not all(item.login for item in logins))

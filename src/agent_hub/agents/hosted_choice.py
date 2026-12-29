@@ -19,9 +19,9 @@ task, the same for both:
 - A tie favours no program: it goes to the fewest placements, then to the smallest ID of the record, as for a new task.
 
 While no organization has one, the orchestrator walks its owner's own accesses like every session, so those decide by
-the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it gets the first program. An
-own subscription they logged out of, of either program, keeps it from an own API key, and from DFX access without the
-owner's crossing (`Combination.gated`).
+the rule of a new task (`agent_hub.agents.choice`), for both programs alike; without any it gets the first program.
+Beside an own subscription they logged out of, of either program, it goes on to an own API key, of either program
+(`choice.Asked.hosted`), but to DFX access only with the owner's crossing (`Combination.gated`).
 While every subscription the organizations have is one its owner logged out of, only the own subscriptions decide, and
 without any it waits for a login of either program: never on an own API key or DFX access. Beside such a one of the
 second program the first one is pinned (`Combination.gated`), because its walk does not read that record.
@@ -157,6 +157,7 @@ def combination(connection: Connection, asked: choice.Asked) -> Combination:
     subscriptions while an organization has one that waits for a new login."""
     found, ended = program(connection, asked.user, asked.wg, asked.root_key, asked.now)
     if found is None:
+        asked = replace(asked, hosted=True)
         if ended:
             asked = replace(asked, kind=combinations.SUBSCRIPTION, ended=SECOND in ended)
         return choice.decide(connection, asked, combinations.FULL_PROGRAMS)

@@ -1623,7 +1623,7 @@ Four places on the hub still gave one program less than the other.
    A logged-out record of an organization, or one a person released for it, needs a login as well for a session of a pinned task and for a hosted orchestrator an organization serves: neither has paid access behind it, so it fails for want of an access and a login continues it.
    A session that runs on the record already stays until its provider refuses it.
    To a session without a pin it is offered as before, because its walk would go on to paid DFX access without it.
-   When the hub chooses the access kind of a task, such a record counts as one with a login, so the logout never leads to paid access ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), amendment of 2026-12-29).
+   When the hub chooses the access kind of a task, such a record of an organization counts as one with a login, and an own one keeps DFX access barred without that setting; only a hosted orchestrator goes on to an own API key beside an own one ([ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md), amendment of 2026-12-29).
 4. **A view without a device counts an access only where one device does everything.**
    The check before a canary asked for each condition whether some device meets it: one device could serve the organization and another one open the record.
    One and the same device now serves the organization that offers the record, announced the feature it needs, is a platform device where the operator's pool alone releases it, is of the kind the record verifies for, and opens the credentials of its owner (`agent_hub.scheduler.reach`).

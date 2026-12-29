@@ -18,8 +18,7 @@ The rule: a pinned task takes exactly the kind of its pin, as `agent_hub.agents.
 without an effective pin takes the first program's own kinds its owner's preference walks (`agent_hub.models.access
 .plan`). A pinned task whose program the hub chose itself, that never worked and for which no person chose a model since
 (`CHOSEN_AGAIN`) takes the own kinds of both programs its owner's preference walks (`of_both`): its next attempt chooses
-the program again (`agent_hub.sessions.rechoice`, ADR-1027 section 5), so a login of either program continues it. Its
-own API keys count only while that choice may take one: not on a subscription its owner logged out of (`ENDED`).
+the program again (`agent_hub.sessions.rechoice`, ADR-1027 section 5), so a login of either program continues it.
 `combination_unavailable` with any other detail (`device_runtime`, `relay`, `feature_off`, ...) is not
 answered by a credential, and neither is a pin without a record a runner opens (DFX access, a relayed family).
 
@@ -61,7 +60,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.scheduler import load, reach, settings
 from agent_hub.sessions.taskstate import TaskRow
-from agent_hub.subscription_kinds import API_KEY_KINDS, SUBSCRIPTION_KINDS, SUBSCRIPTIONS
+from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import shared, verdict
 
 Connection = psycopg.Connection[Any]
@@ -90,28 +89,6 @@ of either program serves it."""
 CHOICE_JOIN = " FROM hub.task h LEFT JOIN hub.task_combination c ON c.task_id = h.id"
 """The task `h` and its combination `c` of `CHOSEN_AGAIN`."""
 
-
-def _runs_here(kind: str, program: str) -> str:
-    """SQL over a credential `c` and a task `h`: `c` is a subscription of `kind`, whose `program` a device of the task's
-    workgroup runs; the first program runs on every one. A scalar subquery with `LIMIT 1`, never `EXISTS`
-    (`agent_hub.contexts.watch._START_FACTS`)."""
-    feature = combinations.RUNTIME_FEATURES.get(program)
-    if feature is None:
-        return f"c.kind = '{kind}'"
-    return (
-        f"c.kind = '{kind}' AND (SELECT true{load.ASSIGNED} WHERE a.wg_id = h.wg_id AND a.unassigned_seq IS NULL"
-        f" AND '{feature}' = ANY(d.features) LIMIT 1) IS NOT NULL"
-    )
-
-
-ENDED = (
-    f"(SELECT bool_or({' OR '.join(_runs_here(entry.kind, entry.program) for entry in SUBSCRIPTIONS)})"
-    f" FROM hub.task h JOIN hub.credential c ON {shared.OWN_RECORD.format(owner='h.owner_id')}"
-    f" AND NOT ({records.LOGGED_IN}) WHERE h.id = t.id)"
-)
-"""SQL over a task `t`: its owner logged out of an own subscription, of either program, that keeps the choice of the
-program on a subscription beside an own API key (`agent_hub.agents.choice`); null without one."""
-
 FACTS = (
     "pg_catalog.jsonb_build_object('reason', s.state_reason,"
     " 'detail', (SELECT a.cause->>'detail' FROM hub.session_access a WHERE a.session_id = s.id),"
@@ -119,14 +96,12 @@ FACTS = (
     " WHERE c.task_id = t.id),"
     " 'preference', (SELECT u.model_access FROM hub.user_settings u WHERE u.user_id = t.owner_id),"
     f" 'hosted', (SELECT h.agent_profile->>'name' = '{ORCHESTRATOR}' FROM hub.task h WHERE h.id = t.id),"
-    f" 'open', (SELECT {CHOSEN_AGAIN}{CHOICE_JOIN} WHERE h.id = t.id),"
-    f" 'ended', {ENDED})"
+    f" 'open', (SELECT {CHOSEN_AGAIN}{CHOICE_JOIN} WHERE h.id = t.id))"
 )
 """SQL over a session `s` (`id`, `state_reason`) of a task `t` (`id`, `owner_id`): what `serving` decides on, whether
-the task has the profile of a hosted orchestrator (`pooled`), whether the hub chooses its program again
-(`CHOSEN_AGAIN`) and whether a logged-out own subscription keeps that choice from an API key (`ENDED`), one column, each
-fact one read by a primary key, that of a session that worked one of the task's sessions and the last one of the
-owner's records. A read selects it instead of filtering by it, so it stops at its limit."""
+the task has the profile of a hosted orchestrator (`pooled`) and whether the hub chooses its program again
+(`CHOSEN_AGAIN`), one column, each fact one read by a primary key and that of a session that worked one of the task's
+sessions. A read selects it instead of filtering by it, so it stops at its limit."""
 OF_SESSION = "SELECT " + FACTS + " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
 
 
@@ -163,21 +138,13 @@ def _open(facts: Mapping[str, Any]) -> bool:
     return bool(facts.get("open")) and known is not None and known.features.enabled(MULTI_AGENT)
 
 
-def _waits(facts: Mapping[str, Any], pinned: combinations.Combination | None) -> bool:
-    """The task of `facts`, which has `pinned` and whose program the hub chooses again, takes no own API key while its
-    owner logged out of an own subscription (`ENDED`): the choice stays on a subscription then. Not with a pin to an
-    API key, nor for an owner who prefers those."""
-    kept = pinned is None or pinned.kind == combinations.SUBSCRIPTION
-    return kept and bool(facts.get("ended")) and facts["preference"] != combinations.API_KEY
-
-
 def serving(facts: Mapping[str, Any]) -> frozenset[str]:
     """The credential kinds that give the session of `facts` (`FACTS`) its access, none when no login helps it."""
     held = _pin(facts)
     if held is None:
         return NO_KINDS
     if _open(facts) and (either := of_both(facts["preference"])):
-        return either - API_KEY_KINDS if _waits(facts, held.combination) else either
+        return either
     if held.combination is None:
         steps = access.plan(facts["preference"] or "auto")
         return frozenset(own for step in steps if (own := _first_kind(step)))
@@ -357,9 +324,6 @@ def pooled(
             found[session] = Served(True)
         else:
             own = serving(failed[session])
-            if walk.pinned is not None and walk.pinned.kind == combinations.SUBSCRIPTION:
-                # an organization's subscriptions keep the choice of the program, and the pin its walk, on that kind
-                own -= API_KEY_KINDS
             found[session] = Served(False, own & _own_left(pool, owner, by_walk, logins) if own else NO_KINDS)
     return found
 

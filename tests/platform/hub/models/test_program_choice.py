@@ -48,7 +48,7 @@ from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR
 from agent_hub.scheduler import health, load, reschedule, settings
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Placement
-from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice
+from agent_hub.sessions import child_retry, model_kinds, model_retry, prompts, rechoice, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks import requests
@@ -2294,7 +2294,7 @@ def test_the_renewed_choice_keeps_the_gate_of_a_logged_out_own_subscription(
     keys: Keys, kind: str, crossing: bool, login: str, hosted: bool
 ) -> None:
     """The organization got its DFX key and the owner logged in and out since the start failed. A hosted orchestrator
-    of the first program is pinned while it waits for a login, whichever program the logged-out one is of."""
+    of the first program is pinned only beside a logged-out one of the second, which its walk does not read."""
     task, first = _waits(keys, hosted)
     _finds_nothing(keys, first)
     [(org,)] = keys.rows("SELECT org_id::text FROM hub.task WHERE id = %s", task)
@@ -2307,14 +2307,15 @@ def test_the_renewed_choice_keeps_the_gate_of_a_logged_out_own_subscription(
         assert row is not None
         rechoice.choose_again(connection, row, keys.hub.clock())
     pinned = [(PROGRAM[FIRST], "platform" if crossing else "subscription", True)]
-    assert _combinations(keys, task) == (pinned if not crossing or not hosted else [])
+    gated = kind == SECOND and not crossing
+    assert _combinations(keys, task) == (pinned if gated or not hosted else [])
     _logs_in_again(keys, ended, kind, login)
     if crossing and not hosted:  # it runs on DFX access, which no login replaces
         assert _mains(keys, task) == [first]
         return
     [_failed, second] = _mains(keys, task)
     chosen = [(PROGRAM[login], "subscription", True)]
-    assert _combinations(keys, task) == (chosen if not crossing or login == SECOND else [])
+    assert _combinations(keys, task) == (chosen if gated or not hosted or login == SECOND else [])
     assert _order(keys, second)[:2] == ("subscription", "own")
 
 
@@ -2329,7 +2330,8 @@ def test_a_new_hosted_orchestrator_beside_a_logged_out_own_subscription_takes_no
     _settings(keys, own_to_dfx=crossing)
     _logged_out(keys, _own(keys, kind, 10))
     _created(keys, task)
-    assert _combinations(keys, task) == ([] if crossing else [(PROGRAM[FIRST], "subscription", True)])
+    gated = kind == SECOND and not crossing
+    assert _combinations(keys, task) == ([(PROGRAM[FIRST], "subscription", True)] if gated else [])
     _decided_again(keys, first)
     assert _order(keys, first)[0] == ("platform" if crossing else None)
 
@@ -2353,26 +2355,19 @@ def _created(keys: Keys, task: str) -> None:
 @both
 @CROSSES
 @LOGIN
-@pytest.mark.parametrize("hosted", [False, True])
-def test_no_session_runs_on_an_own_api_key_beside_a_logged_out_own_subscription(
-    keys: Keys, kind: str, crossing: bool, login: str, hosted: bool
+def test_no_ordinary_task_runs_on_an_own_api_key_beside_a_logged_out_own_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str
 ) -> None:
-    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, the
-    platform makes no attempt of its own, and a login of either program continues the task on it. Red before: a hosted
-    orchestrator ran on the key of the first program beside a logged-out subscription of that one, and with the crossing
-    beside one of the second as well; the platform took the keys for an access it could not use."""
-    task, first = _orchestrator(keys) if hosted else ("", "")
+    """The owner holds an API key of both programs and the organization has DFX access: the session gets no access, and
+    a login of either program continues the task on it. The platform's own bounded attempts are left out here."""
+    monkeypatch.setattr(recovery, "planned", lambda *_args, **_options: None)
     _settings(keys, own_to_dfx=crossing)
     ended = _own(keys, kind, 10)
     _logged_out(keys, ended)
     for name in KINDS:
         _record(keys, keys.bill.scene.writer.id, KEYS[name])
-    if hosted:
-        _created(keys, task)
-        _decided_again(keys, first)
-    else:
-        _dfx_key(keys, keys.org)
-        task, first = _new(keys)
+    _dfx_key(keys, keys.org)
+    task, first = _new(keys)
     assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
     assert (_order(keys, first)[0], _order(keys, first)[3]["detail"]) == (None, combinations.CREDENTIAL)
     _fails(keys, first)
@@ -2383,28 +2378,90 @@ def test_no_session_runs_on_an_own_api_key_beside_a_logged_out_own_subscription(
     assert _order(keys, second)[:2] == ("subscription", "own")
 
 
+def _paid(keys: Keys, task: str) -> bool:
+    """A session of the task was ever ordered onto DFX access."""
+    found = (
+        "SELECT count(*) FROM hub.access_decision d JOIN hub.session s ON s.id = d.session_id"
+        " WHERE s.task_id = %s AND d.kind = 'platform'"
+    )
+    return keys.rows(found, task) != [(0,)]
+
+
+OWN_KEY = pytest.mark.parametrize("key", KINDS)
+"""The program of the owner's own API key."""
+
+
 @both
-@pytest.mark.parametrize("key", KINDS)
-@pytest.mark.parametrize("hosted", [False, True])
-def test_a_stored_api_key_continues_no_task_that_waits_for_a_login(
-    keys: Keys, kind: str, key: str, hosted: bool
+@OWN_KEY
+@pytest.mark.parametrize(("crossing", "opened"), [(False, True), (True, True), (False, False)])
+def test_a_new_hosted_orchestrator_beside_a_logged_out_own_subscription_goes_on_to_an_own_api_key(
+    keys: Keys, kind: str, key: str, crossing: bool, opened: bool
 ) -> None:
-    """Red before: the write started an attempt, which stayed on a subscription and found no access either."""
-    task, first = _orchestrator(keys) if hosted else ("", "")
+    """A key needs no consent, of whichever program the two are. One its device cannot open keeps the session off DFX
+    access all the same."""
+    task, first = _orchestrator(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _logged_out(keys, _own(keys, kind, 10))
+    _record(keys, keys.bill.scene.writer.id, KEYS[key])
+    if not opened:
+        _sealed(keys)
+    _created(keys, task)
+    assert _combinations(keys, task) == ([(PROGRAM[SECOND], "api_key", True)] if key == SECOND else [])
+    _decided_again(keys, first)
+    assert _order(keys, first)[:2] == (("api_key", "own") if opened else (None, None))
+    assert not _paid(keys, task)
+
+
+@both
+@OWN_KEY
+def test_a_logout_after_the_start_leads_a_hosted_orchestrator_to_an_own_api_key(
+    keys: Keys, kind: str, key: str
+) -> None:
+    """The walk of the first program without a pin takes the key of its own program at once. Any other session finds
+    none and never worked, so its next attempt chooses again and takes the key. Never DFX access."""
+    task, first = _orchestrator(keys)
     ended = _own(keys, kind, 10)
+    _record(keys, keys.bill.scene.writer.id, KEYS[key])
+    _created(keys, task)
+    assert _combinations(keys, task) == ([(PROGRAM[SECOND], "subscription", True)] if kind == SECOND else [])
+    _decided_again(keys, first)
+    assert _order(keys, first)[:2] == ("subscription", "own")
     _logged_out(keys, ended)
-    if hosted:
-        _created(keys, task)
-        _decided_again(keys, first)
+    _decided_again(keys, first)
+    if kind == key == FIRST:
+        assert _order(keys, first)[:2] == ("api_key", "own")
+        assert _combinations(keys, task) == []
     else:
-        task, first = _new(keys)
-    _fails(keys, first)
-    assert _connected(keys, key, "api_key") == 0
+        _finds_nothing(keys, first)
+        assert len(_mains(keys, task)) == 2
+        assert _combinations(keys, task) == [(PROGRAM[key], "api_key", True)]
+    assert not _paid(keys, task)
+
+
+@both
+@OWN_KEY
+@pytest.mark.parametrize("other", ["offline", "unfit"])
+def test_a_stored_api_key_continues_a_hosted_orchestrator_beside_a_logged_out_own_subscription(
+    keys: Keys, kind: str, key: str, other: str
+) -> None:
+    """Whatever the other device of the workgroup is: offline, or online without the second program."""
+    task, first = _orchestrator(keys)
+    if other == "offline":
+        _features(keys, keys.issuer, *RUNS, PROGRAM_SESSIONS)
+    else:
+        _features(keys, keys.issuer, *(name for name in RUNS if name != CODEX_RUNTIME))
+        _desk(keys).online(keys.issuer)
+    _logged_out(keys, _own(keys, kind, 10))
+    _created(keys, task)
+    _decided_again(keys, first)
+    _finds_nothing(keys, first)
     assert _mains(keys, task) == [first]
-    _logs_in_again(keys, ended, kind, kind)
+    assert _connected(keys, key, "api_key") == 0
     [_failed, second] = _mains(keys, task)
-    assert _pin(keys, task) == (PROGRAM[kind], "subscription", True)
-    assert _order(keys, second)[:2] == ("subscription", "own")
+    pinned = kind == SECOND or key == SECOND
+    assert _combinations(keys, task) == ([(PROGRAM[key], "api_key", True)] if pinned else [])
+    assert _order(keys, second)[:2] == ("api_key", "own")
+    assert not _paid(keys, task)
 
 
 @both
@@ -2427,10 +2484,15 @@ def test_a_task_that_may_take_an_own_api_key_keeps_the_platforms_own_attempt(
     assert _combinations(keys, task) == ([(PROGRAM[kind], "api_key", True)] if pinned else [])
 
 
-def test_a_logged_out_subscription_no_device_runs_the_program_of_keeps_no_task_from_an_api_key(keys: Keys) -> None:
-    """The choice takes the key then, so its write continues the task. Every device runs the first program."""
-    for device in (keys.device, keys.issuer):
-        _features(keys, device, *(name for name in RUNS if name != CODEX_RUNTIME))
+@pytest.mark.parametrize("offline", [False, True])
+def test_a_logged_out_subscription_no_device_runs_the_program_of_keeps_no_task_from_an_api_key(
+    keys: Keys, offline: bool
+) -> None:
+    """The choice takes the key then, so its write continues the task, also while an offline device would run the
+    program. Every device runs the first program."""
+    without = tuple(name for name in RUNS if name != CODEX_RUNTIME)
+    _features(keys, keys.device, *without)
+    _features(keys, keys.issuer, *(RUNS if offline else without))
     _logged_out(keys, _own(keys, SECOND, 10))
     task, first = _new(keys)
     assert _pin(keys, task) == (PROGRAM[FIRST], "subscription", True)
@@ -2601,7 +2663,8 @@ def test_a_logout_never_makes_the_access_kind_more_expensive(
 ) -> None:
     """Every preference, without a paid access, with own API keys and with DFX access besides: the kind chosen beside
     the logged-out subscription costs no more than the one chosen while it held its login. Only the crossing, the
-    owner's consent, lets paid access take the place of an own one."""
+    owner's consent, lets DFX access take the place of an own one, and only a hosted orchestrator goes on to an own API
+    key."""
     scene, config = keys.bill.scene, keys.hub.config
     _features(keys, keys.device, *RUNS, PROGRAM_SESSIONS, PROGRAM_PERSONAL)
     record = _serves(keys, kind, path)
@@ -2624,14 +2687,16 @@ def test_a_logout_never_makes_the_access_kind_more_expensive(
         for name in KINDS:
             _record(keys, scene.writer.id, KEYS[name])
 
-    dearer: list[str] = []
+    dearer: set[tuple[str, int]] = set()
     for paid in (nothing, lambda: _dfx_key(keys, keys.org), own_keys):
         paid()
         for preference in ("auto", "subscription", "api_key", "platform"):
             _settings(keys, preference, own_to_dfx=crossing)
-            if cost(True) > cost(False):
-                dearer.append(preference)
-    assert dearer == [] or (path == "own" and crossing and set(dearer) == {"auto"})
+            if (without := cost(True)) > cost(False):
+                dearer.add((preference, without))
+    allowed = {("auto", COST["platform"])} if crossing else set()
+    allowed |= {("auto", COST["api_key"])} if hosted else set()
+    assert dearer == (allowed if path == "own" else set())
 
 
 # --- a person's follow-up after a released session ---

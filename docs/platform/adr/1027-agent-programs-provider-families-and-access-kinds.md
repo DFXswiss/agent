@@ -922,7 +922,7 @@ Decided by the pull request, each with its reason:
    When only its device kept the session from its access, the platform's own starts keep the program and try another device first.
    A record its owner logged out of never decides the program, at the creation as here: own, released and organization records of both programs alike (`agent_hub.credentials.records.with_login`).
    An own one still keeps the access kind: without the owner's setting `fallback_own_to_dfx` the task stays on a subscription and waits for a login of either program instead of taking DFX access.
-   An own API key does not take its place either, with or without the setting, while a device opens that record, as for every own subscription that needs a login.
+   An own API key does not take its place either, with or without the setting, while a device opens that record, as for every own subscription that needs a login; for a hosted orchestrator it does (point 7).
    With the setting DFX access is chosen as if there were no such own record.
    One of the organization, or one a person released for it, keeps the access kind as it would with a login, whatever the setting says: the task waits for a login of either program and takes neither DFX access nor an API key because of the logout.
    A session whose walk has no paid access behind the subscriptions of the organization does not run on such a record either, so it fails for want of an access and a login continues it (`agent_hub.models.access.Scope.unpaid`).
@@ -946,10 +946,14 @@ Decided by the pull request, each with its reason:
 7. **While no organization of its owner has a subscription, the owner's own accesses choose the program of a hosted orchestrator.**
    It walks those then as every session does, but it got the first program whatever its owner held.
    Now the choice of a new task (section 5) decides among them, at the creation and before the next attempt.
-   While it waits for a login because its owner logged out of an own subscription of either program (point 2), the first program is pinned as well (`Combination.gated`): without a pin its walk would take an own API key, and DFX access where the logged-out record is one of the second program, which it does not read.
-   The pin outlives that login, for both programs alike: once the orchestrator has worked it stays on subscriptions, and when they are used up it waits for their release instead of going on to an own API key.
+   Beside an own subscription its owner logged out of, of either program, it goes on to an own API key, of either program, with or without the setting `fallback_own_to_dfx`: a key needs no consent, only DFX access does.
+   The first program is pinned to a subscription (`Combination.gated`) only where its walk would reach DFX access without that setting: beside a logged-out own record of the second program, which it does not read, while its owner holds no access of the first one.
+   An own API key of the first program bars DFX access without the setting itself, also where the device cannot open it.
+   When its owner logs out later, the first program without a pin goes on to its own key at once; one with a pin, so every one on the second program, does when its program is chosen again, which needs that it never worked.
+   Of its owner's organizations the first one by ID serves it that has a record which holds a login and a device can open; only while none has one, the first with a logged-out record, so it waits for a login.
+   The choice of the program, the placement and the access decision ask this one rule, for both programs (`hosted_choice`, `agent_hub.scheduler.reach`, `access.pool_org`).
    While every subscription of its owner's organizations is a logged-out one, the owner's own subscriptions choose the program, but never an own API key or DFX access: without one it waits for a login of either program.
-   Beside a logged-out one of the second program that an organization holds or a person released for it, the first program is pinned for the same reason, whatever the crossing says.
+   Beside a logged-out one of the second program that an organization holds or a person released for it, the first program is pinned because its walk does not read that record either, whatever the crossing says.
 8. **The renewed choice takes no lock of its own.**
    It runs under its task's lock and so under the global audit lock, which a creation takes after the lock of the choices (`agent_hub.agents.choice.CHOICE_LOCK`): taking that one here could leave the two waiting for each other.
    The audit lock makes the renewed choices one after the other; a creation that has not stored its task yet is not seen, so equal accesses may at worst get their tasks unevenly.
