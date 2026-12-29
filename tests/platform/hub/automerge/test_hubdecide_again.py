@@ -16,6 +16,8 @@ The merge conditions stay as they are: a refusal of the same head orders nothing
 
 from __future__ import annotations
 
+import inspect
+import itertools
 from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
@@ -1116,6 +1118,122 @@ def test_a_new_build_of_a_due_pull_request_skips_none_of_its_links() -> None:
     hubdecide._enter({pull: NOW + timedelta(seconds=1)}, NOW)
     entry = hubdecide.WAITING[pull]
     assert (entry.built, entry.turn, entry.decided) == (NOW + timedelta(seconds=1), 1, frozenset())
+
+
+OLD_BUILD, NEW_BUILD = NOW - timedelta(minutes=10), NOW - timedelta(minutes=5)
+OUTCOMES = ("ordered", "live", "waiting", "split", "not reached", "ended")
+"""What one pass did with the pull request: handed an attempt over; went through it and saw a live attempt; went
+through it (it waits); decided one of its two links; took it and reached none; took the outcome of an attempt."""
+BUILDS = ((OLD_BUILD, OLD_BUILD), (OLD_BUILD, NEW_BUILD), (NEW_BUILD, NEW_BUILD))
+"""The builds the older and the newer pass read: a newer snapshot never reads an older build."""
+STARTS = ("none", "due now", "due again")
+
+
+def one_pass(pull: Any, outcome: str, built: Any) -> tuple[Any, set[Key], set[Any], set[Any]]:
+    """The read, the links decided, the pull requests ordered and those whose outcome was taken of one pass."""
+    found = [(FIRST, built, pull), (SECOND, built, pull)]
+    decided = {FIRST, SECOND}
+    if outcome == "split":
+        found, decided = found[:1], {FIRST}
+    elif outcome == "not reached":
+        decided = set()
+    live = {pull} if outcome == "live" else set()
+    read = hubdecide.Read(taken=[pull], pulled={pull: built}, found=found, examined={pull: {FIRST, SECOND}}, live=live)
+    return read, decided, {pull} if outcome == "ordered" else set(), {pull} if outcome == "ended" else set()
+
+
+def kind(entry: Any) -> str:
+    """Where the entry stands after both passes."""
+    if entry is None:
+        return "gone"
+    if entry.live:
+        return "live"
+    if entry.until is None:
+        return "due now"
+    return "due again" if entry.until <= NOW else "waits"
+
+
+def interleaved(start: str, older: str, newer: str, builds: Any, *, older_first: bool) -> tuple[Any, Any]:
+    """Two passes that overlap - both marks before both settlings - settled in one order: the entry before and after."""
+    hubdecide.WAITING.clear()
+    pull = (uuid4(), 1)
+    if start != "none":
+        due_again: dict[str, Any] = {"again": True, "until": NOW - timedelta(seconds=1)} if start == "due again" else {}
+        hubdecide.WAITING[pull] = hubdecide.Waiting(OLD_BUILD, next(hubdecide._TURNS), **due_again)
+    before = hubdecide.WAITING.get(pull)
+    generation = hubdecide._generation()
+    first = (one_pass(pull, older, builds[0]), hubdecide._mark())
+    passes = [first, (one_pass(pull, newer, builds[1]), hubdecide._mark())]
+    with_ended = "ended" in inspect.signature(hubdecide._settle).parameters  # develop has no `ended`
+    for (read, decided, ordered, ended), mark in passes if older_first else passes[::-1]:
+        extra: dict[str, Any] = {"ended": ended} if with_ended else {}
+        hubdecide._settle(read, decided, ordered, NOW, generation, mark=mark, **extra)
+    return before, hubdecide.WAITING.get(pull)
+
+
+def broken(start: str, older: str, newer: str, builds: Any, before: Any, entry: Any) -> list[str]:
+    """The invariants the entry breaks after both passes."""
+    found, top = kind(entry), max(builds)
+    held = {"live", "due now"}
+    out: list[str] = []
+    if entry is None:
+        return ["disappeared"]
+    if ("ordered" in (older, newer) or newer == "live") and found not in held:
+        out.append("live attempt forgotten")
+    if newer == "split" and found not in held:
+        out.append("newer result lost")
+    if not entry.live and entry.built < top:
+        out.append("older build written back")
+    newly = start == "none" or top > OLD_BUILD
+    if newer in ("split", "not reached") and newly and found not in held:
+        out.append("newly built one not due now")
+    if older == "split" and newer == "not reached" and builds[0] == builds[1] and found not in held:
+        out.append("split not due now")
+    # a link the next sweep skips was decided by a pass on the entry's build
+    passes = ((older, builds[0]), (newer, builds[1]))
+    allowed = {key for outcome, built in passes if built == entry.built for key in links(outcome)}
+    if not entry.decided <= allowed:
+        out.append("decided on another build")
+    unreached = older == newer == "not reached" and builds == (OLD_BUILD, OLD_BUILD)
+    if unreached and before is not None and (found, entry.turn) != (kind(before), before.turn):
+        out.append("not reached but moved")
+    return out
+
+
+def links(outcome: str) -> set[Key]:
+    """The links a pass with this outcome decided (`one_pass`)."""
+    return {"split": {FIRST}, "not reached": set()}.get(outcome, {FIRST, SECOND})
+
+
+@pytest.mark.usefixtures("woken")
+def test_two_overlapping_passes_keep_every_invariant() -> None:
+    """Review 1 of #4320 at 2fed9df8: every order of two passes that overlap for one pull request - each with an
+    outcome of `OUTCOMES` on the same or a newer build (`BUILDS`), from no entry, one due now or one due again - keeps
+    the invariants: a live attempt is never forgotten, a newer snapshot's result is never lost to an older one, a newer
+    build is never replaced by an older one, a split or newly built one is due now, nothing disappears, and a pass that
+    reached nothing moves nothing. Red at 3eb9e02f (a newer split lost, not reached but moved) and at 2fed9df8 (an
+    attempt handed over forgotten, an older build written back). Prints both orders from one due now on one build."""
+    failures: list[str] = []
+    table: dict[tuple[bool, str, str], str] = {}
+    for start, older, newer, builds, older_first in itertools.product(
+        STARTS, OUTCOMES, OUTCOMES, BUILDS, (True, False)
+    ):
+        before, entry = interleaved(start, older, newer, builds, older_first=older_first)
+        if start == "due now" and builds == (OLD_BUILD, OLD_BUILD):
+            table[(older_first, older, newer)] = kind(entry)
+        for invariant in broken(start, older, newer, builds, before, entry):
+            build = {OLD_BUILD: "same", NEW_BUILD: "both newer"}[builds[0]] if builds[0] == builds[1] else "newer"
+            first = "older first" if older_first else "newer first"
+            failures.append(f"{invariant}: from {start}, older {older}, newer {newer}, {build} build, {first}")
+    for older_first in (True, False):
+        print(f"interleavings: {'older' if older_first else 'newer'} pass settles first (rows older, columns newer)")
+        for older in OUTCOMES:
+            print(f"interleavings: {older:>11} | " + " | ".join(table[(older_first, older, n)] for n in OUTCOMES))
+    for invariant in sorted({failure.split(":")[0] for failure in failures}):
+        print(f"interleavings: broken {invariant}: {sum(f.startswith(invariant) for f in failures)}")
+    for failure in failures[:24]:
+        print(f"interleavings: {failure}")
+    assert failures == []
 
 
 @pytest.mark.usefixtures("woken")

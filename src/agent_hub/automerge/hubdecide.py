@@ -164,9 +164,11 @@ class Waiting(NamedTuple):
     """The generation (`_GENERATION`) of the pass that decided `decided`."""
     settled: int = 0
     """The mark (`_mark`) of the pass that last settled it (`_settle`): the turn at which that pass's snapshot began,
-    not the one at which it settled (Review 1 of #4320 at 3eb9e02f); 0: no pass did. A pass whose snapshot began before
-    it leaves it as it is unless that pass ordered or took the outcome of an attempt of it itself: what a newer pass
-    settled - a live attempt, a split it did not finish after a carried Ready - is never overwritten with a
+    not the one at which it settled (Review 1 of #4320 at 3eb9e02f) - but for one that pass handed an attempt of, the
+    turn after the hand-over's commit, so no pass whose snapshot began before that commit and saw no live attempt
+    overwrites it (Review 1 of #4320 at 2fed9df8); 0: no pass did. A pass whose snapshot began before it leaves it as it
+    is unless that pass ordered or took the outcome of an attempt of it itself: what a newer pass settled - a live
+    attempt, a split it did not finish after a carried Ready, a newer build it read - is never overwritten with a
     decision of an older state (Review 1 of #4209 at 0d8224c9 and at ac436270)."""
 
 
@@ -969,12 +971,14 @@ def _settle(
     what it decided on the state before the write is decided again in the next sweep. One due already that the pass
     split keeps its turn and is due now, also one that was due again (Review 2 of #4209 at ac436270), with the links
     the pass decided of it (`Waiting.decided`); one due already that the pass took but never reached stays as it was
-    (Review 1 of #4320 at 3eb9e02f); one that waited, or that a build named, is due now with a new turn. `mark`
-    (`_mark`, taken before the pass's snapshot): an entry settled by a pass whose snapshot began after it
-    (`Waiting.settled`) is left as it is unless this pass ordered (`ordered`) or took the outcome of an attempt of it
-    (`ended`) itself, which makes it due now - so a pass with an older snapshot never lets a live attempt or a split
-    after a carried Ready wait, and one that saw the attempt end leaves it to no further round of `_asked_live`
-    (Review 1 of #4209 at 0d8224c9 and at ac436270)."""
+    (Review 1 of #4320 at 3eb9e02f), unless the pass read a newer build of it, which it takes as `_enter` does; one that
+    waited, or that a build named, is due now with a new turn. `mark` (`_mark`, taken before the pass's snapshot): an
+    entry settled by a pass whose snapshot began after it (`Waiting.settled`; for a hand-over after its commit) is left
+    as it is unless this pass ordered (`ordered`) or took the outcome of an attempt of it (`ended`) itself, which makes
+    it due now on the newer build - so a pass with an older snapshot never lets a live attempt or a split after a
+    carried Ready wait, never writes an older build back, and one that saw the attempt end leaves it to no further round
+    of `_asked_live` (Review 1 of #4209 at 0d8224c9 and at ac436270, Review 1 of #4320 at 2fed9df8); every order of two
+    overlapping passes is `test_two_overlapping_passes_keep_every_invariant` of `test_hubdecide_again.py`."""
     wgs: dict[Pull, set[str]] = {}
     through: dict[Pull, set[Key]] = {pull: set(keys) for pull, keys in read.before.items()}
     for key, _built, pull in read.found:
@@ -995,11 +999,29 @@ def _settle(
                 continue  # another pass settled it after this pass's snapshot began: its state is not older
             keys = read.examined.get(pull)
             gone = frozenset(through.get(pull, ()))
-            # settled by a newer pass and its attempt's outcome taken here: due now, so the next pass reads whether
-            # another attempt is live, and nothing waits on this pass's older snapshot
-            done = keys is not None and keys <= gone and not newer
             of = frozenset(wgs.get(pull, set()) | {key[0] for key in keys or ()})
-            if pull in ordered or (done and pull in read.live):
+            if newer:
+                # settled by a newer pass and its attempt's outcome taken here: due now, so the next pass reads whether
+                # another attempt is live, and nothing waits on this pass's older snapshot - on the newer pass's build
+                # and mark, never an older build written back (Review 1 of #4320 at 2fed9df8); a due one stays
+                if entry is not None and not _due(entry, now):
+                    old = entry.built > built
+                    WAITING[pull] = Waiting(
+                        max(built, entry.built),
+                        next(_TURNS),
+                        wgs=of,
+                        decided=frozenset() if old else gone,
+                        generation=generation,
+                        settled=entry.settled,
+                    )
+                continue
+            done = keys is not None and keys <= gone
+            if pull in ordered:
+                # handed over: the turn after the hand-over's commit, not the mark, so no pass whose snapshot began
+                # before that commit - which saw no live attempt - overwrites it (Review 1 of #4320 at 2fed9df8)
+                turn = next(_TURNS)
+                WAITING[pull] = Waiting(built, turn, live=True, wgs=of, settled=turn)
+            elif done and pull in read.live:
                 WAITING[pull] = Waiting(built, next(_TURNS), live=True, wgs=of, settled=stamp)
             elif done and not overtaken:
                 until = now + timedelta(seconds=TRIED_SECONDS)
@@ -1011,11 +1033,16 @@ def _settle(
                 WAITING[pull] = entry._replace(
                     built=built, again=False, until=None, decided=gone, generation=generation, settled=stamp
                 )
+            elif entry.built < built and (entry.again or entry.until is not None):
+                # not reached, of a newer build a build's own pass read: due now as `_enter` makes it, and settled,
+                # so no older pass writes the older build back to wait (Review 1 of #4320 at 2fed9df8)
+                WAITING[pull] = Waiting(built, next(_TURNS), wgs=entry.wgs, settled=stamp)
             elif entry.built <= built:
                 # taken but not reached (a lock, `DECIDE_PER_PASS`, `HAND_OVERS_PER_PASS`): it stays as it was, so it
-                # never stands ahead of one a write wakes later (Review 1 of #4320 at 3eb9e02f); a build's own pass may
-                # have read a newer build, by which it is ordered (`_newest`)
-                WAITING[pull] = entry._replace(built=built, decided=frozenset(), generation=generation)
+                # never stands ahead of one a write wakes later (Review 1 of #4320 at 3eb9e02f); a newer build read
+                # keeps its place, as `_enter` keeps a due one's, and is settled like the one above
+                settled = stamp if entry.built < built else entry.settled
+                WAITING[pull] = entry._replace(built=built, decided=frozenset(), generation=generation, settled=settled)
         _bounded(now)
 
 
