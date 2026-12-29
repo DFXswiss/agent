@@ -330,6 +330,7 @@ describe('a hub list read page by page', () => {
     if (page === 'further') {
       await waitFor(() => expect(result.current.rows).toEqual(['first']));
       act(() => result.current.paging.loadMore());
+      expect(result.current.paging.loading).toBe(true);
     }
     expect(waiting).toHaveLength(1);
     unmount();

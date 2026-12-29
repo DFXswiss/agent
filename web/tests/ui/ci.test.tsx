@@ -55,7 +55,8 @@ function entry(t: TaskWorld, value: unknown, ref = RUN): EventEntry {
     scopeId: t.wg,
     scopeSeq: seq++,
     receivedAt: null,
-    event: { header },
+    // as the hub stores and sends it: the header in clear, the sealed body and the signature
+    event: { header, ct: 'AA', sig: 'AA' },
     status: 'verified',
     code: null,
     header,
