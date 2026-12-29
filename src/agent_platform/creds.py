@@ -90,7 +90,7 @@ from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Any, cast
 
-from agent_platform import githubapp, identities, orgkas
+from agent_platform import githubapp, identities, orgkas, subaddresses
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -154,11 +154,12 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
             # the workgroups whose task sessions may act with it (ADR-636)
             "wgs": list(body.get("use", {"wgs": []})["wgs"]),
         }
-    if kind == "claude_subscription":
-        return {"email": body["email"], "origin": body["kind"], "expires_at": body.get("expires_at")}
-    if kind == "openai_subscription":
-        # the second agent program's login: only its expiry (owner decision of 2026-12-14, ADR-1027)
-        return {"expires_at": body.get("expires_at")}
+    if kind in BY_KIND:
+        # the login of either provider alike, as the web shows it: a record that does not say where its login comes from
+        # holds a pasted token, or none any more
+        origin = body.get("kind", None if "relogin" in body else "pasted_token")
+        email = subaddresses.body_address(kind, body)
+        return {"email": email, "origin": origin, "expires_at": body.get("expires_at")}
     if kind == "mailbox":
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":

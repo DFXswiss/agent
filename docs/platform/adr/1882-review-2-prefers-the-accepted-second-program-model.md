@@ -1297,6 +1297,7 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    For the second program the device feature `login.program_options` already leaves such runners out, so its login of a record without own words stays without the ID.
 5. **The clients open it with the check of the whole contract.**
    The agent tool and the web admitted for it only the form of a pasted token; a name or a mailbox would have made it unverifiable there and held up the rotation of the owner's credential key.
+   `credentials list` shows the address, the origin and the expiry of either program's login, as the web does; of the second one's it named the expiry alone.
 
 What stays different follows from the provider alone: a pasted setup token names no account, so the login without an ID needs `--email` for it.
 
