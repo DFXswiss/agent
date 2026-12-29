@@ -12,8 +12,9 @@ That row may be one the reader may not read, so its `seq` is no part of an answe
 AES-256-GCM under a key derived from the hub's signing seed `AGENT_HUB_SIGNING_KEY` with HKDF-SHA256 and the label
 `agent.dfx.swiss/v1/audit-list-bound` (`LABEL`), as `agent_hub.models.verdict_key` derives its own: every process of the
 hub has it, nobody else. The random nonce makes two bounds of the same place differ, so a cursor does not even tell
-whether anybody wrote between two searches. It is bound to the organization and the member; one that does not open
-(`opened`) begins the search anew, also after the seed was rotated."""
+whether anybody wrote between two searches. It is bound to the organization and the member, not to what the member may
+read: a list whose reader got or lost a right meanwhile keeps it. One that does not open (`opened`) begins the search
+anew, also after the seed was rotated."""
 
 from __future__ import annotations
 

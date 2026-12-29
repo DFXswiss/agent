@@ -1009,7 +1009,9 @@ def test_the_own_login_of_either_provider_is_managed_by_its_id(
     # the owner's words are no new login, the logout is none of them
     said = [put.get("same_login", False) for put in state_of(hub).kind_puts]
     assert said == [True, True, True, False]
-    # the hub takes the logout for a new login, so it brings the account's address (ADR-1892 section 6e)
+    # the hub is told that the login ended; one that does not know the word takes it for a new login, so it brings the
+    # account's address all the same (ADR-1892 section 6e)
+    assert [put.get("logout", False) for put in state_of(hub).kind_puts] == [False, False, False, True]
     assert ["address" in put for put in state_of(hub).kind_puts] == [False, False, False, True]
     removed = tool.run("subscriptions", "remove", "--id", rid)[1]
     assert (removed["status"], removed["revoke_at"]) == ("removed", page)

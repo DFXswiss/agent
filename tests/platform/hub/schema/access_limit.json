@@ -24,7 +24,8 @@
   "notes": {
     "columns": [
       "migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)",
-      "migration 20261214163844_access_limit_ended_by: the newer fact that set `ended_at`"
+      "migration 20261214163844_access_limit_ended_by: the newer fact that set `ended_at`",
+      "migration 20261229033535_access_limit_without_session: `session_id` NULL for what an older runner reported"
     ],
     "indexes": [
       "and the limits that can still hold, which `_UNDECIDED` probes for each live session"

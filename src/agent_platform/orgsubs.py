@@ -55,6 +55,8 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   back under the caller's own `CK`, as a job of the direction `to_user`.
 - A hub that does not compare the signature of the record a move read moves nothing (`signature_hub_outdated`): it could
   take the record of another account that was created again under the same ID.
+- An entry of a way back says `own_sessions: false` when the hub left the caller's own sessions without a login of its
+  program: the record serves others, or it has a name or a note and a device of the caller runs an older runner.
 - `subscriptions org-rotate --org <org>`: a new epoch of the organization's credential key, wrapped for every reader
   of the verified log (assigned devices, active admins, their agents), with every record of the organization sealed
   again under it - its subscriptions, its subscription of the second program, its KAS login and its company GitHub
@@ -112,7 +114,7 @@ from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
 from typing import Any, cast
 
-from agent_platform import relay, subaddresses, sublist, subscriptions, subsummary
+from agent_platform import devicereq, relay, subaddresses, sublist, subscriptions, subsummary
 from agent_platform.account import Account, unverified
 from agent_platform.batch import make_wrap
 from agent_platform.commands import Context, Tree
@@ -834,8 +836,9 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
     and the item ends `failed` with `subscriptions.REPLACED`, so no later `--job` moves it either. The body names whom
     the record serves at its new owner (`_seal_use`) and the item the use it holds sealed (`_item_use`). A hub that does
     not compare the signature moves nothing (`sublist.put_over`): it could take the record of another account that has
-    the ID by now. The write brings the account's address for the new owner and the organizations whose members see the
-    record (`subaddresses.address_fields`); a record whose account nobody names fails with `address_unknown`."""
+    the ID by now; one from before `own_words` is asked once more without that word. The write brings the account's
+    address for the new owner and the organizations whose members see the record (`subaddresses.address_fields`); a
+    record whose account nobody names fails with `address_unknown`."""
     url = f"{_base(org)}/subscription-transfers/{segment(job)}/items/{segment(record_id)}"
     before: subscriptions.ReadRecord | None = None
     while True:
@@ -864,11 +867,11 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
                 return {"id": record_id, "state": "failed", "reason": subaddresses.UNKNOWN}
             owner = org if target is None else target
             epoch, key = account.org_cred_key(org) if target is None else account.cred_key()
-            _seal_use(body, org, account.user_id, kind, back=target is not None)
+            stays = _seal_use(account, body, org, kind, back=target is not None)
             record = _sealed(
                 account, record_id, owner, version=version + 1, epoch=epoch, key=key, body=body, kind=kind, after=ts
             )
-            used = _item_use(body, target)
+            used = _item_use(body, target, further=stays)
         finally:
             body.pop("mailbox", {}).clear()
             body.clear()
@@ -882,7 +885,7 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         )
         try:
             item = {"record": record, "expected_version": version, "expected_sig": sig, **used, **named}
-            answer = sublist.put_over(account, url, item)
+            answer = sublist.put_over(account, url, item, ("own_words",))
         except PlatformError as error:
             if before is None and error.fields.get("hub_error") == "version_conflict":
                 before = now  # a renewal stored a newer version: open it and seal it again, once
@@ -890,44 +893,78 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
             subscriptions.explain(error)
             raise
         stored = {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+        if answer.get("own_sessions") is False:
+            stored["own_sessions"] = False
         opened = (version + 1, str(record["sig"]))
         # back at the person: the organizations of the person this write did not name
         return subaddresses.store_beyond(account, record_id, opened, email, orgs=further, named=named, result=stored)
 
 
-def _seal_use(body: dict[str, Any], org: str, person: str, kind: str, *, back: bool) -> None:
+def _older_runners_differ(kind: str) -> bool:
+    """Whether a runner from before the one treatment of both programs takes a record of `kind` differently: it refuses
+    an organization's one that names no use, and takes a person's one with words of its owner for a further one."""
+    return kind == subscriptions.KIND
+
+
+def _seal_use(account: Account, body: dict[str, Any], org: str, kind: str, *, back: bool) -> bool:
     """The use of a moved record at its new owner (ADR-1882, amendment of 2026-12-27; `store` of the web's
     `transfer.ts`). To the organization a record of the first program without a use names the
     organization, because a runner from before that change refuses one that names none; every runner opens an
-    organization's record of the second program without one. The use that names the `person` alone, the permission for
+    organization's record of the second program without one. The use that names the person alone, the permission for
     the own sessions, names the organization there. `back` at the person a use that names this organization alone ends,
     for both programs: it is the organization's own, and a person's record serves others only by the person's choice.
     One with a name or a note then holds the permission for the own sessions in its place, without which a runner may
-    refuse it as the person's login (`operator.serves_owner` of the runner)."""
-    theirs, own = subscriptions.org_use(org), subscriptions.own_use(person)
+    refuse it as the person's login (`operator.serves_owner` of the runner) - but not one that stays a further one
+    (`_stays_further`): the next name of it would release it to the own sessions. True for that one: its item names no
+    use (`_item_use`), so the hub keeps it a further one whatever changed there since it was asked."""
+    theirs, own = subscriptions.org_use(org), subscriptions.own_use(account.user_id)
     if not back:
         if body.get("use") == own:
             body["use"] = theirs
-        elif kind == subscriptions.KIND:
+        elif _older_runners_differ(kind):
             body.setdefault("use", theirs)
     elif body.get("use", theirs) == theirs:
         body.pop("use", None)
         if subscriptions.WORDS & set(body):
+            if _stays_further(account, kind):
+                return True
             body["use"] = own
+    return False
 
 
-def _item_use(body: dict[str, Any], target: str | None) -> dict[str, Any]:
+def _stays_further(account: Account, kind: str) -> bool:
+    """Whether a record of `kind` with a name or a note that comes back to the person is a further one there
+    (`orgowned.put_item` of the hub): beside the person's primary record of the kind, and for the first program while a
+    device of the person would misread it as a further one (`devicereq.OWN_WORDS`)."""
+    if sublist.holds_primary(account, kind):
+        return True
+    return _older_runners_differ(kind) and bool(devicereq.without_feature(account, devicereq.OWN_WORDS))
+
+
+OWN_FIELDS = ("name", "note", "use")
+"""The fields with which a runner without `subscriptions.own_words` takes a primary record of the first program for a
+further one."""
+
+
+def _item_use(body: dict[str, Any], target: str | None, *, further: bool) -> dict[str, Any]:
     """The mirror of the moved record's use: the one its body holds; for a record that comes back to a person without
     one, or with the one for the person's own sessions alone, the empty use, with which the hub may make it their login;
-    none for an organization's record of the second program without one, which serves that organization. A
-    record that comes back with the use that names nobody (`use --measure`) names none either: with the empty use the
-    hub would make it the login of the own sessions, which its sealed use refuses, and without one it stays a further
-    record that serves nobody."""
-    if target is not None and body.get("use") == {"pool": False, "orgs": []}:
-        return {}
-    if "use" in body and (target is None or body["use"] != subscriptions.own_use(target)):
-        return {"use": dict(body["use"])}
-    return {} if target is None else {"use": {"pool": False, "orgs": []}}
+    none for an organization's record of the second program without one, which serves that organization. Back at a
+    person it also says whether the body holds words of its owner (`OWN_FIELDS`), which the hub cannot read. A record
+    that comes back with the use that names nobody (`use --measure`) names no mirror: with the empty use the hub would
+    make it the login of the own sessions, which its sealed use refuses, and without one it stays a further record that
+    serves nobody. So does a record with a name or a note that was sealed as a `further` one, without the permission
+    (`_seal_use`): the primary record beside it may be gone by now."""
+    nobody = {"pool": False, "orgs": []}
+    used: dict[str, Any] = {"use": dict(body["use"])} if "use" in body else {}
+    if target is None:
+        return used
+    said = {"own_words": any(name in body for name in OWN_FIELDS)}
+    if further or body.get("use") == nobody:
+        return said
+    if body.get("use") == subscriptions.own_use(target):
+        return {"use": nobody, **said}
+    return {"use": nobody, **used, **said}
 
 
 def _job(account: Account, org: str, job: str) -> dict[str, Any]:
@@ -1087,7 +1124,8 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
             moved.append(_move(account, org, job, record_id, target))
         except PlatformError as error:
             if error.fields.get("reason") == subaddresses.INCOMPLETE:
-                moved.append({name: error.fields[name] for name in ("id", "state", "version")})
+                entry = ("id", "state", "version", "own_sessions")
+                moved.append({name: error.fields[name] for name in entry if name in error.fields})
                 due += cast(list[dict[str, Any]], error.fields[subaddresses.INCOMPLETE])
                 continue
             error.fields.update(_unfinished(account, org, job, moved, due))
