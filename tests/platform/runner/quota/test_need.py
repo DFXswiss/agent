@@ -18,7 +18,7 @@ from agent_runner.credentials import subscriptions as records
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.login import unattended
-from agent_runner.quota import need
+from agent_runner.quota import need, refusals
 from agent_runner.quota.further import FurtherPoller
 from agent_runner.quota.need import Facts, Need, Watch
 from agent_runner.quota.own_logins import RETRY_S, OwnLogins
@@ -779,6 +779,61 @@ def test_a_primary_record_replaced_within_a_round_is_neither_judged_nor_logged_i
         polls.facts[ALICE] = (99, "former", need.facts(login_token(NOW + 86_400)))
         assert await polls.with_need(ALICE, 99, {"x": 1}, NOW, refused=False, read=False) == {"x": 1}
         assert need.unmeasurable(env.context) == [("former", NOW, need.UNREADABLE)]
+
+    run(store_dsn, body)
+
+
+async def stored_again(env: Env) -> None:
+    """Another login takes the place of the cached one under the same record ID and version."""
+    async with env.pool.connection() as conn:
+        await conn.execute("""UPDATE runner.credential_cache SET record = jsonb_set(record, '{sig}', '"another"')""")
+
+
+@pytest.mark.parametrize("again", [False, True], ids=["the_same", "stored_again"])
+def test_a_primary_login_stored_again_starts_no_own_login_for_the_former_one(store_dsn: str, again: bool) -> None:
+    """What is known is of the login this round read; one stored under its ID and version is judged by its own."""
+
+    async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
+        logins = Logins(unattended.RENEWED)
+        polls = await own_primary(env, double, logins, login_token(NOW + 86_400, mailbox=MAILBOX))
+        record = env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]
+        await polls.tick(TAKES, NOW)
+        known = (1, record, need.facts(login_token(NOW - 60, mailbox=MAILBOX)))
+        polls.facts[ALICE] = known
+        if again:
+            await stored_again(env)
+        wanted = await polls.need_of(ALICE, known, NOW, refused=False)
+        assert wanted == (None if again else Need("token_expired", None))
+        await polls.attend(ALICE, polls.owners[ALICE], 1, NOW)
+        await settled(polls)
+        assert logins.asked == ([] if again else [record])
+
+    run(store_dsn, body)
+
+
+def test_a_primary_login_stored_again_while_a_refusal_is_kept_did_not_fail(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal right after an own login is the failure of that login, never of the one stored in its place."""
+
+    async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
+        logins = Logins(unattended.RENEWED)
+        polls = await own_primary(env, double, logins, login_token(NOW - 60, mailbox=MAILBOX))
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(TAKES, NOW)
+        await settled(polls)
+        keeps = refusals.settled
+
+        async def replacing(*args: Any, **kwargs: Any) -> None:
+            await keeps(*args, **kwargs)
+            await stored_again(env)
+
+        monkeypatch.setattr(refusals, "settled", replacing)
+        double.queue(USAGE_PATH, 401, {})
+        await polls.tick(TAKES, NOW + 30)
+        assert (usage_reads(double), polls.failed) == (2, {})
+        assert "own_login_refused" not in env.log()
+        assert f"item_dropped owner={ALICE}" in env.log()
 
     run(store_dsn, body)
 

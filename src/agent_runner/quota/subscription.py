@@ -285,7 +285,7 @@ class SubscriptionPoller(OwnLogins):
         if not (accepts_renewal(self.desired) and need.api(self.desired)):
             return
         item = await self._cached(owner)
-        if item is None or (item.id, item.version) != (state.record_id, version):
+        if item is None or not self._same(item.login, state, version):
             return  # replaced since this round began: attended to at the next tick
         await self.restore(item)
         if await self.ended(item, now):
@@ -310,9 +310,11 @@ class SubscriptionPoller(OwnLogins):
             return need.judge_primary(found, now, refused=refused)
         if need.cause(found, now, refused=refused) is None:
             return None
-        item = await self._cached(owner)
+        item, state = await self._cached(owner), self.owners.get(owner)
         if item is None or (item.id, item.version) != (record_id, version):
             return None
+        if state is not None and not self._same(item.login, state, version):
+            return None  # stored again under the same ID and version: `known` and `refused` are of the former login
         mailbox = await self.can_sign_in(item, now)
         return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
 
@@ -581,7 +583,7 @@ class SubscriptionPoller(OwnLogins):
         if known is not None:
             await refusals.settled(self.context, known[1], version, now, refused=refused)
             current = await self._cached(owner) if known[1] in self.relogged else None
-            if current is not None:
+            if current is not None and self._same(current.login, state, version):  # else the refusal is not its own
                 await self.login_refused(current, now)
         self.line(f"quota_unavailable owner={owner} status={status}")
         await self.unavailable(owner, state, now, version, refused=refused)
