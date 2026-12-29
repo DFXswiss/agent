@@ -647,6 +647,62 @@ def test_a_refused_address_stops_the_change_before_it_and_not_the_write_it_follo
     assert refused.value.fields == {"reason": "addresses_incomplete", "cause": "forbidden"}
 
 
+class Changing(Account):
+    """An account whose organizations change after they were read: the hub takes the addresses of `wanted` alone, by
+    organization and epoch. The caller's organizations are read as `later` once a write was refused, and a log and the
+    keys name the next epoch only when they are read again."""
+
+    def __init__(self, wanted: dict[str, int], later: list[str]) -> None:
+        super().__init__()
+        self.wanted, self.now = wanted, later
+        self.forgotten: set[str] = set()
+        self.refreshed = False
+
+    def me(self) -> dict[str, Any]:
+        return {"orgs": [{"org_id": org} for org in (self.now if puts(self) else [ORG, OTHER_ORG])]}
+
+    def forget(self, org: str) -> None:
+        self.forgotten.add(org)
+
+    def refresh_wraps(self) -> None:
+        self.refreshed = True
+
+    def org_log(self, org: str) -> Log:
+        return Log(self.admin, max(self.wanted.values(), default=EPOCH) if org in self.forgotten else EPOCH)
+
+    def keys(self, org: str) -> dict[Any, bytes]:
+        return {(LOG_ORG, org, epoch): KEY for epoch in ((EPOCH, EPOCH + 1) if self.refreshed else (EPOCH,))}
+
+    def call(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        answer = super().call(method, path, body)
+        if {item["org_id"]: item["epoch"] for item in body["addresses"]} != self.wanted:
+            raise PlatformError("hub_refused", hub_error="request_invalid")
+        return answer
+
+
+@pytest.mark.parametrize(
+    ("wanted", "later"),
+    [({ORG: EPOCH}, [ORG]), ({ORG: EPOCH + 1, OTHER_ORG: EPOCH + 1}, [ORG, OTHER_ORG])],
+    ids=["left", "epoch-raised"],
+)
+def test_an_organization_that_changes_meanwhile_is_read_again_once(wanted: dict[str, int], later: list[str]) -> None:
+    """Review 1 of #4243: the caller left an organization, or its epoch was raised, between the read and the write."""
+    email, own = "own@example.com", {"epoch": CRED_EPOCH, "sealed": "x"}
+    account = Changing(wanted, later)
+    subaddresses.store_sealed(account, REC, (3, SIG), email, own)
+    assert [(body["version"], body["address"]) for _path, body in puts(account)] == [(3, own), (3, own)]
+    # a refusal that stays is raised after the one repetition, and another state of the record is never written again
+    account = Changing({}, later)
+    with pytest.raises(PlatformError) as stays:
+        subaddresses.store_sealed(account, REC, (3, SIG), email, own)
+    assert (stays.value.fields, len(puts(account))) == ({"hub_error": "request_invalid"}, 2)
+    account = Changing(wanted, later)
+    account.stale.add(REC)
+    with pytest.raises(PlatformError) as moved:
+        subaddresses.store_sealed(account, REC, (3, SIG), email, own)
+    assert (moved.value.fields, len(puts(account))) == ({"hub_error": "version_conflict"}, 1)
+
+
 @pytest.mark.parametrize(
     ("refusal", "reason", "fields"),
     [

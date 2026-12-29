@@ -852,8 +852,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("hub_refused", "removal_hub_outdated"): (
         "The hub must be updated first: before that it removes your login of this provider without checking which "
-        "one it is, so it could remove another one; nothing was removed. Until then log it out with `agent-platform "
-        "subscriptions logout --id <subscription_id>`, and remove it once the platform is updated."
+        "one it is, so it could remove another one; nothing was removed. Run the command again once the platform is "
+        "updated."
     ),
     ("hub_refused", "signature_hub_outdated"): (
         "The hub must be updated first: before that it cannot tell a subscription that was removed and created again "

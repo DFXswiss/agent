@@ -666,7 +666,7 @@ def _put(
     sealed = seal_credential(key, fields, body_json(body), account.signer.sig)
     put = {"record": sealed, "expected_version": version, **extra}
     try:
-        answer = sublist.put_known(account, f"/v1/me/credentials/{kind}", put)
+        answer = sublist.put_over(account, f"/v1/me/credentials/{kind}", put)
     except PlatformError as error:
         subaddresses.explain_required(error)
         raise

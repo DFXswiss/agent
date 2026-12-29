@@ -1035,7 +1035,10 @@ def _back_one(account: Account, org: str, record_id: str) -> dict[str, Any]:
 
 def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     """Move every pending item of the job, one request each; the job's status afterwards. Every entry of `items` names
-    its `provider` as `moved` does (`_stored`), null when an older hub sends none."""
+    its `provider` as `moved` does (`_stored`), null when an older hub sends none. A record that moved but whose address
+    did not reach every organization of the person (`subaddresses.INCOMPLETE`) does not stop the others: the refusal is
+    raised once every item had its turn. It, and any other one that ends the loop before, names these records in
+    `addresses_incomplete`."""
     view = _job(account, org, job)
     direction = view["transfer"].get("direction")
     target = None if direction == "to_org" else account.user_id
@@ -1044,7 +1047,23 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
         for item in view["items"]
         if isinstance(item, dict) and item.get("state") == "pending"
     ]
-    moved = [_move(account, org, job, record_id, target) for record_id in pending]
+    moved: list[dict[str, Any]] = []
+    due: list[str] = []
+    refused: PlatformError | None = None
+    for record_id in pending:
+        try:
+            moved.append(_move(account, org, job, record_id, target))
+        except PlatformError as error:
+            if error.fields.get("reason") == subaddresses.INCOMPLETE:
+                due.append(record_id)
+                refused = refused or error
+                continue
+            if due:
+                error.fields[subaddresses.INCOMPLETE] = due
+            raise
+    if refused is not None:
+        refused.fields[subaddresses.INCOMPLETE] = due
+        raise refused
     final = _job(account, org, job)
     items = [{"provider": None, **item} if isinstance(item, dict) else item for item in final["items"]]
     return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}

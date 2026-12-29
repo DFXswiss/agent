@@ -962,6 +962,8 @@ def overview(
     entries only: `subsummary` for `summary` and `history`, `OwnNames`, `kas_mailbox`); `addresses` receives the hub's
     `address` of each shared row (`_shared_groups`); `versions` the version of the verified header and the signature
     of every own record that opened with a body `contract_body` admits (`subaddresses.store` names both in each write).
+    With `versions` the `email` of an own entry is the one its record names alone: the stored one comes from the list,
+    which was read before the record and may speak of a former record of the same ID and version.
     `needs`: the caller shows the status of the own entries, for which an older hub may first have to make its figures
     (`listing`); without it such a hub's login of the second provider has a status that says nothing of its need, so
     the caller must not show it. `summary_code`: why those figures could not be read; only then is it there."""
@@ -974,7 +976,7 @@ def overview(
     entries = [entry for meta in found if (entry := _entry(account, meta, keys, resigner, seen)) is not None]
     for entry in entries:
         # the one name of a subscription (owner order of 2026-12-23): its address, else the stored one of its account
-        if entry.get("email") is None and entry["id"] in seen:
+        if versions is None and entry.get("email") is None and entry["id"] in seen:
             version = seen[entry["id"]][0]
             entry["email"] = subaddresses.stored_address(opener, owner, stored.get(entry["id"]), version)
         own = OWN_LOGINS.get(entry["provider"]) if entry["primary"] else None
