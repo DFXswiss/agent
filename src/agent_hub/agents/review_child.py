@@ -319,6 +319,7 @@ def usable(
     admin_on: bool,
     only: str | None = None,
     wg: UUID | None = None,
+    stored: str = combinations.SUBSCRIPTION,
 ) -> tuple[Combination | None, str | None]:
     """The access of a reviewer of `program` now, as its request decides it (`_access`; `model` None: a subagent whose
     program the hub chose, which a refusal of one model does not touch): the combination with the device
@@ -327,13 +328,13 @@ def usable(
     attempt of a refused reviewer asks it again (`agent_hub.sessions.child_retry`), because the records may have been
     used up since its request. `only` as in `_access`: the access kind of a reviewer that runs its task's combination
     (`Kept`). A reviewer of the first program on a base's `review2_model` (`on_first`) has the devices of `opened` and
-    never a reason: there is no other model to fall back to. `(None, None)` for every other program without a family
-    here, without a statement."""
+    never a reason: there is no other model to fall back to. One whose stored access kind `stored` is an API key keeps
+    it: `(None, None)` without a statement, as for every other program without a family here."""
     if program in FAMILY_OF:
         return _access(
             connection, program, task=task, owner=owner, org=org, model=model, now=now, admin_on=admin_on, only=only
         )
-    if program not in subscription_kinds.BY_PROGRAM or model is None:
+    if program not in subscription_kinds.BY_PROGRAM or model is None or stored != combinations.SUBSCRIPTION:
         return None, None
     found = opened(
         connection,

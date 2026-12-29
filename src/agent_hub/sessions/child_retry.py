@@ -229,8 +229,6 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
     also while none is usable."""
     if reviewer is None:
         return None, None
-    if reviewer.program not in review_child.FAMILY_OF and reviewer.kind != combinations.SUBSCRIPTION:
-        return None, None
     known = settings.access()
     found, reason = review_child.usable(
         connection,
@@ -243,6 +241,7 @@ def usable(connection: Connection, reviewer: Reviewer | None, now: datetime) -> 
         admin_on=known is not None and known.features.enabled(ADMIN_PRIVATE_ACCESSES),
         only=reviewer.kind if reviewer.keeps else None,
         wg=reviewer.wg,
+        stored=reviewer.kind,
     )
     if reviewer.model is None:
         return (replace(found, devices=None) if found is not None and found.kind == reviewer.kind else None), None
