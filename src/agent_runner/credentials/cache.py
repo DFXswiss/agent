@@ -250,9 +250,10 @@ async def _before_purge(context: Any, owner: str, kind: str, listeners: list[Bef
         body.clear()
 
 
-async def purge(context: Any, owner: str, kind: str) -> bool:
-    """Delete a cached record; True when one was cached (the listeners are called then)."""
-    gone = await _delete(context, owner, kind)
+async def purge(context: Any, owner: str, kind: str, *, record_id: str | None = None) -> bool:
+    """Delete a cached record; True when one was cached (the listeners are called then). `record_id`: only that record,
+    never another one that took its place since the caller looked."""
+    gone = await _delete(context, owner, kind, record_id=record_id)
     if gone is None:
         return False
     await _purged(context, owner, kind, gone.record_id)
@@ -266,9 +267,9 @@ class Gone:
     record_id: str | None
 
 
-async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
+async def _delete(context: Any, owner: str, kind: str, *, record_id: str | None = None) -> Gone | None:
     """The deletion of `purge` without its listeners: the listeners of `subscribe_before_purge` first, then the row;
-    None when none was cached."""
+    None when none was cached. Answers of the record that are on their way enter no cache any more (`dropped`)."""
     before = [listener for kinds, listener in _listeners(context).before if kind in kinds]
     if before:
         await _before_purge(context, owner, kind, before)
@@ -279,12 +280,14 @@ async def _delete(context: Any, owner: str, kind: str) -> Gone | None:
             await lock_generation(conn, current[1])
         cur = await conn.execute(
             "DELETE FROM runner.credential_cache WHERE owner_id = %s AND kind = %s"
-            " RETURNING record->'header'->>'id', record",
-            (owner, kind),
+            " AND (%s::text IS NULL OR record->'header'->>'id' = %s) RETURNING record->'header'->>'id', record",
+            (owner, kind, record_id, record_id),
         )
         row = await cur.fetchone()
         if row is not None:
             await note_gone(conn, row[1])
+            if row[0] is not None:
+                dropped(context, row[0], kind)
     return None if row is None else Gone(row[0])
 
 
@@ -478,6 +481,15 @@ async def _known(conn: AsyncConnection[Any], record_id: str, kind: str) -> Known
     records = [cast(dict[str, Any], row[0]) for row in rows]
     gone = None if signed is None else {"version": version, "ts": signed}
     return Known(began, gone, [record["header"] for record in records], records, [bool(row[1]) for row in rows])
+
+
+async def serves(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
+    """The opened subscription login `record` may be handed out now: a cache still holds this very one, so nobody
+    deleted the record since it was read, and this device knows no newer login of it (`superseded`)."""
+    header = record["header"]
+    known = await _known(conn, str(header["id"]), str(header["kind"]))
+    held = any(signature(one) == signature(record) for one in known.records)
+    return held and not known.superseded(header)
 
 
 async def generation_ended(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
@@ -707,13 +719,17 @@ async def _passed_by(context: Any, conn: AsyncConnection[Any], record: Mapping[s
     version of the answer or above. Which of the two the hub holds nobody knows: the answer may be the older one, also
     when it was signed later, by a clock that is ahead of the one that withdrew a release, and also when a cache still
     holds the login of the answer. So it takes the place of none and begins no generation, and the record is read again
-    with the next reconcile, both ways (`unread`, `owed`)."""
+    with the next reconcile, both ways (`unread`, `owed`). The same for any answer of a fetch that began before this
+    device learnt that the record is gone (`dropped`)."""
     record_id, header = _generation_id(record), record["header"]
-    if record_id is None or not settled_after(context, record_id, str(header["kind"]), asked):
+    if record_id is None:
         return False
-    known = await _known(conn, record_id, str(header["kind"]))
-    if not known.above(header["version"], but=header):
-        return False
+    if _dropped(context).get((record_id, str(header["kind"])), 0) <= asked.order:
+        if not settled_after(context, record_id, str(header["kind"]), asked):
+            return False
+        known = await _known(conn, record_id, str(header["kind"]))
+        if not known.above(header["version"], but=header):
+            return False
     unread(context).add(str(header["owner"]))
     owed(context)[record_id, str(header["kind"])] = str(header["owner"])
     return True
@@ -1109,6 +1125,26 @@ def settled_after(context: Any, owner: str, kind: str, asked: Asked) -> bool:
     return _settled(context).get((owner, kind), 0) > asked.order
 
 
+DROPPED = "credentials_dropped"
+
+
+def _dropped(context: Any) -> dict[tuple[str, str], int]:
+    """`(record ID, kind)` -> the place among the fetches (`Asked.order`) at which this device learnt last that the
+    record is gone."""
+    found = getattr(context, DROPPED, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, DROPPED, found)
+    return cast(dict[tuple[str, str], int], found)
+
+
+def dropped(context: Any, record_id: str, kind: str) -> None:
+    """This device learns now that the subscription record is gone: no read of it that began before enters a cache
+    (`_passed_by`). Before its copies are deleted, or in that very transaction: both take the record's lock, so an
+    answer is either cached by then and deleted, or it is judged with this in mind."""
+    _dropped(context)[record_id, kind] = asking(context).order
+
+
 def _verified(context: Any) -> dict[tuple[str, str], int]:
     """`(record ID, kind)` -> the last fetch (`Asked.order`) that was answered with a record that verifies."""
     found = getattr(context, VERIFIED, None)
@@ -1281,7 +1317,8 @@ async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tupl
     """`opened_header` with the whole sealed record, `(record, body)`. A subscription this device knows a newer login of
     (`superseded`), whose release may be withdrawn, is read anew; `CredentialUnavailable("invalid")` while the hub still
     answers a former login, or no answer comes. The opened login is judged once more, whether it was held or read: the
-    cache of the records by their ID may hold a newer one, and another read may have brought one while it was opened."""
+    cache of the records by their ID may hold a newer one, and another read may have brought one, or the deletion of
+    the record, while it was opened (`serves`)."""
     async with session(context.pool) as conn:
         found = await cached(conn, owner, kind)
         behind = found is not None and kind in SUBSCRIPTION_KINDS and await superseded(conn, found[1])
@@ -1300,7 +1337,7 @@ async def opened_copy(context: Any, owner: str, kind: str) -> AsyncIterator[tupl
     try:
         if kind in SUBSCRIPTION_KINDS:
             async with session(context.pool) as conn:
-                if await superseded(conn, record):
+                if not await serves(conn, record):
                     raise CredentialUnavailable("invalid")
         yield record, body
     finally:
