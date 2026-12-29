@@ -158,7 +158,6 @@ export function firstOwn(items: readonly OwnItem[]): readonly OwnItem[] {
   return at < PREVIEW ? items.slice(0, PREVIEW) : [...items.slice(0, PREVIEW - 1), items[at]!];
 }
 
-export const ownKey = ({ identity }: OwnItem): string => identity.id;
 export const ownAttributes = ({ identity }: OwnItem) => ({
   'data-testid': 'github.accounts.item',
   'data-identity': identity.id,

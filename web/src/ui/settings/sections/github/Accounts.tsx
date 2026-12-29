@@ -11,6 +11,7 @@ import { PREVIEW } from '../../../../core/org/pages';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
 import { ConnectPanel } from './ConnectPanel';
+import { identityKey } from './identities';
 import {
   BUTTON,
   firstOwn,
@@ -18,7 +19,6 @@ import {
   ownAttributes,
   OwnDialog,
   type OwnItem,
-  ownKey,
   OwnLoadFailed,
   OwnNotices,
   useOwnAccounts,
@@ -50,7 +50,7 @@ export function GithubAccounts(props: {
       >
         <OverviewList<OwnItem>
           items={firstOwn(items)}
-          getKey={ownKey}
+          getKey={identityKey}
           Row={OwnAccountRow}
           rowAttributes={ownAttributes}
           label={t('identities.own.title')}
