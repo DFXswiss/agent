@@ -51,8 +51,8 @@ def of_answer(pull: Mapping[str, Any], head: str) -> Displays:
     if not isinstance(found, Mapping) or found.get("app_id") != APP_ID or not isinstance(found.get("entries"), list):
         return Displays(unknown="the hub's answer names no known App")
     entries: Counter[tuple[str, str, datetime]] = Counter()
-    for entry in found["entries"]:
-        entry = entry if isinstance(entry, Mapping) else {}
+    for item in found["entries"]:
+        entry = item if isinstance(item, Mapping) else {}
         name, at = entry.get("name"), _time(entry.get("at"))
         if not isinstance(name, str):
             return Displays(unknown="the hub's answer names no known App")

@@ -48,13 +48,6 @@ from test_coordinator_support import (
 )
 
 
-class EveryName(frozenset):
-    """The hub keeps every name as a check: what a test that is not about displays asks for."""
-
-    def __contains__(self, _name: object) -> bool:
-        return True
-
-
 @pytest.fixture(autouse=True)
 def _recorded_slots() -> None:
     """``write_accounts`` writes the placeholder drivers.json; read it as a store would."""
@@ -66,7 +59,7 @@ def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test asks the hub of the computer it runs on."""
     from agent_cli import git_act
 
-    monkeypatch.setattr(git_act, "known_displays", lambda *_asked: git_act.Known(checks=EveryName()))
+    monkeypatch.setattr(git_act, "known_displays", lambda *_asked: git_act.Known())
 
 
 def seed_task(store, worker, tid, data):
@@ -1521,7 +1514,7 @@ def test_exact_head_invalidation_and_ci_failure_route(
             "change_summary_de": None,
         },
     )
-    fake.pr["statusCheckRollup"] = [{"name": "tests", "conclusion": "failure", "status": "completed"}]
+    fake.pr["statusCheckRollup"] = [{"name": "tests", "workflowName": "ci", "conclusion": "failure", "status": "completed"}]
     fake.workflow_runs = [
         {
             "id": 9,
@@ -1742,7 +1735,7 @@ def test_ci_action_required_is_blocker_not_implementer(
         },
     )
     fake.pr["statusCheckRollup"] = [
-        {"name": "deploy", "conclusion": "action_required", "status": "completed"}
+        {"name": "deploy", "workflowName": "ci", "conclusion": "action_required", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -1797,7 +1790,7 @@ def test_a38_ci_action_required_stays_retryable_without_reply_gate(
     }
     store.write("task", "insert", tid, task)
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "action_required", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "action_required", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -2276,6 +2269,7 @@ def test_a38_report_matches_expanded_reusable_check_and_unique_inventory_run() -
     rollup = [
         {
             "name": "Full-stack E2E / Full-stack E2E",
+            "workflowName": "CI",
             "detailsUrl": "https://github.com/example/project/actions/runs/13/job/130",
             "status": "completed",
             "conclusion": "skipped",
@@ -2349,7 +2343,7 @@ def test_ci_action_required_authorized_reply_resumes_ci_not_implementer(
         },
     )
     fake.pr["statusCheckRollup"] = [
-        {"name": "deploy", "conclusion": "action_required", "status": "completed"}
+        {"name": "deploy", "workflowName": "ci", "conclusion": "action_required", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -2458,7 +2452,7 @@ def test_ci_inventory_protocol_fault_blocks_with_ci_resume_then_recovers(
         },
     )
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     # Protocol fault: object without workflow_runs (not transport).
     fake.workflow_inventory_body = {"total_count": 1}
@@ -2743,7 +2737,7 @@ def test_ci_inventory_transport_failure_retries_same_ci_phase(
         },
     )
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_inventory_rc = 1
     launched_before = list(fake.launched)
@@ -2827,7 +2821,7 @@ def test_ci_pr_view_transport_failure_retries_same_ci_phase_then_green(
         },
     )
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -4073,7 +4067,7 @@ def _ready_side_env(
     fake.pr["baseRefName"] = "develop"
     fake.pr["headRefOid"] = fake.head
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -11597,7 +11591,7 @@ def test_a38_first_comment_ping_and_external_mail_happy_path(
     fake.pr["mergeCommit"] = {"oid": "dddddddddddddddddddddddddddddddddddddddd"}
     fake.pr["mergedBy"] = {"login": "human-owner", "type": "User"}
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
@@ -12198,7 +12192,7 @@ def test_a38_base_move_remeasures_then_allows_merge_completion(
     fake.pr["mergeCommit"] = {"oid": "d" * 40}
     fake.pr["mergedBy"] = {"login": "human-owner", "type": "User"}
     fake.pr["statusCheckRollup"] = [
-        {"name": "tests", "conclusion": "success", "status": "completed"}
+        {"name": "tests", "workflowName": "ci", "conclusion": "success", "status": "completed"}
     ]
     fake.workflow_runs = [
         {
