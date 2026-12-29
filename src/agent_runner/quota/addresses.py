@@ -107,7 +107,9 @@ class AddressWriter:
     async def _held(self, owner: str) -> dict[str, Subscription]:
         """Every subscription record of the owner this device caches, by ID. One both caches hold is taken from the
         primary one, whatever the versions: the pollers read that login, and the other copy may be the one before it,
-        also at a higher version."""
+        also at a higher version. Not when the copy by ID is newer and no longer marked as the primary one: the owner
+        chose its use meanwhile, it is measured as a further one, and it would wait for its judgment (`need.waits`)
+        until the owner's copy is read again."""
         found: dict[str, Subscription] = {}
         async with store_session(self.context.pool) as conn:
             for kind in BY_KIND:
@@ -116,6 +118,9 @@ class AddressWriter:
                 if primary is not None:
                     version, record = primary
                     record_id = str(record["header"]["id"])
+                    copy = found.get(record_id)
+                    if copy is not None and not copy.primary and subscriptions.newer(copy, int(version), record):
+                        continue
                     found[record_id] = Subscription(record_id, owner, True, int(version), record)
         return found
 

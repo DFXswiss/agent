@@ -71,7 +71,7 @@ from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
-from agent_platform.subaddresses import OwnAddresses, token_address
+from agent_platform.subaddresses import OwnAddresses, add_stored, token_address
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
 from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
@@ -407,16 +407,25 @@ def cmd_set_program_subscription(account: Account, args: argparse.Namespace, con
         body["email"] = args.email
     ref = program_account.ref_of(body)
     named = {} if ref is None else {"account_ref": ref}
+    try:
+        return {**_store_program(account, kind, body, named), "kind": kind}
+    except PlatformError as error:
+        add_stored(error, kind=kind)  # the login is stored when only addresses are due
+        raise
+
+
+def _store_program(account: Account, kind: str, body: dict[str, Any], named: dict[str, str]) -> dict[str, Any]:
+    """The write of `cmd_set_program_subscription` with the account reference `named`, repeated without it at a hub that
+    does not know the field."""
     first = ReadFirst()  # both writes are over the one record the first of them read
     try:
-        stored = put_record(account, kind, body, plain=lambda: named, first=first)
+        return put_record(account, kind, body, plain=lambda: named, first=first)
     except PlatformError as error:
         if error.fields.get("hub_error") == claude.DUPLICATE:
             raise PlatformError(claude.DUPLICATE) from None
-        if ref is None or error.fields.get("hub_error") != "params_invalid":
+        if not named or error.fields.get("hub_error") != "params_invalid":
             raise
-        stored = put_record(account, kind, body, first=first)
-    return {**stored, "kind": kind}
+    return put_record(account, kind, body, first=first)
 
 
 def cmd_org_list(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:

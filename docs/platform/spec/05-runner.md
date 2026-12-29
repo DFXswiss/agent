@@ -644,7 +644,7 @@ Steps (each idempotent):
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
   with the highest `origin_seq` always stays; nothing while the hub's position is unknown); `prompt_event` rows whose
-  delivery is final and unchanged for 24 h are deleted.
+  delivery is final and unchanged for 24 h are deleted; `subscription_generation` rows end 90 days after their record (§10.6).
 - Scope queues (ADR-047, KOR-08): an `event` the runner cannot seal yet (no key of the needed epoch, no verified log
   head) moves with every later item of its scope (an `operation_transition` naming a held result belongs to it) to
   `runner.outbox_held`, outside the numbering; the other later items are renumbered gaplessly and pushed at once, and
@@ -3828,6 +3828,8 @@ Otherwise the runner provisions the direct form:
   A shared token is checked for its expiry again where it is handed out (`model.operator.Pool.current`, used by `bound_target` and `ordered.entry`), so a token that lapsed while the refresh read other records is never delivered, while the verified sealed use of its record stays for the release decision (finding 3).
   A token a renewal of this device hands over carries its end (`expires_at` of the renewal) into the pool under the same rule, so a renewed token that expires within the margin is published to nobody and the verified use of its record stays (`model.operator.renewed`, `model.gateways.hand_over`, Review 2 of #2371 at 016dd173, finding 1).
   The pool remembers for each record the highest version a hand-over brought (`model.operator.Pool.handed_over`), and no refresh publishes a lower version of that record, whether the handed-over token is usable or not; the verified use stays, and the mark goes once a record of at least that version was verified or a complete list no longer releases the record (Review 2 of #2371 at 3ef3e7ad).
+  The mark also goes when the record was signed later than the login the renewal replaced (`Pool.handed_at`): it was removed and stored again, which begins at version 1.
+  Another login of a record at the same version, which its signature tells, is opened and delivered to the running sessions as well, for both programs (`model.operator._turned`, `model.access.unchanged`).
   The renewal of a bound session and the release test of a waiting subagent read the session's organizations before their refresh and decide on the refreshed pool without an await in between, so they never combine the list of one refresh with the entries of another (`model.gateways.bound_target`, `_release_ended`, Review 2 of #2371 at 3ddfc199, finding 1).
   A purge decides on the installed holder alone, so a matching or unknown holder is withdrawn despite a binding.
   A withdrawal or a purge that waited for the session's lock reads the session's row again under it
@@ -4182,11 +4184,26 @@ An entry under `models` opens no access: Codex's models are listed there with th
   So do the readings the model relay takes from the headers of an answer (`relay/loop.py`, `quota_body`): they name the record whose token was sent, and the readings of another login that took its place are counted on their own.
 - A record removed and stored again has the same ID and begins at version 1 again (`quota/replaced.py`): the signature tells the two logins apart, for every poller of both programs.
   Nothing kept of the former login holds for the next one - its refusals (`runner.login_refusal`), its need, the wait after its failed renewal, its account, its unknown address, its failures to open -, and it is read at once or once the wait a `429` demanded is over.
-  No item judged of the former login is sent once the next one is cached.
+  No item judged of the former login is sent once the next one is cached, also in only one of the two places a primary record is kept in (`credentials/subscriptions.py`, `stands`).
   A device that missed the removal holds the former login at a higher version.
   It takes the next one in its place, for both programs and for primary and further records, only when the signed header names a later time (`ts`) than the cached one (`credentials/cache.py`, `stored_again`); any other lower version stays refused as a rollback.
+  The time that login was signed is the start of the record's present generation (`cache.former`, `runner.subscription_generation`): any version signed before it is refused as a rollback, also a higher one, for example version 4 of the former login after a reset from version 5 to 1.
+  A login signed later at the very version the device holds, or held last, begins a generation as well: every write signs a higher version, so it was stored again, for example from version 1 to 1.
+  The start is kept by the record ID for both caches, through a restart, a purge and this device's own writes, and only the next reset moves it on.
+  It ends when the record is really gone: neither cache has held it, and the hub has served no former version of it, for 90 days (`cache.prune_generations`, task `retention`).
+  A record that was never stored again has none, so different clocks refuse nothing there.
+  This device signs no version of a record earlier than a login of it that it knows or the start of its generation (`cache.sealer`, `signed_last`), so none it replaced looks like one stored again.
+  A login a person asks for over a version of a primary record this device refused as a rollback keeps the words of the login the device holds, and none without one; of the use it keeps only what both name, so it signs no withdrawn release anew (`credentials/program_records.py`, `_previous`).
+  A login over a refused version of a further record fails instead.
+  When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
+  A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
   Because the time is compared and the reads of one record run one after the other, an earlier answer of the hub never replaces a newer login; a renewal of the former login that still waits for its write ends as after any newer login (§10.6a).
   When the author's clock was behind the one that signed the former login, the record stays refused until a later write of it.
+  When an author's clock was ahead as it signed a former version, a hub that serves this version, set back or on purpose, can put it in the place of a newer login of the record; nothing else on the device tells the two apart.
+  A hub can also show a device that holds nothing of the record a former version first, hide a reset from it, or answer `404` and then a former version of a record this device never saw reset.
+  Once 90 days have passed without the record and without a former version of it, the device knows of no reset any more and holds nothing: a hub can show it a former version then, too.
+  Before, it never makes a device take a version signed before a reset the device knows, and it never makes it take a record no permitted author signed.
+  The copy by ID of a primary record gives way to the owner's copy at a lower version by the same comparison only.
 - Addresses (`quota/addresses.py`, ADR-1892 §6d and §6e): a login stores its address with the record (§11.8); at the start of a round, before the readings, the device writes what is still due.
   That is the address sealed for each organization the hub names due under the newest `OK` it holds, and for the record's owner (`owner_due`) under the `CK` epoch of the record.
   It asks the hub when it holds a new version of a record and every 900 s.
@@ -4198,6 +4215,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   A login of either program is measured only after the round that judged it, by its version and its signature, so a new login of a record nobody names sends no reading without its need (`need.waits`).
   That costs a new login no time: the round that runs at once after it (`quota/after_login.py`) judges it first and then measures it.
   Where the device holds a primary record twice, at whatever versions, the round judges the login the readings use.
+  That is the copy by ID when it is newer and no longer marked as the primary one, because its owner chose its use meanwhile.
   One that is stored again under the same ID and version between that round and the readings waits for the next round, and nothing said of the login before it is reported of it.
   While the hub or the provider gives no answer about such a login it stays unread and is asked about with the next round; every other record is read.
   A write refused for one organization is repeated per organization, so it keeps the address from no other.

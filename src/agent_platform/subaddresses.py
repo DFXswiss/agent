@@ -18,7 +18,9 @@ those of the organizations it is newly released to. A write that brings `address
 names at most `MAX_WRITE` organizations: the others follow right after it, and one that did not get the address is never
 left out silently while the hub names it due (`store_beyond`). Before a record is replaced
 no stored address is written over: a login of the account the hub already keeps an address of only adds the missing ones
-(`store_missing`), and the address of any other one goes with the write that stores the login.
+(`store_missing`), and the address of any other one goes with the write that stores the login. Whatever fails after a
+stored write never hides that it is stored: it ends as `addresses_incomplete` with the fields of the stored result and
+an entry `{id, orgs, cause}` for each cause, for a single change as for a move.
 
 **The one name.** Every subscription is named by its address, never by its owner's member name and never by another
 text:
@@ -93,7 +95,8 @@ UNKNOWN = "address_unknown"
 """The reason of a refused change and of a failed item of a transfer: nobody can name the account of the record from
 before. Never the cause of a need in an answer of the hub, which lists no such record."""
 INCOMPLETE = "addresses_incomplete"
-"""The reason of a stored change whose address did not reach every organization of the caller (`store_beyond`)."""
+"""The reason of a stored change whose address did not reach every organization of the caller, and the field that names
+them, a list of `{id, orgs, cause}` (`store_beyond`)."""
 MAX_WRITE = 50
 """The most addresses one request names (`agent_hub.subscriptions.addresses.MAX_WRITE`, `MAX_ADDRESSES` of the web); a
 record due in more organizations is written in several requests."""
@@ -628,15 +631,17 @@ def _put(
     return stored, None
 
 
-def store_missing(account: Any, record: SealedFor, opened: tuple[int, str], email: str, entry: dict[str, Any]) -> None:
+def store_missing(
+    account: Any, record: SealedFor, opened: tuple[int, str], email: str, entry: dict[str, Any]
+) -> list[str]:
     """Stores the address `email`, the one the hub keeps beside the caller's own record in the state `opened`, where it
     is still missing by its `entry`: for the owner (`owner_due`, or none stored) and for each organization of the caller
     without one. One that is stored already is never written over, so a login that is refused afterwards leaves the
-    record as it was (`store_sealed`)."""
+    record as it was. Returned are the organizations left out (`store_sealed`)."""
     due = entry.get("owner_due") is True or not isinstance(entry.get("address"), dict)
     held = {str(item["org_id"]) for item in entry["sealed"] if isinstance(item, dict) and "org_id" in item}
     own = owner_field(record, email) if due else None
-    store_sealed(account, record.record_id, opened, email, own, held=held)
+    return store_sealed(account, record.record_id, opened, email, own, held=held)
 
 
 def store_sealed(
@@ -647,18 +652,20 @@ def store_sealed(
     own: dict[str, Any] | None,
     *,
     held: Iterable[str] = (),
-) -> None:
+) -> list[str]:
     """Stores the address `email` of the caller's own record in the state `opened` (its version and signature) for its
     owner (`own`, `owner_field`; None: stored already) and for every organization of the caller whose member key it
     holds, but those in `held`, in as many requests as that takes (`_put`). The hub answers `request_invalid` when the
     caller left an organization meanwhile or its epoch was raised: then the organizations, their logs and their keys
     are read again and the write is repeated once. Any other refusal is raised, so the caller does not go on to replace
-    the record: `version_conflict` when the record is in another state by now, else the code of the refusal."""
+    the record: `version_conflict` when the record is in another state by now, else the code of the refusal.
+    Returned are the organizations left out because their member key is not here or their log cannot be read: the
+    caller names them after its write when the hub still finds them due (`store_beyond`)."""
     done = set(held)
     orgs = [org for org in own_orgs(account) if org not in done]
     items, _unread = _sealed(account, Opener(account), record_id, email, orgs)
     if not items and own is None:
-        return
+        return orgs
     _stored, refused = _put(account, record_id, opened, items, own)
     if refused is not None and refused.get("code") == "request_invalid":
         orgs = [org for org in own_orgs(account) if org not in done]
@@ -667,41 +674,77 @@ def store_sealed(
         account.refresh_wraps()
         items, _unread = _sealed(account, Opener(account), record_id, email, orgs)
         if not items and own is None:
-            return
+            return orgs
         _stored, refused = _put(account, record_id, opened, items, own)
     if refused is not None:
-        code = "version_conflict" if refused["reason"] == "stale" else refused["code"]
-        raise PlatformError("hub_refused", hub_error=code)
+        raise PlatformError("hub_refused", hub_error=_put_code(refused))
+    named = {item["org_id"] for item in items}
+    return [org for org in orgs if org not in named]
 
 
-def store_beyond(account: Any, record_id: str, opened: tuple[int, str], email: object, named: dict[str, Any]) -> None:
-    """Stores the address of a record that was just written (`opened`: its new version and signature) for the caller's
-    organizations the write itself did not name: a write that brings `address` ends every address stored before, names
-    at most `MAX_WRITE` and leaves out each one whose member key is not here or whose log cannot be read (`named`: its
-    fields). An organization that did not get it - for one of these reasons or by a refused request, also for a record
-    another write replaced since - is compared with what the hub names due of the record by then (`_still_due`): what
-    is due is `addresses_incomplete` with the `cause` and these organizations (`orgs`), and its next step stores them;
-    a record that is gone, or whose later write stored them, is complete. A write that named every organization asks the
-    hub nothing more."""
-    if "address" not in named:
-        return
+def _put_code(refused: dict[str, Any]) -> str:
+    """The code of a refusal `_put` names."""
+    return "version_conflict" if refused["reason"] == "stale" else str(refused["code"])
+
+
+def store_beyond(
+    account: Any,
+    record_id: str,
+    opened: tuple[int, str],
+    email: object,
+    *,
+    orgs: Iterable[str],
+    named: dict[str, Any],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    """Completes a write that is stored (`opened`: the new version and signature of its record) and returns its
+    `result`. `orgs` are the caller's organizations the address `email` still has to reach, all read before the write:
+    for a write that brings `address`, which ends every address stored before, every one of the caller; for one that
+    leaves the stored addresses, those the step before it left out (`store_missing`); else none. Those the write did
+    not name itself (`named`, its fields: it names at most `MAX_WRITE` and leaves out each one whose member key is not
+    here or whose log cannot be read) get it now.
+
+    One that did not get it is compared with what the hub names due of the record by then (`_still_due`), also when
+    another write replaced the record since; a record that is gone, or whose later write stored it, is complete, and an
+    answer that does not say what is due is no word that nothing is. What is due is `addresses_incomplete` with the
+    `result`, since the write is stored whatever fails here, and with an entry `{id, orgs, cause}` for each cause in the
+    field of that name. A write that reached every organization asks the hub nothing more."""
     done = {item["org_id"] for item in named.get("addresses", [])}
-    rest = [org for org in own_orgs(account) if org not in done]
-    if not rest:
-        return
-    items, unread = _sealed(account, Opener(account), record_id, str(email), rest)
+    rest = [org for org in orgs if org not in done]
+    left = _left_out(account, record_id, opened, str(email), rest) if rest else {}
+    due = _still_due(account, record_id) if left else None
+    causes: dict[str, list[str]] = {}
+    for org, cause in left.items():
+        if due is None or org in due:
+            causes.setdefault(cause, []).append(org)
+    if not causes:
+        return result
+    entries = [{"id": record_id, "orgs": found, "cause": cause} for cause, found in causes.items()]
+    raise PlatformError("hub_refused", **{**result, "reason": INCOMPLETE, INCOMPLETE: entries})
+
+
+def add_stored(error: PlatformError, **fields: Any) -> bool:
+    """Whether `error` is the `addresses_incomplete` of a write that is stored (`store_beyond`); it names `fields` then,
+    what the caller's own answer says of the stored result."""
+    stored = error.fields.get("reason") == INCOMPLETE
+    if stored:
+        error.fields.update(fields)
+    return stored
+
+
+def _left_out(account: Any, record_id: str, opened: tuple[int, str], email: str, orgs: list[str]) -> dict[str, str]:
+    """Stores the address for `orgs` (`_put`) and returns each one that did not get it with its own cause: the code of
+    the refused request that named it, of the log that cannot be read, of the address that cannot be sealed, or
+    `no_key`. Nothing is raised, because the record itself is stored."""
+    try:
+        items, unread = _sealed(account, Opener(account), record_id, email, orgs)
+    except CryptoError as error:
+        return dict.fromkeys(orgs, error.code)
     stored, refused = _put(account, record_id, opened, items, None) if items else ({}, None)
-    done.update(stored.get("orgs", []))
-    left = [org for org in rest if org not in done]
-    due = _still_due(account, record_id) if left else set()
-    left = left if due is None else [org for org in left if org in due]
-    if not left:
-        return
-    if refused is None:
-        cause = next((unread[org] for org in left if org in unread), "no_key")
-    else:
-        cause = "version_conflict" if refused["reason"] == "stale" else refused["code"]
-    raise PlatformError("hub_refused", reason=INCOMPLETE, cause=cause, orgs=left)
+    if refused is not None:
+        unread.update(dict.fromkeys(refused["orgs"], _put_code(refused)))
+    done = set(stored.get("orgs", []))
+    return {org: unread.get(org, "no_key") for org in orgs if org not in done}
 
 
 def _still_due(account: Any, record_id: str) -> set[str] | None:
