@@ -535,7 +535,8 @@ def test_a_late_report_of_a_device_that_is_rolled_back_starts_nothing(
     scene: Moves, state: str, event: str, version: int | None
 ) -> None:
     """`B` received the start at `KEPT_DISK_VERSION` and falls below it before its report, also of a VM that booted: the
-    answer is `cancelled`, so `B` deletes that VM, the ticket is open again with no target, and the start goes to `C` once."""
+    answer is `cancelled`, so `B` deletes that VM, the ticket is open again with no target, and the start goes to `C`
+    once."""
     session, placement, third = begun_on_room(scene, state)
     runs(scene, scene.room, version)
     assert report(scene, scene.room, placement, event).json() == {"state": "cancelled"}
