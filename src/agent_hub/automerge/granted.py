@@ -30,8 +30,9 @@ bounded by `MAX_REFUSALS` per head.
 `merge_request_workflows_refused`, migration `20261228225500_auto_merge_state_refused`) and reads the link of each
 one's attempt by the key of the hub's request (`auto_merge_state_ordered`, one probe per request, `LIMIT 1` keeps the
 plan to it). No index names a column the decisions change on their links except `ordered`, so the writes of a report
-stay updates within their page (HOT). It probes at most `PER_STATEMENT` refused requests per statement, however few of
-them still match a link, so a long history of refusals decided before never makes one statement read more; it locks the
+stay updates within their page (HOT). It reads at most `PER_STATEMENT` rows of that partial index per statement and
+filters them only afterwards, so neither a long history of refusals decided before nor the refusals of other accounts
+ever make one statement read more; it locks the
 states it changes in the order of their keys, as a report does (`store._LOCKED_MANY`), so the two never wait for each
 other in a cycle; a link whose row changed meanwhile is checked again under its lock and left alone. The next statement
 goes on after the last request the one before probed (`_REFUSED_AFTER`), so neither a link left alone nor a page of
@@ -47,18 +48,20 @@ from datetime import datetime
 from typing import Any
 
 PER_STATEMENT = 100
-"""The refused requests one statement probes at most, and so the states it changes at most (`decide_again` repeats it
-after the last request it probed until one probes fewer): the bound holds however few of them still match a link."""
+"""The rows of the partial index `merge_request_workflows_refused` one statement reads at most, and so the states it
+changes at most (`decide_again` repeats it after the last request it read until one reads fewer): the bound holds
+however few of them belong to the accounts or still match a link."""
 _AFTER = " AND (m.wg_id, m.idempotency_key) > (%(after_wg)s::uuid, %(after_key)s::text)"
 """Only the requests after the last one the statement before probed (`decide_again`), in the order of the index."""
 _STATEMENT = (
-    "WITH probed AS ("
-    "SELECT m.wg_id, m.idempotency_key FROM hub.merge_request m"
-    " WHERE m.actor_kind = 'hub' AND m.state = 'refused' AND m.reason = 'workflows_permission_missing'"
-    " AND m.origin IN ('auto_merge', 'merge_order') AND m.ended_at < %(granted)s"
-    " AND split_part(m.repo, '/', 1) = ANY(%(accounts)s::text[])<after>"
+    "WITH probed AS MATERIALIZED ("
+    "SELECT m.wg_id, m.idempotency_key, m.origin, m.ended_at, m.repo FROM hub.merge_request m"
+    " WHERE m.actor_kind = 'hub' AND m.state = 'refused' AND m.reason = 'workflows_permission_missing'<after>"
     " ORDER BY m.wg_id, m.idempotency_key LIMIT %(limit)s),"
-    " found AS (SELECT a.wg_id, a.epoch, a.tag, a.ordered, a.state FROM probed p"
+    " matching AS (SELECT p.wg_id, p.idempotency_key FROM probed p"
+    " WHERE p.origin IN ('auto_merge', 'merge_order') AND p.ended_at < %(granted)s"
+    " AND split_part(p.repo, '/', 1) = ANY(%(accounts)s::text[])),"
+    " found AS (SELECT a.wg_id, a.epoch, a.tag, a.ordered, a.state FROM matching p"
     " CROSS JOIN LATERAL (SELECT s.wg_id, s.epoch, s.tag, s.ordered, s.state FROM hub.auto_merge_state s"
     " WHERE s.wg_id = p.wg_id AND s.ordered IS NOT NULL AND textcat('auto-', s.ordered::text) = p.idempotency_key"
     " AND (s.state = 'merging' OR (s.state = 'waiting' AND s.facts_key IS NOT NULL)) LIMIT 1) a),"
@@ -75,11 +78,13 @@ _STATEMENT = (
     " (SELECT p.wg_id FROM probed p ORDER BY p.wg_id DESC, p.idempotency_key DESC LIMIT 1),"
     " (SELECT p.idempotency_key FROM probed p ORDER BY p.wg_id DESC, p.idempotency_key DESC LIMIT 1)"
 )
-"""The statement of `decide_again` (`<after>`: where `_AFTER` goes): at most `PER_STATEMENT` of the hub's requests of
-the accounts' repositories refused for the missing permission before the grant; of each the link whose last attempt it
-was, when that link waits with the facts of the refusal (whatever reason a later report shows) or is still `merging`;
-the facts key of the waiting ones cleared under their lock. One row: how many requests it probed, how many states it
-changed, whether a link is still `merging` on such a request, and the key of the last request it probed (`Step`)."""
+"""The statement of `decide_again` (`<after>`: where `_AFTER` goes): the next `PER_STATEMENT` of the hub's requests
+refused for the missing permission, exactly the rows of the partial index (`probed`, so no filter makes it read more);
+of those of the accounts' repositories and auto-merge's origins that ended before the grant (`matching`) the link
+whose last attempt each was, when that link waits with the facts of the refusal (whatever reason a later report shows)
+or is still `merging`; the facts key of the waiting ones cleared under their lock. One row: how many requests it
+probed, how many states it changed, whether a link is still `merging` on such a request, and the key of the last
+request it probed (`Step`)."""
 _REFUSED = _STATEMENT.replace("<after>", "")
 """The run's first statement: from the first refusal for the missing permission `workflows`
 (`merging.policy.WORKFLOWS_REFUSED`, the literal of the partial index) of the accounts' repositories that ended before
@@ -128,9 +133,9 @@ def decide_again(pool: Any, accounts: Sequence[str], granted: datetime) -> Run:
 
     Each statement goes on after the last request the statement before probed, in the order of the partial index, and
     the run ends when a statement probed fewer than `PER_STATEMENT`: nothing more is left. So neither a link left alone
-    under its lock nor a long history of refusals decided before ends a run early or makes one statement read more than
-    `PER_STATEMENT` requests, and the run never probes the same request twice: it ends after one statement per
-    `PER_STATEMENT` refusals of the accounts and one more."""
+    under its lock nor a long history of refusals decided before or of other accounts ends a run early or makes one
+    statement read more than `PER_STATEMENT` requests, and the run never probes the same request twice: it ends after
+    one statement per `PER_STATEMENT` rows of the partial index and one more."""
     values = {
         "granted": granted,
         "accounts": sorted({account.lower() for account in accounts}),

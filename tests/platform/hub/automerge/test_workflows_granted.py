@@ -89,7 +89,7 @@ class Provider:
         self.further = further
 
     def verify(self) -> None:
-        return None
+        """The provider's own verification passes."""
 
     def status(self) -> dict[str, int]:
         return {"installation_id": 2}
@@ -375,9 +375,7 @@ def test_a_link_left_alone_under_its_lock_ends_no_run_early(
     with owner.transaction():
         # a report changes the first link meanwhile (its attempt outdated: no facts of a refusal kept); the run's first
         # statement finds it and waits for its lock
-        owner.execute(
-            "UPDATE hub.auto_merge_state SET reason = 'outdated', facts_key = NULL WHERE tag = %s", (first,)
-        )
+        owner.execute("UPDATE hub.auto_merge_state SET reason = 'outdated', facts_key = NULL WHERE tag = %s", (first,))
         worker.start()
         # pg_locks is read live; pg_stat_activity would stay as it was first read in this transaction
         blocking = "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE NOT granted AND %s = ANY(pg_blocking_pids(pid)))"

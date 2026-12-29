@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import logging
 import re
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -357,7 +358,7 @@ def test_the_job_takes_the_key_from_the_socket_verifies_and_logs_no_secret(
     pool = object()
     with serve(f"AGENT_HUB_DFX_APP_KEY={b64(key)}\n".encode()) as path:
         loaded = load_config(_environ(socket=str(path)))
-        assert jobs.verify(SimpleNamespace(config=loaded, pool=pool)) == 1
+        assert jobs.verify(SimpleNamespace(config=loaded, pool=pool, clock=lambda: datetime.now(UTC))) == 1
     assert pools == [pool]  # the organization's binding reads the hub's own database
     made = shared.current()
     assert made is not None
@@ -413,7 +414,7 @@ def test_a_trickled_delivery_times_out_in_the_job_and_the_next_pass_takes_the_ke
     assert shared.current() is None
     with serve(answer) as path:
         loaded = load_config(_environ(socket=str(path)))
-        assert jobs.verify(SimpleNamespace(config=loaded, pool=None)) == 1
+        assert jobs.verify(SimpleNamespace(config=loaded, pool=None, clock=lambda: datetime.now(UTC))) == 1
     assert shared.current() is not None
     assert b64(key)[60:120] not in caplog.text
 

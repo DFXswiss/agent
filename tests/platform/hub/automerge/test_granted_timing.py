@@ -10,12 +10,13 @@ an account with none waiting: sparse pages (Review 2 of #4101, finding 5).
 Timed around the hub's own call: the statement that changes `PER_STATEMENT` states, rolled back each time so every call
 finds as many; the statement for an account without a refusal; the statement of a page of decided refusals; and then
 the job's real runs (`granted.decide_again`), each statement of them timed until no refusal is left: of the seed's
-account and of the account with only decided refusals, each statement probing at most `PER_STATEMENT` requests. No test judges a time (ADR-3753): every figure goes to
-`tests/platform/hub/measured.py` as the row `WORK granted.decide_again`, which the list of the response times holds to
-100 ms, and a measuring run holds every hub statement of the test to 100 ms (`tests/platform/hub/statement_budget.py`);
-the maximum, 99th percentile and median are printed only as an aid for reports. The plan reads the refusals by the
-partial index `merge_request_workflows_refused` and the link of each by `auto_merge_state_ordered`, with no sequential
-scan."""
+account and of the account with only decided refusals, each statement reading at most `PER_STATEMENT` rows of the
+partial index, whatever account they belong to. No
+test judges a time (ADR-3753): every figure goes to `tests/platform/hub/measured.py` as the row `WORK
+granted.decide_again`, which the list of the response times holds to 100 ms, and a measuring run holds every hub
+statement of the test to 100 ms (`tests/platform/hub/statement_budget.py`); the maximum, 99th percentile and median are
+printed only as an aid for reports. The plan reads the refusals by the partial index `merge_request_workflows_refused`
+and the link of each by `auto_merge_state_ordered`, with no sequential scan."""
 
 from __future__ import annotations
 
@@ -100,10 +101,9 @@ def timed(call: Any, calls: int = CALLS) -> list[float]:
     return durations
 
 
-@pytest.mark.timing
-def test_the_statement_of_a_new_grant_stays_below_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
-) -> None:
+def seeded(checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> tuple[int, int]:
+    """The seed of the module docstring: the waiting refusals for the missing permission `workflows` of the seed's
+    account and all waiting refusals."""
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     now = hub.clock()
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "user": scene_.reader.id, "now": now}
@@ -125,14 +125,50 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
     [(refusals,)] = owner.execute(
         "SELECT count(*) FROM hub.auto_merge_state WHERE wg_id = %s AND reason = 'refused'", (str(scene_.wg),)
     ).fetchall()
-    asked = {"granted": now, "accounts": ["dfxswiss"], "limit": granted.PER_STATEMENT}
-    after = {"after_wg": str(scene_.wg), "after_key": ""}
+    return lacking, int(refusals)
+
+
+def planned(owner: psycopg.Connection[Any], asked: dict[str, Any], wg: str) -> None:
+    """Both statements read the refusals by the partial index and the link of each by its index, with no sequential
+    scan."""
+    after = {"after_wg": wg, "after_key": ""}
     for statement, values in ((granted._REFUSED, asked), (granted._REFUSED_AFTER, {**asked, **after})):
         plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + statement, values).fetchall())
         print(plan)
         assert "merge_request_workflows_refused" in plan, plan
         assert "auto_merge_state_ordered" in plan, plan
         assert "Seq Scan" not in plan, plan
+
+
+def run_of(
+    connection: psycopg.Connection[Any], asked: dict[str, Any], accounts: list[str]
+) -> tuple[list[float], int, int]:
+    """The job's real run for `accounts`: every statement of it, committed, each after the last request the one before
+    probed, until one probes fewer than `PER_STATEMENT` (`granted.decide_again`); its durations, the states it changed
+    and the requests it probed. Every statement probes at most `PER_STATEMENT` requests."""
+    run: list[float] = []
+    total = probed = 0
+    last: dict[str, Any] | None = None
+    while True:
+        started = time.perf_counter()
+        with connection.transaction():
+            done = granted.step(connection, {**asked, "accounts": accounts}, last)
+        run.append(time.perf_counter() - started)
+        total, probed = total + done.changed, probed + done.probed
+        assert done.probed <= granted.PER_STATEMENT  # bounded however sparse the page
+        if done.probed < granted.PER_STATEMENT or done.after is None:
+            return run, total, probed
+        last = done.after
+
+
+@pytest.mark.timing
+def test_the_statement_of_a_new_grant_stays_below_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    hub, wg = checkpoints.outbox.hub, str(checkpoints.scene.wg)
+    lacking, refusals = seeded(checkpoints, owner, migrated_db)
+    asked = {"granted": hub.clock(), "accounts": ["dfxswiss"], "limit": granted.PER_STATEMENT}
+    planned(owner, asked, wg)
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
 
@@ -149,36 +185,18 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
         measured["an account without a refusal"] = timed(lambda: changed(["nobody"]))
         assert changed(["sparse"]) == 0
         measured[f"a page of {granted.PER_STATEMENT} refusals decided before"] = timed(lambda: changed(["sparse"]))
-
-        def run_of(accounts: list[str]) -> tuple[list[float], int, int]:
-            """The job's real run: every statement of it, committed, each after the last request the one before probed,
-            until one probes fewer than `PER_STATEMENT` (`granted.decide_again`); its durations, states changed and
-            requests probed."""
-            run: list[float] = []
-            total = probed = 0
-            last: dict[str, Any] | None = None
-            while True:
-                started = time.perf_counter()
-                with connection.transaction():
-                    done = granted.step(connection, {**asked, "accounts": accounts}, last)
-                run.append(time.perf_counter() - started)
-                total, probed = total + done.changed, probed + done.probed
-                assert done.probed <= granted.PER_STATEMENT  # bounded however sparse the page
-                if done.probed < granted.PER_STATEMENT or done.after is None:
-                    return run, total, probed
-                last = done.after
-
-        run, total, probed = run_of(["dfxswiss"])
+        run, total, probed = run_of(connection, asked, ["dfxswiss"])
         measured[f"the job's run, {len(run)} statements"] = run
-        assert probed == lacking + DECIDED  # every refusal probed once, the decided ones too
-        sparse, none, probed = run_of(["sparse"])
+        # every refusal for the missing permission probed once: the decided ones and those of other accounts too
+        assert probed == lacking + DECIDED + SPARSE
+        sparse, none, probed = run_of(connection, asked, ["sparse"])
         measured[f"the run of an account with only decided refusals, {len(sparse)} statements"] = sparse
-        assert (none, probed) == (0, SPARSE)
+        assert (none, probed) == (0, lacking + DECIDED + SPARSE)
     assert total == lacking
     left = owner.execute(
         "SELECT count(*) FILTER (WHERE facts_key IS NULL), count(*) FROM hub.auto_merge_state"
         " WHERE wg_id = %s AND reason = 'refused'",
-        (str(scene_.wg),),
+        (wg,),
     ).fetchone()
     assert left == (lacking, refusals)  # the other refusals keep their facts key
     for name, durations in measured.items():

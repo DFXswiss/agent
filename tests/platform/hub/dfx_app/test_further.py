@@ -16,6 +16,7 @@ import logging
 import threading
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 
@@ -780,7 +781,7 @@ def test_the_job_verifies_them_after_the_own_installation_and_names_each_result(
     world.named = (GIFTS, THIRD)
     world.third.installation_status = 404
     shared.configure(_provider(world, key))
-    context: Any = SimpleNamespace(config=SimpleNamespace(), pool=None)
+    context: Any = SimpleNamespace(config=SimpleNamespace(), pool=None, clock=lambda: datetime.now(UTC))
     try:
         with caplog.at_level(logging.INFO, logger="agent_hub.dfx_app"):
             assert verify_jobs.verify(context) == 1

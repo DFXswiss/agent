@@ -359,6 +359,8 @@ Notes:
     The token of the write with WORKFLOWS is asked where it is sent, also again after a `401`; a lasting refusal of it there ends the request `refused` with `workflows_permission_missing`, and nothing is sent.
     A new grant of `workflows` adds no request: the job `dfx_app.verify` takes it from the verification it keeps, and auto-merge then orders only its own refused links again, each with the usual H-64 or H-65 (`automerge.granted`).
     H-66 changes no file and always asks for WRITE.
+    The hourly formulas (section 5) count calls: a call answered `401` drops its token and sends once more (`github_writer._call`), so every call is at most 2 sends.
+    A dequeue GitHub does not confirm keeps the request in the queue and is tried again at its next look, at most once per `RECHECK_SECONDS` 60; each attempt sends H-63 once, H-66 once, H-63 once more after an error, and H-62 after a confirmed one, so at most 3 reads of H-62 and H-63.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
 11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
     Before it no code bound the path of `prflow.live`; without the switch or the App `live.run_pass` still sends nothing.
@@ -553,9 +555,9 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-42 | Once per new baseline blob SHA |
 | H-57 to H-60 | ≤ 120 passes per hour × ≤ 5 tasks × (2 per run head + 1; 3 for the scope) |
 | H-61 | 120 per hour × open release pulls |
-| H-62, H-63 | (60 per hour × enqueued merge requests, plus 1 to 3 per merge attempt (H-63 at most 2 of them, note 10), plus ≤ 2 H-63 and ≤ 1 H-62 per dequeue attempt) × ≤ 2 sends per call (a `401` sends once more, `github_writer._call`) |
-| H-64, H-65 | ≤ 3 attempts per merge request × ≤ 2 each: the write and one more after a refusal naming `workflows` (note 10); × ≤ 2 sends per call after a `401` |
-| H-66 | One per dequeue attempt × ≤ 2 sends per call after a `401`: a dequeue of a stopped enqueued request that GitHub does not confirm is tried again at each look, so ≤ 60 per hour per such request until it is out of the queue |
+| H-62, H-63 | (60 per hour × enqueued requests + 1 to 3 per merge attempt + ≤ 3 per dequeue attempt) × ≤ 2 sends (note 10) |
+| H-64, H-65 | ≤ 3 attempts per merge request × ≤ 2 each (one more after a refusal naming `workflows`) × ≤ 2 sends (note 10) |
+| H-66 | One per dequeue attempt, ≤ 60 per hour per stopped enqueued request until it is out of the queue, × ≤ 2 sends (note 10) |
 | H-71, H-73, H-75 to H-77, H-82 | One per intent, workflow file or run; ≤ 100 intents per pass of 30 s (note 11) |
 | H-72, H-74, H-78 to H-81 | 0 (removed by #2801) |
 | H-83 to H-92 | One per call of the named legacy route |

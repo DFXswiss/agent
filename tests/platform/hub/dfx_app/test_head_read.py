@@ -18,6 +18,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 from types import MappingProxyType, SimpleNamespace
 from typing import Any
 
@@ -568,11 +569,14 @@ def test_the_job_verifies_it_only_while_the_switch_is_on(
     made = _provider(accounts, key, Authorized())
     shared.configure(made)
     try:
-        off = SimpleNamespace(config=SimpleNamespace(features=Switches("prd")), pool=None)
+        off = SimpleNamespace(
+            config=SimpleNamespace(features=Switches("prd")), pool=None, clock=lambda: datetime.now(UTC)
+        )
         assert verify_jobs.verify(off) == 1
         assert made.head_read_installation() is None
         assert accounts.second.calls == []
-        on = SimpleNamespace(config=SimpleNamespace(features=Switches("prd", frozenset({HEAD_READ_INSTALLATION}))))
+        switches = Switches("prd", frozenset({HEAD_READ_INSTALLATION}))
+        on = SimpleNamespace(config=SimpleNamespace(features=switches), clock=lambda: datetime.now(UTC))
         with caplog.at_level(logging.INFO, logger="agent_hub.dfx_app"):
             assert verify_jobs.verify(on) == 1
         assert made.head_read_installation() == (SECOND_INSTALLATION, SECOND_ACCOUNT_ID)
@@ -818,7 +822,8 @@ def test_the_job_logs_a_refusal_and_a_withdrawal_and_keeps_its_own_verification(
     authorized = Authorized(bound=Binding(ambiguous=True))
     made = _provider(Accounts(), key, authorized)
     shared.configure(made)
-    on = SimpleNamespace(config=SimpleNamespace(features=Switches("prd", frozenset({HEAD_READ_INSTALLATION}))))
+    switches = Switches("prd", frozenset({HEAD_READ_INSTALLATION}))
+    on = SimpleNamespace(config=SimpleNamespace(features=switches), clock=lambda: datetime.now(UTC))
     try:
         with caplog.at_level(logging.INFO, logger="agent_hub.dfx_app"):
             assert verify_jobs.verify(on) == 1

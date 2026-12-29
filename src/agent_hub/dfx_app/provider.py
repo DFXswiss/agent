@@ -808,9 +808,9 @@ class DfxAppProvider:
             return verified
 
     def _drop_wider(self, installation_id: int, permissions: Mapping[str, str]) -> None:
-        """Under the lock: drop every kept token of `installation_id` that holds a permission above what its verification
-        now grants (`permissions`), so a permission taken back is never answered from a token kept before (Review 2 of
-        #4101). Every token within the grant stays as it is."""
+        """Under the lock: drop every kept token of `installation_id` that holds a permission above what its
+        verification now grants (`permissions`), so a permission taken back is never answered from a token kept before
+        (Review 2 of #4101). Every token within the grant stays as it is."""
         with self._lock:
             for key in [key for key in self._tokens if key.installation_id == installation_id]:
                 held = key.permissions

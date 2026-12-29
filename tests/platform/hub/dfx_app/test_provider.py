@@ -16,6 +16,7 @@ import contextlib
 import logging
 import threading
 import time
+from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
 
 import httpx
@@ -34,6 +35,7 @@ from agent_hub.dfx_app.provider import (
     Authorization,
     DfxAppError,
     DfxAppProvider,
+    TokenKey,
 )
 from tests.platform.hub.dfx_app.support import (
     ACCOUNT_ID,
@@ -769,12 +771,12 @@ def test_a_permission_taken_back_between_the_check_and_the_token_never_gives_the
         made.verify()
         events.append("revoked")
 
-    def token(key: object, repo: str, permissions: dict[str, str]) -> str:
+    def token(key: TokenKey, repo: str, permissions: Mapping[str, str]) -> str:
         if not revoking:  # right after the check of the grant, before the kept token is looked up
             revoking.append(threading.Thread(target=revoke))
             revoking[0].start()
             revoking[0].join(0.5)  # it finishes here unless the provider holds its state for the writer's token
-        return taking(key, repo, permissions)  # type: ignore[arg-type]
+        return taking(key, repo, permissions)
 
     made._token = token  # type: ignore[method-assign]
     try:
