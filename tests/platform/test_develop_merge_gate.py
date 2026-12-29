@@ -268,7 +268,8 @@ def _run_steps(steps: list[dict[str, Any]], event: str, ref: str, work: Path) ->
     for step in steps:
         # the commit status of a dispatched run (ADR-2111) checks nothing; its script has tests of its own
         # (tests/platform/test_dispatch_status.py)
-        if "run" not in step or step["run"] in (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN):
+        statuses = (dispatch_status.STATUS_RUN, dispatch_status.LIGHT_RUN, dispatch_status.REPLACE_RUN)
+        if "run" not in step or step["run"] in statuses:
             continue
         # the step of the two lists reads the verdict its script writes, which a stub leaves out: it runs on a feature
         # branch and on develop alone, with tests of its own (tests/platform/test_list_checks.py)
@@ -389,7 +390,7 @@ def skipped_jobs(jobs: dict[str, Any], event: str, ref: str) -> set[str]:
     return found
 
 
-@pytest.mark.parametrize("name", sorted(dispatch_status.LIGHT_START_JOBS))
+@pytest.mark.parametrize("name", sorted({name for name, _job in dispatch_status.LIGHT_CONTEXTS}))
 @pytest.mark.parametrize(("event", "ref"), GATE_COUNTED)
 def test_no_job_of_a_light_workflow_stands_skipped_on_a_run_the_gate_counts(name: str, event: str, ref: str) -> None:
     """The release gate judges every job of a light run (`suite_item` of platform-release-gate.yml): a job a condition

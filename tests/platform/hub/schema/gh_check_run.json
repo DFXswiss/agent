@@ -17,7 +17,10 @@
     ["owner", "text"]
   ],
   "primary_key": ["id", "owner"],
-  "indexes": ["(repository_id, head_sha, owner, id)"],
+  "indexes": [
+    "(repository_id, head_sha, owner, id)",
+    "(app_id, as_of) WHERE (status <> 'completed'::text)"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
@@ -25,7 +28,10 @@
       "one row per owner whose hook spoke for it (ADR-2032 S3b, migration 20261223224127_github_mirror_owner)"
     ],
     "primary_key": ["one row per GitHub check run ID and owner (ADR-2032 S3b, migration 20261223224127_github_mirror_owner)"],
-    "indexes": ["a commit's runs of one owner newest first (ghmirror/ci.py RUNS; ADR-2032 S3b)"],
+    "indexes": [
+      "a commit's runs of one owner newest first (ghmirror/ci.py RUNS; ADR-2032 S3b);",
+      "the App's own that still say something goes (prflow/runchecks.py _STRAY, migration 20261228095911_core_run_check)"
+    ],
     "writer": ["a fact is replaced by its newer one; the rows are deleted only by the projector's rebuild of the class projection, which", "replays them from github_delivery_raw (ghmirror/rebuild.py; ADR-2032 S4, migration", "20261223164829_github_mirror_checks)"]
   }
 }

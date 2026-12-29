@@ -187,7 +187,6 @@ describe('the subscriptions of every session', () => {
 
   it('names another owner’s subscription and another person’s own one by its address, never by its owner', async () => {
     const CLOSED = '0190f000-0000-7000-8000-000000000604';
-    const NAMELESS = '0190f000-0000-7000-8000-000000000605';
     await world(() =>
       body(
         {
@@ -197,8 +196,6 @@ describe('the subscriptions of every session', () => {
             served(OTHER, STRANGER, 10, 0.4),
             served(PRIMARY, STRANGER, 10, 0.4, true),
             served(CLOSED, STRANGER, 5, 0.2),
-            // the hub holds no address for this one: it is left out, with no text in its place
-            { ...served(NAMELESS, STRANGER, 5, 0.2), address: null },
           ],
           unattributed_tokens: 0,
         },
@@ -211,52 +208,51 @@ describe('the subscriptions of every session', () => {
     expect(line(MAIN)).toHaveTextContent('strangers-own@example.com: 10 tokens');
     // one whose address does not open here: its record ID
     expect(line(MAIN)).toHaveTextContent(`${CLOSED}: 5 tokens`);
-    expect(line(MAIN)).not.toHaveTextContent(NAMELESS);
     expect(line(MAIN)).not.toHaveTextContent('Subscription of');
     expect(line(MAIN)).not.toHaveTextContent('Name not known yet');
   });
 
   it.each(['claude', 'openai'])(
-    'names a subscription of %s the reader gave away by the address its entry carries, and leaves out one without',
+    'names a subscription of %s the reader gave away by the address its entry carries',
     async (provider) => {
-      const NAMELESS = '0190f000-0000-7000-8000-000000000604';
-      const SILENT = '0190f000-0000-7000-8000-000000000605';
       await world((w) =>
         body(
           {
             access: 'subscription',
             current: null,
-            served: [
-              { ...served(OTHER, w.me.id, 10, 0.4), provider },
-              { ...served(NAMELESS, w.me.id, 10, 0.3), provider, address: null },
-              // an older hub sends no address with the entry
-              { ...served(SILENT, w.me.id, 10, 0.3), provider, address: undefined },
-            ],
+            served: [{ ...served(OTHER, w.me.id, 10, 1), provider }],
             unattributed_tokens: 0,
           },
           undefined,
         ),
       );
       await waitFor(() => expect(line(MAIN)).toHaveTextContent('other-team@example.com: 10 tokens'));
-      expect(line(MAIN)).not.toHaveTextContent(NAMELESS);
-      expect(line(MAIN)).not.toHaveTextContent(SILENT);
     },
   );
 
-  it('says nothing of the subscriptions when the only one that served has no address, never that there was none', async () => {
-    await world(() =>
+  it('counts the tokens of a subscription without an address as those of none, as the hub answers', async () => {
+    // the hub leaves such a record out of `served` and counts its tokens as unattributed (ADR-1892 section 6e)
+    await world(() => body({ access: 'subscription', current: null, served: [], unattributed_tokens: 15 }, undefined));
+    await screen.findAllByTestId('consumption.session.row');
+    expect(line(MAIN)).toHaveTextContent(/^Subscriptions: none reported · 15 tokens without a subscription$/);
+  });
+
+  it.each([
+    ['another person’s subscription', () => STRANGER],
+    ['one the reader gave away', (t: CredWorld) => t.me.id],
+  ])('leaves out %s of an older hub, which sends no address, never saying there was none', async (_name, owner) => {
+    await world((w) =>
       body(
         {
           access: 'subscription',
           current: null,
-          served: [{ ...served(OTHER, STRANGER, 10, 1), address: null }],
+          served: [{ ...served(OTHER, owner(w), 10, 1), address: undefined }],
           unattributed_tokens: 5,
         },
         undefined,
       ),
     );
-    await screen.findAllByTestId('consumption.session.row');
-    expect(line(MAIN)).toHaveTextContent(/^5 tokens without a subscription$/);
+    await waitFor(() => expect(line(MAIN)).toHaveTextContent(/^5 tokens without a subscription$/));
   });
 
   it('names an own record it cannot read by its record ID, and a session that never started', async () => {

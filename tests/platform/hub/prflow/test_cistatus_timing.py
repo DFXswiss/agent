@@ -38,7 +38,7 @@ from agent_hub.coordinator import machine
 from agent_hub.coordinator import store as coordinator
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mergepolicy import inputs
-from agent_hub.prflow import cistatus, store
+from agent_hub.prflow import checkrun, cistatus, store
 from agent_hub.prflow.plan import LIMITED_TRIES
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 from tests.platform.hub.quiet import quiet
@@ -388,14 +388,16 @@ def _statements(
         timed.add(cistatus._POSTED)
         with writer.transaction():
             sha = f"{next(counter):040x}"
-            url, kept = "https://github.com/invented-org/invented-volume/actions/runs/2", (0, None, None)
-            writer.execute(cistatus._POSTED, (repo, sha, ORG, 7, ["ci.yml"], "pending", "runs", url, 2, now, *kept))
+            url = "https://github.com/invented-org/invented-volume/actions/runs/2"
+            said = ("pending", "runs", url, 2, now, cistatus.CHECK_RUN, 9_000_000_002, 0, None, None)
+            writer.execute(cistatus._POSTED, (repo, sha, ORG, 7, ["ci.yml"], *said))
 
     def failed() -> None:
         timed.add(cistatus._FAILED)
         with writer.transaction():
             sha, again = f"{next(counter):040x}", now + timedelta(seconds=30)
-            writer.execute(cistatus._FAILED, (repo, sha, ORG, 7, ["ci.yml"], 1, again, "held:unreachable"))
+            tried = (1, again, "held:unreachable", list(checkrun.GONE))
+            writer.execute(cistatus._FAILED, (repo, sha, ORG, 7, ["ci.yml"], *tried))
 
     _each_call("a posted entry", posted)
     _each_call("a failed entry", failed)

@@ -473,6 +473,9 @@ CORE_PULL_TABLES = (
     # ADR-3726, KONZEPT E-101 (migration `20261228164000_person_offers`): what a person may do on a pull request, as its
     # page shows it, by its row of `hub.core_pull` (`org_id` set)
     "core_pull_acts",
+    # ADR-3794 (migration `20261228095911_core_run_check`): the check run that shows a dispatched run on a head of a
+    # pull request of a listed core repository (`repo_id` references `hub.core_repo`, `org_id` set)
+    "core_run_check",
 )
 """The only plaintext pull request tables of the hub: those of ADR-1137 (2026-12-14) and its follow-ups."""
 BOUND_BY_PULL = frozenset({"core_pull_acts", "core_pull_ignore", "core_pull_next"})
