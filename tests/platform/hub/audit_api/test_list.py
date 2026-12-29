@@ -949,7 +949,7 @@ def test_the_cursor_of_a_search_has_one_form() -> None:
         packed[:-1],  # a workgroup without a place
         packed + b"\x80",  # a cut number
         packed[:7] + b"\x91\x00" + packed[8:],  # 17 in two bytes
-        replace(searched, floor=17).packed(17),
+        replace(searched, floor=17, best=((299, 1000),)).packed(17),
         replace(searched, searched=299).packed(17),
         replace(searched, best=((299, SEQ_MAX + 1),)).packed(17),
         searched.packed(SEQ_MAX + 1),
