@@ -23,6 +23,7 @@ Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): n
 In every core repository the release into `main` needs fresh results of the heavy tests, as [What a pull request tests and measures](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/tests.md) says.
 Amended narrowly by [ADR-1929](1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md) (the owner's decision it records with its date): the platform CI controller starts every heavy check by itself, once per head, on the release pull request `staging` -> `main`.
 Changed by [ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md): that rule never serves `DFXswiss/agent`.
+The amendment of 2026-12-28 to ADR-1929 lets the controller run a heavy check again once by itself when a restart of the runner cut it, on every head it serves.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 That amendment is withdrawn by the amendment "the light checks start only after Review 1" of ADR-1478: the light checks of such a task start only after a Review 1 without a defect as well, and the code of the start on push runs only while that switch is on.
 Amended by [ADR-2111](2111-dispatched-runs-report-a-commit-status.md): the gate posts a commit status `pending` right before each dispatch, and each light job posts one after its first step and its result in a last step pinned whole, the one later step that runs after a failure.
@@ -36,7 +37,7 @@ Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md
   The label `ci` does not lift that gate, and a new commit voids it.
   Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a newer commit of a release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
-  On feature branches `ci-cancel.yml` cancels older checks immediately, while the light run of every head of `develop` goes on to its end.
+  On feature branches `ci-cancel.yml` cancels older checks immediately; on `develop`, `staging` and `main` the newer light run cancels the older one itself.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment, and the head a measuring run wrote gets them from the hub without a review ([ADR-2852](2852-the-hub-measures-develop-every-night.md) point 17).
   A pull request no task leads gets them from the hub without a review as well ([ADR-1921, amendment](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), point 7).
   A task in the working mode `coordinator` is no exception (ADR-1478, amendment "the light checks start only after Review 1").
@@ -75,7 +76,7 @@ Combined with ADR-889: draft or not, no CI until the Review 1 comment for the he
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
 everything of the older one at once (apart from the five cases of section 1 point 3; a heavy suite a person started by
 hand on develop, staging or main runs to its end); the deploy workflows keep their serialization.
-For light checks on `develop`, every head keeps its own run to its end ([ADR-957](957-fewer-ci-runs-per-head.md), addendum "Every head of develop gets its light result").
+For light checks `develop` is no exception: a newer head cancels the runs of older heads ([ADR-957](957-fewer-ci-runs-per-head.md), addendum "A newer head of develop cancels the light runs of older heads").
 
 Before this change, a pull request that was no draft started `platform-static` and `platform-pr-check` on every push,
 `a38 pr event` ran on every pull request event of every pull request, and each of its completions started a guard job;
@@ -157,9 +158,8 @@ and the pull request through the API, check out no code of it and build or test 
    Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
    so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once.
 
-   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}`, and on `develop` `<workflow name>-head-of-develop-<head>`.
-   So no later merge replaces or cancels the run of a head of `develop`.
-   Every run on another branch keeps `cancel-in-progress: true`, and so does the feature branch canceller of point 3.
+   The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}` with `cancel-in-progress: true`, on `develop` as on every other branch.
+   So a newer head cancels the queued or running light run of the older one; the feature branch canceller of point 3 has `cancel-in-progress: true` as well.
 2. **The gate** `ci-after-review-1.yml` (name `ci after review 1`, job `dispatch light checks`) runs on
    `issue_comment` (`created`) and by hand (`workflow_dispatch` with `pr`).
    Its job condition is true only for a
@@ -240,9 +240,9 @@ and the pull request through the API, check out no code of it and build or test 
    and `gh-readonly-queue/**`), so it shows no cancel check and cancels nothing
    through a canceller, because the push runs of these branches are the light checks themselves and a heavy suite a
    person started there runs to its end and reports on the commit it started on.
-   On a push to `develop`, each light workflow has a group of its own per head, so every head gets a finished result and no later merge replaces or cancels its run.
-   Only the release head's own results count.
-   New pushes to `staging` and `main` still cancel their older light runs, and a manual heavy run still replaces the older run of the same suite on the same branch.
+   New pushes to `develop`, `staging` and `main` cancel the older light runs of their branch, queued or running, through the light workflow's own group.
+   Only the release head's own results count, and a cancelled run is no success.
+   A manual heavy run still replaces the older run of the same suite on the same branch.
    On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
    `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the
@@ -262,8 +262,7 @@ and the pull request through the API, check out no code of it and build or test 
    missing check blocks the merge until the conflict is resolved and a newer commit starts a run; a missing required
    check never passes.
    The light
-   checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, the run of every head of `develop` goes on to its end
-   and a push on `staging` cancels the older run.
+   checks of a release pull request are the push runs of its head's commit (ADR-957): with or without a merge conflict, a push on `develop` or `staging` cancels the light run of the older head.
    A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
    the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
    The gate dispatches nothing for such a branch.

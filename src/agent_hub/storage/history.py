@@ -3,7 +3,13 @@
 The live tables keep their rows, columns, indexes and readers. What the hub deletes or overwrites is copied by a
 database trigger into an append-only keep table before it is lost, so the rule holds for every writer: the current
 code, the previous hub code during a rollout and the `ON DELETE CASCADE` children (each child fires its own trigger).
-No API and no reader reads a keep table: a removed passkey, credential, agent or link stays unusable.
+No API answers with a row of a keep table and nothing puts one back: a removed passkey, credential, agent or link stays
+unusable. The hub reads `hub.row_history` for three things, the first two through an index:
+
+- whether a credential record was removed or replaced before (`agent_hub.subscriptions.outcomes`, `.need` and
+  `agent_hub.credentials.records`), and the owner of a removed one for the rows that go with it (`hub.keep_row()`);
+- the replaced decisions of the last days (`agent_hub.evaluation.replay`);
+- the operator's measurement and cleanup of the keep tables themselves (`agent_hub.storage.measure`, `.classes`).
 
 - `HISTORY` (pattern H, migration `20261210092540_row_history`): small and medium tables. The trigger
   `hub.keep_row()` writes one row of `hub.row_history` per deleted row (the whole old row without its secrets) and per
@@ -794,6 +800,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "ci_start": (Kept(WG, ("id",)),),
         # a user's start or re-run of a workflow (20261226100904_workflow_run_request): ended once, never deleted
         "workflow_run_request": (Kept(ORG, ("id",)),),
+        # an admin's re-run outside the coordinated repositories (20261228190500_workflow_run_outside): likewise
+        "workflow_run_outside": (Kept(ORG, ("id",)),),
         # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, 20261218190121_merge_managers):
         # ended, never deleted
         "merge_manager": (Kept(ORG, ("id",)),),
@@ -825,6 +833,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "person_act": (Kept(ORG, ("id",)),),
         "github_account": (Kept(_user(), ("user_id",)),),
         "github_right": (Kept(ORG, ("repo_id", "account_id"), bumped=("read_at",)),),
+        # a pull request a person named (20261228191500_person_acts_any_repository): overwritten by each read of the job
+        # `personacts.pulls`; the times of asking and reading and the wait alone keep nothing
+        "person_pull": (
+            Kept(ORG, ("person_id", "org_id", "repo", "number"), bumped=("asked_at", "read_at", "waiting")),
+        ),
         # the canary task of a release request (ADR-1821 section 13, 20261224114757_release_canary): bound once and
         # ended once, never deleted; the job `release.facts` overwrites the branch head it read, whose read time alone
         # keeps nothing
@@ -1788,6 +1801,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "cursor",
             "each identity's newest hour with a word of GitHub or a held request, only moved forward by the trigger"
             " github_budget_hour_kept; every hour is in github_budget_hour (20261227150750_github_quota_shares)",
+        ),
+        "github_quota_order": (
+            "3c",
+            "the generations of the order of the GitHub identities, computed by the job github_budgets.quota from the"
+            " kept words, hours and minutes; a replaced one is removed after five minutes"
+            " (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_page": (
+            "3c",
+            "the identities of each generation of github_quota_order in their order, removed with it"
+            " (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_phase": (
+            "3c",
+            "until when the figures of github_quota_scarcest are the current ones, replaced by every pass of the job"
+            " github_budgets.quota (20261228173500_github_quota_rows)",
+        ),
+        "github_quota_row": (
+            "3c",
+            "each identity's current share of a GitHub quota left with its name, computed anew from the kept words by"
+            " the job github_budgets.quota (20261228173500_github_quota_rows)",
         ),
         "github_quota_scarcest": (
             "3c",

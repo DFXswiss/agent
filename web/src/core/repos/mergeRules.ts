@@ -27,6 +27,9 @@ export interface MergeRule {
   readonly pulls: Pulls;
   /** Whether a test run a pull request ignores must name its repair or its overrun (ADR-3374). */
   readonly repairIgnores: boolean;
+  /** Whether every head of the repository, whatever its base, owes the verdict on its heavy test rows that its light
+   *  checks gave themselves (ADR-3478). */
+  readonly verifiedRows: boolean;
   /** Whether the hub judges the database change notice of a pull request into this base itself (ADR-3826,
    *  amendment of 2026-12-28). */
   readonly databaseNotice: boolean;
@@ -59,6 +62,7 @@ function rule(value: unknown): StoredRule {
     typeof value.repo !== 'string' ||
     typeof value.base !== 'string' ||
     typeof value.repair_ignores !== 'boolean' ||
+    typeof value.verified_rows !== 'boolean' ||
     typeof value.database_notice !== 'boolean' ||
     typeof value.set_at !== 'string'
   )
@@ -69,6 +73,7 @@ function rule(value: unknown): StoredRule {
     mergeAfter: one(MERGE_AFTER, value.merge_after),
     pulls: one(PULLS, value.pulls),
     repairIgnores: value.repair_ignores,
+    verifiedRows: value.verified_rows,
     databaseNotice: value.database_notice,
     setAt: value.set_at,
   };
@@ -94,6 +99,7 @@ export async function saveMergeRule(context: TasksContext, org: string, value: M
     merge_after: value.mergeAfter,
     pulls: value.pulls,
     repair_ignores: value.repairIgnores,
+    verified_rows: value.verifiedRows,
     database_notice: value.databaseNotice,
   };
   return answer(await context.client.request('PUT', path(org), { body }));

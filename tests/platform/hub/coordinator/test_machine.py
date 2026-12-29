@@ -2785,26 +2785,41 @@ def test_missing_rows_of_the_heavy_runs_come_after_a_clean_review_1() -> None:
             runs = step(replace(reviewed, review2=review2), State())
             order = cast(machine.Order, runs.order)
             assert (runs.step, order.kind, order.run) == ("fixing", "fix_checks", None), more
-            assert texts.ROWS_STEP in texts.text(order, REPO, 7)
+            text = texts.text(order, REPO, 7)
+            assert texts.ROWS_STEP in text
+            # the hub's own verdict is the reason of the job, whatever GitHub shows; a red light check names none
+            assert (order.reason, texts.ROWS_READ in text) == (machine.ROWS_OPEN, True), more
+            red = step(replace(reviewed, ci="failure", rows_open=False, review2=review2), State())
+            other = cast(machine.Order, red.order)
+            assert (other.kind, other.reason) == ("fix_checks", None), more
+            assert texts.ROWS_READ not in texts.text(other, REPO, 7)
         fixes = replace(reviewed, review2=Review(machine.DEFECTS, 102, NOW))
         assert cast(machine.Order, step(fixes, State()).order).kind == "fix_review", more
 
 
 def test_the_step_for_missing_rows_reads_the_whole_report_and_separates_runs_from_edits() -> None:
     """The status is cut and `github.get_checks` leaves its text out, so the job names the script whose options exist;
-    a pending verdict starts nothing, an ignore that may not stand there is edited, and the rows keep the reviews."""
+    an ignore that may not stand there is edited, and the rows keep the reviews. The commit status starts nothing and is
+    waited for by nobody (Review 2 of #3595), and a verdict that stays uncertain ends with a new run of the workflow."""
     script = (ROOT / "scripts" / "list_checks.py").read_text(encoding="utf-8")
     assert texts.ROWS_REPORT == "python3 -I scripts/list_checks.py --hold own --rows"
     assert all(option in script for option in ('"--hold"', '"--rows"'))
     assert "due.base_of(" in script  # no base is named: a clone of the bundle has `origin/base` alone
     for words in (
         texts.ROWS_REPORT,
-        "nobody has judged the rows yet: start nothing and wait once with github.get_checks",
-        "start that run once with test.run",
+        "that status is missing while a run is still open",
+        "only the report says what there is to do",
+        "once every other check of this head is green",
+        "whatever that status says",
+        "wait once with github.get_checks and wait_seconds 1800, never for the status",
+        "once anew at this head with github.workflow_dispatch, never by a re-run of an earlier run",
+        "For each run that is still open, start that run once with test.run, unless it already runs",
+        "For each run that failed and is not ignored, repair the cause first",
         "start no run: correct the entry",
         "order no Review 1 for it.",
     ):
         assert words in texts.ROWS_STEP
+    assert "is the only red check" not in texts.ROWS_STEP
 
 
 def test_review_2_waits_for_the_light_checks() -> None:

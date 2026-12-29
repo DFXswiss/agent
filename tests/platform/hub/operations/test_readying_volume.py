@@ -286,7 +286,8 @@ def fresh(ops: Ops, repo: UUID) -> None:
     }
     ops.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
-        " source_read_at) SELECT %s, 100000 + n, %s, md5('facts-' || n) || 'abcdefab', 'develop', '{}'::jsonb, true,"
+        " source_read_at) SELECT %s, 100000 + n, %s, md5('facts-' || n) || 'abcdefab', 'develop',"
+        " '{\"heavy_rows\": \"success\"}'::jsonb, true,"
         " now() - make_interval(secs => n %% 3500), now() - make_interval(secs => n %% 3500)"
         " FROM generate_series(1, %s) AS n",
         repo, ops.desk.org, FACTS,

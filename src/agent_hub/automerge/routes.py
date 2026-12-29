@@ -185,7 +185,13 @@ def _put_rule(
 ) -> tuple[dict[str, Any], bool]:
     user = cast(UUID, principal.principal_id)
     rule = mergerules.Rule(
-        body.repo.lower(), body.base, body.merge_after, body.pulls, body.repair_ignores, body.database_notice
+        body.repo.lower(),
+        body.base,
+        body.merge_after,
+        body.pulls,
+        body.repair_ignores,
+        verified_rows=body.verified_rows,
+        database_notice=body.database_notice,
     )
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)

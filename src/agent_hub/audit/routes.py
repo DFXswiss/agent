@@ -59,7 +59,8 @@ def _list(
             counted_task=counted_task,
         )
 
-    if counted_task:  # one snapshot for the right, the window of the task and its page
+    # one snapshot for the right, the page and its total: a task's, or a history's (`paged` with `target`)
+    if counted_task or (paged and "target" in filters):
         return snapshot.read(context.pool, work)
     with context.pool.connection() as connection:
         return work(connection)

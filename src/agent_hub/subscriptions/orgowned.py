@@ -44,7 +44,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices, orgkas, records
+from agent_hub.credentials import claims, notices, orgkas, records
 from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
@@ -630,6 +630,7 @@ def put_item(
     root_key: bytes,
     create_further: bool = False,
     given: Given = NONE,
+    expected_sig: bytes | None = None,
 ) -> records.Change:
     """Store one record of a job under its new owner (module docstring): only the job's starter while it is an active
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
@@ -666,8 +667,9 @@ def put_item(
     if records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:
         raise records.program_full(kind)
     # a renewal of the login stored meanwhile (the provider rotates its refresh token) is a newer version: the client
-    # opens it and seals it again, so the moved record holds the newest tokens and no copy of the login stays behind
-    if expected_version != stored.version:
+    # opens it and seals it again, so the moved record holds the newest tokens and no copy of the login stays behind;
+    # so does one deleted and created again under its ID
+    if expected_version != stored.version or records.another(expected_sig, stored.sig):
         raise HubError("version_conflict", detail={"expected": stored.version})
     found = records.verified_record(
         record, owner=target, kind=kind, author=author, epoch=cred_epoch(connection, str(target))
@@ -890,7 +892,9 @@ def _rotated(
 ) -> records.Rotation:
     """The audit row of a rotation and its notices: every record of the organization, its primary record of the second
     program's subscription kind included, is noticed to every holder of its key (ADR-1882 amendment of 2026-12-23); its
-    KAS login to no device, since no device reads it (`agent_hub.credentials.orgkas`)."""
+    KAS login to no device, since no device reads it (`agent_hub.credentials.orgkas`). The logins are the same under a
+    new key, so a claimed renewal of one goes on (`claims.carry`)."""
+    claims.carry(connection, list(given))
     _audit(
         connection,
         "credential.rotate",

@@ -45,7 +45,7 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 | Issues | Read and write | write: opening and updating issues, comments on an issue; read: issues and their comments |
 | Checks | Read-only | the check runs of a commit: `github.get_checks`, the `brief` answer of `github.get_pull_request` and the gates of `github.merge` (green checks, agent CI) |
 | Commit statuses | Read-only | the combined status of a commit, for the same three; no task posts commit statuses |
-| Actions | Read and write | read: the runs, jobs and logs of failed jobs (`github.get_job_logs`); write: re-running a run of a task's own pull request (`github.rerun`) and starting an allowed workflow on its branch (`github.workflow_dispatch`, ADR-1259) |
+| Actions | Read and write | read: the runs, jobs and logs of failed jobs (`github.get_job_logs`); write: re-running a run of a task's own pull request or, outside the repositories the hub coordinates, of another branch (`github.rerun`, ADR-3800), the re-run an admin orders (`workflow-run rerun`) and starting an allowed workflow on its branch (`github.workflow_dispatch`, ADR-1259) |
 | Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |
 
 The App needs these permissions. The runner mints two tokens for an operation on a repository, each narrowed to that

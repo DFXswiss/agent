@@ -16,7 +16,11 @@ measured as well, and the refusals of the binding to the settings' author: a per
 (`not_settings_author`), that person's other constraints that dispute the author's (the dispute committed, then
 `constraints_mismatch`) and a publication for a disputed event. No device publishes them (KONZEPT E-88). The
 statements of the check are executed `JOB_CALLS` times each, and auto-merge's read of the workgroups it may hand
-over (`constraints.JUDGED`) for `REPORT_WORKGROUPS` workgroups at once, about half of them judged."""
+over (`constraints.JUDGED`) for `REPORT_WORKGROUPS` workgroups at once, about half of them judged.
+
+The timed test runs only in a measuring run of the response times (ADR-3753). That the newest settings event is read by
+the index made for it is judged in every test run by `test_the_newest_settings_event_is_read_by_its_own_index`, on 4,000
+events and without a clock."""
 
 from __future__ import annotations
 
@@ -73,6 +77,51 @@ percentile by the exclusive method, which over 50 values lies beyond the slowest
 REPORT_WORKGROUPS = 200
 """The workgroups of one report's links that auto-merge's hand-over reads at once (`constraints.JUDGED`): more than a
 device's report ever names."""
+
+
+EVENTS = f"""
+INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, author_id, author_kind, kind, ref, epoch, ts, lh,
+  header_text, ct, sig, size, received_at)
+SELECT w, 10 * i + n, {V7}, 'wg', %(org)s, w, %(user)s, 'user',
+  CASE WHEN n <= 1 THEN 'settings.workgroup' ELSE 'prompt' END, '', 1, now(), 0, '', '', %(sig)s, 0, now()
+  FROM unnest(%(wgs)s::uuid[]) WITH ORDINALITY wgs(w, i) CROSS JOIN generate_series(0, 9) n
+"""
+"""Two settings events of each workgroup and eight prompts after them, no number of an event in two workgroups."""
+CONSTRAINTS = """
+INSERT INTO hub.wg_merge_constraints (wg_id, org_id, scope_seq, event_id, passed_verdicts, verdict_profile,
+  checks_green, github_approvals, separate_duties, protected_branches, published_kind, published_by, published_at)
+SELECT e.wg_id, e.org_id, e.scope_seq, e.id, 0, 'review', true, 1, e.wg_id = %(separate)s, ARRAY['main'], 'user',
+  %(user)s, now() FROM hub.event e WHERE e.kind = 'settings.workgroup' AND e.scope_seq %% 10 = 1
+"""
+"""The constraints of each workgroup, kept for its newest settings event."""
+
+
+def test_the_newest_settings_event_is_read_by_its_own_index(
+    owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """`constraints.NEWEST` and `constraints.JUDGED` find the newest settings event of a workgroup by
+    `event_wg_settings`, the index of exactly these events, never past the events written after it, and
+    `constraints.judged` leaves out the workgroup that asks for separate duties. The plan must enter the index by the
+    workgroup's scope: a read that walks the settings events of every workgroup names the index too."""
+    wgs = [UUID(str(uuid7())) for _ in range(400)]
+    report = wgs[:10]
+    values = {"org": uuid7(), "user": uuid7(), "sig": bytes(64), "wgs": wgs, "separate": wgs[1]}
+    for statement in (EVENTS, CONSTRAINTS):
+        owner.execute(statement, values)
+    owner.execute("ANALYZE hub.event, hub.wg_merge_constraints")
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as writer:
+        for position, wg in enumerate(report, start=1):
+            [newest] = writer.execute(constraints.NEWEST, (wg,)).fetchall()
+            assert newest[0] == 10 * position + 1  # its own second settings event, though eight events came after it
+        assert constraints.judged(writer, report) == {*report} - {wgs[1]}
+        for statement, params, entry in (
+            (constraints.NEWEST, (wgs[0],), f"Index Cond: (scope_id = '{wgs[0]}'::uuid)"),
+            (constraints.JUDGED, (report,), "Index Cond: (scope_id = c.wg_id)"),
+        ):
+            plan = " ".join(str(row[0]) for row in writer.execute(f"EXPLAIN {statement}", params))
+            assert "event_wg_settings" in plan, plan
+            assert entry in plan, plan
+            assert "Seq Scan" not in plan, plan
 
 
 def body(seq: int, event: str | None) -> dict[str, Any]:
@@ -152,7 +201,7 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) VALUES (%s, %s, %s, %s, 'develop', %s, true, %s, now() + interval '1 day')",
-        (values["repo"], NUMBER, desk.org, HEAD, Jsonb({"approvals": 1}), hub.clock()),
+        (values["repo"], NUMBER, desk.org, HEAD, Jsonb({"approvals": 1, "heavy_rows": "success"}), hub.clock()),
     )
     path = f"/v1/workgroups/{desk.wg}/merge-constraints"
     writer, reader = scene_.writer.browser, scene_.reader.browser

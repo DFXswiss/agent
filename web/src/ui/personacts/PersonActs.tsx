@@ -1,11 +1,15 @@
 // "With your GitHub account" on the page of a pull request (ADR-3726, rule E-102): beside what the platform refuses, a
 // person does what GitHub lets them do - merge, mark ready, approve, close, reopen, run a workflow again or start one.
 //
-// - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; one that
-//   does not keep the pull request answers `404`, shows nothing and is not asked again until the page is opened anew.
+// - The page of every pull request mounts it, linked by a task or not. It asks every organization of the person; for one
+//   that does not keep the repository the page names the pull request (`askPull`), the hub reads it in the background
+//   and the page reads the stored state (`outside`): quiet words while it waits, when GitHub did not answer, and when
+//   GitHub does not show it. A read is asked for again every `ASK_MS` while the page is visible. The runs of the branch
+//   are there for a kept repository only.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
 //   to the hub from the person's sealed record once each time it is opened (`nameAccountId`), so another account the
-//   person connected since takes the place of the old one, whose right is then offered no more.
+//   person connected since takes the place of the old one, whose right is then offered no more. For a pull request
+//   outside the kept repositories the hub reads nothing before GitHub confirmed that account (`useProof`).
 // - Only an account the person connected themselves counts (`useOwnAccount`). Without one the section says so and offers
 //   the connection: it shows no right and offers no act, also when the hub knows the right of an account an operator
 //   installed for the person. A release needs none of this (ADR-1821 section 7).
@@ -16,11 +20,13 @@
 //   written. What GitHub made of an act shows the page of the pull request itself.
 // - A release of DFXswiss/agent is merged with its approval (`ui/release`): the answer names the workgroup it is given
 //   in, which the page hands to the release action (`onPlaces`), so that needs neither a merge grant nor a linked task.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { meOrgs } from '../../core/account/session';
 import type { PullRef } from '../../core/pulls/address';
 import {
+  askPull,
+  type Facts,
   loadActs,
   loadRuns,
   nameAccountId,
@@ -47,13 +53,17 @@ import { BUTTON as KIT_BUTTON, FIELD } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ActDialog, type Asked, useActLabel } from './ActDialog';
+import { usePlacePages } from '../lists/PlacePages';
 import { useOwnAccount } from './useOwnAccount';
-import { Conditions, reasonText } from './words';
+import { useProof } from './useProof';
+import { Conditions, reasonText, refusalText } from './words';
 import '../../core/i18n/lazy/acts';
 
 /** How often the page reads again while it is visible, and while an act is being written. */
 export const EVERY_MS = 30_000;
 export const WAITING_MS = 3_000;
+/** How often a visible page asks for a new read of a pull request outside the kept repositories. */
+export const ASK_MS = 60_000;
 const BUTTON = `${KIT_BUTTON} disabled:opacity-50`;
 const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline';
 const SHORT = 12;
@@ -61,7 +71,7 @@ const SHORT = 12;
  *  page has the act: nothing to show. */
 const SILENT: readonly string[] = ['not_open', 'not_closed', 'not_draft', 'own_pull', 'release_approval_required'];
 /** The refusals the line of the person's right says for every act at once. */
-const OF_THE_RIGHT: readonly string[] = ['account_unknown', 'right_unread'];
+const OF_THE_RIGHT: readonly string[] = ['account_unknown', 'account_unconfirmed', 'right_unread'];
 
 /** A workgroup of the release action (`ReleaseSection.tsx`). */
 export interface OwnPlace {
@@ -71,6 +81,14 @@ export interface OwnPlace {
 
 type Read = { readonly kind: 'loading' | 'absent' | 'failed' } | { readonly kind: 'ready'; readonly answer: Answer };
 
+/** Whether the page asks the hub to read the pull request now: the organization does not keep it, or its last read is
+ *  over; one that GitHub does not show the platform is asked for once per visit (`last` null: not yet). */
+function asksNow(answer: Answer | null, last: number | null): boolean {
+  if (answer === null || last === null) return answer === null || answer.outside?.waiting === false;
+  if (answer.outside === null || answer.outside.waiting || answer.outside.outcome === 'unknown') return false;
+  return Date.now() - last >= ASK_MS;
+}
+
 /** The acts of one organization (module comment); `connected` is null until the page knows whether the person has an
  *  account of their own. */
 function useActs(org: string, pull: PullRef) {
@@ -78,11 +96,18 @@ function useActs(org: string, pull: PullRef) {
   const [read, setRead] = useState<Read>({ kind: 'loading' });
   const absent = useRef(false);
   const newest = useRef(0);
+  const asked = useRef<number | null>(null);
   const reload = useCallback(() => {
     if (absent.current) return;
     newest.current += 1;
     const mine = newest.current;
-    loadActs(app.tasks, org, pull).then(
+    const load = async () => {
+      const answer = await loadActs(app.tasks, org, pull);
+      if (mine !== newest.current || !asksNow(answer, asked.current)) return answer;
+      asked.current = Date.now();
+      return askPull(app.tasks, org, pull);
+    };
+    load().then(
       (answer) => {
         if (mine !== newest.current) return;
         absent.current = answer === null;
@@ -99,7 +124,8 @@ function useActs(org: string, pull: PullRef) {
   }, [reload]);
   useFreshReload(app.store, reload, EVERY_MS);
   const answer = read.kind === 'ready' ? read.answer : null;
-  const waiting = answer !== null && answer.newest.some((item) => item.state === 'waiting');
+  const waiting =
+    answer !== null && (answer.outside?.waiting === true || answer.newest.some((item) => item.state === 'waiting'));
   useEffect(() => {
     if (!waiting) return undefined;
     const timer = setInterval(reload, WAITING_MS);
@@ -120,7 +146,13 @@ function useActs(org: string, pull: PullRef) {
   }, [app, known, id, reload]);
   // the hub may still know the right of another account: it is not this person's until the new one was named and read
   const own = id !== null && id === known;
-  return { read, reload, connected: account?.connected ?? null, own, other: id !== null && !own };
+  const other = id !== null && !own;
+  const connected = account?.connected ?? null;
+  // GitHub is asked whose the account is once the hub knows the person's own one
+  const place = useMemo(() => ({ org }), [org]);
+  const asks = connected === true && !other && answer?.right.reason === 'account_unconfirmed';
+  const unproven = useProof(asks, place, reload);
+  return { read, reload, connected, own, other, unproven };
 }
 
 /** The person's right on GitHub, or that no account of theirs is connected, with the way to connect one. */
@@ -129,6 +161,7 @@ function RightLine({
   connected,
   own,
   other,
+  unproven,
 }: {
   readonly answer: Answer;
   readonly connected: boolean;
@@ -136,6 +169,8 @@ function RightLine({
   readonly own: boolean;
   /** The right the hub knows is another account's: the one of this account is not read yet. */
   readonly other: boolean;
+  /** GitHub did not confirm the connected account as the person's. */
+  readonly unproven: boolean;
 }) {
   const { t } = useI18n();
   const { role, reason } = other ? { role: null, reason: 'right_unread' } : answer.right;
@@ -154,8 +189,27 @@ function RightLine({
       <span>
         <span className="text-gray-600">{t('acts.role')}</span> <strong>{t(`acts.role.${role ?? 'unread'}`)}</strong>
       </span>
-      {reason !== null && <span className="text-gray-700">{t('acts.right.waiting')}</span>}
+      {reason !== null && (
+        <span className="text-gray-700">{t(unproven ? 'acts.right.unproven' : 'acts.right.waiting')}</span>
+      )}
+      {unproven && (
+        <Link className={LINK} to={SETTINGS_PAGES.connections} data-testid="acts.connect">
+          {t('acts.connect')}
+        </Link>
+      )}
     </div>
+  );
+}
+
+/** What a pull request outside the kept repositories says of its own read, while nothing of it is known. */
+function Unread({ answer }: { readonly answer: Answer }) {
+  const { t } = useI18n();
+  const { waiting, outcome } = answer.outside!;
+  const state = waiting ? 'waiting' : outcome === 'unknown' ? 'unknown' : 'unread';
+  return (
+    <p role="status" className="m-0 text-sm text-gray-700" data-testid="acts.outside" data-state={state}>
+      {t(`acts.outside.${state}`)}
+    </p>
   );
 }
 
@@ -169,7 +223,7 @@ function Held({ offer }: { readonly offer: Offer }) {
       data-reason={offer.refusal}
     >
       <span className="font-medium">{t('acts.held', { act: t(`acts.do.${offer.act}`) })}</span>
-      <span className="text-gray-700">{reasonText(t, offer.refusal!)}</span>
+      <span className="text-gray-700">{refusalText(t, offer.refusal!)}</span>
     </div>
   );
 }
@@ -181,6 +235,7 @@ const actKey = (item: ActItem): string => item.id;
 
 function ActRow({ item }: RowProps<ActItem>) {
   const { t } = useI18n();
+  const shown = usePlacePages(item.passed_over);
   const unclear = item.outcome === 'act_unclear' || item.outcome === 'act_unanswered';
   return (
     <div className="flex min-w-0 flex-col gap-1 text-sm" data-testid="acts.row" data-act={item.act}>
@@ -201,7 +256,7 @@ function ActRow({ item }: RowProps<ActItem>) {
       )}
       {item.passed_over.length > 0 && (
         <Disclosure summary={t('acts.passed', { count: String(item.passed_over.length) })} testId="acts.row.passed">
-          <Conditions codes={item.passed_over} testId="acts.row.conditions" />
+          <Conditions shown={shown} testId="acts.row.conditions" />
         </Disclosure>
       )}
     </div>
@@ -219,7 +274,9 @@ const RUN_RING: Readonly<Record<string, 'ok' | 'bad' | 'cancel' | 'wait' | 'work
   in_progress: 'work',
 };
 
-type RunItem = Run & { readonly repo: string; readonly onAgain: () => void };
+type RunItem = Run & { readonly repo: string; readonly onAgain: (failedOnly: boolean) => void };
+/** The conclusions with a job GitHub counts as failed. */
+const FAILED: readonly (string | null)[] = ['failure', 'timed_out', 'cancelled'];
 const runKey = (item: RunItem): string => String(item.id);
 
 function RunRow({ item }: RowProps<RunItem>) {
@@ -243,8 +300,13 @@ function RunRow({ item }: RowProps<RunItem>) {
       <code className="font-mono text-xs">{item.head_sha.slice(0, SHORT)}</code>
       <TimeLabel at={Date.parse(item.created_at)} testId="acts.run.at" />
       {item.conclusion !== null && (
-        <button type="button" className={BUTTON} onClick={item.onAgain} data-testid="acts.run.again">
+        <button type="button" className={BUTTON} onClick={() => item.onAgain(false)} data-testid="acts.run.again">
           {t('acts.do.rerun')}
+        </button>
+      )}
+      {FAILED.includes(item.conclusion) && (
+        <button type="button" className={BUTTON} onClick={() => item.onAgain(true)} data-testid="acts.run.failed">
+          {t('acts.do.rerun_failed')}
         </button>
       )}
     </div>
@@ -258,7 +320,7 @@ function Runs({
   onAsk,
 }: {
   readonly org: string;
-  readonly answer: Answer;
+  readonly answer: Answer & Facts;
   readonly onAsk: (order: Order, target: string) => void;
 }) {
   const { app } = useAppEnv();
@@ -289,7 +351,11 @@ function Runs({
   const items = found.runs.map((run): RunItem => ({
     ...run,
     repo,
-    onAgain: () => onAsk({ act: 'rerun', repo, run_id: run.id }, `${run.workflow ?? ''} #${run.id}`.trim()),
+    onAgain: (failedOnly) =>
+      onAsk(
+        { act: 'rerun', repo, run_id: run.id, ...(failedOnly && { failed_only: true as const }) },
+        `${run.workflow ?? ''} #${run.id}`.trim(),
+      ),
   }));
   return (
     <div className="flex min-w-0 flex-col gap-4" data-testid="acts.runs">
@@ -344,7 +410,7 @@ function Runs({
   );
 }
 
-/** The acts of one organization that keeps the pull request. */
+/** The acts of one organization that keeps the pull request, or whose GitHub connection reaches it. */
 function OrgActs({
   org,
   pull,
@@ -360,7 +426,7 @@ function OrgActs({
   const { t } = useI18n();
   const label = useActLabel();
   const directory = useDirectory(org, true);
-  const { read, reload, connected, own, other } = useActs(org, pull);
+  const { read, reload, connected, own, other, unproven } = useActs(org, pull);
   const [asked, setAsked] = useState<Asked | null>(null);
   const answer = read.kind === 'ready' ? read.answer : null;
   const place = answer === null ? undefined : answer.release_wg;
@@ -378,8 +444,22 @@ function OrgActs({
         </div>
       </section>
     );
+  // of several organizations only those say something that GitHub shows the pull request
+  if (named && answer.outside?.outcome === 'unknown' && !answer.outside.waiting) return null;
+  const right = connected !== null && (
+    <RightLine answer={answer} connected={connected} own={own} other={other} unproven={unproven} />
+  );
+  if (answer.state === null)
+    return (
+      <section className={CARD_SECTION} aria-label={t('acts.title')} data-testid="acts" data-org={org}>
+        <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
+        {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
+        {connected === false || unproven ? right : <Unread answer={answer} />}
+      </section>
+    );
   const { repo, number, base, head_sha: head, node_id: node, newest } = answer;
-  const account = answer.right.account_id;
+  const { methods, method } = answer.outside ?? { methods: null, method: null };
+  const writes = answer.right.account_id;
   // an act is written with the person's own account alone
   const acts = connected === true && !other ? answer.acts : [];
   const usable = acts.filter((item) => item.refusal === null);
@@ -399,7 +479,7 @@ function OrgActs({
         <h2 className={CARD_TITLE}>{t('acts.title')}</h2>
       </InfoRow>
       {named && <span className="text-sm text-gray-600">{directory.orgName}</span>}
-      {connected !== null && <RightLine answer={answer} connected={connected} own={own} other={other} />}
+      {right}
       {usable.length > 0 && (
         <div className="flex min-w-0 flex-wrap gap-2" data-testid="acts.offered">
           {usable.map(({ act, conditions }) => (
@@ -408,9 +488,10 @@ function OrgActs({
               type="button"
               className={BUTTON}
               aria-haspopup="dialog"
-              onClick={() =>
-                setAsked({ order: { act, repo, number, base, head_sha: head }, conditions, target, node, account })
-              }
+              onClick={() => {
+                const order = { act, repo, number, base, head_sha: head };
+                setAsked({ order, conditions, target, node, account: writes, methods, method });
+              }}
               data-testid={`acts.do.${act}`}
               data-count={conditions.length}
             >
@@ -434,13 +515,13 @@ function OrgActs({
           />
         </div>
       )}
-      {connected === true && !other && (
+      {answer.outside === null && connected === true && !other && (
         <Disclosure summary={t('acts.runs')} testId="acts.branch">
           <Runs
             key={newest[0]?.id}
             org={org}
             answer={answer}
-            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}`, account })}
+            onAsk={(order, about) => setAsked({ order, conditions: [], target: `${repo}: ${about}`, account: writes })}
           />
         </Disclosure>
       )}

@@ -27,6 +27,7 @@ from agent_hub.coordinator import carry, jobs, light, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.notices import coordinator as coordinator_notices
+from agent_hub.notices import routes as notice_routes
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import store as openpulls
 from agent_hub.prflow import live
@@ -38,6 +39,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from agent_hub.tasks.service import PROMPT_LOCK
 from tests.platform.contracts.harness import CONTRACTS
+from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator, _put
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -164,7 +166,8 @@ def _checks(
     later build's `failure` beside them when one is given, `more` facts (the list of ADR-1469) and the fact `triage` of
     ADR-1467 when given; `source_read_at` is the row's newest read or change, as the build records it
     (`hubfacts._DUE`)."""
-    kept: dict[str, Any] = {"checks": checks, "light_missing": light_missing, "red_checks": red, **(more or {})}
+    named = {"checks": checks, "light_missing": light_missing, "red_checks": red, "heavy_rows": "success"}
+    kept: dict[str, Any] = {**named, **(more or {})}
     facts = Jsonb(kept if triage is None else {**kept, "triage": triage})
     ops.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
@@ -1998,6 +2001,10 @@ def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_
     assert (unread[0].overlap, unread[0].overlap_pending) == (None, False)
 
 
+RUNNING = {"checks": "pending", "heavy_rows": "pending"}
+"""What a build says of a head whose light checks run."""
+
+
 def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting_head(
     ops: Ops, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2042,7 +2049,7 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         switched.append(named.get("classes") is True)  # Review 1 of #2294 (D3): the switch from the features
         if raised:
             raise raised.pop()
-        return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
+        return hubfacts.Built(HEAD, "develop", dict(RUNNING), hubfacts.Checked(True))
 
     monkeypatch.setattr(hubfacts, "build", build)
 
@@ -2055,13 +2062,13 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
         [(facts, failure)] = ops.desk.rows("SELECT facts, failure FROM hub.core_pull_facts WHERE repo_id = %s", repo)
         return {"facts": facts, "failure": failure}
 
-    assert run(None) == {"facts": {"checks": "pending"}, "failure": None}
+    assert run(None) == {"facts": RUNNING, "failure": None}
     assert asked == []
     every = ops.hub.app.state.hub.config.features
     # the inputs of the merge assessment of ADR-1688 have their own suite (`test_merge_inputs_lifecycle.py`)
     switches = features.Switches(every.environment, every.on - {features.MERGE_EXECUTOR})
     kept = run(switches)
-    assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    assert kept["facts"] == {**RUNNING, "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
     assert asked == list(answers)
     # ADR-2294: `build_due` takes the switch `finding_classes` from the features, none without them
     assert features.FINDING_CLASSES in switches.on  # the tests' hub has every feature on
@@ -2356,8 +2363,11 @@ def test_the_checks_are_read_as_auto_merge_judges_them() -> None:
     assert store.checks_of(None) == "pending"
     assert store.checks_of({"checks": "failure", "red_checks": True, "light_missing": False}) == "failure"
     assert store.checks_of({"checks": "failure", "red_checks": False, "light_missing": False}) == "pending"
-    assert store.checks_of({"checks": "success", "red_checks": False, "light_missing": False}) == "success"
-    assert store.checks_of({"checks": "success", "red_checks": False, "light_missing": True}) == "pending"
+    green = {"checks": "success", "red_checks": False, "light_missing": False, "heavy_rows": "success"}
+    assert store.checks_of(green) == "success"
+    assert store.checks_of({**green, "light_missing": True}) == "pending"
+    del green["heavy_rows"]  # an earlier build: it says nothing of the rows
+    assert store.checks_of(green) == "pending"
     assert store.checks_of({"checks": "pending", "red_checks": False, "light_missing": False}) == "pending"
 
 
@@ -2365,7 +2375,7 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     """ADR-1467 section 4: with the switch, `red` and `checks` of the fact `triage` decide where the build wrote it;
     the runs to re-run and the left-out failures reach the machine only then."""
     stale = {"stale": 2, "red": False, "checks": "success", "rerun": []}
-    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale}
+    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale, "heavy_rows": "success"}
     assert store.checks_of(found) == "failure"  # off: as ADR-1417
     assert store.checks_of(found, True) == "success"
     assert store.checks_of({**found, "triage": {**stale, "checks": "pending"}}, True) == "pending"
@@ -2392,6 +2402,7 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
             "red_checks": True,
             "light_missing": False,
             "light_alone": alone,
+            "heavy_rows": "failure",
             "triage": {**alone, "stale": 0, "rerun": [], "going": False},
         }
 
@@ -2399,8 +2410,14 @@ def test_the_rows_of_the_heavy_runs_are_asked_for_only_after_green_light_checks(
     assert store.checks_of(found(False, "pending"), triage) == "pending"
     assert store.checks_of(found(True, "failure"), triage) == "failure"
     assert store.checks_of({**found(False, "success"), "light_missing": True}, triage) == "pending"
-    unjudged = found(False, "success")
-    unjudged["light_alone"]["rows"] = "pending"
+    for red, state, ci in (
+        (False, "success", machine.ROWS_OPEN),  # no red check is waited for: open runs show none
+        (False, "pending", "pending"),
+        (True, "failure", "failure"),
+    ):
+        unrun = {**found(red, state), "checks": "pending", "red_checks": False, "heavy_rows": "open"}
+        assert store.checks_of(unrun, triage) == ci
+    unjudged = {**found(False, "success"), "heavy_rows": "pending"}
     assert store.checks_of(unjudged, triage) == "pending"  # nobody judged the rows: no job for them
     nothing, pending = cast(Any, None), (machine.CHECKS_PENDING, None, ())
     assert store.wait_of(nothing, UUID(int=1), found(False, "pending"), triage) == pending
@@ -2700,3 +2717,79 @@ def test_the_sweep_takes_every_task_in_turn(ops: Ops) -> None:
     jobs._after[0] = tasks[1]
     _sweep(ops, _now(ops))
     assert jobs._after[0] == tasks[1]  # taken as tasks[2], tasks[0], tasks[1]: the next pass starts after the last one
+
+
+def test_the_jobs_take_the_room_the_monitor_notices_leave_in_one_answer(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One answer of `GET /v1/device/notices` holds at most `LIST_MAX` notices (`routes._listed`): the monitor's prompt
+    first, then as many jobs as still fit, the oldest first; the rest come with a later fetch, once these are
+    delivered. Both jobs are of one device and wait for idle sessions, so only the room keeps one back."""
+    now = _now(ops)
+    first, one = _on(ops)
+    second, two = _on(ops)
+    repo = _pull(ops, first)
+    _another(ops, second, repo, NUMBER + 1, "d" * 40)
+    _session(ops, one, "idle")
+    _session(ops, two, "working")  # its job is ordered a pass later: the newer one
+    assert _sweep(ops, now) == 1
+    _session(ops, two, "idle")
+    assert _sweep(ops, now + timedelta(minutes=1)) == 1
+    _orchestrator(ops)
+    notice = _insert(ops, first, "degraded", now)
+
+    def listed() -> list[tuple[str, str]]:
+        answer = ops.fleet.client(ops.device).get("/v1/device/notices")
+        assert answer.status_code == 200, answer.text
+        return [(item["kind"], item["id"]) for item in answer.json()["notices"]]
+
+    monitor, older, newer = listed()
+    assert monitor == ("monitor", notice)
+    assert [item["session_id"] for item in _jobs(ops)] == [one, two]
+    monkeypatch.setattr(notice_routes, "LIST_MAX", 2)
+    assert listed() == [monitor, older]
+    assert _post(ops, older[1], one).json() == {"state": "delivered"}
+    assert listed() == [monitor, newer]
+    monkeypatch.setattr(notice_routes, "LIST_MAX", 1)
+    assert listed() == [monitor]  # no room left for a job
+    assert _put(ops, notice).status_code == 200
+    assert listed() == [newer]
+
+
+def _copied(kind: int) -> str:
+    """The SQL of the ID of copy `n`: a task's (0), its session's (1) or its job's (2)."""
+    return f"'0193003{kind}-0000-7000-8000-' || lpad(n::text, 12, '0')"
+
+
+HUNDRED = (
+    f"INSERT INTO hub.task SELECT (jsonb_populate_record(t, jsonb_build_object('id', {_copied(0)}, 'number', n, 'rank',"
+    " hub.rank_head(n)))).* FROM hub.task t, generate_series(2, 100) n WHERE t.id = %s",
+    f"INSERT INTO hub.session SELECT (jsonb_populate_record(s, jsonb_build_object('id', {_copied(1)}, 'task_id',"
+    f" {_copied(0)}))).* FROM hub.session s, generate_series(2, 100) n WHERE s.task_id = %s",
+    f"INSERT INTO hub.task_mode SELECT (jsonb_populate_record(m, jsonb_build_object('task_id', {_copied(0)},"
+    f" 'driver_state', jsonb_set(m.driver_state, '{{order,id}}', to_jsonb({_copied(2)}))))).*"
+    " FROM hub.task_mode m, generate_series(2, 100) n WHERE m.task_id = %s",
+)
+"""A task whose job is ordered, its idle session and its mode, copied 99 times: 100 tasks with a job each."""
+
+
+def test_one_answer_holds_at_most_100_notices(ops: Ops) -> None:
+    """With the limit as it is: beside the monitor's prompt 99 of 100 waiting jobs fit, and all 100 without it."""
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, _now(ops)) == 1
+    for statement in HUNDRED:
+        ops.desk.execute(statement, task)
+    _orchestrator(ops)
+    notice = _insert(ops, task, "degraded", _now(ops))
+
+    def listed() -> list[str]:
+        answer = ops.fleet.client(ops.device).get("/v1/device/notices")
+        assert answer.status_code == 200, answer.text
+        assert len({item["id"] for item in answer.json()["notices"]}) == len(answer.json()["notices"])
+        return [item["kind"] for item in answer.json()["notices"]]
+
+    assert listed() == ["monitor"] + ["coordinator"] * 99
+    assert _put(ops, notice).status_code == 200
+    assert listed() == ["coordinator"] * 100

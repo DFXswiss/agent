@@ -60,6 +60,8 @@ export class SubHub {
   meanwhile: (() => Promise<void>) | null = null;
   /** A hub that knows no removal of one state alone: it refuses the query (03-api.md section 1). */
   older = false;
+  /** A hub that knows that one and no record it was compared with: it refuses the further query or field. */
+  alone = false;
 
   constructor(readonly t: CredWorld) {
     const fallback = t.client.request.bind(t.client);
@@ -146,12 +148,22 @@ export class SubHub {
 
   /** The removal of the record in the state the caller opened alone (`version`, `sig`). */
   private checkSeen(id: string, query: URLSearchParams): void {
-    if (this.older) throw new HubError('request_invalid', 400);
+    const other = query.get('compared_id');
+    if (this.older || (this.alone && other !== null)) throw new HubError('request_invalid', 400);
     const row = this.rows.get(id);
     if (row === undefined) return;
     const seen = [query.get('version'), query.get('sig')];
     if (seen[0] !== String(row.version) || seen[1] !== (row.record as Sealed).sig)
       throw new HubError('version_conflict', 409, { expected: row.version });
+    if (other !== null)
+      this.checkCompared({ id: other, version: Number(query.get('compared_version')), sig: query.get('compared_sig') });
+  }
+
+  /** The other record the caller compared this one with, in the state it read alone. */
+  checkCompared({ id, version, sig }: { id: string; version: number; sig: string | null }): void {
+    const row = this.rows.get(id);
+    if (row === undefined || row.version !== version || (row.record as Sealed).sig !== sig)
+      throw new HubError('version_conflict', 409, { compared: id });
   }
 
   handle(method: string, id: string, body: Record<string, unknown>) {

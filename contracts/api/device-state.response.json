@@ -1342,6 +1342,11 @@
               "const": true,
               "description": "contract change PR-3714: the hub decides which device renews a subscription login of either agent program (POST /v1/device/renewal-claims) and takes quota.unopened, a record the elected device could not open; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub: a runner then renews only while a state it reads right before the renewal names it in quota_poll_owners, and does not send quota.unopened"
             },
+            "read_copies": {
+              "type": "boolean",
+              "const": true,
+              "description": "contract change PR-4147: the hub takes quota.read_copy, the record a device measured, and decides by it whether an item is about the record it holds; sent by every hub of that change, whatever its switches (api stays 6 while multi_agent is off); absent from an older hub, and a runner then does not send it"
+            },
             "admin_private": {
               "type": "boolean",
               "const": true,
@@ -1583,7 +1588,7 @@
             "api": {
               "type": "integer",
               "minimum": 1,
-              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record; 15 (ADR-2925): the hub also takes pull_note of pull.note and pull.note_list and plain_comment of a github.comment, and refuses such a comment with note_instead on a pull request of a listed and coordinated core repository; 16 (ADR-1153): the hub also takes the query follows of GET /v1/device/core-reviews and answers review2_follows; 17 (ADR-2032): the hub also takes mirror_target in a registration of a GitHub read its mirror may answer and answers the operation from the mirror for that object alone; 18 (ADR-1153): the hub also takes the query base beside follows of GET /v1/device/core-reviews and answers review2_follows false when it keeps the pull request with another base"
+              "description": "limits interface version; 2 (ADR-983): the hub also takes label_ci in an operation registration and refuses the types that set labels without it; 3 (ADR-1145): the hub also takes review_once in an operation registration and refuses the types that can write a review comment without it, only from a device that announced the feature review.once (ADR-1145 as amended 2026-12-15); 4 (ADR-1259): the hub also takes dispatch_pull in a registration of github.workflow_dispatch, decides from its own links of the task whether the branch belongs to one of its pull requests and answers the tag it matched; 5 (ADR-695 addendum of 2026-12-14): the hub names the release branches (release_bases, release_heads), takes merge_release in a registration of github.merge and refuses one without it; 6 (ADR-538 section 4b point 1): the hub takes the hand-over of a registration (handover, boot_key, boot_sig), routes only such a registration to a central executor, to the executor its newest route of the pre-check names, and refuses one it cannot route with params_lost; 7 (ADR-1145 as amended 2026-12-19): the hub also takes the optional model of a second run and of each posted review in review_once, and a second run of another known model is no repetition; 10 (pull-request-records.md, switch task_todos): the hub also takes task_todo in a registration of task.complete and answers todo with the refusal while the task has open to-dos; 11 (PR-2279): the hub also takes pull_page in a registration of github.create_pull_request and github.update_pull_request and answers the address of the pull request's page without its number while its switch pull_page_link is on; 12 (pull-request-records.md, switch pull_records): the hub also takes review_record in a registration of review.verdict and stores the review record or refuses it with its reason; 13 (pull-request-records.md, the kinds of record behind a switch of their own): the hub also takes local_ci_record in a registration of github.comment of a local CI report while local_ci_record of these limits is true, and stores the local CI record or names why it stored none; it also takes notice_record in a registration of github.update_issue and github.update_pull_request and stores the session's notice record or refuses it with its reason; it also takes visual_record in a registration of review.verdict and visual_comment in one of github.comment that carries a visual review record, stores the visual review record while pull_records and pull_records_visual_review are on and, while records_decide and pull_records_visual_review are on, answers decides and refuses the visual review comment; 14 (pull-request-records.md, Shapes): the hub also takes the optional automerge_class in review_record, the auto-merge class the review confirms, and stores it with the review record; 15 (ADR-2925): the hub also takes pull_note of pull.note and pull.note_list and plain_comment of a github.comment, and refuses such a comment with note_instead on a pull request of a listed and coordinated core repository; 16 (ADR-1153): the hub also takes the query follows of GET /v1/device/core-reviews and answers review2_follows; 17 (ADR-2032): the hub also takes mirror_target in a registration of a GitHub read its mirror may answer and answers the operation from the mirror for that object alone; 18 (ADR-1153): the hub also takes the query base beside follows of GET /v1/device/core-reviews and answers review2_follows false when it keeps the pull request with another base; 20 (ADR-3800): the hub also takes rerun_target in a registration of github.rerun and decides which run beside those of the task's own pull requests a session re-runs"
             },
             "subagent_max_depth": {
               "$ref": "../common.json#/$defs/count"
@@ -2388,7 +2393,7 @@
         },
         "ci_retry": {
           "type": "object",
-          "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. Absent (an older hub): no check is repeated",
+          "description": "contracts/changes/CI-RETRY.md: the hub's retry schedule of the CI controller's checks (KONZEPT E-76, ADR-820 section 4). A check that ended error with one of reasons is queued again after backoff_s[n-1] seconds (the last value for every later retry) while it ran fewer than attempts times; the controller only carries it out. attempts and reasons hold for light checks, heavy names those of a heavy check. Absent (an older hub): no check is repeated",
           "properties": {
             "api": {
               "type": "integer",
@@ -2420,6 +2425,33 @@
               "minItems": 1,
               "maxItems": 32,
               "uniqueItems": true
+            },
+            "heavy": {
+              "type": "object",
+              "description": "the schedule of a heavy check, with the same backoff_s: its own number of runs and its own closed reasons. Absent (an older hub): no heavy check is repeated; an older runner reads past it",
+              "properties": {
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 10,
+                  "description": "runs of one heavy check at most, the first included"
+                },
+                "reasons": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,39}$"
+                  },
+                  "minItems": 1,
+                  "maxItems": 32,
+                  "uniqueItems": true
+                }
+              },
+              "required": [
+                "attempts",
+                "reasons"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -2959,7 +2991,7 @@
             "builds": {
               "type": "array",
               "maxItems": 1000,
-              "description": "ADR-538 section 4c point 2: for a central executor that announced central.builds, its running image builds (agent_hub.centralbuilds.store.executor_orders): the rule's item of the build's version as the root signed it (04-crypto.md section 4.15i; the executor verifies it and refuses a replaced or removed rule, rule_stale), the head, the state and the step it orders (null while the device builds) with the attempt (the retries so far), and while a device works on it the device and the placement, after the build the size and SHA-256 of the image archive",
+              "description": "ADR-538 section 4c point 2: for a central executor that announced central.builds, its running image builds (agent_hub.centralbuilds.store.executor_orders): the rule's item of the build's version as the root signed it (04-crypto.md section 4.15i; the executor verifies it and refuses a replaced or removed rule, rule_stale), the head, the state and the step it orders (null while the device builds) with the attempt (the retries so far), and while a device works on it the device and the placement, after the build the size and SHA-256 of the image archive. Empty while the feature central_builds is off",
               "items": {
                 "type": "object",
                 "properties": {
@@ -3284,7 +3316,7 @@
         "central_builds": {
           "type": "array",
           "maxItems": 1000,
-          "description": "ADR-538 section 4c point 3: for a platform runner device that announced ci.central_build, the central image builds placed on it that it builds or uploads (agent_hub.centralbuilds.store.device_orders): the executor and its archive channel (null while it reports none), the rule's fixed task the VM belongs to and is billed to with its organization, workgroup and newest main session (org_id, wg_id, session_id: the device checks and ends the build by that organization's credit, and the CI VM is billed to that session, ADR-865 section 2), the kind of the rule (which fixed command runs), the cores, the time limit, the size limit of the image archive, the head and the placement - no repository, branch, image or tag. Absent for every other device",
+          "description": "ADR-538 section 4c point 3: for a platform runner device that announced ci.central_build, the central image builds placed on it that it builds or uploads (agent_hub.centralbuilds.store.device_orders): the executor and its archive channel (null while it reports none), the rule's fixed task the VM belongs to and is billed to with its organization, workgroup and newest main session (org_id, wg_id, session_id: the device checks and ends the build by that organization's credit, and the CI VM is billed to that session, ADR-865 section 2), the kind of the rule (which fixed command runs), the cores, the time limit, the size limit of the image archive, the head and the placement - no repository, branch, image or tag. Empty while the feature central_builds is off; absent for every other device",
           "items": {
             "type": "object",
             "properties": {

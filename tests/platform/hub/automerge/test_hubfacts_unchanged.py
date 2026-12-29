@@ -355,7 +355,7 @@ def test_a_build_without_standing_answers_of_the_repository_is_not_remembered(la
     asyncio.run(read.get(f"/repos/{STORED}/pulls/{NUMBER}"))
     pull = SimpleNamespace(full_name=STORED, number=NUMBER, coordinated=False, conflicted=False)
     tips = {"develop": BASE, "main": BASE}
-    ruled: dict[str, Any] = {"gated": (), "repairing": (), "noticing": ()}
+    ruled: dict[str, Any] = {"gated": (), "repairing": (), "noticing": (), "verified_rows": False}
     job: Any = SimpleNamespace(held=held, pull=pull, tips=tips, at=clock(), fell_back=False, visual=(), **ruled)
     built = hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
     named: dict[str, Any] = {"finished": False, "used": hubfacts.Used()}

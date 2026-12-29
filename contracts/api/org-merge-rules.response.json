@@ -42,6 +42,10 @@
             "description": "whether a test run a pull request ignores must name its repair task or its overrun of 100 ms (ADR-3374)",
             "type": "boolean"
           },
+          "verified_rows": {
+            "description": "whether every head of the repository owes the verified verdict on the rows of its heavy test runs, whatever its base (ADR-3478)",
+            "type": "boolean"
+          },
           "database_notice": {
             "description": "whether the hub judges the database change notice of a pull request into this base itself (ADR-3826, amendment of 2026-12-28)",
             "type": "boolean"
@@ -67,6 +71,7 @@
           "merge_after",
           "pulls",
           "repair_ignores",
+          "verified_rows",
           "database_notice",
           "set_by",
           "set_at"

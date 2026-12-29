@@ -48,22 +48,16 @@ def test_a_rule_is_set_and_listed(tool: Tool, hub: HubFake, org: str) -> None:
     )
 
 
-def test_the_repair_of_an_ignored_test_run_is_sent_only_when_it_is_named(tool: Tool, hub: HubFake, org: str) -> None:
+@pytest.mark.parametrize("name", ["repair_ignores", "verified_rows", "database_notice"])
+def test_a_flag_of_the_rule_is_sent_only_when_it_is_named(tool: Tool, hub: HubFake, org: str, name: str) -> None:
+    """A save without the option of a flag keeps its stored value (ADR-3374, ADR-3478; ADR-3826, amendment of
+    2026-12-28)."""
+    option = f"--{name.replace('_', '-')}"
     save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT, "--merge-after", "both")
-    for options, stored in ((("--repair-ignores", "on"), True), ((), True), (("--repair-ignores", "off"), False)):
+    for options, stored in (((option, "on"), True), ((), True), ((option, "off"), False)):
         code, shown = tool.run(*save, *options)
-        assert (code, [rule["repair_ignores"] for rule in shown["rules"]]) == (0, [stored])
-    sent = [json.loads(request.raw).get("repair_ignores") for request in hub.requests if request.method == "PUT"]
-    assert sent == [True, None, False]
-
-
-def test_the_judged_database_change_notice_is_sent_only_when_it_is_named(tool: Tool, hub: HubFake, org: str) -> None:
-    """ADR-3826, amendment of 2026-12-28: like `--repair-ignores`, a save without the option keeps the stored value."""
-    save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT, "--merge-after", "both")
-    for options, stored in ((("--database-notice", "on"), True), ((), True), (("--database-notice", "off"), False)):
-        code, shown = tool.run(*save, *options)
-        assert (code, [rule["database_notice"] for rule in shown["rules"]]) == (0, [stored])
-    sent = [json.loads(request.raw).get("database_notice") for request in hub.requests if request.method == "PUT"]
+        assert (code, [rule[name] for rule in shown["rules"]]) == (0, [stored])
+    sent = [json.loads(request.raw).get(name) for request in hub.requests if request.method == "PUT"]
     assert sent == [True, None, False]
 
 
@@ -116,7 +110,8 @@ def test_an_ordinary_member_reads_the_rules_and_changes_none(
 
 
 def test_no_new_rule_beyond_the_limit(tool: Tool, hub: HubFake, org: str) -> None:
-    row = {"repo": AGENT, "merge_after": "review1", "pulls": "all", "repair_ignores": False, "database_notice": False}
+    row = {"repo": AGENT, "merge_after": "review1", "pulls": "all", "repair_ignores": False, "verified_rows": False}
+    row = {**row, "database_notice": False}
     row = {**row, "set_by": None, "set_at": "2026-12-26T12:00:00.000Z"}
     repos(hub).rules = [{**row, "base": f"base-{number:03d}"} for number in range(RULES_MAX)]
     save = ("repo", "merge-rule", "set", "--org", org, "--repo", AGENT)
@@ -137,6 +132,7 @@ def test_no_new_rule_beyond_the_limit(tool: Tool, hub: HubFake, org: str) -> Non
         ({"--repo": "example-org/no"}, "/repo"),
         ({"--merge-after": "both", "--pulls": "admins"}, "/pulls"),
         ({"--base": "main", "--merge-after": "release_gate", "--repair-ignores": "on"}, "/repair_ignores"),
+        ({"--base": "main", "--merge-after": "both", "--verified-rows": "on"}, "/verified_rows"),
         ({"--base": "main", "--merge-after": "release_gate", "--database-notice": "on"}, "/database_notice"),
     ],
 )

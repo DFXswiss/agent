@@ -77,7 +77,7 @@ These jobs test nothing by themselves and have no row:
 ## Consequences
 
 - The release into `main` stays red until each run has a pass, as before with a missing row.
-- The check `heavy test rows` of a pull request into `develop` is red while a run it touches has no renewed row that passed or is ignored; the other rows hold nothing there.
+- The check `heavy test rows` of a pull request into `develop` holds it while a run it touches has no renewed row that passed or is ignored, and is red only for one that failed ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)); the other rows hold nothing there.
   It is no light check, so it never holds the start of a heavy run ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
 - A release no longer needs a pass of the coverage gates of the pytest and browser suites (point 8).
 - A new test in the path of a run needs no change of the definition, and an older pass of its run stays valid until its limit ends.

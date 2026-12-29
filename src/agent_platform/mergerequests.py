@@ -14,6 +14,9 @@ hub answered (KONZEPT E-58).
   `hub_refused` with `reason` `stale_head` or `base_mismatch` and the hub's `base` and `head_sha`), when the pull
   request is open, and when a release base (`RELEASE_BASES`) is confirmed with `--release` and only then. The hub checks
   all of it again and pins the request to that head: a request never follows a new head.
+- **A repository the hub does not keep** (ADR-3819, `personacts`): `merge target` shows the pull request as the hub read
+  it for this person (`kept` false), and `merge request` has the person merge exactly that head into exactly that
+  base with their own GitHub account, confirmed with their passkey; `--key` and `--release` change nothing there.
 - **Replays.** Every request carries an `idempotency_key` (`--key`, else a new one): the same person with the same key
   and the same target gets the first request back, so a repeated command never asks twice.
 - **Refusals of the hub.** A `409 conflict` names its `reason` (`stale_head`, `base_mismatch`, `not_open`, `frozen`,
@@ -41,7 +44,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import pulls, pullstate
+from agent_platform import personacts, pulls, pullstate
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
@@ -309,13 +312,36 @@ def _requests(wg: str) -> str:
     return f"/v1/workgroups/{segment(_wg(wg))}/merge-requests"
 
 
+def _outside_target(found: dict[str, Any]) -> dict[str, Any]:
+    """The target of a repository the hub does not keep, from the page of the person's acts."""
+    why = personacts.unread(found)
+    if why is not None:
+        raise PlatformError("hub_refused", hub_error="not_found", reason=why)
+    base, read_at = found.get("base"), found["outside"].get("read_at")
+    if not _text(base, BRANCH) or not _is_sha(found.get("head_sha")) or not _is_time(read_at):
+        raise unverified("response_invalid")
+    shown = {key: found[key] for key in ("repo", "number", "base", "head_sha", "state", "draft")}
+    return {**shown, "read_at": read_at, "release": is_release(base), "kept": False}
+
+
+def _outside(account: Account, org: str, repo: str, number: int) -> dict[str, Any] | None:
+    """The page of a pull request the hub does not keep, None where it keeps the repository."""
+    if repo.lower() in pullstate.Hub(account).repos(org):
+        return None
+    found = personacts.page(account, [org], repo, number)
+    return None if found is None or found[1]["outside"] is None else found[1]
+
+
 def merge_target(account: Account, wg: str, ref: str) -> dict[str, Any]:
     """The pull request as the hub's reader keeps it: what a person confirms (module docstring, "The exact target")."""
     repo, number = pulls.parse_ref(ref)
     org = find_org(account, _wg(wg))
     row = pullstate.Hub(account).row(org, repo, number)
     if row is None:
-        raise PlatformError("hub_refused", hub_error="not_found", reason="not_kept")
+        found = _outside(account, org, repo, number)
+        if found is None:
+            raise PlatformError("hub_refused", hub_error="not_found", reason="not_kept")
+        return _outside_target(found)
     base, read_at = row.get("base"), row.get("read_at")
     if not _text(base, BRANCH) or not _is_sha(row.get("head_sha")) or not (read_at is None or _is_time(read_at)):
         raise unverified("response_invalid")
@@ -350,6 +376,8 @@ def merge_request(
         raise PlatformError("hub_refused", reason="stale_head", base=target["base"], head_sha=target["head_sha"])
     if target["state"] != "open":
         raise PlatformError("hub_refused", reason="not_open")
+    if target.get("kept") is False:
+        return _own_merge(account, wg, ref, base=base, head=head)
     chosen = key or uuid7()
     body = {
         "repo": target["repo"],
@@ -368,6 +396,19 @@ def merge_request(
     ):
         raise unverified("response_invalid")
     return {"wg_id": wg, "idempotency_key": chosen, "request": found}
+
+
+def _own_merge(account: Account, wg: str, ref: str, *, base: str, head: str) -> dict[str, Any]:
+    """The merge of the person's own account in a repository the hub does not keep, at exactly `head` into `base`."""
+    repo, number = pulls.parse_ref(ref)
+    org = find_org(account, _wg(wg))
+    found = _outside(account, org, repo, number)
+    if found is None:
+        raise PlatformError("hub_refused", hub_error="not_found", reason="not_kept")
+    if (found["base"], found["head_sha"]) != (base, head):
+        reason = "base_mismatch" if found["base"] != base else "stale_head"
+        raise PlatformError("hub_refused", reason=reason, base=found["base"], head_sha=found["head_sha"])
+    return {"wg_id": wg, **personacts.give(account, org, found, "merge", wait=FOLLOW_DEFAULT)}
 
 
 def merge_list(account: Account, wg: str) -> dict[str, Any]:

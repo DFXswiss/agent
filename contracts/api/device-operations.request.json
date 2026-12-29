@@ -827,6 +827,73 @@
           "pattern": "^[0-9a-f]{64}$",
           "description": "for a github.get_pull_request, github.list_reviews, github.get_checks, github.get_job_logs (with number or ref) or github.list_pull_requests that passed the local checks, only to a hub with limits.api >= 17 (ADR-2032 S9): what the operation reads, as the SHA-256 in hex of the repository (owner/name) in lower case, a line feed, number, ref or repository, a line feed, and the number, the ref or nothing. The hub keeps it with the operation, and the routes GET /v1/device/github-mirror/... answer the operation for that alone; absent: they answer it nothing (reason access) and the device reads GitHub"
         },
+        "rerun_target": {
+          "type": "object",
+          "description": "for a github.rerun that passed the local checks, only to a hub with limits.api >= 20 (ADR-3800, check H4d, rule E-76): the facts of the run the device read at GitHub, in plaintext because the hub never sees the parameters - own: the run belongs to a pull request of the session's task; fork: its head is in another repository; event, branch and workflow (the file below .github/workflows/) as GitHub names them, null when it does not. The hub lets the task's own runs pass, refuses a fork's run, a release (rerun_target of the answer), in a repository it coordinates every other run, and a run of which the deliveries it keeps do not prove that it is a branch's (run_id names it there); absent: the device judged the run itself",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9._-]{1,100}/[A-Za-z0-9._-]{1,100}$",
+              "maxLength": 201
+            },
+            "run_id": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 9007199254740991
+            },
+            "own": {
+              "type": "boolean"
+            },
+            "fork": {
+              "type": "boolean"
+            },
+            "event": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "pattern": "^[a-z_]{1,64}$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "branch": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "workflow": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 255
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "repo",
+            "run_id",
+            "own",
+            "fork",
+            "event",
+            "branch",
+            "workflow"
+          ],
+          "additionalProperties": false
+        },
         "pull_page": {
           "type": "object",
           "description": "for a github.create_pull_request, and a github.update_pull_request that changes body, that passed the local checks, only to a hub with limits.api >= 11 whose device state publishes limits.pull_page_link exactly true; with the switch off, absent or of any other value the registration names nothing of it (PR-2279, the link at the top of the pull request text of docs/platform/pull-request-records.md): the repository (owner/name) as the session named it, in plaintext because the hub never sees the parameters. The hub answers the address prefix of the pull request page (pull_page of the answer) while its switch pull_page_link is on and the repository is a listed, coordinated repository of the task's organization; absent: the hub answers nothing of it and the device writes the text as before",

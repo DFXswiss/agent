@@ -147,10 +147,11 @@ from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
 from agent_hub.agents.store import agent_author_key
-from agent_hub.credentials import notices, orgkas, personal_rules, records, renewal
+from agent_hub.credentials import claims, notices, orgkas, personal_rules, records, renewal
 from agent_hub.credentials.eligibility import holds, is_eligible, is_org, writes_for
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
+from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.features import ORG_KAS, ORG_SUBSCRIPTIONS
@@ -182,6 +183,16 @@ ROTATION_RECORDS = len(records.KINDS)
 (`records.rotate`; `maxItems` of `contracts/api/me-credentials-rotate.request.json` is the same number)."""
 
 
+Signature = Annotated[str, Field(pattern="^[A-Za-z0-9_-]{85}[AQgw]$")]
+"""The signature of the stored record the caller opened (`expected_sig`): another one of the same version is a conflict
+too, so a record deleted and created again under its ID is never overwritten."""
+
+
+def sig_bytes(value: str | None) -> bytes | None:
+    """`expected_sig` as `records` compares it."""
+    return None if value is None else b64u_decode(value)
+
+
 class RecordBody(BaseModel):
     """A record and the version it replaces (the record form is checked by `records`)."""
 
@@ -207,6 +218,7 @@ class PutBody(RecordBody):
     other kind."""
     addresses: Addresses | None = None
     same_login: Literal[True] | None = None
+    expected_sig: Signature | None = None
 
 
 class DevicePutBody(RecordBody):
@@ -220,6 +232,7 @@ class DevicePutBody(RecordBody):
     address: OwnerAddressBody | None = None
     """The account's address of a subscription, always with a login (ADR-1892 section 6e)."""
     addresses: Addresses | None = None
+    expected_sig: Signature | None = None
 
 
 RENEWABLE = frozenset({"claude_subscription", "openai_subscription"})
@@ -379,6 +392,7 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
             given=given(body.address, body.addresses, needed=not words_only),
+            expected_sig=sig_bytes(body.expected_sig),
         )
         if subscription and change.stored and not (words_only and body.account_ref is None):
             # a repeat of the stored bytes writes no version and names no account again: a measurement of another
@@ -396,6 +410,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             )
         account = _account_change(connection, user, found_kind, now)
         if words_only:
+            if change.stored:
+                claims.carry(connection, [UUID(str(body.record["header"]["id"]))])
             return change, account, effects  # the login is the one the last decisions were made on
         if change.stored:
             # E-05 (ADR-079): tasks that failed for want of model access continue by themselves; a repeat of the stored
@@ -513,6 +529,12 @@ async def get_device_credential(context: Context, principal: ActiveDevice, owner
     return {"record": record}
 
 
+def _org_login(connection: Any, owner: UUID, kind: str, owner_kind: str) -> records.Identity | None:
+    """The stored primary login of the kind of an organization, None without one and for a person."""
+    held = records.primary_id(connection, owner, kind, owner_kind) if owner_kind == records.ORG else None
+    return None if held is None else records.load_subscription(connection, held)
+
+
 @router.put("/v1/device/credentials/{owner}/{kind}", auth="device", right="device_eligible")
 async def put_device_credential(
     context: Context, principal: ActiveDevice, owner: str, kind: str, body: DevicePutBody
@@ -592,12 +614,7 @@ async def put_device_credential(
             same_account=body.renewal is not None,
         )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
-        held = (
-            records.primary_id(connection, owner_id, kind, owner_kind)
-            if body.renewal is not None and owner_kind == records.ORG
-            else None
-        )
-        renewed = None if held is None else records.load_subscription(connection, held)
+        renewed = None if body.renewal is None else _org_login(connection, owner_id, kind, owner_kind)
         change = records.put_record(
             connection,
             owner=owner_id,
@@ -610,6 +627,7 @@ async def put_device_credential(
             bot_id=body.bot_id,
             owner_kind=owner_kind,
             given=given(body.address, body.addresses, needed=body.request_id is not None),
+            expected_sig=sig_bytes(body.expected_sig),
         )
         # a login's request writes one record, the one its first stored write named (`bind_record`): a repeat that
         # names another one - the former owner's slot read empty after the record moved - is refused, and the
@@ -622,10 +640,11 @@ async def put_device_credential(
         if kind in ADDRESSED and change.stored:
             # ADR-1892 section 6e: a login may name another account, so it ends the stored addresses and brings its
             # own; a renewal is the same account and keeps them, and an idempotent repeat stores no version
-            login, org = body.request_id is not None, owner_kind == records.ORG
+            login, org, item = body.request_id is not None, owner_kind == records.ORG, UUID(body.record["header"]["id"])
+            claims.carry(connection, [] if login else [item], writer=device)
             addresses.with_record(
                 connection,
-                addresses.Record(UUID(str(body.record["header"]["id"])), change.version, device, written),
+                addresses.Record(item, change.version, device, written),
                 given(None, body.addresses).addresses,
                 allowed=lambda: addresses.reached(
                     connection,

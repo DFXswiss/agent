@@ -37,8 +37,10 @@ CHECK_FACTS = (
     checks.LIFECYCLE_OPEN,
     checks.RUNNING,
     checks.LIGHT_ALONE,
+    checks.ROWS,
 )
-"""The facts of the checks the real build gives."""
+"""The facts of the checks the real build gives, the state of the rows of the heavy runs among them, which every build
+names (ADR-3478)."""
 REPO = "dfxswiss/agent"
 """The name of the scene's core repository: one of the organization's authorized scope (`test_executor_handover`)."""
 ORDERED = ("merging", None, None)

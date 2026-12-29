@@ -15,6 +15,10 @@ answer of the hub knows a third state.
   later round beside it (`beside`).
 - `ended(connection, ...)`: a reading ends the failures reported before it.
 - `failures(connection, records)`: the failures of the given records, by record; a row shows them by `beside`.
+- `forget(connection, ...)`: a new record of the kind whose readings are kept by its owner (`KEPT_BY_OWNER`) starts
+  without what the owner's record before it left: neither its reading nor its refusal is an outcome of the new one.
+- `of_former(connection, ...)`: whether a late report is about the record before the stored one, so that nothing it
+  says counts for the new one.
 - `expire(connection, now)`: the job `subscriptions.outcomes`. A record whose measurement no device reported within
   `WAIT` of its last change gets the failure `no_device`, so none stays out of the lists for longer than that.
 """
@@ -28,9 +32,10 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.auth.gate import TIME_WINDOW_SECONDS
 from agent_hub.crypto.encoding import format_time
 from agent_hub.subscription_kinds import SUBSCRIPTION_KINDS
-from agent_hub.subscriptions.reported import KEPT_BY_OWNER
+from agent_hub.subscriptions.reported import KEPT_BY_OWNER, by_owner
 
 Connection = psycopg.Connection[Any]
 Cause = Literal["rate_limited", "unreachable", "provider_error", "invalid_answer", "no_windows", "unopened", "no_login"]
@@ -44,6 +49,10 @@ WAIT = timedelta(minutes=2)
 """How long a changed record waits for its first outcome before the hub names `NO_DEVICE`."""
 EXPIRED_AT_ONCE = 200
 """The most records one statement of `expire` ends; the job repeats it while it is full."""
+SKEW = timedelta(seconds=TIME_WINDOW_SECONDS)
+"""How far a device's clock may be off: the hub takes no signed request of one that is further off."""
+NONE = UUID(int=0)
+"""The ID of no record."""
 
 HAS_OUTCOME = (
     "(EXISTS (SELECT 1 FROM hub.subscription_quota oq WHERE oq.credential_id = c.id)"
@@ -54,6 +63,12 @@ HAS_OUTCOME = (
 )
 """Over a record `c` of `hub.credential`: its measurement has an outcome. Each branch is a probe of a primary key (some
 readings are kept by owner, `reported.KEPT_BY_OWNER`)."""
+REMOVED = (
+    "EXISTS (SELECT 1 FROM hub.row_history h WHERE h.table_name = 'credential' AND h.op = 'delete'"
+    " AND h.row_key ->> 'id' = c.id::text)"
+)
+"""Over a record `c`: a record of its ID was removed before, by the history row every deletion leaves (rule E-66); a
+probe of the partial index over the removed credential records."""
 INCOMPLETE = "login_incomplete"
 ADDRESS_UNKNOWN = "address_unknown"
 UNSHOWN = (INCOMPLETE, ADDRESS_UNKNOWN)
@@ -77,6 +92,42 @@ COSTED = f"({HAS_OUTCOME} AND NOT {NEVER})"
 stays in every sum, so its cost stays beside it."""
 PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
 PENDING = "SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND NOT " + LISTED
+_AT = "SELECT c.id, c.created_at, c.sig FROM hub.credential c WHERE c.owner_id = %(owner)s AND "
+STORED = _AT + "c.id = %(id)s FOR KEY SHARE OF c"
+STORED_PRIMARY = _AT + "c.kind = %(kind)s AND c.is_primary FOR KEY SHARE OF c"
+"""The record a report is about, and when it was stored. The lock keeps it from being removed and stored again before
+the report is kept."""
+KEPT_COPY = (
+    "SELECT EXISTS (SELECT 1 FROM hub.row_history d WHERE d.table_name = 'credential' AND d.op = 'delete'"
+    " AND d.row_key ->> 'id' = %(id)s AND d.changed_at >= h.changed_at)"
+    " FROM hub.row_history h WHERE h.table_name = 'credential' AND h.old_values ->> 'sig' IS NOT NULL"
+    " AND h.old_values ->> 'sig' = %(sig)s AND h.row_key ->> 'id' = %(id)s ORDER BY h.changed_at DESC LIMIT 1"
+)
+"""Whether a version of a record that is stored no more went with its removal, or a later removal of the record followed
+it; no row: the hub never held that version. A probe of `row_history_credential_sig`, then of the removed records."""
+FORMER = "SELECT 1 FROM hub.credential c WHERE c.id = %(id)s AND " + REMOVED
+FORMER_PRIMARY = (
+    "SELECT 1 FROM hub.row_history h WHERE h.sel_id = %(owner)s AND h.table_name = 'credential'"
+    " AND (h.op = 'delete' OR h.old_values ->> 'owner_id' IS NOT NULL OR h.old_values ->> 'is_primary' = 'true')"
+    " AND ((h.op = 'delete' AND h.old_values ->> 'kind' = %(kind)s"
+    " AND COALESCE(h.old_values ->> 'is_primary', 'true') = 'true')"
+    " OR (h.op = 'update' AND h.row_key ->> 'id' <> %(stored)s"
+    " AND (EXISTS (SELECT 1 FROM hub.credential k WHERE k.id = (h.row_key ->> 'id')::uuid AND k.kind = %(kind)s)"
+    " OR EXISTS (SELECT 1 FROM hub.row_history d WHERE d.table_name = 'credential' AND d.op = 'delete'"
+    " AND d.row_key ->> 'id' = h.row_key ->> 'id' AND d.old_values ->> 'kind' = %(kind)s))))"
+    " ORDER BY h.row_key ->> 'id' LIMIT 1"
+)
+"""Whether there was a record before the stored one that a report may be about: one of the same ID; for a report without
+an ID one of the owner's, of the kind, that was the primary one and was removed, moved to another owner or got a use of
+its own, which changes `is_primary` alone. The second line is the condition of the index
+`row_history_credential_former`, word for word: every renewal of a login keeps a row of its owner, and none of those is
+in the index. The order means nothing; only that index has it, so the database never looks for the one row in the whole
+table instead."""
+NAMED = (
+    "SELECT a.account_ref = %(account)s FROM hub.subscription_account a"
+    " WHERE a.credential_id = %(stored)s AND a.account_ref IS NOT NULL"
+)
+"""Whether the account a reading names is the one the hub knows of the stored record; no row: it knows none."""
 FAIL = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at, device_id)"
     " SELECT c.id, c.owner_id, %(cause)s, %(at)s, %(device)s FROM hub.credential c"
@@ -90,6 +141,10 @@ END = (
     " AND EXISTS (SELECT 1 FROM hub.credential c WHERE c.id = x.credential_id AND c.kind = %s)"
 )
 FAILURES = "SELECT credential_id, cause, failed_at FROM hub.subscription_failure WHERE credential_id = ANY(%s::uuid[])"
+FORGET = (
+    "WITH read AS (DELETE FROM hub.quota_snapshot WHERE owner_id = %(owner)s)"
+    " DELETE FROM hub.quota_unreadable WHERE owner_id = %(owner)s"
+)
 EXPIRE = (
     "INSERT INTO hub.subscription_failure (credential_id, owner_id, cause, failed_at)"
     " SELECT c.id, c.owner_id, '" + NO_DEVICE + "', %(now)s FROM hub.credential c"
@@ -126,6 +181,77 @@ def ended(connection: Connection, *, record: UUID, owner: UUID, kind: str, at: d
     """End the failure of a record that was read at `at` (module docstring). `kind`: the kind the report reads; a
     renewal report of the second program names no family and is about no reading, so it ends nothing."""
     connection.execute(END, (record, owner, at, kind))
+
+
+def forget(connection: Connection, *, owner: UUID, kind: str) -> None:
+    """Remove what an earlier primary record of `kind` left with its owner (module docstring), in the transaction that
+    stores a new one."""
+    if by_owner(kind, True):
+        connection.execute(FORGET, {"owner": owner})
+
+
+def _former_copy(connection: Connection, record: UUID, sig: bytes, read: tuple[UUID, bytes]) -> bool | None:
+    """Whether what a device read (`read`: ID and signature) is of the record before the stored one (`record`, `sig`);
+    None for a version of the record the hub never held."""
+    if read[0] != record:
+        return True
+    if read[1] == sig:
+        return False
+    kept = connection.execute(KEPT_COPY, {"id": str(record), "sig": "\\x" + read[1].hex()}).fetchone()
+    return None if kept is None else bool(kept[0])
+
+
+def _of_account(connection: Connection, names: dict[str, Any]) -> bool | None:
+    """Whether a reading is of the account of the stored record; None when either names none."""
+    row = None if names["account"] is None else connection.execute(NAMED, names).fetchone()
+    return None if row is None else bool(row[0])
+
+
+def of_former(
+    connection: Connection,
+    *,
+    owner: UUID,
+    kind: str,
+    record: UUID | None,
+    at: datetime,
+    read: tuple[UUID, bytes] | None = None,
+    account: str | None = None,
+) -> bool:
+    """Whether a measurement was of the record before the stored one (ADR-1892 section 6d). `record`: the ID the report
+    names; without it the report is about the owner's primary record of `kind`.
+
+    `read`: the ID and the signature of the very record the device read. They decide without any clock: another ID
+    is of the former record, the stored signature never is, and an earlier version is by what the history keeps of it
+    (`KEPT_COPY`).
+
+    Without them (an older runner), or for a version the hub never held, the time decides: the measurement `at` is from
+    before the stored record was created, and there was a record before it. The first record of an owner has none before
+    it, so a device whose clock runs behind never loses its first reading; nor does a reading that names the `account`
+    of the stored record. One that names another account is of the former record up to `SKEW` after the creation, since
+    the clock of its device may run fast; no longer, so that a wrong naming never holds back every later reading. Of any
+    other report from before nothing tells whether the time is early or the login the former one: it is dropped, and the
+    next measurement counts.
+
+    With no record stored a report is about the one that is gone. No row is locked then, so a login stored right after
+    must find nothing of it. An owner who never held one keeps what is reported without an ID."""
+    names: dict[str, Any] = {"owner": owner, "kind": kind, "id": record}
+    when = STORED_PRIMARY if record is None else STORED
+    stored = connection.execute(when, names).fetchone()
+    if stored is None:  # none, or it was removed while the statement waited for its lock: look for the one in its place
+        stored = connection.execute(when, names).fetchone()
+    if stored is None:
+        names["stored"] = str(NONE)
+        return record is not None or connection.execute(FORMER_PRIMARY, names).fetchone() is not None
+    told = None if read is None else _former_copy(connection, UUID(str(stored[0])), bytes(stored[2]), read)
+    if told is not None:
+        return told
+    if at >= stored[1] + SKEW:
+        return False
+    names |= {"stored": str(stored[0]), "account": account}
+    same = _of_account(connection, names)
+    if same or (same is None and at >= stored[1]):
+        return False
+    return connection.execute(FORMER_PRIMARY if record is None else FORMER, names).fetchone() is not None
 
 
 def failures(connection: Connection, records: Iterable[UUID | str]) -> dict[UUID, dict[str, Any]]:

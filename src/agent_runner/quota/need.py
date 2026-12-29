@@ -21,11 +21,14 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     of the platform or an alert of the monitoring: the record may well be measurable;
   - `login_incomplete` (ADR-1892 section 6e, `with_address`; `manual`): the record holds no login and nothing a
     login left (`Facts.empty`). That is all this device says, in the round it opened the record: **the hub decides**
-    when no login can fill it any more and removes it, while the version the need names, the one this device opened,
-    is still the stored one. It is reported before every other cause, always by the ID of the record; it goes only to
-    a hub that takes it, like `address_unknown`. A record that was written again since is never one. A login that
-    completed and has ended since is never one, whatever its age and whoever names its account: its record keeps its
-    name, use and history, and its owner's next login brings it back.
+    when no login can fill it any more and removes it, while the version the need names, the one this device opened, is
+    still the stored one. The hub needs a report clearly later than the last write of the record, so this one is
+    repeated every `REPEAT_S` (`told`), and every one rests on the record read from the hub again (`reread`): another
+    login may be stored under the same ID and version, and that one is measured in the same round, as a new version is.
+    It is reported before every other cause, always by the ID of the record; it goes only to a hub that takes it, like
+    `address_unknown`. A record that was written again since is never one. A login that completed and has ended since is
+    never one, whatever its age and whoever names its account: its record keeps its name, use and history, and its
+    owner's next login brings it back.
 
   A `403` of the usage endpoint is no cause: it refuses the reading, not the login (a setup token never may read its
   quota and works, 05-runner.md section 10.6). The record is reported `unavailable` without a need for it and stays in
@@ -50,12 +53,14 @@ only its failure is a cause.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
+from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.automation import mailbox_fields
 from agent_runner.quota import renewal
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
 API = 4
 """`subscriptions.api` from which the hub accepts `quota.need`."""
@@ -79,6 +84,8 @@ LEFT = frozenset(
 )
 """The body fields only a completed login writes; a logout leaves some of them or says why there is none (`relogin`)."""
 FULL_LOGIN = "oauth_login"
+REPEAT_S = 900.0
+"""How often `login_incomplete` is reported again while it lasts (`told`), as often as a record is read."""
 BLOCKERS = ("mailbox_missing", "human_check", "login_failed", "manual")
 
 
@@ -154,6 +161,83 @@ class Need:
         """`quota.need`."""
         named = {} if self.version is None else {"version": self.version}
         return {"cause": self.cause, "blocker": self.blocker, **named}
+
+
+Told = tuple[int, Need | None, float]
+"""What was last reported of a record: the version, its need and when."""
+
+
+def told(before: Told | None, version: int, wanted: Need | None, now: float) -> bool:
+    """`wanted` of this version was reported already (`before`): a need once per version, none once, and
+    `login_incomplete` again after `REPEAT_S`."""
+    if before is None or before[1] != wanted:
+        return False
+    if wanted is None:
+        return True
+    return before[0] == version and (wanted.cause != LOGIN_INCOMPLETE or now - before[2] < REPEAT_S)
+
+
+REREADS = "subscription_rereads"
+"""Record ID -> (version, failed rereads in a row, when it may be read again), on the runner's context."""
+
+
+def _rereads(context: Any) -> dict[str, tuple[int, int, float]]:
+    found = getattr(context, REREADS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, REREADS, found)
+    return found
+
+
+def again_at(context: Any, record_id: str, version: int, now: float) -> float | None:
+    """When a failed `reread` of this version is tried again, None without one that waits."""
+    kept = _rereads(context).get(record_id)
+    return kept[2] if kept is not None and kept[0] == version and kept[2] > now else None
+
+
+async def reread(
+    context: Any, item: subscriptions.Subscription, now: float
+) -> tuple[subscriptions.Subscription, Facts] | None:
+    """The record `item` read from the hub now with its facts, None when it is not read or not that version any more.
+    `login_incomplete` needs them: a record deleted and stored again has the same ID and version, so what this device
+    cached may be the one before. The report's time is from before this read, so a later write is later.
+
+    A read that gave nothing is tried again after `renewal.EARLY_RETRY_S`, then every `REPEAT_S`: each one asks the hub,
+    and a record this device refuses leaves an audit row each time."""
+    kept = _rereads(context)
+    for record_id in [name for name, (_version, _tries, until) in kept.items() if now >= until + REPEAT_S]:
+        del kept[record_id]  # nobody asks for it any more
+    version, tries, until = kept.get(item.id, (item.version, 0, now))
+    if version != item.version:
+        tries, until = 0, now
+    if now < until:
+        return None
+    found = await _reread(context, item)
+    if found is None:
+        after = renewal.EARLY_RETRY_S[tries] if tries < len(renewal.EARLY_RETRY_S) else REPEAT_S
+        kept[item.id] = (item.version, tries + 1, now + after)
+    else:
+        kept.pop(item.id, None)
+    return found
+
+
+async def _reread(context: Any, item: subscriptions.Subscription) -> tuple[subscriptions.Subscription, Facts] | None:
+    """One try of `reread`."""
+    try:
+        if item.primary:
+            sealed: Mapping[str, Any] | None = await cache.fetch(context, item.owner, item.kind)
+        else:
+            found = await subscriptions.fetch(context, item.id, item.kind)
+            sealed = None if found is None or found.owner != item.owner or found.primary else found.record
+        if sealed is None or (sealed["header"]["id"], sealed["header"]["version"]) != (item.id, item.version):
+            return None
+        body = await cache.open_record(context, item.owner, item.kind, sealed)
+    except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError):
+        return None
+    try:
+        return replace(item, record=sealed), facts(body, sealed)
+    finally:
+        body.clear()
 
 
 WAITING = Need("renewal_failed", None)

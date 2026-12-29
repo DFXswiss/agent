@@ -78,12 +78,22 @@ def breakdown(
 
 def quota(account: Account, range_id: str | None = None) -> dict[str, Any]:
     """The quota over time (module docstring), every page of it as one answer; `range_id` one of `RANGES`, the hub's
-    default without it."""
+    default without it. The read begins once more when the hub no longer keeps the order of its first page."""
     query: dict[str, str] = {}
     if range_id is not None:
         if range_id not in RANGES:
             raise PlatformError("invalid_argument", field="range")
         query["range"] = range_id
+    try:
+        return _quota_whole(account, dict(query))
+    except PlatformError as error:
+        if error.fields.get("hub_error") != "conflict":
+            raise
+    return _quota_whole(account, query)
+
+
+def _quota_whole(account: Account, query: dict[str, str]) -> dict[str, Any]:
+    """Every page from the first one on, put together."""
     whole = _quota_page(account, query)
     after = whole.pop("next_after", None)
     read: set[str] = set()

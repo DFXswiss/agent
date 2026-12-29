@@ -187,7 +187,16 @@ def prepare(
         " AND repo_id = (SELECT id FROM hub.core_repo WHERE full_name = %(repo)s)"
         " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha"
     )
-    owner.execute(build, {**values, "facts": Jsonb(kept), "at": hub.clock(), "numbers": [NUMBER], "repo": REPO})
+    owner.execute(
+        build,
+        {
+            **values,
+            "facts": Jsonb({"heavy_rows": "success", **kept}),
+            "at": hub.clock(),
+            "numbers": [NUMBER],
+            "repo": REPO,
+        },
+    )
     # the measured link's build of its current head, or only one of another head; every build as of the hub's time
     built = (
         "UPDATE hub.core_pull_facts SET head_sha = CASE WHEN number = ANY(%(numbers)s) THEN %(head)s ELSE head_sha END,"
@@ -280,7 +289,9 @@ def candidates(
         if index % 2 == 0:
             numbers.append(number)
     at = checkpoints.outbox.hub.clock()
-    owner.execute(build, {**values, "facts": Jsonb(kept), "at": at, "numbers": numbers, "repo": REPO})
+    owner.execute(
+        build, {**values, "facts": Jsonb({"heavy_rows": "success", **kept}), "at": at, "numbers": numbers, "repo": REPO}
+    )
     owner.execute("ANALYZE hub.pr_involvement, hub.core_pull_task, hub.core_pull_facts")
     item = merge_item(None)
     return {"items": [item] + [{**item, "tag": tag} for tag in tags]}

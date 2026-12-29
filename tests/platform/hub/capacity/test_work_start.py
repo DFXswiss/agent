@@ -13,6 +13,7 @@ from agent_hub.capacity import later, starts
 from agent_hub.scheduler import load
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.images.occupancy_switch import counts_the_occupancy
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.tasks.support import Desk
 
@@ -108,7 +109,8 @@ def test_occupancy_orders_before_the_load_score(scene: Moves) -> None:
     scene.desk.online(scene.short, ROOM, load=(55, 30))
     scene.desk.online(scene.room, ROOM, load=(5, 10))
     client = scene.fleet.client(scene.short)
-    assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
+    with counts_the_occupancy():
+        assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
 
 
 def test_tickets_waiting_on_another_device_never_hold_back_a_start_on_an_idle_device(scene: Moves) -> None:

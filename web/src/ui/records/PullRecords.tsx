@@ -9,8 +9,9 @@
 //    own rules pass", never "can merge": the decision does not judge the conditions of a single merge request
 //    (ADR-1869 section 3).
 // 2. The reviews of the current head: per run the models of its lanes, its complete passes and its counts per class;
-//    its summary (the sealed parameters of its `review.verdict`) and its findings on request, merge blockers first,
-//    each by its position, class, harm and to-do (a finding has no sealed words). A review the hub carried over from an
+//    its summary (the sealed parameters of its `review.verdict`) and its first ten findings on request, merge blockers
+//    first, each by its position, class, harm and to-do (a finding has no sealed words); "Show all" with the hub's
+//    number leads to the page of all of them (`RecordLists.tsx`). A review the hub carried over from an
 //    earlier head names that head and what proved it; a run without a review names why the one of the earlier head
 //    lapsed (ADR-2930).
 // 3. The tasks that link the pull request, each with its to-do list (`TodoList`), the to-dos this pull request left
@@ -18,8 +19,8 @@
 // 4. The other records of the head (the newest of each kind; a release record of each type), with who gave it and when;
 //    a local CI record with whether every job passed and its jobs per result, a release record with its outcome, base
 //    and count of findings, a visual review record with its result, its baselines and the reviewed head.
-// 5. The earlier heads, folded: on request the records of the pull request newest first, a page of 50 at a time up to
-//    `EARLIER_MAX`, without those of the current head, by their clear facts.
+// 5. The earlier heads, folded: on request their ten newest records by their clear facts, and "Show all" with the hub's
+//    number to the page of all of them (`RecordLists.tsx`).
 //
 // The page reads only the Agent API (`core/records/api.ts`) and shows what the hub's answers hold; a part the answer
 // does not carry is not shown, and nothing is said that the answer does not say. The texts are opened in the browser.
@@ -34,21 +35,21 @@
 //
 // Bounded as a calm page (C3): at most ten blockers of the decision as a plain list, each in words (`blockerWords`:
 // auto-merge's where the code is the same condition, else `records.decision.blocker.<code>`; not the merge requests'
-// `merge.reason.<code>`, which name other codes; an unknown code is named), the rest folded on request; at most ten
+// `merge.reason.<code>`, which name other codes; an unknown code is named), the others page by page in the same place; at most ten
 // tasks, the rest on the
 // sub-page of every link of the pull request (`…/all`, the shared full list of `PullDeepLinkScreen`), each task with the
 // compact to-do list whose whole list is the task's own sub-page (`TodoList`).
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/records';
-import { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../core/i18n';
 import type { PullRef } from '../../core/pulls/address';
-import { type DeepLinkHit, deepLinkPath } from '../../core/pulls/deeplink';
+import { type DeepLinkHit, deepLinkPath, FINDINGS_LIST, LIST_KEY, RECORDS_LIST } from '../../core/pulls/deeplink';
 import {
   type PullBranches,
   type PullView,
-  readFindings,
+  readFirstFindings,
   readOutside,
   readPull,
   readRecords,
@@ -68,6 +69,7 @@ import {
   type VisualFacts,
 } from '../../core/records/model';
 import { HubError } from '../../core/net/signedFetch';
+import { COUNTED_MAX } from '../../core/org/pages';
 import { requestErrorCode } from '../../core/requests/client';
 import { pullRecordsAllOn, pullRecordsOn, taskTodosOn } from '../../core/work/features';
 import { CARD_SECTION, CARD_TITLE } from '../calm/Card';
@@ -79,6 +81,7 @@ import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
+import { PageButtons, usePlacePages } from '../lists/PlacePages';
 import { BUTTON as KIT_BUTTON } from '../screens/members/ActionDialog';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
@@ -89,8 +92,6 @@ const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline 
 const SHORT = 12;
 /** How often a visible page reads the head's records again to offer what is new (never applied by itself). */
 export const FRESH_MS = 30_000;
-/** The most records of earlier heads the page holds (four pages); older ones stay at the hub. */
-export const EARLIER_MAX = 200;
 
 /** A task that links the pull request in one organization. */
 interface LinkedTask {
@@ -332,7 +333,7 @@ function OrgRecords({
       )}
       {view !== null && view.decision !== null && <DecisionView decision={view.decision} />}
       {view !== null && view.hold !== null && <HoldView hold={view.hold} />}
-      {view !== null && view.served && <HeadReviews org={org} view={view} />}
+      {view !== null && view.served && <HeadReviews org={org} pull={pull} view={view} />}
       {view !== null && !view.served && (
         <p className="m-0 text-sm text-gray-700" data-testid="records.unserved">
           {t('records.unserved')}
@@ -347,27 +348,31 @@ function OrgRecords({
 
 /** Blockers of the decision, one line each in words (a code may stand more than once in the stored order). The words
  *  are parts of a sentence, as auto-merge says them after its state, so a line begins with a capital by style. */
-function Blockers({ codes, testId }: { readonly codes: readonly string[]; readonly testId: string }) {
+function Blockers({ codes }: { readonly codes: readonly string[] }) {
   const { t } = useI18n();
+  const pages = usePlacePages(codes);
   return (
-    <ul
-      aria-label={t('records.decision.blockers')}
-      className="m-0 flex min-w-0 flex-col gap-2 text-sm text-gray-900"
-      data-calm-list=""
-      data-testid={testId}
-    >
-      {codes.map((code, place) => (
-        <li
-          key={`${place} ${code}`}
-          className="min-w-0 [overflow-wrap:anywhere] first-letter:uppercase"
-          data-calm-item=""
-          data-testid="records.decision.blocker"
-          data-reason={code}
-        >
-          {t(blockerWords(code), { code })}
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul
+        aria-label={t('records.decision.blockers')}
+        className="m-0 flex min-w-0 flex-col gap-2 text-sm text-gray-900"
+        data-calm-list=""
+        data-testid="records.decision.blockers"
+      >
+        {pages.shown.map((code, place) => (
+          <li
+            key={`${place} ${code}`}
+            className="min-w-0 [overflow-wrap:anywhere] first-letter:uppercase"
+            data-calm-item=""
+            data-testid="records.decision.blocker"
+            data-reason={code}
+          >
+            {t(blockerWords(code), { code })}
+          </li>
+        ))}
+      </ul>
+      <PageButtons pages={pages} testId="records.decision.blockers" />
+    </>
   );
 }
 
@@ -405,9 +410,7 @@ function HoldView({ hold }: { readonly hold: PullHold }) {
 
 /** The stored decision (module comment, point 1). */
 function DecisionView({ decision }: { readonly decision: Decision }) {
-  const { t, locale } = useI18n();
-  const first = decision.blockers.slice(0, OVERVIEW_LIMIT);
-  const rest = decision.blockers.slice(first.length);
+  const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="records.decision" data-verdict={decision.verdict}>
       <InfoRow
@@ -430,26 +433,18 @@ function DecisionView({ decision }: { readonly decision: Decision }) {
         <span>{t('records.decision.assessed')}</span>
         <TimeLabel at={Date.parse(decision.assessed_at)} testId="records.decision.assessed" />
       </p>
-      {first.length > 0 && (
+      {decision.blockers.length > 0 && (
         <>
           <h4 className="m-0 text-sm font-medium text-gray-900">{t('records.decision.blockers')}</h4>
-          <Blockers codes={first} testId="records.decision.blockers" />
+          <Blockers codes={decision.blockers} />
         </>
-      )}
-      {rest.length > 0 && (
-        <Disclosure
-          summary={t('records.decision.blockers.rest', { count: formatNumber(rest.length, locale) })}
-          testId="records.decision.blockers.rest"
-        >
-          <Blockers codes={rest} testId="records.decision.blockers.more" />
-        </Disclosure>
       )}
     </div>
   );
 }
 
 /** The reviews of the current head (module comment, point 2). */
-function HeadReviews({ org, view }: { readonly org: string; readonly view: PullView }) {
+function HeadReviews({ org, pull, view }: { readonly org: string; readonly pull: PullRef; readonly view: PullView }) {
   const { t, locale } = useI18n();
   const reviews = view.head.filter((row) => row.record.kind === 'review');
   const first = reviews.find((row) => row.record.review?.run === 1) ?? null;
@@ -482,8 +477,8 @@ function HeadReviews({ org, view }: { readonly org: string; readonly view: PullV
           {t('records.reviews.none')}
         </p>
       )}
-      {first !== null ? <Review org={org} row={first} /> : <Lapsed run={1} view={view} />}
-      {second !== null ? <Review org={org} row={second} /> : <Lapsed run={2} view={view} />}
+      {first !== null ? <Review org={org} pull={pull} row={first} /> : <Lapsed run={1} view={view} />}
+      {second !== null ? <Review org={org} pull={pull} row={second} /> : <Lapsed run={2} view={view} />}
     </div>
   );
 }
@@ -510,7 +505,7 @@ function Lapsed({ run, view }: { readonly run: 1 | 2; readonly view: PullView })
 }
 
 /** One review record: its facts, its summary and its findings on request. */
-function Review({ org, row }: { readonly org: string; readonly row: RecordRow }) {
+function Review({ org, pull, row }: { readonly org: string; readonly pull: PullRef; readonly row: RecordRow }) {
   const { t, locale } = useI18n();
   const review = row.record.review!;
   const total = FINDING_CLASSES.reduce((sum, name) => sum + review.counts[name], 0);
@@ -574,26 +569,82 @@ function Review({ org, row }: { readonly org: string; readonly row: RecordRow })
       )}
       {total > 0 && (
         <Disclosure summary={t('records.findings', { count: formatNumber(total, locale) })} testId="records.findings">
-          <Findings org={org} record={row.record.id} />
+          <Findings org={org} pull={pull} record={row.record.id} />
         </Disclosure>
       )}
     </div>
   );
 }
 
+/** An answer that is read when its part is opened, again on request after a failure. */
+type Answer<T> =
+  | { readonly kind: 'loading' }
+  | { readonly kind: 'failed'; readonly code: string }
+  | { readonly kind: 'ready'; readonly found: T };
+
+/** Reads `ask` (one function per thing that is read) once its part is shown. */
+function useAnswer<T>(ask: () => Promise<T>) {
+  const [answer, setAnswer] = useState<Answer<T>>({ kind: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    let live = true;
+    ask().then(
+      (found) => live && setAnswer({ kind: 'ready', found }),
+      (caught: unknown) => live && setAnswer({ kind: 'failed', code: requestErrorCode(caught) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [ask, attempt]);
+  const again = () => {
+    setAnswer({ kind: 'loading' });
+    setAttempt((value) => value + 1);
+  };
+  return { answer, again };
+}
+
+/** What a part shows of its answer: that it is read, that it failed with "Read again", or `children` of what was found. */
+function Answered<T>({
+  read: { answer, again },
+  testId,
+  children,
+}: {
+  readonly read: ReturnType<typeof useAnswer<T>>;
+  readonly testId: string;
+  readonly children: (found: T) => ReactNode;
+}) {
+  const { t } = useI18n();
+  if (answer.kind === 'loading')
+    return (
+      <p role="status" className="text-sm text-gray-600" data-testid={`${testId}.loading`}>
+        {t('records.loading')}
+      </p>
+    );
+  if (answer.kind === 'failed')
+    return (
+      <div role="alert" className="flex flex-col gap-2" data-testid={`${testId}.failed`} data-code={answer.code}>
+        <p className="text-sm text-red-800">{t('records.failed')}</p>
+        <button type="button" className={BUTTON} onClick={again} data-testid={`${testId}.retry`}>
+          {t('records.retry')}
+        </button>
+      </div>
+    );
+  return children(answer.found);
+}
+
 /** A finding by its clear facts: the sealed parameters of a review hold no words of a finding (`sealed.ts`). */
-interface FindingItem {
+export interface FindingItem {
   readonly finding: Finding;
 }
 
-const findingKey = (item: FindingItem): string => String(item.finding.position);
-const findingAttributes = (item: FindingItem) => ({
+export const findingKey = (item: FindingItem): string => String(item.finding.position);
+export const findingAttributes = (item: FindingItem) => ({
   'data-testid': 'records.finding',
   'data-class': item.finding.class,
   'data-position': String(item.finding.position),
 });
 
-function useFindingColumns(): readonly Column<FindingItem>[] {
+export function useFindingColumns(): readonly Column<FindingItem>[] {
   const { t } = useI18n();
   return [
     {
@@ -636,63 +687,37 @@ function useFindingColumns(): readonly Column<FindingItem>[] {
   ];
 }
 
-/** The findings of one record, read when they are asked for (module comment, point 2). */
-function Findings({ org, record }: { readonly org: string; readonly record: string }) {
+/** The first findings of one record, read when they are asked for (module comment, point 2). */
+function Findings({ org, pull, record }: { readonly org: string; readonly pull: PullRef; readonly record: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const columns = useFindingColumns();
-  const [attempt, setAttempt] = useState(0);
-  const [load, setLoad] = useState<
-    | { readonly kind: 'loading' }
-    | { readonly kind: 'failed'; readonly code: string }
-    | { readonly kind: 'ready'; readonly items: readonly FindingItem[] }
-  >({ kind: 'loading' });
-  useEffect(() => {
-    let live = true;
-    readFindings(app.tasks, org, record).then(
-      (found) => live && setLoad({ kind: 'ready', items: blockersFirst(found).map((finding) => ({ finding })) }),
-      (caught: unknown) => live && setLoad({ kind: 'failed', code: requestErrorCode(caught) }),
-    );
-    return () => {
-      live = false;
-    };
-  }, [app, org, record, attempt]);
-  if (load.kind === 'loading')
-    return (
-      <p role="status" className="text-sm text-gray-600" data-testid="records.findings.loading">
-        {t('records.loading')}
-      </p>
-    );
-  if (load.kind === 'failed')
-    return (
-      <div role="alert" className="flex flex-col gap-2" data-testid="records.findings.failed" data-code={load.code}>
-        <p className="text-sm text-red-800">{t('records.failed')}</p>
-        <button
-          type="button"
-          className={BUTTON}
-          onClick={() => {
-            setLoad({ kind: 'loading' });
-            setAttempt((value) => value + 1);
-          }}
-          data-testid="records.findings.retry"
-        >
-          {t('records.retry')}
-        </button>
-      </div>
-    );
+  const read = useAnswer(
+    useCallback(() => readFirstFindings(app.tasks, org, record, OVERVIEW_LIMIT), [app, org, record]),
+  );
   return (
-    <div className="-mx-4 border-y border-gray-200">
-      <ResponsiveTable<FindingItem>
-        label={t('records.findings.label')}
-        columns={columns}
-        rows={load.items}
-        limit={load.items.length}
-        getKey={findingKey}
-        rowAttributes={findingAttributes}
-        testId="records.findings.list"
-        empty={t('records.findings.none')}
-      />
-    </div>
+    <Answered read={read} testId="records.findings">
+      {({ findings, total }) => (
+        <Overview
+          total={total}
+          allTo={`${deepLinkPath(pull)}/all`}
+          filters={{ [LIST_KEY]: FINDINGS_LIST, org, record }}
+          testId="records.findings.overview"
+        >
+          <div className="-mx-4 border-y border-gray-200">
+            <ResponsiveTable<FindingItem>
+              label={t('records.findings.label')}
+              columns={columns}
+              rows={blockersFirst(findings).map((finding) => ({ finding }))}
+              getKey={findingKey}
+              rowAttributes={findingAttributes}
+              testId="records.findings.list"
+              empty={t('records.findings.none')}
+            />
+          </div>
+        </Overview>
+      )}
+    </Answered>
   );
 }
 
@@ -758,20 +783,20 @@ function TaskName({ org, task }: { readonly org: string; readonly task: string }
 }
 
 /** A record of a table with what its row needs. */
-interface RecordItem {
+export interface RecordItem {
   readonly org: string;
   readonly row: RecordRow;
 }
 
-const recordKey = (item: RecordItem): string => item.row.record.id;
-const recordAttributes = (item: RecordItem) => ({
+export const recordKey = (item: RecordItem): string => item.row.record.id;
+export const recordAttributes = (item: RecordItem) => ({
   'data-testid': 'records.record',
   'data-kind': item.row.record.kind,
   'data-head': item.row.record.head_sha,
 });
 
 /** The words of a record's kind (a review with its run, a release record by its type). */
-function useKindLabel(): (row: RecordRow) => string {
+export function useKindLabel(): (row: RecordRow) => string {
   const { t } = useI18n();
   return (row) => {
     const { review, release } = row.record;
@@ -780,7 +805,7 @@ function useKindLabel(): (row: RecordRow) => string {
   };
 }
 
-function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
+export function useRecordColumns(withHead: boolean): readonly Column<RecordItem>[] {
   const { t, locale } = useI18n();
   const kind = useKindLabel();
   const columns: Column<RecordItem>[] = [
@@ -950,96 +975,49 @@ function EarlierHeads({
   const { t } = useI18n();
   return (
     <Disclosure summary={t('records.earlier.title')} testId="records.earlier">
-      <EarlierPages org={org} pull={pull} headSha={headSha} />
+      <Earlier org={org} pull={pull} headSha={headSha} />
     </Disclosure>
   );
 }
 
-function EarlierPages({
-  org,
-  pull,
-  headSha,
-}: {
-  readonly org: string;
-  readonly pull: PullRef;
-  readonly headSha: string;
-}) {
+function Earlier({ org, pull, headSha }: { readonly org: string; readonly pull: PullRef; readonly headSha: string }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   const columns = useRecordColumns(true);
-  const [rows, setRows] = useState<readonly RecordRow[]>([]);
-  const [next, setNext] = useState<string | null>(null);
-  const [state, setState] = useState<{ readonly busy: boolean; readonly code: string | null; readonly read: boolean }>({
-    busy: true,
-    code: null,
-    read: false,
-  });
-  const page = useCallback(
-    async (cursor: string | null, before: readonly RecordRow[]) => {
-      setState((value) => ({ ...value, busy: true, code: null }));
-      try {
-        const found = await readRecords(app.tasks, org, pull, cursor);
-        setRows([...before, ...found.rows]);
-        setNext(found.nextCursor);
-        setState({ busy: false, code: null, read: true });
-      } catch (caught) {
-        setState((value) => ({ ...value, busy: false, code: requestErrorCode(caught) }));
-      }
-    },
-    [app, org, pull],
+  const read = useAnswer(
+    useCallback(
+      () => readRecords(app.tasks, org, pull, null, { limit: OVERVIEW_LIMIT, earlier: true }),
+      [app, org, pull],
+    ),
   );
-  // the page holds at most `EARLIER_MAX` records; older ones stay at the hub
-  const full = rows.length >= EARLIER_MAX;
-  // the first page when the fold is opened (its content is built only while open); further pages only on request
-  useEffect(() => {
-    void page(null, []);
-  }, [page]);
-  const items = rows.filter((row) => row.record.head_sha !== headSha).map((row) => ({ org, row }));
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-testid="records.earlier.pages">
-      {state.read && items.length === 0 && (
-        <p className="m-0 text-sm text-gray-700" data-testid="records.earlier.none">
-          {t(next === null ? 'records.earlier.none' : 'records.earlier.none_yet')}
-        </p>
-      )}
-      {items.length > 0 && (
-        <div className="-mx-4 border-y border-gray-200">
-          <ResponsiveTable<RecordItem>
-            label={t('records.earlier.title')}
-            columns={columns}
-            rows={items}
-            limit={items.length}
-            getKey={recordKey}
-            rowAttributes={recordAttributes}
-            testId="records.earlier.list"
-          />
-        </div>
-      )}
-      {state.busy && (
-        <p role="status" className="text-sm text-gray-600" data-testid="records.earlier.loading">
-          {t('records.loading')}
-        </p>
-      )}
-      {state.code !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid="records.earlier.failed" data-code={state.code}>
-          {t('records.failed')}
-        </p>
-      )}
-      {!state.busy && full && next !== null && (
-        <p className="m-0 text-sm text-gray-700" data-testid="records.earlier.limit">
-          {t('records.earlier.limit', { count: formatNumber(EARLIER_MAX, locale) })}
-        </p>
-      )}
-      {!state.busy && ((next !== null && !full) || (state.code !== null && !state.read)) && (
-        <button
-          type="button"
-          className={BUTTON}
-          onClick={() => void page(state.read ? next : null, rows)}
-          data-testid="records.earlier.more"
-        >
-          {t(state.read ? 'records.load_more' : 'records.retry')}
-        </button>
-      )}
-    </div>
+    <Answered read={read} testId="records.earlier">
+      {({ rows, total, nextCursor }) => {
+        // the hub's current head may be newer than the one the page shows, whose records stand above
+        const items = rows.filter((row) => row.record.head_sha !== headSha).map((row) => ({ org, row }));
+        return (
+          <Overview
+            total={total}
+            bound={COUNTED_MAX}
+            more={nextCursor !== null}
+            allTo={`${deepLinkPath(pull)}/all`}
+            filters={{ [LIST_KEY]: RECORDS_LIST, org }}
+            testId="records.earlier.overview"
+          >
+            <div className="-mx-4 border-y border-gray-200">
+              <ResponsiveTable<RecordItem>
+                label={t('records.earlier.title')}
+                columns={columns}
+                rows={items}
+                getKey={recordKey}
+                rowAttributes={recordAttributes}
+                testId="records.earlier.list"
+                empty={t('records.earlier.none')}
+              />
+            </div>
+          </Overview>
+        );
+      }}
+    </Answered>
   );
 }

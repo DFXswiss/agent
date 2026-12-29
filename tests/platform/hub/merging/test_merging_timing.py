@@ -287,7 +287,8 @@ VALUES (%(running)s, %(org)s, %(wg)s, 'dfxswiss/agent', 501, 'b-running', repeat
   %(running)s, 'v1', 'running-key', 'running', %(now)s, %(running)s, %(now)s, %(now)s);
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at, merge_sha)
-SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true}}'::jsonb, true, %(now)s, %(now)s,
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true, "heavy_rows": "success"}}'::jsonb, true,
+  %(now)s, %(now)s,
   md5(p.number::text) || repeat('0', 8)
   FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id WHERE r.org_id = %(org)s
   AND r.full_name = 'dfxswiss/agent';
@@ -409,6 +410,17 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         "executor._BLOCKERS_AT_HEAD": (
             executor._BLOCKERS_AT_HEAD,
             {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40},
+        ),
+        # the kept fact whether the pinned head changes a workflow file against the pinned base, read right before each
+        # write, never before a dequeue (`executor.scoped`, ADR-1759 section 3), of a pull request of the core and of
+        # one outside it
+        "executor._WORKFLOWS_AT_HEAD": (
+            executor._WORKFLOWS_AT_HEAD,
+            {"org": org, "repo": "dfxswiss/agent", "number": 500, "head": "b" * 40, "base": "develop"},
+        ),
+        "executor._WORKFLOWS_OUTSIDE": (
+            executor._WORKFLOWS_OUTSIDE,
+            {"org": org, "repo": "example-org/other", "number": 500, "head": "b" * 40, "base": "develop"},
         ),
         # the refusal of a running request with every blocker it may keep (ADR-1822), rolled back after each call
         "executor._end (refused, 20 blockers)": (

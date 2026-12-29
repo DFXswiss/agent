@@ -90,7 +90,7 @@ import psycopg.errors
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.credentials import notices
+from agent_hub.credentials import claims, notices
 from agent_hub.credentials.given import KINDS as ADDRESSED
 from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto import credential as credential_format
@@ -507,6 +507,14 @@ def _created_under(connection: Connection, kind: str, record_id: UUID, now: date
         addresses.clear(connection, record_id, now)
 
 
+def _first_of(connection: Connection, owner: UUID, kind: str) -> None:
+    """A new primary subscription starts without the reading and the refusal of the one before it
+    (`agent_hub.subscriptions.outcomes.forget`)."""
+    from agent_hub.subscriptions import outcomes  # noqa: PLC0415 - the subscriptions area imports this module
+
+    outcomes.forget(connection, owner=owner, kind=kind)
+
+
 def _update(
     connection: Connection,
     record_id: UUID,
@@ -638,6 +646,35 @@ def _wg_detail(wg: UUID | None) -> dict[str, str]:
     return {} if wg is None else {"wg_id": str(wg)}
 
 
+@dataclass(frozen=True)
+class Compared:
+    """Another record of the owner in the one state the caller compared the written one with: its ID, its version and
+    its signature."""
+
+    id: UUID
+    version: int
+    sig: bytes
+
+
+def another(expected_sig: bytes | None, stored: bytes | None) -> bool:
+    """The caller opened another record than the stored one (its signature, None without a record): also the same
+    version of one deleted and created again, and one that is gone."""
+    return expected_sig is not None and stored != expected_sig
+
+
+def _check_compared(connection: Connection, owner: Owner, compared: Compared | None) -> None:
+    """`409 version_conflict` (`detail.compared`: its ID) when the record `compared` is no longer the owner's in that
+    state. The caller holds the owner's lock, which every write of the owner's records takes."""
+    if compared is None:
+        return
+    row = connection.execute(
+        "SELECT version, sig FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s",
+        (compared.id, owner.id, owner.kind),
+    ).fetchone()
+    if row is None or (row[0], bytes(row[1])) != (compared.version, compared.sig):
+        raise HubError("version_conflict", detail={"compared": str(compared.id)})
+
+
 def put_record(
     connection: Connection,
     *,
@@ -651,12 +688,14 @@ def put_record(
     bot_id: int | None = None,
     owner_kind: str = USER,
     given: Given = NONE,
+    expected_sig: bytes | None = None,
 ) -> Change:
     """Store a new version of the user's primary record of `kind` (module docstring); `bot_id` the plaintext bot ID of
     a `telegram_bot` record (required for it, refused for every other kind), mirrored in the same transaction. With
     `owner_kind` `org` the organization's primary record of a kind of `ORG_PRIMARY_KINDS`, sealed under the current
     epoch of its credential key (`403 forbidden` for any other kind); the caller checked the writer (`writes_for`).
-    `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`)."""
+    `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`). `expected_sig` as in
+    `put_identity`."""
     if (bot_id is not None) != (kind == TELEGRAM_BOT):
         raise HubError("request_invalid", detail={"pointers": ["/bot_id"]})
     if not primary_kind(owner_kind, kind):
@@ -671,7 +710,7 @@ def put_record(
         unchanged()
         return Change(version=stored.version, devices=(), stored=False)
     current = 0 if stored is None else stored.version
-    if expected_version != current:
+    if expected_version != current or another(expected_sig, None if stored is None else stored.sig):
         raise HubError("version_conflict", detail={"expected": current})
     user = Owner(owner, owner_kind)
     address = given.checked(kind, header["epoch"], new=stored is None)
@@ -680,6 +719,7 @@ def put_record(
             connection, owner=user, kind=kind, header=header, content=content, now=now, primary=True, address=address
         )
         _created_under(connection, kind, record_id, now)
+        _first_of(connection, owner, kind)
     elif str(stored.id) != header["id"]:
         raise HubError("request_invalid", detail={"pointers": ["/record/header/id"]})
     else:
@@ -896,6 +936,7 @@ def put_identity(
     create: bool = True,
     given: Given = NONE,
     expected_sig: bytes | None = None,
+    compared: Compared | None = None,
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
@@ -916,7 +957,9 @@ def put_identity(
     (owner order of 2026-12-27). `create` False: only a stored record is written, a missing one is `403 forbidden` -
     judged under the owner's lock, so no deletion between the caller's check and the write creates a record the caller
     may not create. `given`: the sealed addresses a subscription comes with (`agent_hub.credentials.given`).
-    `expected_sig`: the signature of the stored record the caller opened, compared like `expected_version`."""
+    `expected_sig`: the signature of the stored record the caller opened, compared like `expected_version`; without a
+    stored record nothing has it, so it is a conflict too. `compared`: another record of the owner that must still be in
+    the state the caller compared this one with (`_check_compared`)."""
     lock_owner(connection, owner.id, owner.kind)
     _check_key(owner, kind, key, org_subscriptions=org_subscriptions)
     epoch = key.epoch if key is not None else cred_epoch(connection, str(owner.id))
@@ -938,9 +981,9 @@ def put_identity(
     if row is None and not create:
         raise HubError("forbidden")
     current = 0 if row is None else row[2]
-    other = expected_sig is not None and row is not None and bytes(row[5]) != expected_sig
-    if expected_version != current or other:
+    if expected_version != current or another(expected_sig, None if row is None else bytes(row[5])):
         raise HubError("version_conflict", detail={"expected": current})
+    _check_compared(connection, owner, compared)
     address = given.checked(kind, header["epoch"], new=row is None)
     recipients: frozenset[str] = frozenset()
     if key is not None:
@@ -979,6 +1022,7 @@ def delete_identity(
     root_key: bytes,
     wg: UUID | None = None,
     opened: tuple[int, bytes] | None = None,
+    compared: Compared | None = None,
 ) -> Change:
     """Hard-delete a record of a kind in `MULTI_KINDS`, an organization's or a person's own, the primary one of the
     second program included (PR-3381); what names it goes with it (foreign keys: defaults, readings, mirrors), no other
@@ -987,7 +1031,8 @@ def delete_identity(
     that owner, else `404 not_found` - a transfer that moved it to another owner meanwhile
     (`subscriptions.orgowned.put_item`, which holds the owners' locks) is never undone by a deletion authorized for the
     former one. `opened`, the version and the signature of the record the caller opened, removes exactly that one: a
-    newer version, and one created again under the ID, is `409 version_conflict` with the stored version (`expected`).
+    newer version, and one created again under the ID, is `409 version_conflict` with the stored version (`expected`);
+    `compared` as in `put_identity`.
     Without `actor` the hub removes it itself (`agent_hub.subscriptions.unfinished`)."""
     lock_owner(connection, identity.owner.id, identity.owner.kind)
     if opened is not None:
@@ -997,6 +1042,7 @@ def delete_identity(
         ).fetchone()
         if stored is not None and (stored[0], bytes(stored[1])) != opened:
             raise HubError("version_conflict", detail={"expected": stored[0]})
+    _check_compared(connection, identity.owner, compared)
     row = connection.execute(
         "DELETE FROM hub.credential WHERE id = %s AND owner_id = %s AND owner_kind = %s RETURNING version",
         (identity.id, identity.owner.id, identity.owner.kind),
@@ -1142,6 +1188,7 @@ def rotate(
             " WHERE id = %s",
             values,
         )
+    claims.carry(connection, [values[-1] for values in updates])  # the same logins under a new key
     _audit(
         connection,
         "credential.rotate",

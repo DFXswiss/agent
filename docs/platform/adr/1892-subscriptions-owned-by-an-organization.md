@@ -355,6 +355,27 @@ It holds for both agent programs and for every record of an owner alike, in ever
 - A record no device reported about within two minutes of its last change gets the hub's cause `no_device` (job `subscriptions.outcomes`), so none stays out of sight.
 - A failure never hides a reading: a record that has one keeps showing it with its time, the failure of a later measurement stands beside it, and the next reading ends the failure.
   The state and every count stay by the reading.
+- The reading of a person's own record of the first program is kept with its owner, so a new record deletes what the one before left there: neither its reading nor its refusal is an outcome of the new one (`outcomes.forget`).
+- A reading, a refusal or a failure about the record before the stored one changes nothing (`outcomes.of_former`): it waited in a device's outbox while its record was removed, moved to another owner or given a use of its own.
+  This holds for both programs, for a report that names no record and for one about a record stored again under the same ID.
+- Which record a report is about is said by the record the device read: `read_copy` names its ID and its signature, towards a hub whose state carries `subscriptions.read_copies`.
+  Every stored version has a signature of its own, so no clock and no version decides: another ID is of the former record, the stored signature never is.
+  An earlier version counts while its record was not removed since; the hub finds it in its kept rows by the signature (index `row_history_credential_sig`).
+- Every item names the time its own record was read, not the start of the round (`quota.reading`), so a login stored during a round is not older than its reading.
+- For an older runner the time decides: a report from before the stored record was created is dropped when there was a record before it.
+  A first record has none before it, and a reading that names the account of the stored login counts whatever its time.
+  Any other early report of an older runner may be about either record, so it is dropped, and the next measurement counts, at the latest after 900 s.
+- The clock of an older runner's device may run fast, so its late reading of the former record can look newer than the new login.
+  Up to 120 s after the creation of the stored record a reading that names another account than the hub knows of that record is therefore of the former one as well.
+  Not after that: a wrong naming would hold back every later reading.
+  A late report of an older runner that names no account, or of a clock further off, still counts, and the next measurement replaces it.
+- While the owner holds no record a report could be about, it changes nothing when there was one before: the hub has no row to lock, so a login stored right after would find it as its own outcome.
+- A renewal that waits for its write by ID is kept while its record is the primary one, for both programs: the hub takes no such write, and the row is the only copy of the new refresh token.
+- The question for the record before reads the index `row_history_credential_former` of the removed, moved and formerly primary records, so its cost does not grow with the renewals of a login.
+- Rejected: correcting a device's clock by the time of its signed push.
+  It has a resolution of one second and says nothing about a round that began before the login was stored.
+- A reading that ends a failure while a list is read leaves no row with neither: the failures are read before the readings, and a row without both is left out.
+  The same holds for the shared rows and their figures: a subscription its owner removes or replaces while they are read leaves no row.
 - Rejected: a login that completes only with the first reading.
   It would hold the request of the login on the provider's answer, a failed measurement would fail a login that worked, and records that come by a transfer or an upload have no login that could wait.
 - Rejected: showing the record at once with a state "being measured", which is the removed state under another name.
@@ -405,12 +426,24 @@ This section replaces every sentence of sections 6c and 6d that names a missing 
 
 - A record that holds no login and nothing a login left is no subscription (`login_incomplete`): it is in no list from the device's report on.
   The job `subscriptions.unfinished` removes it, with the audit row `credential.delete` of the hub, within seconds once it is 30 minutes old: twice the 15 minutes a login request lives, so no login can fill it any more.
-- The device reports only the fact, in the round it opened the record; the 30 minutes and the removal are the hub's, by its own time ([E-76](../KONZEPT.md#e-76)).
+- The device reports only the fact, in the round it opened the record and every 900 s while it lasts; the 30 minutes and the removal are the hub's, by its own time ([E-76](../KONZEPT.md#e-76)).
+  Before each report it reads the record from the hub again, so a report never rests on a copy of a record that was deleted and stored again since.
 - The removal is a recorded exception to [E-66](../KONZEPT.md#e-66) (addition of 2026-12-27).
 - A login that completed is never one, also after it ended or was refused: nothing it left is ever removed by the platform.
   Only the first version of a record proves that no login completed; one that was written again since - for example by the withdrawal of a pool secret - stays.
 - `login_incomplete` holds for every record, not only a marked one, and names the ID and the version of the record the device opened: the hub removes that version alone, so a login stored meanwhile stays.
   A provider that does not answer, or a record the device cannot open, is never a reason to remove one.
+- An owner may remove a record and store a login under the same ID and version again, so a late report may be about the record before.
+  A report changes nothing (`agent_hub.subscriptions.need.counts`) when it is not later than the last write of the record, stamped more than 120 s in the hub's future, or about a record the hub holds a reading of that worked, whichever of the two is newer.
+  The job checks that again under its lock and also needs a report more than 120 s later than the last write.
+  No removal rests on the time a report names: the device's clock may have run ahead when it made the report and be right when it sends it.
+  It rests on what the hub itself knows: the kept report names the stored version, so the hub received it after that version was written; no record of the ID was removed before, the only way a version comes back; and no reading of the record worked.
+- A reading that worked ends the report, whatever the time of either and for both programs, so the record is listed again at once.
+  Each pass of the job first ends the kept reports that count no more, also those an earlier hub kept, since a device tells only once that such a need ended.
+  A report about a record whose ID was removed before changes nothing whatever its time, by the history row every removal leaves: a runner that does not read the record again before each report may judge its copy of the one before, also after a restart.
+  A login that never completes under such an ID is therefore never removed by the platform; it stays listed as a record without a login until its owner logs it in or removes it.
+- A device that finds such a login in place of the record it judged reads its quota in the same round and reports no missing login for it.
+  A read of the record that failed is tried again after 30, 60, 120 and 240 s, then every 900 s, since each try of a refused record leaves an audit row.
 - The job `subscriptions.addresses` logs the ID of each record that still has no address and their count, never an address.
 
 **Rejected.**

@@ -9,6 +9,7 @@ keeper, which asked GitHub at the same moment as the waiting steps, left the run
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import psycopg
@@ -17,6 +18,7 @@ import pytest
 from agent_guest import contract_version
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations import pipeline as pipeline_module
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.subagents import guest_features
 
 from .conftest import REPO, GitHub
@@ -209,6 +211,142 @@ def test_no_report_to_an_older_hub(store_dsn: str, github: GitHub, tmp_path: Any
         assert [kind for kind, _ in await r.ok.outbox() if kind == "session_wait"] == []
 
     run10(store_dsn, github, tmp_path, body)
+
+
+SAID = "Waiting for central VM assignment: the disk of this device does not hold the VM now."
+
+
+def waiting_for_room(r: R10, seen: list[Any]) -> None:
+    """The checkout stands for an operation whose VM waits for room: the hub names the wait twice, then it ends."""
+    pipeline = r.ok.pipeline
+
+    async def executor(ctx: Any) -> dict[str, Any]:
+        end = pipeline.env.wall() + 900
+        for said in (SAID, SAID + " Now."):
+            pipeline.vm_wait(ctx.operation.id, said, end)
+            await asyncio.gather(*pipeline._telling)
+            seen.append(await pipeline.answer(ctx.operation.id))
+        pipeline.vm_wait(ctx.operation.id, None, end)
+        seen.append(await pipeline.answer(ctx.operation.id))
+        raise OperationFailed("timeout", message="Central VM admission timed out.")
+
+    pipeline.executors["github.checkout"] = executor
+
+
+def test_an_operation_whose_vm_waits_for_room_says_so_at_once(store_dsn: str, github: GitHub, tmp_path: Any) -> None:
+    """VM-ROOM-WAITING: red before - a waiting test run answered a bare `pending`, and its session learned the reason
+    only from the refusal 15 minutes later."""
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await guest_at(r, contract_version.version(), (guest_features.VM_ROOM_WAITING.name,))
+        seen: list[Any] = []
+        waiting_for_room(r, seen)
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        first, second, ended = seen
+        assert first["status"] == "pending"
+        assert first["waiting"]["reason"] == "vm_room"
+        assert first["waiting"]["message"].startswith(SAID + " The platform asks again by itself")
+        assert f"{first['waiting']['until'][11:19]} UTC at the latest" in first["waiting"]["message"]
+        assert "; an update of the platform meanwhile moves that time" in first["waiting"]["message"]
+        assert second["waiting"]["message"].startswith(SAID + " Now. ")  # get_operation reads the latest word
+        assert "waiting" not in ended
+        # the open call was told once, at the first word; the end follows as an answer and with operation.finished
+        assert [answer.get("waiting") for answer in r.ok.answers()] == [first["waiting"], None]
+        assert op.state == "failed"
+        assert op.id in r.ok.notified
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_guest_before_the_reason_gets_the_answer_as_before(store_dsn: str, github: GitHub, tmp_path: Any) -> None:
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await guest_at(r, contract_version.version(), (guest_features.WAITING.name,))
+        seen: list[Any] = []
+        waiting_for_room(r, seen)
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert all("waiting" not in answer for answer in r.ok.answers())
+        assert guest_features.without_vm_room(seen[0]) == {"operation_id": op.id, "status": "pending"}
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_failing_early_answer_of_a_vm_wait_never_ends_the_operation(
+    store_dsn: str, github: GitHub, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(r: R10) -> None:
+        sid = await r.session()
+
+        async def unavailable(_op: Any) -> None:
+            raise psycopg.OperationalError("the store is away")
+
+        monkeypatch.setattr(r.ok.pipeline, "_tell_waiting", unavailable)
+        seen: list[Any] = []
+        waiting_for_room(r, seen)
+        op = await r.run(sid, "github.checkout", {"repo": REPO})
+        assert len(seen) == 3
+        assert any(f"wait_report_failed operation_id={op.id} error=OperationalError" in line for line in r.ok.lines)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_wait_that_ends_while_its_answer_is_prepared_is_not_told(
+    store_dsn: str, github: GitHub, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #4076: red before - the VM was granted while the pipeline still read which guest the call came
+    from, and the session was told all the same that it waits for room."""
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await guest_at(r, contract_version.version(), (guest_features.VM_ROOM_WAITING.name,))
+        pipeline = r.ok.pipeline
+        waited: list[str] = []
+        real = guest_features.current_guest
+
+        async def granted_meanwhile(db: Any, vm_id: Any, feature: Any) -> bool:
+            if waited and feature is guest_features.VM_ROOM_WAITING:
+                pipeline.vm_wait(waited[0], None, 0.0)
+            return await real(db, vm_id, feature)
+
+        async def executor(ctx: Any) -> dict[str, Any]:
+            waited.append(ctx.operation.id)
+            pipeline.vm_wait(ctx.operation.id, SAID, pipeline.env.wall() + 900)
+            await asyncio.gather(*pipeline._telling)
+            assert ctx.operation.id not in pipeline._told
+            raise OperationFailed("timeout", message="The end of the scene.")
+
+        monkeypatch.setattr(guest_features, "current_guest", granted_meanwhile)
+        pipeline.executors["github.checkout"] = executor
+        await r.run(sid, "github.checkout", {"repo": REPO})
+        assert len(waited) == 1
+        assert all("waiting" not in answer for answer in r.ok.answers())
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_wait_of_an_operation_the_store_does_not_know_tells_nobody(
+    store_dsn: str, github: GitHub, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(r: R10) -> None:
+        pipeline = r.ok.pipeline
+        told: list[Any] = []
+
+        async def telling(op: Any) -> None:
+            told.append(op)
+
+        monkeypatch.setattr(pipeline, "_tell_waiting", telling)
+        pipeline.vm_wait("0193002d-0000-7000-8000-0000000000ff", SAID, pipeline.env.wall() + 900)
+        await asyncio.gather(*pipeline._telling)
+        assert told == []
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_only_the_reason_an_older_guest_does_not_know_is_left_out() -> None:
+    known = {"operation_id": "x", "status": "pending", "waiting": {"reason": "github_quota"}}
+    assert guest_features.without_vm_room(known) == known
+    assert guest_features.without_vm_room({"status": "ok"}) == {"status": "ok"}
 
 
 def test_a_failed_pre_check_names_what_failed() -> None:

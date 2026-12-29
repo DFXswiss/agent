@@ -264,6 +264,10 @@ def test_the_states_that_count_are_one_list_and_the_index_predicates_name_them()
         named = predicate.split("IN (", 1)[1].rsplit(")", 1)[0]
         assert [part.strip().strip("'") for part in named.split(",")] == list(states), index
         assert f"IN ({', '.join(repr(state) for state in states)})" in occupancy.COUNTS
+    # while the switch `central_builds` is off: the same statement without the branch of the central builds
+    assert occupancy.COUNTS.replace(occupancy._BUILDS, "") == occupancy.COUNTS_WITHOUT_BUILDS
+    assert "central_build" not in occupancy.COUNTS_WITHOUT_BUILDS
+    assert occupancy.COUNTS.count(" UNION ALL ") == occupancy.COUNTS_WITHOUT_BUILDS.count(" UNION ALL ") + 1
 
 
 def test_the_pending_count_of_the_candidates_names_the_states_of_its_index() -> None:

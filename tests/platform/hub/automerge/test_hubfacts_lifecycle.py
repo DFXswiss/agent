@@ -57,6 +57,7 @@ class Scene:
         self.builds: list[Any] = []
         self.built: list[tuple[str, int]] = []
         self.triaged: list[bool] = []
+        self.verified: list[bool] = []
         guard = SimpleNamespace(
             paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60, left_below=lambda _share, _at: False
         )
@@ -80,15 +81,18 @@ class Scene:
             now: Any,
             triage: bool = False,
             fell_back: bool = False,
+            verified_rows: bool = False,
         ) -> hubfacts.Built:
             self.built.append((repo, number))
+            self.verified.append(verified_rows)
             self.triaged.append(triage)
             found = self.builds.pop(0)
             if isinstance(found, Exception):
                 raise found
             assert isinstance(found, hubfacts.Built), found
             # with the mark the hub's build adds while the switch `records_decide` is on (`review_columns.mark`)
-            return replace(found, facts={**found.facts, **review_columns.mark()})
+            # and the state of the rows of the heavy runs, which every build names (ADR-3478)
+            return replace(found, facts={checks.ROWS: "success", **found.facts, **review_columns.mark()})
 
         monkeypatch.setattr(pull_reader.Reader, "_reconcile_due", nothing)
         monkeypatch.setattr(pull_reader.Reader, "_read_queue", nothing)
@@ -297,7 +301,7 @@ def test_the_pass_gives_the_build_the_visual_records_of_its_head_only_while_both
     given: list[list[tuple[str, str]]] = []
 
     async def build(*_args: Any, **_kwargs: Any) -> hubfacts.Built:
-        return built()
+        return replace(built(), facts={checks.ROWS: "success", **built().facts})  # as every build names it (ADR-3478)
 
     async def with_carry(_read: Any, _repo: str, _number: int, found: hubfacts.Built, records: Any) -> hubfacts.Built:
         given.append([(record.head, record.visual.base) for record in records])
@@ -603,7 +607,7 @@ def test_what_the_lifecycle_waits_for_is_no_part_of_auto_merge() -> None:
 def test_freshness_reads_every_condition() -> None:
     """`hubfacts.fresh` row by row (module docstring, "Decided on")."""
     now = FIXED_NOW
-    row: tuple[Any, ...] = (HEAD, HEAD, {}, None, now, now, now, "ok", None, None)
+    row: tuple[Any, ...] = (HEAD, HEAD, {checks.ROWS: "pending"}, None, now, now, now, "ok", None, None)
     assert hubfacts.fresh(row, now)
     stale = [
         (HEAD, "b" * 40, *row[2:]),  # another head
@@ -615,6 +619,7 @@ def test_freshness_reads_every_condition() -> None:
         (*row[:8], "forbidden", None),
         (*row[:9], "unavailable"),
         (*row[:2], None, *row[3:]),  # no facts
+        (*row[:2], {"checks": "success"}, *row[3:]),  # an earlier build: it says nothing of the rows (ADR-3478)
     ]
     for found in stale:
         assert not hubfacts.fresh(found, now), found

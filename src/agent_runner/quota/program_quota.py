@@ -71,6 +71,7 @@ from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import outcome, program_account, unopened
+from agent_runner.quota import reading as read_of
 from agent_runner.quota.further import owners
 from agent_runner.quota.parsers import UsageInvalid, program_windows
 from agent_runner.quota.reader import ClientFactory, backoff, default_client
@@ -245,6 +246,9 @@ class RecordState(OwnerState):
     owner: str = ""
     read: int | None = None
     """The version of the last read whose record opened; another version is read at once."""
+    sig: str | None = None
+    """The signature of that record: another one of the same version is a login its owner stored again under the same
+    ID, since every other write of a record makes a new version."""
     failures: int | None = None
     """The passing failures of the first reading of the version so far, None once it settled, `SPENT` once its early
     tries are used up (no new ones until a reading settles)."""
@@ -303,6 +307,7 @@ class ProgramQuotaPoller:
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
         self.began = self.clock()
+        read_of.begin_round(self.context, now)
         if not accepted(desired) or not self.central(self.context, desired):
             self.records.clear()  # no read here: neither a login is opened nor the endpoint asked (module docstring)
             self.fetched.clear()
@@ -356,12 +361,17 @@ class ProgramQuotaPoller:
 
     async def _due(self, item: Subscription, now: float) -> None:
         state = self.records.setdefault(item.id, RecordState(owner=item.owner))
-        if state.read != item.version:  # a new record or a new login: read at once, but never within a wait
+        if self._another(item, state):  # a new record or a new login: read at once, but never within a wait
             if now < state.limited_until:
                 return
         elif now < state.next_at:
             return
         await self.poll(item, state, now)
+
+    @staticmethod
+    def _another(item: Subscription, state: RecordState) -> bool:
+        """The record is not the one of the last read that opened."""
+        return (state.read, state.sig) != (item.version, item.record.get("sig"))
 
     async def _login(self, item: Subscription, state: RecordState, now: float) -> Login | None:
         """The record's access token and account, opened for this read only; None when the record does not open (tried
@@ -383,8 +393,8 @@ class ProgramQuotaPoller:
             return None
         state.unopened = None
         unopened.opened(self.context, item.id, item.version)
-        if state.read != item.version:
-            state.read, state.failures = item.version, 0
+        if self._another(item, state):
+            state.read, state.sig, state.failures = item.version, item.record.get("sig"), 0
         if token is None or account is None:
             state.failures = None  # settled: such a login is not read
             self.line(f"program_login_unreadable owner={item.owner} id={item.id}")
@@ -408,6 +418,7 @@ class ProgramQuotaPoller:
 
     async def poll(self, item: Subscription, state: RecordState, now: float) -> None:
         state.next_at = now + POLL_S
+        read_of.begin(self.context)
         login = await self._login(item, state, now)
         if login is None:
             if state.unopened is None:
@@ -460,7 +471,8 @@ class ProgramQuotaPoller:
         state.settled_at, state.failures = now, None
         if self.accounts and state.ref is not None:
             reading["account_ref"] = state.ref
-        if await self.enqueue(item, {**reading, "windows": windows, "fetched_at": time_text(now)}):
+        at = time_text(read_of.at(self.context, now))
+        if await self.enqueue(item, {**reading, "windows": windows, "fetched_at": at}):
             self.line(f"program_reported owner={owner} windows={len(windows)} id={item.id}")
         await self._settled(item, now, None)
 
@@ -480,7 +492,8 @@ class ProgramQuotaPoller:
             return
         state.settled_at, state.failures = now, None
         self.line(f"program_quota_unavailable owner={item.owner} status={status} id={item.id}")
-        await self.enqueue(item, {**reading, "unavailable": True, "fetched_at": time_text(now)})
+        at = time_text(read_of.at(self.context, now))
+        await self.enqueue(item, {**reading, "unavailable": True, "fetched_at": at})
 
     async def _settled(self, item: Subscription, now: float, refusal: int | None) -> Outcome:
         """Hand a settled reading over (`settle`): what became of it."""
@@ -492,7 +505,7 @@ class ProgramQuotaPoller:
             base: dict[str, Any] = {"owner_id": item.owner, "family": FAMILY}
             if self.named:
                 base["subscription_id"] = item.id
-            await self.enqueue(item, outcome.failure(base, cause, now))
+            await self.enqueue(item, outcome.failure(base, cause, read_of.at(self.context, now)))
 
     async def enqueue(self, item: Subscription, reading: dict[str, Any]) -> bool:
         """One `quota` outbox item; False without a sync runtime (not enrolled). The hub counts it for the login the
@@ -505,7 +518,7 @@ class ProgramQuotaPoller:
             if not await subscriptions.stands(conn, item.owner, item.id, item.version):
                 self.line(f"program_item_dropped owner={item.owner} id={item.id}")
                 return False
-            await sync.enqueue(conn, "quota", reading)
+            await sync.enqueue(conn, "quota", {**reading, **read_of.copy_of(self.desired, item.record)})
         sync.pusher.notify()
         return True
 

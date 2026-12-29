@@ -15,7 +15,8 @@ import type { PullRef } from '../../src/core/pulls/address';
 import type { DeepLinkHit } from '../../src/core/pulls/deeplink';
 import { pullPath } from '../../src/core/records/api';
 import { putTasks } from '../../src/core/store/slices/tasks';
-import { EARLIER_MAX, FRESH_MS, PullRecords } from '../../src/ui/records/PullRecords';
+import { FRESH_MS, PullRecords } from '../../src/ui/records/PullRecords';
+import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
   AT,
   counts,
@@ -300,7 +301,7 @@ describe('the records of the head', () => {
     expect(within(review).getByTestId('records.review.counts')).toHaveTextContent(
       'Merge blockers: 1 · To-dos: 1 · Hints: 1',
     );
-    // the findings are read when they are asked for
+    // the findings are read when they are asked for, the first ten with the hub's number
     expect(t.client.of(FINDINGS(t, R1))).toHaveLength(0);
     fireEvent.click(within(review).getByTestId('records.findings.toggle'));
     const rows = await screen.findAllByTestId('records.finding');
@@ -312,6 +313,28 @@ describe('the records of the head', () => {
     expect(within(rows[1]!).getByTestId('records.finding.todo')).toBeVisible();
     fireEvent.click(within(review).getByTestId('records.review.summary.toggle'));
     expect(screen.getByTestId('records.review.summary.text')).toHaveTextContent('One blocker remains');
+  });
+
+  it('shows ten findings of a review and leads to all of them', async () => {
+    const t = await taskWorld();
+    const answer = head(t);
+    t.client.on(PULL_ROUTE(t), () => answer);
+    const findings = Array.from({ length: 10 }, (_, index) => ({
+      record_id: R1,
+      position: index + 1,
+      class: 'hint',
+      harm: null,
+      todo_id: null,
+    }));
+    t.client.on(FINDINGS(t, R1), () => ({ ...findingsAnswer(reviewRecord(R1, 1, { hint: 12 }), findings), total: 12 }));
+    features(t, { pull_records: true });
+    show(t);
+    fireEvent.click(within(await screen.findByTestId('records.review')).getByTestId('records.findings.toggle'));
+    expect(await screen.findAllByTestId('records.finding')).toHaveLength(10);
+    expect(t.client.of(FINDINGS(t, R1))[0]!.target).toContain('?limit=10&order=class');
+    const all = screen.getByTestId('records.findings.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/github/${REPO}/pull/${NUMBER}/all?list=findings&org=${t.org}&record=${R1}`);
   });
 
   it('says that a record text cannot be opened here', async () => {
@@ -600,28 +623,31 @@ describe('the stored decision', () => {
       // a code the page has no words for is named, never only "another reason"
       'a reason this page does not know yet: brand_new_rule',
     ]);
-    // nothing to unfold: the line says all there is
+    // nothing to turn: the lines say all there is
     expect(list.querySelector('details, button')).toBeNull();
     expect(screen.getByTestId('records.decision.assessed')).toHaveAttribute('data-variant');
     expect(screen.getByTestId('records.decision')).toHaveTextContent('Assessed');
     expect(explained('records.decision.info')).toContain('The hub judges them once more right before the merge.');
-    expect(screen.queryByTestId('records.decision.blockers.rest')).toBeNull();
+    expect(screen.queryByTestId('records.decision.blockers.next')).toBeNull();
   });
 
-  it('shows ten blockers and folds the others, which open on request', async () => {
+  it('shows ten blockers at a time and the others page by page in the same place', async () => {
     const t = await taskWorld();
     const codes = Array.from({ length: 12 }, (_, index) => (index % 2 === 0 ? 'checks' : 'approvals'));
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [], decision: decision('blocked', codes) }));
     features(t, { pull_records: true });
     show(t);
-    const table = await screen.findByTestId('records.decision.blockers');
-    expect(within(table).getAllByTestId('records.decision.blocker')).toHaveLength(10);
-    const rest = screen.getByTestId('records.decision.blockers.rest');
-    expect(rest).toHaveTextContent('The other 2 reasons');
-    expect(screen.queryByTestId('records.decision.blockers.more')).toBeNull();
-    fireEvent.click(within(rest).getByTestId('records.decision.blockers.rest.toggle'));
-    const more = await screen.findByTestId('records.decision.blockers.more');
-    expect(within(more).getAllByTestId('records.decision.blocker')).toHaveLength(2);
+    const list = await screen.findByTestId('records.decision.blockers');
+    const lines = () => within(list).getAllByTestId('records.decision.blocker');
+    expect(lines()).toHaveLength(10);
+    expect(screen.getByTestId('records.decision.blockers.range')).toHaveTextContent('1–10 of 12');
+    expect(screen.getByTestId('records.decision.blockers.back')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('records.decision.blockers.next'));
+    expect(lines()).toHaveLength(2);
+    expect(screen.getByTestId('records.decision.blockers.range')).toHaveTextContent('11–12 of 12');
+    expect(screen.getByTestId('records.decision.blockers.next')).toBeDisabled();
+    fireEvent.click(screen.getByTestId('records.decision.blockers.back'));
+    expect(lines()).toHaveLength(10);
   });
 
   it('shows no decision the hub marks as not of the head', async () => {
@@ -784,58 +810,135 @@ describe('the tasks and their to-dos', () => {
   });
 });
 
+const RECORDS = (t: TaskWorld) => `GET ${pullPath(t.org, PULL)}/records`;
+const PAGE_OF = `/github/${REPO}/pull/${NUMBER}`;
+
+/** Opens the folded earlier heads. */
+async function earlier() {
+  const fold = await screen.findByTestId('records.earlier');
+  fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
+  return fold;
+}
+
 describe('the earlier heads', () => {
-  it('are folded, read on request without the current head, a page at a time', async () => {
+  it('are folded, and on request the ten newest with the hub number and the way to all of them', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
-    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, (_body, target) =>
-      target.includes('before=')
-        ? { records: [reviewRecord(R4, 2, {}, { head_sha: OLD })], next: null }
-        : {
-            records: [reviewRecord(R1, 1, {}), reviewRecord(R2, 1, { hint: 2 }, { head_sha: OLD })],
-            next: NEXT,
-          },
-    );
+    t.client.on(RECORDS(t), () => ({
+      // the page read the head before it moved: its record stands above already
+      records: [reviewRecord(R1, 1, {}), reviewRecord(R2, 1, { hint: 2 }, { head_sha: OLD })],
+      next: NEXT,
+      total: 37,
+    }));
     features(t, { pull_records: true });
     show(t);
-    const fold = await screen.findByTestId('records.earlier');
-    expect(t.client.of(`GET ${pullPath(t.org, PULL)}/records`)).toHaveLength(0);
-    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
-    await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(1));
-    expect(within(fold).getByTestId('records.record')).toHaveAttribute('data-head', OLD);
-    fireEvent.click(within(fold).getByTestId('records.earlier.more'));
-    await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(2));
-    expect(t.client.of(`GET ${pullPath(t.org, PULL)}/records`)[1]!.target).toContain(
-      `before=${encodeURIComponent(NEXT)}`,
-    );
-    expect(within(fold).queryByTestId('records.earlier.more')).toBeNull();
+    await screen.findByTestId('records.earlier');
+    expect(t.client.of(RECORDS(t))).toHaveLength(0);
+    const fold = await earlier();
+    const row = await within(fold).findByTestId('records.record');
+    expect(row).toHaveAttribute('data-head', OLD);
+    expect(t.client.of(RECORDS(t)).map((call) => call.target)).toEqual([
+      `${pullPath(t.org, PULL)}/records?limit=10&heads=earlier`,
+    ]);
+    const all = within(fold).getByTestId('records.earlier.overview.show-all');
+    expect(all).toHaveTextContent('Show all 37');
+    expect(all).toHaveAttribute('href', `${PAGE_OF}/all?list=records&org=${t.org}`);
   });
 
-  it(`hold at most ${EARLIER_MAX} records and then say that older ones stay at the hub`, async () => {
+  it('name no number the hub did not count, and say that there is none', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
-    let page = 0;
-    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, () => {
-      const records = Array.from({ length: 50 }, (_, index) =>
-        otherRecord(`0190f000-0000-7000-8000-${String(page * 50 + index).padStart(12, '0')}`, 'notice', {
-          head_sha: OLD,
-        }),
-      );
-      page += 1;
-      return { records, next: `${AT},${R4}` };
-    });
+    t.client.on(RECORDS(t), () => ({ records: [], next: null, total: 0 }));
     features(t, { pull_records: true });
     show(t);
-    const fold = await screen.findByTestId('records.earlier');
-    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
-    for (let read = 1; read < EARLIER_MAX / 50; read += 1) {
-      fireEvent.click(await within(fold).findByTestId('records.earlier.more'));
-    }
-    await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(EARLIER_MAX));
-    expect(within(fold).queryByTestId('records.earlier.more')).toBeNull();
-    expect(within(fold).getByTestId('records.earlier.limit')).toHaveTextContent(
-      `The page shows the newest ${EARLIER_MAX} records; older ones stay at the hub.`,
+    const fold = await earlier();
+    expect(await within(fold).findByText('No record is kept at an earlier head.')).toBeVisible();
+    expect(within(fold).queryByTestId('records.earlier.overview.show-all')).toBeNull();
+    cleanup();
+    t.client.on(RECORDS(t), () => ({
+      records: [reviewRecord(R2, 1, {}, { head_sha: OLD })],
+      next: NEXT,
+      total: 10_001,
+    }));
+    show(t);
+    expect(await within(await earlier()).findByTestId('records.earlier.overview.show-all')).toHaveTextContent(
+      'Show all, more than 10,000',
     );
+  });
+});
+
+describe('the list pages of the records', () => {
+  const page = (t: TaskWorld, query: string) =>
+    mount(
+      t,
+      [
+        { path: '/github/:owner/:repo/pull/:number', element: <p data-testid="landing">pull request</p> },
+        { path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> },
+      ],
+      `${PAGE_OF}/all?${query}`,
+    );
+
+  it('reads every record of the earlier heads in pages, with a search and "Oldest first"', async () => {
+    const t = await taskWorld();
+    t.client.on(RECORDS(t), (_body, target) =>
+      target.includes('before=')
+        ? { records: [otherRecord(R4, 'local_ci', { head_sha: OLD })], next: null }
+        : { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: NEXT },
+    );
+    const { router } = page(t, `list=records&org=${t.org}&sort=oldest`);
+    // an order other than the hub's needs every page: they are read without a press of a button
+    await waitFor(() => expect(screen.getAllByTestId('records.record')).toHaveLength(2));
+    const targets = t.client.of(RECORDS(t)).map((call) => call.target);
+    expect(targets[0]).toBe(`${pullPath(t.org, PULL)}/records?heads=earlier`);
+    expect(targets[1]).toContain(`before=${encodeURIComponent(NEXT)}`);
+    expect(targets).toHaveLength(2);
+    expect(screen.getAllByTestId('records.record').map((row) => row.dataset.kind)).toEqual(['local_ci', 'review']);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'local ci' } });
+    await waitFor(() => expect(screen.getAllByTestId('records.record')).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('records.earlier.all.back'));
+    expect(router.state.location.pathname).toBe(PAGE_OF);
+  });
+
+  it('says a failed first read with a way to try again, and that a wrong address has no record', async () => {
+    const t = await taskWorld();
+    let fail = true;
+    t.client.on(RECORDS(t), () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: null };
+    });
+    page(t, `list=records&org=${t.org}`);
+    expect(await screen.findByTestId('records.earlier.all.failed')).toHaveAttribute('data-code', 'unavailable');
+    fail = false;
+    fireEvent.click(screen.getByTestId('records.earlier.all.retry'));
+    expect(await screen.findByTestId('records.record')).toBeVisible();
+    cleanup();
+    page(t, 'list=records&org=nobody');
+    expect(await screen.findByTestId('records.earlier.all.empty')).toHaveTextContent('No record is kept');
+    cleanup();
+    page(t, `list=findings&org=${t.org}&record=none`);
+    expect(await screen.findByTestId('records.findings.all.empty')).toHaveTextContent('names no findings');
+  });
+
+  it('shows every finding of a review, merge blockers first or in its order', async () => {
+    const t = await taskWorld();
+    const findings = Array.from({ length: 12 }, (_, index) => ({
+      record_id: R1,
+      position: index + 1,
+      class: index === 11 ? 'merge_blocker' : 'hint',
+      harm: index === 11 ? 'data' : null,
+      todo_id: null,
+    }));
+    t.client.on(FINDINGS(t, R1), () => findingsAnswer(reviewRecord(R1, 1, { merge_blocker: 1, hint: 11 }), findings));
+    page(t, `list=findings&org=${t.org}&record=${R1}`);
+    await waitFor(() => expect(screen.getAllByTestId('records.finding')).toHaveLength(12));
+    const first = () => screen.getAllByTestId('records.finding')[0]!.dataset.position;
+    expect(first()).toBe('12');
+    cleanup();
+    page(t, `list=findings&org=${t.org}&record=${R1}&sort=position`);
+    await screen.findAllByTestId('records.finding');
+    expect(first()).toBe('1');
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'merge blocker' } });
+    await waitFor(() => expect(screen.getAllByTestId('records.finding')).toHaveLength(1));
   });
 });
 
@@ -1058,72 +1161,21 @@ describe('failed reads', () => {
     expect(t.client.of(FINDINGS(t, R1))).toHaveLength(2);
   });
 
-  it('says a failed first page of the earlier heads with "Read again" and reads it from the start', async () => {
+  it('says a failed read of the earlier heads with "Read again" and reads them again', async () => {
     const t = await taskWorld();
     t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
     let fail = true;
-    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, () => {
+    t.client.on(RECORDS(t), () => {
       if (fail) throw new HubError('unavailable', 503);
       return { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: null };
     });
     features(t, { pull_records: true });
     show(t);
-    const fold = await screen.findByTestId('records.earlier');
-    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
+    const fold = await earlier();
     expect(await within(fold).findByTestId('records.earlier.failed')).toHaveAttribute('data-code', 'unavailable');
-    const again = within(fold).getByTestId('records.earlier.more');
-    expect(again).toHaveTextContent('Read again');
     fail = false;
-    fireEvent.click(again);
-    await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(1));
+    fireEvent.click(within(fold).getByTestId('records.earlier.retry'));
+    expect(await within(fold).findByTestId('records.record')).toBeVisible();
     expect(within(fold).queryByTestId('records.earlier.failed')).toBeNull();
-    expect(within(fold).queryByTestId('records.earlier.more')).toBeNull();
-    const targets = t.client.of(`GET ${pullPath(t.org, PULL)}/records`).map((call) => call.target);
-    expect(targets.some((target) => target.includes('before='))).toBe(false);
-  });
-
-  it('says a failed later page of the earlier heads, keeps what was read, and loads that page again', async () => {
-    const t = await taskWorld();
-    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [] }));
-    let fail = true;
-    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, (_body, target) => {
-      if (!target.includes('before=')) return { records: [reviewRecord(R2, 1, {}, { head_sha: OLD })], next: NEXT };
-      if (fail) throw new HubError('unavailable', 503);
-      return { records: [reviewRecord(R4, 2, {}, { head_sha: OLD })], next: null };
-    });
-    features(t, { pull_records: true });
-    show(t);
-    const fold = await screen.findByTestId('records.earlier');
-    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
-    fireEvent.click(await within(fold).findByTestId('records.earlier.more'));
-    expect(await within(fold).findByTestId('records.earlier.failed')).toHaveAttribute('data-code', 'unavailable');
-    expect(within(fold).getAllByTestId('records.record')).toHaveLength(1);
-    const more = within(fold).getByTestId('records.earlier.more');
-    expect(more).toHaveTextContent('Load more');
-    fail = false;
-    fireEvent.click(more);
-    await waitFor(() => expect(within(fold).getAllByTestId('records.record')).toHaveLength(2));
-    const targets = t.client.of(`GET ${pullPath(t.org, PULL)}/records`).map((call) => call.target);
-    expect(targets.slice(1).every((target) => target.includes(`before=${encodeURIComponent(NEXT)}`))).toBe(true);
-    expect(targets).toHaveLength(3);
-  });
-
-  it('says that no earlier record is loaded yet while the hub has more, and that there is none when it has not', async () => {
-    const t = await taskWorld();
-    t.client.on(PULL_ROUTE(t), () => pullAnswer({ head_records: [reviewRecord(R1, 1, {})] }));
-    t.client.on(`GET ${pullPath(t.org, PULL)}/records`, (_body, target) =>
-      target.includes('before=') ? { records: [], next: null } : { records: [reviewRecord(R1, 1, {})], next: NEXT },
-    );
-    features(t, { pull_records: true });
-    show(t);
-    const fold = await screen.findByTestId('records.earlier');
-    fireEvent.click(within(fold).getByTestId('records.earlier.toggle'));
-    // the first page held only a record of the current head
-    expect(await within(fold).findByTestId('records.earlier.none')).toHaveTextContent(
-      'No record of an earlier head on the pages read so far.',
-    );
-    fireEvent.click(within(fold).getByTestId('records.earlier.more'));
-    await waitFor(() => expect(within(fold).queryByTestId('records.earlier.more')).toBeNull());
-    expect(within(fold).getByTestId('records.earlier.none')).toHaveTextContent('No record is kept at an earlier head.');
   });
 });

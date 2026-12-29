@@ -467,8 +467,9 @@ def test_the_kept_details_say_whether_they_hold_for_a_reason(details: Any, held:
     ids=["only the build's own", "an entry that did not read", "and a refused row", "nothing"],
 )
 def test_the_builds_own_entries_leave_the_rows_judged(details: dict[str, Any], unjudged: bool) -> None:
-    """`prflow.facts._unjudged`: what the build holds the head for itself is no entry of the rows that did not read."""
-    assert prflow_facts._unjudged({prflow_facts.DETAILS: details}) is unjudged
+    """`prflow.facts._unjudged`: what the build holds the head for itself is no entry of the rows that did not read. The
+    facts are of a build that named the state of the rows of the heavy runs, as every build does (ADR-3478)."""
+    assert prflow_facts._unjudged({checks.ROWS: "success", prflow_facts.DETAILS: details}) is unjudged
 
 
 # -- the stand-in for exactly the implemented check --------------------------------------------------------------

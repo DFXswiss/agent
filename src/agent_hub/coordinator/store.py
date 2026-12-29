@@ -302,8 +302,9 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     `triage`, which leaves out the failures of an older head on this head, where the build wrote it; a red head whose
     re-run waits for a workflow run still going (`going`) is `pending`.
     The check of the rows of the heavy runs is no light check (`rules.checks.LIGHT_ALONE`, ADR-3478): the head is judged
-    without it. Where every other check passed, it is `machine.ROWS_OPEN` while that one is red and `pending` while
-    nobody judged the rows: a missing verdict asks for no run and proves none (`automerge.heavyrows`)."""
+    without it, and its state is a fact of its own (`rules.checks.ROWS`). Where every other check passed, it is
+    `machine.ROWS_OPEN` while that one is red or its runs are open, and `pending` while nobody judged the rows: a
+    missing verdict asks for no run and proves none (`automerge.heavyrows`)."""
     if found is None:
         return "pending"
     judged = found.get("triage") if triage else None
@@ -318,7 +319,8 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     if red is True:
         return "failure"
     if state == "success" and found.get("light_missing") is False:
-        return {"success": "success", "failure": machine.ROWS_OPEN}.get(checks.rows_state(found), "pending")
+        words = {"success": "success", "failure": machine.ROWS_OPEN, checks.OPEN: machine.ROWS_OPEN}
+        return words.get(checks.rows_state(found), "pending")
     return "pending"
 
 
@@ -1180,7 +1182,7 @@ def _facts_of(
         private=private,
         mergeable=merge,
         ci=ci,
-        rows_open=kept is not None and kept.get(checks.LIGHT_ALONE) is not None,
+        rows_open=kept is not None and checks.rows_state(kept) != "success",
         refused=ignores.refused(((kept or {}).get(check_details.KEY) or {}).get(ignores.KEY)),
         notice=check_details.held((kept or {}).get(check_details.KEY), check_details.NOTICE_MISSING),
         review1=reviews.get(1),

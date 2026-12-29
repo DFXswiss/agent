@@ -1523,33 +1523,67 @@ describe('monitoring tree volume', () => {
     ]);
   });
 
-  it('says on the list page of the VMs of a device when the hub cut the sessions', async () => {
+  it('reaches every session of a VM and its work VMs, also those outside the overview of the organization', async () => {
+    const sessionId = (index: number) => `01930000-0000-7000-8000-${String(index).padStart(12, '0')}`;
     const t = await setup({ path: (w) => `${devicesPath(w)}/${w.others.dev1.id}/vms` });
-    await screen.findAllByTestId('monitoring.vm');
-    expect(screen.queryByTestId('monitoring.truncated')).toBeNull();
-    const cut = (extra: object) =>
-      act(() =>
-        t.w.store.update('monitoring', (state) => {
-          const entry = state.orgs[t.w.org]!;
-          return {
-            ...state,
-            orgs: { ...state.orgs, [t.w.org]: { ...entry, overview: { ...entry.overview!, ...extra } } },
-          };
-        }),
-      );
-    cut({ sessions_total: 5000, truncated: true });
-    expect(screen.getByTestId('monitoring.truncated')).toHaveTextContent(
-      'Showing the 3 most recently active of 5,000 sessions.',
-    );
-    cut({ sessions_total: null });
-    expect(screen.getByTestId('monitoring.truncated')).toHaveTextContent('Showing the 3 most recently active of 3');
-    cut({ truncated: false });
-    expect(screen.queryByTestId('monitoring.truncated')).toBeNull();
-    expect(screen.queryByTestId('monitoring.devices-truncated')).toBeNull();
-    cut({ devices_truncated: true });
-    expect(screen.getByTestId('monitoring.devices-truncated')).toHaveTextContent(
-      /^Showing the first \d+ devices; the hub has more\.$/,
-    );
+    const body = overview(t.w, t.now) as unknown as Listed;
+    // the overview is cut to the most recently active sessions: of this VM it holds none
+    const old = Array.from({ length: 12 }, (_, index) => ({
+      ...body.sessions[0]!,
+      session_id: sessionId(index),
+      vm_id: 'vm-00000001',
+    }));
+    const work = {
+      workvm_id: 'wvm-00000001',
+      device_id: DEV,
+      session_id: sessionId(11),
+      task_id: TASK,
+      wg_id: t.w.world.defaultWg,
+      state: 'running',
+      latest: null,
+    };
+    const empty = { devices: [], vms: [], sessions: [], workvms: [], truncated: false, next_before: null };
+    const whole = { ...body, sessions: old, workvms: [work] } as unknown as Listed;
+    t.w.client.on('GET /v1/monitoring/overview', (_body, target) => {
+      const query = new URL(target, 'https://hub.example').searchParams;
+      if (query.get('part') === null) return { ...body, sessions: [], workvms: [], truncated: true };
+      if (query.get('part') !== 'vm' || query.get('limit') === '10') return answerOf(whole, target);
+      // the second page of the sessions holds the oldest one
+      return query.has('before')
+        ? { ...empty, sessions: old.slice(11), workvms: [work], total: 12 }
+        : { ...empty, sessions: old.slice(0, 11), next_before: 'c1', total: 12 };
+    });
+    act(() => void t.router.navigate(`${devicesPath(t.w)}/${DEV}/vms?vm=vm-00000001`));
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.session')).toHaveLength(11));
+    readOn('devices.vms.rows');
+    await waitFor(() => expect(session(sessionId(11))).toBeDefined());
+    expect(screen.getByTestId('monitoring.workvm')).toHaveAttribute('data-workvm', 'wvm-00000001');
+    expect(screen.getByTestId('devices.vms.title')).toHaveTextContent('Sessions on the VM vm-00000001');
+    expect(screen.getByTestId('devices.vms.back')).toHaveAttribute('href', `${devicesPath(t.w)}/${DEV}/vms`);
+    const parts = t.w.client
+      .of('GET /v1/monitoring/overview')
+      .map((call) => new URL(call.target, 'https://hub.example').searchParams.get('part'));
+    expect(parts).not.toContain(null);
+  });
+
+  it('keeps the failure of one open VM when the sessions of another are read', async () => {
+    const t = await setup({ path: devicesPath });
+    const body = overview(t.w, t.now) as unknown as Listed;
+    const second = { ...body.vms[0]!, vm_id: 'vm-0000000a', device_id: DEV };
+    const answer = { ...body, vms: [...body.vms, second] } as Listed;
+    t.w.client.on('GET /v1/monitoring/overview', (_body, target) => {
+      if (target.includes('vm=vm-0000000a')) throw new HubError('not_found', 404);
+      return answerOf(answer, target);
+    });
+    await cards();
+    fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
+    fireEvent.click(within(vm('vm-0000000a')).getByTestId('monitoring.vm.sessions-toggle'));
+    expect(await screen.findByTestId('monitoring.error')).toHaveTextContent('not_found');
+    await openSessions('vm-00000001');
+    expect(screen.getByTestId('monitoring.error')).toHaveTextContent('not_found');
+    // it goes with the VM it is about
+    fireEvent.click(within(vm('vm-0000000a')).getByTestId('monitoring.vm.sessions-toggle'));
+    expect(screen.queryByTestId('monitoring.error')).toBeNull();
   });
 
   it('counts the ages in their cells every second', async () => {

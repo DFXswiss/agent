@@ -1,0 +1,6 @@
+10defff2,2026-12-28T20:22:45.314Z,13.6,,DELETE /v1/subscriptions/{id}
+10defff2,2026-12-28T20:23:55.056Z,5.2,,PUT /v1/device/credentials/{owner}/{kind}
+10defff2,2026-12-28T20:22:53.489Z,17.9,,PUT /v1/device/subscriptions/{id}
+10defff2,2026-12-28T20:23:00.933Z,13.9,,PUT /v1/me/credentials/{kind}
+10defff2,2026-12-28T20:24:43.614Z,14.6,,PUT /v1/orgs/{org}/subscription-transfers/{id}/items/{subscription}
+10defff2,2026-12-28T20:22:36.049Z,12.0,,PUT /v1/subscriptions/{id}

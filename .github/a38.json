@@ -122,11 +122,6 @@
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
-      "job": "timing",
-      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); not part of the author report."
-    },
-    {
-      "workflow": ".github/workflows/platform-runner.yml",
       "job": "realhub",
       "reason": "The tests of tests/platform/tool/realhub, which serve a hub, the agent tool and device doubles in one test process, in parts of their own beside the shards with two xdist workers each; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); not part of the author report."
     },
@@ -284,11 +279,6 @@
       "workflow": ".github/workflows/test.yml",
       "job": "shard",
       "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
-    },
-    {
-      "workflow": ".github/workflows/test.yml",
-      "job": "timing",
-      "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); called by an ordered run of all heavy suites on develop (heavy-results.yml, ADR-2559)."
     },
     {
       "workflow": ".github/workflows/test.yml",

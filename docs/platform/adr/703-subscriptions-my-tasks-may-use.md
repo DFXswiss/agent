@@ -172,10 +172,11 @@ The user decided (2026-12-03):
    - The address an entry carries: the hub returns each entry of another owner's record with `address`, and its title comes from it.
      An entry of a session (`session show`, `task usage`, the tab "Consumption", session detail) has it sealed for the session's organization.
      An entry of the use per person (`subscriptions usage`, "Who used how much") gets it in one of two ways.
-     For a subscription of the caller's workspace, it is the address sealed for the first organization that holds one, among the caller's organizations whose sessions may use the subscription.
+     A subscription counts as one of the caller's workspace only once one of the caller's organizations whose sessions may use it holds its address; the entry carries the one sealed for the first of them that does.
      This holds also when only a colleague used the subscription and the caller has no session on it.
      For any other subscription of another owner, it is the address sealed for an organization in which the subscription served a session of the caller.
-     Neither way falls back to the other: an entry without such an address is not listed.
+     The same applies to one the caller's sessions may use while none of those organizations holds its address: its entry names the caller's own use alone.
+     A subscription without an address in either way is not listed.
    - The lookup in the list `GET /v1/me/subscriptions`: the tool titles only an entry of an older hub, which carries no address, by its row there, and by its ID when the list does not hold the record.
      The web titles another owner's entry by the address it carries.
      On "Who used how much" it takes the address of the entry's row in the list as long as the carried one is not open; a session's entry without an address is not shown.

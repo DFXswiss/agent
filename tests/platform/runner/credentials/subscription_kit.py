@@ -14,8 +14,9 @@ import pytest
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.log import vectors as v
 
-from .kit import WALL, CredHub, address_refusal, ck, make_record, ms
+from .kit import WALL, CredHub, address_refusal, ck, make_record, ms, other_record
 
 Json = dict[str, Any]
 KIND = "claude_subscription"
@@ -167,7 +168,7 @@ class SubscriptionHub:
             return 400, {"error": "epoch_stale"}
         current = self.served.get(record_id)
         version = 0 if current is None else int(current.record["header"]["version"])
-        if body["expected_version"] != version:
+        if body["expected_version"] != version or other_record(body, None if current is None else current.record):
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
         self.served[record_id] = Served(owner, False, record)
         return 200, {"version": version + 1}
@@ -219,12 +220,14 @@ class SubscriptionHub:
             self.hub.records[(owner, kind)] = record
         return found
 
-    def opened(self, record_id: str, epoch: int | None = None) -> Json:
-        """The body of a served record (written by the device), opened with the owner's key."""
+    def opened(self, record_id: str, epoch: int | None = None, *, author: str | None = None) -> Json:
+        """The body of a served record, opened with the owner's key: one the device wrote, or with `author` one that
+        this user wrote (`add`). A record somebody else signed is refused."""
         found = self.served[record_id]
         header = found.record["header"]
         key = ck(found.owner_id, epoch or int(header["epoch"]))
-        return cast(Json, parse_json(credential_format.open_credential(key, found.record, self.hub.device_public)))
+        signed_by = self.hub.device_public if author is None else v.identity(author).sig_public()
+        return cast(Json, parse_json(credential_format.open_credential(key, found.record, signed_by)))
 
 
 def without_program_records(monkeypatch: pytest.MonkeyPatch) -> None:

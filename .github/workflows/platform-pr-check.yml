@@ -90,15 +90,13 @@ permissions:
   contents: read
 
 concurrency:
-  # Develop has a group per head, so no newer merge replaces or cancels its run and every head a release pull request
-  # develop -> staging carries gets a finished result (ADR-957, addendum "Every head of develop gets its light
-  # result"). A re-run or a start by hand for the same head waits for the run before it. Its name begins with no ref, so
-  # no other branch leads into it, except one whose name differs from develop only in case, at the same commit; it
-  # cancels no run in progress. Every other run shares the group of its ref: a newer commit cancels the older run at
-  # once.
-  group: >-
-    platform-pr-check-${{ github.ref == 'refs/heads/develop' && format('head-of-develop-{0}', github.sha) || github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/develop' }}
+  # One group per branch, develop included: a newer commit cancels the queued or running run of the older one at once
+  # (ADR-957, addendum "A newer head of develop cancels the light runs of older heads"). The release pull request
+  # develop -> staging carries the newest head of develop, so it reads that head's run. A cancelled run is no success:
+  # the status `light checks of develop` of its head stays `pending` or ends `error`, unless its result was stored
+  # before.
+  group: platform-pr-check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # The JSON and Markdown checks, the static checks of the platform's Python (lint, format, types, the migration series)
@@ -122,7 +120,7 @@ jobs:
     runs-on: ubuntu-latest
     # statuses: the pending commit status of a dispatched run and the status of its static checks (ADR-2111,
     # ADR-2775), which a push or merge queue run posts none of, the statuses of the two lists of the release gate and,
-    # on a branch, the one of the check `heavy test rows`, which is no light check (ADR-3478)
+    # on a branch, a final one of the check `heavy test rows`, which is no light check (ADR-3478)
     permissions:
       actions: read
       checks: read
@@ -357,8 +355,9 @@ jobs:
           exit 1
       # A head of develop is open once GitHub stored this post (ADR-957, addendum "Every head of develop gets its light
       # result"), until the job `check` posts the result: a re-run that is cut off in between never leaves the result of
-      # the run before it. Runs of one head wait for each other, so the last stored post decides. A post that fails
-      # three times only warns, and the status before it stays until the result.
+      # the run before it. The runs of develop share one group, where a run starts only once the run before it ended,
+      # cancelled or not, so the last stored post decides. A post that fails three times only warns, and the status
+      # before it stays until the result.
       - name: Open the light result of this head of develop
         if: github.ref == 'refs/heads/develop' && (github.event_name == 'push' || inputs.head == github.sha)
         env:
@@ -561,8 +560,9 @@ jobs:
             refs/heads/develop) hold=(all) ;;
             # the queue judges one squashed commit, on which the rows the branch entered do not show
             refs/heads/gh-readonly-queue/*) hold=(own) ;;
-            # `heavy test rows` (ADR-3478): no light check, so a red verdict fails no step. The hub reads the verdict
-            # from the annotation of this title on this job (`agent_hub.automerge.heavyrows`); the status shows it
+            # `heavy test rows` (ADR-3478): no light check, so neither open runs nor a red verdict fail a step. The hub
+            # reads the verdict from the level of the annotation of this title on this job
+            # (`agent_hub.automerge.heavyrows`: notice green, warning open, error red); the status shows a final one
             *) hold=(own --rows) ;;
           esac
           out="$RUNNER_TEMP/lists"
@@ -583,6 +583,11 @@ jobs:
           while IFS=$'\t' read -r context state level description soon; do
             echo "::$level title=$context::$description"
             if [ -n "$soon" ]; then echo "::warning title=$context::$soon"; fi
+            # a heavy run has no row yet: the check has no result, so it gets no status, neither red nor pending
+            if [ "$context" = "heavy test rows" ] && [ "$state" = open ]; then
+              rows=open
+              continue
+            fi
             for try in 1 2 3; do
               if gh api -X POST "repos/$GITHUB_REPOSITORY/statuses/$COMMIT" -f state="$state" -f context="$context" \
                 -f description="$description" -f target_url="$url" > /dev/null; then
