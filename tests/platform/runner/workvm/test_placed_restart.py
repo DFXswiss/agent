@@ -80,15 +80,21 @@ async def until(found: Callable[[], object]) -> None:
             await asyncio.sleep(0)
 
 
+ATTEMPTS = "SELECT placement_id::text FROM runner.test_run ORDER BY placement_id"
+"""The attempts the rows of the runs name."""
+
+
 def restarted(
     devices: dict[str, Device],
     hub: FakeHub,
     *,
     at: str | None,
+    named: bool = False,
     then: Callable[[Runs, Runs, Source], Awaitable[Any]],
 ) -> Any:
-    """Stop A's runner once it asked and the attempt of its run is `at` (None: no attempt); `then(old, new, source)`
-    with the next runner over the same store and files, before it looked at the runs."""
+    """Stop A's runner once it asked and the attempt of its run is `at` (None: no attempt), with `named` only once the
+    run's row names that attempt as well: the hub knows it a moment before. `then(old, new, source)` with the next
+    runner over the same store and files, before it looked at the runs."""
     a = devices[DEVICE_A]
     operation(a)
 
@@ -111,7 +117,12 @@ def restarted(
             old = runner()
             await old.reconcile()
             task = asyncio.ensure_future(old.execute(ctx()))
-            await until(lambda: task.done() or (hub.tickets and state_of(hub) == at))
+
+            def reached() -> bool:
+                there = bool(hub.tickets) and state_of(hub) == at
+                return there and (not named or rows(a, ATTEMPTS) == [(*hub.attempts,)])
+
+            await until(lambda: task.done() or reached())
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
@@ -592,13 +603,17 @@ def test_an_operation_tried_again_answers_with_the_kept_result_of_its_placed_run
 
 def test_an_operation_with_an_unproven_run_is_still_placed_again_by_the_hub(scene: dict[str, Device]) -> None:
     """The usual case with the switch on: the first run lost its record before its command started, the hub places the
-    operation again, and the later run's result is the one answer."""
+    operation again, and the later run's result is the one answer. The runner stops once B has the first run's VM and
+    A's row names the attempt. Stopped as soon as the hub knew the attempt, the row did not name it: nobody ended it,
+    and its start on B still stood in B's queue before the one of the later run, whose bound there ran out on B's
+    clock, which only moves when somebody waits. B refused the later attempt then, and the hub made a third one."""
     hub = FakeHub(choose=lambda refused: DEVICE_B)
 
     async def then(_old: Runs, new: Runs, _source: Source) -> tuple[dict[str, Any], dict[str, Any]]:
         assert new.keep is not None
         new.keep.path(TASK, OP, runkeep.BEGUN).unlink()
         await new.reconcile()
+        assert (state_of(hub), hub.cancels) == ("cancelled", ["operation_ended"])
         with pytest.raises(OperationFailed):
             await new.execute(again())
         hub.by_operation.clear()  # as the hub: an attempt that ended before its start stands in no new one's way
@@ -609,10 +624,12 @@ def test_an_operation_with_an_unproven_run_is_still_placed_again_by_the_hub(scen
         last.keep.path(TASK, OP, runkeep.RESULT).unlink()
         return first, await last.execute(ctx())
 
-    first, second = restarted(scene, hub, at="placed", then=then)
+    first, second = restarted(scene, hub, at="accepted", named=True, then=then)
     assert (first["state"], second["state"], second["run_id"]) == ("passed", "passed", first["run_id"])
     assert second["tail"].endswith(testrun.OUTPUT_LOST)  # after the note about the run the restart ended
-    assert (len(hub.attempts), scene[DEVICE_A].world.started) == (2, [])
+    assert [attempt["state"] for attempt in hub.attempts.values()] == ["cancelled", "ended"]
+    assert rows(scene[DEVICE_A], ATTEMPTS) == [(attempt,) for attempt in sorted(hub.attempts)]
+    assert scene[DEVICE_A].world.started == []
     assert len(scene[DEVICE_B].world.started) == 1
     assert sorted(rows(scene[DEVICE_A], "SELECT result->>'reason' FROM runner.test_run"), key=str) == [
         ("restart",),
