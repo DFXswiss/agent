@@ -50,10 +50,10 @@ from typing import Any, cast
 
 from agent_platform.account import Account
 from agent_platform.claude import LOGIN_TOKEN
-from agent_platform.credentials import read_record
 from agent_platform.errors import PlatformError
 from agent_platform.hub import segment
 from agent_platform.modelaccess import FALLBACK_DEFAULTS, fallback_body
+from agent_platform.subscriptions import own_login
 from agent_runner.crypto.encoding import parse_time
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.subscription_kinds import API_KEY_KINDS, SUBSCRIPTIONS, SubscriptionKind
@@ -256,7 +256,7 @@ LOGIN_REASONS = frozenset(
 """The findings of the own subscription logins, one of each state per registered provider, which `fallback.own_to_dfx`
 covers (ADR-081 section 1)."""
 RENEWED = "oauth_login"
-"""The kind of a login a device renews before its token expires."""
+"""The kind of a login a device renews before its token expires, while it holds its refresh token."""
 
 
 def _without_access(row: dict[str, Any], session: dict[str, Any] | None = None) -> bool:
@@ -314,23 +314,23 @@ def finding(check: str, reason: str) -> dict[str, str]:
 
 
 def _expired(body: dict[str, Any]) -> bool:
-    """A login that must be made again: without a token, or with one that expired and that no device renews. A token
-    copied from a program's local login (`LOGIN_TOKEN`) always names its expiry."""
-    if body.get("token") is None:
+    """A checked login that must be made again: without a token, or with one that expired and that no device renews - it
+    renews a login of `RENEWED` that holds its refresh token (`agent_runner.quota.renewal.renewable`). A token copied
+    from a program's local login (`LOGIN_TOKEN`) always names its expiry; any other one without an expiry counts."""
+    if "token" not in body:
         return True
-    if body.get("kind") == RENEWED or ("expires_at" not in body and body.get("kind") != LOGIN_TOKEN):
+    if "expires_at" not in body:
+        return body.get("kind") == LOGIN_TOKEN
+    if body.get("kind") == RENEWED and "refresh_token" in body:
         return False
-    try:
-        return parse_time(body.get("expires_at")) <= datetime.now(UTC)
-    except CryptoError:
-        return True
+    return parse_time(body["expires_at"]) <= datetime.now(UTC)
 
 
 def _login(account: Account, entry: SubscriptionKind, kinds: set[str]) -> str | None:
     """What is wrong with the own login of one provider (`MISSING`, `EXPIRED`, `UNREADABLE`), None when it works."""
     if entry.kind not in kinds:
         return MISSING
-    record, body = read_record(account, entry.kind, devices=True)
+    record, body = own_login(account, entry.kind)
     if body is None:
         return MISSING if record is None else UNREADABLE
     return EXPIRED if _expired(body) else None

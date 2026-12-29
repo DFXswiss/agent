@@ -65,12 +65,13 @@ from agent_platform.commands import (
     trimmed,
     with_account,
 )
-from agent_platform.credentials import is_email, put_record, read_record, valid_body
+from agent_platform.credentials import is_email, put_record, valid_body
 from agent_platform.creds import subscription_summary
 from agent_platform.errors import PlatformError
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
 from agent_platform.subaddresses import token_address
+from agent_platform.subscriptions import own_login
 from agent_runner.crypto.identity import account_code, format_account_code
 from agent_runner.quota import program_account
 from agent_runner.subscription_kinds import SUBSCRIPTION_KINDS
@@ -232,9 +233,11 @@ def cmd_status(account: Account, args: argparse.Namespace, context: Context) -> 
             continue
         row = {key: item.get(key) for key in ("kind", "version", "epoch", "updated_at")}
         if item.get("kind") in SUBSCRIPTION_KINDS:
-            _, body = read_record(account, str(item["kind"]), devices=True)
-            shown = subscription_summary(body or {})
-            row |= {"token_kind": shown["origin"], "expires_at": shown["expires_at"], "email": shown["email"]}
+            record, body = own_login(account, str(item["kind"]))
+            row |= {"token_kind": None, "expires_at": None, "email": None}
+            if record is not None and body is not None:
+                shown = subscription_summary(account, record["header"], body)
+                row |= {"token_kind": shown.pop("origin"), **shown}
         credentials.append(row)
     devices = account.call("GET", "/v1/me/devices").get("devices", [])
     return {

@@ -363,6 +363,17 @@ def record_address(account: Any, header: dict[str, Any], body: dict[str, Any], o
     return stored_address(Opener(account), owner, entry, int(str(header["version"])))
 
 
+def shown_address(account: Any, header: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """The address of an opened own record to show, `{email, address_fallback?}`: `record_address`, and why the one the
+    record keeps stands in for that of its token (module docstring). Null when nothing names it, also when the stored
+    one cannot be read now: that costs the address alone, never the record's row."""
+    try:
+        email = record_address(account, header, body, None)
+    except PlatformError:
+        email = None
+    return {"email": email, **fallback_field(address_fallback(body) if source_of(str(header["kind"])).token else None)}
+
+
 def unverifiable(entry: dict[str, Any]) -> bool:
     """An entry of a record that does not verify or open: never named by what it claims (ADR-082 section 9.14)."""
     return "unverifiable" in entry or entry.get("status") == "unverifiable"

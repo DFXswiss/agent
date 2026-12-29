@@ -29,10 +29,13 @@ from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.log.batch import check_batch
 from agent_runner.crypto.log.state import ORG, WG
 from agent_runner.crypto.log.wraps import WrapSlot
+from agent_runner.crypto.subaddress import seal_owner_address
+from agent_runner.subscription_address import source_of
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
 from tests.platform.kind_cases import ROOT, body_of, each_kind
 
 from .conftest import Tool, browser_confirms, make_tool, pair_user, post_form, start_pair
+from .fakes.subscriptions import state_of
 from .hubfake import HubFake, User
 from .seeding import assign_device
 
@@ -769,7 +772,9 @@ def test_diagnose(tool: Tool, hub: HubFake, account: User) -> None:
             {"token": "t", "email": None, "kind": "login_token", "expires_at": "2000-01-01T00:00:00.000Z"},
             "claude_expired",
         ),
-        ({"token": "t", "email": None, "kind": "login_token", "expires_at": "garbage"}, "claude_expired"),
+        ({"token": "t", "email": None, "kind": "login_token"}, "claude_expired"),
+        # no time of the contract: the body is none of its kind
+        ({"token": "t", "email": None, "kind": "login_token", "expires_at": "garbage"}, "claude_unreadable"),
         ({"token": "t", "email": None, "kind": "login_token", "expires_at": "2999-01-01T00:00:00.000Z"}, None),
     ],
 )
@@ -1385,6 +1390,131 @@ def test_a_login_a_device_stored_is_read_by_status_and_diagnose(
 
     assert shown(device) == ("oauth_login", body["expires_at"], [])
     assert shown(stranger) == (None, None, [f"{BY_KIND[subscription_kind].family}_unreadable"])
+
+
+def _rows(tool: Tool) -> tuple[dict[str, Any], dict[str, Any]]:
+    """The one credential as `status` and as `credentials list` show it."""
+    [row] = tool.run("status")[1]["credentials"]
+    [listed] = tool.run("credentials", "list")[1]["credentials"]
+    return row, listed
+
+
+def _login_reasons(tool: Tool, hub: HubFake, account: User) -> list[str]:
+    hub.devices[account.id] = [{"device_id": "d", "online": True}]
+    tool.run("settings", "set", "--model-access", "subscription")
+    return [item["reason"] for item in tool.run("diagnose")[1]["findings"]]
+
+
+def _bodies(kind: str) -> dict[str, dict[str, Any]]:
+    """Every body the contract of `kind` names as valid, by its fixture: the older shapes too."""
+    folder = ROOT / "contracts/fixtures/credentials" / kind / "valid"
+    return {path.stem: body_of(kind, path.stem) for path in sorted(folder.glob("*.json"))}
+
+
+def _token_naming(email: str) -> str:
+    """A JWT, never signed, whose payload names the address."""
+    parts = [b'{"alg":"none"}', json.dumps({"email": email}).encode(), b"sig"]
+    return ".".join(b64u_encode(part) for part in parts)
+
+
+@each_kind()
+def test_a_body_of_another_kind_is_unreadable_everywhere(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    """Each body is checked against the contract of the kind its record is signed as, never of another one."""
+    family = BY_KIND[subscription_kind].family
+    [other] = [entry.kind for entry in SUBSCRIPTIONS if entry.kind != subscription_kind]
+    own = body_of(subscription_kind)
+    for body in (*_bodies(other).values(), {**own, "token": 5}, {**own, "later": 1}):
+        _stored(hub, account, subscription_kind, body)
+        row, listed = _rows(tool)
+        assert (row["token_kind"], row["expires_at"], row["email"]) == (None, None, None), sorted(body)
+        assert (listed["status"], listed["code"]) == ("unverifiable", "params_invalid"), sorted(body)
+        assert _login_reasons(tool, hub, account) == [f"{family}_unreadable"], sorted(body)
+
+
+@each_kind()
+def test_every_shape_of_the_contract_stays_readable(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    family = BY_KIND[subscription_kind].family
+    for name, body in _bodies(subscription_kind).items():
+        # a token no device renews counts until its expiry: the fixtures' days pass
+        content = {**body, "expires_at": "2999-01-01T00:00:00.000Z"} if "expires_at" in body else body
+        _stored(hub, account, subscription_kind, content)
+        row, listed = _rows(tool)
+        ended = "pasted_token" if "relogin" not in body else None
+        assert listed["status"] == "verified", name
+        assert row["token_kind"] == listed["origin"] == body.get("kind", ended), name
+        assert row["expires_at"] == listed["expires_at"] == content.get("expires_at"), name
+        assert _login_reasons(tool, hub, account) == ([] if "token" in body else [f"{family}_expired"]), name
+
+
+@each_kind()
+@pytest.mark.parametrize(
+    ("expiry", "refresh", "usable"),
+    [
+        ("2000-01-01T00:00:00.000Z", True, True),
+        ("2000-01-01T00:00:00.000Z", False, False),
+        ("2999-01-01T00:00:00.000Z", False, True),
+        (None, True, True),
+        (None, False, True),
+    ],
+)
+def test_diagnose_asks_whether_a_login_can_be_renewed(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, *, expiry: str | None, refresh: bool, usable: bool
+) -> None:
+    """A device renews a login only with its refresh token: without one it ends with its access token."""
+    dropped = {"expires_at", *(() if refresh else ("refresh_token",))}
+    body = {name: value for name, value in body_of(subscription_kind).items() if name not in dropped}
+    _stored(hub, account, subscription_kind, body if expiry is None else {**body, "expires_at": expiry})
+    expected = [] if usable else [f"{BY_KIND[subscription_kind].family}_expired"]
+    assert _login_reasons(tool, hub, account) == expected
+
+
+@each_kind()
+def test_the_address_a_token_names_is_shown(tool: Tool, hub: HubFake, account: User, subscription_kind: str) -> None:
+    """A pasted token may name its account without the record doing so, where the provider's token names one."""
+    name = "basic" if "email" not in body_of(subscription_kind, "basic") else "variant-1"
+    token = _token_naming("named@example.com")
+    _stored(hub, account, subscription_kind, {**body_of(subscription_kind, name), "token": token})
+    shown = "named@example.com" if source_of(subscription_kind).token else None
+    row, listed = _rows(tool)
+    assert (row["email"], listed["email"]) == (shown, shown)
+    assert token not in json.dumps([row, listed])
+
+
+@each_kind()
+def test_a_stored_address_that_stands_in_for_an_unreadable_token_says_so(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str
+) -> None:
+    body = {**body_of(subscription_kind), "token": "opaque-token", "email": "kept@example.com"}
+    _stored(hub, account, subscription_kind, body)
+    fallback = "token_unreadable" if source_of(subscription_kind).token else None
+    for row in _rows(tool):
+        assert (row["email"], row.get("address_fallback")) == ("kept@example.com", fallback)
+
+
+@each_kind()
+@pytest.mark.parametrize("case", ["stored", "of another version", "refused", "not opened"])
+def test_the_address_the_hub_keeps_names_a_login_that_names_none(
+    tool: Tool, hub: HubFake, account: User, subscription_kind: str, case: str
+) -> None:
+    """The address the hub stores is opened and counts only for the version that was opened; a hub that refuses it costs
+    the address alone."""
+    name = "basic" if "email" not in body_of(subscription_kind, "basic") else "variant-1"
+    _stored(hub, account, subscription_kind, body_of(subscription_kind, name))
+    held = hub.credentials[(account.id, subscription_kind)]["record"]["header"]["id"]
+    key = account.cred_keys[1] if case != "not opened" else b"x" * 32
+    text = seal_owner_address(key, owner_id=account.id, epoch=1, record_id=held, email="hub@example.com")
+    entry = {"id": held, "kind": subscription_kind, "version": 1 + (case == "of another version")}
+    address = {"address": {"epoch": 1, "sealed": text}, "owner_due": False}
+    state_of(hub).own_addresses = [{**entry, "sealed": [], "due": [], **address}]
+    if case == "refused":
+        hub.hooks[("GET", "/v1/me/subscriptions")] = lambda body, request: (503, {"error": "unavailable"})
+    shown = "hub@example.com" if case == "stored" else None
+    row, listed = _rows(tool)
+    assert (row["email"], listed["email"], listed["status"]) == (shown, shown, "verified")
 
 
 @each_kind()

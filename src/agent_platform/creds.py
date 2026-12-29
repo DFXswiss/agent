@@ -127,7 +127,8 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.resign import Resigner
-from agent_platform.subscriptions import contract_body
+from agent_platform.subaddresses import shown_address
+from agent_platform.subscriptions import login_form
 from agent_runner.crypto.credential import open_credential, verify_credential
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -140,14 +141,22 @@ GH_HOST = "github.com"
 GH_TIMEOUT_S = 30
 
 
-def subscription_summary(body: dict[str, Any]) -> dict[str, Any]:
-    """What `credentials list` and `status` show of a subscription of any registered kind: the address of its account,
-    the kind of its login and the expiry of its token, null for what the record does not hold."""
-    return {"email": body.get("email"), "origin": body.get("kind"), "expires_at": body.get("expires_at")}
+PASTED_TOKEN = "pasted_token"
+"""The `origin` of a login whose record does not say where it comes from: its owner pasted the token (as the web's
+`LoginOrigin`)."""
+
+
+def subscription_summary(account: Account, header: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
+    """What `credentials list` and `status` show of an opened subscription of any registered kind: the address of its
+    account (`subaddresses.shown_address`), where its login comes from (`PASTED_TOKEN` for a record that does not say
+    it, null for one that ended and does not) and the expiry of its token, null without one."""
+    origin = body.get("kind", None if "relogin" in body else PASTED_TOKEN)
+    return {**shown_address(account, header, body), "origin": origin, "expires_at": body.get("expires_at")}
 
 
 def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911 - one return per kind
-    """What of a checked body may be shown: never a token, key or password."""
+    """What of a checked body may be shown: never a token, key or password. A subscription's is
+    `subscription_summary`."""
     if kind == "github":
         return {
             "login": body["login"],
@@ -159,8 +168,6 @@ def summary(kind: str, body: dict[str, Any]) -> dict[str, Any]:  # noqa: PLR0911
             # the workgroups whose task sessions may act with it (ADR-636)
             "wgs": list(body.get("use", {"wgs": []})["wgs"]),
         }
-    if kind in BY_KIND:
-        return subscription_summary(body)
     if kind == "mailbox":
         return {"email": body["email"], "host": body["imap_host"]}
     if kind == "dfx_debug":
@@ -200,13 +207,15 @@ def _author_key(account: Account, author: object) -> bytes:
 def open_record(account: Account, kind: str, record: object) -> dict[str, Any]:
     """The summary of a record (module docstring); `Unverifiable` with the code when it does not open."""
     version, header, body = opened_body(account, kind, record)
-    return {"version": version, "author": header["author"], **summary(kind, body)}
+    shown = subscription_summary(account, header, body) if kind in BY_KIND else summary(kind, body)
+    return {"version": version, "author": header["author"], **shown}
 
 
 def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """`(version, header, body)` of a record of the user, written by the user, the actor or an entitled device
-    (`_author_key`); `Unverifiable` with the code when it does not open. A login with its refresh token and scopes
-    (`subscriptions.contract_body`) is one of the user as well as a pasted token."""
+    (`_author_key`); `Unverifiable` with the code when it does not open. A subscription's body is checked against the
+    whole contract of its signed kind (`subscriptions.LoginForm.admits`): a device's login as well as a pasted
+    token."""
     header = record.get("header") if isinstance(record, dict) else None
     if not isinstance(header, dict) or header.get("owner") != account.user_id or header.get("kind") != kind:
         raise Unverifiable("header_invalid")
@@ -219,7 +228,7 @@ def opened_body(account: Account, kind: str, record: object) -> tuple[int, dict[
         body = parse_json(open_credential(ck, record, key))
     except CryptoError as error:
         raise Unverifiable(error.code) from None
-    if not isinstance(body, dict) or not (valid_body(kind, body) or (kind in BY_KIND and contract_body(body))):
+    if not isinstance(body, dict) or not (login_form(kind).admits(body) if kind in BY_KIND else valid_body(kind, body)):
         raise Unverifiable("params_invalid")
     return int(str(checked["version"])), header, body
 

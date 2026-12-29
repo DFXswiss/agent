@@ -194,7 +194,8 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert address == "gpt@example.com"
     row = hub.credentials[(account.id, "openai_subscription")]
     assert parse_json(open_credential(account.cred_keys[1], row["record"], account.identity.sig_public())) == login_body
-    # `credentials list` shows of the login its address, its kind and its expiry, never the token
+    # `credentials list` shows of the login its address, why that is not one of the token (which names none that can be
+    # read here), where it comes from and its expiry, never the token
     code, listing = tool.run("credentials", "list")
     assert code == 0, listing
     listed = {row["kind"]: row for row in listing["credentials"]}
@@ -203,9 +204,11 @@ def test_the_second_programs_credentials_are_records_under_ck(tool: Tool, hub: H
     assert login["status"] == "verified"
     assert set(login) - {"kind", "version", "epoch", "updated_at", "status", "author"} == {
         "email",
+        "address_fallback",
         "origin",
         "expires_at",
     }
+    assert (login["email"], login["origin"]) == ("gpt@example.com", "pasted_token")
     assert login["expires_at"] == "2026-12-31T12:00:00.000Z"
     assert STORED_TOKEN not in json.dumps(listing)
 

@@ -205,6 +205,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
     MAILBOX_KEYS,
     MAX_ORGS,
+    read_record,
     valid_mailbox,
     valid_program_subscription,
     valid_use,
@@ -301,6 +302,8 @@ class LoginForm:
     """Only a hub with the feature `multi_agent` on takes it."""
     plan: Callable[[dict[str, Any]], str | None]
     """The plan an opened login names, read only where this provider names it; None when it names none."""
+    admits: Callable[[dict[str, Any]], bool]
+    """Whether a body is exactly what the contract of this provider's records allows."""
 
 
 def _stored_plan(body: dict[str, Any]) -> str | None:
@@ -309,10 +312,21 @@ def _stored_plan(body: dict[str, Any]) -> str | None:
     return plan
 
 
+def _full_login(body: dict[str, Any]) -> bool:
+    return contract_body(body)
+
+
 LOGIN_FORMS = {
-    "claude": LoginForm("claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, _stored_plan),
+    "claude": LoginForm(
+        "claude.login", (LOGIN, PARALLEL_LOGIN, SCREEN_LOGIN), REVOKE_AT, False, _stored_plan, _full_login
+    ),
     "openai": LoginForm(
-        PROGRAM_LOGIN, (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN), PROGRAM_REVOKE_AT, True, plan_of
+        PROGRAM_LOGIN,
+        (PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN),
+        PROGRAM_REVOKE_AT,
+        True,
+        plan_of,
+        valid_program_subscription,
     ),
 }
 """The login of each provider family of the registry (`agent_runner.subscription_kinds`)."""
@@ -324,6 +338,14 @@ REQUESTED_KINDS = {LOGIN_FORMS[entry.family].request: entry.kind for entry in SU
 def login_form(kind: str) -> LoginForm:
     """The `LoginForm` of a record kind."""
     return LOGIN_FORMS[BY_KIND[kind].family]
+
+
+def own_login(account: Account, kind: str) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """`(stored record, its body)` of the user's primary login of `kind`, for a caller that only shows or judges it
+    (`credentials.read_record`, `devices`): the body only when the contract of the signed kind allows it, never that of
+    another kind."""
+    record, body = read_record(account, kind, devices=True)
+    return record, body if body is not None and login_form(kind).admits(body) else None
 
 
 OPTIONS = ("email", "account", "mailbox")
