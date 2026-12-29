@@ -430,7 +430,7 @@ Notes:
 | `REBUILD_S`, `MAX_AGE_S`, `PER_PASS` | `automerge/hubfacts.py` | 300 s, 600 s, 24 (5 before #2576) | Facts builds H-14 to H-56 |
 | `REBUILD_UNMERGEABLE_S`, `URGENT_PER_PASS`, `CONCURRENT` | `automerge/hubfacts.py` | 480 s, 24, 4 | Facts builds H-14 to H-56 (#2576) |
 | `FILE_PAGES`, `CHECK_PAGES`, `WORKFLOW_PAGES`, `PAGE` | `automerge/hubfacts.py` | 30, 10, 10, 100 | Page bounds of H-16, H-22, H-24 |
-| `COMPARE_FILES` | `automerge/hubfacts.py` | 300 | Entries of a comparison page that may be cut; only a pull of fewer files is taken from the comparison, H-16, H-33, H-46 (note 7) |
+| `COMPARE_FILES` | `automerge/hubfacts.py` | 300 | A comparison page this long may be cut; only fewer files are taken from it, H-16, H-33, H-46 (note 7) |
 | `STANDS_S`, `SETTLES_S`, `RECONCILED_S` | `automerge/standing.py` | 300 s, 10 s, 120 s | How long shared answers of a repository stand, and what proves a branch's tip (note 7) |
 | `PROJECTED_S`, `DRAFTS_MAX`, `PAGES_MAX` | `automerge/hubfacts.py`, `automerge/mirrored.py` | 2 s, 50, 20 | Wait for the projector, and the draft events and pages of a list taken from the mirror (note 7) |
 | `WHOLE_S`, `SEEN_MAX` | `automerge/unchanged.py` | 3600 s, 4096 | Longest time without a whole build, and the builds remembered (note 7) |
