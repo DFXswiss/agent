@@ -1,8 +1,8 @@
 // Who took part in a pull request (ADR-650): the rows of the hub under every held epoch opened with the workgroup key
 // and bound to their task and origin, links as entries, the tasks in order with their sessions and roles, reviews
-// numbered as the hub counts them, pushes after a review, the pages of the hub, cut lists, rows that do not verify, a pull request looked up
-// by its address, an older hub, and the `asked` record of "Fix conflicts" – against the core task world with real keys
-// and sealed bodies.
+// numbered as the hub counts them, pushes after a review, the pages of the hub, cut lists, rows that do not verify, a
+// pull request looked up by its address, an older hub, and the `asked` record of "Fix conflicts" – against the core
+// task world with real keys and sealed bodies.
 import { describe, expect, it } from 'vitest';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../../src/core/crypto/context';
 import { Secret } from '../../../src/core/crypto/secret';

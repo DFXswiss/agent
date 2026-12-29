@@ -36,8 +36,9 @@
 // Bounded as a calm page (C3): at most ten blockers of the decision as a plain list, each in words (`blockerWords`:
 // auto-merge's where the code is the same condition, else `records.decision.blocker.<code>`; not the merge requests'
 // `merge.reason.<code>`, which name other codes; an unknown code is named), and "Show all" to the page of all of them
-// (`RecordLists.tsx`); at most ten tasks, the rest on the sub-page of every link of the pull request (`…/all`, the shared full list of `PullDeepLinkScreen`), each task with the
-// compact to-do list whose whole list is the task's own sub-page (`TodoList`).
+// (`RecordLists.tsx`); at most ten tasks, the rest on the sub-page of every link of the pull request (`…/all`, the
+// shared full list of `PullDeepLinkScreen`), each task with the compact to-do list whose whole list is the task's own
+// sub-page (`TodoList`).
 import '../../core/i18n/lazy/pulls';
 import '../../core/i18n/lazy/records';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useState } from 'react';
@@ -350,9 +351,9 @@ function OrgRecords({
   );
 }
 
-/** The first blockers of the decision, one line each in words (a code may stand more than once in the stored order), and
- *  the way to all of them. The words are parts of a sentence, as auto-merge says them after its state, so a line begins
- *  with a capital by style. */
+/** The first blockers of the decision, one line each in words (a code may stand more than once in the stored order),
+ *  and the way to all of them. The words are parts of a sentence, as auto-merge says them after its state, so a line
+ *  begins with a capital by style. */
 function Blockers({
   org,
   pull,

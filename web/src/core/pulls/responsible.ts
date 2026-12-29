@@ -8,8 +8,8 @@
 //   named, so no task of it can be answered. It names no page: the responsible task may stand anywhere among those that
 //   took part, so the read decides over all of them and is no list on the page. Every link and row of an answer
 //   is opened and bound to its place (`openLink`, `openEntry`); one that does not verify is counted and left out.
-// - `lookupPull` serves "Who worked on a pull request?": the responsible task and person of that read, and beside it the
-//   ten tasks that worked on it last in the view's workgroup, a page of their own list (`readInvolvement`).
+// - `lookupPull` serves "Who worked on a pull request?": the responsible task and person of that read, and beside it
+//   the ten tasks that worked on it last in the view's workgroup, a page of their own list (`readInvolvement`).
 // - The responsible task: the one whose session created (or adopted) the pull request, else the task of a device's
 //   link, else of a person's link; every other task that took part follows. A pull request without such a task says so
 //   (`linked` false).

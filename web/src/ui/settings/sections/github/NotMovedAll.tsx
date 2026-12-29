@@ -1,5 +1,5 @@
-// Every workgroup the own GitHub connection is to be released to again after "Make primary" took the release off and could
-// not write it (ADR-636, `core/github/release.ts` `ReleaseNotMoved`): the list page
+// Every workgroup the own GitHub connection is to be released to again after "Make primary" took the release off and
+// could not write it (ADR-636, `core/github/release.ts` `ReleaseNotMoved`): the list page
 // `/settings/connections/github?list=release-again` below the page "Connections", whose notice names the first ten. The
 // store holds them until the next change of an account or a saved release; without them the page says that none waits.
 import '../../../../core/i18n/lazy/github';

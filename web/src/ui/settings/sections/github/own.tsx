@@ -283,7 +283,7 @@ function NotMovedRow({ item: wg }: RowProps<string>) {
   );
 }
 
-/** The first workgroups to release the connection to again (at most 50, `MAX_GITHUB_WGS`) and the way to all of them. */
+/** The first workgroups to release the connection to again (at most 50, `MAX_GITHUB_WGS`), the way to all. */
 function NotMoved({ notMoved }: { readonly notMoved: GithubNotMoved }) {
   const { t } = useI18n();
   return (

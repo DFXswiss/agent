@@ -1,19 +1,25 @@
 // U-WEB-ten-entries (the owner's rule of 2026-12-26): a list on a page that shows anything else as well has at most ten
 // entries and loads no more than these; one link with the hub's total leads to the page of the list; no control brings
 // further entries. This source test finds every place of `web/src` that does not keep the rule (`ten-entries/scan.ts`
-// says how), and there is none: the guard has no exceptions. What a page shows and asks the hub for is checked by the
-// volume suite (`e2e/volume/calm.ts`).
+// says how), and there is none. Two short tables beside the scan name what is no such place: reads whose entries no
+// list shows (`UNSHOWN`), and what a person has to see to the end before an act (`IN_PLACE`). What a page shows and
+// asks the hub for is checked by the volume suite (`e2e/volume/calm.ts`).
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { catalogTexts, moreKeys, NO_CONTROL, plain, saysMore } from '../../e2e/volume/more-controls.ts';
 import { readSource, WEB_DIR } from '../helpers';
+import index from '../../../contracts/api/INDEX.json';
 import {
   aliases,
   asksFor,
   attribute,
+  bareReads,
   constants,
+  definitions,
+  IN_PLACE,
   imports,
+  inPlace,
   LIST_PAGES,
   markupBounds,
   mayLimit,
@@ -22,6 +28,7 @@ import {
   places,
   silentReads,
   tags,
+  UNSHOWN,
 } from './ten-entries/scan.ts';
 
 const files = (dir: string): string[] =>
@@ -31,14 +38,35 @@ const files = (dir: string): string[] =>
     return /\.tsx?$/.test(path) ? [path] : [];
   });
 
+/** The routes whose request names a `limit`, their parameters written as `#`. */
+const pagedRoutes = (): ReadonlySet<string> =>
+  new Set(
+    index.endpoints
+      .filter(({ method, request }) => {
+        if (method !== 'GET' || request === null) return false;
+        const schema = JSON.parse(readSource(`../contracts/${request}`)) as { readonly properties?: object };
+        return 'limit' in (schema.properties ?? {});
+      })
+      .map(({ path }) => path.replace(/\{[^}]*\}/g, '#')),
+  );
+
 const line = ({ file, kind, what, count }: Place): string => `${file} | ${kind} | ${what} | ${count}`;
 
 describe('the rule of ten entries', () => {
   const sources = new Map(files('src').map((path) => [path, readSource(path)]));
 
   it('is kept everywhere', () => {
-    const found = places(sources, readSource('tests/scripts/list-markup.test.ts'), moreKeys(catalogTexts(WEB_DIR)));
+    const table = readSource('tests/scripts/list-markup.test.ts');
+    const found = places(sources, table, moreKeys(catalogTexts(WEB_DIR)), pagedRoutes());
     expect(found.map(line)).toEqual([]);
+  });
+
+  it('names in its two tables only what the client still has', () => {
+    const table = readSource('tests/scripts/list-markup.test.ts');
+    const found = places(sources, table, [], pagedRoutes(), new Set());
+    const reads = found.filter(({ kind }) => kind === 'unlimited').map(({ what }) => what);
+    expect(new Set(reads)).toEqual(new Set(Object.keys(UNSHOWN)));
+    expect(inPlace(sources).sort()).toEqual(Object.keys(IN_PLACE).sort());
   });
 
   it('holds for a preview that names no limit: both show ten then', () => {
@@ -221,6 +249,52 @@ describe('the scan', () => {
     expect(asksFor('const PAGE = 10;\nask({ limit: String(PAGE) }); ask({ limit: 5 });', all)).toBe(10);
     expect(asksFor('ask({ limit: UNKNOWN })', all)).toBe(0);
     expect(asksFor('no request', all)).toBe(0);
+  });
+
+  it('finds the reads of a paged route that name no limit, also through another read', () => {
+    const paged = new Set(['/v1/x', '/v1/x/#/y']);
+    const sources = new Map([
+      [
+        'src/core/x.ts',
+        [
+          "const PATH = '/v1/x';",
+          'const under = (id: string) => `/v1/x/${enc(id)}`;',
+          "const bare = () => client.request('GET', PATH);",
+          "const filtered = () => client.request('GET', `/v1/x/${enc(id)}/y${query}`);",
+          "const some = () => client.request('GET', `${PATH}?limit=10`);",
+          'export function all() {\n  return bare();\n}',
+          "const one = () => client.request('GET', `${PATH}/settings`);",
+          "const single = () => client.request('GET', under(id));",
+          "const put = () => client.request('PUT', PATH);",
+          "// const old = () => client.request('GET', PATH);",
+        ].join('\n'),
+      ],
+    ]);
+    const found = bareReads(sources, paged);
+    expect([...found].map(([file, names]) => [file, [...names]])).toEqual([
+      ['src/core/x.ts', ['bare', 'filtered', 'all']],
+    ]);
+    expect([...definitions('export const A = 1;\n// const B = 2;\nfunction c() {}').keys()]).toEqual(['A', 'c']);
+  });
+
+  it('finds a page that uses such a read, itself or through a hook, and a list paged where it stands', () => {
+    const sources = new Map([
+      ['src/core/x.ts', "export const load = () => client.request('GET', '/v1/x');"],
+      ['src/ui/useX.ts', "import { load } from '../core/x';"],
+      ['src/ui/hook.tsx', "import { useX } from './useX';\n<Overview />"],
+      ['src/ui/own.tsx', "import { load } from '../core/x';\n<Overview />"],
+      ['src/ui/list.tsx', "import { load } from '../core/x';\n<Overview /><FullListPage />"],
+      ['src/ui/lists/PlacePages.tsx', 'export function usePlacePages(items) {}'],
+      ['src/ui/dialog.tsx', '// usePlacePages(x)\nconst pages = usePlacePages(items);'],
+    ]);
+    const paged = new Set(['/v1/x']);
+    expect(places(sources, '', [], paged).map(line)).toEqual([
+      'src/ui/dialog.tsx | in-place | usePlacePages | 1',
+      'src/ui/hook.tsx | unlimited | src/core/x.ts | load | 1',
+      'src/ui/own.tsx | unlimited | src/core/x.ts | load | 1',
+    ]);
+    const known = new Set(['src/core/x.ts | load', 'src/ui/dialog.tsx']);
+    expect(places(sources, '', [], paged, known)).toEqual([]);
   });
 
   it('follows the imports of values', () => {

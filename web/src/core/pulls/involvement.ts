@@ -2,12 +2,12 @@
 // touched a pull request, with its roles and times, for "Who worked on it" of a row of the "Pull requests" views and
 // for a pull request looked up by its address (also one without a link).
 //
-// - `readInvolvement`: one page of the tasks, `GET /v1/me/pr-involvement?at=…&limit=10` with the tag of the pull request
-//   under every epoch of the workgroup the browser holds (LISTS-TOOK-PART; a link whose body does not open, and one
-//   named by its place alone, is read under its own epoch and tag only), so a task under several epochs is one entry and
-//   counts once. The tasks stand in the hub's order, the one that took part last first, with the hub's total (null: more
-//   than it counts) and `next`, the `before` of the page after it. Every row is opened with the workgroup key of the
-//   epoch, bound to the row's workgroup, epoch, tag, task and origin (`device:<session>` or, for `asked`,
+// - `readInvolvement`: one page of the tasks, `GET /v1/me/pr-involvement?at=…&limit=10` with the tag of the pull
+//   request under every epoch of the workgroup the browser holds (LISTS-TOOK-PART; a link whose body does not open, and
+//   one named by its place alone, is read under its own epoch and tag only), so a task under several epochs is one
+//   entry and counts once. The tasks stand in the hub's order, the one that took part last first, with the hub's total
+//   (null: more than it counts) and `next`, the `before` of the page after it. Every row is opened with the workgroup
+//   key of the epoch, bound to the row's workgroup, epoch, tag, task and origin (`device:<session>` or, for `asked`,
 //   `user:<person>`) with its tag recomputed (`openPrLink`): a row that does not open or does not fit the row shape is
 //   left out and counted (`unverified`). A link is an entry of its task too, on the page that task stands on
 //   (`openLink`; one whose body does not open is left out and counted like a row): a person's link `linked`, a device's
@@ -15,12 +15,12 @@
 //   says so. An older hub without the route answers `404` (`older`); any other failure is thrown. `truncated`: the hub
 //   left out rows or sessions of a task of the page. The answer covers the workgroup `wg` only; the tool's `pr show`
 //   reads every workgroup the person may read.
-// - Each task comes with its roles, the people who asked it and the sessions the hub names for it (main sessions and the
-//   subagents under them) with the roles of that session; entries of no listed session (a person's) are `unplaced`. A
-//   page does not hold every review, so the hub says what follows from all of them: a review carries the number of its
-//   reviewing session within the task (`review`: a session's verdict and its A38 comment are one review), and a push
-//   later than the first review of the pull request is marked (`afterReview`; only the order is known).
-//   The commits of a push are read in the tool (`pr show`); the task's operations show them in the browser.
+// - Each task comes with its roles, the people who asked it and the sessions the hub names for it (main sessions and
+//   the subagents under them) with the roles of that session; entries of no listed session (a person's) are `unplaced`.
+//   A page does not hold every review, so the hub says what follows from all of them: a review carries the number of
+//   its reviewing session within the task (`review`: a session's verdict and its A38 comment are one review), and a
+//   push later than the first review of the pull request is marked (`afterReview`; only the order is known). The
+//   commits of a push are read in the tool (`pr show`); the task's operations show them in the browser.
 // - `recordAsk`: the `asked` row of "Fix conflicts" (`fix.ts`), like `pr fix-conflicts` of the tool.
 import { openPrLink, prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../crypto/context';
 import type { Secret } from '../crypto/secret';

@@ -83,8 +83,8 @@ async function writeRelease(context: RequestsContext, wgs: readonly string[]): P
   if (!(await releaseOnce(context, release)) && !(await releaseOnce(context, release))) refuse('version_conflict');
 }
 
-/** Releases the own GitHub connection to exactly the workgroups `wgs` (none: to no workgroup); module comment. A release
- *  a change of the primary account left off is settled with it. */
+/** Releases the own GitHub connection to exactly the workgroups `wgs` (none: to no workgroup); module comment. A
+ *  release a change of the primary account left off is settled with it. */
 export async function releaseGithub(context: RequestsContext, wgs: readonly string[]): Promise<void> {
   const generation = context.store.generation;
   await writeRelease(context, wgs);
