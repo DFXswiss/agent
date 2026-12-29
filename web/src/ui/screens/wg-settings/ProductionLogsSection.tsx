@@ -7,6 +7,7 @@ import '../../../core/i18n/lazy/wg-settings';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
 import { Info, InfoRow } from '../../calm/Info';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { ListFailed } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
 import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import { queryAttributes, queryKey, QueryRow, useProductionLogs, useWhen } from './logs';
@@ -26,7 +27,7 @@ export function ProductionLogsSection({
   const { t, error } = useI18n();
   const id = useId();
   const when = useWhen();
-  const { list, release, busy, toggle, code } = useProductionLogs(wg, OVERVIEW_LIMIT);
+  const { list, release, busy, toggle, failed } = useProductionLogs(wg, OVERVIEW_LIMIT);
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.logs" aria-labelledby={`${id}-title`}>
       <InfoRow
@@ -40,11 +41,12 @@ export function ProductionLogsSection({
           {t('wg-settings.logs.title')}
         </h2>
       </InfoRow>
-      {code !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.logs.failed">
-          {error(code).title}
+      {failed !== null && (
+        <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.logs.toggle.failed">
+          {error(failed).title}
         </p>
       )}
+      <ListFailed code={list.code} reload={list.reload} testId="wg-settings.logs.failed" />
       {release !== null && (
         <>
           <p data-testid="wg-settings.logs.state">

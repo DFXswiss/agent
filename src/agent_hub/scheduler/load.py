@@ -107,7 +107,7 @@ alone (`held`, in `inputs` and in `agent_hub.scheduler.reschedule`).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -456,29 +456,48 @@ def structural_sql(*, run: bool = False) -> str:
     )
 
 
-def other_structural_sql() -> str:
-    """The statement of `other_structural`: named parameters `wg`, `device` and `features`. One probe of the
-    workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`, `structural_sql`), stopped
-    at the first device found (`EXISTS`) that announced every one of `features`."""
+def other_structural_sql(*, among: bool = False) -> str:
+    """The statement of `other_structural`: named parameters `wg`, `device` and `features`, with `among` also `among`.
+    One probe of the workgroup's assignments with the joins and conditions of `candidates_sql` (`ASSIGNED`,
+    `structural_sql`), stopped at the first device found (`EXISTS`) that announced every one of `features`."""
     return (
         "SELECT EXISTS (SELECT 1"
         + ASSIGNED
         + " WHERE a.wg_id = %(wg)s AND a.unassigned_seq IS NULL AND a.device_id <> %(device)s"
-        " AND d.features @> %(features)s::text[]" + structural_sql() + ")"
+        + (" AND a.device_id = ANY(%(among)s::uuid[])" if among else "")
+        + " AND d.features @> %(features)s::text[]"
+        + structural_sql()
+        + ")"
     )
 
 
-def other_structural(connection: Connection, wg_id: UUID | str, device_id: UUID | str, features: Iterable[str]) -> bool:
+def other_structural(
+    connection: Connection,
+    wg_id: UUID | str,
+    device_id: UUID | str,
+    features: Iterable[str],
+    among: Collection[str] | None = None,
+) -> bool:
     """Whether the workgroup has a device other than `device_id` that announced every one of `features` - the protocol
     feature the child needs, the runtime of the program its task is pinned to (`runtime_of`) and of its own program, as
     `with_runtime` and `inputs` ask them - and that the conditions of `candidates` that do not depend on the moment let
     through (`structural_sql`): it may be offline, closed for new sessions, stale, below the minimum runner version,
     without keys or full now and still take work once that passes, while a device those conditions leave out never does
     (a class that does not offer the workgroup's session VM size, a central certificate, a self-joined device without
-    platform access, a device that does not run the program). One statement (`other_structural_sql`)."""
-    params = {"wg": wg_id, "device": device_id, "features": list(features)}
-    row = connection.execute(other_structural_sql(), params).fetchone()
+    platform access, a device that does not run the program). `among`: only one of these devices counts, those that
+    open an access of the child (`agent_hub.agents.combinations.Combination.devices`; None: every one). One statement
+    (`other_structural_sql`)."""
+    params: dict[str, Any] = {"wg": wg_id, "device": device_id, "features": list(features)}
+    if among is not None:
+        params["among"] = sorted(among)
+    row = connection.execute(other_structural_sql(among=among is not None), params).fetchone()
     return bool(row is not None and row[0])
+
+
+def among(found: list[Candidate], devices: Collection[str] | None) -> list[Candidate]:
+    """The candidates among `devices`, those that open an access of the child
+    (`agent_hub.agents.combinations.Combination.devices`); all of them for None."""
+    return found if devices is None else [item for item in found if item.device_id in devices]
 
 
 def current_sql(*, run: bool = False) -> str:

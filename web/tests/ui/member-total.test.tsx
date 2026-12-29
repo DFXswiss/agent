@@ -31,11 +31,17 @@ describe('the number of the members', () => {
     await waitFor(() => expect(t.result.current).toBe(13));
   });
 
-  it('is unknown past the bound of the count, for a malformed answer and after a failed read', async () => {
+  it('keeps the number past the bound of the count, which the link says as "more than"', async () => {
+    const t = setup(() => ({ total: 10_001, admins: null, members: null }));
+    t.rerender({ listed: 11 });
+    await waitFor(() => expect(t.result.current).toBe(10_001));
+  });
+
+  it('is unknown for a malformed answer and after a failed read', async () => {
     const failed = () => {
       throw new HubError('forbidden', 403);
     };
-    for (const answer of [() => ({ total: 10_001, admins: null, members: null }), () => null, failed]) {
+    for (const answer of [() => null, failed]) {
       const t = setup(answer);
       t.rerender({ listed: 11 });
       await waitFor(() => expect(t.request).toHaveBeenCalledTimes(1));

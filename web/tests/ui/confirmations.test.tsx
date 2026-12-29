@@ -406,8 +406,12 @@ describe('the confirmations section', () => {
     fireEvent.click(await screen.findByTestId('confirmations.decline'));
     expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.error('conflict').title);
     cleanup();
-    mountSection({ 'GET /v1/me/step-confirmations': new HubError('unavailable', 503) });
-    expect(await screen.findByTestId('confirmations.notice')).toHaveTextContent(EN.error('unavailable').title);
+    const calls = mountSection({ 'GET /v1/me/step-confirmations': new HubError('unavailable', 503) });
+    expect(await screen.findByTestId('confirmations.failed')).toHaveTextContent(EN.error('unavailable').title);
+    const reads = () => calls.filter(([method]) => method === 'GET').length;
+    const before = reads();
+    fireEvent.click(screen.getByTestId('confirmations.failed.retry'));
+    await waitFor(() => expect(reads()).toBeGreaterThan(before));
   });
 });
 

@@ -101,8 +101,7 @@ from agent_hub.handling import settings as handling_settings
 from agent_hub.models import access, candidate_rows, limits, quotas
 from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import load, settings
-from agent_hub.subscriptions import shared
-from agent_hub.subscriptions.accounts import own_duplicate
+from agent_hub.subscriptions import opening, shared
 from agent_hub.subscriptions.store import readings_for, readings_of
 from agent_hub.subscriptions.verdict import VERIFIED, of_records
 from agent_hub.usage import binding
@@ -255,10 +254,14 @@ class Access:
     private one is served for (ADR-1907)."""
     pooled: frozenset[str] = frozenset()
     """Those that have it through the operator's pool (`shared.Release.pooled`): it serves a platform device alone."""
+    yields: frozenset[str] = frozenset()
+    """The devices on which an own login gives way to another record of its account (`opening.yields_on`)."""
 
     def runs_on(self, device: Device) -> bool:
-        """The device runs the program and takes this record's kind; whether it opens it is `Seen.opened`'s."""
-        return self.program in device.programs and (self.needs is None or self.needs in device.opens)
+        """The device runs the program, takes this record's kind and does not pass it over; whether it opens it is
+        `Seen.opened`'s."""
+        takes = (self.needs is None or self.needs in device.opens) and device.id not in self.yields
+        return self.program in device.programs and takes
 
 
 @dataclass(frozen=True)
@@ -703,7 +706,7 @@ def _subscription(connection: Connection, asked: Asked, facts: Facts, own: Mappi
     organization's are read only when the crossing rules let them serve the owner."""
     _in_turn(connection, asked)
     models = _models(connection, asked, facts)
-    held = _own(connection, asked, own, opens=_opening(given.seen.devices))
+    held = _own(connection, asked, own, given.seen)
     drafts = _judged(connection, asked, held, given.seen, models)
     mine = _ranked(connection, asked, drafts, models)
     # an own subscription that is refused or needs a login is none the owner has (`access.walk`)
@@ -745,22 +748,23 @@ def _best(judged: Iterable[Judged]) -> Judged | None:
     return None if chosen is None else of[chosen.key]
 
 
-def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], *, opens: Collection[str]) -> list[Access]:
-    """The creator's own subscriptions; one whose account is a subscription of an organization of theirs serves from
-    there, of either program, as the walk of the access decision asks it (`accounts.own_duplicate`; `opens` as
-    there)."""
-    held = {
-        program: record
-        for program, record in own.items()
-        if not own_duplicate(connection, asked.user, KEY_FAMILY[program], opens=opens)
-    }
-    asks = [(record, asked.user, SUBSCRIPTIONS[program], True) for program, record in held.items()]
+def _own(connection: Connection, asked: Asked, own: Mapping[str, UUID], seen: Seen) -> list[Access]:
+    """The creator's own subscriptions. One whose account is a subscription of an organization of theirs gives way on
+    the devices that open that one, of either program, as in the walk of the access decision (`opening.yields_on`); it
+    is left out only when no other device runs it."""
+    held = []
+    for program, record in own.items():
+        family = KEY_FAMILY[program]
+        runs = [device.id for device in seen.devices if program in device.programs]
+        yields = opening.yields_on(
+            connection, asked.user, family, runs, lambda: platform_state(connection, asked.root_key)
+        )
+        item = Access(program, limits.own_key(asked.user, family), asked.user, record, None, own=True, yields=yields)
+        if not yields or seen.on(item):
+            held.append(item)
+    asks = [(item.record, asked.user, SUBSCRIPTIONS[item.program], True) for item in held]
     readings = readings_for(connection, asks)
-    keys = {program: limits.own_key(asked.user, KEY_FAMILY[program]) for program in held}
-    return [
-        Access(program, keys[program], asked.user, record, readings.get(record), own=True)
-        for program, record in held.items()
-    ]
+    return [replace(item, reading=readings.get(item.record)) for item in held]
 
 
 def _organization(

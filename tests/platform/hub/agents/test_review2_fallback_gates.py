@@ -282,7 +282,7 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     own subscription, the organization's where the crossing rules allow it, the owner's API key. It falls back for
     `quota` only when a subscription is there that could serve later, for `credential` when none is."""
     from agent_hub.models import access, limits  # noqa: PLC0415
-    from agent_hub.subscriptions import accounts, shared  # noqa: PLC0415
+    from agent_hub.subscriptions import opening, shared  # noqa: PLC0415
 
     org, owner, record, task = UUID(int=11), UUID(int=12), UUID(int=13), UUID(int=14)
     asked: list[Any] = []
@@ -302,7 +302,9 @@ def test_the_reviewers_access_follows_the_access_walk(  # noqa: PLR0917 - the pa
     monkeypatch.setattr(limits, "active", lambda *_: {})
     monkeypatch.setattr(shared, "org_further", lambda *_: ())
     _opening(monkeypatch)  # no device opens a further or a released record
-    monkeypatch.setattr(accounts, "own_duplicate", lambda *_, opens, **_named: bool(opens))
+    monkeypatch.setattr(opening, "yields_in", lambda *_: opening.Yields())  # the own login is no duplicate
+    monkeypatch.setattr(opening, "of_org", lambda *_: [])
+    monkeypatch.setattr(opening, "serving", lambda *_: None)
     monkeypatch.setattr(review_child, "_verified", lambda _connection, held, _kind: held)
     monkeypatch.setattr(review2_fallback, "judged", judged)
     monkeypatch.setattr(review2_fallback, "quota_used_up", lambda *_, **_named: "own" in used_up.split())

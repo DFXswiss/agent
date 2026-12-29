@@ -11,8 +11,11 @@
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { isAnalysis } from '../../../core/analysis/analysis';
+import { formatNumber } from '../../../core/i18n';
 import '../../../core/i18n/lazy/analysis';
+import '../../../core/i18n/lazy/calm';
 import '../../../core/i18n/lazy/operations';
+import { LINKS_COUNTED } from '../../../core/pulls/links';
 import { queryKey, taskPreview } from '../../../core/pulls/queries';
 import { linkList, listKey } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
@@ -88,7 +91,7 @@ export function TaskSubLine({
   readonly renamed?: boolean;
 }) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   // the list the tab reads (its newest ten with the number of all), before the tab was open the one of the start page
   const preview = queryKey(row.wg_id, taskPreview(row.task_id));
   const opened = useStore((state) => state.pulls.lists[preview] !== undefined, app.store);
@@ -103,7 +106,10 @@ export function TaskSubLine({
   const tab = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=pulls`;
   // three fixed places, the rest counted (module comment)
   const [first, second, third] = pulls;
-  const rest = Math.max(0, (glance === null ? (list.total ?? pulls.length) : pulls.length) - SHOWN_PULLS);
+  const total = glance === null ? (list.total ?? pulls.length) : pulls.length;
+  const rest = Math.max(0, Math.min(total, LINKS_COUNTED) - SHOWN_PULLS);
+  // past the bound of the hub's count nobody knows the number: "more than", never the hub's sign for it as a number
+  const over = total > LINKS_COUNTED ? t('calm.list.over', { count: formatNumber(rest, locale) }) : null;
   return (
     <p
       className="flex min-w-0 flex-wrap items-center gap-x-2 text-sm text-gray-600 [overflow-wrap:anywhere]"
@@ -120,10 +126,10 @@ export function TaskSubLine({
         <Link
           className={LINK}
           to={tab}
-          aria-label={t('task.head.pulls.more', { count: rest })}
+          aria-label={t('task.head.pulls.more', { count: over ?? rest })}
           data-testid="task.subline.more"
         >
-          <span className="font-mono text-xs">{`+${rest}`}</span>
+          <span className="font-mono text-xs">{over ?? `+${rest}`}</span>
         </Link>
       )}
       {none && <span data-testid="task.subline.none">{t('task.head.pulls.none')}</span>}

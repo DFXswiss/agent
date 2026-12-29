@@ -266,7 +266,7 @@ def test_a_member_without_an_own_record_may_choose_the_organizations_subscriptio
 
 @pytest.mark.parametrize("kind", ["claude_subscription", "openai_subscription"])
 def test_an_own_login_of_an_account_the_organization_holds_offers_nothing_of_its_own(keys: Keys, kind: str) -> None:
-    """The rule of the walk in the picker, for either program (`accounts.own_duplicate`): such a login is no own access.
+    """The rule of the walk in the picker, for either program (`opening.yields_in`): such a login is no own access.
     It offers nothing itself, and the organization's subscription of the account is offered without the setting to
     cross; one of another account keeps the organization's away."""
     from tests.platform.hub.models.test_access import _account, org_credential, org_further  # noqa: PLC0415 - as above

@@ -11,6 +11,7 @@ import type { ComponentType, ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { type AddressChanges, addressWith } from '../../core/calm/query';
 import { formatNumber } from '../../core/i18n';
+import { COUNTED_MAX } from '../../core/org/pages';
 import { useI18n } from '../i18n';
 import type { RowAttributes, RowProps } from '../lists/WindowedList';
 import { Metric } from '../screens/monitoring/parts';
@@ -49,8 +50,8 @@ export interface OverviewProps {
    *  page of the hub may end before the rows asked for. Null or absent: the hub's answer has no total; the link then
    *  stands without a number (C3). */
   readonly total?: number | null;
-  /** The most entries the hub counts exactly. A total above it is no number of the list: the link says "more than" this
-   *  bound (C3). Absent: the hub counts every entry. */
+  /** The most entries the hub counts exactly (default `COUNTED_MAX`, 10,000). A total above it is no number of the list:
+   *  the link says "more than" this bound (C3). */
   readonly bound?: number;
   readonly more?: boolean;
   /** The entries the list shows here, at most `OVERVIEW_LIMIT`. */
@@ -75,8 +76,8 @@ const LINK = 'inline-flex min-h-11 items-center self-start text-sm text-blue-800
 export function Overview(props: OverviewProps) {
   const { figures = [], total = null, limit = OVERVIEW_LIMIT, allTo, remainder, testId = 'calm.overview' } = props;
   const { t, locale } = useI18n();
-  const { bound } = props;
-  const over = total !== null && bound !== undefined && total > bound;
+  const { bound = COUNTED_MAX } = props;
+  const over = total !== null && total > bound;
   const whole = allTo !== undefined && (props.more === true || (total !== null && total > limit));
   return (
     <section className="flex min-w-0 flex-col gap-4" data-testid={props.inner === true ? undefined : testId}>

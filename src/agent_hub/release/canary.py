@@ -275,14 +275,14 @@ def access(connection: Connection, config: HubConfig, user: UUID, *, org: UUID, 
         walk = reach.Walk(pinned.kind, pinned)
     else:
         walk = reach.walked(connection, None, user)
+    platform = platform_state(connection, config.platform_root_key) if walk.reaches() else None
     if walk.reaches():
-        platform = platform_state(connection, config.platform_root_key)
         if reach.subscriptions(connection, org, user, walk, now=now, private=admin_on, platform=platform).owners():
             return True
     elif walk.kind == combinations.API_KEY:
         kind = reach.OWN_API_KEY if walk.program is None else walk.program.credential_kind
         return connection.execute(OWN_KEY, (user, kind)).fetchone() is not None
-    if walk.kind == reach.AUTO and reach.paid_barred(connection, user, walk):
+    if walk.kind == reach.AUTO and reach.paid_barred(connection, user, walk, org, lambda: platform):
         return False
     return walk.kind in (reach.AUTO, combinations.PLATFORM) and not credit.exhausted(connection, org, now)
 

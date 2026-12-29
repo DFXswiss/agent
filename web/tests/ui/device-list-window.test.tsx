@@ -2,7 +2,7 @@
 // the pages the hub reads on scroll, the retired devices of an admin, the open device invitations, their orders over the
 // whole list, and every VM on one device (`/o/:org/devices/:device/vms`); and the detail of a device, at most ten
 // entries of each opened level with one link to that list.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { DeviceNode, MonitoredSession, VmNode } from '../../src/core/monitoring/overview';
 import { pageTotal } from '../../src/core/org/pages';
@@ -174,6 +174,23 @@ describe('the open device invitations', () => {
 });
 
 describe('one device', () => {
+  it("asks for no whole list on an admin's page of a device; the full list labels the unnamed devices", async () => {
+    const { w, dev1 } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubDevice(dev1)], next_before: null }));
+    const { router } = mount(w, dev1);
+    expect(await screen.findByTestId('devices.device')).toBeInTheDocument();
+    const profiles = () => w.client.of(`GET /v1/scopes/${w.org}/events`).length;
+    await waitFor(() => expect(profiles()).toBeGreaterThan(0));
+    // time for a further read to start
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    const one = `/v1/orgs/${w.org}/devices?device=${dev1}&limit=1`;
+    expect(new Set(targets(w, 'devices'))).toEqual(new Set([one]));
+    await act(async () => router.navigate(`/o/${w.org}/devices/all`));
+    // the list's own read and the one of the labelling job
+    const every = `/v1/orgs/${w.org}/devices?limit=200`;
+    await waitFor(() => expect(targets(w, 'devices').filter((target) => target === every)).toHaveLength(2));
+  });
+
   it('asks the hub for that device alone, however many are newer', async () => {
     const { w, dev1, dev2 } = await world('bob');
     w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) =>
@@ -272,10 +289,11 @@ describe('the detail beside the page', () => {
 });
 
 describe('the total of a page', () => {
-  it('is the number of the hub, and none past the bound of its count or in another form', () => {
+  it('is the number of the hub, also the one past the bound of its count, and none in another form', () => {
     const total = (value: unknown) => pageTotal({ total: value });
     expect(total(0)).toEqual({ total: 0 });
     expect(total(10_000)).toEqual({ total: 10_000 });
-    for (const other of [undefined, null, 10_001, -1, 1.5, '12']) expect(total(other)).toEqual({});
+    expect(total(10_001)).toEqual({ total: 10_001 });
+    for (const other of [undefined, null, -1, 1.5, '12']) expect(total(other)).toEqual({});
   });
 });

@@ -1968,6 +1968,21 @@ describe('moving a subscription', () => {
     expect(owner(SEAT)).toBe('me');
   });
 
+  it('says that an older hub did not take whom it serves, until the user closes that', async () => {
+    const { fail, owner } = await page();
+    const seat = await act(SEAT, 'move');
+    // it knows neither `expected_sig` nor `use`
+    const unknown = () => new HubError('request_invalid', 400, { pointers: [''] });
+    fail.item = [unknown(), unknown()];
+    fireEvent.click(seat.getByTestId('submove.yes'));
+    expect(await screen.findByTestId('submove.use-not-taken')).toHaveTextContent('did not take whom it serves');
+    expect(screen.queryByTestId('submove.not-compared')).toBeNull();
+    expect(owner(SEAT)).toBe('org');
+    fireEvent.click(screen.getByTestId('submove.close'));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE]));
+    expect(screen.queryByTestId('submove')).toBeNull();
+  });
+
   it('follows a move with `onChanged` where the caller has one list', async () => {
     const w = await manageWorld();
     await fill(w);

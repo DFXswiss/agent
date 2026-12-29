@@ -90,7 +90,7 @@
   "column.actions": "Aktionen",
   "count.open": "offen",
   "count.waiting": "wartend",
-  "count.running": "laufend",
+  "count.running": "laufende Agenten",
   "empty": "Noch keine Mitglieder.",
   "ungrant.item": "Zugriff auf {wg} entfernen",
   "invites.sort.newest": "Neueste zuerst",

@@ -129,13 +129,11 @@ describe("one person's page", () => {
         personTask(TASK_A, 41, true, 'working'),
         personTask(TASK_B, 42, false),
         personTask(task(1), 43, true, 'odd'),
-        personTask(task(2), 44, true, 'idle'),
-        personTask(task(3), 45, true, 'scheduling'),
       ]),
     );
-    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(5));
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(3));
     expect(targets()[0]!.startsWith(`/v1/orgs/${ORG}/costs/people/${ADA}?`)).toBe(true);
-    expect(paramsOf(targets()[0]!)).toMatchObject({ period: '7d', limit: '10' });
+    expect(paramsOf(targets()[0]!)).toMatchObject({ period: '7d', limit: '3' });
     expect(screen.getByTestId('costs.person.page.title')).toHaveTextContent('Costs of Ada Lovelace');
     expect(screen.getByTestId('costs.person.page.back')).toHaveAttribute('href', `${COSTS}?period=7d`);
     expect(screen.getByTestId('costs.real.value')).toHaveTextContent('$1.00');
@@ -180,25 +178,25 @@ describe("one person's page", () => {
     expect(within(rows[1]!).queryByTestId('costs.task.state')).toBeNull();
     // a state this client has no word for is left out
     expect(within(rows[2]!).queryByTestId('costs.task.state')).toBeNull();
-    // the task list's words: idle is "Idle", scheduling is "Waiting"
-    expect(within(rows[3]!).getByTestId('costs.task.state')).toHaveTextContent('Idle');
-    expect(within(rows[4]!).getByTestId('costs.task.state')).toHaveTextContent('Waiting');
   });
 
-  it('writes the task states in German as the task list does', async () => {
+  it.each([
+    ['en', ['Idle', 'Waiting']],
+    ['de', ['Bereit', 'Wartet']],
+  ] as const)('writes the task states as the task list does (%s)', async (locale, words) => {
     open(
       `${COSTS}/people/${ADA}`,
       () => personAnswer(ADA, [personTask(TASK_A, 41, true, 'idle'), personTask(task(1), 42, true, 'scheduling')]),
-      'de',
+      locale,
     );
     await waitFor(() => expect(screen.getAllByTestId('costs.task.state')).toHaveLength(2));
-    expect(screen.getAllByTestId('costs.task.state').map((item) => item.textContent)).toEqual(['Bereit', 'Wartet']);
+    expect(screen.getAllByTestId('costs.task.state').map((item) => item.textContent)).toEqual(words);
   });
 
-  it('shows the first ten tasks beside the figures, in the hub order, with "Show all {n}" to all of them', async () => {
+  it('shows the first three tasks beside the figures, in the hub order, with "Show all {n}" to all of them', async () => {
     const ten = Array.from({ length: 11 }, (_, index) => personTask(task(index), 100 - index, true));
     open(`${COSTS}/people/${ADA}?period=7d`, () => personAnswer(ADA, ten));
-    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(10));
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(3));
     // the hub counts 12 tasks: the number is the hub's, and no head orders a part of the list
     const all = screen.getByTestId('costs.person.tasks.overview.show-all');
     expect(all).toHaveTextContent('Show all 12');
@@ -214,7 +212,7 @@ describe("one person's page", () => {
     );
   });
 
-  it('orders by its heads while the ten are the whole list, leads to its search, and shows zeros for a person without costs', async () => {
+  it('orders by its heads while the first rows are the whole list, leads to its search, and shows zeros for a person without costs', async () => {
     const two = personAnswer(ADA, [personTask(TASK_A, 1, true), personTask(TASK_B, 2, true)]);
     open(`${COSTS}/people/${ADA}`, () => ({ ...two, totals: { ...(two.totals as object), tasks: 2 } }));
     await waitFor(() => expect(screen.getAllByTestId('costs.person.tasks.list.sort').length).toBeGreaterThan(0));

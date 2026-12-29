@@ -1483,12 +1483,20 @@ def test_an_older_runner_gets_no_login_of_a_named_subscription(desk: Any) -> Non
     _refused(refused, 409, "peer_outdated")
     assert refused.json()["detail"] == {"devices": [device.id]}
     assert _ask(studio, studio.scene.admin, None)[1].status_code == 200
-    # the runner before `model.program_personal` keeps an organization's records by ID and a person's primary one alone
+    # the runner before `model.program_personal` keeps an organization's records by ID, and ends every login of a person
+    # that names a record, also the primary one, `upstream_error`: it gets only the one without an ID
     _announce(studio, device, PROGRAM_RECORDS)
     own = _own(studio, studio.scene.admin)
     assert _ask(studio, studio.scene.admin, str(uuid7()))[1].status_code == 200
-    assert _ask(studio, studio.scene.admin, own, org=False)[1].status_code == 200
-    _refused(_ask(studio, studio.scene.admin, str(uuid7()), org=False)[1], 409, "peer_outdated")
+    for slot in (own, str(uuid7())):
+        refused = _ask(studio, studio.scene.admin, slot, org=False)[1]
+        _refused(refused, 409, "peer_outdated")
+        assert refused.json()["detail"] == {"devices": [device.id]}
+    assert _ask(studio, studio.scene.admin, None, org=False)[1].status_code == 200
+    # the runner of today takes both
+    _announce(studio, device)
+    for slot in (own, str(uuid7())):
+        assert _ask(studio, studio.scene.admin, slot, org=False)[1].status_code == 200
 
 
 def _personal_write(studio: Studio, record: Json, expected: int, request_id: str | None) -> Any:
