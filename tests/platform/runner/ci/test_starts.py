@@ -227,6 +227,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
         "automatic": [],
         "reruns": [],
         "session_reruns": [],
+        "past_review": [],
         "action": False,
     }
     clock[0] = OFF_S - 1
@@ -235,6 +236,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
         "automatic": [],
         "reruns": [],
         "session_reruns": [],
+        "past_review": [],
         "action": False,
     }
     clock[0] = OFF_S
@@ -244,6 +246,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
         "automatic": [],
         "reruns": [],
         "session_reruns": [],
+        "past_review": [],
         "action": True,
     }
     clock[0] = OFF_S + 1  # the way back: the hub answers `404` again
@@ -252,6 +255,7 @@ def test_the_area_relays_whether_the_hub_offers_the_start_action() -> None:
         "automatic": [],
         "reruns": [],
         "session_reruns": [],
+        "past_review": [],
         "action": False,
     }
 
@@ -268,6 +272,7 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
         "automatic": [],
         "reruns": [],
         "session_reruns": [],
+        "past_review": [],
         "action": False,
     }
     clock[0] = 1.0  # the activation: the hub offers the starts from now on
@@ -277,6 +282,7 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
         "automatic": [],
         "reruns": [],
         "session_reruns": [],
+        "past_review": [],
         "action": False,
     }
     assert len(hub.calls) == 1  # the plain read rests
@@ -285,6 +291,7 @@ def test_a_fresh_read_asks_the_hub_while_the_read_rests() -> None:
         "automatic": [],
         "reruns": [],
         "session_reruns": [],
+        "past_review": [],
         "action": True,
     }
     assert len(hub.calls) == 2
@@ -367,3 +374,22 @@ def test_the_reruns_are_relayed_apart_with_their_workgroup() -> None:
     assert len(asyncio.run(area.handle("starts", {}))["session_reruns"]) == STARTS_MAX - 2
     none = asyncio.run(area.handle("starts", {}))
     assert (none["reruns"], none["session_reruns"]) == ([], [])
+
+
+def test_the_starts_past_the_review_rule_are_relayed_apart() -> None:
+    """ADR-4405: an admin's start stands in the form of a start in a list of its own, after the others and within the
+    same bound of `STARTS_MAX`; a hub from before the list sends none."""
+    hub, clock = FakeHub(), [0.0]
+    starts = _starts(hub, clock)
+    area = Area(workvms=None, enqueue_audit=None, log=[].append, starts=starts)  # type: ignore[arg-type]
+    past = {**ITEM, "id": START[:-1] + "5"}
+    hub.answers = [
+        {"starts": [ITEM], "automatic": [], "past_review": [past, {**past, "head_sha": "nope"}], "cut": False},
+        {"starts": [ITEM], "automatic": [], "past_review": [past] * 30, "cut": True},
+        {"starts": [ITEM], "automatic": [], "cut": False},
+    ]
+    found = asyncio.run(area.handle("starts", {}))
+    assert [start["id"] for start in found["starts"]] == [START]
+    assert [start["id"] for start in found["past_review"]] == [past["id"]]
+    assert len(asyncio.run(area.handle("starts", {}))["past_review"]) == STARTS_MAX - 1
+    assert asyncio.run(area.handle("starts", {}))["past_review"] == []

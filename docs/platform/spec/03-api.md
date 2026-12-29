@@ -824,19 +824,23 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Since ADR-1821 a request into `main` of `dfxswiss/agent` is refused `403 forbidden` reason `release_approval_required`, whoever asks and whatever grant they hold: only its release approval orders it (next endpoint).
     What holds a person here holds only the hub's own merge: with their own GitHub account they merge as on github.com (`POST /v1/orgs/{org}/person-acts`, ADR-3726).
 - Endpoint: `GET /v1/workgroups/{wg}/ci-starts?repo=&number=&before=&limit=` / `POST /v1/workgroups/{wg}/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; only while the switch `ci_start_action` is on)**
-  - Right: wg:read / wg:write
-  - Request → Response: → `{starts:[ci_start], cut, total}` (a page of the pull request, newest first, `limit` 1 to 50, 20 without it; `before` a start of the page before, the next page ends before it; another value of either `400 request_invalid`; `total` the starts of every page, at most 10,001, which means more than 10,000) / `{repo, number, head_sha, checks, rerun?}` → `ci_start`.
-    `ci_start` is `{id, repo, number, head_sha, checks, rerun, actor_id, state, reason, created_at, ended_at, device_id}`: a start of the checks `checks` of exactly `head_sha`, 0-20 names of `.agent/ci.json`, light or heavy, none for every heavy check.
+  - Right: wg:read / wg:write, or org:admin in a workgroup that is not archived ([ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md))
+  - Request → Response: → `{starts:[ci_start], cut, total}` (a page of the pull request, newest first, `limit` 1 to 50, 20 without it; `before` a start of the page before, the next page ends before it; another value of either `400 request_invalid`; `total` the starts of every page, at most 10,001, which means more than 10,000) / `{repo, number, head_sha, checks, rerun?, past_review?}` → `ci_start`.
+    `ci_start` is `{id, repo, number, head_sha, checks, rerun, past_review, actor_id, state, reason, created_at, ended_at, device_id}`: a start of the checks `checks` of exactly `head_sha`, 0-20 names of `.agent/ci.json`, light or heavy, none for every heavy check.
     `actor_id` is the member who asked, null for a start the hub ordered itself ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     It starts them as the comment `/agent-ci run <head sha> [<check> ...]` does (ADR-889 section 2 point 5); the hub stores it `open` and answers at once (`hub.ci_start`).
-    Refusals: `403 forbidden` without write rights; a session `403 mode_needs_instruction`; `404 not_found` for a pull request of a repository the organization does not keep and coordinate, or one no task of the workgroup is linked to.
+    Refusals: `403 forbidden` without write rights; a session `403 mode_needs_instruction`; `404 not_found` for a pull request the hub does not keep, or one no task of the workgroup is linked to.
+    A pull request of a repository the organization does not list at all is judged by its row of `hub.pull_record_pull`, in the workgroup of that row (ADR-4405); one of a repository listed for the overview only stays `404 not_found`.
     Further `409 conflict` reason `not_open`, `not_the_head`, `review1_missing` (no defect-free Review 1 of exactly that head; the head of a release, `develop` -> `staging` or `staging` -> `main` of the repository's own branches, needs none) or `duplicate` (a member's start of the head is open), each audited `pr.ci_start` with result `denied`.
+    `not_the_head` names in `head_sha` the head the hub keeps.
+    `past_review` true starts the checks of a head without its Review 1, only for an admin of the organization (`403 forbidden` otherwise), never with `rerun` and never by a session (ADR-4405).
+    The start keeps `past_review` true only when the Review 1 was missing, and its audit row then names `passed_over` `review1_missing`; an open ordinary start of the head is no `duplicate` of it.
     `rerun` true (at least one name) runs the named checks that ended on this head again whatever their end was, as "Re-run jobs" does on GitHub (ADR-889, amendment of 2026-12-29).
     It has the same right and is never `review1_missing`; a release pull request no task leads needs no linked task for it, one that only tasks of other workgroups lead is `not_found`, and it is a `duplicate` only of an open rerun of the head by the same workgroup that names one of its checks.
     `state` is `open`, `taken` or `refused` (with the controller's one `reason` `unknown_check`).
     An open start no controller can take any more reads `not_open` (the pull request closed), `not_the_head` (its head was pushed over) or `expired` (older than one hour) at once, from the kept pull request.
     The job `cistart.ended` ends it with that state, every minute for at most 100 starts (`ended_at` set, `device_id` null, audited `ended` with the actor kind `hub`).
-    Audit `pr.ci_start {event, state, reason, checks}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
+    Audit `pr.ci_start {event, state, reason, checks, passed_over?}`; read audit `read.workgroup.ci_starts`; while the switch is off the routes do not exist (`404`)
 - Endpoint: `POST /v1/orgs/{org}/workflow-run-requests` **(contracts/changes/WORKFLOW-RUNS.md)**
   - Right: org:member, and the target's: org:admin for develop, staging and main (`403 forbidden` reason `org_admin`); for the branch of an open pull request org:admin, or wg:write in a workgroup of a task it is linked to (reason `wg_write`); in a repository the hub does not coordinate org:admin (reason `org_admin`)
   - Request → Response: `{action:"start", repo, workflow, branch, idempotency_key}` / `{action:"rerun", repo, run_id, all?, idempotency_key}` → the request `{id, repo, action, workflow, branch, number, head_sha, run_id, failed_only, actor_id, state, reason, created_at, ended_at, run, outside}`, `state` `queued`.
@@ -5937,7 +5941,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - An unknown pull request, or one of another organization, is `404 not_found`.
   - While `pull_records_all_repositories` is on as well, a pull request of a repository the organization does not list at all is read through its row of `hub.pull_record_pull`: one row by key (`pull_record_pull_key`), then one range of `pull_record_outside_by_pull` for the page and one for the total.
     A repository listed for the overview only, also one whose row from before is kept, and one without a row stay `404 not_found`.
-    The first page of such a pull request adds `pull` (`api/objects.json#/$defs/pull_record_pull`): `owner/name` in lower case, number, `head_sha`, `task_id`, `counts` (`open_blockers`, `todos_left`) and its times.
+    The first page of such a pull request adds `pull` (`api/objects.json#/$defs/pull_record_pull`): `owner/name` in lower case, number, `head_sha`, `task_id`, `wg_id` (the workgroup of the row), `counts` (`open_blockers`, `todos_left`) and its times.
     Its `hold` `{reason, merged_by, at}` names why the hub does not merge the head and who can (`person`, or `hub` once nothing is open any more) at the time of the hub's build that says so.
     It is null while nothing holds the head, the pull request is not open, its base moved since the build, or the hub merges nothing outside the core repositories; each new hold is audited `pr.merge_held {number, reason, merged_by}`.
     It adds `head_records` as well: the review record of each run and the newest record of every other kind at that head, at most 8, whatever page of the history holds them (one bounded range of `pull_record_outside_head` each).
@@ -7189,12 +7193,13 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Audited `pr.auto_fix {pull_id, event, order_id, reason, code}` (actor the device); counted as `agent_auto_fix_total{event}`; while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/device/ci-starts` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
   - Right: device:wg
-  - Request → Response: → `{starts:[{id,repo,number,head_sha,checks,created_at}], automatic:[{id,repo,number,head_sha,created_at}], reruns:[{id,wg_id,repo,number,head_sha,checks,created_at}], session_reruns, cut}`: the open starts of checks of the workgroups the device is assigned to whose head is still the head of the open pull request.
+  - Request → Response: → `{starts:[{id,repo,number,head_sha,checks,created_at}], automatic:[{id,repo,number,head_sha,created_at}], reruns:[{id,wg_id,repo,number,head_sha,checks,created_at}], session_reruns, past_review, cut}`: the open starts of checks of the workgroups the device is assigned to whose head is still the head of the open pull request.
     `starts` are those a member asked for and then those the hub ordered itself; `automatic` names the hub's own again by their `id`, each for every light check of the base's definition and no heavy one ([ADR-3419](../adr/3419-the-hub-starts-the-light-checks-a-controller-owes.md)).
     In `starts` the hub's own carry the names the hub knows those checks by, for a controller from before the list `automatic`; one that reads `automatic` ignores them.
     `reruns` are the members' starts with `rerun`, in no other list, so a controller from before the list takes none; the controller runs a check again only for the `wg_id` that bears the head's run, and a heavy one only when it ran on the head before.
     `session_reruns` are the reruns a session asked for (`ci.rerun`), in the form of `reruns` and in no other list, so a controller from before the rule for heavy checks takes none.
-    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the four lists together (one line of the runner's socket): the members' first, the hub's own in the places that are left.
+    `past_review` are the starts of an admin past a missing Review 1, in the form of `starts` and in no other list, so a controller from before that rule takes none and holds none ([ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
+    The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the five lists together (one line of the runner's socket): the members' first, the hub's own in the places that are left.
     When more of the hub's own wait than fit, they take turns every five minutes.
     None is older than one hour; the list is for the device's CI controller (`agent_runner.ci.starts`); read-logged `read.device.ci_starts`; while the switch is off the route does not exist (`404`).
 - Endpoint: `POST /v1/device/ci-starts/{start}` **(docs/platform/pull-request-records.md "The comments end"; feature `ci_start_action`)**
@@ -8285,16 +8290,18 @@ The decision is one statement per registration, reused for the refusal and the a
 H3f, the review record of a `review.verdict` (docs/platform/pull-request-records.md, "How a review is recorded";
 `agent_hub.operations.review_records`; only while the switch `pull_records` is on, else the field is ignored and the
 registration is decided and answered as before): a runner names
-`review_record:{repo,number,head_sha,run,passes,models,findings:[{class,harm?,reopens?}],automerge_class?}` for a
+`review_record:{repo,number,head_sha,run,passes,models,findings:[{class,harm?,reopens?}],automerge_class?,read?,details?}` for a
 `review.verdict` that passed and whose parameters name `record`, sent only to a hub with `limits.api` 12; on any other
 type or a registration that did not pass the local checks it is `400 request_invalid`.
 `automerge_class` is the auto-merge class the review confirms (`bugfix`, `feature_off`, `tests`; absent or null for
 none), sent only to a hub with `limits.api` 14 (the device state's `limits.api` is 14 since that change); another value
 is `400 request_invalid`, and the hub stores it with the record (`hub.pull_record.automerge_class`).
+`read` `{operation_id,head_sha}` and `details` (`true`) are sent only to a hub with `limits.api` 21 (the device state's `limits.api` is 21 since [ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)).
+`read` names the newest succeeded `github.get_pull_request` of the pull request by the session's task and the head GitHub showed; with `details` the answer names beside `stale_head` the kept head (`head_sha`) and beside `other_task` the task of the pull request (`task_id`).
 The hub checks, before anything is written, in indexed statements of one pull request: a listed, coordinated core
 repository of the task's organization (else `not_core`), the closed lists and limits of `agent_hub.records.lists`
 (`review_facts`, `findings_limit` above 50, `harm_missing`, `finding`), a row of the pull request (else `not_kept`, held
-to the end), exactly its kept head (else `stale_head`), a link of the session's task to it in `hub.core_pull_task`
+to the end), exactly its kept head (else `stale_head`, below), a link of the session's task to it in `hub.core_pull_task`
 (else `not_reviewer`), a head that is not known to change no file against its base (else `no_change_yet`) and no review
 record of the same run at the head (else `review_recorded`).
 `not_core` and `not_kept` refuse nothing: the hub keeps no row of the pull request; after `not_core` the review stays a
@@ -8303,9 +8310,14 @@ accepted, answers `review_record:{refused:"not_core"|"not_kept"}`, storing nothi
 Every other reason is `rejected` with `params_invalid` and answers `review_record:{refused}` (`open_todos_limit` belongs
 to the to-dos from findings, a part of its own); nothing is stored.
 While `pull_records_all_repositories` is on as well, a repository the organization does not list at all is checked
-against the pull request's row of `hub.pull_record_pull`: without a row, and for a session of another task than the
-row's, the verdict is accepted and answers `review_record:{refused:"not_core"}`, storing nothing (the review stays a
-comment); another head than the row's is `stale_head`, and the session rules bound how often it is given again.
+against the pull request's row of `hub.pull_record_pull`: without a row the verdict is accepted and answers
+`review_record:{refused:"not_core"}`, and for a session of another task than the row's `{refused:"other_task"}`, storing
+nothing (the review stays a comment); a session whose task belongs to an active admin of the organization gives the
+record all the same, and the audit row names the row's task and the admin (`review_record_task`, `review_record_admin`).
+Another head than the kept one refuses nothing before a read of GitHub decided it (ADR-4405, `agent_hub.records.awaited`).
+Outside the core repositories the hub takes the head from the operation `read` names, found by its key in the hub's own table with the hub's own times, when it began after every read and registration the row keeps and at least five minutes after the last registration.
+Else it asks its reader for the pull request and answers `503 unavailable` with `Retry-After` (15 seconds, in a core repository 5), storing nothing; the runner sends the registration again.
+`stale_head` answers once a read that began after the verdict first came does not name its head, after 7 minutes (in a core repository 90 seconds), or when the hub does not read the pull request.
 While `finding_classes` and `task_todos` are on as well, a `task_todo` finding of such a record opens a to-do of the
 row's task, read by keys without a lock (`agent_hub.records.review.RESPONSIBLE_OUTSIDE`) and held with the session's
 task, as for a core repository; a row that names another task when it is held is `503 unavailable` with `Retry-After`.
@@ -8354,7 +8366,7 @@ a release pull request (else `not_release`), its kept head (else `stale_head`), 
 The audit row of the decision keeps what it decided (detail `release_record`), a repetition answers exactly that, and the comment's result names it for the session.
 H3f (visual), the visual review record of a `review.verdict` (docs/platform/pull-request-records.md, "The visual review as a record"; `agent_hub.operations.review_records`), is decided only while the switches `pull_records` and `pull_records_visual_review` are on, else the field is ignored and the registration is decided and answered as before.
 A runner names `visual_record:{repo,number,head_sha,base_sha,result,defects,files,digest}` for a verdict whose parameters name `visual`, never beside `review_record`, sent only to a hub with `limits.api` 13; on any other type or a registration that did not pass the local checks it is `400 request_invalid`.
-The hub checks it as a review record, in this order: `not_core`, `visual_facts` (the reviewed head another full SHA than the head, an approval exactly without a defect, the limits of `agent_hub.records.lists`), `not_kept`, `stale_head` and `not_reviewer`; there is no `review_recorded`, and the newest visual record of a reviewed head decides (ADR-1525).
+The hub checks it as a review record, in this order: `not_core`, `visual_facts` (the reviewed head another full SHA than the head, an approval exactly without a defect, the limits of `agent_hub.records.lists`), `not_kept`, `stale_head` (after the same wait as a review record) and `not_reviewer`; there is no `review_recorded`, and the newest visual record of a reviewed head decides (ADR-1525).
 `not_core` and `not_kept` refuse nothing and answer `review_record:{refused}`; every other reason rejects the registration after the dedupe slot (`params_invalid`, answering `review_record:{refused}`), and nothing is stored.
 An accepted one stores the record in the accepting transaction and answers `review_record:{accepted:true}`, or `{accepted:true,decides:true}` while `records_decide` is on as well: the record alone counts, and the session posts no visual review comment.
 A `github.comment` whose text is a visual review comment names `visual_comment:{repo,number}` (only to a hub with `limits.api` 13).
@@ -8922,11 +8934,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     - `automerge_class`, absent when the review confirms none, is the auto-merge class it confirms, of the closed list `bugfix`, `feature_off`, `tests`.
     - The runner names the facts in clear in the registration (`review_record`, only to a hub with `limits.api` 12; `automerge_class` only to a hub with `limits.api` 14).
     - The hub decides the rest with the reasons of H3f (section 8.3): more than 50 findings `findings_limit`, a merge blocker without a harm `harm_missing`, and a model ID out of the hub's form `review_facts`.
-    - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `not_kept`, `stale_head`, `not_reviewer`, `no_change_yet` and `review_recorded`.
+    - A harm or `reopens` on another class, or the same `reopens` twice, is `finding`; further reasons are `not_core`, `other_task`, `not_kept`, `stale_head`, `not_reviewer`, `no_change_yet` and `review_recorded`.
   - Dedupe fields: repo, number, head_sha, session
   - Window: 30 days
   - Result: `{verdict_id,repo,number,head_sha,outcome,profile,review_record?}`: `profile` = the name of the session's effective rights profile at the verdict (null without)
-    `review_record` only for a verdict with `record` or `visual` toward a hub that decided it: `{accepted:true}` (the record is stored; `decides:true` beside it for a visual record that alone counts) or `{refused,message}` (`not_core`, `not_kept`: no record)
+    `review_record` only for a verdict with `record` or `visual` toward a hub that decided it: `{accepted:true}` (the record is stored; `decides:true` beside it for a visual record that alone counts) or `{refused,message}` (`not_core`, `other_task`, `not_kept`: no record)
 - Type: `security.report`
   - Params: `{repo,ref,tool,passed,findings:{critical,high,medium,low,info},run_id?,summary?}`
   - Formal checks (runner): `tool` `^[A-Za-z0-9._+-]{1,64}$`; `run_id` a `test.run` of this task (`not_found`) (KOR-51); target of ADR-538 §4a, rule E-62, last steps of P7: the guest seals the report's text and findings under the session key and the party open decision D-538-3 names checks and writes them

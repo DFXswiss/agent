@@ -126,6 +126,33 @@ def test_the_hubs_refusal_comes_as_it_is(tool: Tool, hub: HubFake, wg: str, reas
     assert shown == ("hub_refused", "conflict", 409, reason)
 
 
+def test_not_the_head_names_the_head_the_hub_keeps(tool: Tool, hub: HubFake, wg: str) -> None:
+    """ADR-4405: `kept_head` tells a wrong SHA from a hub that lags; anything that is no SHA is left out."""
+    path = f"/v1/workgroups/{wg}/ci-starts"
+    for head, shown in (("b" * 40, "b" * 40), ("nope", None), (None, None)):
+        detail = {"reason": "not_the_head", **({} if head is None else {"head_sha": head})}
+        serve(hub, "POST", path, 409, {"error": "conflict", "detail": detail})
+        found = tool.run("pr", "ci-start", PULL, "--head", HEAD, "--wg", wg)[1]
+        assert (found["reason"], found.get("kept_head")) == ("not_the_head", shown)
+        assert found["next"] == NEXT_FOR_REASON[("hub_refused", "not_the_head")]
+
+
+def test_an_admins_start_past_the_review_rule(tool: Tool, hub: HubFake, wg: str) -> None:
+    """ADR-4405: the flag is sent only when it is given, never beside `--rerun`, and the answer says what it passed
+    over - nothing where the Review 1 was there."""
+    path = f"/v1/workgroups/{wg}/ci-starts"
+    base = ("pr", "ci-start", PULL, "--head", HEAD, "--past-review", "--wg", wg)
+    assert tool.run(*base, "--rerun", "--check", "flow")[1]["reason"] == "past_review"
+    for passed in (True, False):
+        serve(hub, "POST", path, 200, start(past_review=passed))
+        found = tool.run(*base)[1]
+        assert ("past the missing Review 1" in found["lines"][0]) is passed
+    sent = [json.loads(r.raw) for r in hub.requests if r.method == "POST" and r.path.endswith("/ci-starts")]
+    assert [body["past_review"] for body in sent] == [True, True]
+    serve(hub, "GET", path, 200, {"starts": [start(past_review=True)], "cut": False})
+    assert tool.run("pr", "ci-starts", PULL, "--wg", wg)[1]["lines"] == [f"open: {HEAD[:12]} checks=heavy past_review"]
+
+
 def test_the_starts_are_listed_with_the_reason_of_a_refused_one(tool: Tool, hub: HubFake, wg: str) -> None:
     refused = start(state="refused", reason="unknown_check", checks=["nope"], ended_at=TIME, device_id=uuid7())
     serve(hub, "GET", f"/v1/workgroups/{wg}/ci-starts", 200, {"starts": [refused, start()], "cut": False})
@@ -201,6 +228,26 @@ def test_the_next_page_of_a_resolved_workgroup_names_it_and_reads_the_same_list(
         (f"/v1/workgroups/{scene.wg}/ci-starts", {"repo": "dfxswiss/agent", "number": "42"}),
         (f"/v1/workgroups/{scene.wg}/ci-starts", {"repo": "dfxswiss/agent", "number": "42", "before": older["id"]}),
     ]
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["workgroup", "older-hub"])
+def test_a_pull_request_outside_the_core_repositories_finds_the_workgroup_of_its_row(
+    tool: Tool, scene: Scene, named: bool
+) -> None:
+    """ADR-4405: the row names its workgroup, also where the user cannot read the task; an older hub names the task
+    alone. Red on the old state: `ci_start_not_kept` for a repository no organization lists."""
+    task = uuid7()
+    tasked(scene, task)
+    pull = {"task_id": task, **({"wg_id": scene.wg} if named else {})}
+    records = f"/v1/orgs/{scene.org}/pulls/dfxswiss/other/7/records"
+    serve(scene.hub, "GET", records, 200, {"records": [], "next": None, "pull": pull, "head_records": []})
+    serve(scene.hub, "POST", f"/v1/workgroups/{scene.wg}/ci-starts", 200, start(repo="dfxswiss/other", number=7))
+    found = tool.run("pr", "ci-start", "DFXswiss/other#7", "--head", HEAD)[1]
+    assert (found["ok"], found["wg_id"]) == (True, scene.wg), found
+    serve(scene.hub, "GET", records, 503, {"error": "unavailable"})
+    assert tool.run("pr", "ci-start", "DFXswiss/other#7", "--head", HEAD)[1]["ok"] is False
+    serve(scene.hub, "GET", records, 200, {"records": [], "next": None})  # a hub that keeps no such rows
+    assert tool.run("pr", "ci-start", "DFXswiss/other#7", "--head", HEAD)[1]["reason"] == "ci_start_not_kept"
 
 
 @pytest.mark.parametrize(

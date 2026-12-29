@@ -56,8 +56,8 @@ the row keeps asks for a read (`agent_hub.records.awaited.ROWS`); such a row com
 within the same bounds.
 
 One statement per row besides `DUE` and `ASKED`: `WRITE` (the row by its primary key), each in a transaction of its own
-after the call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its history
-trigger).
+after the call, so no call holds a row. A change of `read_at` or `read_due_at` alone keeps no version of the row (its
+history trigger).
 """
 
 from __future__ import annotations

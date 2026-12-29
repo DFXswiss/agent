@@ -23,7 +23,8 @@ branch brought over; answer a platform job that asks for one earlier with the st
 <!-- switch end -->
 <!-- switch: pull_records pull_records_all_repositories -->
 - In a repository the organization does not list, a review is a record and no comment, when a session of your task
-  created, pushed or rebased the pull request last.
+  created, pushed or rebased the pull request last, or your task's owner is an admin of the organization.
+  `other_task` names the task it belongs to: a session there gives the verdict, else the review stays a comment.
   A second refusal `stale_head` there means that the review stays a comment.
 <!-- switch end -->
 <!-- switch: pull_records -->
@@ -51,7 +52,8 @@ branch brought over; answer a platform job that asks for one earlier with the st
 <!-- switch: pull_records -->
 - The review subagent gives the verdict with its record itself, one per head; a second one counts as a duplicate.
 - A refused record stores nothing, and its reason names what to correct.
-  After `stale_head`, wait a few minutes, check that you reviewed the current head and give it once more.
+  After `stale_head`, read the head with `github.get_pull_request`: give the verdict once more when GitHub still names
+  the head you reviewed, else review the new one.
 - `models` of the record holds the model number each lane really ran with.
   Confirm `automerge_class` only when the text declares a class and the change belongs to it; a wrong class is a defect.
 <!-- switch end -->

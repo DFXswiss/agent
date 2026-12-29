@@ -26,6 +26,7 @@ import pytest
 
 from agent_hub import features
 from agent_hub.audit.chain import WAIT_AUDIT_LOCK
+from agent_hub.automerge import admins
 from agent_hub.errors import HubError
 from agent_hub.features import Switches
 from agent_hub.operations import review_records
@@ -43,6 +44,7 @@ SESSION = UUID("0193002d-0000-7000-8000-000000000005")
 RESPONSIBLE = UUID("0193002d-0000-7000-8000-000000000006")
 DONE_TODO = UUID("0193002d-0000-7000-8000-000000000007")
 OTHER_TODO = UUID("0193002d-0000-7000-8000-000000000008")
+OPERATION = UUID("0193002d-0000-7000-8000-00000000000a")
 OUTSIDE_PULL = UUID("0193002d-0000-7000-8000-000000000009")
 """The row of `hub.pull_record_pull` of a pull request outside the core repositories."""
 HEAD = "a" * 40
@@ -268,6 +270,8 @@ def decide(
         session=SESSION,
         now=NOW,
         todos=todos,
+        operation=OPERATION,
+        switches=OFF,
         held=held,
     )
 
@@ -383,7 +387,17 @@ def decide_outside(
     connection: Connection, record: review_records.RecordFacts, *, todos: bool, held: UUID | None = TASK
 ) -> review_records.Decision:
     return review_records._decide_outside(
-        cast(Any, connection), record, org=ORG, wg=WG, task=TASK, session=SESSION, now=NOW, todos=todos, held=held
+        cast(Any, connection),
+        record,
+        org=ORG,
+        wg=WG,
+        task=TASK,
+        session=SESSION,
+        now=NOW,
+        todos=todos,
+        operation=OPERATION,
+        switches=OFF,
+        held=held,
     )
 
 
@@ -436,21 +450,23 @@ def test_outside_a_row_whose_task_moved_after_it_was_read_writes_nothing_and_is_
     ("row", "reason"),
     [
         (None, "not_core"),  # D1: no row of the pull request
-        ((OUTSIDE_PULL, HEAD, RESPONSIBLE, False), "not_core"),  # D2: a session of another task than the row's
+        ((OUTSIDE_PULL, HEAD, RESPONSIBLE, False), "other_task"),  # D2: a session of another task than the row's
         ((OUTSIDE_PULL, "b" * 40, TASK, False), "stale_head"),  # D3: another head than the row's
         ((OUTSIDE_PULL, "b" * 40, TASK, True), "stale_head"),
         ((OUTSIDE_PULL, HEAD, TASK, True), "no_change_yet"),  # the head changes no file: nothing to review
     ],
 )
 def test_outside_the_reasons_of_the_row(row: Any, reason: str) -> None:
-    """#2434: without a row and for a session of another task the verdict is accepted without a record (`not_core`,
-    `ACCEPTING`), another head stays refused (`stale_head`), as does a head without a change
+    """#2434, ADR-4405: without a row (`not_core`) and for a session of another task whose owner is no admin
+    (`other_task`) the verdict is accepted without a record (`ACCEPTING`), another head is refused where the hub reads
+    no pull request outside the core repositories (`stale_head`, the switch off), as is a head without a change
     (`no_change_yet`); none of them probes a review record."""
     connection = Connection({outside.HELD: row})
     decided = decide_outside(connection, facts(HINT), todos=True, held=None)
     assert (decided.reason, decided.record) == (reason, None)
-    assert review_records.refusal(decided) == (None if reason == "not_core" else ("rejected", "params_invalid"))
-    assert connection.sent == [outside.HELD]
+    accepting = reason in review_records.ACCEPTING
+    assert review_records.refusal(decided) == (None if accepting else ("rejected", "params_invalid"))
+    assert connection.sent == [outside.HELD, *([admins.OWNER] if reason == "other_task" else [])]
 
 
 OUTSIDE_ON = Switches(

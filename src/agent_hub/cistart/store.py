@@ -11,8 +11,8 @@ records show (ADR-1137, no GitHub read) and answers at once:
 - the repository is one the hub keeps for the organization, listed and coordinated, and the pull request is linked to a
   task of this workgroup (`PULL`), or it is one outside them ("A pull request outside the core repositories" below) -
   otherwise `404 not_found`, never a hint that it exists elsewhere;
-- write rights, or an admin of the organization ("An admin" below; `403 forbidden` otherwise), never an agent acting as a session (`403 mode_needs_instruction`, as for the merge
-  requests: a session starts heavy checks only on a person's explicit order, by the person's own action);
+- write rights, or an admin of the organization ("An admin" below; `403 forbidden` otherwise), never an agent acting
+  as a session (`403 mode_needs_instruction`, as for the merge requests: a session starts heavy checks only on a person's explicit order, by the person's own action);
 - the pull request is open (`409 conflict` `not_open`), `head_sha` is its head (`not_the_head`, the code of the
   comment command's `ci.order_dropped`), the head's Review 1 counts no defect (`review1_missing`, the code of the
   review rule; while the switch `records_decide` is on only from its review record, while it is off only from its
@@ -469,8 +469,8 @@ def create(
     by: BySession | None = None,
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/ci-starts` (`_writable`, module docstring): the stored start, `open`. `records`:
-    whether the switch `records_decide` is on (the head's Review 1 counts only from its review record then, from its comment
-    otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module docstring).
+    whether the switch `records_decide` is on (the head's Review 1 counts only from its review record then, from its
+    comment otherwise, `Pull.review1_held`). `rerun`: the named checks run again whatever their end was (module docstring).
     `past_review`: an admin's start that a missing Review 1 does not hold (module docstring, "An admin").
     `by`: the operation of a session that orders the rerun for `user`; its ID is the start's."""
     org = _writable(connection, user, wg, admin=past_review)

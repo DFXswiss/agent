@@ -2262,6 +2262,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    schedule (`ci_retry` of the device state, contracts/changes/CI-RETRY.md) runs a light check of that kind again by
    itself when it lists the reason (`controller.Controller._again`: `pending` "retry 2/3 after vm_lost", the wait and
    the bound the hub's); a heavy check runs again by itself once, only after a restart of the runner cut it (`ci_retry.heavy`, `pending` "retry 2/2 after runner_restarted", [ADR-1929, amendment](../adr/1929-heavy-checks-start-by-themselves-on-the-staging-to-main-release-pull-request.md)), otherwise only by a new command (ADR-902).
+   A start an admin gave past the review rule (`past_review` of `GET /v1/device/ci-starts`, [ADR-4405](../adr/4405-the-platform-knows-the-true-head-and-an-admin-passes-its-rules.md)) lifts step 5's hold for exactly its head once the hub confirmed it, and the ledger keeps that (`controller.Controller.passed`).
    A heavy check that has a run on a head always gets its own status `agent/<name>`, also with
    `statuses` `aggregate` (step 6, `controller.posts_check`).
    A replay never starts a check again; only a new comment

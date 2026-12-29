@@ -978,7 +978,8 @@ def _replay(
         now=now,
     )
     # H3f, H3g, H3h and H3b: exactly what the registration decided, kept with its audit row (`_kept_answers`)
-    body.update(readying.refused_field(readied) | _kept_answers(audited, request, announced=REVIEW_ENDED in announced_now))
+    review_ended = REVIEW_ENDED in announced_now
+    body.update(readying.refused_field(readied) | _kept_answers(audited, request, announced=review_ended))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
         # a link is never made twice: the repetition answers what the first registration answered

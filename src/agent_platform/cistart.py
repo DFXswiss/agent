@@ -23,9 +23,9 @@ calls GitHub and decides nothing (KONZEPT E-58).
   A run without a check to run again is `invalid_argument` `nothing_to_rerun`, an unknown one `run_unknown`; a check
   still open runs on and is left out. `pr ci-start --rerun --check <check>` asks the same for a run whose events
   cannot be read. The hub needs no Review 1 for it.
-- **An admin's start past the review rule** (ADR-4405). `pr ci-start --past-review` starts the checks although the head's
-  Review 1 is missing; the hub takes it from an admin of the organization only, in every workgroup of it, and its audit
-  names the rule passed over. A Review 1 it finds is passed over by nobody: the start is an ordinary one.
+- **An admin's start past the review rule** (ADR-4405). `pr ci-start --past-review` starts the checks although the
+  head's Review 1 is missing; the hub takes it from an admin of the organization only, in every workgroup of it, and
+  its audit names the rule passed over. A Review 1 it finds is passed over by nobody: the start is an ordinary one.
 - **The workgroup.** `--wg`, else the workgroup of the task the hub links to the pull request (as `pr merge` finds it),
   or, for a pull request in a repository no organization of the user lists, the one of the row its task keeps
   (`_outside`); a pull request the hub does not keep is `hub_refused` `ci_start_not_kept`, one without a task
@@ -189,7 +189,7 @@ def _line(item: dict[str, Any]) -> str:
     names = ",".join(str(name) for name in checks) if isinstance(checks, list) else ""
     reason = item.get("reason")
     shown = f"{item.get('state')}: {str(item.get('head_sha'))[:12]} checks={names or 'heavy'}"
-    shown += (" rerun" if item.get("rerun") is True else "") + (" past_review" if item.get("past_review") is True else "")
+    shown += "".join(f" {flag}" for flag in ("rerun", "past_review") if item.get(flag) is True)
     return shown + (f" reason={reason}" if reason else "")
 
 
@@ -255,7 +255,7 @@ def register(tree: Tree) -> None:
     start.add_argument(
         "--past-review",
         action="store_true",
-        help="start them although the head's Review 1 is missing (only an admin of the organization; the audit names it)",
+        help="start them although the head's Review 1 is missing (an admin of the organization only; audited)",
     )
     listed = tree.command(
         group,

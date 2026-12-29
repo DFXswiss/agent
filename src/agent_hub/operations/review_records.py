@@ -33,8 +33,9 @@ repositories"). After `not_core` and `other_task` the review stays a comment, an
 say what follows. The verdict is decided as without the field and, accepted, answers the reason
 (`review_record: {refused}`) so the session knows that no record was stored. Every other reason (`REFUSING`) is about
 the facts the session named: the registration is `rejected` with `CODE` (`params_invalid`) and answers its reason, so
-the session corrects them; nothing is stored. H3f decides after the dedupe slot (`agent_hub.operations.register._decide`): a repetition of the same verdict under a new operation ID (the
-runner's dedupe tag of repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
+the session corrects them; nothing is stored. H3f decides after the dedupe slot
+(`agent_hub.operations.register._decide`): a repetition of the same verdict under a new operation ID (the runner's
+dedupe tag of repository, number, head and session) is the `duplicate` of the first, never `review_recorded`.
 
 `PULL` holds the pull request's row (`FOR NO KEY UPDATE`) to the end of the registration, after the task's row
 (`agent_hub.tasks.store.lock_task`), the lock order of every writer of both: a second review record of the head waits

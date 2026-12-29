@@ -1108,8 +1108,8 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "review1_missing"): (
         "The hub keeps no Review 1 without a defect of exactly this head; nothing was started. Have the head reviewed "
         "and its verdict recorded (`review.verdict` with its record in a session of the pull request's task), then run "
-        "the command again. An admin of the organization starts the platform's checks without it with `agent-platform pr "
-        "ci-start <pull> --head <sha> --past-review`; the audit names that."
+        "the command again. An admin of the organization starts the platform's checks without it with "
+        "`agent-platform pr ci-start <pull> --head <sha> --past-review`; the audit names that."
     ),
     ("hub_refused", "not_the_head"): (
         "The hub keeps another head of the pull request than the one you named; nothing was started. When `kept_head` "

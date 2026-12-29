@@ -91,6 +91,8 @@ class StartsLink(FakeLink):
         """The names a hub from before the list `automatic` gives its own starts, which it lists among the members'."""
         self.by_session: set[str] = set()
         """The reruns a session asked for, which the hub lists apart (`session_reruns`)."""
+        self.past: set[str] = set()
+        """The starts an admin gave past the review rule, which the hub lists apart (`past_review`)."""
         self.keys: dict[str, str] = {}
         """Key -> check ID: a `check` of a known key joins that check, also an ended one (`agent_runner.ci.area`)."""
         self.lose_check = False
@@ -114,9 +116,12 @@ class StartsLink(FakeLink):
             automatic = [{name: item[name] for name in item if name != "checks"} for item in listed if OWN in item]
             reruns = [item for item in listed if "wg_id" in item]
             starts = [item for item in listed if "checks" in item and item not in reruns]
+            past = [item for item in starts if item["id"] in self.past]
+            starts = [item for item in starts if item not in past]
             by_session = [item for item in reruns if item["id"] in self.by_session]
             reruns = [item for item in reruns if item not in by_session]
-            return {"starts": starts, "automatic": automatic, "reruns": reruns, "session_reruns": by_session}
+            apart = {"session_reruns": by_session, "past_review": past}
+            return {"starts": starts, "automatic": automatic, "reruns": reruns, **apart}
         state = self.hub.end(self.device, body["start_id"], body["outcome"], body["reason"])
         if self.lose:
             self.lose -= 1
@@ -1721,3 +1726,27 @@ def test_the_ledger_keeps_a_rerun_and_drops_one_that_does_not_fit() -> None:
     assert start_intent_of(kept.entry(OTHER)) == (OTHER, kept)
     for broken in ({"wg": None}, {"wg": "x"}, {"names": ["lint"]}, {"names": ["!"]}, {"names": ["!!lint"]}):
         assert start_intent_of({**kept.entry(OTHER), **broken}) is None
+
+
+def test_an_admins_start_past_the_review_rule_runs_the_checks_of_a_head_without_a_review_1(tmp_path: Path) -> None:
+    """ADR-4405: without the start the head is held for its Review 1; the hub's confirmed one lifts the hold of exactly
+    that head, a restart keeps it, and a newer head waits for its own Review 1 again.
+
+    Red on the old state: the hold stood whoever ordered the start."""
+    control, link, github, clock, logs = _setup(tmp_path)
+    link.first[SHA] = link.first[NEW] = False
+    link.hub.starts[START] = start()
+    _ticks(control, clock, 3)
+    assert (link.hub.ended[START][0], _started(link)) == ("taken", [])  # an ordinary start waits for the review
+    link.hub.starts[OTHER], link.past = start(OTHER), {OTHER}
+    _ticks(control, clock, 3)
+    assert link.hub.ended[OTHER][0] == "taken"
+    assert _started(link) == [(7, SHA, "unit")]
+    assert any(line.startswith("ci.review_passed_over number=7") for line in logs)
+    key = control.config.repositories[0].key
+    assert (control.passed, _ledger(tmp_path)["passed"]) == ({(key, 7): SHA}, [[key, 7, SHA]])
+    again, _link, _github, _clock, _logs = _controller(tmp_path)
+    assert again.passed == {(key, 7): SHA}
+    github.open = [replace(github.open[0], sha=NEW)]
+    _ticks(control, clock, 3)
+    assert [found for found in _started(link) if found[1] == NEW] == []

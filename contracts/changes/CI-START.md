@@ -93,3 +93,17 @@ A start names checks, light or heavy, as the comment command does (ADR-889 secti
 - A rerun needs write rights and the current head of the open pull request.
   It is never refused `review1_missing`, needs no linked task for a release pull request of the repository's own branches that no task leads (one that only tasks of other workgroups lead is `404 not_found`), and is a `duplicate` only of an open rerun of the same workgroup that names one of its checks.
   The controller takes it only for the workgroup that bears the head's run and refuses every other one `unknown_check`, and so a rerun that names a heavy check without a run on the head under its current definition.
+
+## Addendum 2026-12-29: pull requests outside the core repositories and an admin's start (ADR-4405)
+
+- `api/workgroup-ci-starts-post.request.json`: new optional field `past_review` (boolean): an admin of the organization starts the checks of a head without its Review 1.
+  Anybody else gets `403 forbidden`, a session `403` with the reason `mode_needs_instruction`, and with `rerun` it is `400 request_invalid`.
+  An older hub refuses the field with `400 request_invalid`, so nothing starts.
+- `api/workgroup-ci-starts-post.response.json`, `api/workgroup-ci-starts.response.json`: new optional field `past_review` of a start: true when the Review 1 was missing and passed over.
+- `api/device-ci-starts.response.json`: new required list `past_review` in the form of `starts`: those starts, which stand in no other list; the five lists together hold at most 20.
+  An older runner or controller does not read it, so such a start waits for a newer one or expires after an hour.
+- `audit/pr.ci_start.json`: new optional detail `passed_over` (`review1_missing`).
+- The refusal `409 conflict` `not_the_head` of the start names the kept head as `head_sha` in its detail.
+- The routes serve a pull request of a repository the organization does not list from its row of `hub.pull_record_pull`, and an admin in every workgroup of the organization that is not archived.
+- `hub.ci_start.past_review` (boolean, default false; migration `20261229150100_ci_start_past_review`).
+- Fixtures: `past-review`, `passed-over`, `passed-over-other`.

@@ -6,9 +6,9 @@ switch `pull_records_all_repositories`, `agent_hub.records.outside`), through th
   `pull {repo, number, head_sha}` write the pull request's row of `hub.pull_record_pull` - also for a session outside
   the core organization -, a newer one moves it, a replay and a repository listed only for the overview write none,
   another role is refused;
-- check H3f decides a review record of such a pull request against that row (`not_core` without a row, for a session of
-  another task and for an overview repository, `stale_head`, `review_recorded`; #2434) and stores an accepted one with
-  the row's counts, without a decision of the hub; its `task_todo` finding opens a to-do of the row's task, and a later
+- check H3f decides a review record of such a pull request against that row (`not_core` without a row and for an
+  overview repository, `other_task` for a session of another task, `review_recorded`; #2434, ADR-4405) and stores
+  an accepted one with the row's counts, without a decision of the hub; its `task_todo` finding opens a to-do of the row's task, and a later
   record opens it again once it is done;
 - a to-do of the row's task is done by such a pull request at the row's head (`task.todo_done` and the route; the
   to-do names the row in `done_pull_id`), another task's to-do or another head is refused;
@@ -137,8 +137,8 @@ def test_a_review_record_outside_is_decided_against_the_row(ops: Ops) -> None:
     # no row yet: accepted without a record, the review stays a comment (#2434, D1)
     assert told(ops.register(verdict(ops, session, **facts)).json()) == stored_none("not_core")
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
-    # another head than the row's stays refused (D3)
-    assert told(ops.register(verdict(ops, session, **facts, head_sha=NEWER)).json()) == refused("stale_head")
+    # another head than the row's waits for the hub's read of the pull request (ADR-4405, `test_records_true_head`)
+    assert ops.register(verdict(ops, session, **facts, head_sha=NEWER)).status_code == 503
     # the hub's read of exactly this head found no changed file; one of another head says nothing of it
     empty = "UPDATE hub.pull_record_pull SET facts = jsonb_build_object('no_change_yet', true, 'head_sha', %s::text)"
     ops.desk.execute(empty, HEAD)
@@ -146,7 +146,7 @@ def test_a_review_record_outside_is_decided_against_the_row(ops: Ops) -> None:
     ops.desk.execute(empty, NEWER)
     # a session of another task: accepted without a record, the review stays a comment (D2)
     _other, stranger = ops.session()
-    assert told(ops.register(verdict(ops, stranger, **facts)).json()) == stored_none("not_core")
+    assert told(ops.register(verdict(ops, stranger, **facts)).json()) == stored_none("other_task")
     assert told(ops.register(verdict(ops, session, **facts, findings=[{"class": "nit"}])).json()) == refused("finding")
     assert records(ops) == []
     assert told(ops.register(verdict(ops, session, **facts)).json()) == ACCEPTED
@@ -180,7 +180,7 @@ def test_a_todo_finding_outside_opens_a_todo_of_the_task_of_the_row(ops: Ops) ->
     facts: dict[str, Any] = {"repo": REPO, "number": 544}
     assert noted(ops, session, "github.create_pull_request", "created") == (200, {"replayed": False})
     other, stranger = ops.session()
-    assert told(ops.register(verdict(ops, stranger, **facts)).json()) == stored_none("not_core")
+    assert told(ops.register(verdict(ops, stranger, **facts)).json()) == stored_none("other_task")
     assert (origin_rows(ops, task), origin_rows(ops, other)) == ([], [])
     assert told(ops.register(verdict(ops, session, **facts)).json()) == ACCEPTED
     assert origin_rows(ops, task) == [("review", "open", 2, True, 544)]

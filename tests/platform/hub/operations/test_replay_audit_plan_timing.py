@@ -98,14 +98,15 @@ def _lookups(database: HubDatabase, history: int, settle: Callable[[], None]) ->
         with database.connect(database.writer_role, autocommit=True) as connection:
             connection.execute(f"SET plan_cache_mode = {mode}")
             cases: tuple[tuple[str, str, list[tuple[Any, ...]]], ...] = (
-                ("operation", operation, [("rejected", None, None, None, None, None, None, None)]),
+                ("operation", operation, [("rejected", *[None] * 10)]),
                 ("missing", missing, []),
             )
             for name, target, expected in cases:
                 took, rows = _timed(connection, register.REPLAY_AUDIT, (org, target, task))
                 assert rows == expected, (name, rows)
                 # the lookup before #2328 names no `local_ci_record`, `notice_record` or `release_record`: its first
-                # four columns and its last, `review_ended`, are the first four and the eighth of the new one
+                # four columns and its last, `review_ended`, are the first four and the eighth of the new one, whose
+                # last three (`review_records.NOTES`, ADR-4405) it does not name either
                 before = [(*row[:4], row[7]) for row in expected]
                 assert connection.execute(BEFORE, (task, target)).fetchall() == before, name
                 over += [(mode, name, round(value, 1)) for value in took if value >= BOUND_MS]

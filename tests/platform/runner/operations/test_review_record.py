@@ -71,6 +71,39 @@ def test_every_reason_has_its_sentence() -> None:
     assert "stays a comment" not in record.message("not_kept")
 
 
+def test_a_reason_names_what_the_hub_named_beside_it() -> None:
+    """ADR-4405: `other_task` names the task the pull request belongs to and `stale_head` the head the hub keeps, each
+    with the next step; an older hub names neither, and a field out of form is no decision."""
+    task, head = "01a2825c-3cb1-7ad8-a871-9c5cbf0cf70c", "b" * 40
+    told = record.message("other_task", record.names({"refused": "other_task", "task_id": task}))
+    assert f"belongs to the task {task}" in told
+    assert "have a session of that task give the verdict" in told
+    assert "belongs to another task" in record.message("other_task")
+    assert f"keeps the head {head}" in record.message("stale_head", {"head_sha": head})
+    assert "github.get_pull_request" in record.message("stale_head")
+    assert "keeps another head" in record.message("stale_head")
+    assert "keeps no row" not in told
+    assert record.parse_refused({"refused": "other_task", "task_id": task}) == "other_task"
+    assert record.names({"accepted": True}) == record.names(None) == {}
+    with pytest.raises(ValueError, match="decision"):
+        record.parse_refused({"refused": "other_task", "task_id": "nope"})
+    stale = {"refused": "stale_head", "head_sha": head}
+    decided = register.parse_decision({"state": "rejected", "error_code": "params_invalid", "review_record": stale})
+    op = SimpleNamespace(type=TYPE, params={"repo": "invented-org/invented-core", "number": 7}, checked=None)
+    error = pipeline.Pipeline._refusal(cast(Any, None), cast(Any, op), decided)
+    assert error["message"] == record.message("stale_head", {"head_sha": head})
+
+
+def test_a_hub_of_the_read_gets_it_with_the_facts() -> None:
+    facts = {"repo": "invented-org/invented-core", "number": 7}
+    assert record.read_field(facts, None) == {**facts, "details": True}
+    read = {"operation_id": "01a2825c-3cb1-7ad8-a871-9c5cbf0cf70c", "head_sha": "a" * 40}
+    given = record.read_field(facts, (read["operation_id"], read["head_sha"]))
+    assert given == {**facts, "details": True, "read": read}
+    assert record.hub_takes_read({"limits": {"api": record.HUB_READ}})
+    assert not record.hub_takes_read({"limits": {"api": record.HUB_READ - 1}})
+
+
 def test_a_refusal_of_h3f_fails_the_verdict_with_its_sentence() -> None:
     """The pipeline's error of a rejection the hub decided (`Pipeline._refusal`): a refusal of H3f names the reason's
     sentence, not the generic reason of the code."""
