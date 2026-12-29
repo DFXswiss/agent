@@ -231,6 +231,8 @@ def failed(name: str = "lint", ident: int = 1, **more: Any) -> dict[str, Any]:
 GREEN = [checks.run(1, "completed", 4, conclusion="success")]
 SHOWN = checks.run(9, "in_progress", 4, name="test", app=(6080269, "dfx-agent"))
 """A check run of the hub that only shows a run (ADR-3794)."""
+ENTRY = checks.run(8, "in_progress", 4, name=derive.LIGHT_STATUS, app=(6080269, "dfx-agent"))
+"""The entry of the light checks as the hub writes it since ADR-3794."""
 DONE = flow(1, "completed", 4, conclusion="success", suite=500)
 HUMAN = {"id": 77, "created_at": at(3), "updated_at": at(3), "user": PERSON, "body": "A remark."}
 STATES = {
@@ -734,13 +736,16 @@ def told(scene: Scene) -> list[bool]:
 # (the state, which lists the mirror still answers where the ledger proves nothing of the head's checks)
 ABSENT = {
     "no check at all": (State(runs=[], flows=[]), [False] * 4),
-    "no status": (State(), [True, False, False, False]),
-    "no entry of the light checks": (STATES["statuses"], [True, False, False, False]),
-    "the entry of the light checks": (STATES["light-status"], [True, True, True, False]),
+    # without the entry or a shown run nothing says whether one was lost, and a rule asks for it (ADR-3794)
+    "no status": (State(), [False] * 4),
+    "no entry of the light checks": (STATES["statuses"], [False] * 4),
+    "the entry of the light checks": (State(runs=[*GREEN, ENTRY]), [True, True, True, False]),
+    "the entry as a status, from before ADR-3794": (STATES["light-status"], [True, True, True, False]),
+    "a shown run": (STATES["shown"], [True, True, True, False]),
     "no check run": (State(runs=[], flows=[], statuses=[checks.status(1, "success", 1)]), [False] * 4),
     "only a shown run": (
         State(runs=[SHOWN], flows=[], statuses=[checks.status(1, "success", 1)]),
-        [False] * 4,
+        [False, True, True, False],
     ),
 }
 
@@ -760,6 +765,19 @@ def test_what_a_head_lacks_is_an_answer_only_where_the_ledger_proves_it(
     gap(scene, "workflow_run", closed_by="expired", minute=-60)
     assert told(scene) == unproven_lists
     assert scene.held().timeline  # nothing of the pull request itself was lost
+
+
+def test_a_lost_entry_of_the_light_checks_still_reaches_the_rule_that_asks_for_it(
+    stored: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the mirror answered the check runs without the entry, so GitHub's word `unstable`, which came from
+    the entry alone, held a green head."""
+    scene = Scene(stored, monkeypatch, State(runs=GREEN))
+    gap(scene, "check_run", closed_by="expired")
+    held = scene.held()
+    assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", ()) is None
+    # the reads that look for a verdict by its name ask for no display
+    assert held.answer(f"/repos/{STORED}/commits/{HEAD}/check-runs", (("filter", "all"),)) is not None
 
 
 def test_the_checks_of_a_head_are_proven_from_before_its_pull_request(

@@ -125,7 +125,8 @@ The state of `release gate` says what is left:
 
 | `release gate` | Meaning | What to do |
 | --- | --- | --- |
-| missing | The start of the gate failed, or the pull request is older than this path. | Start it by hand, as below. |
+| missing, light checks run | Nothing but running light checks is open, so the gate posts nothing yet ([ADR-3794](../adr/3794-a-run-that-is-running-shows-as-running.md)). | Wait; it posts its status after them. |
+| missing, no light check runs | The start of the gate failed, or the pull request is older than this path. | Start it by hand, as below. |
 | running (`pending`) | Something of section 2, points 1 to 4, is open. | Read the summary of its newest run, do it, re-run that run. |
 | failed | A light check, a result row or a review did not pass, or a row is older than 72 hours. | Repair what the summary names, then re-run that run. |
 

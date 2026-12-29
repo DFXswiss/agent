@@ -85,6 +85,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    GitHub deletes no status and has no state for "running", so `pending` is the only one that is neither red nor a false green.
    The yellow dot then stands beside the check run that shows the run as running, and its text says that the earlier result no longer counts.
    Every job that begins a run does this, and a job that waits for others does it when the run is repeated, so "Re-run failed jobs" is covered as well.
+   The job `check` of `platform-pr-check.yml` alone does not: it only sums up the parts and posts its result within seconds.
    A read or a post GitHub refuses three times only leaves a warning, because the step must not stop the tests.
    The verdicts on the two lists of the release gate, `heavy results check` and `response times check`, stay while the light checks are repeated: they judge the files of the commit, not a run, and the step that posts them is skipped when an earlier check fails.
    A final verdict of `heavy test rows` stays for the same reason.
@@ -155,6 +156,7 @@ Each repository's own readers of the `pending` state are checked in its pull req
   Only one that GitHub kills without its last step leaves the `pending` it posted, or nothing where none stood before, and its check run shows that it was cut off ("Limits" of ADR-957).
 - A repository the App loses access to keeps what its check runs said last, until GitHub ends them after 14 days.
 - A `queued` entry of the light checks on a head pushed over stays as it is, as its status did.
+  These entries only grow in number, so a pass that looks for check runs left behind reads 1,000 unfinished ones and the next pass goes on after them.
 - The workflows change with the merge and the hub with its next release to production, so between the two a running run shows nothing, and its result as before.
 - GitHub runs the file of the branch a run is started on, so a branch without the step of point 9 refuses nothing until it takes `develop` in.
 - A runner or a command line tool older than this change counts a display as a check until it is updated.
