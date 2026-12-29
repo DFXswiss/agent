@@ -134,7 +134,7 @@ Points 1, 2 and 3 of the amendment above change as follows; the rest stands.
    A build whose own list has such an entry judges the notice as for a cut list and compares nothing at its last read (`_judged_files`), as for a list that does not read, so the same answer never moves the build again and again.
 3. **A repository the notice selects owes the mark (amends point 3).**
    Every build of a repository a rule with `database_notice` selects judges the notice and keeps the mark, so facts without it there are of a hub before the mark or of a build before the rule.
-   Each deciding statement adds the rule as it is now to the facts it reads (`mergerules.NOTICE_OWED`, through `holds.FACTS` or `mergerules.with_notice`): a probe of the repository's primary key and a range of the rules' one, in the statement it already runs.
+   Each deciding statement adds the rule as it is now to the facts it reads (`mergerules.NOTICE_OWED`, through `holds.FACTS` or `mergerules.with_notice`): the few rules of the notice and their repositories, read once per statement and probed for each row, in the statement it already runs.
    `hubfacts.evidenced` refuses facts without the mark there as for the platform's repositories, and `due` makes them due at once (`hubfacts._OWED` with `mergerules.NOTICED`, the rules read once per statement).
    Facts of every other repository stay as they are, and the fact is no part of the facts key.
    The merge outside the core repositories asks `evidenced` as well (`records.outside_merge.facts_of`); such a repository takes no rule of the notice, so it refuses only another version.
