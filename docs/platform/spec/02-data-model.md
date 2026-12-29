@@ -2531,11 +2531,13 @@ The backup exports none of them: a restored hub projects its audit again.
   - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
   - Notes: an organization's setting of the open pull request overview (hub migration `20261217195912_pull_overview`): no default row, written by `PUT /v1/orgs/{org}/pull-overview`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
 - Table: `core_merge_rule` **(new, ADR-1153, amendment of 2026-12-26)**
-  - Columns: PK (`org_id`, `repo`, `base`) (no FK; `repo` the `owner/name` in lower case, `base` never `staging`), `merge_after` (`review1`, `both`; `release_gate` for `main` alone), `pulls` (`all`, `admins`; `admins` only with `review1`), `set_by` NULL (null: a migration), `set_at`, `repair_ignores` (default false); writer grants SELECT, INSERT, UPDATE; history trigger `core_merge_rule_history`
+  - Columns: PK (`org_id`, `repo`, `base`) (no FK; `repo` the `owner/name` in lower case, `base` never `staging`), `merge_after` (`review1`, `both`; `release_gate` for `main` alone), `pulls` (`all`, `admins`; `admins` only with `review1`), `set_by` NULL (null: a migration), `set_at`, `repair_ignores` (default false), `verified_rows` (default false)
+    The writer has the grants SELECT, INSERT, UPDATE; the history trigger is `core_merge_rule_history`.
   - Notes: when the hub merges a finished pull request of a repository into a base (hub migration `20261227090552_core_merge_rule`): without a row after both reviews, which `both` stores.
     `release_gate` (hub migration `20261227185500_core_merge_rule_release_gate`): a release into `main` only once the status `release gate` passed on its head; `main` takes no `review1`.
     Hub migration `20261227235950_release_gates_of_the_constant` writes it for `main` of agent, app and wallet-api, which a constant of the hub named before.
     `repair_ignores` (hub migration `20261227201500_merge_rule_ignores`): an ignored test run names its repair or overrun (ADR-3374), never for `main`.
+    `verified_rows` (hub migration `20261228083000_merge_rule_verified_rows`): every head of the repository, whatever its base, owes the verified verdict on its heavy test rows (ADR-3478), never set for `main`; the migration sets it for `develop` of `dfxswiss/agent`, which a constant of the hub named before.
     Written by `PUT /v1/orgs/{org}/merge-rules`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
 - Table: `core_pull_open_snapshot` **(new, ADR-1516 section 8)**
   - Columns: `id` PK, `org_id` (no FK), `slot` (the start of its 30 minutes), `at`, `repos` text[] (the setting at that time), `total` NULL, `uncounted`, `complete`, `unattributed` NULL (set exactly for a complete row); writer grants SELECT, INSERT; append-only (`hub.refuse_change()`)
@@ -3366,7 +3368,9 @@ it (only the `ENABLE ALWAYS` refusal of a change to a keep table fires there too
   - Type: bigint NOT NULL, default `txid_current()`
   - Notes: the transaction that changed the row
 
-Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel_kind`,`sel_id`) and
+Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel_kind`,`sel_id`),
+two of the kept credential rows for the reports of a subscription (hub migration `20261228215500_credential_former_indexes`, built concurrently; `agent_hub.subscriptions.outcomes`) -
+`row_history_credential_former` (`sel_id`,`(row_key->>'id')`) of the records that were removed, moved or are no more the primary one, and `row_history_credential_sig` (`(old_values->>'sig')`) of the kept versions by their signature - and
 `row_history_credential` (`(row_key->>'id')`) WHERE `table_name = 'credential' AND op = 'delete'` (the kept delete
 row of a credential record, through which a cascade child finds the record's owner).
 Each table of `HISTORY` has an

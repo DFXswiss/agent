@@ -162,6 +162,19 @@ def test_a_size_the_device_can_never_hold_is_named_whole(base: int, cpus: int, c
     assert held.NEVER_HERE in waiting["message"]
 
 
+def test_a_refusal_never_cuts_a_disk_figure() -> None:
+    """Review 2 of #4154: a device that gives one VM 60.5 GiB was named with 60 GiB, and a clone base likewise."""
+    most, base = 60 * GIB + 512, 70 * GIB + 256
+    source = Capacity.of({**ROOM, disk.CONTAINER_FREE: 0, disk.BASE: base, disk.MAX: most})
+    bound = "the device of its session"
+    waited = starts.waited(most, 15 * GIB, 1, starts.BACKSTOP, starts.DISK, source=source, bound=bound)["message"]
+    assert f" s for {base} MiB of disk on {bound}" in waited
+    assert f"that device gives one VM at most {most} MiB. " in waited
+    never = starts.impossible(most, 120 * GIB, 8)["message"]
+    assert "needs 120 GiB of disk" in never
+    assert f"at most {most} MiB. " in never
+
+
 def test_a_legacy_device_whose_clone_base_is_the_size_advises_no_smaller_one() -> None:
     """Review 1 of #4129: every size needs the 30 GiB of the clone base there, so fewer cores do not help."""
     source = Capacity.of({**ROOM, disk.ROOM: 0, disk.BASE: 30 * GIB})

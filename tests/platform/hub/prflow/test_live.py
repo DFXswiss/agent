@@ -524,7 +524,7 @@ def _trusted(owner: psycopg.Connection[Any], repo: UUID, *files: str) -> None:
     owner.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
         " source_read_at) VALUES (%s, 7, %s, %s, 'develop', %s, true, now(), now())",
-        (repo, ORG, HEAD, json.dumps(named)),
+        (repo, ORG, HEAD, json.dumps({"heavy_rows": "success", **named})),
     )
 
 

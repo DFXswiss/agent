@@ -27,6 +27,7 @@ from typing import Any, cast
 import pytest
 
 from agent_hub.automerge import hubfacts, selfmerge
+from agent_hub.automerge.rules import checks
 from agent_hub.pulls import metrics
 from tests.platform.hub.automerge import support
 from tests.platform.hub.automerge.test_hubfacts_lifecycle import HEAD, Scene, scene
@@ -82,7 +83,7 @@ class Replay:
         for _ in range(3):  # the builds of a pass read at once, as far as `build_due` lets them
             await asyncio.sleep(0)
         self.flying -= 1
-        return hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+        return hubfacts.Built(HEAD, "develop", {checks.ROWS: "success"}, hubfacts.Checked(True))
 
     def change(self, number: int, at: datetime) -> None:
         """A change of the pull request's row at `at` (after its kept build's `source_read_at`)."""
@@ -222,7 +223,7 @@ def test_reviewed_pull_requests_keep_fresh_facts_while_the_changes_never_end(
     async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
         started.append(number)
         clock.advance(15.0)
-        return hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+        return hubfacts.Built(HEAD, "develop", {checks.ROWS: "success"}, hubfacts.Checked(True))
 
     monkeypatch.setattr(hubfacts, "build", build)
     monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
@@ -274,7 +275,7 @@ def test_neither_side_starves_while_a_moved_head_takes_every_other_build(
     async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
         started.append(number)
         clock.advance(31.0)
-        return hubfacts.Built(heads.get(number, HEAD), "develop", {}, hubfacts.Checked(True))
+        return hubfacts.Built(heads.get(number, HEAD), "develop", {checks.ROWS: "success"}, hubfacts.Checked(True))
 
     monkeypatch.setattr(hubfacts, "build", build)
     monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())
@@ -379,7 +380,7 @@ def test_changed_pull_requests_that_are_also_renewals_never_keep_the_turn(
     async def build(_read: Any, _repo: str, number: int, **_named: Any) -> hubfacts.Built:
         started.append(number)
         clock.advance(31.0)
-        return hubfacts.Built(HEAD, "develop", {}, hubfacts.Checked(True))
+        return hubfacts.Built(HEAD, "develop", {checks.ROWS: "success"}, hubfacts.Checked(True))
 
     monkeypatch.setattr(hubfacts, "build", build)
     monkeypatch.setattr(hubfacts, "_monotonic", lambda: clock().timestamp())

@@ -1000,7 +1000,10 @@ the release pull requests and the pushes of `develop`, `staging` and `main` run 
 `develop` -> `staging` or `staging` -> `main` ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md)) of
 this repository takes both from the push run of its head's commit, which runs on every commit of `develop` and `staging`, also while the pull request is a draft or has a merge conflict, since the light jobs check no draft and no label ([ADR-957](../adr/957-fewer-ci-runs-per-head.md)).
 One more kind is added since 2026-12-27: a pull request no task leads gets them from the hub without a review ([ADR-1921, amendment of 2026-12-27](../adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
-A pull request becomes ready on the light checks alone.
+In this repository the reviews are records, so what the paragraphs above say of a Review 1 comment, of the gate `ci after review 1` and of the label `ci` is the process of a repository whose reviews are comments.
+Here the hub starts both light workflows itself once it stored a clean Review 1 record of exactly the head, on a draft as well, and the label `ci` starts nothing ([docs/a38.md](https://github.com/DFXswiss/agent/blob/develop/docs/a38.md#review-records), "CI").
+A pull request here becomes ready once its reviews are clean, its light checks are green and `heavy test rows` is green, which is no light check and holds, without a commit status, until each heavy run the change touches has a renewed row ([ADR-3478](../adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 9).
+Without a verdict on the rows it does not become ready either.
 Before every merge of the release pull request `staging` ->
 `main` the heavy tests have fresh results and every endpoint a fresh response time in the two lists at its head, together with a release review and the Cloudflare security review
 (the A38 test and review protocol, `docs/a38.md`, [ADR-1065](../adr/1065-a38-test-and-review-protocol.md), [ADR-2559](../adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).

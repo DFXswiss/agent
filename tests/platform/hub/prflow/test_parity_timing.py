@@ -124,6 +124,7 @@ def _seed(database: HubDatabase, clock: FixedClock) -> UUID:
         run(
             "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read,"
             f" built_at, source_read_at) SELECT %s, n, %s, {_sha('n')}, 'develop', jsonb_build_object('fork', false,"
+            " 'heavy_rows', 'success',"
             " 'after_pulls', (SELECT jsonb_agg(k) FROM generate_series(1, %s::integer) k)), true, %s, %s"
             " FROM generate_series(1, %s::integer) n",
             (repo, ORG, holds.NUMBERS_MAX, now, now, ENDED + OPEN),
