@@ -30,7 +30,7 @@ from agent_runner.sessions.records import time_text
 from ..held import no_frame_kept
 from .identity_kit import ORG_A
 from .kit import ALICE, BOB, WALL, Env, Stored, kit_env, opened_addresses, seal_request
-from .subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
+from .subscription_kit import EVERY_KIND, KIND, PROGRAM_KIND, Served, SubscriptionHub, subscription_body
 
 Body = Callable[[Env, SubscriptionHub], Awaitable[None]]
 DESIRED = {"subscriptions": {"api": program_records.API}}
@@ -641,7 +641,7 @@ def test_an_unreadable_primary_record_is_replaced_only_by_a_person(store_dsn: st
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 @pytest.mark.parametrize("held", [True, False])
 @pytest.mark.parametrize("named", [True, False], ids=["by-id", "without-an-id"])
 def test_a_login_over_a_former_version_never_signs_its_words_anew(
@@ -672,7 +672,7 @@ def test_a_login_over_a_former_version_never_signs_its_words_anew(
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 @pytest.mark.parametrize("primary", [True, False], ids=["primary", "further"])
 def test_a_former_version_is_overwritten_by_no_other_login_that_names_its_record(
     store_dsn: str, kind: str, primary: bool
@@ -701,7 +701,7 @@ def test_a_former_version_is_overwritten_by_no_other_login_that_names_its_record
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 @pytest.mark.parametrize("seen", [True, False], ids=["copy-seen", "copy-missed"])
 def test_a_login_over_a_former_version_keeps_no_words_from_before_the_reset(
     store_dsn: str, kind: str, seen: bool
@@ -731,7 +731,7 @@ def test_a_login_over_a_former_version_keeps_no_words_from_before_the_reset(
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 def test_a_login_keeps_no_words_of_one_whose_successor_left_the_cache(store_dsn: str, kind: str) -> None:
     """The owner withdrew the release with version 6, which only the copy by ID saw before it was removed. The hub
     serves version 4: neither that one nor the owner's copy, version 5, still says what the owner wants."""
@@ -753,27 +753,136 @@ def test_a_login_keeps_no_words_of_one_whose_successor_left_the_cache(store_dsn:
     run(store_dsn, body)
 
 
+RELEASED = {"name": "Former", "use": {"pool": True, "orgs": [ORG_A, ALICE]}}
+WITHDRAWN = {"name": "Present", "use": {"pool": False, "orgs": [ALICE]}}
+
+
+@EVERY_KIND
+@pytest.mark.parametrize("named", [True, False], ids=["by-id", "without-an-id"])
+def test_a_login_never_undoes_a_withdrawal_only_the_copy_by_id_saw(store_dsn: str, kind: str, named: bool) -> None:
+    """The owner's cache holds version 3, the one by ID version 6, which withdrew the release, and the hub serves
+    version 4, which has it. The login keeps no release, is the present one at once and is not signed after version 6,
+    which is taken again when the hub returns to it."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("former", **RELEASED), owner=ALICE, kind=kind, primary=True, version=3)
+        await cache.fetch(env.context, ALICE, kind)
+        withdrawn = login("present", **WITHDRAWN)
+        hub.add(withdrawn, owner=ALICE, kind=kind, record_id=record, version=6, ts=WALL + 10)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
+        withdrawal = hub.served[record].record
+        rolled_back = login("former", **RELEASED)
+        hub.add(rolled_back, owner=ALICE, kind=kind, primary=True, record_id=record, version=4, ts=WALL + 5)
+        fresh, asked = login("fresh"), (record, person_request(env)) if named else (None, None)
+        assert await program_records.store_login(env.context, ALICE, asked[0], fresh, asked[1], kind=kind) == 5
+        assert hub.opened(record) == {**fresh, **WITHDRAWN}
+        written = hub.served[record].record
+        assert written["header"]["ts"] == withdrawal["header"]["ts"]
+        async with env.pool.connection() as conn, conn.transaction():
+            assert await subscriptions.stands(conn, ALICE, (record, 5, written["sig"]), primary=True)
+        hub.served[record] = Served(ALICE, True, withdrawal)
+        env.hub.records[(ALICE, kind)] = withdrawal
+        assert await cache.fetch(env.context, ALICE, kind) == withdrawal
+        found = await subscriptions.fetch(env.context, record, kind)
+        assert found is not None
+        assert found.record == withdrawal
+        assert await env.rows("SELECT 1 FROM runner.subscription_generation WHERE began IS NOT NULL") == []
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_a_login_of_a_further_record_never_undoes_a_withdrawal_only_the_owners_copy_saw(
+    store_dsn: str, kind: str
+) -> None:
+    """The mirrored case: the copy by ID is behind. Only a login a person asked for goes over the former version."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        env.hub.renewers.add(ALICE)
+        record = hub.add(login("former", **RELEASED), owner=ALICE, kind=kind, version=3)
+        assert await subscriptions.fetch(env.context, record, kind) is not None
+        withdrawn = login("present", **WITHDRAWN)
+        hub.add(withdrawn, owner=ALICE, kind=kind, primary=True, record_id=record, version=6, ts=WALL + 10)
+        await cache.fetch(env.context, ALICE, kind)
+        withdrawal = hub.served[record].record
+        hub.add(login("former", **RELEASED), owner=ALICE, kind=kind, record_id=record, version=4, ts=WALL + 5)
+        same = login("former")
+        with pytest.raises(RecordRefused, match="version_conflict"):
+            await program_records.store_login(env.context, ALICE, record, same, None, kind=kind, same_account=True)
+        fresh, request = login("fresh"), person_request(env)
+        assert await program_records.store_login(env.context, ALICE, record, fresh, request, kind=kind) == 5
+        assert hub.opened(record) == {**fresh, **WITHDRAWN}
+        hub.served[record] = Served(ALICE, False, withdrawal)
+        found = await subscriptions.fetch(env.context, record, kind)
+        assert found is not None
+        assert found.record == withdrawal
+
+    run(store_dsn, body)
+
+
+@EVERY_KIND
+def test_a_release_is_judged_on_no_copy_this_device_knows_a_newer_login_of(store_dsn: str, kind: str) -> None:
+    """The copy by ID has the release the owner's copy saw withdrawn. While the hub answers a former login the record
+    serves nobody else, and then by what the newer one says."""
+
+    async def body(env: Env, hub: SubscriptionHub) -> None:
+        record = hub.add(login("former", **RELEASED), owner=ALICE, kind=kind, version=3)
+        found = await subscriptions.present(env.context, record, kind)
+        assert found is not None
+        assert found.version == 3
+        withdrawn = login("present", **WITHDRAWN)
+        hub.add(withdrawn, owner=ALICE, kind=kind, primary=True, record_id=record, version=6, ts=WALL + 10)
+        await cache.fetch(env.context, ALICE, kind)
+        withdrawal = hub.served[record].record
+        hub.add(login("former", **RELEASED), owner=ALICE, kind=kind, record_id=record, version=4, ts=WALL + 5)
+        with pytest.raises(RecordRefused, match="version_conflict"):
+            await subscriptions.present(env.context, record, kind)
+        hub.served[record] = Served(ALICE, False, withdrawal)
+        found = await subscriptions.present(env.context, record, kind)
+        assert found is not None
+        assert found.record == withdrawal
+
+    run(store_dsn, body)
+
+
 NO_USE: dict[str, Any] = {}
+NULL_USE = {"use": None}
 IN_FORM = {"use": {"pool": True, "orgs": [ALICE]}}
+OWN = {"use": {"pool": False, "orgs": [ALICE]}}
 NOTHING = {"use": {"pool": False, "orgs": []}}
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 @pytest.mark.parametrize(
     ("refused", "held", "kept"),
     [
-        (IN_FORM, IN_FORM, IN_FORM),
+        (IN_FORM, IN_FORM, OWN),
         (NO_USE, IN_FORM, NOTHING),
         (IN_FORM, NO_USE, NOTHING),
         ({"use": {"pool": True, "orgs": [ALICE], "more": 1}}, IN_FORM, NOTHING),
         (IN_FORM, {"use": {"pool": True, "orgs": [ALICE, ALICE]}}, NOTHING),
+        (NULL_USE, NO_USE, NOTHING),
+        (NO_USE, NULL_USE, NOTHING),
         (NO_USE, NO_USE, NO_USE),
     ],
-    ids=["both", "refused-missing", "held-missing", "refused-malformed", "held-malformed", "neither"],
+    ids=[
+        "both",
+        "refused-missing",
+        "held-missing",
+        "refused-malformed",
+        "held-malformed",
+        "refused-null",
+        "held-null",
+        "neither",
+    ],
 )
 def test_a_login_over_a_former_version_releases_nothing_unless_both_uses_are_in_form(
     store_dsn: str, kind: str, refused: dict[str, Any], held: dict[str, Any], kept: dict[str, Any]
 ) -> None:
+    """A null use denies the own sessions too, and an absent one does not, so the two are told apart. The refused
+    version is below the one held, so of two uses in form only the permission for the own sessions stays."""
+
     async def body(env: Env, hub: SubscriptionHub) -> None:
         env.hub.renewers.add(ALICE)
         record = hub.add(login("present", **held), owner=ALICE, kind=kind, primary=True, version=5)
@@ -787,7 +896,7 @@ def test_a_login_over_a_former_version_releases_nothing_unless_both_uses_are_in_
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 def test_a_login_stored_right_after_a_refused_version_keeps_its_words(store_dsn: str, kind: str) -> None:
     """The hub answers with a former version, and another device stores a login before this one writes: at the version
     of the refused one, so only the signature tells them apart. The hub refuses the write over the refused version, and
@@ -871,7 +980,7 @@ def test_a_persons_login_without_an_id_keeps_the_words_of_the_stored_record(stor
     run(store_dsn, body)
 
 
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 @pytest.mark.parametrize("word", ["name", "note"])
 @pytest.mark.parametrize(
     ("former", "use"),

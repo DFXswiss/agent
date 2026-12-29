@@ -28,7 +28,7 @@ from agent_runner.quota.subscription import POLL_S
 
 from ..credentials.identity_kit import ORG_A
 from ..credentials.kit import ALICE, WALL, Env, ck, kit_env
-from ..credentials.subscription_kit import KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
+from ..credentials.subscription_kit import EVERY_KIND, KIND, PROGRAM_KIND, SubscriptionHub, subscription_body
 
 NOW = 1_795_000_000.0
 DESIRED = {"quota_poll_owners": [ALICE], "subscriptions": {"api": 10, "outcomes": True}}
@@ -355,7 +355,7 @@ def test_a_primary_login_stored_again_is_judged_as_the_one_the_poller_reads(stor
 
 
 @pytest.mark.parametrize(("former", "present"), [(1, 2), (1, 1), (3, 1)])
-@pytest.mark.parametrize("kind", [KIND, PROGRAM_KIND])
+@EVERY_KIND
 def test_a_newer_login_that_is_no_longer_the_primary_one_is_judged(
     store_dsn: str, kind: str, former: int, present: int
 ) -> None:

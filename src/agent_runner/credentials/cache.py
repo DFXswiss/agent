@@ -384,6 +384,8 @@ class Known:
     """The login that left a cache last (`note_gone`)."""
     held: Sequence[Mapping[str, Any]]
     """Those in the two caches."""
+    records: Sequence[Mapping[str, Any]] = ()
+    """The sealed records of `held`, in the same order."""
 
     def ended(self, header: Mapping[str, Any]) -> bool:
         """The login is of a generation before the present one."""
@@ -396,6 +398,26 @@ class Known:
             other["version"] >= header["version"] and later(other, header) for other in others
         )
 
+    def above(self, version: int, *, but: Mapping[str, Any] | None = None) -> list[Mapping[str, Any]]:
+        """The logins of the present generation at `version` or above, in a cache or gone from one, the one signed last
+        first; without the login of the header `but`."""
+        own = None if but is None else {"version": but["version"], "ts": but["ts"]}
+        logins = [*self.held, *([] if self.gone is None else [self.gone])]
+        found = [one for one in logins if one["version"] >= version and not self.ended(one) and one not in (but, own)]
+        return sorted(found, key=lambda one: (one["ts"], one["version"]), reverse=True)
+
+    def signed_at(self, now: str, version: int) -> str:
+        """The time this device signs `version` of the record at: never before the latest login of it or the start of
+        its generation, so no login it replaced looks like one stored again (`former`). Version 1 stores a deleted
+        record again and is signed a millisecond after the logins it knows at least, since a generation begins only
+        with a later time. No other version is ever raised above them: written over a former version the hub serves, it
+        would make a newer login this device knows look like the former one, a withdrawn release for example."""
+        times = [str(one["ts"]) for one in (*self.held, *([] if self.gone is None else [self.gone]))]
+        last = max([*times, *([] if self.began is None else [self.began])], default=now)
+        if version == 1 and self.above(1):
+            last = format_time(parse_time(last) + timedelta(milliseconds=1))
+        return max(now, last)
+
 
 async def _known(conn: AsyncConnection[Any], record_id: str, kind: str) -> Known:
     cur = await conn.execute(
@@ -403,12 +425,13 @@ async def _known(conn: AsyncConnection[Any], record_id: str, kind: str) -> Known
     )
     began, version, signed = await cur.fetchone() or (None, None, None)
     cur = await conn.execute(
-        "SELECT record->'header' FROM runner.credential_cache WHERE kind = %s AND record->'header'->>'id' = %s"
-        " UNION ALL SELECT record->'header' FROM runner.subscription_cache WHERE id = %s",
+        "SELECT record FROM runner.credential_cache WHERE kind = %s AND record->'header'->>'id' = %s"
+        " UNION ALL SELECT record FROM runner.subscription_cache WHERE id = %s",
         (kind, record_id, record_id),
     )
-    held = [cast(dict[str, Any], row[0]) for row in await cur.fetchall()]
-    return Known(began, None if signed is None else {"version": version, "ts": signed}, held)
+    records = [cast(dict[str, Any], row[0]) for row in await cur.fetchall()]
+    gone = None if signed is None else {"version": version, "ts": signed}
+    return Known(began, gone, [record["header"] for record in records], records)
 
 
 async def generation_ended(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
@@ -426,35 +449,44 @@ async def superseded(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> b
     return (await _known(conn, str(header["id"]), str(header["kind"]))).superseded(header)
 
 
-async def signed_last(conn: AsyncConnection[Any], record_id: str, kind: str) -> tuple[str, int] | None:
-    """The latest signed time this device knows of the subscription record - of a login it holds in either cache, of one
-    that left them or of the start of the present generation - and the highest version of those logins that is of the
-    present generation, 0 without one (`former` compares no other); None for a record it knows nothing of."""
-    cur = await conn.execute(
-        "SELECT began, NULL::integer FROM runner.subscription_generation WHERE id = %s"
-        " UNION ALL SELECT gone_ts, gone_version FROM runner.subscription_generation WHERE id = %s"
-        " UNION ALL SELECT record->'header'->>'ts', version FROM runner.subscription_cache WHERE id = %s"
-        " UNION ALL SELECT record->'header'->>'ts', version FROM runner.credential_cache"
-        " WHERE kind = %s AND record->'header'->>'id' = %s",
-        (record_id, record_id, record_id, kind, record_id),
-    )
-    known = [(str(signed), version) for signed, version in await cur.fetchall() if signed is not None]
-    if not known:
-        return None
-    start = next((signed for signed, version in known if version is None), "")
-    present = [int(version) for signed, version in known if version is not None and signed >= start]
-    return max(signed for signed, _version in known), max(present, default=0)
+async def _stands_in(
+    context: Any, conn: AsyncConnection[Any], owner: str, kind: str, record: Mapping[str, Any]
+) -> bool:
+    """Whether the caches take `record`, which this device wrote and the hub stored just now, over exactly the record it
+    was written for. False for one of a generation that ended (`former`): `sealer` signs none, but a renewal may have
+    waited for its write since before a reset.
 
-
-def _signed_at(now: str, known: tuple[str, int] | None, version: int) -> str:
-    """The time this device signs `version` of a subscription record at, with what it knows of the record (`known`,
-    `signed_last`): never before the latest login of it. A version that is not above every known one stores a deleted
-    record again: it is signed a millisecond after that login at least, since `former` begins a generation only with a
-    later time."""
-    if known is None:
-        return now
-    last, newest = known
-    return max(now, last if version > newest else format_time(parse_time(last) + timedelta(milliseconds=1)))
+    A new record (version 1) is judged like a fetched one and begins a generation over what this device knew of the ID.
+    Any other write begins none, whatever time it is signed at: a login this device knows at its version or a higher
+    one shows that the hub had served a former version, and that login - a withdrawn release, for example - is taken
+    again once the hub returns to it. Until then the write is what the hub holds, so the logins above it leave both
+    caches, and none of them supersedes it (`superseded`). The owner is read again with the next reconcile, which
+    brings a login another device stored right after this write."""
+    record_id, header = _generation_id(record), record["header"]
+    if record_id is None or header["version"] == 1:
+        return not await former(conn, record)
+    await lock_generation(conn, record)
+    known = await _known(conn, record_id, kind)
+    if known.ended(header):
+        return False
+    if known.above(header["version"], but=header):
+        version, sig = header["version"], signature(record)
+        others = "version >= %s AND record->>'sig' IS DISTINCT FROM %s"
+        await conn.execute(
+            f"DELETE FROM runner.credential_cache WHERE kind = %s AND record->'header'->>'id' = %s AND {others}",
+            (kind, record_id, version, sig),
+        )
+        await conn.execute(
+            f"DELETE FROM runner.subscription_cache WHERE id = %s AND {others}", (record_id, version, sig)
+        )
+        await conn.execute(
+            "INSERT INTO runner.subscription_generation (id, gone_version, gone_ts) VALUES (%s, %s, %s)"
+            " ON CONFLICT (id) DO UPDATE SET gone_version = EXCLUDED.gone_version, gone_ts = EXCLUDED.gone_ts,"
+            " changed_at = now()",
+            (record_id, version, header["ts"]),
+        )
+        unread(context).add(owner)
+    return True
 
 
 async def former(conn: AsyncConnection[Any], record: Mapping[str, Any]) -> bool:
@@ -592,14 +624,14 @@ async def _written(context: Any, owner: str, kind: str, version: int, record: Ma
     """Cache a record this device wrote and the hub stored (`put`, `put_renewal`): for a kind of `gives_way` a
     cached record under another ID (one this device missed the move or deletion of) gives way to it in the same
     transaction, as a fetched one does (`fetch`), and so does a former login of a subscription stored again under its
-    ID (`stored_again`); else the upsert's guard by version. A record of a generation that ended (`former`) is not
-    cached: this device seals none (`sealer`), but a renewal may have waited for its write since before a reset.
+    ID (`stored_again`); else the upsert's guard by version. A subscription also takes the place of every newer login
+    this device knew of its ID (`_stands_in`); one of a generation that ended is not cached.
 
     A record of any other kind takes the place of a higher version of its ID as well: the hub stored it just now, over
     the version this device refused as a rollback, and no read of the record ran since (`_fetch_lock`), so the higher
     version is one the hub no longer holds. A GitHub account connected again would stay on its former token else."""
     async with session(context.pool) as conn, conn.transaction():
-        if await former(conn, record):
+        if not await _stands_in(context, conn, owner, kind, record):
             _line(context, f"former_not_cached owner={owner} kind={kind} version={version}")
             return
         current = await cached(conn, owner, kind)
@@ -1125,18 +1157,27 @@ async def seal(
 async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version: int) -> Seal:
     """What seals a body as `seal` does, with the key and the identity read now: a renewal asks for it before its
     request to the provider, so nothing it needs can be missing once the answer holds the only copy of a new login.
-    A subscription is never signed at a time before a login of it this device knows (`signed_last`): the clock of that
-    author may be ahead of this device's, and the login would then look like one stored again after this one
-    (`former`). The login that stores a deleted record again is signed after them (`_signed_at`)."""
+    A subscription is never signed at a time before a login of it this device knows (`Known.signed_at`): the clock of
+    that author may be ahead of this device's, and the login would then look like one stored again after this one
+    (`former`).
+    No subscription releases more than the newest login this device knows of it at the written version or above, in
+    either cache or gone from one (`narrowed`): the hub had served a former version then, whose release its owner may
+    have withdrawn. That holds for every writer, a login as well as a renewal, a mark or a new seal of the same body."""
     sync, identity = _sync(context), context.identity
     epoch = await newest_epoch(context, owner)
     if epoch is None:
         raise CredentialUnavailable("key_missing")
     key = await _key(context, owner, epoch)
     signed = time_text(sync.wall())
+    narrow: Callable[[Mapping[str, object]], dict[str, object]] = _as_it_is
     if kind in SUBSCRIPTION_KINDS:
         async with session(context.pool) as conn:
-            signed = _signed_at(signed, await signed_last(conn, record_id, kind), version + 1)
+            known = await _known(conn, record_id, kind)
+        signed = known.signed_at(signed, version + 1)
+        above = known.above(version + 1) if version > 0 else []
+        if above:
+            newest = next((record for record in known.records if record["header"] == above[0]), None)
+            narrow = functools.partial(narrowed, owner, await _use_of(context, owner, kind, newest))
     header = credential_format.new_header(
         id=record_id,
         owner=owner,
@@ -1149,9 +1190,56 @@ async def sealer(context: Any, owner: str, kind: str, record_id: str, *, version
     signing = identity.keys.signing_key()
 
     def sealed(body: Mapping[str, object]) -> dict[str, Any]:
-        return cast(dict[str, Any], credential_format.seal_credential(key, header, body_json(dict(body)), signing))
+        plain = body_json(narrow(body))
+        return cast(dict[str, Any], credential_format.seal_credential(key, header, plain, signing))
 
     return sealed
+
+
+def _as_it_is(body: Mapping[str, object]) -> dict[str, object]:
+    return dict(body)
+
+
+async def _use_of(context: Any, owner: str, kind: str, record: Mapping[str, Any] | None) -> dict[str, object] | None:
+    """The `use` a held record names, as a body with that field alone, empty without the field; None when no copy is
+    held or it does not open."""
+    if record is None:
+        return None
+    try:
+        body = await _open(context, owner, kind, record)
+    except CredentialUnavailable:
+        return None
+    try:
+        return {"use": body["use"]} if "use" in body else {}
+    finally:
+        body.clear()
+
+
+def narrowed(owner: str, newest: Mapping[str, object] | None, body: Mapping[str, object]) -> dict[str, object]:
+    """`body` with no more release than the `newest` login of the record names too (`common_use`); without a copy of
+    that login it releases nothing to anybody else (`own_use`). A `use` neither names stays absent: absent and null are
+    not the same (`model.operator.serves_owner`)."""
+    if newest is None:
+        return {**body, "use": own_use(owner, body["use"])} if "use" in body else dict(body)
+    if "use" not in body and "use" not in newest:
+        return dict(body)
+    return {**body, "use": common_use(body.get("use"), newest.get("use"))}
+
+
+def common_use(first: object, second: object) -> dict[str, object]:
+    """What both sealed uses release; nothing where one of the two is missing, null or out of the form of its contract,
+    which releases nothing by itself either (`operator.in_form`)."""
+    from agent_runner.model import operator  # noqa: PLC0415 - it imports the credentials
+
+    if not operator.in_form(first) or not operator.in_form(second):
+        return {"pool": False, "orgs": []}
+    one, other = cast(Mapping[str, Any], first), cast(Mapping[str, Any], second)
+    return {"pool": one["pool"] and other["pool"], "orgs": [org for org in one["orgs"] if org in other["orgs"]]}
+
+
+def own_use(owner: str, use: object) -> dict[str, object]:
+    """What the sealed `use` allows its owner alone: no release, only the permission for the own sessions."""
+    return common_use(use, {"pool": False, "orgs": [owner]})
 
 
 ANOTHER_RECORD = "request_invalid"
@@ -1210,15 +1298,20 @@ async def current_record(context: Any, owner: str, kind: str) -> dict[str, Any] 
 
 
 async def replaceable(context: Any, owner: str, kind: str) -> tuple[dict[str, Any] | None, bool]:
-    """The record a login of the owner replaces, None without one, and whether this device refused it, as a rollback for
-    example: the login then takes over nothing on the word of that record alone, which may name a release its owner
-    withdrew. It is exactly the refused one, not what a second read brings: a record stored since then has another
-    signature, so the hub refuses the write, and the next attempt reads that one. `CredentialUnavailable` for one
-    without the form of a record (`in_form`)."""
+    """The record a login of the owner replaces, None without one, and whether it is a former one: this device refused
+    it, as a rollback for example, or took it into the owner's cache while it knows of a newer login from the other
+    cache or from one that left (`superseded`). The login then takes over nothing on the word of that record alone,
+    which may name a release its owner withdrew. A refused one is exactly the refused one, not what a second read
+    brings: a record stored since then has another signature, so the hub refuses the write, and the next attempt reads
+    that one. `CredentialUnavailable` for one without the form of a record (`in_form`)."""
     try:
-        return await fetch(context, owner, kind), False
+        record = await fetch(context, owner, kind)
     except RecordRefused as refused:
         return in_form(refused.record), True
+    if record is None or kind not in SUBSCRIPTION_KINDS:
+        return record, False
+    async with session(context.pool) as conn:
+        return record, await superseded(conn, record)
 
 
 def in_form(record: object) -> dict[str, Any]:

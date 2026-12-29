@@ -345,6 +345,26 @@ async def fetch(context: Any, record_id: str, kind: str = KIND) -> Subscription 
     return None
 
 
+async def present(context: Any, record_id: str, kind: str = KIND) -> Subscription | None:
+    """The record whose sealed use decides for whom else it serves: the cached copy, read anew when there is none or
+    when this device knows of a newer login of the record (`cache.superseded`), whose release may be withdrawn. None
+    after a `404`; `RecordRefused` while the hub still answers a former login."""
+    async with session(context.pool) as conn:
+        found = await cached(conn, record_id, kind)
+        if found is not None and not await cache.superseded(conn, found.record):
+            return found
+    found = await fetch(context, record_id, kind)
+    if found is not None and await _behind(context, found):
+        raise RecordRefused("version_conflict")
+    return found
+
+
+async def _behind(context: Any, found: Subscription) -> bool:
+    """This device knows of a newer login of the record, in either cache or gone from one."""
+    async with session(context.pool) as conn:
+        return await cache.superseded(conn, found.record)
+
+
 async def fetch_named(context: Any, record_id: str) -> Subscription | None:
     """`fetch` of a record whose kind the caller does not know: the one its header names, of the registered ones; None
     after a `404` (the owner's next list drops it from the cache)."""
@@ -402,14 +422,16 @@ async def _fetched(
 
 async def _take(context: Any, conn: AsyncConnection[Any], found: Subscription, kind: str) -> bool:
     """Cache the verified login that is no former one (`cache.former`) in the caller's transaction, a primary record of
-    the second program nowhere (module docstring); False when the cached copy is a newer version of it."""
+    the second program nowhere (module docstring); False when the cached copy is a newer version of it. That copy stays
+    also when the record is the primary one now: it is what tells that the hub served a former version."""
+    current = await cached(conn, found.id, kind)
+    lower = current is not None and current.version > found.version
+    if current is not None and lower and not cache.stored_again(current.record, found.record):
+        return False
     if found.primary and kind != KIND:
         await _dropped(conn, found.id, kind)  # no purge: the record exists, as the primary one
         return True
-    current = await cached(conn, found.id, kind)
-    if current is not None and current.version > found.version:
-        if not cache.stored_again(current.record, found.record):
-            return False
+    if current is not None and lower:
         # only the login compared here gives way: `_store` leaves a newer one another writer put there
         await conn.execute(
             "DELETE FROM runner.subscription_cache WHERE id = %s AND record->>'sig' = %s",
@@ -714,10 +736,10 @@ async def put_sealed(
         if not isinstance(stored, int) or isinstance(stored, bool) or stored < 1:
             raise CredentialUnavailable("refused", "response_invalid")
         async with session(context.pool) as conn, conn.transaction():
-            if await cache.former(conn, record):  # a renewal that waited for its write since before a reset
-                _line(context, f"former_not_cached id={record_id} version={stored}")
-            else:
+            if await cache._stands_in(context, conn, owner, kind, record):
                 await _store(conn, Subscription(record_id, owner, False, stored, record))
+            else:  # a renewal that waited for its write since before a reset
+                _line(context, f"former_not_cached id={record_id} version={stored}")
     _line(context, f"stored owner={owner} id={record_id} version={stored}")
     return stored
 
@@ -779,6 +801,36 @@ def check_started(started: State | None, current: State) -> None:
         raise CredentialUnavailable("refused", "version_conflict")
 
 
+async def _kept(
+    context: Any, current: Subscription, fields: Mapping[str, object], *, manual: bool, same_account: bool
+) -> dict[str, object]:
+    """What a login or an edit with `fields` keeps of the stored record `current` (`kept_fields`). The hub may answer a
+    former login this device took, because only the owner's copy or one that left knows the newer one (`_behind`): a
+    login a person asked for (`manual`) then keeps the words of the newer one as at the primary record
+    (`program_records._previous`), those of a new record without one, and every other login is refused."""
+    from agent_runner.credentials import program_records  # noqa: PLC0415 - it imports this module
+
+    login, kind = "token" in fields, current.kind
+    if login and await _behind(context, current):
+        if not manual:
+            raise RecordRefused("version_conflict")
+        try:
+            words = await program_records._previous(context, current.owner, kind, current.record, former=True)
+        except CredentialUnavailable:
+            return await new_fields(context, current.owner, kind)
+        try:
+            return kept_fields(kind, words, fields)
+        finally:
+            words.clear()
+    async with opened(context, current) as previous:
+        if same_account:
+            check_account(previous, fields)
+        kept = kept_fields(kind, previous, fields)
+        if not login and "email" in previous:
+            kept["email"] = previous["email"]
+        return kept
+
+
 async def store_login(
     context: Any,
     owner: str,
@@ -800,7 +852,8 @@ async def store_login(
 
     The hub may answer a former version of the owner's primary record, which this device refuses. A login a person asked
     for goes over it all the same, on the endpoint of the primary record (`refused primary`): this device verified that
-    it is that record. Every other login, and one of a further record, stays refused (`RecordRefused`)."""
+    it is that record. Every other login, and one of a further record, stays refused (`RecordRefused`). What a login
+    over a former version it did not refuse keeps: `_kept`."""
     login = "token" in fields
     manual = request_id is not None and not same_account and started is None
     for _attempt in range(cache.PUT_ATTEMPTS):
@@ -816,12 +869,7 @@ async def store_login(
             raise CredentialUnavailable("refused", "primary" if current.primary else "owner")
         check_started(started, replaced)
         if current is not None:
-            async with opened(context, current) as previous:
-                if same_account:
-                    check_account(previous, fields)
-                kept = kept_fields(kind, previous, fields)
-                if not login and "email" in previous:
-                    kept["email"] = previous["email"]
+            kept = await _kept(context, current, fields, manual=manual, same_account=same_account)
         elif not login:
             return 0
         else:
