@@ -1,8 +1,8 @@
 """U-HUB-records (ADR-4405): a head the hub does not keep yet, from the runner to the hub and back to the CI controller.
 
 Nothing is put into the hub's tables by the tests: the runner's store holds the operations of the session as the
-pipeline leaves them, and everything the hub learns of the pull request comes from the production code of the runner - the
-registrations of who took part (`agent_runner.contexts.involvement.round`), the field `review_record` of a verdict
+pipeline leaves them, and everything the hub learns of the pull request comes from the production code of the runner -
+the registrations of who took part (`agent_runner.contexts.involvement.round`), the field `review_record` of a verdict
 (`agent_runner.operations.review_record.field`, `register._read_field`) and the CI area's read and end of the starts
 (`agent_runner.ci.starts.HubStarts`, `agent_runner.ci.area.Area`) - over the device API of the hub on a real PostgreSQL.
 Stubbed are the workgroup key of the runner and, for the controller, GitHub and the check VMs (its own kit).
@@ -206,7 +206,7 @@ def test_a_second_read_of_the_same_head_makes_the_record_count(ops: Ops, runner:
 
 
 class ControllerLink(FakeLink):
-    """The controller's link of a device: the starts go through the runner's CI area to the hub, the rest is of the kit."""
+    """The controller's link of a device: the starts go through the runner's CI area to the hub, the rest is faked."""
 
     def __init__(self, area: Area, owner: Owner) -> None:
         super().__init__()

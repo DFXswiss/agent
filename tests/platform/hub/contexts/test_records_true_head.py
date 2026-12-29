@@ -729,7 +729,7 @@ def test_a_review_of_a_head_without_a_change_never_counts_outside(ops: Ops) -> N
     assert told(ops.register(verdict(ops, session, **PULL, head_sha=NEWER)).json()) == refused("no_change_yet")
     assert (outside_reviews(ops), kinds(ops)) == (NOTHING, ["unseen_review"])
     assert ops.desk.rows("SELECT light_head FROM hub.pull_record_pull") == [(None,)]
-    # its base moved on, so the head changes a file now: the review of nothing still counts for nothing, and holds no run
+    # its base moved on, so the head changes a file now: the review of nothing still counts for nothing, holds no run
     due(ops)
     assert reads(ops, NEWER) == 1
     assert (outside_reviews(ops), kinds(ops)) == (NOTHING, ["unseen_review"])

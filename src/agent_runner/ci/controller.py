@@ -1361,10 +1361,9 @@ def exemption_of(value: object) -> tuple[tuple[str, int], Exemption] | None:
         return None
     if START_ID.fullmatch(wg) is None or VERSION.fullmatch(version) is None:
         return None
-    if not all(NAME.fullmatch(name) for name in {*given[3], *runs, *sent} - {ALL_HEAVY}):
-        return None
+    named = all(NAME.fullmatch(name) for name in {*given[3], *runs, *sent} - {ALL_HEAVY})
     # the first run of a check has the attempt 0, unlike the counts `_attempts_of` reads; `type` leaves a boolean out
-    if not all(type(attempt) is int and attempt >= 0 for attempt in [*runs.values(), *sent.values()]):
+    if not named or not all(type(attempt) is int and attempt >= 0 for attempt in [*runs.values(), *sent.values()]):
         return None
     return given[:2], Exemption(given[2], wg, version, set(given[3]), runs, sent)
 

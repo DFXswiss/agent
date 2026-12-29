@@ -8,7 +8,7 @@ E-93).
 
 It counts from the moment the hub keeps its head, and only when a verdict of that moment would be accepted there: the
 rule is `agent_hub.records.guard`, the same for both, asked of the pull request's row as the observation left it.
-Whoever moves the kept head calls this module in the same transaction after the row was written, and the module writes the
+Whoever moves the kept head calls this module in the same transaction after the row was written. The module writes the
 `review` with the facts, the giver and the findings of the unseen record beside it, at the time of the confirmation, as
 a carried review has the time of its carry (`hub.pull_record` is append-only, so no row changes):
 

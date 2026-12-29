@@ -248,8 +248,8 @@ UNKNOWN_SENTENCE = "The hub stored no review record of this verdict."
 UNCOUNTED = (
     "not_counted: The record is stored, but the hub keeps the head {head} of this pull request, so the record counts"
     " for nothing yet: no Ready or merge reads it, and no check starts by it. It counts by itself once the hub keeps"
-    " the verdict's head, at its next read of GitHub or the next push through the platform, unless the hub would refuse the"
-    " same verdict then. In a repository the hub cannot read, wait until five minutes after the last push of the pull"
+    " the verdict's head, at its next read of GitHub or the next push through the platform, unless the hub would refuse"
+    " the same verdict then. In a repository the hub cannot read, wait until five minutes after the last push of the pull"
     " request, read it with github.get_pull_request, and if that shows the verdict's head, give the same verdict once"
     " more: that makes this record count."
 )
