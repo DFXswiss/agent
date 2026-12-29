@@ -22,7 +22,8 @@
 | `GET /v1/device/core-reviews/{owner}/{name}/{head}` (records, `agent_hub.pulls.device_reviews`) | `device:wg` |
 | `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` (ADR-650) | `wg:read` |
 | `POST /v1/workgroups/{wg}/pr-involvement` (ADR-650) | `wg:write` |
-| `GET /v1/me/pr-involvement`, `POST /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
+| `GET /v1/me/pr-involvement` (ADR-930, `agent_hub.contexts.who`) | `user` (and `wg:read` per named workgroup) |
+| `POST /v1/me/pr-involvement` (LISTS-TOOK-PART-MADE, the same) | `user` (and `wg:read` per named workgroup) |
 
 The rules live in `agent_hub.contexts.store`; a chunk refused for a quota is audited (`session.context_refused`) in a
 transaction of its own after the refused one was rolled back. A malformed path ID, index, epoch or tag names nothing

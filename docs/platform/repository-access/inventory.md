@@ -1016,7 +1016,7 @@ Closed by RA-06 where the item of Part 1 moves, else by RA-07.
 | `GET /workgroups/{wg}/tasks` | `tasks/routes.py:593` | task rows with pull request state | Task |
 | `GET /workgroups/{wg}/pr-links` | `contexts/routes.py:778` | links with watch state and counts, body sealed | Task, Count |
 | `GET /workgroups/{wg}/pr-links/{epoch}/{tag}` | `contexts/routes.py:689` | the same, and GitHub's answer to a merge | Task |
-| `GET /workgroups/{wg}/pr-involvement/{epoch}/{tag}` | `contexts/routes.py:1160` | who created, pushed, reviewed or merged | Task |
+| `GET /workgroups/{wg}/pr-involvement/{epoch}/{tag}` | `contexts/routes.py:1161` | who created, pushed, reviewed or merged | Task |
 | `GET /workgroups/{wg}/pulls/{pull}/merge-conditions` | `merging/routes.py:230` | checks, reviews and freeze | Row |
 | `GET /workgroups/{wg}/merge-grants` | `merging/routes.py:101` | person, repository, base | Row |
 | `GET /workgroups/{wg}/merge-requests` | `merging/routes.py:169` | repository, number, head, state | Row |
@@ -1056,8 +1056,8 @@ The routes of tasks, counters, attention and boards in this and the two tables a
 | `GET /me/attention/summary` | `attention/routes.py:151` | the counts of all organizations | Count |
 | `GET /me/open-steps` | `attention/routes.py:165` | open steps with reasons | Task |
 | `GET /me/audit` | `audit/routes.py:160` | own actions with repository and number | Row |
-| `GET /me/pr-involvement` | `contexts/routes.py:1249` | involvement across workgroups | Task |
-| `POST /me/pr-involvement` | `contexts/routes.py:1265` | the same page for more tags than an address carries, it writes nothing | Task |
+| `GET /me/pr-involvement` | `contexts/routes.py:1250` | involvement across workgroups | Task |
+| `POST /me/pr-involvement` | `contexts/routes.py:1266` | the same page for more tags than an address carries, it writes nothing | Task |
 | `GET /me/orchestration` | `orchestration/routes.py:226` | leads with repository and number, and a lookup by name | Row |
 | `GET /notifications` | `notifications/routes.py:93` | IDs of rollouts and pull requests | exit 10 |
 
@@ -1139,7 +1139,7 @@ RA-06 closes them, except where the table names another package.
 | `POST /orgs/{org}/milestones/{milestone}/prs` | `milestones/routes.py:271` | state of the pull request | RA-07 |
 | `POST /orgs/{org}/milestones/{milestone}/prs/{link}/end` | `milestones/routes.py:280` | the same | RA-07 |
 | `POST /device/pr-watch` | `contexts/routes.py:495` | takes repository and number in the clear | RA-06 |
-| `POST /device/pr-involvement` | `contexts/routes.py:969` | takes repository, number and head in the clear | RA-06 |
+| `POST /device/pr-involvement` | `contexts/routes.py:970` | takes repository, number and head in the clear | RA-06 |
 | `POST /device/pr-outcomes` | `tasks/routes.py:1112` | names of the core repositories of the organization | RA-06 |
 | `POST /device/operations` | `operations/routes.py:44` | whether a repository is a core repository | RA-05 |
 | `POST /device/ci-starts/{start}` | `cistart/routes.py:151` | state of the pull request | RA-06 |

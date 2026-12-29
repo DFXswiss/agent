@@ -224,7 +224,7 @@ describe('the page of every task that took part', () => {
     const page = (row: Link, extra: Record<string, unknown>) => ({
       places: [{ wg_id: t.wg, org_id: t.org, epoch: 1, tag: row.tag, answer: { link: row, involved: [], tasks: [] } }],
       // the first one has no number and no title the browser could read
-      tasks: [row.task_id === TASK ? { task_id: TASK, number: null } : { task_id: OTHER, number: 42, title }],
+      tasks: [row.task_id === TASK ? { task_id: TASK, number: null } : { task_id: OTHER, wg_id: t.wg, number: 42, title }],
       ...PAGE,
       total: 2,
       ...extra,

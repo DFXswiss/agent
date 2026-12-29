@@ -229,8 +229,8 @@ def _reviews(connection: Connection, named: list[Place]) -> tuple[dict[tuple[UUI
         _REVIEWS, (*involvement.columns(named), REVIEWS_READ + 1)
     ).fetchall():
         read.setdefault((wg, epoch, tag), []).append((review[0], review[1], review[2], review[3]))
-    # one review more than the bound says that a place has further ones; it is none of those read. Behind the last review
-    # read of such a place an older one of it may be missing: no number from there
+    # one review more than the bound says that a place has further ones; it is none of those read. Behind the last
+    # review read of such a place an older one of it may be missing: no number from there
     known: tuple[datetime, UUID] | None = None
     for reviews in read.values():
         if len(reviews) > REVIEWS_READ:

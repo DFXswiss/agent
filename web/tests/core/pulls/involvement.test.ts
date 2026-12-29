@@ -351,7 +351,8 @@ describe('the pages of the tasks', () => {
     const found = await readInvolvement(t.context, t.org, t.wg, { ref: REF });
     // it says nothing of a review, so no push is one after a review
     expect(found.tasks.map((task) => [task.taskId, task.roles])).toEqual([[TASK, ['created', 'pushed']]]);
-    expect(found.tasks[0]!.unplaced[0]!.afterReview).toBe(false);
+    const pushed = found.tasks[0]!.unplaced.filter((entry) => entry.role === 'pushed');
+    expect(pushed.map((entry) => entry.afterReview)).toEqual([false]);
   });
 
   it('names every held epoch, in the body of one request where an address cannot carry them', async () => {

@@ -682,7 +682,8 @@ def pull(
     """`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` (module docstring); `not_found` for an unknown one. It answers
     also a pull request `user` ignores, and says so (`ignored`). With `decision` (the switches `pull_decision_read` and
     `e93_agent_db_authority` both on) the same one statement also reads the stored decision by its key and the answer
-    carries it (`decision`), with `blockers` only its first ones. `records` is the switch `records_decide` (`review_source.params`)."""
+    carries it (`decision`), with `blockers` only its first ones. `records` is the switch `records_decide`
+    (`review_source.params`)."""
     query = PULL_DECISION if decision else PULL
     params = {"org": org, "user": user, "name": full_name, "number": number, **review_source.params(records)}
     row = connection.execute(query, params).fetchone()

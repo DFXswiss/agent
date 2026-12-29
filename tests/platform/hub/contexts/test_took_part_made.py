@@ -1,6 +1,6 @@
-"""U-HUB-contexts (LISTS-TOOK-PART-MADE): beside a page of the tasks that took part in a pull request the rows in which a
-session made it and the tasks that may answer for it, whatever the page; and the same page for more tags than an address
-carries, with a body."""
+"""U-HUB-contexts (LISTS-TOOK-PART-MADE): beside a page of the tasks that took part in a pull request the rows in which
+a session made it and the tasks that may answer for it, whatever the page; and the same page for more tags than an
+address carries, with a body."""
 
 from __future__ import annotations
 
@@ -137,12 +137,13 @@ def test_the_body_names_a_thousand_tags_and_no_more(ops: Ops) -> None:  # noqa: 
     assert (listed(page), page["total"]) == ([task], 1)
     browser = ops.scene.reader.browser
     refused = {"pointers": ["/at"]}
-    for body in (
+    bodies: list[dict[str, list[str]]] = [
         {"at": [*places, at(ops.scene.wg, epoch=1001)]},
         {"at": []},
         {},
         {"at": ["x"]},
-    ):
+    ]
+    for body in bodies:
         answer = browser.post(ROUTE, json=body, extensions=NOT_CONTRACT)
         assert (answer.status_code, answer.json()["detail"]) == (400, refused)
     # the address keeps its own bound
