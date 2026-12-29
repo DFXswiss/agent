@@ -1,0 +1,35 @@
+{
+  "quotas": [],
+  "unreadable": null,
+  "subscriptions": [
+    {
+      "subscription_id": "01930021-0000-7000-8000-000000000021",
+      "provider": "claude",
+      "windows": [],
+      "unreadable": {
+        "since": "2026-11-21T12:00:00.000Z"
+      },
+      "limited": {
+        "at": "2026-11-21T12:00:00.000Z",
+        "until": null,
+        "readable": false
+      }
+    },
+    {
+      "subscription_id": "01930022-0000-7000-8000-000000000022",
+      "provider": "openai",
+      "windows": [
+        {
+          "window": "seven_day",
+          "used_percent": 42.5,
+          "resets_at": "2026-11-21T14:05:00.000Z",
+          "severity": null,
+          "fetched_at": "2026-11-21T12:00:00.000Z",
+          "device_id": "01930014-0000-7000-8000-000000000014"
+        }
+      ],
+      "unreadable": null,
+      "limited": null
+    }
+  ]
+}

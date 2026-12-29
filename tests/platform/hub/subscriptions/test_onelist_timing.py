@@ -4,7 +4,8 @@ person holds as many as the contract takes: `MAX_SUBSCRIPTIONS` of the first pro
 second and its primary one, 401 records. An organization's one list is measured at the same number by
 `test_org_program_manage_timing.py`.
 
-Every subscription has a reading, a need of a login, a use, `HELD` limits that hold and `ENDED` ended ones; behind them
+Every subscription has a reading, an observed limit, a need of a login, a use, `HELD` limits that hold and `ENDED` ended
+ones; the quotas by record ID of a person and of the `own` part of an organization's are read of all of them. Behind them
 lie the records and limits of other owners of `test_org_program_subscription_timing`. The form of before is measured
 beside the one list: it is made of the same reads and must not get slower. Marked `timing`: CI runs it without
 coverage tracing."""
@@ -64,6 +65,12 @@ INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)
 SELECT id, owner_id, false, jsonb_build_array(%(shared)s::text), %(now)s FROM hub.credential
 WHERE owner_id = %(org)s AND kind = ANY(%(kinds)s)
 """
+_OBSERVED = """
+INSERT INTO hub.subscription_limit (credential_id, owner_id, at, until, readable, device_id, fetched_at)
+SELECT id, owner_id, %(now)s, NULL, true, %(device)s, %(now)s FROM hub.credential
+WHERE owner_id = %(org)s AND kind = ANY(%(kinds)s)
+"""
+"""The latest limit a device observed of every subscription."""
 
 
 def _further(studio: Studio, owner: Any, kind: str) -> list[str]:
@@ -91,13 +98,13 @@ def _volume(studio: Studio, owner: Any, migrated_db: Any, primary: str) -> None:
         "windows": Jsonb(windows), "held": HELD, "shared": studio.org,
     }  # fmt: skip
     with owner.transaction():
-        for statement in (_READINGS, _NEEDS, _USES, _LIMITS):
+        for statement in (_READINGS, _NEEDS, _USES, _LIMITS, _OBSERVED):
             owner.execute(statement, values)
         owner.execute(_HISTORY, {**values, "count": ENDED})
         owner.execute(_OTHER_RECORDS, {**values, "count": RECORDS})
         owner.execute(_OTHER_LIMITS, {**values, "count": LIMITS})
-    tables = ("credential", "access_limit", "subscription_quota", "subscription_need", "subscription_use")
-    quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    tables = ("credential", "access_limit", "subscription_quota", "subscription_limit", "subscription_need")
+    quiet(migrated_db, *(f"hub.{table}" for table in (*tables, "subscription_use")))
 
 
 def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
@@ -134,6 +141,9 @@ def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
     # the first ten of the one list in the order of "Manage subscriptions", which judges every record
     page = {"list": "one", "part": "subscriptions", "sort": "attention", "limit": "10"}
     calls.append((f"GET {listing} (first ten)", listing, page))
+    # the quotas of every one by its ID (ADR-1892 section 6i)
+    quotas, in_org = "/v1/me/quotas", f"/v1/orgs/{studio.org}/quotas"
+    calls += [(f"GET {quotas}", quotas, {}), ("GET /v1/orgs/{org}/quotas", in_org, {})]
     for name, path, params in calls:
         shown = f"{name}{' ?list=one' if 'list' in params else ''}"
 
@@ -147,6 +157,10 @@ def test_a_persons_subscriptions_of_both_providers_answer_within_100_ms(
     assert {row["id"] for row in rows} == held
     assert all(row["reading"] is not None and row["need"] is not None for row in rows)
     assert all(len(row["limits"]) == 1 for row in rows if row["id"] != primary)
+    shown_quotas = writer.browser.get(quotas).json()["subscriptions"]
+    assert {row["subscription_id"] for row in shown_quotas} == held
+    assert all(row["windows"] and row["limited"] is not None for row in shown_quotas)
+    assert writer.browser.get(in_org).json()["own"]["subscriptions"] == shown_quotas
     counted = writer.browser.get(summary, params={"list": "one"}).json()["general"]["subscriptions"]
     assert {row["key"] for row in counted if row["source"] == "record"} == held
     for name, record_id in (("primary", primary), ("second provider", second[0]), ("first provider", first[0])):

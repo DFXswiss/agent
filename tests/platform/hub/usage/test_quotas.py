@@ -246,7 +246,8 @@ def test_me_quotas_shows_the_newest_own_reading_alone(meter: Meter) -> None:
     ]
     assert body["quotas"][0]["resets_at"] is None
     assert body["quotas"][1]["severity"] == "warning"
-    assert scene.admin.browser.get("/v1/me/quotas").json() == {"quotas": [], "unreadable": None}
+    empty = {"quotas": [], "unreadable": None, "subscriptions": []}
+    assert scene.admin.browser.get("/v1/me/quotas").json() == empty
     meter.hub.flush_read_log()
     reads = meter.rows("SELECT actor_id::text, result FROM hub.audit WHERE action = 'read.me.quotas' ORDER BY seq")
     assert reads == [(scene.writer.id, "ok"), (scene.admin.id, "ok")]
@@ -288,7 +289,8 @@ def test_an_unavailable_quota_takes_the_place_of_the_older_windows(meter: Meter)
     assert meter.status("quota", {**unavailable, "fetched_at": meter.time(0.5)}, meter.low) == ("ok", None)
     answer = meter.scene.writer.browser.get("/v1/me/quotas").json()
     contracts_registry().validate("api/me-quotas.response.json", answer)
-    assert answer == {"quotas": [], "unreadable": {"since": refused_at}}
+    assert (answer["quotas"], answer["unreadable"]) == ([], {"since": refused_at})
+    assert [(row["windows"], row["unreadable"]) for row in answer["subscriptions"]] == [([], {"since": refused_at})]
     assert meter.quota(writer, window("five_hour", 20), fetched=meter.time(1)) == ("ok", None)
     assert meter.kept(writer) == [("five_hour", 20.0, meter.low.id)]
     assert meter.rows(unreadable, writer) == [(False, None)]
@@ -326,7 +328,7 @@ def test_the_own_quotas_are_read_by_pages(meter: Meter) -> None:
     windows = [window("five_hour", 5), window("seven_day", 50), window("weekly:opus", 90)]
     assert meter.quota(writer.id, *windows) == ("ok", None)
     whole = writer.browser.get("/v1/me/quotas").json()
-    assert (len(whole["quotas"]), sorted(whole)) == (3, ["quotas", "unreadable"])
+    assert (len(whole["quotas"]), sorted(whole)) == (3, ["quotas", "subscriptions", "unreadable"])
     for limit in (1, 2, 3):
         assert walk(writer.browser, "/v1/me/quotas", "quotas", limit=limit) == (whole["quotas"], {3})
     assert walk(meter.scene.admin.browser, "/v1/me/quotas", "quotas", limit=1) == ([], {0})

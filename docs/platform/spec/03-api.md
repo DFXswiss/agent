@@ -422,8 +422,11 @@ The hub is operated as exactly one process
   - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the devices; with `purpose` in the order of that purpose and with `preferred`; without them the answer is the whole list as before.
 - Endpoint: `GET /v1/me/quotas`
   - Right: user
-  - Request → Response: → the windows of the newest reading of the user's one `claude_subscription` record a form without an ID means, from `subscription_quota` (ADR-1892 §6g); no rows = "not available" (never polled, or the polling device reported `unavailable`)
-  - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the windows; without them the answer is the whole list as before.
+  - Request → Response: → `subscriptions`: one entry `{subscription_id,provider,windows,unreadable:{since}|null,limited:{at,until,readable}|null}` per own subscription of both agent programs that "My subscriptions" lists, by its record ID and in the order of the IDs (ADR-1892 §6i);
+    at most 401, empty for a user without one; `windows` is empty while nothing was measured or the provider refuses the read.
+    Beside it, for older clients, `quotas` and `unreadable`: the windows of the newest reading of the user's one `claude_subscription` record a form without an ID means, from `subscription_quota` (ADR-1892 §6g); no rows = "not available" (never polled, or the polling device reported `unavailable`)
+  - One page (contracts/changes/LISTS-ADMIN.md): with `before` or `limit` (1 to 200, default 50) also `next_before` and `total`, the exact number of the windows in `quotas`; without them the answer is the whole list as before.
+    `limit` without `before` also gives at most that many `subscriptions` with `subscriptions_total`, which is exact; an answer to `before` has no `subscriptions`.
 - Endpoint: `GET /v1/users/{user}/identity` **(ADR-060)**
   - Right: user
   - Request → Response: → `user_identity {user_id,pub,platform_seq,id_sig,account_code}`: the public identity of an active account with its anchor in the platform log; clients verify it (`04-crypto.md` §4.8, §5.13); `404 identity_unproven` for an unknown, disabled or unanchored account
@@ -656,13 +659,13 @@ The platform never writes an allowed-signers list: the line of a retired approva
     for a caller that reads the organization's own `cred` scope (an active admin or an admin's agent, ADR-1892) also the slots of that scope for the active admins and their agents, never for a device (KM-35), in every epoch the caller has a wrap of that a current reader made, at most 200 per answer (the newest epochs when there are more)
 - Endpoint: `GET /v1/orgs/{org}/quotas`
   - Right: org:member
-  - Request → Response: → `{own:{windows:[as GET /v1/me/quotas],unreadable:{since}|null,limited:{at,until,readable}|null},operator:{granted,subscriptions:[]},platform:{available}}`:
-    the caller's own subscription with its latest observed limit, whether the organization may use the operator's pool (`operator.granted`, verified platform log, ADR-079; the permission alone, which says nothing of a released subscription), and whether DFX access over OpenRouter is available.
+  - Request → Response: → `{own:{windows:[as GET /v1/me/quotas],unreadable:{since}|null,limited:{at,until,readable}|null,subscriptions:[as GET /v1/me/quotas]},operator:{granted,subscriptions:[]},platform:{available}}`:
+    every own subscription of the caller by its record ID with its latest observed limit (`own.subscriptions`, ADR-1892 §6i; the other fields of `own` stay for older clients and are of the one record a form without an ID means), whether the organization may use the operator's pool (`operator.granted`, verified platform log, ADR-079; the permission alone, which says nothing of a released subscription), and whether DFX access over OpenRouter is available.
     `operator.subscriptions` is always empty since 2026-12-27: it listed the token files of the platform devices, which are no subscriptions any more (ADR-538 §5a); the pool's subscriptions are in `shared` of `GET /v1/me/subscriptions`.
     For the owner of an admin's private organization, while the switch `admin_private_accesses` is on, `operator.granted` also holds when an organization its owner is an active admin of may use the operator's subscriptions and a device of the private organization can serve it (ADR-1907).
     For that owner, while the rule names such organizations, the answer also holds `admin_private {state:served|withheld,bound}`: `withheld` while the private organization's candidates exceed the volume bound `bound` of ADR-1907 section 7, which then gives it only its own accesses; absent for every other caller and while the switch is off.
     No count (ADR-091 §3b): the one count of the subscriptions is the hub's `GET /v1/me/subscriptions/summary`; the `summary {usable, exhausted, next_release}` of earlier releases is gone; read log `read.org.quotas` (KOR-50, ADR-081 §6)
-  - Limited (contracts/changes/LISTS-ADMIN.md): `?limit=` (1 to 200) gives at most that many `own.windows` with `own.windows_total`, which is exact, and `operator.subscriptions_total`, which is always 0 since 2026-12-27 like the list it counts is empty.
+  - Limited (contracts/changes/LISTS-ADMIN.md): `?limit=` (1 to 200) gives at most that many `own.windows` with `own.windows_total` and `own.subscriptions` with `own.subscriptions_total`, both exact, and `operator.subscriptions_total`, which is always 0 since 2026-12-27 like the list it counts is empty.
     `?part=subscriptions&before=&limit=` gives the page `{part,subscriptions,next_before,total}` of the operator's subscriptions, for older clients: always empty, `next_before` null and `total` 0.
 - Endpoint: `GET /v1/orgs/{org}/models`
   - Right: org:member

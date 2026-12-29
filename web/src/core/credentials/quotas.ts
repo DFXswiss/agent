@@ -1,8 +1,8 @@
 // Subscription quota windows (ADR-010, ADR-081 section 6): the windows a polling execution device last read for a
 // subscription – `five_hour`, `seven_day` and `weekly:<model>` – as bars with the reset time, as `GET
-// /v1/orgs/{org}/quotas` sends them for the own subscription (`orgQuotas.ts`). The database keeps one row per window
-// (the newest read, `hub.quota_snapshot`), and the page shows the rows as the hub names them. Bars are ordered 5 h,
-// week, then per model by name. Malformed rows are left out.
+// /v1/orgs/{org}/quotas` sends them for each own subscription (`orgQuotas.ts`). The hub keeps the newest reading of every
+// subscription with its record (`hub.subscription_quota`), and the page shows the rows as the hub names them. Bars are
+// ordered 5 h, week, then per model by name. Malformed rows are left out.
 // The settings section "My own subscription" that read `GET /v1/me/quotas` into a store slice is gone (rule E-61,
 // ADR-642: the own subscription is a row of the overview "My subscriptions").
 import { isRecord } from '../registry';

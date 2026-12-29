@@ -1,0 +1,12 @@
+{
+  "quotas": [],
+  "unreadable": null,
+  "subscriptions": [
+    {
+      "provider": "openai",
+      "windows": [],
+      "unreadable": null,
+      "limited": null
+    }
+  ]
+}

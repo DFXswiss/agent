@@ -8,12 +8,14 @@ import { formatClock, localTimeZone } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
-import { setActiveOrg } from '../../src/core/store/slices/session';
+import { KIND } from '../../src/core/credentials/subscriptions';
+import { setActiveOrg, setPhase } from '../../src/core/store/slices/session';
 import { putSession } from '../../src/core/store/slices/tasks';
 import { loadTask } from '../../src/core/tasks/send';
 import { ModelSection } from '../../src/ui/settings/sections/model';
 import { ModelQuotasSection, section } from '../../src/ui/settings/sections/model-quotas';
 import { ModelSwitchLine } from '../../src/ui/screens/task/ModelSwitchLine';
+import { credWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { servedSwitch } from '../core/credentials/switch-rows';
 import { answer as summaryAnswer, assertServedPair, SUMMARY, variant } from '../core/subscriptions/answer';
 import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
@@ -337,6 +339,45 @@ describe('model access and quotas', () => {
     const limit = await screen.findByTestId('model-quotas.own.limited');
     // the whole text: no "free from"
     expect(limit.textContent).toBe(`Last observed limit: ${clock(AT)}`);
+  });
+
+  it('names the last observed limit of every own subscription of both providers (ADR-1892 section 6i)', async () => {
+    const t = await credWorld();
+    setPhase(t.store, 'unlocked');
+    const id = (last: number) => `0190f000-0000-7000-8000-00000000060${last}`;
+    // the first one is on "My subscriptions" and opens here; the second one is not (any more): named by its ID
+    const record = await storedRecord(t, KIND, { ...SUBSCRIPTION, name: 'Team' }, { id: id(1) });
+    const stored = { id: id(1), owner_id: t.me.id, primary: false, version: 1, epoch: 1, reading: null };
+    t.client.on('GET /v1/me/subscriptions', () => ({
+      subscriptions: [{ ...stored, created_at: AT, updated_at: AT }],
+    }));
+    t.client.on(`GET /v1/subscriptions/${id(1)}`, () => ({ owner_id: t.me.id, primary: false, record }));
+    const row = { windows: [], unreadable: null, limited: null };
+    const subscriptions = [
+      { ...row, subscription_id: id(1), provider: 'claude', limited: { at: AT, until: LATER, readable: true } },
+      { ...row, subscription_id: id(2), provider: 'openai', limited: { at: LATER, until: null, readable: true } },
+      { ...row, subscription_id: id(3), provider: 'openai' },
+    ];
+    // the fields of before name a limit of their own: beside the list it is not shown a second time
+    let own: Record<string, unknown> = { ...QUOTAS.own, subscriptions };
+    t.client.on(`GET /v1/orgs/${t.org}/quotas`, () => ({ ...QUOTAS, own }));
+    mount(t, [{ path: '/settings', element: <ModelQuotasSection /> }], '/settings');
+    act(() => setActiveOrg(t.store, t.org));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('model-quotas.own.entry')[0]).toHaveTextContent('claude@example.com (Team) · Claude'),
+    );
+    const entries = screen.getAllByTestId('model-quotas.own.entry');
+    expect(entries.map((entry) => entry.dataset.id)).toEqual([id(1), id(2)]);
+    expect(entries[0]).toHaveTextContent(`Last observed limit: ${clock(AT)} – free from ${clock(LATER)}`);
+    expect(entries[1]).toHaveTextContent(`${id(2)} · ChatGPT`);
+    expect(entries[1]).toHaveTextContent(`Last observed limit: ${clock(LATER)}`);
+    expect(entries[1]).not.toHaveTextContent('free from');
+    expect(screen.getByTestId('model-quotas.own')).toHaveTextContent('Your subscriptions');
+    // without a subscription there is none, whatever the fields of before hold
+    own = { ...QUOTAS.own, subscriptions: [] };
+    fireEvent.click(screen.getByTestId('model-quotas.reload'));
+    await waitFor(() => expect(screen.queryByTestId('model-quotas.own')).toBeNull());
+    expect(screen.getByTestId('model-quotas.operator')).toBeVisible();
   });
 
   it('says it is loading until the first answer', async () => {

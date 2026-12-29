@@ -132,7 +132,9 @@ def test_push_devices(tool: Tool, hub: HubFake, account: User) -> None:
 
 
 def test_quotas(tool: Tool, hub: HubFake, account: User) -> None:
-    assert tool.run("quotas")[1] == {"ok": True, "available": False, "quotas": [], "unreadable_since": None}
+    # `subscriptions` is null from a hub of an older release, which names one subscription alone
+    empty = {"ok": True, "available": False, "quotas": [], "unreadable_since": None, "subscriptions": None}
+    assert tool.run("quotas")[1] == empty
     # the subscription refuses the read (a long-lived setup token, KOR-40); a malformed time is no such state
     views(hub).unreadable[account.id] = "2026-11-24T07:00:00.000Z"
     assert tool.run("quotas")[1]["unreadable_since"] == "2026-11-24T07:00:00.000Z"
@@ -168,6 +170,45 @@ def test_quotas(tool: Tool, hub: HubFake, account: User) -> None:
         "haiku",
         None,
     )
+    assert (shown["available"], shown["subscriptions"]) == (True, None)
+
+
+def test_quotas_name_every_own_subscription(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1892 section 6i: both programs, each by its ID; a row without an ID or a provider is left out."""
+    at, first, second = "2026-12-29T08:00:00.000Z", uuid7(), uuid7()
+    row = {"window": "seven_day", "used_percent": 20, "resets_at": None, "severity": None, "fetched_at": at}
+    nothing = {"windows": [], "unreadable": None, "limited": None}
+    views(hub).subscriptions[account.id] = []
+    shown = tool.run("quotas")[1]
+    assert (shown["available"], shown["subscriptions"]) == (False, [])
+    views(hub).subscriptions[account.id] = [
+        {"subscription_id": first, "provider": "claude", **nothing, "unreadable": {"since": at}},
+        {**nothing, "subscription_id": "x", "provider": "claude"},
+        {**nothing, "subscription_id": uuid7()},
+        "x",
+        {
+            "subscription_id": second,
+            "provider": "openai",
+            "windows": [row, {**row, "window": "monthly"}],
+            "unreadable": None,
+            "limited": {"at": at, "until": None, "readable": True},
+        },
+    ]
+    code, shown = tool.run("quotas")
+    assert code == 0, shown
+    # the fields of before are empty (no first-program record is marked), and a figure is there all the same
+    assert (shown["available"], shown["quotas"]) == (True, [])
+    refused, measured = shown["subscriptions"]
+    assert refused == {
+        "subscription_id": first,
+        "provider": "claude",
+        "quotas": [],
+        "unreadable_since": at,
+        "limited": None,
+    }
+    assert (measured["subscription_id"], measured["provider"], measured["unreadable_since"]) == (second, "openai", None)
+    assert [(bar["window"], bar["used_percent"]) for bar in measured["quotas"]] == [("seven_day", 20)]
+    assert measured["limited"] == {"at": at, "until": None, "readable": True}
 
 
 def test_monitoring(tool: Tool, hub: HubFake, account: User) -> None:

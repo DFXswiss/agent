@@ -4278,7 +4278,8 @@
    "/properties/orchestrators/maxItems": "page"
   },
   "contracts/api/me-quotas.response.json": {
-   "/properties/quotas/maxItems": "answer"
+   "/properties/quotas/maxItems": "answer",
+   "/properties/subscriptions/maxItems": "answer"
   },
   "contracts/api/me-recovery-begin.response.json": {
    "/properties/options/properties/allowCredentials/maxItems": "answer"
@@ -4467,6 +4468,7 @@
    "/$defs/own_subscription_address/properties/due/maxItems": "answer",
    "/$defs/own_subscription_address/properties/sealed/maxItems": "answer",
    "/$defs/own_subscription_address/properties/version/maximum": "integer",
+   "/$defs/own_subscription_quota/properties/windows/maxItems": "answer",
    "/$defs/platform_epoch/maximum": "integer",
    "/$defs/pr_involvement_answer/properties/involved/maxItems": "answer",
    "/$defs/pr_involvement_answer/properties/tasks/maxItems": "answer",
@@ -4649,6 +4651,7 @@
   },
   "contracts/api/org-quotas.response.json": {
    "/properties/operator/properties/subscriptions/maxItems": "answer",
+   "/properties/own/properties/subscriptions/maxItems": "answer",
    "/properties/own/properties/windows/maxItems": "answer",
    "/properties/subscriptions/maxItems": "page"
   },

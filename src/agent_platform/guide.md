@@ -2614,8 +2614,8 @@ agent-platform notifications read --all                          # or --id <id> 
 agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
-agent-platform quotas                                            # unreadable_since: the login may not read them
-agent-platform quotas [--org <org_id>]                           # with --org: own and the organization's subscriptions, DFX access, release
+agent-platform quotas                                            # subscriptions: each own one by its ID; unreadable_since: the login may not read them
+agent-platform quotas [--org <org_id>]                           # with --org: the own subscriptions, whether the operator's pool may be used, DFX access
 agent-platform subscriptions summary                             # HOW MUCH IS LEFT: the figures of the page "My subscriptions"
 agent-platform subscriptions summary --fable --sort least-free   # only Fable; sorted: name (default), least-free, usable-again
 agent-platform subscriptions list                                # HOW MANY, OF WHICH PROVIDER: every subscription with `provider`, status, use, readings; `providers` counts; `summary` lines
@@ -3214,8 +3214,10 @@ lists the open pull requests linked to tasks with their tasks (ADR-1517); both o
 The platform tools `list_tasks` and `get_task`
 of the session read only the session's own workgroup: for a task of another workgroup or organization use these
 commands.
-`quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
-the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions").
+`quotas` and `quotas --org` show each of the user's own subscriptions by its ID and provider (`subscriptions`, in `own` with `--org`): its windows, since when they cannot be read (`unreadable_since`) and the last observed limit with its release (`limited.at`, `limited.until`).
+`subscriptions list` names the subscription of an ID.
+The fields beside `subscriptions` are those of one subscription alone; `subscriptions` is null from an older hub.
+Neither gives a count (the one count is that of "My subscriptions").
 Change `--fallback` only on your user's word.
 
 **Several orchestrators, one mission (ADR-2807).**

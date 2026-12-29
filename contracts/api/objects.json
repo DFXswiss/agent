@@ -5773,6 +5773,135 @@
       "additionalProperties": false,
       "description": "metadata of a subscription record (claude_subscription, ADR-090, or openai_subscription, ADR-1882); never the token, address, name or note"
     },
+    "own_subscription_quota": {
+      "type": "object",
+      "description": "ADR-1892 section 6i: one own subscription of the caller by its record ID with what was measured of this record alone: its quota windows (empty while nothing is read of it), since when it refuses the read, and its latest observed limit",
+      "properties": {
+        "subscription_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "provider": {
+          "$ref": "#/$defs/provider_family",
+          "description": "the provider family of the record's kind: `claude` for a claude_subscription, `openai` for an openai_subscription"
+        },
+        "windows": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "window": {
+                "type": "string",
+                "pattern": "^(five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64})$"
+              },
+              "used_percent": {
+                "type": "number",
+                "minimum": 0
+              },
+              "resets_at": {
+                "anyOf": [
+                  {
+                    "$ref": "../common.json#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "severity": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "fetched_at": {
+                "$ref": "../common.json#/$defs/time"
+              },
+              "device_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              }
+            },
+            "required": [
+              "window",
+              "used_percent",
+              "resets_at",
+              "severity",
+              "fetched_at",
+              "device_id"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 100
+        },
+        "unreadable": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "since": {
+                  "$ref": "../common.json#/$defs/time"
+                }
+              },
+              "required": [
+                "since"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "limited": {
+          "anyOf": [
+            {
+              "type": "object",
+              "description": "the latest observed limit (ADR-081 section 6)",
+              "properties": {
+                "at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "until": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "readable": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "at",
+                "until",
+                "readable"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "subscription_id",
+        "provider",
+        "windows",
+        "unreadable",
+        "limited"
+      ],
+      "additionalProperties": false
+    },
     "operator_subscription": {
       "type": "object",
       "description": "one token file of a platform device (KOR-50, ADR-081 section 6) as only a hub before 2026-12-27 names it in GET /v1/orgs/{org}/quotas: its label, the device's state, whether its quota is readable, used_percent and resets_at of its fullest window of the whole subscription, the latest observed limit and its end, the time of its read (also the entry of a sample of the course of GET /v1/me/subscriptions/summary and of its token files, ADR-091 sections 3c and 3e)",

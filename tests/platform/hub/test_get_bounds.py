@@ -267,7 +267,7 @@ BOUNDS: dict[str, str] = {
         " ADR-681, or the operator's account; administrative set), and the defaults admins or writers set"
     ),
     "/v1/me/invitees": "capped:1000",
-    "/v1/me/quotas": "structural: one row per quota window",
+    "/v1/me/quotas": "structural: one row per quota window and own subscription (at most 401, ADR-1892 section 6i)",
     "/v1/me/subscriptions": (
         "structural: the own subscriptions (at most 200, agent_hub.credentials.records.MAX_SUBSCRIPTIONS; with"
         " `list=one` those of both providers, at most 401, PR-3381) and every"

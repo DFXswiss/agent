@@ -1,0 +1,39 @@
+{
+  "own": {
+    "windows": [],
+    "unreadable": null,
+    "limited": null,
+    "windows_total": 0,
+    "subscriptions": [
+      {
+        "subscription_id": "01930022-0000-7000-8000-000000000022",
+        "provider": "openai",
+        "windows": [
+          {
+            "window": "seven_day",
+            "used_percent": 100,
+            "resets_at": "2026-11-21T14:05:00.000Z",
+            "severity": "critical",
+            "fetched_at": "2026-11-21T12:00:00.000Z",
+            "device_id": "01930014-0000-7000-8000-000000000014"
+          }
+        ],
+        "unreadable": null,
+        "limited": {
+          "at": "2026-11-21T12:00:00.000Z",
+          "until": "2026-11-21T14:05:00.000Z",
+          "readable": true
+        }
+      }
+    ],
+    "subscriptions_total": 2
+  },
+  "operator": {
+    "granted": false,
+    "subscriptions": [],
+    "subscriptions_total": 0
+  },
+  "platform": {
+    "available": false
+  }
+}

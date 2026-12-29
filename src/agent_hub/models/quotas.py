@@ -3,9 +3,10 @@
 `org_quotas(connection, org, user, now=..., window=..., platform=...)` answers, for a member of the org (the caller
 checks `org:member`):
 
-- `own`: the caller's own subscription - its quota windows (as `GET /v1/me/quotas`), since when it refuses the read
-  (`unreadable`) and the latest observed limit (`limited`, `hub.subscription_limit`), of its one record a form
-  without an ID means (ADR-1892 section 6g).
+- `own`: the caller's own subscriptions. `subscriptions` names every one by its record ID, of every provider in one form:
+  its quota windows, since when it refuses the read (`unreadable`) and its latest observed limit (`limited`,
+  `hub.subscription_limit`), as `GET /v1/me/quotas` (`agent_hub.subscriptions.ownquotas`, ADR-1892 section 6i). The same
+  three fields beside the list stay for older clients: of the one record a form without an ID means (section 6g).
 - `operator`: `granted` when the verified platform log grants the organization the operator's subscriptions (the
   latest `org_operator_subscriptions`, ADR-079): the further subscriptions its owner released for the pool then serve
   its sessions (`agent_hub.subscriptions.shared`). `subscriptions` is always empty: it listed the token files of the
@@ -13,9 +14,9 @@ checks `org:member`):
 - `platform.available`: an online, active platform device is an active member of the organization, or one of the
   organization's devices holds a live per-device DFX key.
 
-With `limit` at most that many of `own.windows` with `windows_total`, and `subscriptions_total`; with
-`part=subscriptions` the page of the operator's subscriptions alone with `next_before` and `total`: empty like the
-list, so both totals are 0.
+With `limit` at most that many of `own.windows` with `windows_total` and of `own.subscriptions` with
+`own.subscriptions_total`, and `operator.subscriptions_total`; with `part=subscriptions` the page of the operator's
+subscriptions alone with `next_before` and `total`: empty like the list, so both totals of it are 0.
 
 There is no count here (ADR-091 section 3b): the one count of the subscriptions is the hub's `GET
 /v1/me/subscriptions/summary` (`agent_hub.subscriptions.summary`, ADR-091 section 3e), over every own subscription, by
@@ -53,6 +54,7 @@ from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.events import ordered
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import limits
+from agent_hub.subscriptions.ownquotas import limited_of, own_quotas
 from agent_hub.subscriptions.reported import kind_of
 from agent_hub.subscriptions.shared import ADMIN_PRIVATE_LIMIT, admin_reading
 from agent_hub.usage.routes import quota_state
@@ -70,10 +72,6 @@ MODEL_WEEK = "weekly:"
 FABLE = "fable"
 FAMILIES = (FABLE, "opus", "sonnet", "haiku")
 """The model families a week per model can count for (ADR-641 section 6)."""
-
-
-def _when(value: datetime | None) -> str | None:
-    return None if value is None else format_time(value)
 
 
 def is_fable(window: str) -> bool:
@@ -274,22 +272,22 @@ def unread(value: dict[str, Any] | None, reading: Mapping[str, Any] | None) -> d
     return {"usable": False, "binding": None, "release": None}
 
 
-def _own(connection: Connection, user: UUID) -> dict[str, Any]:
-    """The `own` part: the windows, since when it is not readable and the latest observed limit."""
+def _own(connection: Connection, user: UUID, kinds: Sequence[str]) -> dict[str, Any]:
+    """The `own` part: every own subscription by its ID, and the fields of before for the one a form without an ID
+    means."""
     windows, unreadable = quota_state(connection, user)
     limit = connection.execute(OWN_LIMIT, (user, kind_of(None))).fetchone()
     return {
         "windows": windows,
         "unreadable": None if unreadable is None else {"since": format_time(unreadable)},
-        "limited": None
-        if limit is None
-        else {"at": format_time(limit[0]), "until": _when(limit[1]), "readable": limit[2]},
+        "limited": None if limit is None else limited_of(*limit),
+        "subscriptions": own_quotas(connection, user, kinds),
     }
 
 
 PARTS = ("subscriptions",)
 """The list of the answer a request with `part` reads page by page, always empty (module docstring); the own windows
-have their pages in `GET /v1/me/quotas`."""
+have their pages in `GET /v1/me/quotas`, and the own subscriptions come whole without `limit`."""
 
 
 def whole_used_up(windows: list[dict[str, Any]], now: datetime) -> tuple[bool, datetime | None]:
@@ -320,17 +318,18 @@ def org_quotas(
     now: datetime,
     window: int,
     platform: PlatformState | None,
+    kinds: Sequence[str],
     admin: bool = False,
     wanted: ordered.Wanted | None = None,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring); `wanted`: the request of `limit`, `part` and
-    `before`. For the owner of an admin's private organization
-    while the switch `admin_private_accesses` is on (`admin`, ADR-1907) the operator's subscriptions are granted when
-    one of the organizations its sessions are served for is granted (`shared.admin_orgs`), as the decision places its
-    sessions; never the other way, and nobody else's answer changes. While the rule names such organizations the answer
-    says whether they serve it (`admin_private`: `state` `served`, or `withheld` while its candidates exceed the volume
-    bound `bound`, `shared.ADMIN_PRIVATE_LIMIT`; then nothing of theirs counts here); every other answer stays as
-    before."""
+    """The answer of `GET /v1/orgs/{org}/quotas` (module docstring); `kinds`: the kinds of subscriptions the hub serves
+    (`usage.polling.subscription_kinds`); `wanted`: the request of `limit`, `part` and `before`. For the owner of an
+    admin's private organization while the switch `admin_private_accesses` is on (`admin`, ADR-1907) the operator's
+    subscriptions are granted when one of the organizations its sessions are served for is granted
+    (`shared.admin_orgs`), as the decision places its sessions; never the other way, and nobody else's answer changes.
+    While the rule names such organizations the answer says whether they serve it (`admin_private`: `state` `served`, or
+    `withheld` while its candidates exceed the volume bound `bound`, `shared.ADMIN_PRIVATE_LIMIT`; then nothing of
+    theirs counts here); every other answer stays as before."""
     reading = admin_reading(connection, org, user, on=admin)
     served = [org, *(UUID(found) for found in reading.orgs)]
     granted = platform is not None and any(platform.operator_subscribed(str(found)) for found in served)
@@ -338,10 +337,11 @@ def org_quotas(
         if wanted.before is not None:
             ordered.parsed(wanted.before, (str, str))  # one no hub wrote stays `400 request_invalid`
         return {"part": wanted.part, "subscriptions": [], **ordered.Page([], None, 0).extra()}
-    own = _own(connection, user)
+    own = _own(connection, user, kinds)
     operator: dict[str, Any] = {"granted": granted, "subscriptions": []}
     if wanted is not None:
-        own = {**own, "windows": own["windows"][: wanted.limit], "windows_total": len(own["windows"])}
+        lists = ("windows", "subscriptions")
+        own |= {f"{name}_total": len(own[name]) for name in lists} | {name: own[name][: wanted.limit] for name in lists}
         operator["subscriptions_total"] = 0
     answer: dict[str, Any] = {
         "own": own,

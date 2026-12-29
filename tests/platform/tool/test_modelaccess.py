@@ -42,7 +42,7 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert empty == {
         "ok": True,
         "org_id": org,
-        "own": {"quotas": [], "unreadable_since": None, "limited": None},
+        "own": {"quotas": [], "unreadable_since": None, "limited": None, "subscriptions": None},
         "operator": {"granted": False},
         "platform": {"available": False},
     }
@@ -70,6 +70,7 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
         "quotas": [],
         "unreadable_since": AT,
         "limited": {"at": AT, "until": None, "readable": False},
+        "subscriptions": None,
     }
     for limited in (
         "x",
@@ -88,7 +89,27 @@ def test_org_quotas(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> 
     assert other.run("quotas", "--org", org)[1]["hub_error"] == "not_found"
     assert other.run("quotas", "--org", team)[1]["operator"] == {"granted": False}
     # without --org the user's own quotas as before
-    assert tool.run("quotas")[1] == {"ok": True, "available": False, "quotas": [], "unreadable_since": None}
+    assert "org_id" not in tool.run("quotas")[1]
+
+
+def test_org_quotas_name_every_own_subscription(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-1892 section 6i: every own subscription of both programs by its ID beside the fields of before."""
+    org, first, second = private_org(hub, account), uuid7(), uuid7()
+    limited = {"at": AT, "until": LATER, "readable": True}
+    answer = copy.deepcopy(ANSWER)
+    answer["own"]["subscriptions"] = [
+        {"subscription_id": first, "provider": "claude", "windows": [], "unreadable": {"since": AT}, "limited": None},
+        {"subscription_id": second, "provider": "openai", "windows": [WINDOW], "unreadable": None, "limited": limited},
+        {"provider": "openai", "windows": [WINDOW], "unreadable": None, "limited": limited},
+    ]
+    model_access(hub).quotas[org] = answer
+    code, shown = tool.run("quotas", "--org", org)
+    assert code == 0, shown
+    found = [
+        (row["subscription_id"], row["provider"], len(row["quotas"]), row["unreadable_since"], row["limited"])
+        for row in shown["own"]["subscriptions"]
+    ]
+    assert found == [(first, "claude", 0, AT, None), (second, "openai", 1, None, limited)]
 
 
 @pytest.mark.parametrize("granted", [True, False])

@@ -10,10 +10,13 @@
 - `notifications push-devices`: `GET /v1/me/push-subscriptions`, the installed apps and browsers that get push
   notifications (malformed rows left out); `notifications push-remove --id`: `DELETE /v1/me/push-subscriptions/{id}`.
   Subscribing is the browser's own step (its consent and its service worker), so the tool has no command for it.
-- `quotas`: `GET /v1/me/quotas`, the newest row per window (`five_hour`, `seven_day`, `weekly:<model>`), malformed rows
-  left out, ordered five hours, week, then by model; no rows: not available. `unreadable_since` (KOR-40): since when
-  the subscription refuses the read (a long-lived token of `claude setup-token` may not read quotas; sessions still
-  run), else null. With `--org` the model access of an org (`agent_platform.modelaccess`, ADR-081).
+- `quotas`: `GET /v1/me/quotas`: `subscriptions` names every own subscription by its ID with its provider, its windows,
+  its `unreadable_since` and its latest observed limit (`modelaccess.own_subscriptions`, ADR-1892 section 6i; null from
+  a hub of an older release), `available` whether any of them has a window. `quotas` and `unreadable_since` beside it
+  are those of the one subscription a form without an ID means, as before: the newest row per window (`five_hour`,
+  `seven_day`, `weekly:<model>`), malformed rows left out, ordered five hours, week, then by model; no rows: not
+  available. `unreadable_since` (KOR-40): since when the subscription refuses the read (a long-lived token of
+  `claude setup-token` may not read quotas; sessions still run), else null. With `--org` the model access of an org (`agent_platform.modelaccess`, ADR-081).
 - `monitoring --org`: `GET /v1/monitoring/overview?org=` (devices with the hub's capacity figures, VMs, sessions with
   their VM and `context_share`, their work VMs, every sample with its network rates, its shares of memory and disk and
   `stale_at`, and the hub's `summary`); with
@@ -64,7 +67,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
-from agent_platform.modelaccess import newest_bars, org_quotas, parsed_time
+from agent_platform.modelaccess import newest_bars, org_quotas, own_subscriptions, parsed_time
 from agent_platform.optimize import iso, parse_time
 from agent_runner.crypto.ids import is_uuid7
 
@@ -210,10 +213,12 @@ def quotas(account: Account) -> dict[str, Any]:
     unreadable = answer.get("unreadable")
     since = unreadable.get("since") if isinstance(unreadable, dict) else None
     bars = newest_bars(list(rows_of(answer, "quotas")))
+    subscriptions = own_subscriptions(answer.get("subscriptions"))
     return {
-        "available": bool(bars),
+        "available": bool(bars) if subscriptions is None else any(row["quotas"] for row in subscriptions),
         "quotas": bars,
         "unreadable_since": since if parsed_time(since) is not None else None,
+        "subscriptions": subscriptions,
     }
 
 
@@ -698,8 +703,8 @@ def register(tree: Tree) -> None:
         tree.commands,
         "quotas",
         _quotas,
-        "the subscription quotas of the user, or with --org the model access of an org (own subscription and the "
-        "organization's subscriptions, DFX access, next release)",
+        "the quotas of each of the user's subscriptions, or with --org the model access of an org (own subscriptions, "
+        "whether it may use the operator's pool, DFX access)",
         example="agent-platform quotas [--org <org_id>]",
         words=(
             "kontingent limit nutzung abo verbrauch erschöpft freigabe abos-der-organisation modellzugang usage limits "

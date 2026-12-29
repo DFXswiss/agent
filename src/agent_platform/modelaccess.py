@@ -2,14 +2,15 @@
 `web/src/core/credentials/orgQuotas.ts`, `web/src/core/credentials/model.ts`, the section "Model access and quotas"
 of the page "Model access" (ADR-642) and the card `quota_choice` of the situation view).
 
-- `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): the caller's own subscription (its windows, the
-  newest read per window as `quotas` shows them, since when it is not readable, the latest observed limit),
-  whether the organization may use the operator's subscriptions (`operator.granted`) and whether DFX
-  access over OpenRouter is available. No count: the one count of the subscriptions is that of "My subscriptions"
-  (ADR-091 section 3b); a `summary` of a hub of an older release is ignored. "Not readable" stays visible with the last
-  observed limit time; nothing is estimated. Rows that do not have the web's form are left out; an answer without the
-  two flags or the own part is `response_invalid`. A hub of an older release has no such route and answers
-  `not_found`.
+- `quotas --org`: `GET /v1/orgs/{org}/quotas` (members of the org): every own subscription of the caller by its ID with
+  its provider (`own.subscriptions`, `own_subscriptions`, ADR-1892 section 6i: its windows, the newest read per window
+  as `quotas` shows them, since when it is not readable, the latest observed limit; null from a hub of an older
+  release, which names one subscription alone), the same of the one a form without an ID means beside it as before,
+  whether the organization may use the operator's subscriptions (`operator.granted`) and whether DFX access over
+  OpenRouter is available. No count: the one count of the subscriptions is that of "My subscriptions" (ADR-091 section
+  3b); a `summary` of a hub of an older release is ignored. "Not readable" stays visible with the last observed limit
+  time; nothing is estimated. Rows that do not have the web's form are left out; an answer without the two flags or the
+  own part is `response_invalid`. A hub of an older release has no such route and answers `not_found`.
 - `task model-consent --task`: `POST /v1/tasks/{task}/model-consent` (writers of the task's workgroup): the task may
   continue on DFX access while its owner's own subscription is used up (the card's "Continue with DFX access"; the
   hub audits it as `task.model_consent` and hands it to the task's sessions).
@@ -66,6 +67,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
+from agent_runner.crypto.ids import is_uuid7
 
 WINDOW_RE = re.compile(r"five_hour|seven_day|weekly:[A-Za-z0-9._-]{1,64}")
 FALLBACK_DEFAULTS = {"own_to_dfx": False, "operator_to_platform": True}
@@ -167,6 +169,29 @@ def _limited(value: object) -> dict[str, Any] | None:
     return {"at": at[1], "until": until[1], "readable": found["readable"]}
 
 
+def _measured(value: dict[str, Any]) -> dict[str, Any]:
+    """What an answer says of one subscription: its windows, since when it is not readable, its latest limit."""
+    windows, unreadable = value.get("windows"), _record(value.get("unreadable"))
+    since = None if unreadable is None else unreadable.get("since")
+    return {
+        "quotas": newest_bars(windows if isinstance(windows, list) else []),
+        "unreadable_since": since if parsed_time(since) is not None else None,
+        "limited": _limited(value.get("limited")),
+    }
+
+
+def own_subscriptions(value: object) -> list[dict[str, Any]] | None:
+    """Every own subscription of an answer (`subscriptions` of `GET /v1/me/quotas` and of the own part of an org's) by its
+    ID, in the hub's order; one without an ID or a provider is left out. None from a hub of an older release."""
+    if not isinstance(value, list):
+        return None
+    return [
+        {"subscription_id": row["subscription_id"], "provider": row["provider"], **_measured(row)}
+        for row in value
+        if isinstance(row, dict) and is_uuid7(row.get("subscription_id")) and isinstance(row.get("provider"), str)
+    ]
+
+
 def org_quotas(account: Account, org: str) -> dict[str, Any]:
     answer = account.call("GET", f"/v1/orgs/{segment(uuid_argument(org))}/quotas")
     own, operator = _record(answer.get("own")), _record(answer.get("operator"))
@@ -176,16 +201,9 @@ def org_quotas(account: Account, org: str) -> dict[str, Any]:
     granted, available = operator.get("granted"), platform.get("available")
     if not isinstance(granted, bool) or not isinstance(available, bool):
         raise unverified("response_invalid")
-    windows = own.get("windows")
-    unreadable = _record(own.get("unreadable"))
-    since = None if unreadable is None else unreadable.get("since")
     return {
         "org_id": org,
-        "own": {
-            "quotas": newest_bars(windows if isinstance(windows, list) else []),
-            "unreadable_since": since if parsed_time(since) is not None else None,
-            "limited": _limited(own.get("limited")),
-        },
+        "own": {**_measured(own), "subscriptions": own_subscriptions(own.get("subscriptions"))},
         "operator": {"granted": granted},
         "platform": {"available": available},
     }

@@ -77,6 +77,8 @@ class Views:
     notifications: list[Json] = field(default_factory=list)
     quotas: dict[str, list[Any]] = field(default_factory=dict)
     unreadable: dict[str, str] = field(default_factory=dict)
+    subscriptions: dict[str, list[Any]] = field(default_factory=dict)
+    """User -> `subscriptions` of `GET /v1/me/quotas`; without an entry the answer is an older hub's."""
     overview: dict[str, Json] = field(default_factory=dict)
     points: list[Any] = field(default_factory=list)
     audit: list[Json] = field(default_factory=list)
@@ -211,10 +213,12 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         return 200, {"unread": _unread(found, cast(str, request.user))}
 
     def quotas(request: Request, body: Any) -> tuple[int, Any]:
-        since = found.unreadable.get(cast(str, request.user))
+        user = cast(str, request.user)
+        since = found.unreadable.get(user)
         return 200, {
-            "quotas": found.quotas.get(cast(str, request.user), []),
+            "quotas": found.quotas.get(user, []),
             "unreadable": None if since is None else {"since": since},
+            **({"subscriptions": found.subscriptions[user]} if user in found.subscriptions else {}),
         }
 
     def member_org(request: Request, org: str) -> bool:

@@ -79,6 +79,20 @@
         }
       ]
     },
+    "subscriptions": {
+      "type": "array",
+      "description": "ADR-1892 section 6i: every own subscription of the caller by its record ID, of every provider, by ID; `quotas` and `unreadable` are those of the one record a form without an ID means, for older clients. With `limit` at most that many; absent from a later page (`before`) and from an older hub",
+      "items": {
+        "$ref": "objects.json#/$defs/own_subscription_quota"
+      },
+      "minItems": 0,
+      "maxItems": 401
+    },
+    "subscriptions_total": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "only with `limit` and without `before`: every row of `subscriptions`, exact"
+    },
     "next_before": {
       "$ref": "../common.json#/$defs/next_before",
       "description": "the `before` of the next page, null at the end; only in an answer to a page"

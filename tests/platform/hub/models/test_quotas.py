@@ -243,7 +243,7 @@ def test_the_latest_limit_is_kept_and_released(keys: Keys) -> None:
 
 def test_the_quotas_of_an_org_without_anything(keys: Keys) -> None:
     assert _quotas(keys) == {
-        "own": {"windows": [], "unreadable": None, "limited": None},
+        "own": {"windows": [], "unreadable": None, "limited": None, "subscriptions": []},
         "operator": {"granted": False, "subscriptions": []},
         "platform": {"available": False},
     }
@@ -370,9 +370,10 @@ def test_the_quotas_of_an_org_are_read_by_pages(keys: Keys) -> None:
     whole = _quotas(keys)
     assert (whole["operator"]["subscriptions"], len(whole["own"]["windows"])) == ([], 2)
     cut = writer.browser.get(path, params={"limit": "1"}).json()
+    totals = {"windows_total": 2, "subscriptions_total": 1}
     assert cut == {
         **whole,
-        "own": {**whole["own"], "windows": whole["own"]["windows"][:1], "windows_total": 2},
+        "own": {**whole["own"], "windows": whole["own"]["windows"][:1], **totals},
         "operator": {**whole["operator"], "subscriptions_total": 0},
     }
     assert walk(writer.browser, path, "subscriptions", limit=1, part="subscriptions") == ([], {0})

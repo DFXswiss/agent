@@ -528,6 +528,23 @@ Those of a further subscription stand under the record's ID, those of the subscr
 Rejected: writing the ID into `access_key`, because the previous hub would no longer find the limit and would place sessions on a used-up or refused subscription.
 Rejected: a second row under the ID, because each end would have to be made twice.
 
+### 6i. Amended 2026-12-29: the quotas of a person name every own record
+
+`GET /v1/me/quotas` and the `own` part of `GET /v1/orgs/{org}/quotas` showed one record: the first program's one a form without an ID means.
+A person with two subscriptions, or with one of the second program alone, did not see the others there.
+
+- **A list by record ID.** Both answers hold `subscriptions`: one entry per own record of both programs with its ID, its provider, its windows, since when its reading is refused, and its latest observed limit.
+  Both programs have the same form, and the order is by the ID, so no record stands first for being the primary one.
+- **A figure belongs to its record.** It is read by the record's ID alone and is removed with the record, so no entry shows a figure of a former or another one.
+  A record without a reading has no windows; nothing is estimated.
+- **The records of "My subscriptions".** A record that list does not show yet (section 6d) is not here either.
+- **One read.** One statement reads the records of the owner by index with the reading and the limit of each by primary key, for at most 401 records; there is none per record.
+- **Older clients and hubs.** The fields of before keep their meaning and stay for older clients.
+  The web client and the tool read the list, and from a hub without it the fields of before, as the one subscription they are about, without an ID.
+
+Rejected: changing the fields of before to another record or to a sum, because an older client would show a figure without saying of which subscription.
+Rejected: a page of its own for the list, because its bound is small and "My subscriptions" has the pages.
+
 ### 7. Performance
 
 - Every new route reads or writes one job, one item or one record by key with an index, within 100 ms (ADR-1191); the list of a job is bounded by the at most 200 further records of one agent program an owner holds (`MAX_SUBSCRIPTIONS`, counted per program since the owner decision of 2026-12-24, ADR-1882).

@@ -43,6 +43,7 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, audit
 from agent_hub.tasks.service import task_for_write
+from agent_hub.usage.polling import subscription_kinds
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
@@ -84,6 +85,7 @@ def quotas(context: HubContext, user: UUID, org: UUID, wanted: ordered.Wanted | 
             now=context.clock(),
             window=context.config.device_online_seconds,
             platform=platform,
+            kinds=subscription_kinds(context.config.features),
             admin=context.config.features.enabled(ADMIN_PRIVATE_ACCESSES),
             wanted=wanted,
         )

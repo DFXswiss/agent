@@ -299,6 +299,7 @@ session also shows why it runs on its subscription.)
 - `GET /v1/orgs/{org_id}/quotas` (members of the org): the caller's own subscription, whether the organization may use
   the operator's pool (`operator.granted`, verified platform log, ADR-079; the list beside it is always empty since 2026-12-27) and whether DFX access over OpenRouter is available.
   Corrected 2026-12-28 (pull request #3664): this text called `operator.granted` the release of the operator's subscriptions; it is the permission alone and says nothing of a released subscription.
+  Amended 2026-12-29 ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) §6i): both answers name every own subscription of both agent programs by its record ID, each with its latest observed limit.
   "Not readable" is shown honestly with the last observed limit time.
   The web shows it in the organization settings
   ("Modellzugang und Kontingente"); the CLI has `agent-platform quotas --org ORG` (E-04, `agent-parity.md`).

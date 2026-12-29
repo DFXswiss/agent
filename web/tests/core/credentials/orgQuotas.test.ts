@@ -42,8 +42,12 @@ const codeOf = (run: () => unknown) => {
 describe('org quotas', () => {
   it('reads the own subscription, the grant of the shared subscriptions and DFX access, and no count', () => {
     const found = parseOrgQuotas(QUOTAS);
-    expect(found.own.bars.map((bar) => [bar.window, bar.usedPercent])).toEqual([['five_hour', 100]]);
-    expect(found.own).toMatchObject({
+    // an answer without `own.subscriptions` is an older hub's: the one subscription it names, without an ID
+    expect(found.own).toHaveLength(1);
+    expect(found.own[0]!.bars.map((bar) => [bar.window, bar.usedPercent])).toEqual([['five_hour', 100]]);
+    expect(found.own[0]).toMatchObject({
+      id: null,
+      provider: null,
       unreadableSince: null,
       limited: { at: ms(AT), until: ms(LATER), readable: true },
     });
@@ -54,6 +58,28 @@ describe('org quotas', () => {
     expect(Object.keys(found).sort()).toEqual(['operator', 'own', 'platformAvailable']);
     for (const summary of [{ usable: 1, exhausted: 1, next_release: LATER }, null, { usable: -1 }])
       expect(parseOrgQuotas({ ...QUOTAS, summary })).toEqual(found);
+  });
+
+  it('reads every own subscription of both providers by its ID, each with its own figures (ADR-1892 section 6i)', () => {
+    const id = (last: number) => `0190f000-0000-7000-8000-00000000060${last}`;
+    const row = { windows: [], unreadable: null, limited: null };
+    const subscriptions = [
+      { ...row, subscription_id: id(1), provider: 'claude', windows: QUOTAS.own.windows },
+      { ...row, subscription_id: id(2), provider: 'claude', unreadable: { since: AT } },
+      { ...row, subscription_id: id(3), provider: 'openai', limited: { at: AT, until: null, readable: true } },
+      // malformed: no ID, no provider, no row
+      { ...row, provider: 'openai' },
+      { ...row, subscription_id: id(4) },
+      'x',
+    ];
+    const { own } = parseOrgQuotas({ ...QUOTAS, own: { ...QUOTAS.own, subscriptions } });
+    expect(own.map((item) => [item.id, item.provider, item.bars.length, item.unreadableSince, item.limited])).toEqual([
+      [id(1), 'claude', 1, null, null],
+      [id(2), 'claude', 0, ms(AT), null],
+      [id(3), 'openai', 0, null, { at: ms(AT), until: null, readable: true }],
+    ]);
+    // a person without a subscription: the fields of before are not read beside the list
+    expect(parseOrgQuotas({ ...QUOTAS, own: { ...QUOTAS.own, subscriptions: [] } }).own).toEqual([]);
   });
 
   it('reads the grant alone from an older hub that lists token files', () => {
@@ -82,11 +108,8 @@ describe('org quotas', () => {
       operator: { granted: false, subscriptions: null },
     };
     const found = parseOrgQuotas(unreadable);
-    expect(found.own).toEqual({
-      bars: [],
-      unreadableSince: ms(AT),
-      limited: { at: ms(AT), until: null, readable: false },
-    });
+    const limit = { at: ms(AT), until: null, readable: false };
+    expect(found.own).toEqual([{ id: null, provider: null, bars: [], unreadableSince: ms(AT), limited: limit }]);
     expect(found.operator).toEqual({ granted: false });
     for (const limited of [
       'x',
@@ -96,7 +119,7 @@ describe('org quotas', () => {
       { at: AT, until: 'soon', readable: true },
     ]) {
       const own = { windows: [], unreadable: 'x', limited };
-      expect(parseOrgQuotas({ ...QUOTAS, own }).own).toMatchObject({ limited: null, unreadableSince: null });
+      expect(parseOrgQuotas({ ...QUOTAS, own }).own).toMatchObject([{ limited: null, unreadableSince: null }]);
     }
   });
 

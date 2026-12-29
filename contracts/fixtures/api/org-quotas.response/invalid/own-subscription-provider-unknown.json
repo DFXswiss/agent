@@ -1,0 +1,23 @@
+{
+  "own": {
+    "windows": [],
+    "unreadable": null,
+    "limited": null,
+    "subscriptions": [
+      {
+        "subscription_id": "01930022-0000-7000-8000-000000000022",
+        "provider": "unknown",
+        "windows": [],
+        "unreadable": null,
+        "limited": null
+      }
+    ]
+  },
+  "operator": {
+    "granted": false,
+    "subscriptions": []
+  },
+  "platform": {
+    "available": false
+  }
+}

@@ -7,7 +7,7 @@
   "properties": {
     "own": {
       "type": "object",
-      "description": "the caller's own subscription (as GET /v1/me/quotas) and its latest observed limit",
+      "description": "the caller's own subscriptions (as GET /v1/me/quotas): `subscriptions` names every one by its record ID; `windows`, `unreadable` and `limited` are those of the one record a form without an ID means, for older clients",
       "properties": {
         "windows": {
           "type": "array",
@@ -121,6 +121,20 @@
           "type": "integer",
           "minimum": 0,
           "description": "only with `limit`: every row of `windows`, exact"
+        },
+        "subscriptions": {
+          "type": "array",
+          "description": "ADR-1892 section 6i: every own subscription of the caller by its record ID, of every provider, by ID; with `limit` at most that many; absent from an older hub",
+          "items": {
+            "$ref": "objects.json#/$defs/own_subscription_quota"
+          },
+          "minItems": 0,
+          "maxItems": 401
+        },
+        "subscriptions_total": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "only with `limit`: every row of `subscriptions`, exact"
         }
       },
       "required": [
