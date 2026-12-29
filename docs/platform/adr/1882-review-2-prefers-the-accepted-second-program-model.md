@@ -1040,6 +1040,9 @@ A person with several subscriptions could not say that a second one serves the o
 9. The marked record and the others ask one thing of the sealed use: it names the owner.
    The runner checks it of the marked one with `operator.serves_owner` (section "The primary record of the first program is one like the second's (2026-12-29)") and of every other one as in point 6.
    The use a client seals with the first name or note of the marked record is no choice of the owner: the mirror does not name it, and the record keeps its mark.
+10. The use of such a record in its owner's sessions is free like that of the marked one (12-billing.md section 4), also when its use names organizations or the pool besides.
+    The hub books no charge for a session's request that names it (`agent_hub.subscriptions.shared.is_own`), whatever origin the runner reports.
+    For a placed test run the relay reports the origin `own`, which the opened record says (`agent_runner.relay.runs.origin_of`).
 
 Order of deployment: an older runner, or a relay with an older executor, is never ordered such a record, and the owner's marked record and the organizations' serve there as before.
 An older hub refuses `use.own` and changes nothing.

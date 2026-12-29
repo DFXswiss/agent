@@ -5,13 +5,16 @@ and the daily sums (12-billing.md sections 3, 4 and 7, ADR-062 sections 1, 3 and
 from __future__ import annotations
 
 from datetime import timedelta
+from typing import Any
 
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.encoding import format_time
 from tests.platform.hub.billing.support import FLASH, Bill, price_list
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.outbox.support import item, usage_body
+from tests.platform.kind_cases import each_kind
 
 TOKENS = {"input_tokens": 1_000_000, "output_tokens": 100_000, "cache_read_tokens": 0, "cache_write_tokens": 0}
 FLASH_PLATFORM = 445_200  # (300000 + 120000) x 1.06
@@ -96,6 +99,52 @@ def test_operators_use_their_factor(bill: Bill) -> None:
     assert [(amount, q["access"], q["model"]) for _k, amount, _v, q in bill.charges()] == [
         (3_000_000, "operator", "claude-sonnet-5-5")
     ]
+
+
+def _record(bill: Bill, session: str, kind: str, orgs: list[str], **changes: Any) -> str:
+    """A subscription of the session's owner (or of `owner`) whose use names `orgs`; none with `primary`."""
+    record, now = new_id(), bill.hub.clock()
+    [(found,)] = bill.rows("SELECT owner_id FROM hub.session WHERE id = %s", session)
+    owner = changes.get("owner", found)
+    primary = bool(changes.get("primary"))
+    bill.execute(
+        "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s)",
+        *(record, owner, kind, b"c" * 40, b"s" * 64, now, now, primary),
+    )
+    if not primary:
+        bill.execute(
+            "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
+            " VALUES (%s, %s, false, %s, %s)",
+            *(record, owner, Jsonb(orgs), now),
+        )
+    return record
+
+
+@each_kind()
+def test_the_own_sessions_on_any_record_of_their_owner_are_free(bill: Bill, subscription_kind: str) -> None:
+    """ADR-1882, "Built: the own sessions as a use": the runner holds a further record like an organization's and
+    reports `operator`, also for later requests of that session on the marked one; the record says that it is the
+    owner's own. One released to the organization alone is charged as before, also one of another person."""
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    other = str(bill.scene.reader.id)
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "tokens": TOKENS}
+    free = [
+        _record(bill, session, subscription_kind, [owner]),
+        _record(bill, session, subscription_kind, [owner, bill.org]),
+        _record(bill, session, subscription_kind, [], primary=True),
+    ]
+    for record in free:
+        assert bill.usage(session, subscription_id=record, **fields) == ("ok", None)
+    assert (bill.charges(), bill.pending()) == ([], 0)
+    paid = [
+        _record(bill, session, subscription_kind, [bill.org]),
+        _record(bill, session, subscription_kind, [other, bill.org], owner=other),
+    ]
+    for record in paid:
+        assert bill.usage(session, subscription_id=record, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000, 3_000_000]
 
 
 def test_an_older_runner_is_charged_by_the_session(bill: Bill) -> None:

@@ -710,6 +710,14 @@ OWN_RECORD = (
 )
 """SQL over a record `c` of either program: it serves the sessions of its owner `{owner}` as that person's own
 subscription, the marked one or one whose use names the own sessions (`own_used`)."""
+_IS_OWN = f"SELECT 1 FROM hub.credential c WHERE c.id = %(record)s AND {OWN_RECORD.format(owner='%(owner)s')}"
+
+
+def is_own(connection: Connection, record: UUID | str, owner: UUID) -> bool:
+    """The record serves the sessions of `owner` as that person's own subscription (`OWN_RECORD`); one statement."""
+    return connection.execute(_IS_OWN, {"record": record, "owner": owner}).fetchone() is not None
+
+
 FURTHER = (
     f"(SELECT f.owner_id FROM hub.credential f WHERE f.id = u.credential_id AND f.kind IN ({_KINDS_SQL}) AND "
     + RELEASABLE.format(c="f")

@@ -246,4 +246,5 @@ class ExecutorResolver:
         fields = {"owner_id": found.owner}
         if account is not None:
             fields[provision.ACCOUNT_FIELD] = account
-        return families.Secret(str(token), fields, found.record)
+        own = self.sealed(found.owner, use, operator.own(listed.owner_id))
+        return families.Secret(str(token), fields, found.record, own)

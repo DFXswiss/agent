@@ -114,10 +114,11 @@ def _takes_own(request: StateRequest) -> bool:
 
 
 def _lists(request: StateRequest) -> tuple[Read, ...]:
-    """The reads of this area that have no rows for most devices (`Section.lists`)."""
-    if not _takes_own(request):
-        return (duplicates_read(),)
-    return duplicates_read(), own_read(request.device_id, _asked(request)[2])
+    """The reads of this area that have no rows for most devices (`Section.lists`): the same two for every device, so
+    that the statement that counts them is one per device kind (`agent_hub.device.rehearsal`). A device that does not
+    take the records of the own sessions asks for them of no program."""
+    kinds = _asked(request)[2] if _takes_own(request) else ()
+    return duplicates_read(), own_read(request.device_id, kinds)
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
