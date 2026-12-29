@@ -18,8 +18,8 @@ whose light checks the platform runs itself (`light.platform_runs`).
   `pending` with the true reason, linked to the page of the pull request on agent.dfx.swiss. A new head starts here
   again. Only a review is ever carried to a later head (the visual baseline carry of ADR-1525), never a result of the
   light checks: the entry then says that Review 1 is carried over, and the head still needs a run of its own;
-- a run that has not ended: `pending`, "runs", linked to exactly that run - the one entry that is `in_progress` on
-  GitHub, every other `pending` one is `queued`;
+- a run that has not ended: `pending`, linked to exactly that run, with "runs" once GitHub began it - the one entry that
+  is `in_progress` on GitHub, every other `pending` one is `queued` - and with `QUEUED` before (`Run.goes`);
 - ended: `success` only when the newest run of every light workflow succeeded; `failure` for a failed one; `error` for a
   run cancelled, skipped or ended without a result. Nothing but `success` is ever green. A run that skipped every job
   ran nothing, so it decides only where no other run of its workflow is there (`_judged`).
@@ -92,8 +92,8 @@ A check run that ended never changes back, so a head whose light checks begin ag
 newest of a name.
 A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`, with the entry of that time, also when it
 is the last one posted: the failed one may have reached GitHub. One sent without a usable answer (`unclear:<code>`) is
-kept as posted when it is the first of its head or says that a run goes, so the entry GitHub may show is followed like
-any other; its check run is found by its name in the mirror (`checkrun.ORPHAN`). The first check run of a head is noted
+kept as posted when it is the first of its head or links a run that did not end, so the entry GitHub may show is
+followed like any other; its check run is found by its name in the mirror (`checkrun.ORPHAN`). The first check run of a head is noted
 as such before it is sent (`SENDING`), so one a stopped hub had sent is found the same way. GitHub's rate limit holds
 the budget and ends the pass. It is no failure of the head, so it uses up no try
 and lengthens no wait. That head and every one the pass had no room for are only noted (`_noted`), so their entry still
@@ -105,8 +105,8 @@ back to "waits" because the mirror holds the run no more.
 
 **A head from before ADR-3794** has the entry as a commit status (`Head.status`), which GitHub neither deletes nor turns
 into a check run. It keeps that form until its next push, with the operation `status.hub`: it still says what the head
-waits for and gets its result, but it never says that something runs. The run itself shows as a check run of its own
-(`prflow.runchecks`).
+waits for and gets its result, but it says nothing of a run that is queued or goes. The run itself shows as a check run
+of its own (`prflow.runchecks`).
 
 **No check of the head.** Like the hub's `agent/hub` the entry is left out wherever checks are judged
 (`automerge.rules.checks.HUB_STATUSES`), it moves no `changed_at` (`hub.core_pull_changed_by`) and it is not part of
@@ -221,7 +221,8 @@ DESCRIPTION_MAX = 140
 """The most characters GitHub takes of a description."""
 SAID_MAX = 80
 """The most of an entry's own words beside a refused row (`_with_refused`), so the row and its reason have room."""
-RUNS = "runs"
+RUNS, QUEUED = "runs", "queued, waits for its turn at GitHub"
+"""For a run that goes, the one entry that is `in_progress`, and for one GitHub has not begun yet."""
 PENDING, SUCCESS, FAILURE, ERROR = "pending", "success", "failure", "error"
 FAILED = frozenset({"failure", "timed_out", "startup_failure"})
 """The conclusions of a run that failed; every other one but `success` is no result (`ERROR`)."""
@@ -461,6 +462,11 @@ class Run:
         return self.status == "completed" and self.conclusion == "skipped"
 
     @property
+    def goes(self) -> bool:
+        """GitHub began it and it did not end; every other state of one that did not end is a wait."""
+        return self.status == "in_progress"
+
+    @property
     def result(self) -> str:
         """The state of the entry this run alone gives."""
         if self.status != "completed":
@@ -485,9 +491,14 @@ class Entry:
     run_id: int | None = None
 
     @property
-    def runs(self) -> bool:
-        """The entry says that the light checks run."""
+    def follows(self) -> bool:
+        """The entry links a run whose end is still to come."""
         return self.state == PENDING and self.run_id is not None
+
+    @property
+    def runs(self) -> bool:
+        """The entry says that the light checks run: not that their run is queued, nor that one is still missing."""
+        return self.follows and _own_words(self).description == RUNS
 
     def body(self, sha: str) -> dict[str, Any]:
         """The entry as a check run (`display.refusal` holds the form)."""
@@ -693,21 +704,24 @@ def _over(head: Head, now: datetime) -> bool:
 
 def of_runs(head: Head, runs: Sequence[Run], *, over: bool = False) -> Entry | None:
     """The entry the runs of the head give (module docstring); None without a run. The run that decides is linked: the
-    first failed one, else the first without a result, else the first still running, else the newest. A workflow whose
-    run is in doubt counts as one without a run. `over`: no further start brings a workflow without a run one
+    first failed one, else the first without a result, else one that goes, else a queued one, else the newest. A
+    workflow whose run is in doubt counts as one without a run. `over`: no further start brings a workflow without a run one
     (`_over`)."""
     judged = _judged(head, runs)
     if not judged:
         return None
     found = sorted((run for run, _ in judged.values()), key=lambda run: run.order)
     missing = [name for name in head.workflows if name not in judged or not judged[name][1]]
+    linked = None if head.kept is None else head.kept.run_id
+    # one that goes says more than a queued one, and the one the entry links stays linked: no write for a mere change
+    unended = sorted(found, key=lambda run: (not run.goes, run.id != linked, run.order))
     for state in (FAILURE, ERROR, PENDING):
-        for run in found:
+        for run in unended if state == PENDING else found:
             if run.result == state and run.workflow not in missing:
                 said = {
                     FAILURE: f"failed: {run.workflow}",
                     ERROR: f"ended without a result ({run.conclusion or 'unknown'}): {run.workflow}",
-                    PENDING: RUNS,
+                    PENDING: RUNS if run.goes else QUEUED,
                 }[state]
                 return Entry(state, said[:140], _run_url(head.repo, run), run.id)
     last = found[-1]
@@ -1156,8 +1170,9 @@ def _send(pool: Any, head: Head, entry: Entry, writer: Any, now: datetime) -> tu
 
 def _keep(pool: Any, head: Head, entry: Entry, outcome: str, now: datetime, *, ident: int | None) -> None:
     """Store the posted entry, and when a failed one is tried again. One GitHub may have taken is stored as posted when
-    it is the first of the head or says that a run goes: `desired` and `_LEFT` then follow what the page may show.
-    Another one is not, so a head left behind whose last entry says "runs" is followed until its end is confirmed."""
+    it is the first of the head or links a run that did not end: `desired` and `_LEFT` then follow what the page may
+    show. Another one is not, so a head left behind whose last entry links such a run is followed until its end is
+    confirmed."""
     said = (entry.state, entry.description, entry.url, entry.run_id, now, STATUS if head.status else CHECK_RUN, ident)
     with transaction(pool) as connection:
         if outcome == DONE:
@@ -1165,7 +1180,7 @@ def _keep(pool: Any, head: Head, entry: Entry, outcome: str, now: datetime, *, i
             return
         wait = min(RETRY_FIRST * 2 ** min(head.tries, 10), RETRY_MAX)
         again = (head.tries + 1, now + wait, outcome)
-        if outcome.startswith(UNCLEAR) and (head.kept is None or entry.runs):
+        if outcome.startswith(UNCLEAR) and (head.kept is None or entry.follows):
             connection.execute(_POSTED, (*head.key, *said, *again))
         else:
             connection.execute(_FAILED, (*head.key, *again, list(GONE)))
@@ -1222,8 +1237,8 @@ def run_pass(
         if org not in writer.organizations() or not writer.permits(org, head.repo):
             continue
         entry = desired(head, runs, now, prefix(origin, head.repo) + str(head.number))
-        if entry is not None and entry.runs and head.status:
-            continue  # a commit status never says that something runs
+        if entry is not None and entry.follows and head.status:
+            continue  # a commit status says nothing of a run before its end
         # after a failed write GitHub may show what was sent, not the last entry kept: the current one is posted again
         if entry is not None and (entry != head.kept or head.tries > 0):
             due.append((head, entry))

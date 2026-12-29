@@ -26,7 +26,9 @@ that were never shown.
 pull request was pushed over, merged or closed. The end comes from the mirror alone. The central synchronization asks
 GitHub to send a lost delivery again, which GitHub does for three days (`deliveryledger`). So when a run brought no news
 for `NO_END`, its check run is closed as `cancelled` with the words "no end arrived", never as passed. An end that still
-arrives later gets a check run of its own with the real result.
+arrives later gets a check run of its own with the real result (`_LATE`), however old the end is and also on a commit
+that is no head any more, since GitHub shows the run there as cancelled. Every pass looks for such ends in the next
+`SCAN` check runs.
 
 **A creation is stored before it is sent** (`SENDING`), so a hub that stops between the request and its answer leaves a
 row that says so. Its check run, like that of any creation without a usable answer, is found by its name in the mirror
@@ -76,6 +78,12 @@ NO_END = timedelta(days=4)
 GitHub sends a delivery again (`deliveryledger.ledger.WINDOW_SECONDS`)."""
 ENDLESS = "no_end"
 """The failure stored with a check run closed for that reason."""
+SCAN = 1000
+"""The check runs one pass looks through for a late end (`_LATE`). An end that comes after four days may show some
+minutes later, so no index of its own is kept for it."""
+_SCANNED: list[tuple[UUID, int]] = [store.FIRST]
+"""The last check run the pass before looked through, the first position again after the last one. A position of this
+process only, never a fact: after a restart the scan begins anew."""
 RETRY_FIRST = timedelta(seconds=30)
 RETRY_MAX = timedelta(minutes=15)
 SETTLED = timedelta(minutes=2)
@@ -124,30 +132,50 @@ _NEW = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " LEFT JOIN hub.core_run_check d ON d.repo_id = p.repo_id AND d.run_id = w.id"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
-    " AND d.state IS DISTINCT FROM 'in_progress' AND (d.state IS NULL OR d.attempt < w.attempt"
-    "   OR (d.failure = 'no_end' AND w.status = 'completed'))"
+    " AND d.state IS DISTINCT FROM 'in_progress' AND (d.state IS NULL OR d.attempt < w.attempt)"
     " AND (d.next_at IS NULL OR d.next_at <= %(now)s) ORDER BY w.as_of, w.id"
 )
-"""The dispatched runs on the heads of a page of pull requests that have no check run yet, one of an earlier attempt
-that ended, or one closed without an end that has arrived since: each run at its newest attempt
-(`gh_workflow_run_head`), with the delivery that wrote it. A run of another branch that stands on the same commit is not
-one of the pull request."""
+"""The dispatched runs on the heads of a page of pull requests that have no check run yet, or one of an earlier attempt
+that ended: each run at its newest attempt (`gh_workflow_run_head`), with the delivery that wrote it. A run of another
+branch that stands on the same commit is not one of the pull request."""
+_REPOS = "SELECT r.id, r.org_id, r.full_name FROM hub.core_repo r WHERE r.full_name IS NOT NULL"
+"""The core repositories, of which `_OPEN` reads those the App may write: else the oldest check runs of one it lost
+would take the page of all others for good."""
+_NEWEST = (
+    " LEFT JOIN LATERAL (SELECT x.* FROM hub.gh_workflow_run x WHERE x.id = d.run_id AND x.owner = m.owner"
+    "   ORDER BY x.attempt DESC LIMIT 1) w ON true"
+)
 _OPEN = (
     "SELECT d.org_id, d.repo_id, NULL, r.full_name, d.head_sha, m.id, m.owner, d.run_id,"
     " COALESCE(w.attempt, d.attempt), COALESCE(w.status, 'in_progress'), w.conclusion, NULL, NULL,"
     " w.created_at, w.as_of, NULL, " + _KEPT + ","
     " EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = d.repo_id AND p.head_sha = d.head_sha"
     "   AND p.state = 'open')"
-    " FROM hub.core_run_check d JOIN hub.core_repo r ON r.id = d.repo_id" + _MIRRORED + ""
-    " LEFT JOIN LATERAL (SELECT x.* FROM hub.gh_workflow_run x WHERE x.id = d.run_id AND x.owner = m.owner"
-    "   ORDER BY x.attempt DESC LIMIT 1) w ON true"
-    " WHERE d.state = 'in_progress' AND (w.status = 'completed' OR d.check_run_id IS NULL"
+    " FROM hub.core_run_check d JOIN hub.core_repo r ON r.id = d.repo_id" + _MIRRORED + _NEWEST + ""
+    " WHERE d.state = 'in_progress' AND d.repo_id = ANY(%(repos)s::uuid[]) AND (w.status = 'completed' OR d.check_run_id IS NULL"
     "   OR GREATEST(d.posted_at, w.as_of) <= %(silent)s)"
     " AND (d.next_at IS NULL OR d.next_at <= %(now)s) ORDER BY d.posted_at LIMIT %(limit)s"
 )
 """The check runs that say their run goes (the partial index `core_run_check_open`) and have something to do: the run
 ended, it brought no news since `silent`, or the check run's ID is not known. The last column: whether the commit is
 still the head of an open pull request."""
+_WINDOW = (
+    "SELECT d.repo_id, d.run_id FROM hub.core_run_check d WHERE (d.repo_id, d.run_id) > (%(repo)s, %(run)s)"
+    " ORDER BY d.repo_id, d.run_id OFFSET %(limit)s - 1 LIMIT 1"
+)
+"""The last row of the window of `limit` check runs after a position, by the primary key; none at the end."""
+_LATE = (
+    "WITH d AS MATERIALIZED (SELECT x.* FROM hub.core_run_check x WHERE (x.repo_id, x.run_id) > (%(repo)s, %(run)s)"
+    " ORDER BY x.repo_id, x.run_id LIMIT %(limit)s)"
+    " SELECT d.org_id, d.repo_id, NULL, r.full_name, d.head_sha, m.id, m.owner, d.run_id, w.attempt, w.status,"
+    " w.conclusion, NULL, NULL, w.created_at, w.as_of, NULL, " + _KEPT + ""
+    " FROM d JOIN hub.core_repo r ON r.id = d.repo_id" + _MIRRORED + _NEWEST + ""
+    " WHERE d.state = 'completed' AND d.failure IS NOT NULL AND w.status = 'completed'"
+    " AND (d.failure = 'no_end' OR d.attempt >= w.attempt) AND (d.next_at IS NULL OR d.next_at <= %(now)s)"
+)
+"""The check runs of that window closed without an end (`ENDLESS`) whose run ended after all, whatever the time of that
+end and also when the commit is no head any more; with another failure and the same attempt, those whose result could
+not be sent yet."""
 _KEEP = (
     "INSERT INTO hub.core_run_check AS d (repo_id, run_id, org_id, head_sha, attempt, name, check_run_id, state,"
     " conclusion, posted_at, tries, next_at, failure)"
@@ -177,7 +205,7 @@ _STRAY = (
 """The displays that say something goes although no row names them, while the row of their run or of the light checks of
 their commit says how it ended (`gh_check_run_app_open`): the check run of a creation without an answer whose delivery
 came only after another one had been made."""
-STATEMENTS = (_PAGE, _NEW, _OPEN, _KEEP, _STRAY, checkrun.ORPHAN)
+STATEMENTS = (_PAGE, _NEW, _REPOS, _OPEN, _WINDOW, _LATE, _KEEP, _STRAY, checkrun.ORPHAN)
 """`tests/platform/hub/prflow/test_runchecks_timing.py` times each; `cistatus` times that of the titles."""
 
 
@@ -222,6 +250,8 @@ class Shown:
     """The delivery that wrote the run, only of one without a check run."""
     on_head: bool = True
     """The commit is the head of an open pull request."""
+    late: bool = False
+    """Its check run was closed without an end (`ENDLESS`), and the end arrived after all."""
 
     @property
     def runs(self) -> bool:
@@ -269,7 +299,7 @@ class Shown:
 
 
 def _shown(row: Sequence[Any]) -> Shown:
-    """A row of `_NEW` or `_OPEN` up to `failure`. A run whose check run says that it goes keeps the name it has."""
+    """A row of `_NEW`, `_OPEN` or `_LATE` up to `failure`. A run whose check run says that it goes keeps the name it has."""
     required = [name for names in row[15].values() for name in names] if isinstance(row[15], Mapping) else []
     attempt, runs = int(row[8]), row[19] == RUNNING
     workflow = row[11] or str(row[12] or "workflow").rsplit("/", 1)[-1].rsplit(".", 1)[0]
@@ -310,13 +340,26 @@ def _belongs(connection: Any, found: Sequence[Shown]) -> list[Shown]:
     return [one for one in found if told.get(one.run_id, one.sha) == one.sha]
 
 
-def _read(pool: Any, now: datetime) -> tuple[list[Shown], list[Shown]]:
-    """The check runs to follow, and the runs without one, each once; every page in a transaction of its own."""
+def _late(pool: Any, now: datetime) -> list[Shown]:
+    """The late ends of the next `SCAN` check runs, each under the name its check run has, so it takes its place."""
+    params: dict[str, Any] = {"repo": _SCANNED[0][0], "run": _SCANNED[0][1], "limit": SCAN, "now": now}
+    with transaction(pool) as connection:
+        last = connection.execute(_WINDOW, params).fetchone()
+        rows = connection.execute(_LATE, params).fetchall()
+    _SCANNED[0] = store.FIRST if last is None else (last[0], int(last[1]))
+    return [replace(one, name=one.before.name, late=True) for one in map(_shown, rows)]
+
+
+def _read(pool: Any, now: datetime, permitted: Callable[[str, str], bool]) -> tuple[list[Shown], list[Shown]]:
+    """The check runs to follow, and the runs without one or with a late end, each once; every page in a transaction of
+    its own."""
     since = now - NO_END
     with transaction(pool) as connection:
-        rows = connection.execute(_OPEN, {"now": now, "silent": since, "limit": PAGE}).fetchall()
+        repos = [row[0] for row in connection.execute(_REPOS) if permitted(str(row[1]).lower(), str(row[2]))]
+        params: dict[str, Any] = {"repos": repos, "now": now, "silent": since, "limit": PAGE}
+        rows = connection.execute(_OPEN, params).fetchall()
     followed = [_followed(row, since) for row in rows]
-    found: dict[tuple[UUID, int], Shown] = {}
+    found = {(one.repo_id, one.run_id): one for one in _late(pool, now)}
     after: tuple[UUID, int] = store.FIRST
     for _ in range(PAGES):
         with transaction(pool) as connection:
@@ -382,6 +425,8 @@ def _keep(pool: Any, one: Shown, ident: int | None, outcome: str, now: datetime)
     unclear = outcome.startswith(UNCLEAR)
     if not (unclear and ident is None and not one.ended and one.on_head):
         said = replace(one.before, ident=None) if outcome in GONE and one.runs else one.before
+    if one.late:
+        said = replace(said, attempt=one.attempt)  # so `_LATE` finds it again also with this failure
     wait = min(RETRY_FIRST * 2 ** min(one.tries, 10), RETRY_MAX)
     failure = one.failure if one.lost and not unclear else outcome
     _store(pool, one, said, tries=one.tries + 1, next_at=now + wait, failure=failure)
@@ -398,7 +443,8 @@ def _write(pool: Any, one: Shown, writer: Any, now: datetime) -> str | None:
                 return None
             one = replace(one, ident=ident, before=replace(one.before, ident=ident))
     if one.ident is None and (one.silent or not one.on_head):
-        # GitHub shows nothing of the run, and a commit left behind gets no new check run
+        # GitHub shows nothing of the run, and a commit left behind gets no new check run, but for a late end: there
+        # GitHub shows the run as cancelled, which is not true (`_LATE` leaves `on_head` as it is)
         _keep(pool, one, None, DONE if one.ended else one.failure or UNCLEAR, now)
         return None
     if one.ident is None:
@@ -491,7 +537,7 @@ def run_pass(pool: Any, now: datetime, writer: Any, pace: live.Pace | None = Non
     def permitted(org: str, repo: str) -> bool:
         return org in writer.organizations() and bool(writer.permits(org, repo))
 
-    followed, new = _read(pool, now)
+    followed, new = _read(pool, now, permitted)
     due = sorted((one for one in (*followed, *new) if permitted(str(one.org_id).lower(), one.repo)), key=_place)
     counted: dict[str, int] = {}
     budget = live.Pace() if pace is None else pace

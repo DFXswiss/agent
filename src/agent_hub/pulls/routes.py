@@ -41,6 +41,8 @@ its pointer; a malformed path value, an unknown organization, a non-member or an
 While the switch `pull_records` is on, the answer of one pull request also holds the counts of its records and its
 records at the head (`counts`, `head_records`, `agent_hub.records.store.pull_extension`, read in the same
 transaction); off, the answer is the one before. The routes of the records themselves are `agent_hub.records.routes`.
+Where the hub keeps the mirror of the checks, it also names the entries of the head that only show something
+(`displays`, `agent_hub.ghmirror.displays`, one more statement in the same transaction).
 
 Each read is the caller's: the pull requests the caller ignores (ADR-1035 amendment 1, `agent_hub.pulls.ignores`) are
 left out (`ignored=0`, the default) or listed alone (`ignored=1`) - in the list and the feed; the summary leaves them
@@ -69,6 +71,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events.routes import parse_count
+from agent_hub.ghmirror import ci, displays
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -654,11 +657,17 @@ async def get_pull(
     decision = switches.enabled(features.PULL_DECISION_READ) and switches.enabled(features.E93_AGENT_DB_AUTHORITY)
     records = switches.enabled(features.PULL_RECORDS)
     decides = switches.enabled(features.RECORDS_DECIDE)
+    mirrored = ci.enabled_in(switches)
 
     def work(connection: Any, org_id: UUID, user: UUID) -> dict[str, Any]:
         found = read.pull(
             connection, org_id, user, full_name, wanted, decision=decision, records=decides, blockers=first
         )
+        if mirrored:
+            # at exactly the head this read returned (ADR-3794 point 4); None while the mirror cannot say it
+            found["displays"] = displays.of_head(
+                connection, full_name, str(found["head_sha"]), found["checks"], context.clock()
+            )
         if not records:
             return found
         # pull request records, only while the switch is on: the counts and the records at exactly the head this read

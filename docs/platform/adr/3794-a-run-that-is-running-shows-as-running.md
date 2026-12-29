@@ -56,7 +56,7 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
    A check run that says its run goes is followed until it ends, also after a push, a merge or the closing of the pull request.
    The job reads the database alone (E-93); the end comes from the hub's mirror, and the central synchronization asks GitHub to send a lost delivery again, for three days.
    A run without any news for four days gets its check run closed as `cancelled` with the words "no end arrived", never as passed.
-   An end that still arrives later gets a check run of its own with the real result.
+   An end that still arrives later gets a check run of its own with the real result, however old it is and also on a commit that is no head any more: GitHub would show the run there as cancelled for good.
    Each creation is stored before it is sent, so a hub that stops between the request and its answer still knows of it.
    Such a creation, like every one without a usable answer, is found again in the mirror by its name and by the run it was sent for.
    One that has already ended counts as the result only when it was sent for the same attempt and says the same conclusion.
@@ -95,12 +95,12 @@ It changes the statements on `pending` in [ADR-902](902-no-ci-before-review-1.md
      While a run goes, its own check runs show it.
      A run that is only queued does not go yet and may be cancelled before a job of it starts, so the release automation waits up to 30 seconds for its start and then posts `pending`.
    - `release gate` posts nothing while all it waits for are light checks that run and it has not spoken on this head yet.
-     When it also waits for something nobody started, or already has a status there, it posts `pending`, and its text names what waits and what runs apart.
+     When it also waits for something nobody started or for a run GitHub has not begun yet, or already has a status there, it posts `pending`, and its text names what waits and what runs apart.
 
    GitHub cannot show the rest otherwise: a commit status has only the states `error`, `failure`, `pending` and `success`, none of them means "running", and a status can be replaced but never deleted.
    So a head whose gate once said `pending` cannot go back to having none, and any other state would be a false verdict.
 7. **`agent/light-checks` is a check run.**
-   It is `queued` with the reason while the checks wait, `in_progress` while they run and `completed` at their end.
+   It is `queued` with the reason while the checks wait, also while their run waits in GitHub's queue, `in_progress` while they run and `completed` at their end.
    A commit status cannot be deleted, so a head that got the entry as a status before this decision keeps it as a status until the next push; that status says `pending` at most until its checks end.
 8. **No required check, no feature switch.**
    No ruleset may require a display.
@@ -136,7 +136,7 @@ Each repository's own readers of the `pending` state are checked in its pull req
 
 - Two writes to GitHub for each dispatched run, one when the hub first sees it ended, and no read at all.
   A check run that no row names costs one more, from what the same budget has left.
-- The entry of the light checks costs as many writes as before.
+- The entry of the light checks costs as many writes as before, and one more when its run was seen in the queue: from `queued` to `in_progress`.
   Both jobs take their writes from the one budget all such writes of the hub share (`agent_hub.prflow.live`), at most 380 an hour.
   It stays below GitHub's secondary limits of 80 content-creating requests a minute and 500 an hour.
   When the budget is used up, the ends go first, then the starts, then results never shown; the rest waits for a later pass.

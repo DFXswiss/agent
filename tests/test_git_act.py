@@ -6,10 +6,17 @@ import json
 
 import pytest
 
+from agent_cli import git_act
 from agent_cli.git_act import GitActError, measure_mergeable, push_branch
 from agent_cli.runtime import Completed
 
 pytestmark = pytest.mark.no_pg
+
+
+@pytest.fixture(autouse=True)
+def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the hub of the computer it runs on."""
+    monkeypatch.setattr(git_act, "known_displays", lambda *_asked: ({}, ""))
 
 CWD = "/tmp/repo"
 SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -594,55 +601,67 @@ def test_mergeable_uses_explicit_task_pr_without_git() -> None:
 RUN_URL = "https://github.com/owner/repo/actions/runs/901"
 SHOWN = {"name": "due tests", "state": "IN_PROGRESS", "workflow": "", "link": RUN_URL}
 LIGHT = {"name": "agent/light-checks", "state": "QUEUED", "workflow": "", "link": "https://agent.example/pulls/9"}
-ROLLUP = [{"__typename": "CheckRun", "name": "due tests", "workflowName": "", "detailsUrl": RUN_URL}]
+PASSED = {"name": "test", "state": "SUCCESS", "workflow": "ci", "link": RUN_URL + "/job/1"}
 
 
-def _measure(checks: list[dict], rollup: object = ROLLUP) -> tuple[str, int]:
-    """The evidence, or the error, and how often the kinds of the entries were asked for."""
-    asked = 0
+def _measure(
+    monkeypatch: pytest.MonkeyPatch, checks: list[dict], displays: dict[str, int], unknown: str = ""
+) -> tuple[str, int]:
+    """The evidence, or the error, and how often the hub was asked for its displays."""
+    asked: list[tuple[str, int, str]] = []
+
+    def known(repo: str, number: int, head: str) -> tuple[dict[str, int], str]:
+        asked.append((repo, number, head))
+        return displays, unknown
 
     def runner(argv: list[str]) -> Completed:
-        nonlocal asked
         if argv[:3] == ["gh", "pr", "checks"]:
             assert argv[-1] == "name,state,workflow,link"
             return Completed(0, json.dumps(checks), "")
-        if argv[-1] == "statusCheckRollup":
-            assert argv == ["gh", "pr", "view", "9", "--repo", REPO, "--json", "statusCheckRollup"]
-            asked += 1
-            if rollup is None:
-                return Completed(1, "", "gone")
-            return Completed(0, rollup if isinstance(rollup, str) else json.dumps({"statusCheckRollup": rollup}), "")
+        assert argv[-1] == "mergeable,state,url,number,headRefOid"  # and no other read of GitHub (E-93)
         view = {"mergeable": "MERGEABLE", "state": "OPEN", "number": 9, "headRefOid": SHA}
         return Completed(0, json.dumps(view), "")
 
+    monkeypatch.setattr(git_act, "known_displays", known)
     try:
-        return measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9), asked
+        found = measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
     except GitActError as error:
-        return str(error), asked
+        found = str(error)
+    assert set(asked) <= {(REPO, 9, SHA)}
+    return found, len(asked)
 
 
-def test_the_hub_s_displays_are_no_checks() -> None:
+def test_the_hub_s_displays_are_no_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """A shown run and the state of the light checks repeat what other checks say (ADR-3794 point 4)."""
-    passed = {"name": "test", "state": "SUCCESS", "workflow": "ci", "link": RUN_URL + "/job/1"}
-    assert _measure([passed, SHOWN, LIGHT, {**SHOWN, "state": "FAILURE"}]) == ("mergeable number=9 checks=ok", 1)
-    assert _measure([passed]) == ("mergeable number=9 checks=ok", 0)
+    checks = [PASSED, SHOWN, LIGHT, {**SHOWN, "state": "FAILURE"}]
+    known = {"due tests": 2, "agent/light-checks": 1}
+    assert _measure(monkeypatch, checks, known) == ("mergeable number=9 checks=ok", 1)
+    assert _measure(monkeypatch, [PASSED], {}) == ("mergeable number=9 checks=ok", 0)
 
 
 @pytest.mark.parametrize(
-    "check",
+    ("check", "known"),
     [
-        {"name": "due tests", "state": "IN_PROGRESS", "workflow": "due-tests", "link": RUN_URL + "/job/1"},
-        {"name": "due tests", "state": "IN_PROGRESS", "workflow": "", "link": RUN_URL + "/job/1"},
-        {"name": "heavy results check", "state": "FAILURE", "workflow": "", "link": RUN_URL},  # a commit status
+        # a failed check of another App with a link to a run and no workflow: the hub does not name it
+        ({**SHOWN, "name": "scan", "state": "FAILURE"}, {"due tests": 1}),
+        ({**LIGHT, "state": "FAILURE"}, {}),
+        # a job of a workflow is no display, whatever the hub names
+        ({**SHOWN, "workflow": "due-tests"}, {"due tests": 1}),
     ],
 )
-def test_a_check_that_only_looks_like_a_display_still_counts(check: dict) -> None:
-    assert _measure([check])[0] == f"check {check['name']} is {check['state']}"
+def test_a_check_that_only_looks_like_a_display_still_counts(
+    monkeypatch: pytest.MonkeyPatch, check: dict, known: dict[str, int]
+) -> None:
+    found, _asked = _measure(monkeypatch, [PASSED, check], known)
+    assert found == f"check {check['name']} is {check['state']}"
 
 
-@pytest.mark.parametrize(
-    ("rollup", "error"),
-    [(None, "gone"), ("<html>", "gh pr view names no checks"), ({}, "gh pr view names no checks"), ("[]", "gh pr view names no checks")],
-)
-def test_an_unread_kind_of_the_entries_is_an_error(rollup: object, error: str) -> None:
-    assert _measure([SHOWN], rollup)[0] == error
+def test_one_more_entry_of_a_display_s_name_is_a_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """``gh`` tells the two apart by nothing, so none of them passes."""
+    found, _asked = _measure(monkeypatch, [SHOWN, {**SHOWN, "state": "FAILURE"}], {"due tests": 1})
+    assert found == "check due tests is IN_PROGRESS"
+
+
+def test_without_the_hub_every_entry_is_a_check_and_the_reason_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    found, _asked = _measure(monkeypatch, [PASSED, SHOWN], {}, "the hub does not keep this repository")
+    assert found == "check due tests is IN_PROGRESS (the hub does not keep this repository)"

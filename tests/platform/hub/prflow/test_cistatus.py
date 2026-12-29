@@ -60,7 +60,8 @@ def _entry(body: Mapping[str, Any]) -> Entry:
     assert body["output"]["title"] == body["output"]["summary"]
     run = re.fullmatch(r"https://github\.com/[^/]+/[^/]+/actions/runs/(\d+)", body["details_url"])
     ident = None if run is None else int(run[1])
-    assert (body["status"] == "queued") is (ident is None and "conclusion" not in body)
+    assert (body["status"] == "in_progress") is (body["output"]["title"].partition("; ")[0] == cistatus.RUNS)
+    assert ("conclusion" in body) is (body["status"] == "completed")
     state = CONCLUDED[body["conclusion"]] if body["status"] == "completed" else "pending"
     return Entry(state, body["output"]["title"], body["details_url"], ident)
 
@@ -273,7 +274,9 @@ def test_the_entry_waits_runs_and_ends_with_its_run_and_each_state_is_posted_onc
     _pass(hub_pool, now, writer)
     _run(owner, 901, "queued", now)
     _pass(hub_pool, now, writer)
+    assert _pass(hub_pool, now, writer) == {}
     _run(owner, 901, "in_progress", now)
+    assert _pass(hub_pool, now, writer) == {"done": 1}
     assert _pass(hub_pool, now, writer) == {}
     _run(owner, 901, "completed", now, conclusion="success")
     _pass(hub_pool, now, writer)
@@ -281,6 +284,7 @@ def test_the_entry_waits_runs_and_ends_with_its_run_and_each_state_is_posted_onc
     assert writer.posts == [
         (HEAD, Entry("pending", UNLED, PAGE_URL)),  # the same words after Review 1
         (HEAD, Entry("pending", "started, waits for the run", PAGE_URL)),
+        (HEAD, Entry("pending", cistatus.QUEUED, _run_url(901), 901)),
         (HEAD, Entry("pending", "runs", _run_url(901), 901)),
         (HEAD, Entry("success", "passed", _run_url(901), 901)),
     ]
@@ -1940,6 +1944,9 @@ def test_the_check_run_waits_runs_and_ends_as_one_and_a_new_attempt_gets_a_new_o
     [
         (Entry("pending", UNLED, PAGE_URL), "queued", None),
         (Entry("pending", "runs", _run_url(901), 901), "in_progress", None),
+        (Entry("pending", "runs; ignore_own_task: hub/one", _run_url(901), 901), "in_progress", None),
+        (Entry("pending", cistatus.QUEUED, _run_url(901), 901), "queued", None),
+        (Entry("pending", "waits for the run of static.yml", _run_url(901), 901), "queued", None),
         (Entry("success", "passed", _run_url(901), 901), "completed", "success"),
         (Entry("failure", "failed: ci.yml", _run_url(901), 901), "completed", "failure"),
         (Entry("error", cistatus.UNRUN, PAGE_URL), "completed", "cancelled"),
@@ -1949,6 +1956,41 @@ def test_only_an_entry_that_runs_is_in_progress(entry: Entry, status: str, concl
     body = entry.body(HEAD)
     assert (body["status"], body.get("conclusion")) == (status, conclusion)
     assert display.refusal("POST", body, frozenset({"agent/approval"})) is None
+
+
+def test_a_run_that_goes_is_told_before_a_queued_one_and_the_linked_one_stays_linked(clock: FixedClock) -> None:
+    """ADR-3794: with several light workflows one that goes makes the entry run, and a second one that begins costs no
+    write."""
+    now, flows = clock(), ("ci.yml", "static.yml")
+
+    def run(ident: int, workflow: str, status: str) -> cistatus.Run:
+        return cistatus.Run(ident, workflow, status, None, now + timedelta(seconds=ident), "push")
+
+    def shown(kept: Entry | None, first: str, second: str) -> Entry | None:
+        head = _head(workflows=flows, kept=kept)
+        return cistatus.of_runs(head, [run(901, "ci.yml", first), run(902, "static.yml", second)])
+
+    queued = Entry("pending", cistatus.QUEUED, _run_url(901), 901)
+    goes = Entry("pending", "runs", _run_url(902), 902)
+    for status in ("queued", "requested", "waiting", "pending"):
+        assert shown(None, status, status) == queued
+        assert shown(queued, status, "in_progress") == goes
+    assert shown(goes, "in_progress", "in_progress") == goes
+    assert shown(None, "in_progress", "in_progress") == Entry("pending", "runs", _run_url(901), 901)
+
+
+def test_a_queued_run_whose_entry_got_no_answer_is_followed_when_the_pull_request_moves_on(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    now, writer = clock(), Posting("done", "unclear:timeout")
+    _pass(hub_pool, now, writer)
+    _run(owner, 901, "queued", now)
+    assert _pass(hub_pool, now, writer) == {"unclear:timeout": 1}
+    _push(owner, repo, NEXT)
+    _run(owner, 901, "completed", now, conclusion="cancelled")
+    _pass(hub_pool, now + cistatus.RETRY_FIRST, writer)
+    ended = Entry("error", "ended without a result (cancelled): ci.yml", _run_url(901), 901)
+    assert [entry for sha, entry in writer.posts if sha == HEAD][-1] == ended
 
 
 def test_a_head_from_before_the_check_runs_keeps_its_status_and_never_says_there_that_something_runs(
@@ -1961,8 +2003,9 @@ def test_a_head_from_before_the_check_runs_keeps_its_status_and_never_says_there
         (repo, HEAD, ORG, PAGE_URL),
     )
     _pass(hub_pool, now, writer)
-    _run(owner, 901, "in_progress", now)
-    assert _pass(hub_pool, now, writer) == {}
+    for status in ("queued", "in_progress"):  # neither costs this head a write
+        _run(owner, 901, status, now)
+        assert _pass(hub_pool, now, writer) == {}
     _run(owner, 901, "completed", now, conclusion="success")
     _pass(hub_pool, now, writer)
     assert [entry.state for _, entry in writer.posts] == ["pending", "success"]

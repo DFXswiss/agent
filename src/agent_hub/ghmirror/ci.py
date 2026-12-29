@@ -1,10 +1,10 @@
 """The checks of a commit as a consumer on the hub reads them from the mirror (ADR-2032 S4, rules E-93 and E-94).
 
-`head_checks(connection, repository_id, owner, head_sha, now, enabled=...)` answers one `HeadChecks` in six statements,
+`head_checks(connection, repository_id, owner, head_sha, now, enabled=...)` answers one `HeadChecks` in seven statements,
 each by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file
-of each run's check suite (`RUNS`), its statuses (`STATUSES`), whether a reason that holds names the commit
-(`UNHELD`), its workflow runs, each at its newest attempt (`WORKFLOW_RUNS`), and the rebuild state and the projector's
-position once more (`AGAIN`); each list newest first.
+of each run's check suite (`RUNS`) and, bounded apart, the displays of the hub's App (`DISPLAYS`), its statuses
+(`STATUSES`), whether a reason that holds names the commit (`UNHELD`), its workflow runs, each at its newest attempt
+(`WORKFLOW_RUNS`), and the rebuild state and the projector's position once more (`AGAIN`); each list newest first.
 
 Every read of the rows and reasons is the GitHub owner's `owner` (the binding of `agent_hub.ghmirror.store`, ADR-2032
 S3b): the rows of that owner, the workflow runs of that owner beside its check runs, and the reasons of that owner, so
@@ -50,7 +50,7 @@ lists then empty:
   open reason of a check run, a status or a workflow run names the commit (also one whose first delivery
   failed or was refused, so that the mirror holds no row of it), the record of a delivery whose object ID could
   not be read names it, or a GitHub Actions run's workflow run is not held or names no readable file (above);
-- `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs.
+- `too_many`: the commit has more than `MAX_ROWS` runs, statuses or workflow runs; the displays are not among them.
 
 Missing or outdated data never counts as green: a gate takes only `success`, and `unknown` blocks like `pending`
 (E-93). `as_of` is GitHub's newest time among the runs and the counted statuses, None without one.
@@ -107,7 +107,7 @@ them - shows as a rebuild requested, clearing or replaying, or, when it ended me
 (`checks_rebuilds`, counted by `rebuild.START`): the answer is then `unknown` with the reason `rebuilding`.
 A change of the position (`seq`) visible between the two reads of it means a step of the projector committed in
 between, which the last read sees under READ COMMITTED: the answer is then `unknown` with the reason `moved`.
-A caller already in a REPEATABLE READ transaction reads all six statements in one snapshot: a step committed meanwhile
+A caller already in a REPEATABLE READ transaction reads all seven statements in one snapshot: a step committed meanwhile
 is invisible, `seq` reads the same and the answer is of that one state, without detecting the later commit.
 Only the projector's steps write the mirror's tables of S4 (`agent_hub.ghmirror.projector`, `.checkstore`,
 `.rebuild`); on the projector's row of `gh_position` the operator's request of a rebuild (`rebuild.REQUEST`) only sets
@@ -125,16 +125,28 @@ the rows of one state.
 `head_checks` opens no transaction of its own: it reads on the caller's connection, with the snapshot semantics of the
 transaction the caller supplies, since a reader cannot in general change the isolation of a caller's established
 transaction."""
-RUNS = (
+_NAME = "lower(btrim(r.name, E' \\t\\n\\r\\f\\v'))"
+_SHOWN = (
+    "((r.app_id = %s OR (r.app_id IS NULL AND r.app_slug = %s))"
+    f" AND ({_NAME} = '{derive.LIGHT_STATUS}' OR NOT starts_with({_NAME}, '{display.OWN_PREFIX}')))"
+)
+"""`display.shown` in SQL, only to bound the checks and the displays apart: `head_checks` judges every row it read by
+`display.shown` itself."""
+_RUNS = (
     "SELECT r.id, r.app_id, r.app_slug, r.name, r.suite_id, r.status, r.conclusion, r.as_of, "
     + _OPEN.format(kind="check_run", alias="r")
     + ", (SELECT COALESCE(w.workflow_file, '') FROM hub.gh_workflow_run w WHERE w.repository_id = r.repository_id"
     " AND w.check_suite_id = r.suite_id AND w.owner = r.owner ORDER BY w.id DESC, w.attempt DESC LIMIT 1)"
     " FROM hub.gh_check_run r WHERE r.repository_id = %s AND r.head_sha = %s AND r.owner = %s"
-    " ORDER BY r.id DESC LIMIT %s"
+    f" AND {_SHOWN} IS "
 )
-"""The commit's runs of the owner; the last column is the workflow file of the run's suite in a workflow run of the
-same owner, `''` for a held workflow run without a file and NULL when the mirror holds no workflow run of the suite
+DISPLAYS = _RUNS + "TRUE ORDER BY r.id DESC LIMIT %s"
+"""The displays of the hub's App on the commit (ADR-3794), read as `RUNS` reads the checks and bounded by themselves, so
+no number of displays takes a check's place. Beyond `MAX_ROWS` the older ones are left out: a display decides
+nothing."""
+RUNS = _RUNS + "NOT TRUE ORDER BY r.id DESC LIMIT %s"
+"""The commit's runs of the owner without the displays; the last column is the workflow file of the run's suite in a
+workflow run of the same owner, `''` for a held workflow run without a file and NULL when the mirror holds no workflow run of the suite
 for that owner; for a GitHub Actions run both leave the commit `unknown` (`head_checks`).
 The mirror keeps a row per attempt of a workflow run (`gh_workflow_run`), so the suite of every attempt
 is found, whether GitHub keeps the suite across a re-run's attempts or gives each attempt a new one; a suite belongs to
@@ -167,7 +179,7 @@ WORKFLOW_RUNS = (
 )
 """The commit's workflow runs of the owner, each at its newest attempt (one row per run, as GitHub's list of a commit's
 runs), by the index `gh_workflow_run_head` (`repository_id`, `head_sha`, `owner`, `id`, `attempt`)."""
-STATEMENTS = (POSITION, RUNS, STATUSES, UNHELD, WORKFLOW_RUNS, AGAIN)
+STATEMENTS = (POSITION, RUNS, DISPLAYS, STATUSES, UNHELD, WORKFLOW_RUNS, AGAIN)
 """`tests/platform/hub/ghmirror/test_checks_timing.py` times each."""
 
 
@@ -229,6 +241,11 @@ def enabled_in(features: Any) -> bool:
     return bool(features.enabled(GITHUB_MIRROR) and features.enabled(GITHUB_MIRROR_CHECKS_MODEL))
 
 
+def run_params(repository_id: int, owner: str, sha: str) -> tuple[Any, ...]:
+    """The parameters of `RUNS` and of `DISPLAYS`: at most `MAX_ROWS + 1` rows of each."""
+    return (repository_id, sha, owner, *display.app(), MAX_ROWS + 1)
+
+
 def counted_runs(rows: Sequence[derive.CheckRow]) -> list[str | None]:
     """`derive.counted_results` of check runs, the same list in the same order, in linear time instead of comparing
     every two runs. The pull reader's rule (`derive._superseded`) supersedes a run only by a run of the same name with
@@ -262,7 +279,8 @@ def head_checks(
     position = connection.execute(POSITION).fetchone()
     assert position is not None  # the projector's row is seeded by the migration
     rebuilding, since, waiting, rebuilds, seq = position
-    runs = connection.execute(RUNS, (repository_id, sha, login, limit)).fetchall()
+    checks = connection.execute(RUNS, run_params(repository_id, login, sha)).fetchall()
+    displays = connection.execute(DISPLAYS, run_params(repository_id, login, sha)).fetchall()
     statuses = connection.execute(STATUSES, (repository_id, sha, login, limit)).fetchall()
     unheld = connection.execute(UNHELD, (repository_id, sha, login)).fetchone()[0]
     flows = connection.execute(WORKFLOW_RUNS, (repository_id, sha, login, limit)).fetchall()
@@ -271,7 +289,7 @@ def head_checks(
     still_rebuilding, rebuilds_after, seq_after = again
     rebuilding = bool(rebuilding or still_rebuilding or rebuilds_after != rebuilds)  # `AGAIN`
     moved = seq_after != seq  # the position changed visibly between the reads (`AGAIN`)
-    held = runs
+    held = sorted([*checks, *displays], key=lambda row: -int(row[0]))
     listed: dict[str, int] = {}
     for row in held:  # newest first: the displays of the hub's App, each name at its newest
         if display.shown(*row[1:4]):
@@ -296,7 +314,7 @@ def head_checks(
             ("projector_behind", waiting is not None and now - waiting > timedelta(seconds=LAG_SECONDS)),
             ("not_held", not runs and not counted),
             ("unsettled", bool(unsettled)),
-            ("too_many", max(len(held), len(statuses), len(flows)) > MAX_ROWS),
+            ("too_many", max(len(checks), len(runs), len(statuses), len(flows)) > MAX_ROWS),
         )
         if holds
     ]

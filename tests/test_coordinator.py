@@ -52,6 +52,14 @@ def _recorded_slots() -> None:
     install_recorded_slots()
 
 
+@pytest.fixture(autouse=True)
+def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test asks the hub of the computer it runs on."""
+    from agent_cli import git_act
+
+    monkeypatch.setattr(git_act, "known_displays", lambda *_asked: ({}, ""))
+
+
 def seed_task(store, worker, tid, data):
     """Seed an isolated checkpoint with its real configured binding; no check/gate changes."""
     from agent_cli.coordinator_runtime import execution_binding
@@ -2009,47 +2017,74 @@ def test_a38_report_keeps_failed_cancelled_and_pending_strict(
     assert observation.kind == expected
 
 
-def test_the_hubs_entry_of_the_light_checks_is_no_check() -> None:
-    from agent_cli.coordinator_github import _classify_rollup_and_inventory
-
-    entry = {"context": "agent/light-checks", "state": "PENDING"}
-    checks = [{"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS"}]
-    latest = {
-        ".github/workflows/ci.yml|pull_request": {
-            "path": ".github/workflows/ci.yml",
-            "status": "completed",
-            "conclusion": "success",
-        }
-    }
-    alone = _classify_rollup_and_inventory(checks, latest)
-    assert _classify_rollup_and_inventory([*checks, entry], latest) == alone
+RUN_URL = "https://github.com/DFXswiss/agent/actions/runs/9"
+BUILD = {"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS", "workflowName": "ci",
+         "detailsUrl": RUN_URL + "/job/1"}
+SHOWN_RUN = {"name": "test", "workflowName": "", "detailsUrl": RUN_URL}
+LIGHT_ENTRY = {"name": "agent/light-checks", "workflowName": "", "detailsUrl": "https://agent.dfx.swiss/github"}
+RUNNING = {"status": "IN_PROGRESS", "conclusion": ""}
+FAILED = {"status": "COMPLETED", "conclusion": "FAILURE"}
+PASSED = {"status": "COMPLETED", "conclusion": "SUCCESS"}
 
 
-def test_the_hubs_shown_runs_are_no_checks() -> None:
-    from agent_cli.coordinator_github import _classify_rollup_and_inventory
+def observe_ci(
+    monkeypatch: pytest.MonkeyPatch, rollup: list, displays: dict[str, int] | None = None, unknown: str = ""
+) -> tuple[str, str, int]:
+    """Kind and detail of the observed head with a passed build run, and how often the hub was asked."""
+    from agent_cli import coordinator_github, git_act
 
-    run = "https://github.com/DFXswiss/agent/actions/runs/9"
-    checks = [{"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS",
-               "workflowName": "ci", "detailsUrl": run + "/job/1"}]
-    latest = {
-        ".github/workflows/ci.yml|pull_request": {
-            "path": ".github/workflows/ci.yml",
-            "status": "completed",
-            "conclusion": "success",
-        }
-    }
-    alone = _classify_rollup_and_inventory(checks, latest)
-    for shown in (
-        {"name": "test", "workflowName": "", "detailsUrl": run},
-        {"name": "agent/light-checks", "workflowName": "", "detailsUrl": "https://agent.dfx.swiss/github"},
-    ):
-        for state in ({"status": "IN_PROGRESS", "conclusion": ""},
-                      {"status": "COMPLETED", "conclusion": "FAILURE"}):
-            assert _classify_rollup_and_inventory([*checks, {**shown, **state}], latest) == alone
-    # a check run of an App that links something else is a check
-    other = {"name": "scan", "workflowName": "", "detailsUrl": "https://github.com/DFXswiss/agent/runs/5",
-             "status": "COMPLETED", "conclusion": "FAILURE"}
-    assert _classify_rollup_and_inventory([*checks, other], latest) != alone
+    fake = FakeGh()
+    asked: list[tuple] = []
+
+    def known(*args):
+        asked.append(args)
+        return displays or {}, unknown
+
+    run = {"id": 9, "path": ".github/workflows/ci.yml", "event": "pull_request", "head_sha": fake.head,
+           "status": "completed", "conclusion": "success", "run_attempt": 1}
+    pr = {"headRefOid": fake.head, "statusCheckRollup": rollup}
+    monkeypatch.setattr(git_act, "known_displays", known)
+    monkeypatch.setattr(coordinator_github, "_fetch_pr_json", lambda *_args: pr)
+    monkeypatch.setattr(coordinator_github, "_paginate_workflow_runs", lambda *_args: [run])
+    found = coordinator_github._observe_exact_head_ci(fake, "example/project", 42, fake.head, fields="x")
+    assert all(args == ("example/project", 42, fake.head) for args in asked)
+    return found.kind, found.detail, len(asked)
+
+
+@pytest.mark.parametrize("state", [RUNNING, FAILED])
+def test_the_displays_the_hub_names_are_no_checks(monkeypatch: pytest.MonkeyPatch, state: dict) -> None:
+    rollup = [BUILD, {**SHOWN_RUN, **state}, {**LIGHT_ENTRY, **state}]
+    known = {"test": 1, "agent/light-checks": 1}
+    assert observe_ci(monkeypatch, rollup, known) == ("green", "CI green", 1)
+    status = {"context": "agent/light-checks", "state": "PENDING"}  # of a head from before ADR-3794
+    assert observe_ci(monkeypatch, [BUILD, status], known) == ("green", "CI green", 1)
+    assert observe_ci(monkeypatch, [BUILD, {**SHOWN_RUN, **PASSED}]) == ("green", "CI green", 0)
+
+
+def test_a_failed_check_of_another_app_with_a_link_to_a_run_is_no_display(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Neither the link of a run, nor the missing workflow, nor the name proves the App (Review 2 of #3794)."""
+    scan = {"name": "scan", "workflowName": "", "detailsUrl": RUN_URL, **FAILED}
+    assert observe_ci(monkeypatch, [BUILD, scan], {"test": 1})[:2] == ("failed", "CI failed")
+    assert observe_ci(monkeypatch, [BUILD, {**LIGHT_ENTRY, **FAILED}])[0] == "failed"
+    # a check of the same name as a display: gh tells them apart by nothing
+    twice = [BUILD, {**SHOWN_RUN, **PASSED}, {**SHOWN_RUN, **FAILED}]
+    assert observe_ci(monkeypatch, twice, {"test": 1})[0] == "failed"
+    # a job of a workflow is a check, whatever the hub names
+    assert observe_ci(monkeypatch, [{**BUILD, **FAILED}], {"tests": 1})[0] == "failed"
+
+
+def test_without_the_hub_every_entry_is_a_check_and_the_reason_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    rollup = [BUILD, {**SHOWN_RUN, **RUNNING}]
+    assert observe_ci(monkeypatch, rollup, {}, "the hub was not asked: no_login")[:2] == (
+        "pending", "checks pending; displays unknown: the hub was not asked: no_login")
+
+
+def test_a_passed_display_is_no_evidence_for_green(monkeypatch: pytest.MonkeyPatch) -> None:
+    rollup = [{**SHOWN_RUN, **PASSED}, {**LIGHT_ENTRY, **PASSED}]
+    known = {"test": 1, "agent/light-checks": 1}
+    assert observe_ci(monkeypatch, rollup, known)[::2] == ("pending", 1)
+    assert observe_ci(monkeypatch, [{**LIGHT_ENTRY, **PASSED}])[0] == "pending"
+    assert observe_ci(monkeypatch, [{**SHOWN_RUN, "name": "scan", **PASSED}], known)[0] == "green"
 
 
 def test_failed_workflow_log_redacts_token_crossing_output_cut() -> None:

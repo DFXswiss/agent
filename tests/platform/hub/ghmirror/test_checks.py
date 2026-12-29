@@ -647,6 +647,59 @@ def test_a_check_run_that_only_shows_a_run_never_counts(writer: Connection) -> N
         assert sorted(item.id for item in found.runs) == [1, 41]
 
 
+ADD_RUNS = (
+    "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, app_id, app_slug, status, conclusion,"
+    " fact_digest, seq, as_of, written_at, source, owner) SELECT %(first)s + n * 10, %(repo)s, %(sha)s,"
+    " CASE WHEN %(one)s THEN %(name)s::text ELSE %(name)s::text || '-' || n END, %(app)s::bigint, %(slug)s,"
+    " 'completed', %(result)s,"
+    " sha256(n::text::bytea), 1, %(now)s, %(now)s, 'delivery', %(owner)s FROM generate_series(1, %(count)s) n"
+)
+
+
+def add_runs(writer: Connection, first: int, count: int, name: str, app: tuple[int | None, str], **values: Any) -> None:
+    """`count` completed runs `name-<n>` (all `name` with `one`) of `app`, their IDs `first` + 10, 20, ..."""
+    params = {"first": first, "count": count, "name": name, "app": app[0], "slug": app[1], "one": False}
+    params |= {"repo": REPO_ID, "sha": HEAD, "now": NOW, "owner": OWNER, "result": "success", **values}
+    writer.execute(ADD_RUNS, params)
+
+
+@pytest.mark.parametrize("app", [(6080269, "dfx-agent"), (None, "dfx-agent")])
+@pytest.mark.parametrize("first", [0, 1000, 5000], ids=["older", "between", "newer"])
+def test_displays_take_no_place_of_a_check(writer: Connection, first: int, app: tuple[int | None, str]) -> None:
+    """The bound counts the checks alone, wherever the displays stand among them and however many attempts one name has:
+    300 checks beside displays stay known, the 301st check does not."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "success", 1))])
+        add_runs(writer, 1001, ci.MAX_ROWS, "check", INVENTED)
+        add_runs(writer, first + 2, 3, "due tests", app, one=True, result="failure")
+        add_runs(writer, first + 3, 1, "agent/light-checks", app, one=True, result="failure")
+        found = head(writer)
+        assert (found.state, found.reasons, found.counts) == ("success", (), {"success": ci.MAX_ROWS + 1})
+        assert len(found.runs) == ci.MAX_ROWS + 2  # each name of the displays once, at its newest
+        assert [item.id for item in found.runs if item.name == "due tests"] == [first + 32]
+        assert [item.id for item in found.runs] == sorted((item.id for item in found.runs), reverse=True)
+        add_runs(writer, 9000, 1, "one more", INVENTED)
+        assert head(writer).reasons == ("too_many",)
+
+
+def test_more_displays_than_read_leave_the_checks_known(writer: Connection) -> None:
+    """A failed check older than any number of displays still decides."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("check_run", run(1, "completed", 2, conclusion="failure"))])
+        add_runs(writer, 1000, 2 * ci.MAX_ROWS, "shown", (6080269, "dfx-agent"))
+        found = head(writer)
+        assert (found.state, found.counts) == ("failure", {"failure": 1})
+
+
+@pytest.mark.parametrize("name", ["agent/ci", "Agent/approval", " agent/lint", "\u00a0agent/ci"])
+def test_a_verdict_of_the_hubs_app_is_a_check(writer: Connection, name: str) -> None:
+    """Whatever the database takes for a space, the rule of `display.shown` judges each row."""
+    with writer.transaction(force_rollback=True):
+        deliver(writer, [Sent("status", status(70, "success", 1))])
+        add_runs(writer, 1000, 1, name, (6080269, "dfx-agent"), one=True, result="failure")
+        assert head(writer).state == "failure"
+
+
 @pytest.mark.parametrize("case", ["not_held", "switch_off", "unsettled", "projector_behind", "rebuilding"])
 def test_missing_or_outdated_data_is_unknown(writer: Connection, case: str) -> None:
     """E-93: checks that are missing or not current are `unknown` with their reason and no rows, never green."""

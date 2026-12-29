@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable
+from collections import Counter
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
 
+from . import git_act
 from .ai_accounts import load_ai_accounts
 from .allow import GATE_PAIRS, both_second_reviews_na, evaluate_allow
 from .model_slots import (
@@ -1332,17 +1334,23 @@ def _a38_accepts_actual_check(
     )
 
 
-_SHOWN_URL = re.compile(r"https://github\.com/[^/]+/[^/]+/actions/runs/[0-9]+")
+def _check_name(check: dict[str, Any]) -> str:
+    return str(check.get("name") or check.get("context") or "check")
 
 
-def _shown_run(check: dict[str, Any]) -> bool:
-    """A check run the hub shows a dispatched run with: it belongs to no workflow and links the run itself, where
-    the check run of a workflow's job names its workflow and links its job."""
-    return (
-        not check.get("context")
-        and not check.get("workflowName")
-        and _SHOWN_URL.fullmatch(str(check.get("detailsUrl") or "")) is not None
-    )
+def _without_displays(rollup: list[Any], displays: Mapping[str, int]) -> list[Any]:
+    """The rollup without the entries the hub names as displays (ADR-3794, `git_act.known_displays`).
+
+    The rollup names no App. So an entry goes only when it belongs to no workflow and the hub knows
+    every entry of its name; one more of that name is a check, and then all of them stay.
+    """
+    named = Counter(_check_name(check) for check in rollup if isinstance(check, dict))
+    return [
+        check for check in rollup
+        if not isinstance(check, dict)
+        or check.get("workflowName")
+        or named[_check_name(check)] > displays.get(_check_name(check), 0)
+    ]
 
 
 def _classify_rollup_and_inventory(
@@ -1350,17 +1358,14 @@ def _classify_rollup_and_inventory(
     latest: dict[str, dict[str, Any]],
     *,
     passed_a38: frozenset[str] = frozenset(),
+    displays: Mapping[str, int] | None = None,
 ) -> _CiObservation:
     """Classify fetched rollup+inventory facts. Never guesses from log text.
 
-    The hub's own entries repeat what the inventory says and are no checks: the state of the light
-    checks and the check runs that show a dispatched run (ADR-3794, `_shown_run`).
+    ``displays`` are the entries of the hub that only repeat what the inventory says, by name and
+    number; they are no checks. An entry it does not name is one, whatever its name or link says.
     """
-    rollup = [
-        check for check in rollup
-        if not (isinstance(check, dict) and (LIGHT_STATUS in (check.get("context"), check.get("name"))
-                                             or _shown_run(check)))
-    ]
+    rollup = _without_displays(rollup, displays or {})
     pending = False
     failures: list[str] = []
     action_required: list[str] = []
@@ -1438,6 +1443,7 @@ def _classify_rollup_and_inventory(
         )
     rollup_ok = any(
         isinstance(check, dict)
+        and _check_name(check) != LIGHT_STATUS  # it only repeats the runs, so it never proves one
         and (
             _rollup_state(check) in CI_SUCCESS
             or _a38_accepts_actual_check(
@@ -1518,11 +1524,23 @@ def _observe_exact_head_ci(
         # Defensive: any other typed command failure stays transport, not reply-gated.
         return _CiObservation("transport", "inventory temporarily unavailable")
     latest = _latest_run_attempts(runs, head)
-    return _classify_rollup_and_inventory(
+    displays: Mapping[str, int] = {}
+    unknown = ""
+    checks = [check for check in rollup if isinstance(check, dict)]
+    loose = [check for check in checks if not check.get("workflowName")]
+    proven = any(check.get("workflowName") and _rollup_state(check) in CI_SUCCESS for check in checks)
+    # Asked only where a display could change the answer: one that has not passed, or the only one that has.
+    if loose and (not proven or any(_rollup_state(check) not in CI_SUCCESS for check in loose)):
+        displays, unknown = git_act.known_displays(target, number, head)
+    observed = _classify_rollup_and_inventory(
         rollup,
         latest,
         passed_a38=passed_a38,
+        displays=displays,
     )
+    if unknown and observed.kind in ("pending", "failed"):
+        return replace(observed, detail=f"{observed.detail}; displays unknown: {unknown}")
+    return observed
 
 
 def _latest_run_attempts(runs: list[dict[str, Any]], head: str) -> dict[str, dict[str, Any]]:

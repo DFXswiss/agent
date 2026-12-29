@@ -704,6 +704,57 @@
         "additionalProperties": false
       }
     },
+    "displays": {
+      "description": "the entries of the head that only show something and are no checks (ADR-3794 point 4): the check runs of the App app_id that show a dispatched run or the light checks and, on a head from before ADR-3794, the App's commit status agent/light-checks, each with GitHub's ID; an entry whose name any other check of the head carries as well is left out. null while the hub's mirror of GitHub cannot say it for the whole head: every entry is then a check. Absent from a hub without the mirror and from an older one",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "app_id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "entries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "check_run",
+                      "status"
+                    ]
+                  },
+                  "name": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "github_id": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "required": [
+                  "kind",
+                  "name",
+                  "github_id"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "app_id",
+            "entries"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "decision": {
       "description": "only while the switches pull_decision_read and e93_agent_db_authority are both on (absent while either is off): the stored decision of the pull request (hub.core_pull_decision, ADR-1869 part 1), null when none is stored. covers (pull_request_rules) names what it covers: the pull request's own rules and the hub-wide gates; a stored merge means that the pull request's own rules pass and no hub-wide gate is closed (ADR-1869 section 3), never that it can merge: the conditions of one merge request (its origin, the workgroup's kept constraints, grant, freeze, scope, pin) are not in it. on_head is true only when head_sha is the head_sha of this answer: it says only that the stored head is the answer's head, not how fresh the decision is; the job assesses at most 100 open pull requests per pass of 60 s, so a complete cycle can take several passes; assessed_at gives the time of the assessment.",
       "anyOf": [

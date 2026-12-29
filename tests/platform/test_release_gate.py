@@ -1644,12 +1644,27 @@ def test_a_suite_that_is_not_started_is_pending_never_failure(tmp_path: Path, wo
     assert run.description() == f"5 of 6 passed; waiting for: {LIGHT[workflow]}"
 
 
-@pytest.mark.parametrize("status", ["queued", "in_progress", "waiting", "requested", "pending"])
+@pytest.mark.parametrize("status", ["queued", "waiting", "requested", "pending"])
 @pytest.mark.parametrize("attempt", [1, 3])
-def test_a_running_suite_is_pending(tmp_path: Path, status: str, attempt: int) -> None:
-    """The case of DFXswiss/agent#1079: suites started by hand and still running are `pending`, not `failure`."""
+def test_a_queued_suite_waits_and_does_not_run(tmp_path: Path, status: str, attempt: int) -> None:
+    """ADR-3794: a run GitHub has not begun is named as waiting, and the head gets the `pending` of something that
+    waits."""
     runs, jobs = green_runs()
     runs["platform-static.yml"][0].update({"status": status, "conclusion": None, "run_attempt": attempt})
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
+    context = SUITE_CONTEXTS["platform-static.yml"]
+    assert run.final(context) == "pending"
+    assert run.description(context) == f"queued (attempt {attempt})"
+    assert run.link(context) == "https://github.com/DFXswiss/agent/actions/runs/1001"
+    assert run.final() == "pending"
+    assert run.description() == "5 of 6 passed; waiting for: platform-static"
+
+
+@pytest.mark.parametrize("attempt", [1, 3])
+def test_a_running_suite_is_pending(tmp_path: Path, attempt: int) -> None:
+    """The case of DFXswiss/agent#1079: suites started by hand and still running are `pending`, not `failure`."""
+    runs, jobs = green_runs()
+    runs["platform-static.yml"][0].update({"status": "in_progress", "conclusion": None, "run_attempt": attempt})
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
     context = SUITE_CONTEXTS["platform-static.yml"]
     assert run.final(context) == "pending"
@@ -1760,7 +1775,8 @@ def test_a_rerun_of_the_newest_failed_run_is_pending_not_the_older_green_one(tmp
     runs["platform-static.yml"].append(run_of(2000, None, "workflow_dispatch", status=status, attempt=2))
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
     assert run.final(SUITE_CONTEXTS["platform-static.yml"]) == "pending"
-    assert run.description(SUITE_CONTEXTS["platform-static.yml"]) == "running (attempt 2)"
+    said = "queued" if status == "queued" else "running"
+    assert run.description(SUITE_CONTEXTS["platform-static.yml"]) == f"{said} (attempt 2)"
 
 
 COMPARISON = "platform-runner storage comparison"
@@ -2510,14 +2526,85 @@ def test_only_a_person_starts_the_check_of_develop_to_staging() -> None:
 CHECK_GH = r"""
 import json, os, subprocess, sys
 args = sys.argv[1:]
+standing = any("/status?" in arg for arg in args)
+kind = "post" if "-X" in args else "read" if standing else "pulls"
+with open(os.environ["FAKE_LOG"] + "." + kind, "a+") as tries:
+    tries.write("x")
+    tries.seek(0)
+    if len(tries.read()) <= json.loads(os.environ.get("FAKE_FAILS", "{}")).get(kind, 0):
+        sys.exit("gh: HTTP 502")
 if "-X" not in args:
-    standing = any("/status?" in arg for arg in args)
     file = os.environ["FAKE_STANDING" if standing else "FAKE_PULLS"]
     sys.exit(subprocess.run(["jq", "-r", args[args.index("--jq") + 1], file]).returncode)
 with open(os.environ["FAKE_LOG"], "a") as log:
     fields = [args[i + 1] for i, arg in enumerate(args) if arg == "-f"]
     log.write(json.dumps([args[args.index("-X") + 2], *fields]) + "\n")
 """
+
+
+def _manual_check(
+    tmp_path: Path, run: str, heavy: dict[str, Any] | None, earlier: str | None, fails: dict[str, int] | None = None
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    """Run the script `run` of the manual check where the check of the results says `heavy` and `earlier` stands on the
+    head (None: no read of its statuses succeeds); `fails` lets the first reads of the statuses or posts fail."""
+    fork = staging_pull(head={"sha": HEAD, "ref": "develop", "repo": {"full_name": "someone/agent"}})
+    gone = staging_pull(head={"sha": HEAD, "ref": "develop", "repo": None})
+    pulls = [fork, gone, *([staging_pull()] if heavy else [])]
+    (tmp_path / "pulls.json").write_text(json.dumps(pulls), encoding="utf-8")
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "heavy_results_check.py").write_text(FAKE_CHECK, encoding="utf-8")
+    (tmp_path / "state.json").write_text(json.dumps({"heavy_results_check.py": heavy}), encoding="utf-8")
+    (tmp_path / "bin").mkdir()
+    for name, text in (("gh", f"#!{sys.executable}\n{CHECK_GH}"), ("sleep", "#!/bin/sh\nexit 0\n")):
+        (tmp_path / "bin" / name).write_text(text, encoding="utf-8")
+        (tmp_path / "bin" / name).chmod(0o755)
+    env = {
+        "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}",
+        "FAKE_STATE": str(tmp_path / "state.json"),
+        "FAKE_CALLS": str(tmp_path / "calls"),
+        "FAKE_LOG": str(tmp_path / "log"),
+        "FAKE_PULLS": str(tmp_path / "pulls.json"),
+        "FAKE_STANDING": str(tmp_path / "standing.json"),
+        "FAKE_FAILS": json.dumps(fails or {}),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "REPO": REPO,
+        "SERVER": "https://github.com",
+        "RUN_URL": RUN_URL,
+    }
+    if earlier:
+        standing = [{"context": STAGING_CONTEXT, "state": earlier}, {"context": "release gate", "state": "failure"}]
+        (tmp_path / "standing.json").write_text(json.dumps({"statuses": standing}), encoding="utf-8")
+    return subprocess.run(["bash", "-c", run], cwd=tmp_path, env=env, capture_output=True, text=True, check=False), env
+
+
+@pytest.mark.parametrize(
+    ("fails", "posted", "said"),
+    [
+        ({"read": 2}, ["pending", "success"], None),
+        ({"read": 3}, ["success"], f"::warning::the statuses of {OTHER} were not read"),
+        ({"post": 2}, ["pending", "success"], None),
+        ({"post": 3}, ["success"], "::warning::GitHub did not take the status pending"),
+        ({"post": 5}, ["success"], "::warning::GitHub did not take the status pending"),
+        ({"post": 6}, [], f"::error::the verdict success was not posted on {OTHER}"),
+    ],
+)
+def test_a_read_or_a_post_that_fails_is_tried_three_times_and_then_told(
+    tmp_path: Path, fails: dict[str, int], posted: list[str], said: str | None
+) -> None:
+    """ADR-3794 point 6. Red before: one failed read passed in silence, and a failed `pending` counted as posted. The
+    head is judged once in every case."""
+    run = workflows()[CHECK_FILE]["jobs"]["check"]["steps"][2]["run"]
+    done, _env = _manual_check(tmp_path, run, heavy_passed(), "failure", fails)
+    log = tmp_path / "log"
+    posts = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+    assert [post[1] for post in posts] == [f"state={state}" for state in posted]
+    assert (done.returncode == 0) is bool(posted), done.stderr
+    told = [line for line in done.stdout.splitlines() if line.startswith("::")]
+    assert (told[-1].startswith(said) if said else not told), told
+    assert done.stdout.count("posted ") == len(posted) + done.stdout.count("not posted ")
+    assert len((tmp_path / "calls").read_text(encoding="utf-8").splitlines()) == 1
+    assert ("posted=yes" in (tmp_path / "output").read_text(encoding="utf-8")) is bool(posted)
 
 
 @pytest.mark.parametrize("earlier", [None, "pending", "success", "failure"])
@@ -2546,34 +2633,7 @@ def test_the_manual_check_posts_its_verdict_on_the_head_of_develop_to_staging(
     assert int(limit) + 30 <= 60 * job["timeout-minutes"]
     if heavy and "sleep" in heavy:
         run = run.replace(f"timeout {limit} ", "timeout 1 ")
-    fork = staging_pull(head={"sha": HEAD, "ref": "develop", "repo": {"full_name": "someone/agent"}})
-    gone = staging_pull(head={"sha": HEAD, "ref": "develop", "repo": None})
-    pulls = [fork, gone, *([staging_pull()] if heavy else [])]
-    (tmp_path / "pulls.json").write_text(json.dumps(pulls), encoding="utf-8")
-    (tmp_path / "scripts").mkdir()
-    (tmp_path / "scripts" / "heavy_results_check.py").write_text(FAKE_CHECK, encoding="utf-8")
-    (tmp_path / "state.json").write_text(json.dumps({"heavy_results_check.py": heavy}), encoding="utf-8")
-    (tmp_path / "bin").mkdir()
-    gh = tmp_path / "bin" / "gh"
-    gh.write_text(f"#!{sys.executable}\n{CHECK_GH}", encoding="utf-8")
-    gh.chmod(0o755)
-    env = {
-        "PATH": f"{tmp_path / 'bin'}{os.pathsep}{os.environ.get('PATH', '')}",
-        "FAKE_STATE": str(tmp_path / "state.json"),
-        "FAKE_CALLS": str(tmp_path / "calls"),
-        "FAKE_LOG": str(tmp_path / "log"),
-        "FAKE_PULLS": str(tmp_path / "pulls.json"),
-        "FAKE_STANDING": str(tmp_path / "standing.json"),
-        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
-        "GITHUB_OUTPUT": str(tmp_path / "output"),
-        "REPO": REPO,
-        "SERVER": "https://github.com",
-        "RUN_URL": RUN_URL,
-    }
-    if earlier:
-        standing = [{"context": STAGING_CONTEXT, "state": earlier}, {"context": "release gate", "state": "failure"}]
-        (tmp_path / "standing.json").write_text(json.dumps({"statuses": standing}), encoding="utf-8")
-    done = subprocess.run(["bash", "-c", run], cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
+    done, env = _manual_check(tmp_path, run, heavy, earlier)
     assert (done.returncode == 0) is (state == "success"), done.stderr
     if heavy is None:
         assert not (tmp_path / "log").exists()
