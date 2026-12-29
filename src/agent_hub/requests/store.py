@@ -561,8 +561,8 @@ def bind_record(
     already. A repeat of the login's write after its answer was lost - and after a transfer moved that record to
     another owner meanwhile - can then never create a second record of the same login under the former owner: the
     repeat that read the former owner's empty slot names a new record ID and is refused (ADR-1882 amendment). A request
-    of another kind than `kinds` binds nothing (True): a `program.login` always binds, a `claude.login` with the write
-    of a subscription named by its ID, so the client that followed it can compare its account
+    of another kind than `kinds` binds nothing (True): a `program.login` always binds, a `claude.login` with every
+    write of a subscription as well (`SUBSCRIPTION_LOGINS`), so the client that followed it can compare its account
     (`agent_platform.orgsubs.refuse_same_account`).
 
     The binding lives outside the request's row (`hub.request_binding`, the migration
@@ -594,10 +594,11 @@ def bound_record(connection: Connection, request_id: UUID) -> UUID | None:
 
 
 def login_record(connection: Connection, request_id: UUID) -> UUID | None:
-    """The subscription a `program.login` names (`slot`, `_program_slot`), None for the owner's primary one; read
-    without a lock by the request's primary key, as `authorizes_write` reads it."""
+    """The subscription a login of either program names (`slot`), None for the owner's primary one; read without a lock
+    by the request's primary key, as `authorizes_write` reads it."""
     row = connection.execute(
-        "SELECT slot FROM hub.device_request WHERE id = %s AND kind = %s", (request_id, PROGRAM_LOGIN)
+        "SELECT slot FROM hub.device_request WHERE id = %s AND kind = ANY(%s)",
+        (request_id, sorted(SUBSCRIPTION_LOGINS)),
     ).fetchone()
     return None if row is None else cast(UUID | None, row[0])
 

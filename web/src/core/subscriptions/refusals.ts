@@ -7,6 +7,7 @@ import { ADDRESS_KEY_MISSING, ADDRESS_REQUIRED } from '../credentials/address';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { RequestError } from '../requests/client';
+import { SUBSCRIPTION_REPLACED } from './replaced';
 
 export const REFUSALS = [
   /** The organization already holds a login of the same account, which has one quota. */
@@ -41,6 +42,8 @@ export const REFUSALS = [
   'own_words_device_outdated',
   /** A hub that does not compare the signature could replace a record created again under the same ID (`newer.ts`). */
   'signature_hub_outdated',
+  /** Another login took the place of the one a change was made for (`replaced.ts`). */
+  SUBSCRIPTION_REPLACED,
   /** "Only measure" was chosen while another device released the subscription further (`setSubscriptionUse`). */
   'use_changed',
 ] as const;

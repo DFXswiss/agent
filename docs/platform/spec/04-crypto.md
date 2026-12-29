@@ -560,6 +560,7 @@ Authors: the
 owner (browser) or a device that holds `CK` and acted on a device request of the owner.
 `version` = previous version
 + 1 (1 for a new record), set by the author and checked by the hub against `expected_version`.
+The web client signs a new version of a subscription record at the later of its own time and the verified `ts` of the version it replaces, and a new record and every record of another kind at its own time.
 Residual risk, for every kind of credential record: the agent tool and the web client do not detect a hub that serves an older, correctly signed version, because they keep no newest version they saw; a device detects it only against the version in its cache.
 For a subscription record of either agent program a device takes a lower or the same version of the cached ID as a record removed and stored again when its signed `ts` is later (05-runner.md §10.6).
 Of two logins at the same version it keeps the one signed later, whichever the hub served first.

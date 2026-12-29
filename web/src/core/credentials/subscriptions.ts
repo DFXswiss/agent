@@ -43,6 +43,8 @@
 //   a new login; every other change keeps the stored ones. Without an address, or without the key of such an
 //   organization, nothing is sent (`address_required`, `address_key_missing`). A record from before whose body names
 //   none is written with the stored one; one without any is in no list (`holdsNone`).
+// - The retry of a change goes only over a continuation of the login that was read first (`replaced.ts`), else the change
+//   ends `subscription_replaced` and nothing is written.
 // - `removeSubscription`: `DELETE /v1/subscriptions/{id}` (`404` counts as done; the user's own login of the second
 //   provider is refused at a hub that cannot remove it by its ID, `removeById`).
 // - KOR-73 (ADR-100): a further subscription may hold its own `mailbox` (the body of `credentials/mailbox.json`,
@@ -66,11 +68,11 @@
 //   check for humans the admin answers with its own identity like an own one (`login.ts`).
 import { uuid7 } from '../encoding/ids';
 import { bodyJson, parseJson } from '../encoding/json';
-import { formatTime } from '../encoding/time';
 import { newHeader, openCredential, sealCredential, verifyCredential } from '../crypto/credential';
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import {
+  isAnotherRecord,
   isOwnMailbox,
   isProgramSubscriptionBody,
   isSubscriptionBody,
@@ -127,6 +129,7 @@ import {
   writePrimary,
 } from '../subscriptions/onelist';
 import { refusalOf } from '../subscriptions/refusals';
+import { checkContinues, type Held, heldOf, loginOf, OWNERS_WORDS, signedAt } from '../subscriptions/replaced';
 import { type Failure, failureOf, inTurn, need as listedNeed, RECORD_READS } from '../subscriptions/subscriptions';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from './address';
 import { keepsPrimary, type LoginMode, OWN_WORDS, startProgramLogin } from './login';
@@ -1088,13 +1091,6 @@ export function mirrorOfUse(
   return org === undefined ? { use: { pool: false, orgs: [] } } : {};
 }
 
-/** The body fields that are no part of the login: its owner's name, note, use and mailbox. */
-const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use', 'mailbox'];
-
-/** The login of a body without its owner's words, to tell whether an edit left it alone. */
-const loginOf = (body: Readonly<Record<string, unknown>>): string =>
-  JSON.stringify(Object.entries(body).filter(([name]) => !OWNERS_WORDS.includes(name)));
-
 /** Whether an edit gave the user's primary record its first name or note. Then, and only then, the user's permission
  *  for the own sessions is sealed with it, because a runner refuses them a named record of the first provider without
  *  one. One that had a name without a use is not given it: it may be a further one its owner only measures. The twin of
@@ -1116,6 +1112,8 @@ export const lacksOwnWords = async (context: RequestsContext): Promise<boolean> 
 const compared = (only: Only | undefined): Pick<Only, 'compared'> =>
   only?.compared === undefined ? {} : { compared: only.compared };
 
+/** One try of `changeSubscription`: null once it is written, after a concurrent write the record it read. `before`: the
+ *  one the try before read, which this one must continue. */
 async function changeOnce(
   context: RequestsContext,
   id: string,
@@ -1123,7 +1121,8 @@ async function changeOnce(
   org: string | undefined,
   only: Only | undefined,
   released: boolean,
-): Promise<boolean> {
+  before?: Held,
+): Promise<Held | null> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const answer = (await fetchSubscription(context, id, org === undefined)) ?? refuse('not_found');
@@ -1140,6 +1139,10 @@ async function changeOnce(
     emailOf(provider, opened.body) ??
     (await readStoredAddress(context, { id, version, owner, org }, keys.opening)) ??
     refuse(ADDRESS_REQUIRED);
+  // only over the record that was opened: one deleted and created again may have its ID and its version
+  const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
+  const read = await heldOf({ kind: kindOfProvider(provider), version, sig }, opened.body);
+  if (before !== undefined) checkContinues(before, read);
   const body: Record<string, unknown> = { ...opened.body, email };
   // sealed with a name for the mark a chosen use ends, no choice of the user
   const marked = org === undefined && (answer as Record<string, unknown>).primary !== false;
@@ -1154,11 +1157,11 @@ async function changeOnce(
     body.use = soleUse(userId);
   }
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
-  const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
+  const served = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address
   // from the same step, and a use that is set again also stores it for the ones it was released to before
   // - the user itself, the use for the own sessions, is no organization
-  const added = use.orgs.filter((item) => !before.includes(item) && item !== userId);
+  const added = use.orgs.filter((item) => !served.includes(item) && item !== userId);
   const kept = body.use === opened.body.use ? [] : use.orgs;
   const state = context.store.getState();
   // the user's primary record of either provider: a changed login is a new one to the hub unless the write says that it
@@ -1176,27 +1179,27 @@ async function changeOnce(
     version: version + 1,
     epoch: latest.epoch,
     author: userId,
-    ts: formatTime(context.now()),
+    ts: signedAt(kindOfProvider(provider), context.now(), opened.header.ts),
   });
   const record = await sealCredential(latest.key, header, bodyJson(body), identity.sig.privateKey);
   const put = { record, expected_version: version, ...addresses };
   try {
-    // only over the record that was opened: one deleted and created again may have its ID and its version
-    const { sig } = (answer as { record: { sig: string } }).record; // checked when the record was opened
     if (byKind) await writePrimary(context, kindOfProvider(provider), put, sig, same ? SAME_LOGIN : ended(edit));
     else await writeById(context, id, { ...put, ...mirrorOfUse(body, org) }, same, { version, sig, ...compared(only) });
-    return true;
+    return null;
   } catch (error) {
-    if (error instanceof HubError && CONCURRENT.has(error.code)) return false;
+    // by its kind the hub names another record in the place of the primary one that was read (`isAnotherRecord`)
+    if ((error instanceof HubError && CONCURRENT.has(error.code)) || isAnotherRecord(error)) return read;
     throw error;
   }
 }
 
 /** Changes an own subscription (module comment), or with `org` one of that organization the user is an
  *  active admin of (ADR-1892: sealed under the organization's newest epoch, the user its author). It is written only over
- *  the record that was opened. With `only` the record in this state alone: any other is `version_conflict`, and nothing
- *  is written. `released`: the edit sets the use, which
- *  every own subscription takes, the primary one too. */
+ *  the record that was opened, and after a concurrent write only over a continuation of it: a login that replaced it
+ *  meanwhile is `subscription_replaced`. With `only` the record in this state alone: any other is `version_conflict`,
+ *  and nothing is written. `released`: the edit sets the use, which every own subscription takes, the primary one
+ *  too. */
 export async function changeSubscription(
   context: RequestsContext,
   id: string,
@@ -1205,8 +1208,9 @@ export async function changeSubscription(
   only?: Only,
   released = false,
 ): Promise<void> {
-  if (await changeOnce(context, id, edit, org, only, released)) return;
-  if (!(await changeOnce(context, id, edit, org, only, released))) refuse('version_conflict');
+  const read = await changeOnce(context, id, edit, org, only, released);
+  if (read === null) return;
+  if ((await changeOnce(context, id, edit, org, only, released, read)) !== null) refuse('version_conflict');
 }
 
 /** A change of the sealed body of a provider's subscription; `primary`: it is its owner's primary one and stays it. */

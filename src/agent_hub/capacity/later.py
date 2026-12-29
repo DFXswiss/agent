@@ -184,7 +184,7 @@ KEEP_SQL = "UPDATE hub.work_start SET expires_at = GREATEST(expires_at, %s) WHER
 settles."""
 REFUSED_SQL = (
     "UPDATE hub.work_start SET target = NULL, granted_at = NULL, expires_at = %s, retry_at = %s, reason = %s,"
-    " disk_mib = %s, memory_mib = %s WHERE seq = %s"
+    " held = NULL, disk_mib = %s, memory_mib = %s WHERE seq = %s"
 )
 UNPLACED_SQL = (
     "UPDATE hub.work_start SET target = NULL, granted_at = NULL, expires_at = %s, disk_mib = %s, memory_mib = %s"
@@ -413,14 +413,14 @@ def _left_open(  # noqa: PLR0911 - placed, refused, ended and waiting tickets an
         judged = None  # the ticket was judged, refused or placed since
     if judged is not None and judged.final and now - judged.at <= judged.stands:
         db.execute(VOID_SQL, (seq,))
-        return starts._end(db, seq, reason, judged.answer, now)
+        return starts._end(db, seq, reason, judged.answer, now, told=True)
     rollout, counted_from = starts._rollout(db, seq, since, now)
     past = reason in starts.BOUNDED and now - counted_from >= starts.BACKSTOP
     if past and _graced(_key(device, req), now):
         source = None if req.kind == "run" or placed else starts.source_capacity(db, device)
         most = None if source is None else source.optional.get(disk.MAX)
         answer = starts.waited(most, disk_need, req.cpus, now - counted_from, reason, source=source)
-        return starts._end(db, seq, reason, answer, now)
+        return starts._end(db, seq, reason, answer, now, told=True)
     db.execute(KEEP_SQL, (lease, seq))
     held_back = None if judged is None else judged.answer.get(HELD_BACK)
     return {**waits(req, reason, held_back, poll_ms=_poll_ms(_key(device, req), now, created, retry)), **rollout}

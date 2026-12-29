@@ -104,10 +104,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   A build whose base the notice's rule selects also proves that a moved base left the files it judged as they were:
   the comparison of the new base's SHA with the head must name exactly those files (`_files_moved`), else `Moved`,
   since another merge base can swap an ordinary file for a migration with the same figures (Review 2 of #3884). A
-  list out of form on either side (an entry not as GitHub sends it, such as a renamed file without its old name, or a
-  path named twice) proves no file and moves it as well; a build whose own list is out of form judges the notice as
-  for a cut list and compares nothing (`_formed`, `_formed_files`, `_judged_files`, Reviews 2 of #4212 and #4245).
-  The next pass builds again from what GitHub answers then.
+  list out of form on either side (an entry not as GitHub sends it, such as a renamed file without its old name or
+  with its own name as old name, or a path named twice other than as a removal and an entry that makes it anew)
+  proves no file and moves it as well; a build whose own list is out of form judges the notice as for a cut list and
+  compares nothing (`_formed`, `_formed_files`, `_judged_files`, Reviews 2 of #4212, #4245 and #4264). GitHub counts
+  the two entries of a type change as one file (`_file_count`, Review 1 of #4264). The next pass builds again from
+  what GitHub answers then.
 - **Rows of the heavy runs** (ADR-3478): every build names their state (`checks.ROWS`). Where a merge rule of the
   repository asks for it (`mergerules.verified_rows`), only the light workflow's own report on exactly this head
   decides it (`agent_hub.automerge.heavyrows`); elsewhere a commit status of that name counts as it stands.
@@ -474,7 +476,7 @@ def _file_facts(files: object, pull: Mapping[str, Any]) -> list[dict[str, Any]] 
     if not isinstance(files, list) or not all(isinstance(item, dict) for item in files):
         return None
     counted = [sum(item[name] for item in files if type(item.get(name)) is int) for name in ("additions", "deletions")]
-    if [len(files), *counted] != [pull.get(name) for name in ("changed_files", "additions", "deletions")]:
+    if [_file_count(files), *counted] != [pull.get(name) for name in ("changed_files", "additions", "deletions")]:
         return None
     return cast(list[dict[str, Any]], _bare_files(files))
 
@@ -1351,7 +1353,8 @@ async def changed_files(read: Any, repo: str, number: int, changed: object) -> l
     except GitHubAppError as error:
         _swallow(error)
         return None
-    if len(files) >= MAX_FILES or not isinstance(changed, int) or len(files) < changed:
+    # a type change is one file of `changed_files` (`_file_count`), so its second entry never hides a missing file
+    if len(files) >= MAX_FILES or not isinstance(changed, int) or _file_count(files) < changed:
         return None
     return [_obj(raw) for raw in files]
 
@@ -2144,17 +2147,22 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
-EVIDENCE_VERSION = "login-form-file-states"
+EVIDENCE_VERSION = "login-form-type-changes"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
 holds an entry of the aggregate's context whose creator does not read, or reads as no login a GitHub account can have,
 as unread (`_newest_own`), moves a build whose moved base may have changed the files the notice was judged on
 (`_files_moved`), and judges a list of files out of form as cut (`_formed_files`: a renamed or copied file without its
-old name, an old name on another state, an unknown state, a path named twice). Facts of an older version, or of a hub
-before the version, may say green where this one holds the head, so no decision takes them (`fresh`) and they are due
-at once (`_UNNAMED`). A change of what that judgement accepts takes a new version: the forms of a login and of a file
-entry of Review 2 of #4212 took `login-form-formed-files` after `unidentified-creator-moved-files`, the states of a
-file of Review 2 of #4245 took this one."""
+old name or with its own, an old name on another state, an unknown state, a path named twice other than as a removal
+and an entry that makes it anew). Facts of an
+older version, or of a hub before the version, may say green where this one holds the head, so no decision takes them
+(`fresh`) and they are due at once (`_UNNAMED`). A change of what that judgement accepts takes a new version: the forms
+of a login and of a file entry of Review 2 of #4212 took `login-form-formed-files` after
+`unidentified-creator-moved-files`, the states of a file of Review 2 of #4245 took `login-form-file-states`, and the
+type change of Review 1 of #4264 (`TYPE_CHANGED`, `_file_count`: a list one file short behind the second entry of a type
+change is now cut) took this one, together with the old name that is the file's own name of Review 2 of #4264
+(`_formed`) and the removal with a rename or copy onto the same path of Review 1 of #4277 (`_remade`), which no hub
+judged with this one before."""
 EVIDENCE_CHECK = "evidence_check"
 """The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
 judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
@@ -2365,8 +2373,9 @@ def _formed(item: object) -> bool:
     as such a text, any other (`PLACED_STATES`) without the key of an old name, which GitHub sends only where there is
     one and the hub keeps only where GitHub sent it (`_bare_files`). An entry out of form proves nothing of the files
     (Review 2 of #4212 and of #4245): a renamed file without its old name may hide a migration renamed away, an old
-    name on any other state or an unknown state says what GitHub does not, so the build judges its list as cut
-    (`_judged_files`), and a comparison that names one moves the build (`_files_moved`)."""
+    name on any other state, an old name that is the file's own name (Review 2 of #4264: no rename or copy keeps its
+    path) or an unknown state says what GitHub does not, so the build judges its list as cut (`_judged_files`), and a
+    comparison that names one moves the build (`_files_moved`)."""
     if not isinstance(item, Mapping):
         return False
     name, state = item.get("filename"), item.get("status")
@@ -2374,16 +2383,60 @@ def _formed(item: object) -> bool:
         return False
     if state in MOVED_STATES:
         old = item.get("previous_filename")
-        return isinstance(old, str) and bool(old)
+        return isinstance(old, str) and bool(old) and old != name
     return state in PLACED_STATES and "previous_filename" not in item
+
+
+TYPE_CHANGED: tuple[list[object], ...] = (["added", "removed"], ["removed", "added"])
+"""The states of the two entries GitHub lists for one path whose type changed (a regular file to a symbolic link or
+back): git splits the change into a removal and an addition of the same path, GitHub lists both and counts the path once
+in `changed_files`. GitHub's documentation does not say so; its public API showed it on 2026-12-29 for
+pingdotgg/t3code#7171 and yotamleo-org/Himmel#3867 (ADR-3826, third amendment, point 1). A removal with a rename or
+copy onto the same path (`_remade`) is in form too, but its count is not observed."""
+
+
+def _path_states(files: list[Any]) -> list[list[object]]:
+    """The states of each path `files` names, in the order of its entries, whatever the form of the entries."""
+    states: dict[str, list[object]] = {}
+    for item in files:
+        name = _obj(item).get("filename")
+        if isinstance(name, str):
+            states.setdefault(name, []).append(_obj(item).get("status"))
+    return list(states.values())
+
+
+def _remade(found: list[object]) -> bool:
+    """Whether the states of one path are a removal and a rename or copy onto it (Review 1 of #4277): a type change
+    combined with a rename, such as a symbolic link replaced by the content of a deleted file, which git lists as the
+    removal of the path and the rename of the deleted file onto it."""
+    moved = any(isinstance(state, str) and state in MOVED_STATES for state in found)
+    return len(found) == 2 and "removed" in found and moved
+
+
+def _file_count(files: list[Any]) -> int:
+    """The number of files GitHub counts in `changed_files` for its list `files` at most: one per entry, the two entries
+    of a type change (`TYPE_CHANGED`) as one, whatever the form of the other entries. How GitHub counts a removal and a
+    rename or copy onto the same path (`_remade`) is not observed: such a pair counts as two here and as one in
+    `_remade_count`, so neither answer makes a complete list look cut (`changed_files`)."""
+    return len(files) - sum(1 for found in _path_states(files) if found in TYPE_CHANGED)
+
+
+def _remade_count(files: list[Any]) -> int:
+    """The number of paths of `files` with a removal and a rename or copy onto them (`_remade`), which GitHub may count
+    as one file or as two (not observed): `_file_count` less this is the fewest files GitHub may count for the list."""
+    return sum(1 for found in _path_states(files) if _remade(found))
 
 
 def _formed_files(files: list[Any]) -> bool:
     """Whether every entry of a list of changed files is in form (`_formed`) and names its own path: GitHub lists each
-    path once, so a list that names a path twice proves no file (Review 2 of #4245)."""
+    path once, but twice exactly for a removal and an entry that makes the path anew, `added` (a type change,
+    `TYPE_CHANGED`), `renamed` or `copied` onto it (`_remade`); a list that names a path twice in any other way (the
+    same state twice, three entries, a pair with another state) proves no file (Reviews 2 of #4245, 1 of #4264 and 1 of
+    #4277). The entries are not judged against each other: both sides of a comparison are compared entry by entry,
+    and the notice reads every name."""
     if not all(map(_formed, files)):
         return False
-    return len({item["filename"] for item in files}) == len(files)
+    return len({item["filename"] for item in files}) == _file_count(files) - _remade_count(files)
 
 
 def _judged_files(files: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
@@ -2409,10 +2462,12 @@ async def _files_moved(
     stay the same. A base that did not move, and a list that did not read (judged as cut, the worst case of the notice,
     `database_notice.judge`), need nothing more. Else the comparison of the new base's SHA with the head
     (`GET …/compare/{base}...{head}`, kept in `SETTLED` for the pair, so one request per new base and head) must name
-    exactly the judged files; one that does not read, names another number of files or more than one page holds
-    (`COMPARE_FILES`) moves the build, and the next build judges the new list. A list out of form (`_formed_files`) on
-    either side moves it as well, also where both sides name the same one: it proves no file (Review 2 of #4212). The
-    build hands only a list in form (`_judged_files`), so its own answer never moves it again and again.
+    exactly the judged files, entry by entry; one that does not read, names another number of files than GitHub counts
+    (`_file_count`: a type change is one file; a removal with a rename or copy onto the same path one or two,
+    `_remade_count`) or more than one page holds (`COMPARE_FILES`) moves the build, and the next build judges the new
+    list. A list out of form (`_formed_files`) on either side moves it as well, also where both sides name the
+    same one: it proves no file (Review 2 of #4212). The build hands only a list in form (`_judged_files`), so its own
+    answer never moves it again and again.
     Only a build whose base the notice's rule selects asks this; any other repository asks nothing more."""
     moved = _obj(again.get("base")).get("sha")
     if files is None or moved == _obj(pull.get("base")).get("sha"):
@@ -2428,8 +2483,15 @@ async def _files_moved(
         _swallow(error)
         return True
     found = answer.get("files")
-    # a list out of form on either side proves nothing, also where both sides name the same one (Review 2 of #4212)
-    if not isinstance(found, list) or len(found) != count or not _formed_files(found) or not _formed_files(files):
+    # a list out of form on either side proves nothing, also where both sides name the same one (Review 2 of #4212);
+    # GitHub counts the two entries of a type change as one file (`_file_count`, Review 1 of #4264), and a removal
+    # with a rename or copy onto the same path as one or two, not observed (`_remade_count`, Review 1 of #4277)
+    if (
+        not isinstance(found, list)
+        or not _formed_files(found)
+        or not _formed_files(files)
+        or not _file_count(found) - _remade_count(found) <= count <= _file_count(found)
+    ):
         return True
     return _noticed(found) != _noticed(files)
 

@@ -2,7 +2,8 @@
 section 4.16a, 04-crypto.md section 4.15c).
 
 A renewal of a further subscription holds the provider's new refresh token until the hub confirmed the record's next
-version (ADR-092 section 2); the device that asked the provider keeps it in `runner.subscription_renewal` until then.
+version (ADR-092 section 2); the device that asked the provider keeps it in a table of its own store until then
+(`runner.subscription_renewal` or `runner.program_renewal`, by the kind of the subscription).
 Once the measurement of the owner is central (`agent_hub.usage.polling.central_for`), the hub accepts that write only
 from the measuring device (`agent_hub.subscriptions.routes`), which is a central executor. So the runner device hands
 every such row over: sealed to the device key of each central executor ("sealed to the central executor" of ADR-538
@@ -14,9 +15,11 @@ holds a key; it checks the signature with the sender's public key.
   confirmed, outcome}`, `seq` the certification of the executor (its `device_certify` in the platform log) whose keys
   the sender sealed to. `handed` false: the measurement of this owner is not central (no central executor that takes
   the measurement is eligible for the owner), or the record is gone, primary or another owner's - nothing is stored and
-  the device writes the renewal itself, as before. Otherwise every item for a central executor of the owner whose
-  `seq` is that executor's valid certification and whose signature verifies is stored once per sender, record,
-  replaced version, executor and certification (`executor_seq`; the same again changes nothing; an item for any other
+  the device writes the renewal itself, as before. A record of another kind than `records.SUBSCRIPTION` goes only to
+  an executor that announced `central.program_renewal`: an older runner knows no such row, so without one the answer
+  is `handed` false as well. Otherwise every item for a central executor of the owner whose `seq` is that executor's
+  valid certification and whose signature verifies is stored once per sender, record, replaced version, executor and
+  certification (`executor_seq`; the same again changes nothing; an item for any other
   device or for an older certification is passed over). So an executor certified again under the same device ID with
   new keys gets a new copy beside the one sealed to its old keys, which it could only refuse. A request without any
   such item is `400 params_invalid` (the sender reads the central certificates and the platform log again).
@@ -60,11 +63,11 @@ from agent_hub.crypto import central as crypto
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import features
 from agent_hub.errors import HubError
 from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
-KIND = records.SUBSCRIPTION
 PAGE = 8
 MAX_ITEMS = 8
 REFUSED = "refused"
@@ -72,14 +75,16 @@ OUTCOMES = ("written", "gone", "superseded", REFUSED)
 NOT_CENTRAL: dict[str, bool | str | None] = {"handed": False, "confirmed": False, "outcome": None}
 
 
-def _recipients(connection: Connection, device: UUID, owner: UUID, root_key: bytes) -> list[UUID]:
+def _recipients(connection: Connection, device: UUID, owner: UUID, kind: str, root_key: bytes) -> list[UUID]:
     """The central executors that take the measurement and are eligible for the owner (a user's `CK`, or an
-    organization's key for the subscriptions it owns, ADR-1892: `writes_for`), without the sender."""
-    return [
-        found
-        for found in store.measuring(connection, root_key)
-        if found != device and writes_for(connection, found, owner, root_key)
+    organization's key for the subscriptions it owns, ADR-1892: `writes_for`), without the sender; for a record of
+    another kind than `records.SUBSCRIPTION` only those that announced `features.PROGRAM_RENEWAL` (module docstring)."""
+    found = [
+        executor
+        for executor in store.measuring(connection, root_key)
+        if executor != device and writes_for(connection, executor, owner, root_key)
     ]
+    return found if kind == records.SUBSCRIPTION else store.taking(connection, found, features.PROGRAM_RENEWAL)
 
 
 def hand_over(
@@ -96,9 +101,10 @@ def hand_over(
     """`POST /v1/device/renewal-handovers` (module docstring)."""
     if not store.is_platform_device(connection, device) or not holds(connection, device, owner, root_key):
         raise HubError("forbidden")
-    found = records.load_identity(connection, subscription, KIND)
-    recipients = _recipients(connection, device, owner, root_key)
-    if found is None or found.owner.id != owner or found.primary or not recipients:
+    found = records.load_subscription(connection, subscription)
+    held = found is not None and found.owner.id == owner and not found.primary
+    recipients = _recipients(connection, device, owner, found.kind, root_key) if found is not None and held else []
+    if not recipients:
         recorder.unchanged()
         return dict(NOT_CENTRAL)
     sender_key = records.device_key(connection, device)
@@ -186,12 +192,17 @@ def _audit(connection: Connection, now: datetime, device: UUID, action: str, **d
 def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict[str, object]]:
     """The hand-overs addressed to `executor` and sealed to its valid certification that nobody confirmed, oldest
     first, at most `PAGE` (module docstring): a copy sealed to the keys of an older certification of the same device ID
-    does not open there and is not listed."""
+    does not open there and is not listed, and neither is a record of another kind than `records.SUBSCRIPTION` while
+    the executor does not announce `features.PROGRAM_RENEWAL` (its runner went back to an older release)."""
     seq = certified_seq(connection, executor, root_key)
     rows = connection.execute(
-        "SELECT id, device_id, subscription_id, owner_id, base_version, sealed, sig FROM hub.renewal_handover"
-        " WHERE executor_id = %s AND executor_seq = %s AND confirmed_at IS NULL ORDER BY created_at, id LIMIT %s",
-        (executor, seq, PAGE),
+        "SELECT h.id, h.device_id, h.subscription_id, h.owner_id, h.base_version, h.sealed, h.sig"
+        " FROM hub.renewal_handover h"
+        " WHERE h.executor_id = %s AND h.executor_seq = %s AND h.confirmed_at IS NULL"
+        " AND (NOT EXISTS (SELECT 1 FROM hub.credential c WHERE c.id = h.subscription_id AND c.kind <> %s)"
+        " OR EXISTS (SELECT 1 FROM hub.device d WHERE d.id = h.executor_id AND %s = ANY(d.features)))"
+        " ORDER BY h.created_at, h.id LIMIT %s",
+        (executor, seq, records.SUBSCRIPTION, features.PROGRAM_RENEWAL, PAGE),
     ).fetchall()
     return [
         {

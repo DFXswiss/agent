@@ -1,0 +1,30 @@
+{
+  "own_device_only": true,
+  "devices": [
+    {
+      "device_id": "01a1ee56-5e00-7006-8f1b-340691d99f31",
+      "device_name": "Mac mini M6",
+      "vm_class": "M6",
+      "test_vm_cpus": [
+        1,
+        2,
+        4,
+        8,
+        12
+      ],
+      "online": true,
+      "session_device": true,
+      "takes_test_vms": true
+    },
+    {
+      "device_id": "01a1ee56-5e00-7008-8f1b-340691d99f31",
+      "device_name": null,
+      "vm_class": null,
+      "test_vm_cpus": [],
+      "online": false,
+      "session_device": false,
+      "takes_test_vms": false
+    }
+  ],
+  "truncated": false
+}

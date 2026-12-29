@@ -56,7 +56,8 @@ openai_subscription`:
    written as its next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` and the account's
    address as `email`, the one the token named before an older stored one (`_addressed`), but only while
    the current record still holds the refused refresh token and still is the same record; another one in its place is
-   left as it is, as in `quota.renewal`. Any other answer is tried again after `renewal.RETRY_S`.
+   left as it is, as in `quota.renewal`, and read at once, also when only the hub's refusal of the mark shows it
+   (`renewal.REPLACED`). Any other answer is tried again after `renewal.RETRY_S`.
 
 **The records by ID** (ADR-1882 as amended on 2026-12-24 and 2026-12-27). An organization and a person alike hold a
 primary record and further ones; each is renewed on its own by the same steps, and no pending renewal ever takes the
@@ -103,9 +104,10 @@ A record whose token needs nothing and whose address nobody names is reported th
 (`need.with_address`, ADR-1892 section 6e), and one whose login never completed with `login_incomplete` instead of any
 other cause. A version the address round has not judged yet is reported after the next one (`need.waits`).
 
-Unlike the first program's further subscriptions (`central.renewals`, ADR-538 step P2) a pending row is not handed to
-the central executor yet: this login's record is an owner record of the device's cache, whose central measurement the
-hub has not announced (an open point of PR-A/B).
+**Central measurement** (`central.renewals`, ADR-538 step P2). As the first program's: once the hub says the measurement
+runs centrally, a runner device hands every pending row of a further record to the central executors on every tick and
+writes it itself only when the hub says so; a central executor writes the rows handed to it (`quota.further` takes
+them for both programs) with its own ones. The row of a primary record is written here for both programs.
 """
 
 from __future__ import annotations
@@ -119,6 +121,7 @@ from typing import Any
 import httpx
 from psycopg.types.json import Jsonb
 
+from agent_runner.central import renewals as handed
 from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.subscriptions import Login
@@ -195,6 +198,10 @@ class Pending:
     @property
     def id(self) -> str:
         return _record_id(self.record)
+
+    @property
+    def owner(self) -> str:
+        return self.slot.owner
 
     @property
     def replaces(self) -> subscriptions.State:
@@ -292,6 +299,8 @@ async def _drop(context: Any, item: Pending, reason: str, *, stands: int | None 
             await _unfile(conn, slot.owner)
         else:
             await conn.execute("DELETE FROM runner.program_renewal WHERE id = %s", (slot.record,))
+    if slot.record is not None:
+        renewal.went(context, slot.record, reason)
     _line(context, f"program_pending_dropped {slot} reason={reason}")
 
 
@@ -423,8 +432,9 @@ class ProgramRenewer(OwnLogins):
         if self.unread and not self.central(self.context, desired):
             self.unread.clear()  # another installation reads the quota now
         if by_id:
+            central = handed.hands(self.context, desired)
             for waiting in await pending_further(self.context):
-                await self._guarded(waiting.slot, now, self._flush_due(waiting, now))
+                await self._guarded(waiting.slot, now, self._settle(waiting, now, central))
         personal = program_records.api(desired, program_records.PERSONAL_API)
         named = owners(desired)
         seen: set[str] = set()
@@ -543,6 +553,12 @@ class ProgramRenewer(OwnLogins):
         one alone towards an older hub (`program_quota.ProgramQuotaPoller._held`)."""
         level = PRIMARY_READING_API if record_id == self.primary.get(owner) else READING_API
         return self.measures >= level
+
+    async def _settle(self, item: Pending, now: float, central: bool) -> None:
+        """Hand the row of a further record to the central executors, or write it here (module docstring). While the
+        row stands, nothing renews its record (`_further`, `_renew_now`)."""
+        if not (central and await handed.hand(self.context, self.desired, item, _drop)):
+            await self._flush_due(item, now)
 
     async def _flush_due(self, item: Pending, now: float) -> None:
         if not self._waits(item.slot, now):
@@ -1005,7 +1021,12 @@ class ProgramRenewer(OwnLogins):
                     self.context, slot.owner, KIND, _record_id(current), version=version, body=marked
                 )
                 marked.clear()
-                stored = await self._write(slot, sealed, subscriptions.state_of(version, current))
+                try:
+                    stored = await self._write(slot, sealed, subscriptions.state_of(version, current))
+                except cache.CredentialUnavailable as exc:
+                    if not (slot.record is None and exc.code == renewal.REPLACED):
+                        raise
+                    stored = None  # another record in its place: the next read caches it
             except (cache.CredentialUnavailable, cache.RecordRefused, HubRefusal, HubTransportError) as exc:
                 _line(self.context, f"program_relogin_failed {slot} error={type(exc).__name__}")
                 self._hold(slot, now)

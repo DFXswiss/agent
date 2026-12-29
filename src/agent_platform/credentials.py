@@ -681,16 +681,22 @@ class ReadFirst:
     opened: Any = None
     """The `subscriptions.ReadRecord` of a subscription that was read, None of anything else."""
 
-    def hold(self, record: Mapping[str, Any] | None, opened: Any = None) -> None:
-        from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
-
+    def pin(self, record: Mapping[str, Any] | None) -> bool:
+        """Keep the record the first attempt read; whether this attempt may write over `record`."""
         header = None if record is None else record.get("header")
         found = header.get("id") if isinstance(header, dict) else None
         if not self.read:
-            self.read, self.id, self.opened = True, found, opened
-        elif record is not None and found != self.id:
+            self.read, self.id = True, found
+        return record is None or found == self.id
+
+    def hold(self, record: Mapping[str, Any] | None, opened: Any = None) -> None:
+        from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
+
+        if not self.pin(record):
             raise PlatformError("hub_refused", hub_error="version_conflict")
-        elif self.opened is not None and opened is not None and not subscriptions.continues(self.opened, opened):
+        if self.opened is None:
+            self.opened = opened
+        elif opened is not None and not subscriptions.continues(self.opened, opened):
             raise PlatformError("hub_refused", hub_error="version_conflict", reason=subscriptions.REPLACED)
 
 
@@ -719,9 +725,11 @@ def _put(
         # a former agent of the user (replaced or disconnected) wrote the current version: the rotation re-signs it
         # (section 9.5), so it is never written over and no field the guard keeps is lost
         raise unverified("author_not_writer")
+    if first is not None:
+        first.pin(record)  # before the guard, which may end this attempt for the caller's next one
     skipped = None if guard is None else guard(body, record, current)
     if skipped is not None:
-        return skipped
+        return skipped  # nothing is written, so it is no conflict whichever record is there
     replaced = _replaced(account, kind, record, current) if record is not None and kind in subaddresses.KINDS else None
     if first is not None:
         first.hold(record, None if record is None or replaced is None else _read_state(kind, record, replaced))
