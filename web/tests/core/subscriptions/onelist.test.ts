@@ -9,6 +9,7 @@ import { putKnown } from '../../../src/core/subscriptions/newer';
 import {
   asked,
   asOne,
+  LOGOUT,
   NEED_LOADING,
   needIn,
   orgList,
@@ -19,6 +20,7 @@ import {
   removeById,
   sealedRecords,
   writeById,
+  writePrimary,
 } from '../../../src/core/subscriptions/onelist';
 import type { RequestsContext } from '../../../src/core/requests/client';
 import { FakeClient } from '../tasks/world';
@@ -350,6 +352,23 @@ describe('a write at a hub of any age', () => {
     });
     const context = { client } as unknown as RequestsContext;
     await writeById(context, 'p', { record: 'r' }, true, { version: 1, sig: 's', compared });
+    expect(client.calls).toHaveLength(asks);
+    expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
+  });
+
+  it.each([
+    [[], 1, ['expected_sig', 'logout']],
+    [['logout'], 2, ['expected_sig']],
+    [['logout', 'expected_sig'], 3, []],
+  ] as const)('is told that the own login ended, where it knows the word (%j)', async (unknown, asks, known) => {
+    const client = new FakeClient();
+    client.on('PUT /v1/me/credentials/claude_subscription', (body) => {
+      if (unknown.some((field) => field in (body as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
+      return {};
+    });
+    const context = { client } as unknown as RequestsContext;
+    await writePrimary(context, 'claude_subscription', { record: 'r' }, 's', LOGOUT);
     expect(client.calls).toHaveLength(asks);
     expect(Object.keys(client.calls.at(-1)!.body as object).sort()).toEqual([...known, 'record'].sort());
   });

@@ -503,6 +503,34 @@ def test_a_write_that_leaves_the_own_login_alone_says_so_where_the_hub_knows_it(
         assert account.bodies == [said]
 
 
+@pytest.mark.parametrize("kind", [CLAUDE_KIND, PROGRAM_KIND])
+def test_a_logout_says_so_where_the_hub_knows_it(kind: str) -> None:
+    """By the kind alone, where the hub takes every other new version for a login; a hub from before `logout` refuses
+    the word and is asked once more without it. By the ID the missing address says it."""
+    put = {"record": login(), "expected_version": 3, "expected_sig": "a-b_c", "address": {"epoch": 1, "sealed": "x"}}
+    path = ("PUT", f"/v1/me/credentials/{kind}")
+
+    class Before(Account):
+        def call(self, method: str, path: str, body: Any = None) -> Json:
+            answer = super().call(method, path, body)
+            if "logout" in body:
+                raise refused("request_invalid", {"pointers": [""]})
+            return answer
+
+    account = at({path: {"version": 4}})
+    assert sublist.store(account, RECORD, put, own_kind=kind, logout=True) == {"version": 4}
+    assert account.bodies == [{**put, "logout": True}]
+    before = cast(Any, Before({path: {"version": 4}}))
+    assert sublist.store(before, RECORD, put, own_kind=kind, logout=True) == {"version": 4}
+    assert before.bodies == [{**put, "logout": True}, put]
+    # one that was logged out already keeps what it is, and by its ID no word is needed
+    kept = {"record": login(), "expected_version": 3}
+    account = at({path: {"version": 4}, ("PUT", BY_ID): {"version": 4}})
+    sublist.store(account, RECORD, kept, own_kind=kind, same_login=True, logout=True)
+    sublist.store(account, RECORD, kept, logout=True)
+    assert account.bodies == [{**kept, "same_login": True}, kept]
+
+
 @pytest.mark.parametrize("unknown", [("compared", "expected_sig"), ("compared",)])
 def test_a_write_over_one_state_alone_goes_without_what_an_older_hub_does_not_know(unknown: tuple[str, ...]) -> None:
     """The newest field goes first: a hub that compares the signature but no other record still compares it."""

@@ -1142,7 +1142,8 @@ def test_the_switch_guards_the_further_record_of_a_move(desk: Any) -> None:
         back, started = _transfer(studio, other, "to_user", further)
         assert started.status_code == 200, started.text
         returned = desk.record(other, KIND, record_id=further, version=3, body=PROGRAM_LOGIN)
-        assert _item(studio, other, back, returned, 2).json() == {"state": "done", "version": 3}
+        done = {"state": "done", "version": 3, "own_sessions": False}  # the item names no use
+        assert _item(studio, other, back, returned, 2).json() == done
     assert _held(studio) == [(primary, True, 1)]
     # on again, the pending item goes on: the organization logged in meanwhile, so the login becomes a further record
     assert _item(studio, admin, job, _sealed(studio, admin, own, 2), 1).json() == {"state": "done", "version": 2}
@@ -1760,6 +1761,60 @@ def test_a_use_that_releases_a_subscription_further_marks_the_waiting_ones(
     # the pool and the person's own sessions are releases as well
     assert used(7, [], pool=True, same_login=True) == [(waiting, 2)]
     assert used(8, [author.id], addresses=[], same_login=True) == [(waiting, 3)]
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_a_move_that_releases_a_subscription_newly_marks_the_waiting_ones(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Follow-up to #4174: a subscription moved to an organization serves it, and one that comes back as the login of
+    the own sessions serves its person again, so what waits there continues (`store.serves` before and after the move,
+    also where a trigger writes the use with it). A repeat of the stored item and a move after which it serves nobody
+    continue nothing."""
+    studio = _studio(desk)
+    for device in (studio.scene.device, studio.scene.other_device):  # else it stays a further one on its way back
+        _announce(studio, device, OWN_WORDS)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    person, record_id = studio.promote(studio.scene.writer), str(uuid7())
+    login = PROGRAM_LOGIN if kind == KIND else first_program._body()
+    primary = desk.record(person, kind, record_id=record_id, body=login)
+    assert desk.put(person, primary, 0).status_code == 200
+    task, _session = studio.scene.start_session()
+    studio.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable', agent_profile = %s"
+        " WHERE id = %s",
+        Jsonb(BUILTIN[ORCHESTRATOR].as_json()),
+        task,
+    )
+    marks = "SELECT owner_id::text, writes, ARRAY(SELECT jsonb_object_keys(kinds) ORDER BY 1) FROM hub.model_retry_due"
+
+    def moved(direction: str, version: int, use: Json | None) -> list[tuple[Any, ...]]:
+        if direction == "to_user":
+            record = desk.record(person, kind, record_id=record_id, version=version, body=login)
+        elif kind == KIND:
+            record = _sealed(studio, person, record_id, version)
+        else:
+            record = first_program._org_record(studio, record_id, version, person)
+        job, started = _transfer(studio, person, direction, record_id)
+        assert started.status_code == 200, started.text
+        found: list[list[tuple[Any, ...]]] = []
+        for _repeat in range(2):
+            answer = _item(studio, person, job, record, version - 1, use=use)
+            assert (answer.status_code, answer.json()["version"]) == (200, version), answer.text
+            scheduler_signals.wait()
+            found.append(studio.rows(marks))
+        assert found[0] == found[1]
+        return found[0]
+
+    nobody: Json = {"pool": False, "orgs": []}
+    of_org = model_retry.ORG_KIND + kind
+    # a client that names no use: the trigger lets the second program's record serve the organization all the same
+    first = moved("to_org", 2, None if kind == KIND else {"pool": False, "orgs": [studio.org]})
+    assert first == [(person.id, 0, [of_org])]  # `writes` counts those after the first
+    back = [(person.id, 1, sorted([kind, of_org]))]
+    assert moved("to_user", 3, nobody) == back
+    assert studio.rows("SELECT is_primary FROM hub.credential WHERE id = %s", record_id) == [(True,)]
+    assert moved("to_org", 4, nobody) == back
 
 
 @pytest.mark.parametrize("kind", [first_program.KIND, KIND])

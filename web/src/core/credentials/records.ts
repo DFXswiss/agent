@@ -55,7 +55,7 @@ import { isSubscriptionKind, type SubscriptionKind } from '../subscriptions/kind
 import { putKnown } from '../subscriptions/newer';
 import { isInstructionsBody, isMissionBody, isRepositoriesBody, isStateBody, missionEntries } from './mission-body';
 import { isTelegramBotBody } from './telegram-body';
-import { hasWords, isContractUse, soleUse, type SubscriptionUse } from './use';
+import { hasWords, isContractUse, servesOwn, soleUse, type SubscriptionUse } from './use';
 
 export type CredentialKind =
   | 'github'
@@ -556,6 +556,8 @@ export type Summary =
       readonly relogin: NonNullable<ProgramSubscriptionBody['relogin']> | null;
       /** The record holds its own mailbox; absent without one. */
       readonly mailbox?: true;
+      /** No device gives it to its person's own sessions (`leavesOwnOut`); else absent. */
+      readonly ownSessions?: false;
     }
   | { readonly kind: 'mailbox'; readonly email: string; readonly host: string }
   | { readonly kind: 'dfx_debug'; readonly apiUrl: string; readonly wgs: readonly string[] }
@@ -569,9 +571,29 @@ export type Summary =
   | { readonly kind: 'orchestrator_mission' | 'orchestrator_state'; readonly characters: number }
   | { readonly kind: 'orchestrator_repositories' | 'orchestrator_instructions'; readonly entries: number };
 
-/** The non-secret part of a checked body (`validBody`). */
-export function summarize(kind: CredentialKind, body: unknown): Summary {
+/** Whether no device gives the owner's primary record to the owner's own sessions: its stored use does not name the
+ *  owner, or a record of the first provider has a name or a note and no use (`operator.serves_owner` of the runner). */
+function leavesOwnOut(kind: SubscriptionKind, body: Readonly<Record<string, unknown>>, owner: string): boolean {
+  if (body.use !== undefined) return !servesOwn(body.use as SubscriptionUse, owner);
+  return kind === 'claude_subscription' && hasWords(body);
+}
+
+/** The non-secret part of a checked body (`validBody`) of a record of `owner`. */
+export function summarize(kind: CredentialKind, body: unknown, owner: string | null = null): Summary {
   const value = body as Record<string, unknown>;
+  if (isSubscriptionKind(kind)) {
+    const login = value as unknown as SubscriptionBody | ProgramSubscriptionBody;
+    const relogin = 'relogin' in login ? (login.relogin ?? null) : null;
+    return {
+      kind,
+      email: bodyEmail(kind, value),
+      origin: login.kind ?? (relogin === null ? 'pasted_token' : null),
+      expiresAt: login.expires_at ?? null,
+      relogin,
+      ...(value.mailbox !== undefined && { mailbox: true }),
+      ...(owner !== null && leavesOwnOut(kind, value, owner) && { ownSessions: false }),
+    };
+  }
   switch (kind) {
     case 'github':
       return { kind, login: value.login as string };
@@ -579,19 +601,6 @@ export function summarize(kind: CredentialKind, body: unknown): Summary {
     case 'openai_api_key':
     case 'telegram_bot':
       return { kind };
-    case 'openai_subscription':
-    case 'claude_subscription': {
-      const login = value as unknown as SubscriptionBody | ProgramSubscriptionBody;
-      const relogin = 'relogin' in login ? (login.relogin ?? null) : null;
-      return {
-        kind,
-        email: bodyEmail(kind, value),
-        origin: login.kind ?? (relogin === null ? 'pasted_token' : null),
-        expiresAt: login.expires_at ?? null,
-        relogin,
-        ...(value.mailbox !== undefined && { mailbox: true }),
-      };
-    }
     case 'mailbox':
       return { kind, email: value.email as string, host: value.imap_host as string };
     case 'dfx_debug':
@@ -763,7 +772,7 @@ export async function openRecord(
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
   if (!validBody(kind, body)) refuse('params_invalid');
-  return { header: checked, body, summary: summarize(kind, body) };
+  return { header: checked, body, summary: summarize(kind, body, userId) };
 }
 
 /** An item of `GET /v1/me/credentials`. */

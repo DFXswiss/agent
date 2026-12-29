@@ -2003,6 +2003,25 @@ describe('moving a subscription', () => {
     expect(screen.queryByTestId('submove')).toBeNull();
   });
 
+  it('says that a way back left the own sessions without a login, until the user closes that', async () => {
+    const w = await page({}, undefined, async (world) => {
+      await fill(world);
+      const named = body({ name: 'My seat', email: 'seat@example.com' });
+      await world.put(SEAT, named, { own: true, primary: true });
+    });
+    w.devices.older = true;
+    fireEvent.click((await act(SEAT, 'move')).getByTestId('submove.yes'));
+    await waitFor(() => expect(rows('orgmanage.list')).toContain(SEAT));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([MINE]));
+    fireEvent.click((await act(SEAT, 'move')).getByTestId('submove.yes'));
+    const said = await screen.findByTestId('submove.no-own-login');
+    expect(said).toHaveTextContent('your own sessions have no login of this provider');
+    expect(screen.queryByTestId('submove.use-not-taken')).toBeNull();
+    fireEvent.click(screen.getByTestId('submove.close'));
+    await waitFor(() => expect(rows('submanage.list')).toEqual([SEAT, MINE]));
+    expect(w.hub.rows.get(SEAT)!.primary).toBe(false);
+  });
+
   it('follows a move with `onChanged` where the caller has one list', async () => {
     const w = await manageWorld();
     await fill(w);

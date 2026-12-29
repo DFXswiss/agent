@@ -293,17 +293,24 @@ export async function writeById(
   await putKnown(context, `/v1/subscriptions/${encodeURIComponent(id)}`, put, NEWER_BY_ID);
 }
 
+/** What a write of the user's primary record says of its login, which the hub cannot see in the sealed record. */
+export type Said = Readonly<{ same_login: true }> | Readonly<{ logout: true }>;
+/** Only the owner's words changed. */
+export const SAME_LOGIN: Said = { same_login: true };
+/** The login ended: no task continues for it. */
+export const LOGOUT: Said = { logout: true };
+
 /** Writes a new version of the user's primary record of either provider by its `kind`, the one route the hub takes it
- *  on, only over the record with the signature `sig` (`writeById`). There the hub takes every new version for a new login
- *  unless the write says `same_login` (only the owner's words changed). */
+ *  on, only over the record with the signature `sig` (`writeById`). There the hub takes every new version for a new
+ *  login unless the write says otherwise (`said`); one from before `logout` takes a logout for one as well. */
 export async function writePrimary(
   context: RequestsContext,
   kind: string,
   body: Readonly<Record<string, unknown>>,
   sig: string,
-  sameLogin: boolean,
+  said?: Said,
 ): Promise<void> {
-  const put = { ...body, expected_sig: sig, ...(sameLogin && { same_login: true }) };
+  const put = { ...body, expected_sig: sig, ...said };
   await putKnown(context, `/v1/me/credentials/${kind}`, put);
 }
 

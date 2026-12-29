@@ -33,6 +33,10 @@
         "$ref": "objects.json#/$defs/sealed_subscription_address"
       },
       "description": "ADR-1892 section 6e: the same address sealed for the organizations the device acts in, stored with the record; with request_id the owning organization always (else 400 request_invalid, pointer /addresses, detail.reason address_required); each organization once; one that is no target of the writer is left out"
+    },
+    "renewed": {
+      "const": true,
+      "description": "ADR-092 section 2: the provider gave the device this login for the refresh token of the stored one, so the hub ends the older renewal claims of other devices; only without request_id and address (else 400 request_invalid, pointer /renewed); the mark of a refused renewal goes without it"
     }
   },
   "required": [

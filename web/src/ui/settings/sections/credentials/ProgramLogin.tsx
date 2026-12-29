@@ -1,7 +1,9 @@
-// The login of the own subscription of either agent program (06-web.md section 8.2; the owner's order of 2026-12-27: both
-// are treated the same): one control, which opens the login flow (`LoginFlow.tsx`) on a device that can run it, manual
-// or automatic with a stored mailbox. A finished login closes the flow, and the address of the account it connected
-// stands above the control. The one of the second program is shown only while the hub has `multi_agent` on (its caller).
+// The login of the own subscription of either agent program (06-web.md section 8.2; the owner's order of 2026-12-27:
+// both are treated the same): one control, which opens the login flow (`LoginFlow.tsx`) on a device that can run it,
+// manual or automatic with a stored mailbox. A finished login closes the flow, and the address of the account it
+// connected stands above the control. A device keeps the use the record had, so the control also says when that use
+// leaves the own sessions out: the login is stored then and serves none of them until its use is chosen again. The one
+// of the second program is shown only while the hub has `multi_agent` on (its caller).
 import { useCallback, useEffect, useState } from 'react';
 import type { Program } from '../../../../core/credentials/subscriptions';
 import { useI18n } from '../../../i18n';
@@ -18,6 +20,7 @@ export function ProgramLogin({
   login,
   automatic,
   connected,
+  unused,
   asked,
   onOpened,
   onDone,
@@ -28,6 +31,8 @@ export function ProgramLogin({
   readonly automatic: boolean;
   /** The address of the account the last login here connected, null when it is not known; undefined: no login here. */
   readonly connected: string | null | undefined;
+  /** The use kept in the record this login wrote does not name the own sessions. */
+  readonly unused: boolean;
   readonly asked: boolean;
   /** A stable function. */
   readonly onOpened: (program: Program) => void;
@@ -66,6 +71,11 @@ export function ProgramLogin({
           {connected === null
             ? t('credentials.login.connected')
             : t('credentials.login.connected-as', { email: connected })}
+        </p>
+      )}
+      {connected !== undefined && unused && (
+        <p role="status" data-testid={`${id}.choose-use`}>
+          {t('credentials.login.choose-use')}
         </p>
       )}
       <button

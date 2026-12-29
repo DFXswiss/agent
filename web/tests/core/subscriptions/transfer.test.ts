@@ -17,6 +17,7 @@ import { memberKey, ownedEntry } from '../../ui/addresses-world';
 import type { AddressedWrite } from '../credentials/address-rule';
 import {
   fill,
+  manageDevices,
   type ManageWorld,
   manageWorld,
   MINE,
@@ -46,6 +47,7 @@ const compared = async (...move: Parameters<typeof moveToOrg>) => {
 async function filled(options: Parameters<typeof manageWorld>[0] = {}) {
   const w = await manageWorld(options);
   await fill(w);
+  manageDevices(w);
   return w;
 }
 
@@ -152,6 +154,28 @@ describe('a move to an organization', () => {
   });
 
   it.each([
+    { provider: 'claude', login: body, beside: 'the login of the own sessions' },
+    { provider: 'openai', login: programBody, beside: 'the login of the own sessions' },
+    { provider: 'claude', login: body, beside: 'an older device' },
+  ] as const)('seals no permission in a named one of $provider that comes back beside $beside', async (one) => {
+    const { provider, login, beside } = one;
+    const w = await filled();
+    const own = { program: provider === 'openai', own: true };
+    const content = { email: 'further@example.com', name: 'Further' };
+    await w.put(FURTHER, login({ ...content, use: { pool: false, orgs: [w.t.me.id] } }), own);
+    w.devices.older = beside === 'an older device';
+    // the second provider's own login is there already
+    if (provider === 'claude' && !w.devices.older)
+      await w.put(SEAT, body({ email: 'seat@example.com' }), { own: true, primary: true });
+    await compared(w.t.context, w.t.org, { provider, id: FURTHER });
+    await moveBack(w.t.context, w.t.org, provider, FURTHER);
+    // it stays a further one that names nobody, sealed and in its item alike: the next name of it releases nothing
+    expect(await w.opened(FURTHER)).toEqual(login(content));
+    expect((writes(w).at(-1)!.body as { use?: unknown }).use).toEqual({ pool: false, orgs: [] });
+    expect([w.owner(FURTHER), w.hub.rows.get(FURTHER)!.primary]).toEqual(['me', false]);
+  });
+
+  it.each([
     ['further', 'claude', FURTHER, body],
     ['further', 'openai', FURTHER, programBody],
     ['primary', 'claude', SEAT, body],
@@ -174,17 +198,22 @@ describe('a move to an organization', () => {
       const unknown = () => new HubError('request_invalid', 400, { pointers: [''] });
       w.fail.item = [unknown(), unknown()];
       // and says that the hub did not take whom it serves, both ways
-      expect(await moveToOrg(w.t.context, w.t.org, { provider, id })).toEqual({ notCompared: [], useNotTaken: true });
+      const moved = await moveToOrg(w.t.context, w.t.org, { provider, id });
+      expect(moved).toEqual({ notCompared: [], useNotTaken: true, noOwnLogin: false });
       expect(w.owner(id)).toBe('org');
-      w.fail.item = [unknown(), unknown()];
-      expect(await moveBack(w.t.context, w.t.org, provider, id)).toEqual({ notCompared: [], useNotTaken: true });
+      // the way back also says whether the record holds words of its owner
+      w.fail.item = [unknown(), unknown(), unknown()];
+      const back = await moveBack(w.t.context, w.t.org, provider, id);
+      // without a use the hub keeps it a further one, and only beside a login the own sessions have one
+      expect(back).toEqual({ notCompared: [], useNotTaken: true, noOwnLogin: primary });
       // a chosen use ends the mark of the own sessions, and so does an item that names none
       expect([w.owner(id), w.hub.rows.get(id)!.primary, (await w.opened(id)).use]).toEqual(['me', false, use]);
       // no job is left behind
       expect([...w.jobs.values()].flatMap((job) => [...job.items.values()])).toEqual(['done', 'done']);
-      const newer = (sent: unknown) => ['expected_sig', 'use'].filter((field) => field in (sent as object));
+      const known = ['own_words', 'expected_sig', 'use'];
+      const newer = (sent: unknown) => known.filter((field) => field in (sent as object));
       const asked = [['expected_sig', 'use'], ['use'], []];
-      expect(writes(w).map((call) => newer(call.body))).toEqual([...asked, ...asked]);
+      expect(writes(w).map((call) => newer(call.body))).toEqual([...asked, known, ...asked]);
     },
   );
 
@@ -207,6 +236,28 @@ describe('a move to an organization', () => {
     await moveBack(w.t.context, w.t.org, provider, id);
     expect([w.hub.rows.get(id)!.primary, w.hub.rows.get(FURTHER)!.primary]).toEqual([false, true]);
   });
+
+  it.each([
+    { provider: 'claude', id: SEAT, login: body, name: undefined, kept: true },
+    { provider: 'claude', id: SEAT, login: body, name: 'Mine', kept: false },
+    { provider: 'openai', id: MINE, login: programBody, name: undefined, kept: true },
+    { provider: 'openai', id: MINE, login: programBody, name: 'Mine', kept: true },
+  ] as const)(
+    'brings the $provider login named $name back while a device of the user is older',
+    async ({ provider, id, login, name, kept }) => {
+      const w = await filled();
+      const words = name === undefined ? {} : { name };
+      const own = { program: id === MINE, own: true, primary: true };
+      await w.put(id, login({ email: 'own@example.com', ...words }), own);
+      w.devices.older = true;
+      await compared(w.t.context, w.t.org, { provider, id });
+      const back = await moveBack(w.t.context, w.t.org, provider, id);
+      expect(back).toEqual({ notCompared: [], useNotTaken: false, noOwnLogin: !kept });
+      expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['me', kept]);
+      const said = writes(w).map((call) => (call.body as { own_words?: boolean }).own_words);
+      expect(said).toEqual([undefined, name !== undefined]);
+    },
+  );
 
   it("leaves the first provider's login of the own sessions at the person when an older hub refuses it", async () => {
     const w = await filled({ older: true });

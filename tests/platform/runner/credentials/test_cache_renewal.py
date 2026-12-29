@@ -124,6 +124,30 @@ def test_a_write_replaces_only_the_record_with_the_signature_it_read(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("kind", [KIND, "openai_subscription"])
+@pytest.mark.parametrize("older", [0, 1, 2])
+def test_a_renewal_says_so_unless_the_hub_is_from_before_the_word(store_dsn: str, kind: str, older: int) -> None:
+    """The hub ends the older claims of other devices for a login the provider gave (`renewed`, ADR-092 section 2). A
+    hub from before the word is asked again without it and still compares the signature; one from before that as well is
+    asked with neither."""
+
+    async def body(env: Env) -> None:
+        await env.add_ck()
+        env.hub.renewers.add(ALICE)
+        env.hub.records[(ALICE, kind)] = make_record(login(), kind=kind)
+        record = await cache.fetch(env.context, ALICE, kind)
+        assert record is not None
+        record_id = record["header"]["id"]
+        sealed = await cache.seal(env.context, ALICE, kind, record_id, version=1, body=login(token="access-two"))
+        for _refusal in range(older):
+            env.hub.put_refusals.append((400, {"error": "request_invalid", "detail": {"pointers": [""]}}))
+        assert await cache.put_renewal(env.context, ALICE, kind, sealed, 1, sig=record["sig"], renewed=True) == 2
+        asked = [(put.get("renewed"), put.get("expected_sig")) for put in puts(env)]
+        assert asked == [(True, record["sig"]), (None, record["sig"]), (None, None)][: older + 1]
+
+    run(store_dsn, body)
+
+
 def test_a_version_conflict_is_none_and_changes_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async def body(env: Env) -> None:
         record = await stored(env)

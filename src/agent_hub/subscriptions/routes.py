@@ -81,8 +81,9 @@ every new version that does not say that the login stayed (`same_login`), by a d
 made by the platform itself, names the account's `address` - continues the tasks it serves that wait for an access
 (`_continue_tasks`, `agent_hub.sessions.model_retry`, ADR-079): of an organization's subscription the hosted
 orchestrators of its members, of a person's the owner's tasks. So does a write whose `use` releases the record to the
-pool, an organization or its person for the first time (`store.releases_further`), also when the login stayed. A new
-name, note or mailbox, a use that releases it no further, a device's renewal and a re-seal continue none.
+pool, an organization or its person for the first time (`store.releases_further`), also when the login stayed, and a
+transfer after which the record serves someone it did not serve before (`store.serves`). A new name, note or mailbox, a
+use that releases it no further, a device's renewal, a re-seal and the repeat of a stored item continue none.
 """
 
 from __future__ import annotations
@@ -237,6 +238,8 @@ class DevicePutBody(BaseModel):
     address: OwnerAddressBody | None = None
     """The account's address, always with a login (ADR-1892 section 6e)."""
     addresses: Addresses | None = None
+    renewed: Literal[True] | None = None
+    """The provider gave the device this login for the refresh token of the stored one (`claims.carry`)."""
 
 
 class ClaimBody(BaseModel):
@@ -1340,6 +1343,8 @@ async def put_device_subscription(
 ) -> dict[str, Any]:
     device, record_id, now = device_id(principal), _path(id, write=True), context.clock()
     owner_id, enabled, root = UUID(body.owner_id), _org_on(context), context.config.platform_root_key
+    if body.renewed is not None and (body.request_id is not None or body.address is not None):
+        raise HubError("request_invalid", detail={"pointers": ["/renewed"]})
     kind = _written_kind(context, body.record)
     program = kind in PROGRAM_KINDS
     bind_scheduler(context)
@@ -1432,7 +1437,7 @@ async def put_device_subscription(
                 required=(owner_id,) if account and org else (),
             )
             if found is not None and not account:
-                claims.carry(connection, [record_id], writer=device)
+                claims.carry(connection, [record_id], writer=device, renewed=body.renewed is True)
                 accounts.login_renewed(
                     connection, record_id, version=found.version, stored_at=found.updated_at, now=now
                 )
@@ -1634,6 +1639,8 @@ class TransferItemBody(BaseModel):
     addresses: Addresses | None = None
     use: UseBody | None = None
     """The mirror of the moved record's sealed use, only with `record` (`_moved_use`); None from an older client."""
+    own_words: Annotated[bool, Field(strict=True)] | None = None
+    """Whether the sealed body holds a name, a note or a use, only with `record`; None from an older client."""
 
 
 Epoch = Annotated[int, Field(strict=True, ge=1, le=2147483647)]
@@ -1750,7 +1757,11 @@ async def put_subscription_transfer_item(
         raise HubError("request_invalid", detail={"pointers": ["/record"]})
     if body.use is not None and body.record is None:
         raise HubError("request_invalid", detail={"pointers": ["/use"]})
+    if body.own_words is not None and body.record is None:
+        raise HubError("request_invalid", detail={"pointers": ["/own_words"]})
+    bind_scheduler(context)
     ended: list[str] = []
+    left: list[bool] = []
 
     def work(connection: Any) -> tuple[records.Change | None, UUID | None, Effects]:
         effects = Effects()  # of this attempt only: an attempt aborted as a deadlock victim sends none
@@ -1768,6 +1779,8 @@ async def put_subscription_transfer_item(
                 )
             )
             return None, None, effects
+        # whom the record serves before the move: a trigger may write its use with the move itself
+        served = store.serves(connection, record_id)
         change = orgowned.put_item(
             connection,
             org=found,
@@ -1783,8 +1796,10 @@ async def put_subscription_transfer_item(
             create_further=_creates_program(context),
             given=given(body.address, body.addresses, needed=True),
             use=None if body.use is None else (body.use.pool, body.use.orgs),
+            own_words=body.own_words,
         )
         owner = orgowned.moved_record(connection, record_id)
+        left.append(orgowned.without_login(connection, owner))
         if change.stored:
             _moved_use(connection, owner, body.use, now)
         if change.stored:
@@ -1793,6 +1808,8 @@ async def put_subscription_transfer_item(
             # sessions: they are decided again as after any change of an own record (the job's starter is that person,
             # `orgowned.put_item`)
             pending.credential(connection, effects, user, owner.kind, now)
+            if not served.issuperset(store.serves(connection, record_id)):
+                _continue_tasks(connection, effects, owner.owner, owner.kind, now)
         return change, owner.owner.id, effects
 
     change, owner_id, effects = await _in_transaction(context, work, once_more=True)
@@ -1801,7 +1818,9 @@ async def put_subscription_transfer_item(
     assert owner_id is not None  # a stored or repeated item names its record's owner
     await _after(context, change, owner_id, [])
     effects.flush()
-    return {"state": "done", "version": change.version}
+    # a record that came back and serves no own session, while no other login does: the person is told
+    outcome = {"own_sessions": False} if left[-1] else {}
+    return {"state": "done", "version": change.version, **outcome}
 
 
 @router.post(

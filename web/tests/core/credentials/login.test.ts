@@ -18,6 +18,9 @@ import type { OpenedResponse, RequestView } from '../../../src/core/requests/cli
 import { orgWorld } from './org-hub';
 import { credWorld, type CredWorld } from './world';
 
+/** What a device announces that keeps the primary record's mailbox, name and note at a login of the first program. */
+const KEEPING = ['subscriptions', 'subscriptions.addresses', 'subscriptions.parallel', 'subscriptions.own_words'];
+
 function accept(t: CredWorld) {
   t.client.on('POST /v1/device-requests', (body) => {
     const id = (body as { envelope: { header: { id: string } } }).envelope.header.id;
@@ -61,6 +64,7 @@ describe('requests', () => {
   it('sends the login in both modes and the code as a follow-up of the original', async () => {
     const t = await credWorld();
     accept(t);
+    announce(t, KEEPING);
     const original = await startLogin(t.context, t.device.id, 'manual', 'claude@example.com');
     expect(await opened(t, 0)).toMatchObject({
       header: { kind: 'claude.login', follows: '', device: t.device.id },
@@ -73,7 +77,26 @@ describe('requests', () => {
       body: { code: 'abc-123#state' },
     });
     await startLogin(t.context, t.device.id, 'automatic', '');
-    expect((await opened(t, 2)).body).toEqual({ mode: 'automatic' });
+    // `extended`: a check for humans waits for the person, with its screen where the device can offer it
+    expect((await opened(t, 2)).body).toEqual({ mode: 'automatic', extended: true });
+    announce(t, [...KEEPING, 'vnc']);
+    await startLogin(t.context, t.device.id, 'automatic', '');
+    expect((await opened(t, 3)).body).toEqual({ mode: 'automatic', extended: true, vnc: true });
+  });
+
+  it.each([
+    ['the options of a login', KEEPING.filter((feature) => feature !== 'subscriptions.parallel')],
+    ['the own words of the record', KEEPING.filter((feature) => feature !== 'subscriptions.own_words')],
+  ])('sends the login to no device whose runner does not know %s', async (_what, features) => {
+    // it would store the login without the mailbox, the name or the note of the record it replaces
+    const t = await credWorld();
+    accept(t);
+    announce(t, features);
+    for (const mode of ['manual', 'automatic'] as const)
+      await expect(startLogin(t.context, t.device.id, mode, 'claude@example.com')).rejects.toMatchObject({
+        code: 'no_device_available',
+      });
+    expect(t.client.of('POST /v1/device-requests')).toHaveLength(0);
   });
 
   it.each(['anthropic_api_key', 'claude_subscription', 'openai_subscription', 'mailbox'] as const)(

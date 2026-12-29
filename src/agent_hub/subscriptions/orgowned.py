@@ -53,7 +53,7 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials import claims, notices, orgkas, records
-from agent_hub.credentials.eligibility import eligible_device_ids
+from agent_hub.credentials.eligibility import eligible_device_ids, writes_for
 from agent_hub.credentials.given import NONE, Given
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import OWN_WORDS, outdated_devices
@@ -286,16 +286,33 @@ def _becomes_further(kind: str, held: bool, direction: str, create_further: bool
     return held
 
 
-def _returns_further(connection: Connection, user: UUID, use: tuple[bool, Sequence[str]] | None) -> bool:
-    """Whether a record that comes back to a person who holds no primary one stays a further one, by one rule for both
-    programs. It does when its use (the pool, the organizations) names anybody, since a chosen use ends the mark and
-    the mark would take the record from those it serves (`shared.RELEASABLE`). In doubt it does as well: when the item
-    names no use (an older client; the sealed body may hold one), and while a device of the person has not announced
-    `subscriptions.own_words` - the hub cannot read whether the sealed body holds a name or a note, with which an older
-    runner takes a primary record for a further one."""
+_MISREAD = (KIND,)
+"""The kinds whose primary record a runner without `subscriptions.own_words` takes for a further one when its body holds
+a name, a note or a use; no runner ever read one of another kind that way."""
+
+
+def _returns_further(
+    connection: Connection, user: UUID, kind: str, use: tuple[bool, Sequence[str]] | None, own_words: bool | None
+) -> bool:
+    """Whether a record that comes back to a person who holds no primary one stays a further one, so that the person's
+    own sessions do not use it (`without_login`). It does for both programs when its use (the pool, the organizations)
+    names anybody, since a chosen use ends the mark and the mark would take the record from those it serves
+    (`shared.RELEASABLE`), and when the item names no use (an older client; the sealed body may hold one). A device of
+    the person that has not announced `subscriptions.own_words` counts only where its runner misreads the record: one
+    of `_MISREAD` whose body holds words of its owner, or may (`own_words` None: the client does not say)."""
     if use is None or use[0] or use[1]:
         return True
+    if kind not in _MISREAD or own_words is False:
+        return False
     return bool(outdated_devices(connection, map(str, eligible_device_ids(connection, user)), OWN_WORDS))
+
+
+def without_login(connection: Connection, moved: records.Identity) -> bool:
+    """Whether the way back of `moved` left the person's own sessions without a login of its kind: it is a further
+    record there, and the person holds no primary one."""
+    if moved.owner.kind != records.USER or moved.primary:
+        return False
+    return connection.execute(_PRIMARY_HELD, (moved.owner.id, [moved.kind])).fetchone() is None
 
 
 def _item_owners(
@@ -317,7 +334,7 @@ def _item_owners(
     source, target = (user, org) if direction == TO_ORG else (org, user)
     kinds: list[tuple[UUID, str]] = []
     for record_id in wanted:
-        owner, kind = found.get(record_id, (None, KIND))
+        owner, kind = found.get(record_id, (None, ""))
         if owner != expected or (direction != TO_ORG and record_id not in moved):
             raise HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
         kinds.append((record_id, kind))
@@ -673,6 +690,7 @@ def put_item(
     given: Given = NONE,
     expected_sig: bytes | None = None,
     use: tuple[bool, Sequence[str]] | None = None,
+    own_words: bool | None = None,
 ) -> records.Change:
     """Store one record of a job under its new owner (module docstring): only the job's starter while it is an active
     admin; the record must be sealed for the new owner under its current epoch, signed by the caller, with the same ID
@@ -680,8 +698,9 @@ def put_item(
     program becomes is judged here again, by what the new owner holds now (`create_further`, `start_transfer`).
     `given`: the account's address sealed for the new owner and, for an organization, for its members (ADR-1892 section
     6e); the former owner's addresses end with the move. `use`: whom the sealed record serves, the pool and the
-    organizations, as the item names it (None: it names none); it decides what a record is back at a person
-    (`_returns_further`), and the caller stores its mirror."""
+    organizations, as the item names it (None: it names none), and `own_words`, whether its body holds a name, a note
+    or a use (None: the client does not say); they decide what a record is back at a person (`_returns_further`), and
+    the caller stores the mirror of the use."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org)
     _lock_owners(connection, user, org)  # the owners first, then the job, the item and the record
     job = _job(connection, org, transfer_id, lock=True)
@@ -707,9 +726,15 @@ def put_item(
     held = connection.execute(_PRIMARY_HELD, (target, [kind])).fetchone() is not None
     further = _becomes_further(kind, held, str(job[3]), create_further)
     if target_kind == records.USER and not further:
-        further = _returns_further(connection, target, use)
+        further = _returns_further(connection, target, kind, use, own_words)
     _login_open(connection, kind, source, now)
-    if claims.outstanding(connection, record_id, version=stored.version, now=now):
+    if claims.outstanding(
+        connection,
+        record_id,
+        version=stored.version,
+        now=now,
+        may_write=lambda device: writes_for(connection, device, source, root_key),
+    ):
         raise HubError("conflict", detail={"reason": "in_use"})  # its device could write nothing after the move
     if records.held_subscriptions(connection, target, kind) >= MAX_ITEMS:
         raise records.program_full(kind)
@@ -796,12 +821,12 @@ def moved_record(connection: Connection, record_id: UUID) -> records.Identity:
 
 
 def _kind_of(connection: Connection, record_id: UUID) -> str:
-    """The stored kind of a job's record (one probe of the primary key): a kind of `MOVABLE`; a record that is gone
-    reads as a further subscription, whose missing record `put_item` refuses as before (`transfer_item_moved`)."""
+    """The stored kind of a job's record (one probe of the primary key): a kind of `MOVABLE`; none (`""`) for a
+    record that is gone, which `put_item` refuses (`transfer_item_moved`)."""
     row = connection.execute(
         "SELECT kind FROM hub.credential WHERE id = %s AND kind = ANY(%s::text[])", (record_id, list(MOVABLE))
     ).fetchone()
-    return KIND if row is None else str(row[0])
+    return "" if row is None else str(row[0])
 
 
 def fail_item(

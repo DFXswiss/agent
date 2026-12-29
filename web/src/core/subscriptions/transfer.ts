@@ -9,7 +9,7 @@
 //   starts no job -, records the job (`POST /v1/orgs/{org}/subscription-transfers`), seals the record for the new owner
 //   under its newest epoch with the same ID and the next version and stores it (`PUT .../items/{id}`). The hub moves no
 //   key and sees no body; there is never a second copy of a login. The sealed body names whom the record serves at its
-//   new owner (`servedBy`).
+//   new owner (`servedBy`), and on the way back the item says whether it holds words of its owner (`OWN_FIELDS`).
 // - The same write stores the account's address for the new owner and for the members of the organizations that may see
 //   the record there (ADR-1892 section 6e, `addressFields`). A record from before whose address nobody can name does
 //   not move: `address_required`, before any job is started.
@@ -32,12 +32,13 @@ import type { Identity } from '../crypto/keys';
 import type { Secret } from '../crypto/secret';
 import { ADDRESS_REQUIRED, addressFields, orgAddresses, ownOrgs } from '../credentials/address';
 import { ensureOrgKey, orgKeys } from '../credentials/orgkeys';
-import { currentKey, ownKeys } from '../credentials/records';
+import { currentKey, fetchRecord, ownKeys } from '../credentials/records';
 import {
   emailOf,
   fetchSubscription,
   isUse,
   kindOfProvider,
+  lacksOwnWords,
   mirrorOfUse,
   openSubscription,
   type Program,
@@ -203,26 +204,44 @@ async function targetKey(context: RequestsContext, move: Move): Promise<{ epoch:
  *  the second provider without one. The use that names the user alone, the permission for the own sessions, names the
  *  organization there. Back at the user a use that names this organization alone ends, for both: it is the
  *  organization's own, and a person's record serves others only by the person's choice. One with a name or a note then
- *  holds the permission for the own sessions in its place, without which a runner may refuse it as the user's login. */
-function servedBy(move: Move, body: OpenedLogin['body']): OpenedLogin['body'] {
+ *  holds the permission for the own sessions in its place, without which a runner may refuse it as the user's login -
+ *  but not one that stays a further one (`staysFurther`): its item names nobody, and the next name of it would release
+ *  it to the own sessions. */
+async function servedBy(context: RequestsContext, move: Move, body: OpenedLogin['body']): Promise<OpenedLogin['body']> {
   if (move.direction === 'to_org') {
     const unnamed = move.provider === 'claude' && body.use === undefined;
     return unnamed || isUseOf(body.use, move.userId) ? { ...body, use: soleUse(move.org) } : body;
   }
   const { use, ...rest } = body;
   if (use !== undefined && !isUseOf(use, move.org)) return body;
-  return hasWords(rest) ? { ...rest, use: soleUse(move.userId) } : rest;
+  if (!hasWords(rest) || (await staysFurther(context, move.provider))) return rest;
+  return { ...rest, use: soleUse(move.userId) };
 }
 
-/** Seals the opened record for its new owner and stores it as the job's item: whether the hub took whom it serves
- *  (`stored`), or `outdated` when a newer version is stored. */
+/** Whether a record with a name or a note that comes back to the user is a further one there (`orgowned.put_item` of the
+ *  hub): beside the user's primary record of the provider, also one no list names yet, and for the first provider while
+ *  a device of the user would misread it as a further one. */
+async function staysFurther(context: RequestsContext, provider: Program): Promise<boolean> {
+  if ((await fetchRecord(context, kindOfProvider(provider))) !== null) return true;
+  return provider === 'claude' && lacksOwnWords(context);
+}
+
+/** The fields with which a runner without `subscriptions.own_words` takes a primary record of the first provider for a
+ *  further one (`OWN_FIELDS` of `agent_platform.orgsubs`); the hub cannot read whether a sealed body holds one. */
+const OWN_FIELDS: readonly string[] = ['name', 'note', 'use'];
+
+/** What the hub did not do as the sealed record says, and what it left (`Moved`). */
+type Stored = Pick<Moved, 'useNotTaken' | 'noOwnLogin'>;
+
+/** Seals the opened record for its new owner and stores it as the job's item, or `outdated` when a newer version
+ *  is stored. */
 async function store(
   context: RequestsContext,
   move: Move,
   job: string,
   login: OpenedLogin,
-): Promise<'stored' | 'stored-without-use' | 'outdated'> {
-  const body: Record<string, unknown> = { ...servedBy(move, login.body), email: login.email };
+): Promise<Stored | 'outdated'> {
+  const body: Record<string, unknown> = { ...(await servedBy(context, move, login.body)), email: login.email };
   const { epoch, key } = await targetKey(context, move);
   const toOrg = move.direction === 'to_org';
   const owner = toOrg ? move.org : move.userId;
@@ -249,25 +268,28 @@ async function store(
   const measured = !toOrg && isUse(body.use) && !body.use.pool && body.use.orgs.length === 0;
   const mirrored = !toOrg && isUseOf(body.use, move.userId) ? {} : body;
   const use = measured ? {} : mirrorOfUse(mirrored, toOrg ? move.org : undefined);
-  let stored: 'stored' | 'stored-without-use' = 'stored';
+  const words = toOrg ? {} : { own_words: OWN_FIELDS.some((field) => field in body) };
+  let useNotTaken = false;
   try {
-    // a hub from before 2026-12-28 knows no `expected_sig` here, one from before 2026-12-27 no `use` either
-    const answer = await putKnown(context, path, { ...item, ...use }, ['expected_sig']).catch((error: unknown) => {
+    // a hub from before 2026-12-29 knows no `own_words`, one from before 2026-12-28 no `expected_sig` here and one from
+    // before 2026-12-27 no `use` either
+    const newest = { ...item, ...use, ...words };
+    const answer = await putKnown(context, path, newest, ['own_words', 'expected_sig']).catch((error: unknown) => {
       if (use.use === undefined || !unknownField(error)) throw error;
-      stored = 'stored-without-use';
+      useNotTaken = true;
       const { expected_sig: _unknown, ...known } = item;
       return context.client.request('PUT', path, { body: known });
     });
     if (!isRecord(answer) || answer.state !== 'done') throw new HubError('unavailable', 200);
-    return stored;
+    return { useNotTaken, noOwnLogin: answer.own_sessions === false };
   } catch (error) {
     if (error instanceof HubError && error.code === 'version_conflict') return 'outdated';
     throw error instanceof HubError ? exists(error, move) : error;
   }
 }
 
-/** The move of an opened login; whether the hub did not take whom it serves (`Moved.useNotTaken`). */
-async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<boolean> {
+/** The move of an opened login. */
+async function run(context: RequestsContext, move: Move, login: OpenedLogin): Promise<Stored> {
   if (move.direction === 'to_org') {
     // the organization's first key is made before the job, as the agent tool makes it, and no job starts whose record
     // this browser cannot seal the address of for the members
@@ -283,7 +305,7 @@ async function run(context: RequestsContext, move: Move, login: OpenedLogin): Pr
     stored = await store(context, move, job, newest);
   }
   if (stored === 'outdated') throw new RequestError('version_conflict');
-  return stored === 'stored-without-use';
+  return stored;
 }
 
 /** What a finished move leaves to say. */
@@ -293,6 +315,9 @@ export interface Moved {
   /** The hub is from before 2026-12-27 and did not take whom the subscription serves, so its list may show another
    *  use than the sealed record names. */
   readonly useNotTaken: boolean;
+  /** It came back and the user's own sessions have no login of its provider: it serves others, or it has a name or a
+   *  note and a device of the user runs an older runner. */
+  readonly noOwnLogin: boolean;
 }
 
 /** Moves a subscription of the user to the organization (module comment). */
@@ -301,7 +326,7 @@ export async function moveToOrg(context: RequestsContext, org: string, target: M
   const login = await open(context, move, target.id);
   checkRenewal(context, login);
   const notCompared = await checkAccount(context, move, login);
-  return { notCompared, useNotTaken: await run(context, move, login) };
+  return { notCompared, ...(await run(context, move, login)) };
 }
 
 /** Moves one of the organization's subscriptions back to the user who moved it there (module comment). The hub compares
@@ -310,5 +335,5 @@ export async function moveBack(context: RequestsContext, org: string, provider: 
   const move = moveOf(context, org, provider, 'to_user');
   const login = await open(context, move, id);
   checkRenewal(context, login);
-  return { notCompared: [], useNotTaken: await run(context, move, login) };
+  return { notCompared: [], ...(await run(context, move, login)) };
 }

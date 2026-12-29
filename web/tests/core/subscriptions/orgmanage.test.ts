@@ -382,11 +382,13 @@ describe('changing a managed subscription', () => {
       });
     // the first provider's writes go to `hub.handle`, which the client double does not record; the owner's words are no
     // new login, which an older hub refuses to hear, and name no address; the logout is none of them and names it
-    // and an older hub is asked again without the signature of the replaced record first
+    // and an older hub is asked again without the word of the logout and the signature of the replaced record first
     const said = [path, true, false];
     const changed = older ? [said, said, [path, undefined, false]] : [said];
     const out = [path, undefined, true];
-    expect(writes).toEqual(id === SEAT ? [] : [...changed, ...changed, ...changed, ...(older ? [out, out] : [out])]);
+    expect(writes).toEqual(
+      id === SEAT ? [] : [...changed, ...changed, ...changed, ...(older ? [out, out, out] : [out])],
+    );
     expect(await w.opened(id)).toEqual(
       id === SEAT
         ? { email: 'seat@example.com', kind: 'setup_token', name: 'Mine' }

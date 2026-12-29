@@ -4,8 +4,8 @@
 // (every row has the same time of its last change); and the transfer jobs of `/v1/orgs/{org}/subscription-transfers`
 // (one pending item per record, `done` or `failed`). With `older` it is a hub before the one list (PR-3381): it refuses
 // `list=one`, names the organization's records of the second provider in `program_records` with the primary one first,
-// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`;
-// what that one needs (`needs`) it names in the figures alone.
+// and serves the user's own one as `/v1/me/credentials/openai_subscription` alone, whose write knows no `same_login`
+// and no `logout`; what that one needs (`needs`) it names in the figures alone.
 // Every write is checked for its addresses (`address-rule.ts`), and a record in `unlisted` is in no list yet.
 import type { PlatformConfig } from '../../../src/core/config/check';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
@@ -93,6 +93,8 @@ export async function manageWorld(options: ManageOptions = {}) {
   const fail: { start: HubError[]; item: HubError[] } = { start: [], item: [] };
   /** Runs once before the next item is stored (another writer meanwhile). */
   const before: { item: (() => Promise<void>) | null } = { item: null };
+  /** Whether a device of the user runs an older runner, without `subscriptions.own_words`. */
+  const devices = { older: false };
   const ownerOf = (row: Row) => row.owner ?? me;
 
   /** Stores a record of `owner` as a device or an admin would have. */
@@ -279,7 +281,8 @@ export async function manageWorld(options: ManageOptions = {}) {
     t.client.on(`GET ${byKind}`, () => ({ record: primaryOwn(kind)[1].record }));
     t.client.on(`PUT ${byKind}`, (sent) => {
       // a field an older hub does not know: it points at the body
-      if (older && 'same_login' in (sent as object)) throw new HubError('request_invalid', 400, { pointers: [''] });
+      if (older && ['same_login', 'logout'].some((field) => field in (sent as object)))
+        throw new HubError('request_invalid', 400, { pointers: [''] });
       // a new login names its account; the owner's words alone change nothing of it, and a hub from before asks for none
       const { same_login: words } = sent as { same_login?: boolean };
       checkAddresses(sent as AddressedWrite, !older && words !== true, []);
@@ -334,7 +337,8 @@ export async function manageWorld(options: ManageOptions = {}) {
     if (failure !== undefined) throw failure;
     const { record, expected_version: expected } = sent.body as { record: Sealed; expected_version: number };
     const { expected_sig: sig } = sent.body as { expected_sig?: string };
-    if (older && sig !== undefined) throw new HubError('request_invalid', 400, { pointers: [''] });
+    const { own_words: words } = sent.body as { own_words?: boolean };
+    if (older && (sig ?? words) !== undefined) throw new HubError('request_invalid', 400, { pointers: [''] });
     checkAddresses(sent.body as AddressedWrite, true, job.direction === 'to_org' ? [t.org] : []);
     const row = hub.rows.get(subscription!)!;
     if (row.version !== expected || (sig !== undefined && (row.record as Sealed).sig !== sig))
@@ -347,16 +351,20 @@ export async function manageWorld(options: ManageOptions = {}) {
     // back at a person a record is a further one unless the item says that its use names nobody
     const { use } = sent.body as { use?: { pool: boolean; orgs: string[] } };
     const chosen = target_ === me && !(use?.pool === false && use.orgs.length === 0);
+    // an older runner misreads a primary record of the first provider with words of its owner
+    const misread = target_ === me && !program && devices.older && words !== false;
+    const held = of(target_, program).some(([, item]) => item.primary);
     hub.rows.set(subscription!, {
       // an organization holds a primary record of the second provider alone (`ORG_PRIMARY_KINDS`)
-      primary: !chosen && (program || target_ === me) && of(target_, program).every(([, item]) => !item.primary),
+      primary: !chosen && !misread && !held && (program || target_ === me),
       record,
       version: expected + 1,
       reading: null,
       owner: target_,
     });
     job.items.set(subscription!, 'done');
-    return { state: 'done', version: expected + 1 };
+    const without = target_ === me && !held && (chosen || misread);
+    return { state: 'done', version: expected + 1, ...(without && { own_sessions: false }) };
   };
 
   /** The body of a stored record, opened by the key of its present owner. */
@@ -369,7 +377,7 @@ export async function manageWorld(options: ManageOptions = {}) {
   const owner = (id: string) => (ownerOf(hub.rows.get(id)!) === t.org ? 'org' : 'me');
   /** A header time `ms` from the world's now. */
   const at = (ms: number) => formatTime(t.clock.now + ms);
-  return { t, hub, key, needs, failures, unlisted, stored, jobs, fail, before, put, opened, owner, at };
+  return { t, hub, key, needs, failures, unlisted, stored, jobs, fail, before, devices, put, opened, owner, at };
 }
 
 export type ManageWorld = Awaited<ReturnType<typeof manageWorld>>;
@@ -405,6 +413,7 @@ export function manageDevices(w: ManageWorld, can: readonly string[] = ['subscri
         online: true,
         last_seen_at: null,
         can,
+        features: w.devices.older ? [] : ['subscriptions.own_words'],
       },
     ],
     preferred: serves(target) ? t.device.id : null,

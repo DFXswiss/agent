@@ -14,6 +14,10 @@
     },
     "version": {
       "$ref": "../common.json#/$defs/positive"
+    },
+    "own_sessions": {
+      "const": false,
+      "description": "only on the way back to a person: the record is a further one there and the person holds no other login of its kind, so the person's own sessions have none; absent otherwise, and from a hub before 2026-12-29"
     }
   },
   "required": [

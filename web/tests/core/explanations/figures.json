@@ -219,6 +219,7 @@
     "subscription-login.mailbox.invalid": "error",
     "subscription-login.mailbox.valid": "state",
     "subscription-login.move.back.confirm": "warning",
+    "subscription-login.move.no-own-login": "warning",
     "subscription-login.move.to-org.confirm": "warning",
     "subscription-login.move.to-org.confirm.own": "warning",
     "subscription-login.move.use-not-taken": "state",
