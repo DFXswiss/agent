@@ -551,6 +551,11 @@ PLACED_SCOPE = "placed"
 Not an owned scope: it idles, stops, keeps its disk and gives way like the device's own work VMs, by its last call. Its
 session need not have a row here, so no pass asks for one (`_unused`, `_needed`), and a restart of the daemon
 stops it with its disk for the hub's list to judge (`_adopt`)."""
+HUB_SIZED_SCOPES = NO_WORK_SCOPES | {PLACED_SCOPE}
+"""The scopes the device's default limit of work VMs does not hold (`Settings.largest`): the test VM of one `test.run`
+and the VM of one CI check (`NO_WORK_SCOPES`), and the VM the hub placed here, whose size the hub decided (rule E-76):
+the session's device held an ordinary one to the hub's cap and its own limit before it asked, and the test VM of a
+`test.run` placed this way keeps the cores of the class table (13-work-vm.md sections 12.0b and 12.2d)."""
 
 
 def lima_reason(detail: str) -> str:
@@ -610,14 +615,15 @@ class Settings:
     """`Config.vm_class`: the class of the device (`vm.device_class`); every work, test, browser, login and CI VM and
     every pool entry gets the RAM and disk of its row of that class (`sizes`)."""
     run_max_cpus: int | None = None
-    """The cores of the largest VM of a `test.run` or of a CI check (`NO_WORK_SCOPES`): what the device physically has,
-    or fewer where a person limited this one device (`service.run_max_cpus`); None: `max_cpus`."""
+    """The cores of the largest VM of a `test.run`, of a CI check or placed here by the hub (`HUB_SIZED_SCOPES`): what
+    the device physically has, or fewer where a person limited this one device (`service.run_max_cpus`); None:
+    `max_cpus`."""
 
     def largest(self, scope: str) -> int:
-        """The cores of the largest VM of `scope`: the VM of a `test.run` and of a CI check, which are no work VMs, have
-        a bound of their own, every other VM the device's `max_cpus` (ADR-2054 as corrected on 2026-12-24 and
-        2026-12-28)."""
-        return self.run_max_cpus if scope in NO_WORK_SCOPES and self.run_max_cpus is not None else self.max_cpus
+        """The cores of the largest VM of `scope`: the VM of a `test.run` and of a CI check, which are no work VMs, and
+        the VM the hub placed here, whose size the hub decided, have a bound of their own, every other VM the device's
+        `max_cpus` (ADR-2054 as corrected on 2026-12-24 and 2026-12-28; `HUB_SIZED_SCOPES`)."""
+        return self.run_max_cpus if scope in HUB_SIZED_SCOPES and self.run_max_cpus is not None else self.max_cpus
 
     @property
     def sizes(self) -> Mapping[int, tuple[int, int, int]]:

@@ -8,7 +8,11 @@ state - for sessions of other devices and of this one, by the same path -, and t
 1. **Admission**: a VM of scope `placed` with the placement's cores, by the same physical check as every start the hub
    granted (`WorkVms.obtain` with `hub_placed`: one check, no second ticket). A VM that does not fit now is reported
    `refused` with its reason. From the start a report `alive` every `REPORT_SECONDS` keeps the lease, also while the VM
-   boots.
+   boots. The size is the hub's decision (rule E-76, ADR-820), so the device judges no one-core rule of its own: the
+   session's device holds an ordinary work VM to the hub's cap before it asks (`WorkVms.obtain`, `within_cap`), and the
+   hub's admission caps the start (`agent_hub.sessions.work_cap.start_cap`). The test VM of a `test.run` that the hub
+   places this way keeps the cores of the class table (13-work-vm.md sections 12.0b and 12.2d), at most what this device
+   gives a test VM (`Settings.largest`).
 2. **Accepted, then started**: `accepted` once the VM runs, then the VM is handed to `Calls.add` (its calls and
    long-lived processes come over the stream `calls`, joined at the hint `work.call`), then `started`: the source opens
    the stream only after it.
@@ -156,8 +160,6 @@ from agent_runner.workvm.shell import EXIT_REFUSED
 REPORT = "/v1/device/work-placements/report"
 SECTION = "work_placements"
 ATTRIBUTE = "_workvm_placed_target"
-CAPPED_AS = "session"
-"""The scope whose cap of the hub holds a placed VM (ADR-1836): it is a session's ordinary work VM."""
 OVER = frozenset({"cancelled", "lost", "ended", "refused", "gone"})
 """Answers to a report after which the placement no longer lives (`gone`: the hub knows no such placement here)."""
 STOPPED = "stopped"
@@ -473,7 +475,6 @@ class PlacedTarget:
         looked = again  # whether it is known what a former daemon left of a first start
         try:
             holder, cpus = self._holder(order), int(order["cpus"])
-            self.workvms.within_cap(CAPPED_AS, cpus)
             self.owned[placement] = holder.id
             if again:
                 await self._named(placement, str(order.get("state")), order[KEPT])
