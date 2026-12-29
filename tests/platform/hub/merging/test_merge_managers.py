@@ -1,11 +1,11 @@
-"""U-HUB-merging (ADR-1660, owner decision of 2026-12-18): a dedicated right sets merge grants and freezes merges.
+"""U-HUB-merging (ADR-1660, owner decisions of 2026-12-18 and 2026-12-29): who sets merge grants and freezes merges.
 
-An admin appoints and ends merge managers, never a session; only a live merge manager who is an active member sets and
-revokes grants and freezes and thaws - an admin who is no manager is refused `403 forbidden` with the reason
-`not_merge_manager`; an ended manager loses the right at once and the grants the manager set stay; `can_manage` tells a
-client whom the hub allows; the org audit filters by its target.
+An admin appoints and ends merge managers, never a session; an active admin, or a live merge manager who is an active
+member, sets and revokes grants and freezes and thaws - a member who is neither is refused `403 forbidden` with the
+reason `not_merge_manager`; an ended manager loses the right at once and the grants the manager set stay; `can_manage`
+tells a client whom the hub allows; the org audit filters by its target.
 
-Red on the old state: every admin set grants and froze merges (`org:admin`), and no route named the managers."""
+What every admin has by the role alone: `test_admin_merges.py`."""
 
 from __future__ import annotations
 
@@ -39,19 +39,18 @@ def grant_body(person: str, base: str = "develop") -> dict[str, str]:
     return {"person_id": person, "repo": REPO, "base": base}
 
 
-def test_an_admin_who_is_no_merge_manager_sets_no_grant_and_no_freeze(checkpoints: Checkpoints) -> None:
-    """The owner decision: org admin alone is no longer enough for grants, revokes and the freeze."""
+def test_an_admin_whose_appointment_ended_keeps_the_right_by_the_role(checkpoints: Checkpoints) -> None:
+    """The owner's rows of 2026-12-21 and 2026-12-22: an admin's appointment ended, and the admin was refused what
+    another admin could do. Red on the old state (`not_merge_manager`)."""
     scene_, desk = checkpoints.scene, checkpoints.outbox.desk
     admin = scene_.admin.browser
-    assert error(admin.post(grants_path(checkpoints), json=grant_body(scene_.writer.id))) == NOT_MANAGER
-    assert error(admin.put(freeze_path(checkpoints), json={"frozen": True})) == NOT_MANAGER
-    made = grant(checkpoints, scene_.writer.id)[1]  # through a manager: the admin appointed first
     ended = error(admin.post(f"{managers_path(checkpoints)}/{manage(checkpoints)['id']}/end", json={}))
     assert ended[0] == 200, ended
-    revoke = f"{grants_path(checkpoints)}/{made['id']}/revoke"
-    assert error(admin.post(revoke, json={})) == NOT_MANAGER
-    assert desk.rows("SELECT count(*) FROM hub.merge_freeze") == [(0,)]
-    assert desk.rows("SELECT count(*) FROM hub.merge_grant WHERE revoked_at IS NULL") == [(1,)]
+    status, made = error(admin.post(grants_path(checkpoints), json=grant_body(scene_.writer.id)))
+    assert (status, made["set_by"]) == (200, scene_.admin.id)
+    assert error(admin.put(freeze_path(checkpoints), json={"frozen": True}))[0] == 200
+    assert error(admin.post(f"{grants_path(checkpoints)}/{made['id']}/revoke", json={}))[0] == 200
+    assert desk.rows("SELECT count(*) FROM hub.merge_manager WHERE ended_at IS NULL") == [(0,)]
 
 
 def test_a_member_appointed_manager_sets_grants_and_freezes_and_the_admin_appoints_once(
@@ -158,9 +157,10 @@ def test_a_manager_who_left_the_organization_loses_the_right(checkpoints: Checkp
 def test_can_manage_says_whom_the_hub_allows(checkpoints: Checkpoints) -> None:
     scene_ = checkpoints.scene
     for actor in (scene_.admin, scene_.writer, scene_.reader):
-        assert error(actor.browser.get(grants_path(checkpoints)))[1]["can_manage"] is False
-        assert error(actor.browser.get(freeze_path(checkpoints)))[1]["can_manage"] is False
-        assert error(actor.browser.get(managers_path(checkpoints)))[1]["can_manage"] is False
+        allowed = actor is scene_.admin  # by the role, without a row
+        assert error(actor.browser.get(grants_path(checkpoints)))[1]["can_manage"] is allowed
+        assert error(actor.browser.get(freeze_path(checkpoints)))[1]["can_manage"] is allowed
+        assert error(actor.browser.get(managers_path(checkpoints)))[1]["can_manage"] is allowed
     made = manage(checkpoints, scene_.reader.id)
     reader, admin = scene_.reader.browser, scene_.admin.browser
     assert error(reader.get(grants_path(checkpoints)))[1]["can_manage"] is True
@@ -172,7 +172,6 @@ def test_can_manage_says_whom_the_hub_allows(checkpoints: Checkpoints) -> None:
     }
     status, listed = error(reader.get(managers_path(checkpoints)))
     assert (status, listed) == (200, {"managers": [made], "cut": False, "can_manage": True})
-    assert error(admin.get(grants_path(checkpoints)))[1]["can_manage"] is False
     assert error(admin.post(f"{managers_path(checkpoints)}/{made['id']}/end", json={}))[0] == 200
     assert error(reader.get(grants_path(checkpoints)))[1]["can_manage"] is False
     assert error(scene_.admin.browser.get(f"/v1/orgs/{new_id()}/merge-managers"))[0] == 404

@@ -15,7 +15,8 @@ Where this decision says a link "keeps the device's way" or "the device gets the
 Amended by [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md) (2026-12-21, the owner's decision): a platform session asks for the merge of its own task's pull request through its operation `github.merge` (`requests.for_task`), as its task owner under that person's grant.
 The routes of section 2 stay refused to an agent acting as a session (`mode_needs_instruction`), as grants, managers and the freeze do.
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge through their own GitHub account past these conditions ([amendment](#amendment-2026-12-28-a-persons-own-act-beside-the-merge-request)).
-Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a merge grant names person, repository and base without the workgroup, the merge constraints are rules of the repository instead of a published copy per workgroup, and the executor also checks that the session's workgroup or the asking person may write to the repository (amendment at the end).
+Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (2026-12-28): a merge grant names person, repository and base without the workgroup, the merge constraints are rules of the repository instead of a published copy per workgroup, and the executor also checks that the session's workgroup or the asking person may write to the repository ([amendment](#amendment-of-2026-12-28-adr-3765)).
+Amended on 2026-12-29 by the owner's decision that every admin has the same means: an admin manages merges by the role and needs no merge grant for a base that is no release branch ([amendment](#amendment-of-2026-12-29-every-admin-has-the-same-means)).
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -323,3 +324,27 @@ Nothing of it is built yet; until its packages are deployed, the sections above 
   Where several workgroups with a repository differ, the strictest value holds, and admins see each difference before the cutover.
   The verdict profile has no stricter value, so an admin chooses it.
   Because this executor refuses every merge while passed verdicts are asked for or separate duties are on, an admin also chooses where the strict value would stop the merges of another workgroup.
+
+## Amendment of 2026-12-29: every admin has the same means
+
+The owner, 2026-12-29, verbatim: "er ist genauso admin wie ich, da darf es nichts geben was er kann und ich nicht".
+On that day the hub refused a merge owner's order to merge finished pull requests of another repository with `no_grant`, and the grant that was missing with `not_merge_manager`, while another admin of the same organization could set it.
+Nothing but a row of `hub.merge_manager` separated the two, and either could write that row for themself.
+This amends sections 1, 2, 4 and 6 and the amendment of 2026-12-18; every other section stays as it is.
+
+- **Managing** (sections 1 and 6): every active admin of the organization sets and revokes grants and freezes and thaws, by the role and without a row (`merging.managers.is_manager`).
+  A merge manager stays the way to give this right to a member who is no admin; an admin appoints and ends one as before.
+  A member who is neither is refused `403 forbidden` with the reason `not_merge_manager`, and a session `403 mode_needs_instruction`.
+- **Requesting** (sections 1 and 2): an active admin needs no grant for their own request into a base that is no release branch (`merging.grants.admin_merges`).
+  Release branches are `staging`, `main` and every name of the organization's own list ([ADR-3800](3800-re-run-of-workflow-runs-in-every-repository.md), `hub.org_release_branches`; without that row every branch counts as one).
+  Such a request names no grant (`grant_id` null, migration `20261229150000_admin_merge_request`), also where one exists, so revoking that grant stops nothing the role allows.
+  A merge owner (ADR-695) is always an active admin, so this covers them in every repository the hub keeps for the organization.
+- **Before the write** (section 4): the executor asks the same again for a request without a grant.
+  An admin who lost the role, or a base that became a release branch, ends it `rights_lost`.
+- **Unchanged**: every check of the head, `wg:write` in the workgroup, the freeze, the link to a task and the release route.
+  A request of a session (`github.merge`, [ADR-1905](1905-an-authorized-agent-marks-ready-and-asks-the-hub-to-merge.md)) still needs a grant of its task owner, also of an admin, so no agent gains a right.
+- **Why this gives nobody more power**: an admin could already appoint themself and then grant themself every base.
+  The two steps protected nothing and made equal admins differ by what each had clicked.
+- **Alternative rejected**: a row for every admin written by a migration and with every new admin.
+  It would be a second copy of the role that can drift from it, which is the defect itself.
+- Measured in `test_merge_managers_timing.py` and `test_merging_timing.py` of `tests/platform/hub/merging` (ADR-1191).

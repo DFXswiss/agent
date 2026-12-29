@@ -1129,12 +1129,12 @@ describe('merge grants', () => {
     }));
     const { unmount } = renderGrants(t);
     expect(await screen.findByTestId('merge.grants.none')).toBeVisible();
-    expect(screen.getByTestId('merge.grants.read_only')).toHaveTextContent('Only a merge manager');
+    expect(screen.getByTestId('merge.grants.read_only')).toHaveTextContent('Only an admin or a merge manager');
     expect(screen.queryByTestId('merge.grants.form')).toBeNull();
     // the freeze is said to every reader
     expect(await screen.findByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true');
     expect(screen.queryByTestId('merge.freeze.toggle')).toBeNull();
-    expect(screen.getByTestId('merge.freeze.read_only')).toHaveTextContent('Only a merge manager');
+    expect(screen.getByTestId('merge.freeze.read_only')).toHaveTextContent('Only an admin or a merge manager');
     unmount();
     // the hub ended the right meanwhile: its refusal is said in words, the code on request
     manage = true;
@@ -1145,10 +1145,10 @@ describe('merge grants', () => {
     fireEvent.click(await screen.findByTestId('merge.freeze.toggle'));
     const failed = await screen.findByTestId('merge.freeze.failed');
     expect(failed).toHaveAttribute('data-code', 'forbidden');
-    expect(failed).toHaveTextContent('Only a merge manager of the organization sets merge grants and the freeze');
+    expect(failed).toHaveTextContent('Only an admin or a merge manager of the organization sets merge grants and the freeze');
   });
 
-  it('takes the right from the hub, not from a role: an admin who is no merge manager gets no control', async () => {
+  it('takes the right from the hub, never from a role it reads: without can_manage no control', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false }));

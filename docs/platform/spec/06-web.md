@@ -433,7 +433,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: wg:read (edit: wg:write, the organization's: admin)
 - Route: `/o/:org/w/:wg/settings/merge-grants`
   - Screen: the full list of the merge grants of the workgroup, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
-  - Right: wg:read (revoke: merge manager)
+  - Right: wg:read (revoke: admin or merge manager)
 - Route: `/o/:org/w/:wg/settings/merge-managers`
   - Screen: the full list of the merge managers of the organization, newest first or by name, 50 a page from the hub while scrolling, with search and the filter of their state (§8.1, ADR-796); only while the hub has `merge_requests` on, else it says that the hub merges nothing
   - Right: org:member (end a right: admin)
