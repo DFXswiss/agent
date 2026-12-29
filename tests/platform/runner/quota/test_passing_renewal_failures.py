@@ -33,6 +33,7 @@ from agent_cli.pg import create_database, drop_database
 from agent_runner import lifecycle
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.crypto.ids import uuid7
+from agent_runner.login.full_login import MAX_SCOPES
 from agent_runner.login.program_login import PROGRAM_REFRESH_AGE
 from agent_runner.quota import (
     after_limit,
@@ -966,6 +967,26 @@ def test_a_key_that_is_missing_is_found_before_the_provider_is_asked(
     run(store_dsn, kind, owner, body)
 
 
+@EVERY_LOGIN
+def test_a_renewal_that_names_too_many_scopes_keeps_a_record_the_contract_takes(
+    store_dsn: str, kind: str, owner: str
+) -> None:
+    """The provider replaced the refresh token, so the login is stored, with the scopes it had: a longer list than the
+    contract takes is no list of a login, whichever program it is for."""
+    many = " ".join("scope:" + "a" * n for n in range(1, MAX_SCOPES + 2))
+    tokens = {"access_token": "access-1", "refresh_token": "refresh-1", "token_type": "Bearer", "expires_in": 30 * DAY}
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.renewals.append(httpx.Response(200, json={**tokens, "scope": many}))
+        await scene.tick(NOW)
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["refresh_token"]) == ("access-1", "refresh-1")
+        assert stored.get("scopes") == login_of(kind, "0").get("scopes")
+        assert Contracts.load().errors(f"credentials/{scene.record_kind}.json", stored) == []
+
+    run(store_dsn, kind, owner, body)
+
+
 def without_tokens(kind: str, relogin: str) -> dict[str, object]:
     """A login that was refused (`renewal_refused`) or that its owner ended (`logged_out`)."""
     kept = {name: value for name, value in login_of(kind, "0").items() if name not in renewal.LOGIN_FIELDS}
@@ -1303,6 +1324,48 @@ def test_the_new_primary_record_is_read_whether_the_renewal_of_the_former_one_is
         assert (await slot(scene), provider.asked) == ([(placed, 1)], 1)
 
     run(store_dsn, kind, ALICE, body)
+
+
+@EVERY_LOGIN
+def test_a_renewal_a_withdrawal_overtook_is_sealed_anew(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """Right before the renewed login is sent the other cache reads version 5, which withdrew the release, and the hub
+    is back at version 2: the renewal is written without the release and is not lost."""
+    before, waiting = cache.before_write, [True]
+    released, withdrawn = (
+        {**login_of(kind, "0"), "use": {"pool": pool, "orgs": orgs}}
+        for pool, orgs in ((True, sorted({ORG_A, owner})), (False, [owner]))
+    )
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        scene.store_login(released, 2)
+        await scene.notice()
+        base, slot_of = scene.hub.served[scene.id], (owner, scene.record_kind)
+
+        async def overtaken(*args: Any) -> Any:
+            if waiting:
+                waiting.clear()
+                of: dict[str, Any] = {"owner": owner, "kind": scene.record_kind, "primary": not scene.primary}
+                scene.hub.add(withdrawn, version=5, record_id=scene.id, ts=WALL + 10, **of)
+                if scene.primary:
+                    assert await subscriptions.fetch(scene.env.context, scene.id, scene.record_kind) is not None
+                    scene.env.hub.records[slot_of] = base.record
+                else:
+                    assert await cache.fetch(scene.env.context, *slot_of) is not None
+                    del scene.env.hub.records[slot_of]
+                scene.hub.served[scene.id] = base
+            return await before(*args)
+
+        monkeypatch.setattr(cache, "before_write", overtaken)
+        await scene.tick(NOW)
+        await passed(scene, 30, SOON)
+        assert f"write_overtaken id={scene.id} version=3" in scene.env.log()
+        stored = scene.hub.opened(scene.id)
+        assert (stored["token"], stored["use"]) == ("access-1", withdrawn["use"])
+        assert (provider.asked, sum(await rows_waiting(scene))) == (1, 0)
+
+    run(store_dsn, kind, owner, body)
 
 
 HELD = {"refresh_token": "r"}

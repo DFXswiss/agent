@@ -9,126 +9,11 @@
       "type": "array",
       "maxItems": 200,
       "items": {
-        "type": "object",
-        "properties": {
-          "wg_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "org_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "epoch": {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 2147483647
-          },
-          "tag": {
-            "$ref": "../common.json#/$defs/b64u_32"
-          },
-          "answer": {
-            "$ref": "objects.json#/$defs/pr_involvement_answer",
-            "description": "exactly as GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag} answers it"
-          }
-        },
-        "required": [
-          "wg_id",
-          "org_id",
-          "epoch",
-          "tag",
-          "answer"
-        ],
-        "additionalProperties": false
+        "$ref": "#/$defs/place"
       }
     },
     "tasks": {
-      "type": "array",
-      "maxItems": 20000,
-      "description": "every task the answers of the places name, in their order; in the answer to a request with before or limit the tasks of the page",
-      "items": {
-        "type": "object",
-        "properties": {
-          "task_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "org_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "wg_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "number": {
-            "anyOf": [
-              {
-                "type": "integer",
-                "minimum": 1
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "state": {
-            "$ref": "../common.json#/$defs/task_state"
-          },
-          "owner_id": {
-            "$ref": "../common.json#/$defs/uuid"
-          },
-          "owner_kind": {
-            "type": "string",
-            "enum": [
-              "user",
-              "agent"
-            ],
-            "description": "agent: the owner is an agent of a person (hub.agent), whose user is person_id"
-          },
-          "person_id": {
-            "$ref": "../common.json#/$defs/uuid",
-            "description": "the person behind the owner: the owner itself, or the user of the owning agent"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/stored_event"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the task's newest task.meta event exactly as stored, null without one; the client opens and verifies it"
-          },
-          "assignee_id": {
-            "anyOf": [
-              {
-                "$ref": "../common.json#/$defs/uuid"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "the task's responsible user (PR-LIST-OPEN), null without one; absent from an older hub"
-          },
-          "opened": {
-            "type": "array",
-            "maxItems": 3,
-            "items": {
-              "$ref": "../common.json#/$defs/stored_event"
-            },
-            "description": "the task's oldest task.meta events exactly as stored, oldest first (PR-LIST-OPEN): the first signed author that is a person or an agent account opened the task; absent from an older hub"
-          }
-        },
-        "required": [
-          "task_id",
-          "org_id",
-          "wg_id",
-          "number",
-          "state",
-          "owner_id",
-          "owner_kind",
-          "person_id",
-          "title"
-        ],
-        "additionalProperties": false
-      }
+      "$ref": "#/$defs/tasks"
     },
     "unread": {
       "type": "array",
@@ -141,6 +26,150 @@
     "next_before": {
       "$ref": "../common.json#/$defs/next_before",
       "description": "only in the answer to a request with before or limit: the before of the next page, null at the end"
+    },
+    "total": {
+      "$ref": "#/$defs/total"
+    },
+    "first_review_at": {
+      "$ref": "#/$defs/first_review_at"
+    },
+    "made": {
+      "$ref": "#/$defs/made"
+    },
+    "made_tasks": {
+      "$ref": "#/$defs/made_tasks"
+    }
+  },
+  "required": [
+    "places",
+    "tasks",
+    "unread"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "place": {
+      "type": "object",
+      "properties": {
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "epoch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "tag": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "answer": {
+          "$ref": "objects.json#/$defs/pr_involvement_answer",
+          "description": "exactly as GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag} answers it"
+        }
+      },
+      "required": [
+        "wg_id",
+        "org_id",
+        "epoch",
+        "tag",
+        "answer"
+      ],
+      "additionalProperties": false
+    },
+    "task": {
+      "type": "object",
+      "properties": {
+        "task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "number": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "$ref": "../common.json#/$defs/task_state"
+        },
+        "owner_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "owner_kind": {
+          "type": "string",
+          "enum": [
+            "user",
+            "agent"
+          ],
+          "description": "agent: the owner is an agent of a person (hub.agent), whose user is person_id"
+        },
+        "person_id": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the person behind the owner: the owner itself, or the user of the owning agent"
+        },
+        "title": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/stored_event"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the task's newest task.meta event exactly as stored, null without one; the client opens and verifies it"
+        },
+        "assignee_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the task's responsible user (PR-LIST-OPEN), null without one; absent from an older hub"
+        },
+        "opened": {
+          "type": "array",
+          "maxItems": 3,
+          "items": {
+            "$ref": "../common.json#/$defs/stored_event"
+          },
+          "description": "the task's oldest task.meta events exactly as stored, oldest first (PR-LIST-OPEN): the first signed author that is a person or an agent account opened the task; absent from an older hub"
+        }
+      },
+      "required": [
+        "task_id",
+        "org_id",
+        "wg_id",
+        "number",
+        "state",
+        "owner_id",
+        "owner_kind",
+        "person_id",
+        "title"
+      ],
+      "additionalProperties": false
+    },
+    "tasks": {
+      "type": "array",
+      "maxItems": 20000,
+      "description": "every task the answers of the places name, in their order; in the answer to a request with before or limit the tasks of the page",
+      "items": {
+        "$ref": "#/$defs/task"
+      }
     },
     "total": {
       "anyOf": [
@@ -164,12 +193,45 @@
         }
       ],
       "description": "only in the answer to a request with before or limit: the time of the first review of the pull request under the named tags, whatever the page, null without one (LISTS-TOOK-PART)"
+    },
+    "made": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "only in the answer to a request with made: the oldest rows of all named tags together in which a session created or adopted the pull request, oldest first, each with its place; the client takes the first one it can verify (LISTS-TOOK-PART-MADE)",
+      "items": {
+        "type": "object",
+        "properties": {
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "tag": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "row": {
+            "$ref": "objects.json#/$defs/pr_involvement_row"
+          }
+        },
+        "required": [
+          "wg_id",
+          "epoch",
+          "tag",
+          "row"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "made_tasks": {
+      "type": "array",
+      "maxItems": 10,
+      "description": "only in the answer to a request with made: the tasks of the rows in made, then of the links of devices, then of those of persons, each the oldest first, at most 10; a task of the page stands in tasks as well (LISTS-TOOK-PART-MADE)",
+      "items": {
+        "$ref": "#/$defs/task"
+      }
     }
-  },
-  "required": [
-    "places",
-    "tasks",
-    "unread"
-  ],
-  "additionalProperties": false
+  }
 }

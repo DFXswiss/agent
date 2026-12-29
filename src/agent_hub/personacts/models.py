@@ -18,7 +18,9 @@ Node = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_=+/-]{1,128}$")]
 RecordSig = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]
 """The signature of the person's sealed `github` record (`crypto.credential`): it names exactly one stored version, and
 the hub holds it with the record."""
-PassedOver = Annotated[list[Condition], Field(max_length=80)]
+CONDITIONS_MAX = 80
+"""The conditions one act passes over at most (`hub.person_act.passed_over`)."""
+PassedOver = Annotated[list[Condition], Field(max_length=CONDITIONS_MAX)]
 ACCOUNT_MAX = 9_007_199_254_740_991
 PULL_FIELDS = frozenset({"number", "base", "head_sha"})
 FIELDS = {
@@ -97,6 +99,8 @@ class PullBody(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     repo: Repo
     number: int = Field(ge=1, le=2_147_483_647)
+    conditions: int | None = Field(default=None, ge=1, le=CONDITIONS_MAX)
+    """How many of the conditions it passed over each of the newest acts of the answer holds, as of `GET`."""
 
 
 class AccountBody(BaseModel):

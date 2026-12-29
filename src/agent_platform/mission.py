@@ -56,10 +56,7 @@ TOO_LONG = {"reason": "mission_size", "max_bytes": MAX_BODY_BYTES}
 HISTORY_PAGE = 50
 ACTION = "credential.put"
 ORCHESTRATOR_ONLY = "orchestrator_only"
-SET_EXAMPLE = (
-    "agent-platform mission set --doc state --file state.md --base-version 3"
-    " --base-record 0193002d-0000-7000-8000-0000000000a1"
-)
+SET_EXAMPLE = "agent-platform mission set --doc state --file state.md --base-version 3 --base-record <record>"
 
 
 @dataclass(frozen=True)

@@ -106,6 +106,27 @@ describe('persist', () => {
     db.close();
   });
 
+  it('never sets a head back, also when two tabs save at the same time', async () => {
+    const factory = new IDBFactory();
+    const [one, two] = [await Persist.open(factory), await Persist.open(factory)];
+    const newer = { seq: 5, hash: 'h5' };
+    const older = { seq: 4, hash: 'h4' };
+    await Promise.all([one.savePlatformHead(newer), two.savePlatformHead(older)]);
+    expect(await one.loadPlatformHead()).toEqual(newer);
+    await Promise.all([
+      one.savePinned('o1', { founder: 'F', head: newer }),
+      two.savePinned('o1', { founder: 'F', head: older }),
+    ]);
+    expect(await two.loadPinned('o1')).toEqual({ founder: 'F', head: newer });
+    // a malformed value counts as absent and is replaced
+    await raw(factory, 'platform', 'current', { seq: 9 });
+    await raw(factory, 'heads', 'o1', 'text');
+    await one.savePlatformHead(older);
+    await one.savePinned('o1', { founder: 'F', head: older });
+    expect(await two.loadPlatformHead()).toEqual(older);
+    expect(await two.loadPinned('o1')).toEqual({ founder: 'F', head: older });
+  });
+
   it('treats malformed stored values as absent', async () => {
     const factory = new IDBFactory();
     await raw(factory, 'session', 'current', { keyId: 'x' });

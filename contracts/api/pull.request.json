@@ -4,7 +4,13 @@
   "title": "GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} request",
   "description": "query parameters of GET /v1/orgs/{org}/pulls/{owner}/{name}/{number} (03-api.md section 4.20, ADR-1137 section 7): one pull request of a listed core repository with every stored field, its task, the checks of its head and its A38 review comments",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "blockers": {
+      "description": "how many blockers of the stored decision the answer holds (1 to 64), the first ones in stored order; its decision then also says how many are stored (blockers_total); without it every blocker, as before",
+      "type": "string",
+      "pattern": "^([1-9]|[1-5][0-9]|6[0-4])$"
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

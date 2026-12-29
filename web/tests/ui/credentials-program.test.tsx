@@ -400,6 +400,7 @@ describe.each([
     // nothing is said before a token is saved
     expect(screen.queryByTestId(at('choose-use'))).toBeNull();
     await save();
+    expect(screen.queryByTestId(at('replaced'))).toBeNull(); // the login before did not renew itself
     // a name without a use that serves nobody stays so: a move to an organization then names that one
     const said = 'name' in words && before ? { use: keptUse(t, true) } : {};
     expect(await opened(t, kind)).toMatchObject({ ...words, ...said, token });
@@ -413,6 +414,28 @@ describe.each([
     await page((t) => ({ use: keptUse(t, false) }), 'de');
     await save();
     expect(screen.getByTestId(at('choose-use'))).toHaveTextContent('Deine eigenen Sitzungen');
+  });
+
+  it.each([
+    ['en', 'The token replaced a login that renewed itself. This subscription no longer renews itself.'],
+    ['de', 'Das Token hat einen Login ersetzt, der sich selbst erneuerte. Dieses Abo erneuert sich nicht mehr selbst.'],
+  ] as const)('stands beside the notice that a login that renewed itself is gone (%s)', async (locale, words) => {
+    const full = { kind: 'oauth_login', refresh_token: 'test-refresh-before' };
+    const t = await page((world) => ({ ...full, use: keptUse(world, false) }), locale);
+    expect(screen.queryByTestId(at('replaced'))).toBeNull();
+    await save();
+    expect(screen.getByTestId(at('replaced'))).toHaveTextContent(words);
+    expect(screen.getByTestId(at('replaced'))).toHaveAttribute('role', 'status');
+    expect(screen.getByTestId(at('choose-use'))).toBeVisible();
+    expect(await opened(t, kind)).not.toHaveProperty('refresh_token');
+    // the next token replaces this one, which never renewed itself
+    fireEvent.change(screen.getByTestId(at('input')), { target: { value: token } });
+    const email = screen.queryByTestId(at('email'));
+    if (email !== null) fireEvent.change(email, { target: { value: EMAIL } });
+    fireEvent.click(screen.getByTestId(at('save')));
+    await waitFor(() => expect(t.hub.records.get(kind)!.version).toBe(3));
+    expect(await screen.findByTestId(at('saved'))).toBeVisible();
+    expect(screen.queryByTestId(at('replaced'))).toBeNull();
   });
 
   it.each([true, false])('is said of the saved token when the records cannot be read again (own: %s)', async (own) => {

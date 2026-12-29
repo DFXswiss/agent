@@ -245,7 +245,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "quota_snapshot": (
             Kept(_user("owner_id"), ("owner_id", "window"), watched=("used_percent", "resets_at", "severity")),
         ),
-        "quota_unreadable": (Kept(_user("owner_id"), ("owner_id",)),),
+        # a further refusal only moves `refused_at` (migration 20261229080600_quota_unreadable_refused_at)
+        "quota_unreadable": (Kept(_user("owner_id"), ("owner_id",), bumped=("refused_at",)),),
         "quota_limit": (Kept(_user("owner_id"), ("owner_id",), watched=("until", "readable")),),
         "operator_quota": (Kept(DEVICE, ("device_id",), watched=("snapshot",)),),
         # a subscription's rows belong to its owner, a user or (ADR-1892, migration
@@ -1958,7 +1959,10 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted: the writer may insert a row, set its confirmation (confirmed_at, confirmed_by, outcome,"
             " confirmed_generation) once and the kind of a row without one once, nothing else; every step is audited"
             " (renewal_handover.put, renewal_handover.confirm; 20261211140635_renewal_handover,"
-            " 20261229075000_renewal_generation, 20261229090300_renewal_proof, central/renewals.py)",
+            " 20261229075000_renewal_generation, 20261229090300_renewal_proof, central/renewals.py); the rows"
+            " 20261229090300_renewal_proof opened again, 20261229104700_renewal_reopened_ended ended again and"
+            " 20261229123000_renewal_reopened marked (reopened) are kept in hub.row_history by those migrations, so the"
+            " confirmation that takes the place of a marked row's former one loses nothing",
         ),
         "minted_handover": (
             "kept",

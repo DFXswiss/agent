@@ -5,7 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
-import { BoardScreen } from '../../../src/ui/screens/task/BoardScreen';
+import { BoardScreen, BoardVersionsScreen } from '../../../src/ui/screens/task/BoardScreen';
 import { taskRow } from '../../core/tasks/world';
 import { boardWorld } from '../../core/whiteboards/world';
 import { entry, meta, mountPath, TASK } from '../ticketing-kit';
@@ -73,6 +73,32 @@ describe('the page of the whiteboard of a task', () => {
     expect(await screen.findByTestId('whiteboard.none')).toHaveTextContent('No entry matches this selection.');
     search('');
     await waitFor(() => expect(shown()).toHaveLength(3));
+  });
+
+  it('lists every version of an entry on the page behind it and leads back to the board', async () => {
+    const t = await boardWorld();
+    putTasks(t.store, [taskRow(t, { number: 7 }) as TaskRow]);
+    meta(t, 10, TASK, { title: 'Own task' });
+    const at = { org: t.org, scope: 'wg', scope_id: t.wg, wg: t.wg, task: TASK, ref: 'ref-0', author: t.ada.id };
+    const id = '0190f000-0000-7000-8000-0000000000b0';
+    putEvents(t.store, t.wg, [
+      entry(t, t.wg, 20, { ...at, id, kind: 'whiteboard.entry' }, { level: 'task', text: 'Alpha plan' }),
+      entry(t, t.wg, 21, { ...at, kind: 'whiteboard.edit' }, { text: 'Beta plan', base_event_id: id }),
+      entry(t, t.wg, 22, { ...at, kind: 'whiteboard.entry', ref: 'ref-1' }, { level: 'task', text: 'Other' }),
+    ]);
+    const history = 'GET /v1/whiteboards/ref-0/history';
+    t.client.on(history, () => ({ events: [], next_before: null, total: 2 }));
+    const path = '/o/:org/t/:task/whiteboard/:entry/history';
+    mountPath(t, path, <BoardVersionsScreen />, `/o/${t.org}/t/${TASK}/whiteboard/ref-0/history`);
+    await waitFor(() => expect(screen.getAllByTestId('whiteboard.history.version')).toHaveLength(2));
+    expect(screen.getByTestId('whiteboard.versions.back')).toHaveAttribute(
+      'href',
+      `/o/${t.org}/t/${TASK}?tab=whiteboard`,
+    );
+    expect(t.client.of(history)).toHaveLength(1);
+    // the search looks through what the versions hold
+    search('beta');
+    await waitFor(() => expect(screen.getAllByTestId('whiteboard.history.version')).toHaveLength(1));
   });
 
   it('says one sentence of an empty board, also while a search is on', async () => {

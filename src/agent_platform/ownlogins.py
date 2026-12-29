@@ -6,9 +6,20 @@ no primary one any more, and it keeps its ID. So before a record is created the 
 the hub does not list (`own_logins`). A login of the same account is written into the record that holds it, by its ID,
 and its name, note, use and mailbox stay as they are (`into`). An organization's subscription is never among them.
 
-The record that holds it is the one of the same token, else one of the same address and no two different account IDs
-(`holding`; the rule of `subscriptions.continues`): the members of a team share the account ID, each with an address of
-their own. A record whose body names no address is known by the one the hub keeps beside it (`_stored_addresses`). Only
+The record that holds it is the one of the same token, else one of the same address and the same account ID, else one of
+the same address alone (`holding`): the members of a team share the account ID, each with an address of their own. The
+address alone does not say whose login it is when a side names no account ID, so it counts only while every record it
+finds names the same account ID, or none, and serves the same people; and where exactly one side names an account ID,
+only for a record that serves nobody else. The same holds while the account of any own record is not known, because that
+one may be the record of the login. Else none of them is written, and nobody gets a login their record did not hold: a
+login a person asked to store becomes a primary record, and one that is only kept up to date (`claude sync`) is not
+stored. A login that names no account ID, as every one of the first provider, still goes into the single record of its
+address, whomever that one serves, while the account of every own record is known. What is kept up to date goes on
+where the records of its own kind of login agree in their use: they hold the login of this address already. For the same
+reason a further record that opens and holds another kind of login does not hold it back from a released one of its own
+kind, whatever is known of that record's account; one that does not open, or holds the same kind without a known
+address, does (`unknown_accounts`).
+A record whose body names no address is known by the one the hub keeps beside it (`_stored_addresses`). Only
 the record in the state that was compared is written; when another write reached it meanwhile the caller compares again,
 `COMPARISONS` times at most.
 
@@ -23,19 +34,17 @@ import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 from dataclasses import replace as replaced
-from typing import Any
+from typing import Any, cast
 
 from agent_platform import subaddresses, sublist
 from agent_platform.account import Account
-from agent_platform.credentials import ReadFirst, Told, put_record, whom
+from agent_platform.credentials import FULL_LOGIN, ReadFirst, Told, lost_renewal, put_record, whom
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.quota.program_account import account_of
 
 COMPARISONS = 3
 """How often a login is compared with the own records while the one that holds it changes before the write."""
-FULL_LOGIN = "oauth_login"
-"""The kind of a login that renews itself."""
 
 
 def token_digest(token: str) -> str:
@@ -92,20 +101,20 @@ def _stored_addresses(account: Account, nameless: list[OwnLogin]) -> dict[str, s
     return found
 
 
-def own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
+def own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], list[str]]:
     """The user's own records of `kind` but the primary one, also those the hub does not list
-    (`subscriptions.own_records`), and whether the account of one of them is not known. `Moved` when one changed while
-    its stored address was read."""
+    (`subscriptions.own_records`), and the IDs of those that do not open. `Moved` when one changed while its stored
+    address was read."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
     found: list[OwnLogin] = []
-    unknown = False
+    closed: list[str] = []
     for record in subscriptions.own_records(account, (kind,)):
         if record.primary:
             continue
         body = record.body
         if body is None or record.seen is None:
-            unknown = True
+            closed.append(record.id)
             continue
         email, token, login_kind = subaddresses.body_address(kind, body), body.get("token"), body.get("kind")
         found.append(
@@ -126,19 +135,84 @@ def own_logins(account: Account, kind: str) -> tuple[list[OwnLogin], bool]:
     if nameless:
         stored = _stored_addresses(account, nameless)
         found = [replaced(item, address=item.address or stored.get(item.id)) for item in found]
-    return found, unknown or any(item.address is None for item in found)
+    return found, closed
 
 
-def holding(logins: list[OwnLogin], login: Mapping[str, Any], email: str | None) -> OwnLogin | None:
-    """The record that holds the token of `login`, else one of the address `email` whose login names no other account
-    ID: first one of the same kind of login, and a full login, which renews itself, only when no other is of that
-    account."""
-    digest, account, kind = token_digest(str(login["token"])), account_of(login), login.get("kind")
-    same = [item for item in logins if item.token == digest]
-    named = [item for item in logins if email and item.address is not None and item.address.lower() == email.lower()]
-    named = [item for item in named if None in (item.account, account) or item.account == account]
-    named.sort(key=lambda item: (item.kind != kind, item.kind == FULL_LOGIN))
-    return next(iter([*same, *named]), None)
+def unknown_accounts(logins: list[OwnLogin], closed: list[str], renews: str | None = None) -> list[str]:
+    """The IDs of the own records whose account is not known: those that do not open (`closed`) and those of which
+    nothing names the address. With `renews`, the kind of login that is kept up to date, one that opens and holds
+    another kind is not among them; one that names no kind is."""
+    nameless = [item for item in logins if item.address is None]
+    return [*closed, *(item.id for item in nameless if renews is None or item.kind in (None, renews))]
+
+
+def _audience(login: OwnLogin) -> tuple[bool, frozenset[str], bool]:
+    """Whom the record serves: the operator's pool, the organizations, the own sessions."""
+    use = cast(dict[str, Any], login.use)  # only the primary record shows none, and it is not among the own logins
+    return bool(use["pool"]), frozenset(use["orgs"]), use.get("own") is True
+
+
+def _released(login: OwnLogin) -> bool:
+    """Whether sessions of others may run on the record."""
+    pool, orgs, _own = _audience(login)
+    return pool or bool(orgs)
+
+
+def of_token(logins: list[OwnLogin], token: str) -> OwnLogin | None:
+    """The record that holds this very token."""
+    digest = token_digest(token)
+    return next((item for item in logins if item.token == digest), None)
+
+
+def _of_address(logins: list[OwnLogin], email: str | None) -> list[OwnLogin]:
+    return [item for item in logins if email and item.address is not None and item.address.lower() == email.lower()]
+
+
+def waiting(logins: list[OwnLogin], email: str | None, renews: str) -> list[str]:
+    """The IDs of the released records of the address `email` that hold the kind of login that is kept up to date: they
+    go stale while `holding` finds none that may take the login."""
+    return [item.id for item in _of_address(logins, email) if item.kind == renews and _released(item)]
+
+
+def holding(
+    logins: list[OwnLogin],
+    login: Mapping[str, Any],
+    email: str | None,
+    *,
+    closed: list[str],
+    renews: str | None = None,
+) -> tuple[OwnLogin | None, bool]:
+    """The record that holds the token of `login`, else one of the address `email` and of the account ID `login` names,
+    else one of that address alone, where one side or both name no account ID; and whether the address alone names
+    records of which none may take the login, because it leaves open whose it is and a write could give it to somebody
+    new (module docstring). `closed`: the own records that do not open (`own_logins`). `renews`: the kind of login the
+    caller keeps up to date unasked; of several records of one account ID, or none, with different uses those of this
+    kind decide alone, and one of this kind waits for no other kind of login of an unknown account
+    (`unknown_accounts`).
+
+    Of several the one of the same kind of login comes first, a full login, which renews itself, last, and among equal
+    ones the one that serves nobody else, so the order of the list never decides who gets the login."""
+    same = of_token(logins, str(login["token"]))
+    if same is not None:
+        return same, False
+    account, kind = account_of(login), login.get("kind")
+    named = _of_address(logins, email)
+    named.sort(key=lambda item: (item.kind != kind, item.kind == FULL_LOGIN, _released(item)))
+    exact = [item for item in named if account is not None and item.account == account]
+    if exact:
+        return exact[0], False
+    alone = [item for item in named if None in (item.account, account)]
+    if not alone:
+        return None, False
+    if renews is not None and len({item.account for item in alone}) == 1:
+        alone = [item for item in alone if item.kind == renews] or alone
+    if len({(item.account, _audience(item)) for item in alone}) != 1:
+        return None, True  # they may be of different accounts, or serve somebody else
+    found = alone[0]
+    one_side = (found.account is None) != (account is None)
+    # only a record that holds the kind kept up to date holds this login already: any other one waits for every account
+    unknown = unknown_accounts(logins, closed, renews if found.kind == renews else None)
+    return (None, True) if _released(found) and (one_side or unknown) else (found, False)
 
 
 def into(
@@ -147,7 +221,9 @@ def into(
     """Write `login` into the own record `held` of `kind` by its ID, with everything its owner set on it and nothing
     more: one that seals no use stays without, since a further record is released only by its owner's choice. None when
     the record is not in the state it was compared in any more, or gone: nothing is written then. `verified`: the
-    provider named the account of the login's address."""
+    provider named the account of the login's address. The answer names whom the record serves and that it held a login
+    that renewed itself (`credentials.lost_renewal`), by the body the last attempt replaced; so does the
+    `addresses_incomplete` of a login that is stored."""
     from agent_platform import subscriptions  # noqa: PLC0415 - it reads the modules that import this one
 
     # the address as the record names it, which this write leaves; for a record that names none the one the provider
@@ -156,9 +232,12 @@ def into(
     known = subaddresses.body_address(kind, dict(login))
     email = held.email or (known if verified else None) or held.address or known
     use: dict[str, Any] = {}
+    lost: dict[str, str] = {}
 
     def edit(body: dict[str, Any]) -> None:
         kept = {name: body[name] for name in subscriptions.KEPT if name in body}
+        lost.clear()
+        lost.update(lost_renewal(body))
         body.clear()
         body.update({**login, **kept})
         if "email" in login:  # else the token itself names the address
@@ -172,9 +251,11 @@ def into(
     except PlatformError as error:
         if error.code == "not_found" or error.fields.get("hub_error") in ("version_conflict", "not_found"):
             return None
-        subaddresses.add_stored(error, stored=True, email=email, use=use)
+        # its `next` stays the command that stores the addresses still due
+        said = {name: value for name, value in whom(held.id, use).items() if name != "next"}
+        subaddresses.add_stored(error, stored=True, email=email, **lost, **said)
         raise
-    return {"stored": True, **stored, "email": email, **whom(held.id, use)}
+    return {"stored": True, **stored, "email": email, **lost, **whom(held.id, use)}
 
 
 def store_token(
@@ -188,14 +269,15 @@ def store_token(
     the body this write sealed."""
     named = {} if account_ref is None else {"account_ref": account_ref}
     own: list[OwnLogin] = []
+    closed: list[str] = []
     # `first`: every comparison writes over the one record the first of them read
     fresh, told, first = uuid7(), Told(), ReadFirst()
 
     def guard(_new: Mapping[str, Any], record: object, _current: Mapping[str, Any] | None) -> None:
-        own[:] = [] if record is not None else own_logins(account, kind)[0]
+        own[:], closed[:] = ([], []) if record is not None else own_logins(account, kind)
 
     def fields() -> dict[str, Any]:
-        holder = holding(own, login, subaddresses.body_address(kind, login))
+        holder, _unclear = holding(own, login, subaddresses.body_address(kind, login), closed=closed)
         if holder is not None:
             raise Held(holder, verified)
         return dict(named)

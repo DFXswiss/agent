@@ -1659,6 +1659,9 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
 - The hub caps the scopes `task`, `session` and `browser`; the VM of one CI check (scope `ci`) keeps its cores,
   and this rule does not touch it or a login VM.
 - The test VM of one `test.run` (scope `run`) is not capped (§12.0b).
+- A VM the hub placed on a device (scope `placed`, §12.2d) is not capped there either: the session's device held it to
+  the cap of its own scope before it asked, and the hub's admission capped the start, so the test VM of a `test.run`
+  placed that way keeps its cores.
 - A `cpus` other than 1 of a work VM is refused with `vm_size_invalid` before any VM is used, by the guest
   (`agent_guest.vmsize`, the input schema `work_vm_cpus`).
 - The call of an older guest that names more is refused by the runner's cap (`params_invalid` of `workvm_exec` and
@@ -1914,7 +1917,7 @@ Example, two parts and their combination:
 ### 12.2d A work VM the hub placed on a device (rule E-92, ML-18)
 - The hub lists the work VMs it placed on a device in `work_placements` of its desired state (03-api.md, `POST /v1/device/work-placements/report`), only to a device that announces `work.placed`, as every runner does since contracts/changes/ML-18-ANNOUNCED.md.
   While the switch `work_vm_anywhere` is off the hub places none and the list is empty, so nothing else of this section runs.
-- The hub gives a device whose runner is below version 141 or unknown no placed work VM, neither a new one nor a resumed one, because such a runner may delete a disk the hub still keeps (`agent_hub.device.runner_version.KEPT_DISK_VERSION`).
+- The hub gives a device whose runner is below version 179 or unknown no placed work VM, neither a new one nor a resumed one (`agent_hub.device.runner_version.KEPT_DISK_VERSION`): a runner below 179 refuses a placed VM above one core while the one-core rule is on, also the test VM of a `test.run`, and one below 141 may delete a disk the hub still keeps.
   The sessions of such a device start their work VMs on it as with the switch off.
   A device that falls below it keeps the running and the stopped placements it has: they stay in its list, since a disk the list does not name is deleted, and a stopped one is resumed after the update.
   What has not started yet does not start on it any more, also when the device received or accepted it before.
@@ -1924,6 +1927,8 @@ Example, two parts and their combination:
   A device that is of the version again before such a request or report goes on with the start.
 - At the hint `work.call` the device joins the stream of the session's calls; when the hub refuses it `busy`, because the places of its socket are taken, it tries again every 2 s for as long as the session's end waits (60 s).
 - The device obtains the VM (scope `placed`, the hub's size, one physical check), reports `accepted`, serves the session's calls over the stream `calls` and reports `started`; a VM that does not fit is `refused` with its reason (`agent_runner.workvm.placed_target`).
+  The size is the hub's decision ([E-76](../KONZEPT.md#e-76), ADR-820), so the device judges no one-core rule of its own (§12.0a, §12.0b): the session's device holds an ordinary work VM to the cap before it asks, and the hub's admission caps the start.
+  The test VM of a `test.run` that the hub places this way (kind `work`, while `placed_test_runs` is off) keeps the cores of the class table, at most what the device gives a test VM (`Settings.largest`, the bound of §12.2 instead of the default limit of work VMs).
 - Every other failure of the device before it sent `started` is reported `refused` as well, so the hub leaves the device out for a while; when `started` got no answer the VM stops, its disk stays, and the next list decides.
 - The VM idles, stops and starts again at the next call like the device's own work VMs, by the time of the last call it served; stopped for the device's whole keep time it goes once the hub ended its placement (`ending` with the reason `idle`).
   A stopped VM answers a request for its job list with an empty list and stays stopped, also when the request came during its stop; that request is no use of it.

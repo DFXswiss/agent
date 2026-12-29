@@ -271,6 +271,27 @@ describe('the links of a task', () => {
     expect(screen.getByTestId('tasks.search.status')).toHaveTextContent('Searched every task.');
   });
 
+  it('starts a search that failed at a further page anew with "Try again"', async () => {
+    const { t, own } = await world();
+    const fourth = taskRow(t, { task_id: FOURTH, number: 40 }) as TaskRow;
+    let fail = true;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      if (!target.includes('before=')) return { tasks: [own], next_before: 'c1' };
+      if (fail) throw new HubError('unavailable', 503);
+      return { tasks: [fourth], next_before: null };
+    });
+    t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));
+    show(t, own);
+    fireEvent.click(await screen.findByTestId('task.links.open'));
+    fireEvent.change(screen.getByTestId('task.links.search'), { target: { value: '#40' } });
+    const retry = await screen.findByTestId('tasks.search.status.retry');
+    expect(screen.queryByTestId('task.links.candidate')).toBeNull();
+    fail = false;
+    fireEvent.click(retry);
+    expect(await screen.findByTestId('task.links.candidate')).toHaveAttribute('data-task', FOURTH);
+    expect(screen.queryByTestId('tasks.search.status.retry')).toBeNull();
+  });
+
   it('says why the hub refused a link: not found, invalid, or an ID of another link (then a new ID)', async () => {
     const { t, own } = await world();
     t.client.on(`GET /v1/tasks/${TASK}/links`, () => ({ links: [] }));

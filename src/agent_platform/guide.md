@@ -1176,7 +1176,7 @@ agent-platform monitor list                     # every monitor you read: a firs
                                                 # (total <n>: running, degraded, stale, paused, off), then one line
                                                 # each (state, interval, open hits);
                                                 # at most 100, a cut list says so (truncated true, a last line)
-agent-platform monitor list --state stale --limit 100 [--before <next_before>]  # one state, page by page
+agent-platform monitor list [--state stale] [--limit 100] [--before <next_before>]  # one state, page by page
 agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
 agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
 agent-platform task resume --task <task_id>     # the next run is ordered at once
@@ -1531,7 +1531,7 @@ A change counts with the next re-run.
 
 ```sh
 agent-platform repo release-branches show --org <org_id>             # the list, who set it and when
-agent-platform repo release-branches set --org <org_id> --branch <name>...   # org admins; the whole list, --branch per name; --none for an empty one
+agent-platform repo release-branches set --org <org_id> --branch main --branch staging   # org admins; the whole list, --branch per name; --none for an empty one
 ```
 
 **Whose pull requests the hub merges at once** (ADR-695, addendum of 2026-12-28) is a setting of the organization as well: one row per person, which counts only while that person is an active admin.
@@ -1940,7 +1940,15 @@ printf '%s' "$TOKEN" | agent-platform credentials set-subscription --family clau
                                              # false: it is not released for your user's own sessions; `next` says what
                                              # your user does. Without a login for the own sessions the token goes into
                                              # your user's own subscription of the same account, if there is one: the
-                                             # answer names that one, and its `use` stays as it is
+                                             # answer names that one, and its `use` stays as it is; when that leaves
+                                             # the own sessions out, `next` names the login that serves them first.
+                                             # When only the address matches and it is not clear whose login it is
+                                             # (several with different uses, a released one of an unknown account, or
+                                             # a released one while another subscription of your user does not open),
+                                             # none of them is changed: the token becomes the login of the own sessions.
+                                             # `replaced` `oauth_login`: the token took the place of a login that
+                                             # renewed itself, which this subscription does not do any more: tell your
+                                             # user; a new login on a device renews itself again
 printf '%s' "$PASSWORD" | agent-platform credentials set-mailbox --imap-host imap.example.com --imap-user me --email me@example.com
 agent-platform credentials check --kind claude_subscription      # the device tests it; repeat with --request <id>
 agent-platform credentials delete --kind mailbox
@@ -1950,6 +1958,10 @@ printf '%s' "$KEY" | agent-platform credentials provider set --kind google_api_k
 agent-platform credentials provider check --kind google_api_key     # the central executor tests it; --request <id>
 agent-platform credentials provider remove --kind google_api_key    # also a kept row of openai_api_key
 agent-platform claude sync                                       # store the local Claude login again (own account only)
+                                             # `own_unreadable`: nothing was stored, because the subscriptions in
+                                             # `unknown` may hold this login. While `waiting` names a released one, its
+                                             # login goes stale: log each of `unknown` in again (`subscriptions login
+                                             # --id <id>`) or let your user remove it; `claude connect` does not renew it
 agent-platform claude watch [--interval 300]                     # sync in a loop (the service runs this)
 agent-platform claude service remove                             # stop the background sync
 agent-platform claude login --email me@example.com               # Claude login through a device; then
@@ -2684,7 +2696,8 @@ agent-platform subscriptions check --request <request_id> --out frame.jpg   # a 
 agent-platform subscriptions check --request <request_id> --click 0.31,0.52   # the person's click (signed as the user; never a model)
 agent-platform subscriptions check --request <request_id> --relay   # give the automation up: link and code instead
 agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for humans opens its screen in your user's VNC viewer by itself
-agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --session <session_id>, --login <request_id>, --mac <session_id>
+agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
+agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider
@@ -2757,7 +2770,7 @@ agent-platform confirmations decline --id <confirmation_id>      # decline one; 
 agent-platform platform invite [--expires-hours 72]              # a platform invitation (inviters; anybody when open); the hub sets expires_at
 agent-platform platform settings                                 # switches, organizations using the shared pool of DFX, your roles
 agent-platform platform fleet                                    # every device and VM (platform admins), no names
-agent-platform platform fleet-series --range 24h                 # the platform's load and work per step (platform admins)
+agent-platform platform fleet-series --range 24h [--device <id>] # the platform's load and work per step (platform admins)
 agent-platform platform fleet-series --range 7d --device <id>    # one device's CPU, memory, disk and load per step
 agent-platform platform list
 agent-platform platform revoke --id=<invite_id>                  # "=": an ID may start with "-"

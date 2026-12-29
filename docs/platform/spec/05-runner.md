@@ -604,6 +604,7 @@ Steps (each idempotent):
   advances only on `acked_through`.
   A push of the loop writes once: `pushed_origin_seq` is stored in the transaction that seals the next batch, at most
   one interval after the answer, and the batch is taken after the wait of the interval, not before it as well.
+  An answer that needs a new item (a session's state after a refusal, below) is stored at once, `pushed_origin_seq` and the new items in one transaction.
   A runner that ends in between sends the items again (`replayed`).
   `409 origin_seq_gap` → resend from `detail.expected`; when `expected` lies below
   the stored items (they were pruned, the hub was restored from an older export) the runner confirms the hub's
@@ -637,9 +638,16 @@ Steps (each idempotent):
   `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
   session), which the hub takes from every state that has not begun to end.
   Like every transition it names null for `model_id` and `agent_version` only to a hub that takes it (`transition_resets`, §6).
-  A refused transition or report that named such a null is answered without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
-  While it still names the session's current state, the same body goes again without the null fields and without an added `resync`, also for a session that ended here: nothing else would report its `stopped` or `failed` again.
-  When the session has moved on, its full current state goes instead.
+  A refusal that names the hub's `state` comes from its state machine, so that hub reads null and the report keeps it.
+  A transition or report with such a null that was refused with `request_invalid` and without a `state` is followed by one without the null, whatever the newest device state says, because a hub that was rolled back refuses it before the device learns of it.
+  The same follows one that is answered `replayed`: the answer that got lost may have been that refusal.
+  A `stopped` or `failed` goes again as the same body without the null fields and without `resync`, since nothing else would report it again; a hub that had taken it is told the state it has, which changes nothing.
+  The `stopping` of a session cut for a move (`cut`, ADR-631) goes again in the same way.
+  For a live session the full current state goes; while the reported transition still names that state, its time, reason and wait stay as reported.
+  The hub takes such a wait only while its own did not change after that time (`session.wait_at`), so a repeated report never brings back a wait the hub changed or cleared since.
+  Model, access and version are always the present ones of the session and its golden image, never those of the refused transition when the session knows them.
+  A model or version the session no longer has is left out for a hub that takes no null, so a reset that an older hub refused stays visible there until the session's next real change of state.
+  A live state without a null whose refusal is lost and that is sent again is answered `replayed` and followed by nothing: the hub keeps its state until the session's next change of state.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
@@ -4124,6 +4132,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   current record decides: still the replaced refresh token, or the mark `relogin` that directly replaced the renewed version → merged into it; else dropped, `renewal.follows`).
   The row is dropped as well when the provider kept the refresh token and the record was renewed again since: it holds the row's refresh token, an access token that is not the replaced one, and a later `expires_at` (`renewal.outdated`, both programs).
   An equal, missing or unreadable expiry proves nothing, so the row is then written.
+  An answer that names more than 32 scopes, the limit of the contract and of the login, gives no scopes: the record keeps its own, and the new tokens are stored all the same.
   A refused login uses up one refresh token at most: once the renewed login is refused as well, no further `401` renews it until the usage endpoint took its token again or 24 h passed (`renewal.REFUSED_AGAIN_S`; §10.6a), and a `403` never renews.
   Meanwhile the record is read every 900 s and reported with its need; a renewal for a `401` that failed for a passing reason is tried with the next refused reading.
   Right before the request the device claims the renewal at the hub (`quota/claims.py`, `POST /v1/device/renewal-claims`, 03-api.md §6.1), for the version it opened; the OpenAI renewer does the same, for primary and further records alike.
@@ -4196,7 +4205,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   No item judged of the former login is sent once the next one is cached, also in only one of the two places a primary record is kept in (`credentials/subscriptions.py`, `stands`).
   This holds as well once the next one has left that place again (`cache.superseded`).
   One rule tells the newer of two logins of a record in every place (`cache.later`): the higher version, unless the lower one was signed later; at the same version the one signed later.
-  A login is no longer the present one (`cache.superseded`) when a generation began after it was signed, or when a login of its version or a higher one, in either place or gone from one, is the later one.
+  A login is no longer the present one (`cache.superseded`) when a generation began after it was signed, when one of the two places holds a higher version of the present generation, whatever clock signed it, or when a login of its version or a higher one, in either place or gone from one, is the later one.
+  Such a login serves nobody, neither its owner nor through a release: the record is read anew, and it is unreadable while the hub still answers a former login (`cache.opened_copy`, `subscriptions.present`).
   A lower version alone does not say so, because the clocks of two authors may differ.
   The comparison and the item are one transaction under the lock of the record that every change of the two places takes first (`cache.lock_record`), so no login enters an empty place in between.
   A device that missed the removal holds the former login at a higher version.
@@ -4219,12 +4229,16 @@ An entry under `models` opens no access: Codex's models are listed there with th
   Version 1 of a record whose login it knows stores a deleted record again: it signs at least one millisecond after the latest login it knows, because an equal time begins no generation at any reader.
   A version it writes over a former one the hub serves takes the place of a login with the same or a higher number, so it is signed at least one millisecond after that one as well (`Known.binding`).
   Every version between the two that the hub serves again is then told as a former one, for example one from before a release was withdrawn.
-  Once the login written over was itself signed after a login that left both places, that one binds no later write (`Known.replaced`).
+  Once the very login written over, told by its signature, was itself signed after a login that left both places, that one binds no later write (`Known.replaced`).
+  Another login of the same version proves nothing: a renewal that still waits may have been made of one from before the withdrawal.
   No version this device signs releases more than the newest login it knows at that version or above, in either place or gone from one (`cache.narrowed`), whoever writes: a login, a renewal, a mark or a new seal.
   Without a copy of that login only the permission for the owner's own sessions stays.
+  The same is asked again right before every request of a write, a repeated one as well (`cache.checked`): when a withdrawal or a reset was read since the write was sealed, it is not sent, and the writer reads the record again and seals anew, as after a `version_conflict`.
+  A primary record of the second program that is read by its ID is cached under its owner, except where this device learnt of the owner's record or its deletion after that read began (`subscriptions._as_primary`, `cache.settled`).
+  The locks of the reads by an ID are never those of an owner (`cache._record_lock`), so no record holds a read up by an ID it was given.
   Where only one of the two names no use, a primary record that serves its owner without one (`model.operator.serves_owner`) allows the own sessions and nothing else, and any other record allows nothing.
   Such a write begins no generation on this device (`cache._stands_in`): it takes the place of the newer logins in both caches, so it serves and is measured at once, and the newer login is taken again when the hub returns to it at a version above the write.
-  Only logins the device knew right before the write give way (`cache.before_write`): one that arrived while the write ran may be another device's later one and stays, whatever its clock says; the owner is read again.
+  Only logins the device knew right before the write give way (`cache.before_write`): one that arrived while the write ran may be another device's later one and stays, whatever its clock says; the owner is read again, and until then the written lower version serves nobody.
   The last login that gave way stays in mind (`cache.note_gone`).
   Where the hub was back by exactly one version, the newer login has the version of the write and was signed before it, so it stays refused until its next version.
   Other devices that hold the newer login take the write when it was signed later than that one, else once its version is higher.
@@ -4239,7 +4253,7 @@ An entry under `models` opens no access: Codex's models are listed there with th
   Over a former version of a further record that was not refused, because only the owner's copy knows the newer login, a login a person asks for keeps words by the same rule (`credentials/subscriptions.py`, `_kept`).
   Whether a record serves anybody but its owner is judged on no login this device knows a newer one of (`subscriptions.present`, `model.operator._shared_entry`): the copy is read anew, and a former one releases nothing.
   No session of an organization opens such a login either (`credentials/program_records.py`, `_open`).
-  The owner's own sessions stay on the copy under the owner, so a valid login whose author's clock is behind never stops them.
+  The owner's own sessions run on the copy under the owner by the same rule (`cache.opened_copy`), also when it is read for the first time: a lower version than the one held by its ID gives them no login until the hub answers the newer one.
   When the clock of the author that signed the reset was ahead, a next version from an author with a right clock is refused as long as it names a time before the start; the device uses the login it holds until a later write.
   A reset of which the device reads only a version higher than the one it held looks like an ordinary write: it begins no generation, and the device knows of no reset then.
   The list of an owner names versions alone, so after a change notice of the hub the device reads every listed record of that owner once, also at the version it holds (`subscriptions.noticed`, `cache.owed`).
@@ -4294,6 +4308,8 @@ Every runner of this release announces the features `central.requests` and
 `central.measurement`, and that it takes a handed-over renewal of a ChatGPT login too, `central.program_renewal` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
 Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
+It also holds `central.renewal_freshness`: before a pending renewal of either kind is written into a record that changed meanwhile, the runner checks that the record holds no newer access token of the same refresh token (`quota.renewal.outdated`), and such a renewal ends as `superseded`.
+The hub gives a renewal it opened again only to an executor that announced it.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 

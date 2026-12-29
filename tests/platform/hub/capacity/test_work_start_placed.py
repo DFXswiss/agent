@@ -38,11 +38,13 @@ from agent_hub.features import WORK_VM_ANYWHERE, WORK_VM_ONE_CORE_ALL, Switches
 from agent_hub.http import timing
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import diskroom, occupancy
+from agent_hub.sessions import work_cap
 from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.vm_size import memory_mib
 from agent_hub.workplace import store as work
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
+from tests.platform.hub.capacity.test_run_placement import operation
 from tests.platform.hub.capacity.test_work_start import PATH, waits
 from tests.platform.hub.capacity.test_work_start_disk import (
     NEW_MINI,
@@ -71,13 +73,21 @@ GIB = 1024
 FULL = {**ROOM, disk.ROOM: 0, disk.RECLAIM: 0, disk.MAX: 60 * GIB}
 """The session's device of #4234 (the scene of #1776): two work VMs of 50 GiB took its quota; no work VM fits now."""
 ROOMY = {**ROOM, disk.ROOM: 150 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
+CAPPED = "capped"
+"""The parameter of `switches` for the state #4319 brings to `stg` and `prd`: `work_vm_anywhere` and both switches of
+the one-core rule on."""
+BEFORE_REPAIR = KEPT_DISK_VERSION - 1
+"""A runner of before #4329, whose target refused every placed VM above one core as a session's ordinary one: below
+`KEPT_DISK_VERSION`, so the hub places nothing on it or for it."""
 
 
 @pytest.fixture
 def switches(request: pytest.FixtureRequest) -> Switches | None:
     """Every feature on but the one-core rule of every work VM (the suite's conftest), `work_vm_anywhere` on; a test
-    parametrized with `switches` True runs with it off."""
+    parametrized with `switches` True runs with it off, one parametrized with `CAPPED` with every feature on."""
     off = getattr(request, "param", False)
+    if off == CAPPED:
+        return feature_switches.without()
     return feature_switches.without(WORK_VM_ONE_CORE_ALL, *([WORK_VM_ANYWHERE] if off else []))
 
 
@@ -128,8 +138,16 @@ def placements(scene: Moves, session: str) -> list[tuple[Any, ...]]:
     )
 
 
-def poll(scene: Moves, session: str, ticket: int = 1, *, device: Actor | None = None, action: str = "poll") -> Any:
-    return scene.fleet.client(device or scene.short).post(PATH, json=sized(session, ticket, 1, action=action)).json()
+def poll(
+    scene: Moves,
+    session: str,
+    ticket: int = 1,
+    *,
+    device: Actor | None = None,
+    action: str = "poll",
+    cpus: int = 1,
+) -> Any:
+    return scene.fleet.client(device or scene.short).post(PATH, json=sized(session, ticket, cpus, action=action)).json()
 
 
 def report(scene: Moves, device: Actor, placement: str, event: str, reason: str | None = None) -> Any:
@@ -354,16 +372,17 @@ def test_no_target_without_the_feature(scene: Moves) -> None:
     ]
 
 
-@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("version", [KEPT_DISK_VERSION - 1, None])
 def test_an_old_runner_gets_no_placed_work_vm(scene: Moves, version: int | None) -> None:
     """`B` runs a runner that may delete a kept disk, or one of an unknown version: with room it is no target, and the
-    full caller's start waits with the reason of the devices that are left. From version 141 on it is placed there."""
+    full caller's start waits with the reason of the devices that are left. From `KEPT_DISK_VERSION` on it is placed
+    there."""
     _, session = scene.task(state="working")
     runs(scene, scene.room, version)
     scene.desk.online(scene.short, FULL)
     assert waits(poll(scene, session)) == ("waiting", starts.DISK)
     assert placements(scene, session) == []
-    runs(scene, scene.room, 141)
+    runs(scene, scene.room, KEPT_DISK_VERSION)
     scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
     scene.desk.online(scene.short, FULL)
     scene.desk.online(scene.room, ROOMY)
@@ -371,7 +390,7 @@ def test_an_old_runner_gets_no_placed_work_vm(scene: Moves, version: int | None)
     assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
 
 
-@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("version", [KEPT_DISK_VERSION - 1, None])
 def test_a_session_on_an_old_runner_starts_its_work_vm_there(scene: Moves, version: int | None) -> None:
     """`A` runs the old runner and no other device is online: its start is granted on `A` as with the switch off, and
     nothing is placed (a runner that takes part gets `placed` on `A` instead)."""
@@ -386,11 +405,66 @@ def test_a_session_on_an_old_runner_moves_to_a_less_occupied_device(scene: Moves
     """`A` runs the old runner and carries more work than `B`: the hub asks the session to move to `B`, as with the
     switch off, and places nothing."""
     _, session = scene.task(state="working")
-    runs(scene, scene.short, 140)
+    runs(scene, scene.short, KEPT_DISK_VERSION - 1)
     busy(scene, scene.short, 1)
     assert poll(scene, session) == {"state": "moving"}
     assert scene.mark(session).target == scene.room.id
     assert placements(scene, session) == []
+
+
+def cores(scene: Moves, session: str) -> list[tuple[Any, ...]]:
+    return scene.desk.rows(
+        "SELECT target::text, cpus FROM hub.work_placement WHERE session_id = %s ORDER BY created_at, id", session
+    )
+
+
+@pytest.mark.parametrize("switches", [CAPPED], indirect=True)
+def test_a_larger_test_vm_is_placed_and_an_ordinary_larger_work_vm_nowhere(scene: Moves) -> None:
+    """The state of `stg` and `prd` with #4319 (13-work-vm.md sections 12.0b and 12.2d): an ordinary work start above
+    one core is refused with the rule and placed nowhere; the test VM of a running `test.run` of the same size is
+    placed with its cores, which its target takes since #4329."""
+    _, session = scene.task(state="working")
+    scene.desk.online(scene.short, FULL)
+    assert poll(scene, session, cpus=4) == work_cap.start_refused(4, 1)
+    assert placements(scene, session) == []
+    operation(scene, session)
+    answer = poll(scene, session, 2, cpus=4)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    assert cores(scene, session) == [(scene.room.id, 4)]
+
+
+@pytest.mark.parametrize("switches", [CAPPED], indirect=True)
+@pytest.mark.parametrize("version", [BEFORE_REPAIR, None])
+def test_a_runner_before_the_repair_starts_its_larger_test_vm_on_its_own_device(
+    scene: Moves, version: int | None
+) -> None:
+    """`A` runs a runner whose target refused a placed VM above one core: the test VM of its `test.run` keeps today's
+    local path, granted on `A`, and nothing is placed - also not on `A` itself, which would refuse it."""
+    _, session = scene.task(state="working")
+    operation(scene, session)
+    runs(scene, scene.short, version)
+    scene.desk.offline(scene.room)
+    assert poll(scene, session, cpus=4) == {"state": "grant"}
+    assert placements(scene, session) == []
+
+
+@pytest.mark.parametrize("switches", [CAPPED], indirect=True)
+def test_a_target_before_the_repair_gets_no_larger_test_vm(scene: Moves) -> None:
+    """`B` runs a runner that would refuse the test VM: with room it is no target, and the full caller's start waits;
+    once `B` runs `KEPT_DISK_VERSION` the test VM is placed there with its cores."""
+    _, session = scene.task(state="working")
+    operation(scene, session)
+    runs(scene, scene.room, BEFORE_REPAIR)
+    scene.desk.online(scene.short, FULL)
+    assert waits(poll(scene, session, cpus=4)) == ("waiting", starts.DISK)
+    assert placements(scene, session) == []
+    runs(scene, scene.room, KEPT_DISK_VERSION)
+    scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
+    scene.desk.online(scene.short, FULL)
+    scene.desk.online(scene.room, ROOMY)
+    answer = poll(scene, session, cpus=4)
+    assert (answer["state"], answer["device_id"]) == ("placed", scene.room.id)
+    assert cores(scene, session) == [(scene.room.id, 4)]
 
 
 def listed(scene: Moves, device: Actor) -> list[tuple[str, str]]:
@@ -399,7 +473,7 @@ def listed(scene: Moves, device: Actor) -> list[tuple[str, str]]:
     return [(item["placement_id"], item["state"]) for item in orders]
 
 
-@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("version", [KEPT_DISK_VERSION - 1, None])
 def test_a_device_whose_runner_is_rolled_back_keeps_the_running_vm_it_has(scene: Moves, version: int | None) -> None:
     """`B` falls below the version while it holds a running VM and a start not begun: the running one stays in its list,
     since a disk the list does not name is deleted, and its reports count; the other start and a new one go to it no
@@ -436,7 +510,7 @@ def begun_on_room(scene: Moves, state: str) -> tuple[str, str, Actor]:
     return session, str(first["placement_id"]), third
 
 
-@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("version", [KEPT_DISK_VERSION - 1, None])
 @pytest.mark.parametrize("state", ["placed", "accepted"])
 def test_a_start_not_begun_leaves_a_device_that_is_rolled_back(scene: Moves, state: str, version: int | None) -> None:
     """`B` falls below the version before it receives the start, or after it accepted it: its list names the start no
@@ -454,14 +528,15 @@ def test_a_start_not_begun_leaves_a_device_that_is_rolled_back(scene: Moves, sta
     assert placements(scene, session) == [withdrawn, (third.id, "placed", None)]
 
 
-@pytest.mark.parametrize("version", [140, None])
+@pytest.mark.parametrize("version", [KEPT_DISK_VERSION - 1, None])
 @pytest.mark.parametrize("event", ["accepted", "alive", "started", "stopped", "ending"])
 @pytest.mark.parametrize("state", ["placed", "accepted"])
 def test_a_late_report_of_a_device_that_is_rolled_back_starts_nothing(
     scene: Moves, state: str, event: str, version: int | None
 ) -> None:
-    """`B` received the start at 141 and falls below the version before its report, also of a VM that booted: the answer
-    is `cancelled`, so `B` deletes that VM, the ticket is open again with no target, and the start goes to `C` once."""
+    """`B` received the start at `KEPT_DISK_VERSION` and falls below it before its report, also of a VM that booted: the
+    answer is `cancelled`, so `B` deletes that VM, the ticket is open again with no target, and the start goes to `C`
+    once."""
     session, placement, third = begun_on_room(scene, state)
     runs(scene, scene.room, version)
     assert report(scene, scene.room, placement, event).json() == {"state": "cancelled"}
@@ -477,7 +552,7 @@ def test_a_held_ticket_never_answers_the_start_of_a_device_that_is_rolled_back(s
     """Another transaction holds the ticket's row, so this poll can withdraw nothing: it is told to wait instead of the
     placement on `B`, and the hub's worker places the start on `C`."""
     session, _placement, third = begun_on_room(scene, "placed")
-    runs(scene, scene.room, 140)
+    runs(scene, scene.room, KEPT_DISK_VERSION - 1)
     scene.desk.hub.clock.advance(int(starts.RETRY.total_seconds()) + 1)
     with scene.desk.hub.pool.connection() as writer, writer.transaction():
         writer.execute("SELECT 1 FROM hub.work_start WHERE session_id = %s FOR UPDATE", (session,))
@@ -492,7 +567,7 @@ def test_a_held_ticket_never_answers_the_start_of_a_device_that_is_rolled_back(s
 def test_the_end_a_rolled_back_device_reports_itself_counts(scene: Moves, event: str) -> None:
     """`B` gave the start up by itself: its own word is kept, not the withdrawal, and the start goes to `C`."""
     session, placement, third = begun_on_room(scene, "placed")
-    runs(scene, scene.room, 140)
+    runs(scene, scene.room, KEPT_DISK_VERSION - 1)
     assert report(scene, scene.room, placement, event, "no_room").json() == {"state": event}
     assert poll(scene, session)["device_id"] == third.id
     assert placements(scene, session)[0] == (scene.room.id, event, "no_room")
@@ -502,9 +577,9 @@ def test_the_end_a_rolled_back_device_reports_itself_counts(scene: Moves, event:
 def test_a_device_updated_again_before_anyone_asked_goes_on_with_the_start(scene: Moves, state: str) -> None:
     """Nothing but `B`'s list was read while it was below the version, and that read writes nothing."""
     session, placement, _third = begun_on_room(scene, state)
-    runs(scene, scene.room, 140)
+    runs(scene, scene.room, KEPT_DISK_VERSION - 1)
     assert listed(scene, scene.room) == []
-    runs(scene, scene.room, 141)
+    runs(scene, scene.room, KEPT_DISK_VERSION)
     assert listed(scene, scene.room) == [(placement, state)]
     assert poll(scene, session)["placement_id"] == placement
     assert report(scene, scene.room, placement, "accepted").json() == {"state": "accepted"}
@@ -516,9 +591,9 @@ def test_a_device_updated_again_after_the_withdrawal_takes_the_start_at_once(sce
     """The withdrawal is no refusal: `B`, of the version again, is not held back and gets a placement of its own, while
     the old one stays over."""
     session, placement, _third = begun_on_room(scene, "accepted")
-    runs(scene, scene.room, 140)
+    runs(scene, scene.room, KEPT_DISK_VERSION - 1)
     assert report(scene, scene.room, placement, "started").json() == {"state": "cancelled"}
-    runs(scene, scene.room, 141)
+    runs(scene, scene.room, KEPT_DISK_VERSION)
     again = poll(scene, session)
     assert (again["state"], again["device_id"]) == ("placed", scene.room.id)
     assert again["placement_id"] != placement

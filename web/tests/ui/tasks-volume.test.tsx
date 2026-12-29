@@ -10,11 +10,12 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { PAGE_SIZE } from '../../src/core/tasks/list';
+import { loadOverview } from '../../src/core/tasks/overview';
 import type { TaskRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { sameTitle, selectRowInfo } from '../../src/ui/screens/tasks/hooks';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
-import { SCAN_PAGES } from '../../src/ui/screens/tasks/scan';
+import { SCAN_PAGES, SCAN_PAUSE_MS, scanPages } from '../../src/ui/screens/tasks/scan';
 import { sameTaskItem, type TaskItemData } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskListAllScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { LIST_MAX_ROWS, ScanStatus } from '../../src/ui/screens/tasks/TaskTable';
@@ -221,6 +222,36 @@ describe('bounded title search', () => {
     expect(await screen.findByTestId('tasks.error')).toBeInTheDocument();
     expect(pages(t)).toBe(1);
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();
+  });
+
+  it('goes on by itself with one page after each pause where the list has no end to scroll to', async () => {
+    const t = await taskWorld();
+    const further = SCAN_PAGES + 2;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) => {
+      const page = Number(before(target) ?? 0);
+      return { tasks: rowsOf(t, page, 1), next_before: page < further ? String(page + 1) : null };
+    });
+    const query = { org: t.org, wgs: [t.wg], state: null, search: 'no such title' };
+    await loadOverview(t.context, query.wgs, query.state);
+    vi.useFakeTimers();
+    try {
+      const search = scanPages(t.context, query, PAGE_SIZE, () => false, undefined, true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(pages(t)).toBe(SCAN_PAGES);
+      // nothing is read before the pause is over, then one page for each pause
+      await vi.advanceTimersByTimeAsync(SCAN_PAUSE_MS - 1);
+      expect(pages(t)).toBe(SCAN_PAGES);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(pages(t)).toBe(SCAN_PAGES + 1);
+      await vi.advanceTimersByTimeAsync(SCAN_PAUSE_MS);
+      expect(pages(t)).toBe(further);
+      // the last page is read: the search ends
+      await vi.advanceTimersByTimeAsync(SCAN_PAUSE_MS);
+      await search;
+      expect(pages(t)).toBe(further);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('names the total when the hub says it, that every task was searched, and a failure with "Try again"', () => {

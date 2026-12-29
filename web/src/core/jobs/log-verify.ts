@@ -90,12 +90,15 @@ export function refreshPlatform(
 async function refreshPlatformNow(context: JobContext, generation: number): Promise<VerifiedPlatformLog | null> {
   const { store, persist } = context;
   const current = store.getState().orgs.platform;
+  // the stored head is taken before the read: one another tab stores while the answer is on its way may be newer than
+  // the answer, which is no rollback
+  let stored: Head | null = null;
+  if (current === null) stored = await persist.loadPlatformHead();
   const read = await fetchLog(context, '/v1/platform/log', current === null ? null : current.state.seq);
   if (current !== null && read.entries.length === 0) {
     requireHead({ seq: current.state.seq, hash: current.state.head }, read.head, 'log_rollback');
     return current;
   }
-  const stored = await persist.loadPlatformHead();
   if (current === null && read.entries.length === 0) {
     if (stored !== null) fail('log_rollback');
     return null;
@@ -106,10 +109,19 @@ async function refreshPlatformNow(context: JobContext, generation: number): Prom
   else verified = await appendPlatform(current, read.entries, context.rootKey);
   const head = { seq: verified.state.seq, hash: verified.state.head };
   requireHead(head, read.head, 'log_chain');
+  await requireExtends(await persist.loadPlatformHead(), head, verified.entries);
   if (store.generation !== generation) return verified;
   setPlatform(store, verified);
   await persist.savePlatformHead(head);
   return verified;
+}
+
+/**
+ * A stored head must not go back (L9 across tabs): one at or below the new head must lie on the new log
+ * (`log_rollback`); one beyond it (another tab verified more) is kept by the save itself (`core/persist`).
+ */
+async function requireExtends(stored: Head | null, head: Head, entries: readonly unknown[]): Promise<void> {
+  if (stored === null || stored.seq <= head.seq) await checkExtends(stored, entries);
 }
 
 /** The founder for a first verification: the stored pin, or the key of `genesis` (checked by `anchor`). */
@@ -165,17 +177,6 @@ async function verifyOrg(
 }
 
 /**
- * The stored pin must not go back (L9 across tabs): a pin at or below the new head must lie on it (`log_rollback`);
- * a pin beyond it (another tab verified more) is kept. Returns whether the new head may be stored.
- */
-async function pinMayAdvance(context: JobContext, org: string, log: VerifiedLog): Promise<boolean> {
-  const stored = (await context.persist.loadPinned(org))?.head ?? null;
-  if (stored !== null && stored.seq > log.head.seq) return false;
-  await checkExtends(stored, log.entries);
-  return true;
-}
-
-/**
  * Runs the verification of one org; refusals block the org (with the evidence) and are rethrown. Writes nothing if
  * the store was reset (sign-out) since `generation`.
  */
@@ -190,10 +191,9 @@ export async function verifyOrgLog(
   const platformBefore = store.getState().orgs.platform;
   const evidence: Evidence = { served: null };
   let log: VerifiedLog;
-  let advance: boolean;
   try {
     log = await verifyOrg(context, org, await refreshPlatform(context, generation), evidence);
-    advance = await pinMayAdvance(context, org, log);
+    await requireExtends((await persist.loadPinned(org))?.head ?? null, log.head, log.entries);
   } catch (error) {
     if (error instanceof CryptoError && store.generation === generation) {
       blockOrg(store, org, { code: error.code, stored: before, served: evidence.served, lh: null });
@@ -207,7 +207,7 @@ export async function verifyOrgLog(
     return;
   }
   setLog(store, org, log);
-  if (advance) await persist.savePinned(org, { founder: log.state.founder, head: log.head });
+  await persist.savePinned(org, { founder: log.state.founder, head: log.head });
   context.changed?.(org);
 }
 

@@ -5,6 +5,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putEvents } from '../../../src/core/store/slices/events';
+import { setPage } from '../../../src/core/store/slices/pages';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { ConsumptionMachinesScreen, ConsumptionSessionsScreen } from '../../../src/ui/screens/task/ConsumptionScreen';
 import { consumptionBody } from '../../core/consumption/world';
@@ -58,6 +59,10 @@ const show = (t: World, list: 'sessions' | 'machines') =>
     `/o/${t.org}/t/${TASK}/consumption/${list}`,
   );
 
+/** The live channel connects again: what was missed is read. */
+const reconnect = (t: World) =>
+  act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+
 describe('the full list of the sessions of a task with their consumption', () => {
   const PATH = `${CONSUMPTION}/sessions`;
   const PAGE = 'task.consumption.sessions.page';
@@ -91,6 +96,27 @@ describe('the full list of the sessions of a task with their consumption', () =>
       'before=c1&limit=100',
       'before=c1&limit=100',
     ]);
+  });
+
+  it('keeps the rows beside a failed read after a reconnect and reads the list again from its start', async () => {
+    const t = await world();
+    let fail = false;
+    t.client.on(PATH, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { sessions: [session('s0000001')], next_before: 'c1', total: 12 };
+    });
+    show(t, 'sessions');
+    expect(await screen.findAllByTestId('consumption.session')).toHaveLength(1);
+    fail = true;
+    reconnect(t);
+    const failed = await screen.findByTestId(`${PAGE}.more-failed`);
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getAllByTestId('consumption.session')).toHaveLength(1);
+    fail = false;
+    const asked = t.client.of(PATH).length;
+    fireEvent.click(within(failed).getByTestId(`${PAGE}.more-failed.retry`));
+    await waitFor(() => expect(screen.queryByTestId(`${PAGE}.more-failed`)).toBeNull());
+    expect(t.client.of(PATH)[asked]!.target.split('?')[1]).toBe('limit=100');
   });
 
   it('says a failed first read instead of the list, then that the task has no sessions', async () => {
@@ -162,6 +188,55 @@ describe('the full list of the work VMs and test runs of a task', () => {
     show(t, 'machines');
     await waitFor(() => expect(screen.getByTestId(`${PAGE}.runs`)).toHaveTextContent('could not be read'));
     expect(screen.getByTestId('consumption.workvm')).toBeVisible();
+  });
+
+  it('keeps the work VMs beside a failed read after a reconnect and reads them again', async () => {
+    const t = await world();
+    let fail = false;
+    t.client.on(PATH, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { workvms: body.workvms, next_before: null, total: 1 };
+    });
+    show(t, 'machines');
+    await screen.findByTestId('consumption.workvm');
+    fail = true;
+    reconnect(t);
+    const failed = await screen.findByTestId(`${PAGE}.more-failed`);
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.getByTestId('consumption.workvm')).toBeVisible();
+    fail = false;
+    fireEvent.click(within(failed).getByTestId(`${PAGE}.more-failed.retry`));
+    await waitFor(() => expect(screen.queryByTestId(`${PAGE}.more-failed`)).toBeNull());
+    expect(screen.getByTestId('consumption.workvm')).toBeVisible();
+  });
+
+  it('says that older test runs are missing: beyond the pages it reads, and dropped by the event store', async () => {
+    const t = await world();
+    // every page of the hub has an older one
+    let next = 5000;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      next -= 1;
+      return { events: [], next_after: null, next_before: next, head: 5000 };
+    });
+    t.client.on(PATH, () => ({ workvms: body.workvms, next_before: null, total: 1 }));
+    const page = show(t, 'machines');
+    expect(await screen.findByTestId('consumption.machines-cut')).toBeVisible();
+    expect(screen.queryByTestId('consumption.machines-evicted')).toBeNull();
+    page.view.unmount();
+    // the task has few test runs, but the bounded event store dropped one of them while the page was open
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({
+      events: [],
+      next_after: null,
+      next_before: null,
+      head: 5000,
+    }));
+    show(t, 'machines');
+    await screen.findByTestId('consumption.workvm');
+    await waitFor(() => expect(screen.queryByTestId(`${PAGE}.runs`)).toBeNull());
+    expect(screen.queryByTestId('consumption.machines-evicted')).toBeNull();
+    act(() => setPage(t.store, `consumption ${t.wg} ${TASK}`, { before: 30 }));
+    expect(await screen.findByTestId('consumption.machines-evicted')).toBeVisible();
+    expect(screen.queryByTestId('consumption.machines-cut')).toBeNull();
   });
 
   it('says that there is neither', async () => {

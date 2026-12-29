@@ -18,6 +18,7 @@ import { POLL_MS } from '../../src/ui/screens/connect/ConnectScreen';
 import { forgetFragment } from '../../src/ui/screens/invite/fragment';
 import { FakeAuthenticator } from '../core/account/authenticator';
 import { HubFailure, ORIGIN, SimHub } from '../core/account/hub';
+import { answerOf } from '../core/agents/world';
 import { renderApp } from './harness';
 
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
@@ -92,7 +93,7 @@ async function world(remoteAtHub = true): Promise<World> {
     made.agents = [row(PAIRING, 'confirmed', true)];
     return { agent_id: PAIRING };
   });
-  hub.override.set('GET /v1/me/agents', () => ({ agents: made.agents }));
+  hub.override.set('GET /v1/me/agents', (_body, target) => answerOf(made.agents, target));
   return made;
 }
 
@@ -288,9 +289,9 @@ describe('the banner of a main orchestrator on another computer', () => {
   it('appears in an open client once the notification of a remote pairing arrives', async () => {
     const w = await world();
     let loads = 0;
-    w.hub.override.set('GET /v1/me/agents', () => {
+    w.hub.override.set('GET /v1/me/agents', (_body, target) => {
       loads += 1;
-      return { agents: w.agents };
+      return answerOf(w.agents, target);
     });
     const made = await account(w, '/settings', true);
     expect(await screen.findByTestId('agents.empty')).toBeInTheDocument();

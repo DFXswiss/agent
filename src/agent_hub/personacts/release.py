@@ -50,8 +50,8 @@ GRANTED = "granted"
 NOBODY, NEVER = UUID(int=0), datetime.min.replace(tzinfo=UTC)
 """The scope of a pull request read for no person."""
 _OFFER = (
-    "SELECT o.offer FROM hub.release_own o JOIN hub.core_repo r ON r.org_id = o.org_id AND r.full_name = %s"
-    " AND r.unlisted_at IS NULL AND r.coordinated"
+    "SELECT o.offer, o.conditions_total FROM hub.release_own o"
+    " JOIN hub.core_repo r ON r.org_id = o.org_id AND r.full_name = %s AND r.unlisted_at IS NULL AND r.coordinated"
     " JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = o.number AND p.head_sha = o.offer ->> 'head'"
     " WHERE o.wg_id = %s AND o.number = %s"
 )
@@ -224,12 +224,16 @@ def _offer(
     return {"act": act, "conditions": list(held), "refusals": refusals, "node_id": node, "head": head}
 
 
-def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID) -> dict[str, Any]:
+def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID, first: int | None = None) -> dict[str, Any]:
     """`own` of the overview: the stored offer (`offer`, KONZEPT E-101) for the asking person's kind; `facts_missing`
-    until the first one of the present head is stored."""
+    until the first one of the present head is stored. It names every condition the person passes over, for a client
+    sends this list with the approval; only for a request that asks for the `first` ones it holds so many, the draft
+    always first (`conditions`), and says how many are stored (`conditions_total`, kept by a trigger: migration
+    `20261229050500_condition_totals`)."""
     right = rights.shown(connection, scope.person, scope.org, REPO)
     row = connection.execute(_OFFER, (REPO.lower(), wg, number)).fetchone()
-    stored = {"act": store.MERGE, "conditions": [], "refusals": None, "node_id": None} if row is None else row[0]
+    unread: dict[str, Any] = {"act": store.MERGE, "conditions": [], "refusals": None, "node_id": None}
+    stored, total = (unread, 0) if row is None else row
     refusals = stored["refusals"]
     kind = right.kind + (rights.CONFIRMED if right.confirmed else "")
     if stored["act"] == store.ROLLOUT and _granted(connection, scope, wg):
@@ -237,7 +241,8 @@ def offered(connection: Connection, scope: Scope, number: int, *, wg: UUID) -> d
     return {
         "act": stored["act"],
         "refusal": "facts_missing" if refusals is None else refusals[kind],
-        "conditions": stored["conditions"],
+        "conditions": stored["conditions"][:first],
+        **({} if first is None else {"conditions_total": total}),
         "right": store.shown_right(right),
         "node_id": stored["node_id"],
     }

@@ -132,6 +132,27 @@ describe('the parent picker', () => {
     expect(change()).toHaveFocus();
   });
 
+  it('finds no task by the words shown in place of a title that is not read', async () => {
+    const { t, row, epic1, epic2 } = await world();
+    const untitled = taskRow(t, {
+      task_id: '0190f000-0000-7000-8000-00000000e0e3',
+      issue_type: 'epic',
+      number: 23,
+    }) as TaskRow;
+    putTasks(t.store, [untitled]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [epic1, epic2, untitled], next_before: null }));
+    mountWork(t, <ParentField row={row} writer />);
+    await openPicker();
+    expect(candidates()).toHaveLength(3);
+    expect(candidates()[2]).toHaveTextContent('#23');
+    const words = candidates()[2]!.textContent!.replace('#23', '').trim();
+    expect(words).not.toBe('');
+    fireEvent.change(search(), { target: { value: words } });
+    expect(candidates()).toHaveLength(0);
+    fireEvent.change(search(), { target: { value: 'onboard' } });
+    expect(candidates().map((item) => item.textContent)).toEqual(['#22 Onboarding']);
+  });
+
   it('puts the task titled exactly so first, although more titles before it hold the words', async () => {
     const { t, row } = await world();
     const rows = Array.from({ length: 11 }, (_, n) =>

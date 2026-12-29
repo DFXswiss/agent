@@ -59,16 +59,29 @@ const STATES = ['failed', 'missing', 'running', 'skipped', 'passed'];
 const unpassed = (check: Row) => !['skipped', 'passed'].includes(check.state);
 
 /** The answer of the hub to `?limit=`: at most that many entries of each list, the checks that did not pass first, then
- *  the ones an exception must name, and how many there are. */
-export function limited(answer: Record<string, unknown>, limit: number): Record<string, unknown> {
+ *  the ones an exception must name, and how many there are. The person's own act stays whole without `conditions`. */
+export function limited(
+  answer: Record<string, unknown>,
+  limit: number,
+  conditions: string | null = null,
+): Record<string, unknown> {
   const checks = answer.checks as Row[];
   const named = answer.open as string[];
   const rank = (check: Row) => (unpassed(check) ? 0 : named.includes(check.name) ? 1 : 2);
   const exception = answer.exception as { reason: string | null; checks: string[] } | null;
   const switches = answer.switches as unknown[] | null;
+  const own = answer.own as { conditions: string[] } | undefined;
   let left = limit;
   return {
     ...answer,
+    ...(own &&
+      conditions !== null && {
+        own: {
+          ...own,
+          conditions: own.conditions.slice(0, Number(conditions)),
+          conditions_total: own.conditions.length,
+        },
+      }),
     checks: [...checks].sort((a, b) => rank(a) - rank(b)).slice(0, limit),
     checks_total: checks.length,
     checks_not_passed: checks.filter(unpassed).length,
@@ -92,7 +105,8 @@ export function limited(answer: Record<string, unknown>, limit: number): Record<
   };
 }
 
-/** The answer of the hub to `?part=`: one page of one list behind `before`, here the number of entries before it. */
+/** The answer of the hub to `?part=`: one page of one list behind `before`, here the number of entries before it; a page
+ *  of the checks holds what a person confirms whole. */
 export function paged(answer: Record<string, unknown>, query: URLSearchParams): Record<string, unknown> {
   const part = query.get('part')!;
   const start = Number(query.get('before') ?? '0');
@@ -102,7 +116,8 @@ export function paged(answer: Record<string, unknown>, query: URLSearchParams): 
   const rest = (total: number) => ({ total, next_before: end < total ? String(end) : null });
   if (part === 'checks') {
     const checks = [...(answer.checks as Row[])].sort((a, b) => STATES.indexOf(a.state) - STATES.indexOf(b.state));
-    return { ...pair, checks: checks.slice(start, end), checks_state, open, exception, lock, ...rest(checks.length) };
+    const confirmed = { checks_state, open, exception, lock, ...(answer.own !== undefined && { own: answer.own }) };
+    return { ...pair, checks: checks.slice(start, end), ...confirmed, ...rest(checks.length) };
   }
   if (read_at === null) return { ...pair, [part]: null, total: null, next_before: null };
   if (part !== 'migrations') {
@@ -194,7 +209,7 @@ export class TargetsHub {
       const query = new URLSearchParams(target.split('?')[1] ?? '');
       const limit = query.get('limit');
       if (query.has('part')) return paged(this.overview(), query);
-      return limit === null ? this.overview() : limited(this.overview(), Number(limit));
+      return limit === null ? this.overview() : limited(this.overview(), Number(limit), query.get('conditions'));
     });
     client.on(`POST /v1/workgroups/${wg}/release-approvals`, (body) => this.approve(body as Record<string, unknown>));
   }

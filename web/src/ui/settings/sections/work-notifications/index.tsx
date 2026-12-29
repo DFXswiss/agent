@@ -99,7 +99,8 @@ export function WorkNotificationsSection() {
 
   return (
     <div className="flex flex-col gap-2" data-testid="settings.work-notifications.switches">
-      <ul className="flex flex-col gap-1">
+      {/* two columns from `md`, as the card "Interface" beside it: half the height for the same switches (ADR-796 C2) */}
+      <ul className="grid min-w-0 grid-cols-1 items-start gap-x-6 gap-y-1 md:grid-cols-2">
         {shown.map(({ key }) => {
           const on = preferenceOn(preferences, key);
           const now = saving === key;

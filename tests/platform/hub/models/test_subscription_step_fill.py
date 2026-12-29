@@ -435,6 +435,7 @@ def test_two_readings_of_one_record_in_different_buckets_meet_on_the_callers_loc
             windows=[window("five_hour", used, resets), window("seven_day", used // 2)],
             fetched_at=moment,
             device=UUID(meter.low.id),
+            whole_at=moment,
         )
         history.record_reading(connection, UUID(writer.id), UUID(record))
 

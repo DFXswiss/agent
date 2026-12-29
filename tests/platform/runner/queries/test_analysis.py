@@ -544,6 +544,38 @@ def test_an_answer_of_another_workgroup_or_of_none_is_refused(rig: Rig, named: J
     analysis(rig, body)
 
 
+@pytest.mark.parametrize(
+    ("view", "broken"),
+    [
+        ("refused_starts", {"refused_starts": None}),
+        ("refused_starts", {"refused_starts": {}}),
+        ("refused_starts", {"next_before": "a b"}),
+        ("refused_starts", {"next_before": 7}),
+        ("devices", {"devices": None}),
+        ("devices", {"devices": "none"}),
+    ],
+)
+def test_a_view_without_its_list_or_its_cursor_is_unavailable_never_empty(rig: Rig, view: str, broken: Json) -> None:
+    """Review 2 of #4236: a list that is none is no empty one, and an unreadable cursor is not the last page."""
+
+    async def body(k: RKit, hub: AnalysisHub) -> None:
+        sid = await k.session(1)
+        answers: dict[str, Json] = {
+            "refused_starts": {"workgroup_id": WG, "refused_starts": [], "next_before": None},
+            "devices": {"workgroup_id": WG, "own_device_only": True, "devices": [], "truncated": False},
+        }
+        whole = answers[view]
+        hub.raw["operations"] = (200, whole)
+        assert (await k.ok(sid, "list_workgroup_operations", {"view": view}))[view] == []
+        hub.raw["operations"] = (200, {**whole, **broken})
+        assert await k.error(sid, "list_workgroup_operations", {"view": view}) == "unavailable"
+        if view == "refused_starts":
+            hub.raw["operations"] = (200, {name: value for name, value in whole.items() if name != "next_before"})
+            assert await k.error(sid, "list_workgroup_operations", {"view": view}) == "unavailable"
+
+    analysis(rig, body)
+
+
 def test_the_views_of_a_hostile_hub(rig: Rig) -> None:
     """Rows are checked again: a broken one is dropped, an unknown field or name never reaches the session."""
 

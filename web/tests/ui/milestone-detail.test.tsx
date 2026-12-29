@@ -313,6 +313,23 @@ describe('the page of a milestone', () => {
     expect(posts().map((call) => call.body)).toEqual([{ wg_id: t.wg, epoch: 1, tag: held.tag }]);
   });
 
+  it('adds no pull request while the ones the milestone holds cannot be read for the comparison', async () => {
+    const t = await milestoneWorld();
+    const single = await sealedRow(t, { task: TASK, ref: { repo: 'Org/One', number: 1 } });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links/1/${single.tag}`, () => single);
+    await page(t, await showAnswer(t));
+    t.client.on(`GET ${onePath(t, M1)}/prs`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    const form = screen.getByTestId('milestone.link-pr');
+    const input = within(form).getByTestId('milestone.link-pr.input');
+    fireEvent.change(input, { target: { value: 'Org/One#1' } });
+    fireEvent.submit(form);
+    expect(await within(form).findByTestId('milestone.link-pr.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(t.client.calls.filter((call) => call.method === 'POST')).toEqual([]);
+    expect(input).toHaveValue('Org/One#1');
+  });
+
   it('adds a task by its link and a checklist item by its text', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
@@ -672,6 +689,28 @@ describe('the full lists of a milestone', () => {
     fail = false;
     await retryLoadError('milestone.tasks.page.error', 'unavailable');
     expect(await screen.findAllByTestId('milestone.task')).toHaveLength(1);
+  });
+
+  it('shows a pull request and a task once that moved between two pages of the hub', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    const tasks = [taskLink(t), { ...taskLink(t), id: LINK2, task_id: TASK2 }];
+    serve(t, M1, answer);
+    for (const [part, rows, row] of [
+      ['prs', answer.prs, 'milestone.pr'],
+      ['tasks', tasks, 'milestone.task'],
+    ] as const) {
+      t.client.on(`GET ${onePath(t, M1)}/${part}`, (_body, target) =>
+        target.includes('cursor=c1')
+          ? { [part]: rows, next_cursor: null, total: 2 }
+          : { [part]: rows.slice(0, 1), next_cursor: 'c1', total: 2 },
+      );
+      open(t, `/o/${t.org}/milestones/${M1}/${part}`);
+      expect(await screen.findAllByTestId(row)).toHaveLength(1);
+      readOn(`milestone.${part}.page.rows`);
+      await waitFor(() => expect(screen.getAllByTestId(row)).toHaveLength(2));
+      cleanup();
+    }
   });
 
   it('reads on by itself page after page, and keeps the rows above a further page that failed', async () => {
