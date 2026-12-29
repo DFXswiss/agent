@@ -1122,7 +1122,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: wg:write
   - Request → Response: → `{deleted:true}`: removes a link a person made (audit `pr.unlinked {epoch}`; the row with `linked_by` stays in `row_history`, E-66); a link the device registered stays (`409 id_conflict`); unknown `404`
 - Endpoint: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` **(ADR-695 §10)**
-  - Right: wg:write
+  - Right: wg:write or org:admin (an admin while the workgroup is not archived; ADR-1660, amendment of 2026-12-29)
   - Request → Response: `{setting, conditions?}` (`setting` `on`, `off` or `inherit`; `conditions` `{github_approvals 0-10, checks (0-20 distinct names of printable ASCII, 1-200 characters, no space at either end), quiet_minutes 0-1440}`, each field optional and absent meaning none;
     `conditions` absent keeps the stored ones - the agent tool sends none without a condition option -, `{}` clears them) → the link's `auto_merge` (as in `GET …/pr-links/{epoch}/{tag}`): a person sets auto-merge of one link (`hub.pr_link_auto_merge`; the setting replaces the previous one).
     `off` is the opt-out of the merge by default of the owner decision of 2026-12-14; `on` and `inherit` both leave the link a candidate while no other link of its pull request is `off`.

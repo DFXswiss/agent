@@ -98,6 +98,7 @@ import logging
 import threading
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -710,12 +711,45 @@ OWN_RECORD = (
 )
 """SQL over a record `c` of either program: it serves the sessions of its owner `{owner}` as that person's own
 subscription, the marked one or one whose use names the own sessions (`own_used`)."""
-_IS_OWN = f"SELECT 1 FROM hub.credential c WHERE c.id = %(record)s AND {OWN_RECORD.format(owner='%(owner)s')}"
+_KEPT = (
+    " AS MATERIALIZED (SELECT h.changed_at, h.old_values FROM hub.row_history h WHERE h.table_name = '{table}'"
+    " AND h.changed_at > %(at)s AND h.row_key ->> '{key}' = %(record)s::text"
+)
 
 
-def is_own(connection: Connection, record: UUID | str, owner: UUID) -> bool:
-    """The record serves the sessions of `owner` as that person's own subscription (`OWN_RECORD`); one statement."""
-    return connection.execute(_IS_OWN, {"record": record, "owner": owner}).fetchone() is not None
+def _then(field: str, rows: str, now: str) -> str:
+    """SQL for the `field` of a row as it was at `at`: the old value the first of its kept `rows` after `at` that names
+    the field holds (an update keeps only what it changed, a removal the whole row), else the present one in `now`."""
+    return (
+        f"COALESCE((SELECT k.old_values ->> '{field}' FROM {rows} k WHERE k.old_values ? '{field}'"
+        f" ORDER BY k.changed_at LIMIT 1), (SELECT n.{field}::text FROM {now}))"
+    )
+
+
+_RECORD_NOW = "hub.credential n WHERE n.id = %(record)s"
+_USE_NOW = "hub.subscription_use n WHERE n.credential_id = %(record)s"
+_WAS_OWN = (
+    f"WITH record{_KEPT.format(table='credential', key='id')} AND h.old_values ?| ARRAY['owner_id', 'is_primary']),"
+    f" mirror{_KEPT.format(table='subscription_use', key='credential_id')})"
+    f" SELECT 1 WHERE {_then('owner_id', 'record', _RECORD_NOW)}::uuid = %(owner)s"
+    f" AND {_then('kind', 'record', _RECORD_NOW)} IN ({_KINDS_SQL})"
+    f" AND ({_then('is_primary', 'record', _RECORD_NOW)}::boolean"
+    f" OR ({_then('set_at', 'mirror', _USE_NOW)}::timestamptz <= %(at)s"
+    f" AND {_then('orgs', 'mirror', _USE_NOW)}::jsonb ? %(owner)s::text))"
+)
+"""Whether the record served the sessions of `owner` as that person's own subscription (`OWN_RECORD`) at the time `at`,
+not now: a report may arrive after its owner chose another use, removed the record or moved it to an organization, which
+may have removed it since. The hub keeps what it replaces or removes of a record and of its use (E-66,
+`agent_hub.storage.history`), so each field is read as it was then (`_then`): the owner, the kind and the mark, and the
+use, which counts only when it was set by then (`set_at`). The kept rows are read by time (`row_history_table`), from
+`at` on."""
+
+
+def is_own(connection: Connection, record: UUID | str, owner: UUID, at: datetime) -> bool:
+    """The record served the sessions of `owner` as that person's own subscription at the time `at` (`_WAS_OWN`); one
+    statement."""
+    values = {"record": UUID(str(record)), "owner": owner, "at": at}
+    return connection.execute(_WAS_OWN, values).fetchone() is not None
 
 
 FURTHER = (

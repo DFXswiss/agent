@@ -109,7 +109,11 @@ The App stays the organization's, and the provider goes on serving one organizat
     Every token it keeps, a write token and the token of the writer's reads alike, is handed out at most `KEPT_SECONDS` (300 s) after its exchange began, and only up to `TOKEN_EXPIRY_MARGIN` (300 s) before its expiry.
     The next ask exchanges anew, so GitHub itself judges the grant: it refuses a permission the installation no longer grants (`422`, `not_granted`) and every exchange of a suspended or removed installation (`scope_refused`), and nothing is kept then.
     Bound: no token of it is handed out later than 300 s after its exchange, whatever was withdrawn meanwhile; a request it was handed to before runs to its end.
-    It costs no request while the executor writes nothing, and at most one exchange per repository and permission set per 300 s while it writes (inventory, H-02).
+    Amended after Review 2 of #4390: the bound is looked at again when the exchange answers, so a token whose exchange took 300 s or longer is dropped and never handed out; one fresh exchange follows, and a second late answer is `unreachable`.
+    The age runs on the monotonic clock, so a step of the wall clock neither lengthens nor shortens it.
+    It costs no request while the executor writes nothing.
+    While it writes, the normal case is one exchange per repository and permission set per 300 s, 12 an hour for each (inventory, H-02).
+    These causes cost more, each named in inventory note 10 with its bound: a token renewed early near its expiry or given with too little time left, a token dropped after GitHub's `401`, a failed exchange, an answer of 300 s or longer, and every write with `workflows: write`.
   - A `workflows: write` token is never kept (above), so its bound is the one write it serves.
 - The operations are:
   - `pulls.read` (reader): metadata, contents, pull requests, checks, statuses, actions and issues at read, GraphQL queries without mutations.

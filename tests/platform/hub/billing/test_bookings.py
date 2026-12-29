@@ -109,16 +109,35 @@ def _record(bill: Bill, session: str, kind: str, orgs: list[str], **changes: Any
     primary = bool(changes.get("primary"))
     bill.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
-        " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s)",
-        *(record, owner, kind, b"c" * 40, b"s" * 64, now, now, primary),
+        " created_at, is_primary, owner_kind) VALUES (%s, %s, %s, 1, 1, '{}', %s, %s, %s, %s, %s, %s)",
+        *(record, owner, kind, b"c" * 40, b"s" * 64, now, now, primary, "org" if owner == bill.org else "user"),
     )
     if not primary:
         bill.execute(
             "INSERT INTO hub.subscription_use (credential_id, owner_id, pool, orgs, set_at)"
-            " VALUES (%s, %s, false, %s, %s)",
+            # the trigger `credential_org_use_insert` gives an organization's record of the second program one
+            " VALUES (%s, %s, false, %s, %s) ON CONFLICT (credential_id) DO UPDATE SET orgs = EXCLUDED.orgs,"
+            " set_at = EXCLUDED.set_at",
             *(record, owner, Jsonb(orgs), now),
         )
     return record
+
+
+def _move(bill: Bill, record: str, owner: str, owner_kind: str, *, marked: bool) -> None:
+    """The writes of a finished transfer (`agent_hub.subscriptions.orgowned.put_item` and the mirror of the use): the
+    record under its new `owner` with the use that names that owner alone, `marked` where its kind can be there."""
+    bill.execute(
+        "UPDATE hub.credential SET owner_id = %s, owner_kind = %s, version = version + 1,"
+        " is_primary = %s AND (%s = 'user' OR kind <> 'claude_subscription') WHERE id = %s",
+        *(owner, owner_kind, marked, owner_kind, record),
+    )
+    bill.execute("UPDATE hub.subscription_use SET owner_id = %s WHERE credential_id = %s", owner, record)
+    bill.execute(
+        "INSERT INTO hub.subscription_use AS u (credential_id, owner_id, pool, orgs, set_at)"
+        " VALUES (%s, %s, false, %s, %s) ON CONFLICT (credential_id) DO UPDATE SET orgs = EXCLUDED.orgs,"
+        " set_at = EXCLUDED.set_at WHERE u.orgs IS DISTINCT FROM EXCLUDED.orgs",
+        *(record, owner, Jsonb([owner]), bill.hub.clock()),
+    )
 
 
 @each_kind()
@@ -145,6 +164,120 @@ def test_the_own_sessions_on_any_record_of_their_owner_are_free(bill: Bill, subs
     for record in paid:
         assert bill.usage(session, subscription_id=record, **fields) == ("ok", None)
     assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000, 3_000_000]
+
+
+@each_kind()
+@pytest.mark.parametrize("change", ["use", "removed-use", "deleted", "mark"])
+def test_a_request_is_charged_by_the_use_of_its_time(bill: Bill, subscription_kind: str, change: str) -> None:
+    """The owner changes the use, or removes it, the mark or the record, before the report arrives: the request is as
+    free, or as charged, as it was when it ran."""
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "tokens": TOKENS}
+    ran = bill.hub.clock()
+    own = _record(bill, session, subscription_kind, [owner], primary=change == "mark")
+    lent = _record(bill, session, subscription_kind, [bill.org])
+    bill.meter.until(ran + timedelta(minutes=10))
+    now = bill.hub.clock()
+    if change == "use":
+        swap = "UPDATE hub.subscription_use SET orgs = %s, set_at = %s WHERE credential_id = %s"
+        bill.execute(swap, Jsonb([bill.org]), now, own)
+        bill.execute(swap, Jsonb([bill.org, owner]), now, lent)
+    elif change == "mark":
+        bill.execute("UPDATE hub.credential SET is_primary = false WHERE id = %s", own)
+    else:
+        table, column = ("subscription_use", "credential_id") if change == "removed-use" else ("credential", "id")
+        for record in (own, lent):
+            bill.execute(f"DELETE FROM hub.{table} WHERE {column} = %s", record)
+    at = format_time(ran + timedelta(minutes=5))
+    assert bill.usage(session, subscription_id=own, at=at, **fields) == ("ok", None)
+    assert (bill.charges(), bill.pending()) == ([], 0)
+    assert bill.usage(session, subscription_id=lent, at=at, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000]
+
+
+@each_kind()
+@pytest.mark.parametrize("removed", [False, True], ids=["kept", "removed"])
+@pytest.mark.parametrize("marked", [False, True], ids=["further", "primary"])
+def test_a_record_moved_after_the_request_is_charged_as_before(
+    bill: Bill, subscription_kind: str, *, marked: bool, removed: bool
+) -> None:
+    """The record moves to an organization before the report arrives, as a further one or as the organization's
+    `marked` one, with the use the client names there; the organization may even have `removed` it. What ran on an own
+    record stays free, and what ran on one lent to the organization stays charged."""
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "tokens": TOKENS}
+    ran = bill.hub.clock()
+    own = _record(bill, session, subscription_kind, [owner])
+    lent = _record(bill, session, subscription_kind, [bill.org])
+    bill.meter.until(ran + timedelta(minutes=10))
+    for record in (own, lent):
+        _move(bill, record, bill.org, "org", marked=marked and record == lent)
+        if removed:
+            bill.execute("DELETE FROM hub.credential WHERE id = %s", record)
+    at = format_time(ran + timedelta(minutes=5))
+    assert bill.usage(session, subscription_id=own, at=at, **fields) == ("ok", None)
+    assert bill.charges() == []
+    assert bill.usage(session, subscription_id=lent, at=at, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000]
+
+
+@each_kind()
+def test_the_marked_record_moved_after_the_request_was_the_owners_own(bill: Bill, subscription_kind: str) -> None:
+    """Where it becomes the organization's marked record, the history names no change of the mark."""
+    session = _scene(bill, "subscription")
+    ran = bill.hub.clock()
+    record = _record(bill, session, subscription_kind, [], primary=True)
+    bill.meter.until(ran + timedelta(minutes=10))
+    _move(bill, record, bill.org, "org", marked=True)
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "tokens": TOKENS}
+    at = format_time(ran + timedelta(minutes=5))
+    assert bill.usage(session, subscription_id=record, at=at, **fields) == ("ok", None)
+    assert (bill.charges(), bill.pending()) == ([], 0)
+
+
+@each_kind()
+def test_a_record_that_came_to_the_owner_after_the_request_is_charged(bill: Bill, subscription_kind: str) -> None:
+    """The organization's record moves to the person, as the marked one, before the report arrives."""
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    ran = bill.hub.clock()
+    record = _record(bill, session, subscription_kind, [bill.org], owner=bill.org)
+    bill.meter.until(ran + timedelta(minutes=10))
+    _move(bill, record, owner, "user", marked=True)
+    at = format_time(ran + timedelta(minutes=5))
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "tokens": TOKENS}
+    assert bill.usage(session, subscription_id=record, at=at, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000]
+
+
+@each_kind()
+def test_a_use_chosen_after_the_request_frees_only_what_follows(bill: Bill, subscription_kind: str) -> None:
+    session = _scene(bill, "subscription")
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    fields: dict[str, Any] = {"model": "claude-sonnet-5-5", "access_origin": "operator", "tokens": TOKENS}
+    ran = bill.hub.clock()
+    bill.meter.until(ran + timedelta(minutes=10))
+    record = _record(bill, session, subscription_kind, [owner])
+    before = format_time(ran + timedelta(minutes=5))
+    for at in (format_time(bill.hub.clock()), before):
+        assert bill.usage(session, subscription_id=record, at=at, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [3_000_000]
+
+
+@each_kind()
+def test_an_own_record_is_free_whatever_origin_is_reported(bill: Bill, subscription_kind: str) -> None:
+    """The served record decides, not the word of the runner; another record keeps the reported origin."""
+    session = _scene(bill)
+    [(owner,)] = bill.rows("SELECT owner_id::text FROM hub.session WHERE id = %s", session)
+    fields: dict[str, Any] = {"model": FLASH, "access_origin": "platform", "tokens": TOKENS}
+    own = _record(bill, session, subscription_kind, [owner])
+    assert bill.usage(session, subscription_id=own, **fields) == ("ok", None)
+    assert bill.charges() == []
+    lent = _record(bill, session, subscription_kind, [bill.org])
+    assert bill.usage(session, subscription_id=lent, **fields) == ("ok", None)
+    assert [amount for _kind, amount, *_rest in bill.charges()] == [FLASH_PLATFORM]
 
 
 def test_an_older_runner_is_charged_by_the_session(bill: Bill) -> None:
