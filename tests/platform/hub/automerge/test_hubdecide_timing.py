@@ -5,8 +5,8 @@ the volume of the core pull requests' own timing test (`tests/platform/hub/pulls
 repositories with 1,000 open pull requests each, 500,000 changes, about 303,000 task links of 2,000 tasks), with kept
 facts for every pull request, a quarter of them finished by the reader's rows (12,500, far more than are ever open), and
 an involvement and a link for every task link.
-First the links' tables have no statistics (`without_statistics`): `_LINKS_OF` alone, its first cold call included,
-and its plan, a probe by key into each table.
+First the links' tables have no statistics (`without_statistics`): `_LINKS_OF` and `_LIVE_OF` alone, the first call of
+each included, and their plans, a probe by key into each table.
 
 Each of `CALLS` calls - every finished pull request, the pull requests of one build, every finished pull request while
 the hub leaves the links of 1,000 of them alone (`left_alone`) and while every link of one holds a handed attempt whose
@@ -15,7 +15,8 @@ finished pull request among the 50,000 open ones (the usual state, served by the
 migration `20261222215219_core_pull_finished`), and with the switch `hub_self_merge` the same for the finished drafts
 (`hubdecide._FINISHED_DRAFTS`, `core_pull_finished_draft`) and the pull requests whose Review 2 follows the merge
 (`hubdecide._REVIEWED_ONCE`, `core_pull_review1_clean`) - is timed around the hub's own
-call (`hubdecide._candidates`, both statements) and asserted below 100 ms, and every hub statement of the test, the
+call (`hubdecide._candidates` as a pass calls it, `swept`: its statements of the pull requests, `_LINKS_OF` and
+`_LIVE_OF`) and asserted below 100 ms, and every hub statement of the test, the
 first cold one included, is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th percentile and
 median
 are printed only as an aid for reports. The rest of the decision is the report's own (`store.prefetch`, `store.decide`),
@@ -92,9 +93,15 @@ def values_of(now: datetime) -> dict[str, Any]:
     }
 
 
+def swept(connection: psycopg.Connection[Any], now: datetime, pulls: Any) -> list[Any]:
+    """`hubdecide._candidates` as a pass calls it (`decide_finished`): with the pull requests examined in full, the
+    windows and the pull requests with a live attempt (`_LIVE_OF`), so every statement of the read is timed."""
+    return hubdecide._candidates(connection, now, pulls, {}, [], set())
+
+
 def text_of(statement: str) -> str:
     """A statement of the pull requests as the sweep asks it: its first window, no pull requests of a build named."""
-    return statement.replace("{pulls}", "").replace("{window}", str(hubdecide.FINISHED_WINDOW))
+    return statement.replace("{pulls}", "").replace("{window}", str(hubdecide.FINISHED_WINDOW_LIMIT))
 
 
 def left_alone(
@@ -120,11 +127,11 @@ def left_alone(
         for repo, number, built in newest:
             hubdecide._remember_pull((repo, number), built, now)
         with hub.pool.connection() as connection:
-            found = hubdecide._candidates(connection, now, None)
+            found = swept(connection, now, None)
             assert len(found) == hubdecide.DECIDE_PER_PASS
             assert {pull for _key, _built, pull in found}.isdisjoint((repo, number) for repo, number, _ in newest)
             measured[f"every finished pull request, {LEFT_ALONE:,} left alone"] = timed(
-                lambda: hubdecide._candidates(connection, now, None)
+                lambda: swept(connection, now, None)
             )
     finally:
         hubdecide.TRIED_PULLS.clear()
@@ -132,9 +139,9 @@ def left_alone(
     quiet(database, "hub.auto_merge_state")
     try:
         with hub.pool.connection() as connection:
-            assert hubdecide._candidates(connection, now, None) == []
+            assert swept(connection, now, None) == []
             measured["every link of a finished pull request merging"] = timed(
-                lambda: hubdecide._candidates(connection, now, None)
+                lambda: swept(connection, now, None)
             )
     finally:
         owner.execute("DELETE FROM hub.auto_merge_state WHERE wg_id = %s", (str(scene_.wg),))
@@ -203,13 +210,22 @@ def without_statistics(
             cold,
             *timed(lambda: connection.execute(hubdecide._LINKS_OF, of).fetchall()),
         ]
-        found = hubdecide._candidates(connection, now, None)
+        started = time.perf_counter()
+        connection.execute(hubdecide._LIVE_OF, of).fetchall()
+        cold = time.perf_counter() - started
+        print("ms the first call of the live attempts of 40 pull requests without statistics", round(cold * 1000, 1))
+        measured["the live attempts of 40 pull requests without statistics, the first call included"] = [
+            cold,
+            *timed(lambda: connection.execute(hubdecide._LIVE_OF, of).fetchall()),
+        ]
+        found = swept(connection, now, None)
         assert len(found) == hubdecide.DECIDE_PER_PASS
-    plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + hubdecide._LINKS_OF, of).fetchall())
-    for index in ("core_pull_task_pull", "pr_involvement_pkey", "pr_link_pkey", "auto_merge_state_pkey"):
-        assert f" {index} " in plan, plan
-    assert "pr_link_open" not in plan, plan
-    assert "Seq Scan" not in plan, plan
+    for statement in (hubdecide._LINKS_OF, hubdecide._LIVE_OF):
+        plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + statement, of).fetchall())
+        for index in ("core_pull_task_pull", "pr_involvement_pkey", "pr_link_pkey", "auto_merge_state_pkey"):
+            assert f" {index} " in plan, plan
+        assert "pr_link_open" not in plan, plan
+        assert "Seq Scan" not in plan, plan
     with database.admin() as admin:
         for table in LINK_TABLES:
             admin.execute(f"ALTER TABLE {table} RESET (autovacuum_enabled)")
@@ -256,8 +272,8 @@ def of_a_member(
     role(owner, scene_, "member")
     quiet(database, "hub.core_pull", "hub.org_member")
     with hub.pool.connection() as connection:
-        assert hubdecide._candidates(connection, now, None) == []
-        measured["1,000 of a member"] = timed(lambda: hubdecide._candidates(connection, now, None))
+        assert swept(connection, now, None) == []
+        measured["1,000 of a member"] = timed(lambda: swept(connection, now, None))
     role(owner, scene_, "admin")
 
 
@@ -273,8 +289,8 @@ def reviewed_once(
     """Review 2 follows the merge: 12,500 pull requests with a clean Review 1 are read as well (`_REVIEWED_ONCE`), by a
     rule of every repository for everyone's pull requests or for those of admins, twice: while Review 2 has defects in
     all but one per repository, and while none has a Review 2, a red check or another base than the rule's, so all
-    qualify. Where none is an admin's, the statement then asks of its whole window (`hubdecide.FINISHED_WINDOW`; of all
-    of them it took up to 105 ms)."""
+    qualify. Where none is an admin's, the statement then asks of its whole window
+    (`hubdecide.FINISHED_WINDOW_LIMIT`; of all of them it took up to 105 ms)."""
     org = str(scene_.org)
     for state, qualifying in (("few without defects in Review 2", 50), ("none with a Review 2", 12_500)):
         if state == "none with a Review 2":
@@ -316,9 +332,9 @@ def of_each_rule(
         )
         owner.execute("ANALYZE hub.core_merge_rule")
         with hub.pool.connection() as connection:
-            assert bool(hubdecide._candidates(connection, now, None)) is (person == "admin")
+            assert bool(swept(connection, now, None)) is (person == "admin")
             name = f"every clean Review 1 of one {person}, a rule for {pulls_of}, {state}"
-            measured[name] = timed(lambda connection=connection: hubdecide._candidates(connection, now, None))
+            measured[name] = timed(lambda connection=connection: swept(connection, now, None))
         rows = owner.execute("EXPLAIN " + text_of(hubdecide._REVIEWED_ONCE), values_of(now)).fetchall()
         plan = "\n".join(row[0] for row in rows)
         assert "core_pull_review1_clean" in plan
@@ -365,9 +381,9 @@ def under_old_statistics(
     assert "core_pull_facts_built" not in plan, plan
     with hub.pool.connection() as connection:
         connection.execute("DISCARD PLANS")  # the plans of the states before
-        assert hubdecide._candidates(connection, now, None) == []
+        assert swept(connection, now, None) == []
         measured["2,500 clean Review 1 under old statistics"] = timed(
-            lambda: hubdecide._candidates(connection, now, None)
+            lambda: swept(connection, now, None)
         )
 
 
@@ -396,16 +412,16 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     with hub.pool.connection() as connection:
         connection.execute("DISCARD PLANS")  # the first call after the seed, with no plan kept for it
         started = time.perf_counter()
-        found = hubdecide._candidates(connection, now, None)
+        found = swept(connection, now, None)
         cold = time.perf_counter() - started
         assert len(found) == hubdecide.DECIDE_PER_PASS  # the seed's links are found: the statement does its work
         print("ms the first cold call of every finished pull request", round(cold * 1000, 1))
         measured["every finished pull request, the first cold call included"] = [
             cold,
-            *timed(lambda: hubdecide._candidates(connection, now, None)),
+            *timed(lambda: swept(connection, now, None)),
         ]
-        assert hubdecide._candidates(connection, now, pulls)
-        measured["the pull requests of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
+        assert swept(connection, now, pulls)
+        measured["the pull requests of one build"] = timed(lambda: swept(connection, now, pulls))
     left_alone(owner, hub, now, scene_, database=migrated_db, measured=measured)
     of_a_member(owner, hub, now, scene_, database=migrated_db, measured=measured)
     # the usual state of production: few or no finished pull requests among many open ones (Review 2 of #2083 at
@@ -416,15 +432,15 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     )
     quiet(migrated_db, "hub.core_pull")
     with hub.pool.connection() as connection:
-        assert hubdecide._candidates(connection, now, None)  # one finished pull request per repository is left
-        measured["few finished pull requests (50)"] = timed(lambda: hubdecide._candidates(connection, now, None))
+        assert swept(connection, now, None)  # one finished pull request per repository is left
+        measured["few finished pull requests (50)"] = timed(lambda: swept(connection, now, None))
     owner.execute(
         "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number = 4", (str(scene_.org),)
     )
     quiet(migrated_db, "hub.core_pull")
     with hub.pool.connection() as connection:
-        assert hubdecide._candidates(connection, now, None) == []
-        measured["no finished pull request"] = timed(lambda: hubdecide._candidates(connection, now, None))
+        assert swept(connection, now, None) == []
+        measured["no finished pull request"] = timed(lambda: swept(connection, now, None))
     plan = owner.execute("EXPLAIN " + text_of(hubdecide._FINISHED_PULLS), values_of(now)).fetchall()
     assert "core_pull_finished" in "\n".join(row[0] for row in plan)  # the partial index, not a scan of every row
     # the switch `hub_self_merge`: the finished drafts are read as well, 12,500 of them, then one per repository
@@ -435,15 +451,15 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     )
     quiet(migrated_db, "hub.core_pull")
     with hub.pool.connection() as connection:
-        measured["every finished draft"] = timed(lambda: hubdecide._candidates(connection, now, None))
-        measured["the drafts of one build"] = timed(lambda: hubdecide._candidates(connection, now, pulls))
+        measured["every finished draft"] = timed(lambda: swept(connection, now, None))
+        measured["the drafts of one build"] = timed(lambda: swept(connection, now, pulls))
     owner.execute(
         "UPDATE hub.core_pull SET review2_result = 'defects' WHERE org_id = %s AND number %% 4 = 0 AND number <> 4",
         (str(scene_.org),),
     )
     quiet(migrated_db, "hub.core_pull")
     with hub.pool.connection() as connection:
-        measured["few finished drafts (50)"] = timed(lambda: hubdecide._candidates(connection, now, None))
+        measured["few finished drafts (50)"] = timed(lambda: swept(connection, now, None))
     plan = owner.execute("EXPLAIN " + text_of(hubdecide._FINISHED_DRAFTS), values_of(now)).fetchall()
     assert "core_pull_finished_draft" in "\n".join(row[0] for row in plan)
     reviewed_once(owner, hub, now, scene_, database=migrated_db, measured=measured)

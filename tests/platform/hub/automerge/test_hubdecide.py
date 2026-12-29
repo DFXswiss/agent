@@ -554,7 +554,7 @@ def plan(admin: psycopg.Connection[Any], statement: str, now: datetime) -> list[
         "after_repo": hubdecide.FINISHED_START[0],
         "after_number": hubdecide.FINISHED_START[1],
     }
-    text = statement.replace("{pulls}", "").replace("{window}", str(hubdecide.FINISHED_WINDOW))
+    text = statement.replace("{pulls}", "").replace("{window}", str(hubdecide.FINISHED_WINDOW_LIMIT))
     return [line for (line,) in admin.execute("EXPLAIN " + text, values).fetchall()]
 
 

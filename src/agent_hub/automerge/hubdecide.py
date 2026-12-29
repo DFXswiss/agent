@@ -57,12 +57,13 @@ Now the hub also decides a link whose pull request may be finished by its own re
   The hub runs as one process (runbooks/hub-operation.md), so the writer and the job share `TRIED` and the wake
   (`agent_hub.jobs.wake`); the sweep's period stays the safety net.
 - **Bounds**: each statement of the pull requests - one while the switch `hub_self_merge` is off, three while it is on
-  (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`) - reads a window of at most `FINISHED_WINDOW` pull requests
-  with a task link after its cursor, in the order of the keys, which never passes one of the hub's the pass did not go
+  (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`) - reads a window of at most `FINISHED_WINDOW_LIMIT` pull
+  requests with a task link after its cursor, in the order of the keys, which never passes one of the hub's the pass did not go
   through in full (`_FINISHED_AFTER`); of the hub's pull requests of the windows the pass takes at most `SCAN_LIMIT`,
   those a pass examined in full on the same build without an order after all others (`TRIED_PULLS`, `_TRIED_PULL`:
   every link of it to decide was decided without one, or it had none), so ones that wait or have nothing to decide
-  never hide one that is ready, and a pull request with a link not decided yet is never put back -, then at most
+  never hide one that is ready, and a pull request with a link not decided yet or with a live attempt (`_LIVE_OF`) is
+  never put back -, then at most
   `SCAN_LIMIT` links of them - of each pull request its `ROWS_PER_PULL` newest task links - and `DECIDE_PER_PASS`
   decided per pass, the newest build first, and
   at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
@@ -105,8 +106,8 @@ SWEEP_SECONDS = 5.0
 """The period of the job `automerge.hub_decide` (`agent_hub.automerge.jobs`)."""
 SCAN_LIMIT = 40
 """The most pull requests of the hub's a pass takes from the windows of its statements (`_FINISHED_PULLS`, and while
-the switch `hub_self_merge` is on `_FINISHED_DRAFTS` and `_REVIEWED_ONCE` as well, each `FINISHED_WINDOW`), the newest
-build first, and the most links it reads of them (`_LINKS_OF`)."""
+the switch `hub_self_merge` is on `_FINISHED_DRAFTS` and `_REVIEWED_ONCE` as well, each `FINISHED_WINDOW_LIMIT`), the
+newest build first, and the most links it reads of them (`_LINKS_OF`)."""
 ROWS_PER_PULL = 10
 """The newest task links of a pull request `_LINKS_OF` reads (`core_pull_task_pull`): they name the links of the
 sessions that work on it now, and the executor keeps one live request per pull request whichever link orders it, so a
@@ -167,7 +168,7 @@ _TRIED_PULL = (
 """The pull request's build is one a pass examined in full without an order (`TRIED_PULLS`, `_pulls_left_alone`): such
 pull requests come after all others, so more than `SCAN_LIMIT` newer ones that wait never hide one that is ready. One
 hashed look-up per row of at most `TRIED_PULLS_MAX` pull requests; empty for a build's own pull requests (`pulls`)."""
-FINISHED_WINDOW = 100
+FINISHED_WINDOW_LIMIT = 100
 """The most pull requests one statement of the link path reads in a pass (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`,
 `_REVIEWED_ONCE`, their window): the next ones after the statement's cursor in the order of their keys
 (`_FINISHED_AFTER`). Read from all fresh finished pull requests at once and sorted by their build, the statements took
@@ -189,7 +190,7 @@ _WITH_TASK = " AND EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id 
 """The pull request has a task link (`core_pull_task_pull`): only such a one can have a link to decide (`_LINKS_OF`
 reads the links through them). A person's pull request without a task is decided by `agent_hub.automerge.unlinked`;
 here it took the places of the linked pull requests of others before."""
-_FINISHED_WINDOW = (
+_FINISHED_WINDOW_LIMIT = (
     " AND (p.repo_id, p.number) > (%(after_repo)s::uuid, %(after_number)s::int){pulls}"
     " ORDER BY p.repo_id, p.number LIMIT {window}) p ORDER BY p.repo_id, p.number"
 )
@@ -200,12 +201,12 @@ _FINISHED_PULLS = (
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     + _FINISHED_FACTS
     + f" WHERE p.state = 'open' AND NOT p.draft AND {hubfacts.FINISHED}"
-    " AND r.unlisted_at IS NULL AND r.coordinated" + _WITH_TASK + _FINISHED_WINDOW
+    " AND r.unlisted_at IS NULL AND r.coordinated" + _WITH_TASK + _FINISHED_WINDOW_LIMIT
 )
 """The pull requests that may be finished by the hub's own records (module docstring, "Which links"): a window of at
-most `FINISHED_WINDOW` after the statement's cursor in the order of their keys, through the partial index
-`core_pull_finished`, the facts of each by their key (`_FINISHED_FACTS`), each with whether a pass examined it in full on
-the same build (`_TRIED_PULL`) and whether the hub may merge it by itself (`BY_ADMIN`). `_candidates` keeps the hub's,
+most `FINISHED_WINDOW_LIMIT` after the statement's cursor in the order of their keys, through the partial index
+`core_pull_finished`, the facts of each by their key (`_FINISHED_FACTS`), each with whether a pass examined it in full
+on the same build (`_TRIED_PULL`) and whether the hub may merge it by itself (`BY_ADMIN`). `_candidates` keeps the hub's,
 at most `SCAN_LIMIT`, those examined in full last and the newest build first, so those of a member, which wait for a
 person, take no place of an admin's. No statement reads more than its window, however many pull requests are finished;
 `_FINISHED_AFTER` says why none is hidden behind the others, and a pull request that has just become finished is decided
@@ -223,7 +224,7 @@ _REVIEWED_ONCE = (
     + _FINISHED_FACTS
     + " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
     " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
-    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated" + _WITH_TASK + _FINISHED_WINDOW
+    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated" + _WITH_TASK + _FINISHED_WINDOW_LIMIT
 )
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
 and base (`agent_hub.automerge.mergerules`): a clean Review 1 is enough, but for a head whose Review 2 has defects: the
@@ -240,7 +241,7 @@ _FINISHED_AFTER: dict[str, tuple[UUID, int]] = {}
 """The cursor of each statement of `_candidates` in this process, as `_UNLINKED_AFTER` for the pass over the pull
 requests without a link: the key after which its next window begins. After a pass it moves past every pull request of
 the window, but never past one of the hub's that the pass did not examine in full (`_advance_finished`): that one heads
-the next window. A window shorter than `FINISHED_WINDOW` ends the round, and the next one begins at the start
+the next window. A window shorter than `FINISHED_WINDOW_LIMIT` ends the round, and the next one begins at the start
 (`FINISHED_START`). So within one round, at most the number of finished pull requests divided by the window plus one
 sweeps, every finished pull request is read. A build's own pull requests (`pulls`) are read from the start and move no
 cursor. Memory only, read and changed under `_TRIED_LOCK`; a restart begins at the start."""
@@ -359,6 +360,20 @@ request (`core_pull_task_pull`), their involvement (`pr_involvement_pkey`), then
 outer query (`OFFSET 0`). As one join, on tables without statistics, it crossed every link of the task with every named
 pull request before it compared the task link (217 ms for 2,500 links, #4109), and with `outcome IS NULL` inside it read
 the link by the partial index `pr_link_open`, every open link of the workgroup for each."""
+_LIVE_OF = (
+    "SELECT DISTINCT d.repo, d.number FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) d(repo, number)"
+    " CROSS JOIN LATERAL (SELECT ct.id FROM hub.core_pull_task ct WHERE ct.repo_id = d.repo AND ct.number = d.number"
+    f" ORDER BY ct.at DESC LIMIT {ROWS_PER_PULL}) ct"
+    " CROSS JOIN LATERAL (SELECT i.wg_id, i.epoch, i.tag FROM hub.pr_involvement i WHERE i.id = ct.id OFFSET 0) i"
+    " CROSS JOIN LATERAL (SELECT l.outcome, s.wg_id, s.state, s.attempt, s.handed FROM hub.pr_link l"
+    " LEFT JOIN hub.auto_merge_state s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
+    " WHERE l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag OFFSET 0) s"
+    f" WHERE s.outcome IS NULL AND s.state = 'merging' AND ({_ENDED_ATTEMPT}) IS NOT TRUE"
+)
+"""The pull requests a pass examined in full with a link whose attempt is live (`merging`, its request not ended,
+`_ENDED_ATTEMPT`): `_LINKS_OF` leaves such a link out, and no write wakes the sweep when its request ends, so such a pull
+request is never read after the others (`_examined_in_full`, Review 2 of #4109, finding B). Read only for the pull
+requests of `_LINKS_OF` (at most `SCAN_LIMIT`), by the same probes by key, `ROWS_PER_PULL` task links each."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
 """Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
 _KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE NOWAIT"
@@ -562,6 +577,7 @@ def _candidates(
     pulls: Collection[tuple[UUID, int]] | None,
     examined: Examined | None = None,
     windows: list[FinishedWindow] | None = None,
+    live: set[Pull] | None = None,
 ) -> list[tuple[Key, datetime, Pull]]:
     """The links to decide (`_FINISHED_PULLS`, `_LINKS_OF`) with the build and the pull request they are decided on,
     without `pulls` also without those decided without an order on the same build (`TRIED`), and the pull requests
@@ -571,7 +587,8 @@ def _candidates(
     without JIT compilation and with plans of their own values (`NO_JIT`). Into `examined` go the pull requests of which
     `_LINKS_OF` read every link to decide (possibly none): all it was asked for while it stopped short of its limit,
     else those of a build newer than its last link (it reads the newest build first). A link of two of the pull
-    requests is named once, with the newer one (`_LINKS_OF`), so the other reads as one without it."""
+    requests is named once, with the newer one (`_LINKS_OF`), so the other reads as one without it. Into `live` go
+    those of `examined` with a link whose attempt is live (`_LIVE_OF`)."""
     if examined is None:
         examined = {}
     tried = _pulls_left_alone(now) if pulls is None else []
@@ -592,7 +609,7 @@ def _candidates(
     for name in statements:
         with _TRIED_LOCK:
             after = _FINISHED_AFTER.get(name, FINISHED_START) if pulls is None else FINISHED_START
-        text = FINISHED_STATEMENTS[name].replace("{pulls}", named).replace("{window}", str(FINISHED_WINDOW))
+        text = FINISHED_STATEMENTS[name].replace("{pulls}", named).replace("{window}", str(FINISHED_WINDOW_LIMIT))
         rows = connection.execute(text, {**params, "after_repo": after[0], "after_number": after[1]}).fetchall()
         ours = {(repo, int(number)) for repo, number, _built, _left, hub in rows if hub is True}
         mine += [(bool(left), built, repo, int(number)) for repo, number, built, left, hub in rows if hub is True]
@@ -631,6 +648,10 @@ def _candidates(
     for key, _built, pull in found:
         if pull in examined:
             examined[pull][1].add(key)
+    if examined and live is not None:
+        wanted = sorted(examined, key=lambda pull: (str(pull[0]), pull[1]))
+        named_live = {"repos": [repo for repo, _number in wanted], "numbers": [number for _repo, number in wanted]}
+        live.update((repo, int(number)) for repo, number in connection.execute(_LIVE_OF, named_live).fetchall())
     return found[:DECIDE_PER_PASS]
 
 
@@ -698,7 +719,7 @@ def _advance_finished(windows: list[FinishedWindow], done: Collection[Pull]) -> 
             if waiting is not None:
                 if waiting:
                     _FINISHED_AFTER[name] = keys[waiting - 1]
-            elif len(keys) >= FINISHED_WINDOW:
+            elif len(keys) >= FINISHED_WINDOW_LIMIT:
                 _FINISHED_AFTER[name] = keys[-1]
             else:
                 _FINISHED_AFTER.pop(name, None)
@@ -777,14 +798,16 @@ def wake_writers(events: Collection[str]) -> None:
         wake(EXECUTE_JOB)
 
 
-def _examined_in_full(examined: Examined, remembered: set[Key], now: datetime, generation: int) -> None:
+def _examined_in_full(
+    examined: Examined, remembered: set[Key], now: datetime, generation: int, live: Collection[Pull] = ()
+) -> None:
     """Read after the others on its build each pull request of which the pass read every link to decide and decided
-    each without an order (`remembered`), never one with a link the pass did not decide, and never one without a link to
-    decide: a link that is `merging`, stopped or left alone does not put its pull request behind, so the end of a live
-    attempt is taken at the pull request's place (Review 2 of #4109, finding B). Such a pull request takes no place from
-    another either: the pass goes through it at once, and its statement's cursor moves past it (`_advance_finished`)."""
+    each without an order (`remembered`), or which had none to decide (stopped, ended or left alone), so neither takes a
+    place of `SCAN_LIMIT` before a ready one; never one with a link the pass did not decide, and never one with a link
+    whose attempt is live (`live`, `_LIVE_OF`): no write wakes the sweep when its request ends, so the end of the
+    attempt is taken at the pull request's place (Review 2 of #4109, finding B)."""
     for pull, (built, keys) in examined.items():
-        if keys and keys <= remembered:
+        if pull not in live and keys <= remembered:
             _remember_pull(pull, built, now, {key[0] for key in keys}, generation)
 
 
@@ -803,9 +826,10 @@ def decide_finished(
     now = clock()
     generation = _generation()  # before the candidates: a write after this read is never lost (`_remember`)
     finished: list[FinishedWindow] = []
+    live: set[Pull] = set()
     with transaction(pool) as connection:
         examined: Examined = {}
-        found = _candidates(connection, now, pulls, examined, finished)
+        found = _candidates(connection, now, pulls, examined, finished, live)
     if pulls is not None:
         for key, _built, _pull in found:  # one another transaction's lock keeps from this pass is the next sweep's
             _forget(key)
@@ -841,7 +865,7 @@ def decide_finished(
             continue
         _forget(key)
         handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
-    _examined_in_full(examined, remembered, now, generation)
+    _examined_in_full(examined, remembered, now, generation, live)
     _advance_finished(finished, {pull for pull, (_built, keys) in examined.items() if keys <= decided})
     with transaction(pool) as connection:
         owned, windows = _unlinked(connection, now, pulls)

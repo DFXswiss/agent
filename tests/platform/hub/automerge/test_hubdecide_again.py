@@ -184,8 +184,11 @@ def test_an_attempt_whose_request_waits_or_runs_is_not_decided(checkpoints: Chec
 
 def test_a_live_attempt_alone_never_puts_its_pull_request_behind(checkpoints: Checkpoints) -> None:
     """Review 2 of #4109, finding B: while the link's attempt waits in the executor's queue, the pass has no link of the
-    pull request to decide; that alone never reads the pull request after the others (`TRIED_PULLS`), so the end of the
-    attempt is taken at its place among many others. Red on 104dbc05: a pass put it behind every other one."""
+    pull request to decide, but its live attempt (`_LIVE_OF`) never reads the pull request after the others
+    (`TRIED_PULLS`), so the end of the attempt is taken at its place among many others. A pull request without any link
+    to decide and without a live one is still read after the others
+    (`test_two_links_under_a_small_budget_behind_a_pull_request_without_a_link_to_decide`). Red on 104dbc05: a pass put
+    it behind every other one."""
     handed(checkpoints)
     assert hub_pass(checkpoints) == 0  # the request is queued: nothing to decide
     assert (repo_of(checkpoints), NUMBER) not in hubdecide.TRIED_PULLS
@@ -198,7 +201,7 @@ def test_a_window_reads_past_pull_requests_that_are_not_the_hubs(
     """Review 2 of #4109, finding B and the crowding: what the hub may not merge by itself takes no place in
     `SCAN_LIMIT`, and the statement's cursor reads past it, so the hub's pull request is found within a round however
     many pull requests wait for a person before it in the order of the keys."""
-    monkeypatch.setattr(hubdecide, "FINISHED_WINDOW", 1)
+    monkeypatch.setattr(hubdecide, "FINISHED_WINDOW_LIMIT", 1)
     ident = handed(checkpoints)
     end(checkpoints, ident, "merged", None)
     repo = repo_of(checkpoints)
@@ -315,8 +318,8 @@ def test_a_report_of_a_link_the_device_cannot_open_keeps_the_notice(checkpoints:
 
 
 def test_a_guard_a_device_cannot_open_the_link_for_is_told_after_the_kept_refusal(checkpoints: Checkpoints) -> None:
-    """Review 2 of #4109, finding A: the hub keeps a refusal, and the guard of the head fails since. A device that cannot
-    open the link hands no tell to the session, so its report marks the guard as told no more than the refusal
+    """Review 2 of #4109, finding A: the hub keeps a refusal, and the guard of the head fails since. A device that
+    cannot open the link hands no tell to the session, so its report marks the guard as told no more than the refusal
     (`State.told_key`): the next report of a device that opens the link tells the refusal, the one after it the guard,
     each once. Red on 104dbc05: the report of `unopened` set `told_key`, so the guard was never told."""
     ident = handed(checkpoints)
@@ -624,17 +627,17 @@ def test_remembering_with_a_stale_generation_stores_nothing() -> None:
 @pytest.mark.parametrize(
     ("scope", "left"),
     [
-        ({"repo": "repo"}, {"of another repository", "of another workgroup"}),
+        ({"repo": "repo"}, {"of the workgroup and another repository", "of another workgroup"}),
         ({"wg": "wg"}, {"of the repository", "of another workgroup"}),
-        ({"wg": "other"}, {"of the repository", "of the workgroup and another repository"}),
+        ({"wg": "other"}, {"of the workgroup and another repository"}),
         ({"every": True}, set()),
         ({}, {"of the repository", "of the workgroup and another repository", "of another workgroup"}),
     ],
 )
 def test_again_frees_the_pull_requests_of_its_scope(scope: dict[str, Any], left: set[str]) -> None:
-    """Review 1 of #4109: what `again` does to the pull requests read after the others (`TRIED_PULLS`) for each scope - a
-    repository frees its pull requests, a workgroup those with a link it decided there, `every` all of them, and a call
-    without a scope none (it only wakes the sweep)."""
+    """Review 1 of #4109: what `again` does to the pull requests read after the others (`TRIED_PULLS`) for each scope -
+    a repository frees its pull requests, a workgroup those with a link it decided there (the other workgroup both of
+    its own), `every` all of them, and a call without a scope none (it only wakes the sweep)."""
     repo, other_repo, wg, other_wg = uuid4(), uuid4(), str(uuid4()), str(uuid4())
     now = parse_time("2026-12-28T10:00:00.000Z")
     pulls = {
