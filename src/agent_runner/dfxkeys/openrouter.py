@@ -26,7 +26,7 @@ from typing import Any
 import httpx
 
 from agent_runner.model.dfxkey import KEY_REF_RE
-from agent_runner.quota.subscription import ClientFactory, default_client
+from agent_runner.quota.reader import ClientFactory, default_client
 
 MICRO = 1_000_000
 MAX_PAGES = 100

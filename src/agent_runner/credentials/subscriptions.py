@@ -34,7 +34,8 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   measures the owner, `login.unattended`); a concurrent write (`version_conflict`) is retried up to
   `cache.PUT_ATTEMPTS` times, but never by the platform's own login: that one is written only over the version it
   began with (`check_started`). A new record of an organization names it as its use (`new_fields`). The primary record
-  is never written here (`refused primary`): it keeps the form of the endpoints from before. A login is only written
+  is never written here (`refused primary`): the platform's own login of one goes to its own endpoint
+  (`program_records.store_login`, for both programs). A login is only written
   with its account's address (ADR-1892 section 6e, `addresses`): in the body's `email`, and in `address` and
   `addresses` of the same request; without one nothing is written.
 - `reseal(context, found)`: a further subscription under an older epoch than the newest one this device holds is

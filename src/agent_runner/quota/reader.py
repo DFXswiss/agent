@@ -21,6 +21,8 @@ import httpx
 from agent_runner.httpshare import AsyncClient, tls_context
 
 TIMEOUT_S = 8.0
+POLL_S = 900.0
+"""How often each subscription and key is read."""
 OAUTH_BETA = "oauth-2025-04-20"
 RATE_LIMIT_MIN_S = 300.0
 """After a `429` of a usage endpoint the next read waits at least this long."""

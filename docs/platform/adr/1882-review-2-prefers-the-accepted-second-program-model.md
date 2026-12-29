@@ -1197,7 +1197,7 @@ The order supersedes every older sentence that gives a login, a mailbox, a regis
   The platform cannot do this step: it holds no password of the account and changes no security setting of it.
   Such a login ends with the reason `device_code_off` and goes on with the person.
 - **The provider's pages behind the address are recognised by structure**, as the first program's are; a page that is not known hands the login to the person (`unknown_page`).
-- **A person's own primary record of the first program is still logged in by its owner** (`manual`): it holds a setup token ([ADR-090](090-every-subscription-logged-in-centrally.md) section 1); the difference ends with the mark `primary`.
+- Until 2026-12-29 a person's own primary record of the first program was logged in by its owner alone (`manual`); the section "The platform logs every primary record in again" below ended that.
 
 ## Amendment of 2026-12-28: one account, one record for both programs
 
@@ -1263,6 +1263,22 @@ It also found that a login was taken back although the record it was compared wi
 5. **An older hub** refuses a field it does not know and changes nothing.
    The caller then writes again without it, held by the version alone as before.
    Before it takes a login back, a client reads the compared record once more there; the moment between that read and the write stays open until the hub is released.
+
+### The platform logs every primary record in again (2026-12-29)
+
+The platform logged the primary record of the second program in again by itself, while that of the first program always waited for its owner (`manual`), also where the owner's mailbox was stored.
+The owner ordered that no difference between the kinds remains.
+
+1. **One rule for both.**
+   The device that measures the owner logs the primary record of the first program in again with the record's own mailbox, else with the owner's single one, with the same waits, blockers and limits as every other record (`quota.subscription.SubscriptionPoller` takes `quota.own_logins`).
+   A record whose former account nobody knows is still never logged in with the owner's single mailbox, a check for humans is never answered, and a login of another account is not stored.
+2. **The login is a full one.**
+   It takes the place of a setup token as well, and is renewed from then on ([ADR-092](092-full-subscription-login-and-renewal-on-the-device.md) section 2).
+3. **The write is the one the second program's primary record has**: `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal.
+   A hub that does not announce `subscriptions.primary_renewal` refuses it, so towards such a hub the record stays `manual`.
+4. **The owner's waiting tasks go on after it**, as after a login of a person ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md)).
+
+No table, contract or feature token changes.
 
 ## What remains before the preferred model applies
 

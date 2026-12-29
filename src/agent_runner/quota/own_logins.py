@@ -1,6 +1,7 @@
 """The platform's own logins of the subscriptions one poller attends (05-runner.md section 10.6a, `login.unattended`),
-alike for both agent programs: `further.FurtherPoller` (the first program's further subscriptions) and
-`program_renewal.ProgramRenewer` (every record of the second program) take this class.
+alike for both agent programs: `subscription.SubscriptionPoller` (the first program's primary records),
+`further.FurtherPoller` (its further ones) and `program_renewal.ProgramRenewer` (every record of the second program)
+take this class.
 
 - `can_sign_in`: the platform holds a mailbox to sign the record in with (read once per version and `POLL_S`);
 - `start`: a login in the background, one per record at a time, and none before `RETRY_S` of the blocker of the last
@@ -27,7 +28,7 @@ from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
 from agent_runner.quota import refusals
-from agent_runner.quota.subscription import POLL_S
+from agent_runner.quota.reader import POLL_S
 
 RETRY_S = {unattended.HUMAN_CHECK: 6 * 3600.0, unattended.LOGIN_FAILED: 3600.0, unattended.MAILBOX_MISSING: 3600.0}
 """Blocker of a failed own login -> seconds until the platform tries again (a check for humans waits for its owner)."""

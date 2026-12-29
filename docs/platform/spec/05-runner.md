@@ -4286,9 +4286,10 @@ from the usage endpoint's answer (`quota/need.py`):
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
-  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (the primary record
-  of the first program, `address_unknown` and `login_incomplete`: its owner logs it in).
-  A record of the second program is judged by the same rules (`quota.program_renewal`, `quota.own_logins`).
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown` and
+  `login_incomplete`: its owner logs it in).
+  Every record of either program is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
+  Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary record of the first program is `manual`.
 
 Towards a hub with `subscriptions.api >= 4` every `quota` item of such a record carries `need {cause, blocker}`; a
 record without token that must log in again is reported `unavailable` with its need whenever the need changes
@@ -5312,9 +5313,9 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   `use` (no `relogin`).
   The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 
-### 11.7 The platform's own login of a further subscription (SUB-NEED, 2026-12-01)
+### 11.7 The platform's own login of a subscription (SUB-NEED, 2026-12-01)
 
-The device that measures the owner logs a further subscription in again by itself - without a request and without a
+The device that measures the owner logs a subscription in again by itself - without a request and without a
 person - when it is not measurable or will not be soon (§10.6a) and the platform can sign in: the record's own mailbox
 (KOR-73), else the owner's single mailbox of §11.3 (`login/unattended.py`).
 It runs the full login of §11.6 with
@@ -5329,7 +5330,9 @@ Every other failure (`LOGIN_AUTOMATION` off, no sandbox, an unknown page, no mai
 `login_failed`; without a mailbox nothing starts (`mailbox_missing`).
 The record's address is the one its token names, else its `email`; a record that holds or held a login and names neither is logged in only with its own mailbox (`mailbox_missing` otherwise), and a login of another account than the record's at the time of the write is not stored (`token_invalid`, ADR-1882 as amended on 2026-12-28).
 The write is bound to the record's ID and the version the login began with: a record logged out, deleted or changed meanwhile stays as it is (`store_refused`).
-A record of the second program, the primary one too, is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27); `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
+A record of the second program is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27).
+The primary record of either program is logged in like a further one; its login is written on `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal, for the first program only towards a hub with `subscriptions.primary_renewal` (`quota.subscription`, ADR-1882 as amended on 2026-12-29).
+`quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.

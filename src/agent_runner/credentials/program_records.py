@@ -36,7 +36,8 @@ that record:
   device caches, or one of the two has none. The list alone clears the notice, and only up to its own time.
 - `store_login(...)`: the login of one record - by ID a further one or the primary one, without an ID the primary one.
   Without a request it is the platform's own login on the device that renews the owner's records (`login.unattended`),
-  written as that device writes a renewal, and only over the version it began with (`subscriptions.check_started`).
+  written as that device writes a renewal, and only over the version it began with (`subscriptions.check_started`);
+  with `kind` a record of the first program is stored the same way, its primary one too.
   Every login is stored with its account's address (`addresses`, ADR-1892 section 6e), by which the hub tells the
   platform's own one from a renewal.
   An organization's and a person's record keep their owner's words alike (`subscriptions.kept_fields`), also when the
@@ -240,16 +241,16 @@ async def _store_primary(
     record_id: str | None,
     fields: Mapping[str, object],
     *,
+    kind: str,
     request_id: str | None,
     same_account: bool,
     started: subscriptions.State | None,
     delays: Sequence[float],
     sleep: Sleep | None,
 ) -> int:
-    """The login of an owner's primary record; with `record_id` only while the primary record is that one, with
-    `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and with
-    `started` only over that record (`subscriptions.check_started`)."""
-    kind = KIND
+    """The login of an owner's primary record of `kind`; with `record_id` only while the primary record is that one,
+    with `same_account` only over a record that opens and is of the same account (`subscriptions.check_account`), and
+    with `started` only over that record (`subscriptions.check_started`)."""
 
     async def slot() -> tuple[int, str, str | None, Mapping[str, object]]:
         kept: dict[str, object] = {}
@@ -299,20 +300,22 @@ async def store_login(
     fields: Mapping[str, object],
     request_id: str | None,
     *,
+    kind: str = KIND,
     same_account: bool = False,
     started: subscriptions.State | None = None,
     delays: Sequence[float] = (),
     sleep: Sleep | None = None,
 ) -> int:
-    """Store a login as the owner's record `record_id`, a further one or the primary one; without an ID as the primary
-    one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same account - the
-    address of the record stay unless `fields` names them. With `same_account` a login of another account than the
+    """Store a login as the owner's record `record_id` of `kind`, a further one or the primary one; without an ID as
+    the primary one (module docstring). The stored version. `name`, `note`, `use`, `mailbox` and - for the same
+    account - the address of the record stay unless `fields` names them. With `same_account` a login of another account than the
     record's former one is refused (`subscriptions.OTHER_ACCOUNT`), with `started` one of a record that is no longer
     the one the login began with (`subscriptions.check_started`)."""
-    how: dict[str, Any] = {"same_account": same_account, "started": started, "delays": delays, "sleep": sleep}
+    how: dict[str, Any] = {"kind": kind, "same_account": same_account, "started": started}
+    how |= {"delays": delays, "sleep": sleep}
     if record_id is not None:
         try:
-            return await subscriptions.store_login(context, owner, record_id, fields, request_id, kind=KIND, **how)
+            return await subscriptions.store_login(context, owner, record_id, fields, request_id, **how)
         except CredentialUnavailable as unavailable:
             if unavailable.code != "primary":
                 raise

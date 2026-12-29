@@ -52,7 +52,7 @@
 - `src/agent_runner/quota/reader.py` | MQ-47
 - `src/agent_runner/quota/refusals.py` | MQ-49, MQ-51
 - `src/agent_runner/quota/renewal.py` | MQ-47, MQ-51
-- `src/agent_runner/quota/subscription.py` | MQ-28, MQ-47, MQ-49, MQ-51
+- `src/agent_runner/quota/subscription.py` | MQ-28, MQ-47, MQ-49, MQ-50, MQ-51
 - `src/agent_runner/quota/tasks.py` | MQ-47
 
 ## Items
@@ -664,7 +664,7 @@
 ### MQ-47  When subscriptions and the platform key are measured
 - where: `src/agent_runner/quota/tasks.py` `run` (57), `tick` (36); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.tick` (160), `SubscriptionPoller.eligible` (110);
   `src/agent_runner/quota/further.py` `FurtherPoller.due` (306), `FurtherPoller.again` (335); `src/agent_runner/quota/renewal.py` `EARLY_RETRY_S`; `src/agent_runner/quota/reader.py` `backoff` (57); `src/agent_runner/quota/openrouter.py` `SpendPoller.tick` (53)
-- names: `agent_runner.quota.tasks:TICK_S`, `agent_runner.quota.subscription:POLL_S`, `agent_runner.quota.reader:RATE_LIMIT_MIN_S`, `agent_runner.quota.reader:MAX_RETRY_AFTER_S`, `agent_runner.quota.renewal:EARLY_RETRY_S`, `agent_runner.quota.openrouter:STALE_S`, `agent_runner.quota.subscription:SubscriptionPoller.eligible`
+- names: `agent_runner.quota.tasks:TICK_S`, `agent_runner.quota.reader:POLL_S`, `agent_runner.quota.reader:RATE_LIMIT_MIN_S`, `agent_runner.quota.reader:MAX_RETRY_AFTER_S`, `agent_runner.quota.renewal:EARLY_RETRY_S`, `agent_runner.quota.openrouter:STALE_S`, `agent_runner.quota.subscription:SubscriptionPoller.eligible`
 - kind: schedule, threshold, retry-policy, local-state
 - decides: every 900 s per owner, record or key, also after `401`/`403`; at least 300 s after `429`; a provider that names no address is asked once per record version; early retries of a new version; all schedules in memory.
 - inputs: the hub's `quota_poll_owners` (the hub elects the device, `src/agent_hub/usage/polling.py`), the device's clock.
@@ -702,7 +702,7 @@
 - risk: medium
 
 ### MQ-50  Starting a login at the provider by itself
-- where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
+- where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.attend`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
 - names: `agent_runner.quota.further:FurtherPoller.attend`, `agent_runner.quota.further:FurtherPoller.harvest`, `agent_runner.quota.program_renewal:ProgramRenewer._report`, `agent_runner.quota.own_logins:OwnLogins.can_sign_in`, `agent_runner.quota.own_logins:OwnLogins.start`, `agent_runner.quota.own_logins:RETRY_S`
 - kind: schedule, retry-policy, choose
 - decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker.

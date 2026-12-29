@@ -33,9 +33,11 @@ owner that is due:
   organization's subscription. A failed read is tried again at the next poll.
 - **need** (2026-12-01, `quota.need`): towards a hub with `subscriptions.api >= 4` every item of a primary record that
   is not measurable, or whose token without refresh token ends within `need.EXPIRING_S`, carries `need {cause,
-  blocker: "manual"}` - its owner logs it in; a `403` alone names no need (`quota.need`), so the record stays in
-  service, and only withdraws the need of another version (`quota.refusals`); `need.Watch` keeps since when it cannot be
-  measured (monitoring).
+  blocker}`; a `403` alone names no need (`quota.need`), so the record stays in service, and only withdraws the need of
+  another version (`quota.refusals`); `need.Watch` keeps since when it cannot be measured (monitoring).
+  Towards a hub that takes the write (`accepts_renewal`), the platform logs the record in by itself when it can sign in
+  (`own_logins`, `login.unattended`), with the same blockers and waits as a further record and as every record of the
+  second program (`quota.further`, "need"); towards an older one the blocker is `manual`: its owner logs it in.
   A record whose token needs nothing and whose address nobody names carries `address_unknown` (`need.with_address`);
   one without a token is reported `unavailable` with it, before its failure `no_login`. A record whose login never
   completed carries `login_incomplete` instead. A version the address round has not judged yet is measured after the
@@ -54,22 +56,27 @@ owner that is due:
 
 from __future__ import annotations
 
+import asyncio
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import httpx
 
 from agent_runner.credentials import cache
 from agent_runner.credentials.subscriptions import Subscription
+from agent_runner.login import unattended
 from agent_runner.model.provision import owner_secret
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import account, need, outcome, refusals, renewal, unopened
+from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.parsers import UsageInvalid, windows_snapshot
 from agent_runner.quota.reader import (
     MAX_RETRY_AFTER_S,
+    POLL_S,
     RATE_LIMIT_MIN_S,
     ClientFactory,
     backoff,
@@ -93,7 +100,6 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
 KIND = "claude_subscription"
-POLL_S = 900.0
 OAUTH_BETA = "oauth-2025-04-20"
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -132,7 +138,7 @@ class OwnerState:
 
 
 @dataclass
-class SubscriptionPoller:
+class SubscriptionPoller(OwnLogins):
     context: Any
     url: str
     client: ClientFactory = default_client
@@ -145,10 +151,16 @@ class SubscriptionPoller:
     facts: dict[str, tuple[int, str, need.Facts]] = field(default_factory=dict)
     """Owner -> (record version, record ID, what the judgement of its need reads)."""
     renewer: renewal.Renewer | None = None
-
-    def line(self, text: str) -> None:
-        self.context.log.write(f"runner.quota {text}\n")
-        self.context.log.flush()
+    mailboxes: dict[str, tuple[int, bool, float]] = field(default_factory=dict)
+    logins: dict[str, tuple[int, asyncio.Task[Ended]]] = field(default_factory=dict)
+    broken: dict[str, Ended] = field(default_factory=dict)
+    failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
+    relogged: dict[str, int] = field(default_factory=dict)
+    restored: dict[str, bool] = field(default_factory=dict)
+    login: Any = unattended.login
+    clock: Callable[[], float] = time.monotonic
+    began: float = field(default_factory=time.monotonic)
+    """The platform's own logins (`own_logins.OwnLogins`), by record ID."""
 
     def hasten(self, owner: str, now: float) -> bool:
         """The owner's subscription is read in the next round (`quota.after_limit`); False when this device does
@@ -214,7 +226,7 @@ class SubscriptionPoller:
         return run.halted is None
 
     async def tick(self, desired: Mapping[str, Any] | None, now: float) -> None:
-        self.desired = desired
+        self.desired, self.began = desired, self.clock()
         polled = await self.eligible(desired, now)
         for owner in [name for name in self.owners if name not in {o for o, _ in polled}]:
             del self.owners[owner]
@@ -229,14 +241,71 @@ class SubscriptionPoller:
                 continue  # read at the next tick, with the new token
             if need.waits(self.context, desired, (owner, state.record_id or "", version)):
                 continue  # measured once the address round judged this version
+            await self.attend(owner, state, version, now)
             if state.polled_version is None and now < state.limited_until:  # another record within the demanded wait
                 state.polled_version, state.next_at = version, state.limited_until
-                await self.failed(owner, outcome.RATE_LIMITED, now, version)
+                await self.gave_none(owner, outcome.RATE_LIMITED, now, version)
                 continue
             known = state.polled_version == version or now < state.limited_until  # else a new login: read at once
             if known and now < state.next_at:
                 continue
             await self.poll(owner, state, now, version)
+        held = {state.record_id for state in self.owners.values()}
+        for record_id in [name for name in {*self.restored, *self.mailboxes} if name not in held]:
+            self.drop(record_id)
+
+    def drop(self, record_id: str) -> None:
+        """Forget what is kept of the platform's own logins of the record; one that still runs is cancelled."""
+        running = self.logins.get(record_id)
+        if running is not None:
+            running[1].cancel()
+        per_records: tuple[dict[str, Any], ...] = (
+            self.mailboxes,
+            self.logins,
+            self.broken,
+            self.failed,
+            self.relogged,
+            self.restored,
+        )
+        for per_record in per_records:
+            per_record.pop(record_id, None)
+
+    async def attend(self, owner: str, state: OwnerState, version: int, now: float) -> None:
+        """Take the outcome of the platform's own login of the record once it ended, and start one when it is due and
+        possible, as `further.FurtherPoller.attend` (module docstring)."""
+        if not (accepts_renewal(self.desired) and need.api(self.desired)):
+            return
+        item = await self._cached(owner)
+        if item is None or (item.id, item.version) != (state.record_id, version):
+            return  # replaced since this round began: attended to at the next tick
+        await self.restore(item)
+        if await self.ended(item, now):
+            if item.id not in self.failed:
+                state.refused_version = None  # the version it was refused for is replaced
+            state.next_at = max(now, state.limited_until)  # read again at once, never within a demanded wait
+        known = await self.facts_of(owner, version)
+        if known is None:
+            return
+        wanted = await self.need_of(owner, known, now, refused=state.refused_version == version)
+        if wanted is not None and wanted.blocker != unattended.MAILBOX_MISSING:
+            self.start(item, now)
+
+    async def need_of(
+        self, owner: str, known: tuple[int, str, need.Facts], now: float, *, refused: bool
+    ) -> need.Need | None:
+        """What the token of the primary record (`known`, as `facts_of`) needs, judged as a further one's; `manual`
+        towards a hub that takes no login of the platform for it (`accepts_renewal`). None as well when another login
+        took its place: a report of the former one is not sent (`enqueue`)."""
+        version, record_id, found = known
+        if not accepts_renewal(self.desired):
+            return need.judge_primary(found, now, refused=refused)
+        if need.cause(found, now, refused=refused) is None:
+            return None
+        item = await self._cached(owner)
+        if item is None or (item.id, item.version) != (record_id, version):
+            return None
+        mailbox = await self.can_sign_in(item, now)
+        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
 
     async def write_moved(self, polled: set[str], now: float) -> None:
         """Write the stored renewals of the owners this device does not poll (any more), without asking the provider
@@ -315,7 +384,7 @@ class SubscriptionPoller:
         try:
             version, token = await self._token(owner)
         except cache.CredentialUnavailable:
-            await self.failed(owner, outcome.UNOPENED, now, version)
+            await self.gave_none(owner, outcome.UNOPENED, now, version)
             if state.record_id is not None:
                 await unopened.failed(
                     self.context, self.desired, owner=owner, record_id=state.record_id, version=version, now=now
@@ -327,10 +396,11 @@ class SubscriptionPoller:
             if await self.signed_out(owner, state, now, version):
                 # the hub holds another login under the same ID and version: nothing known of this one holds for it
                 self.refs.pop(owner, None)
+                self.drop(self.facts[owner][1])
                 state.refused_version, state.tries = None, 0
                 await self.poll(owner, state, now, version)
                 return
-            await self.failed(owner, outcome.NO_LOGIN, now, version)
+            await self.gave_none(owner, outcome.NO_LOGIN, now, version)
             return
         headers = {"Authorization": f"Bearer {token}", "anthropic-beta": OAUTH_BETA, "Accept": "application/json"}
         try:
@@ -338,10 +408,12 @@ class SubscriptionPoller:
                 response = await client.get(self.url, headers=headers)
         except httpx.HTTPError as exc:
             self.line(f"poll_failed owner={owner} error={type(exc).__name__}")
-            await self.failed(owner, outcome.UNREACHABLE, now, version)
+            await self.gave_none(owner, outcome.UNREACHABLE, now, version)
             return
-        if response.status_code == 200 and account.api(self.desired):
-            await self.learn(owner, version, token)
+        if response.status_code == 200:
+            self.relogged.pop(self.facts[owner][1], None)  # the token is taken: the own login it may come from worked
+            if account.api(self.desired):
+                await self.learn(owner, version, token)
         await self.answer(owner, state, response, now, version)
 
     async def learn(self, owner: str, version: int, token: str) -> None:
@@ -397,30 +469,30 @@ class SubscriptionPoller:
         if status == 429:
             state.next_at = state.limited_until = now + backoff(response, now)
             self.line(f"rate_limited owner={owner}")
-            await self.failed(owner, outcome.RATE_LIMITED, now, version)
+            await self.gave_none(owner, outcome.RATE_LIMITED, now, version)
             return
         if status != 200:
             self.line(f"poll_failed owner={owner} status={status}")
-            await self.failed(owner, outcome.PROVIDER_ERROR, now, version)
+            await self.gave_none(owner, outcome.PROVIDER_ERROR, now, version)
             return
         try:
             windows = windows_snapshot(response.json())
         except (UsageInvalid, ValueError) as exc:
             detail = exc.field if isinstance(exc, UsageInvalid) else "json"
             self.line(f"usage_invalid owner={owner} field={detail}")
-            await self.failed(owner, outcome.INVALID_ANSWER, now, version)
+            await self.gave_none(owner, outcome.INVALID_ANSWER, now, version)
             return
         state.settled_at, state.tries = now, 0
         if not windows:  # reported nowhere, so it ends no mark either (`quota.refusals`)
             self.line(f"no_windows owner={owner}")
-            await self.failed(owner, outcome.NO_WINDOWS, now, version)
+            await self.gave_none(owner, outcome.NO_WINDOWS, now, version)
             return
         state.refused_version = None
         if state.record_id is not None:  # the marks of the record that was read, whichever is cached by now
             await refusals.settled(self.context, state.record_id, version, now, refused=False)
         await self.report(owner, windows, now, self.ref(owner, version), version)
 
-    async def failed(self, owner: str, cause: str, now: float, version: int) -> None:
+    async def gave_none(self, owner: str, cause: str, now: float, version: int) -> None:
         """Tell a hub that takes it why this read of the record at `version` gave no reading (`quota.outcome`)."""
         if outcome.accepted(self.desired):
             await self.enqueue(outcome.failure({"owner_id": owner}, cause, now), version)
@@ -440,7 +512,7 @@ class SubscriptionPoller:
             return
         if item is not None and self.renewals().waits(item, now):
             self.line(f"renewal_waits owner={owner}")
-            await self.failed(owner, outcome.PROVIDER_ERROR, now, version)
+            await self.gave_none(owner, outcome.PROVIDER_ERROR, now, version)
             if need.api(self.desired):
                 need.watch_for(self.context, "primary").waits(item.id, now)
             if state.tries < len(renewal.EARLY_RETRY_S):
@@ -452,6 +524,9 @@ class SubscriptionPoller:
         state.refused_version = version if refused else None
         if known is not None:
             await refusals.settled(self.context, known[1], version, now, refused=refused)
+            current = await self._cached(owner) if known[1] in self.relogged else None
+            if current is not None:
+                await self.login_refused(current, now)
         self.line(f"quota_unavailable owner={owner} status={status}")
         await self.unavailable(owner, state, now, version, refused=refused)
 
@@ -547,8 +622,11 @@ class SubscriptionPoller:
         if known is None:
             return item
         opened, record_id, found = known
-        wanted = need.judge_primary(found, now, refused=refused)
-        need.watch_for(self.context, "primary").mark(record_id, wanted or need.UNREADABLE, now, measured=read)
+        seen = wanted = await self.need_of(owner, known, now, refused=refused)
+        if seen is None and not read:  # a `403`: the monitoring alone names it, with what stops the platform's login
+            judged = await self.need_of(owner, known, now, refused=True)
+            seen = need.UNREADABLE if judged is None else replace(need.UNREADABLE, blocker=judged.blocker)
+        need.watch_for(self.context, "primary").mark(record_id, seen, now, measured=read)
         record = (owner, record_id, opened)
         wanted = need.with_address(self.context, self.desired, record, wanted, found=found)
         if wanted is None:

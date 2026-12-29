@@ -15,6 +15,7 @@
     },
     "agent_runner.quota.reader": {
       "MAX_RETRY_AFTER_S": "MQ-47",
+      "POLL_S": "MQ-47",
       "RATE_LIMIT_MIN_S": "MQ-47",
       "backoff": "MQ-47",
       "retry_after": "MQ-47"
@@ -26,7 +27,6 @@
       "RETRY_S": "MQ-51"
     },
     "agent_runner.quota.subscription": {
-      "POLL_S": "MQ-47",
       "SubscriptionPoller.eligible": "MQ-47"
     },
     "agent_runner.quota.tasks": {

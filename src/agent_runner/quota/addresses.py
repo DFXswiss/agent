@@ -55,8 +55,7 @@ from agent_runner.orgs import keys
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import need, outcome
 from agent_runner.quota.account import read_address
-from agent_runner.quota.reader import ClientFactory, default_client
-from agent_runner.quota.subscription import POLL_S
+from agent_runner.quota.reader import POLL_S, ClientFactory, default_client
 from agent_runner.reconcile import wire
 from agent_runner.subscription_address import source_of
 from agent_runner.subscription_kinds import BY_KIND

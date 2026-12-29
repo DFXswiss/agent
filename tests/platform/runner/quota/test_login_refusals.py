@@ -263,8 +263,7 @@ def test_a_403_keeps_the_need_of_its_own_version_and_withdraws_the_one_of_anothe
 @EVERY_LOGIN
 @pytest.mark.parametrize("status", [401, 403])
 def test_a_403_starts_no_own_login_of_the_platform(store_dsn: str, kind: str, owner: str, status: int) -> None:
-    """The mailbox is there; every record but the first program's primary one has an own login, and only a `401`
-    starts it."""
+    """The mailbox is there; every record of either program has an own login, and only a `401` starts it."""
     started: list[str] = []
 
     async def body(scene: Scene, provider: Provider) -> None:
@@ -272,12 +271,12 @@ def test_a_403_starts_no_own_login_of_the_platform(store_dsn: str, kind: str, ow
             started.append(item.id)
             return unattended.HUMAN_CHECK
 
-        scene.further.login = scene.renewing.login = login
+        scene.first.login = scene.further.login = scene.renewing.login = login
         provider.broken = DENIED
         if status == 403:
             provider.refused, provider.forbidden = set(), {"access-0"}
         await ticks(scene, NOW, 600, 30)
-        expected = [scene.id] if status == 401 and kind != PRIMARY else []
+        expected = [scene.id] if status == 401 else []
         assert started == expected
         assert await scene.causes() == ([] if status == 403 else ["renewal_failed"] * (1 + len(expected)))
 
@@ -745,11 +744,10 @@ def test_only_a_document_with_windows_ends_the_marks(store_dsn: str, kind: str, 
 
 OWN_LOGIN = pytest.mark.parametrize(
     ("kind", "owner"),
-    [(KIND, ALICE), (KIND, ORG_A), (PROGRAM_KIND, ALICE), (PROGRAM_KIND, ORG_A)],
-    ids=["first-person", "first-organization", "second-person", "second-organization"],
+    [(PRIMARY, ALICE), (KIND, ALICE), (KIND, ORG_A), (PROGRAM_KIND, ALICE), (PROGRAM_KIND, ORG_A)],
+    ids=["first-primary", "first-person", "first-organization", "second-person", "second-organization"],
 )
-"""Every login the platform makes by itself: all but the first program's primary one
-(`test_a_403_starts_no_own_login_of_the_platform`)."""
+"""The logins the platform makes by itself, of every poller that makes them."""
 FAILED = "SELECT failed_version, failed_blocker FROM runner.login_refusal"
 
 
@@ -761,7 +759,7 @@ def own_login(scene: Scene, outcomes: list[str]) -> list[str]:
         started.append(item.id)
         return outcomes[len(started) - 1]
 
-    scene.further.login = scene.renewing.login = login
+    scene.first.login = scene.further.login = scene.renewing.login = login
     return started
 
 
@@ -772,6 +770,8 @@ async def named_need(scene: Scene) -> dict[str, Any]:
 
 def own_logins(scene: Scene) -> Any:
     """The poller that makes the platform's own logins of the record."""
+    if scene.kind == PRIMARY:
+        return scene.first
     return scene.renewing if scene.kind == PROGRAM_KIND else scene.further
 
 

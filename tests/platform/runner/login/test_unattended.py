@@ -381,7 +381,8 @@ def test_a_record_that_became_another_accounts_meanwhile_is_not_overwritten(
 @pytest.mark.parametrize(
     "change", ["logout", "deletion", "logout_before_the_write", "created_again", "created_again_before_the_write"]
 )
-@pytest.mark.parametrize(("kind", "primary"), [(KIND, False), (PROGRAM_KIND, False), (PROGRAM_KIND, True)])
+@pytest.mark.parametrize("primary", [False, True])
+@both
 def test_a_login_never_undoes_a_logout_or_a_deletion_made_meanwhile(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, *, primary: bool, change: str
 ) -> None:
@@ -494,12 +495,10 @@ def test_every_other_failure_is_login_failed(
     run(store_dsn, body, monkeypatch, tmp_path, kind)
 
 
-def test_the_primary_record_of_the_second_program_is_logged_in_again_like_a_further_one(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@both
+def test_the_primary_record_is_logged_in_again_like_a_further_one(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
-    """Its primary record keeps a mailbox as every other (the first program's primary record keeps none)."""
-    kind = PROGRAM_KIND
-
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
         item = record(hub, kind, primary=True, mailbox=MAILBOX)
         assert await unattended.login(env.context, item) == unattended.RENEWED
@@ -508,5 +507,12 @@ def test_the_primary_record_of_the_second_program_is_logged_in_again_like_a_furt
         assert "relogin" not in stored
         assert hub.puts == []  # on the endpoint of the primary record
         assert hub.served[item.id].record["header"]["version"] == 2
+        written = env.hub.writes[-1]
+        assert (written["renewal"], "address" in written) == (True, True)  # by it the hub knows a login of its own
+        # one of another account is not stored, as for a further record
+        world.reported = "other@example.test"
+        item = record(hub, kind, primary=True, mailbox=MAILBOX)
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert hub.served[item.id].record["header"]["version"] == 1
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)
