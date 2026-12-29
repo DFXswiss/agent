@@ -9,7 +9,7 @@
   `capacity_low`, `assigned_via` (`org` for a device assigned to the whole organization, else `workgroup`; display
   data, clients decide key recipients from the verified log, ADR-075 section 5) and `vms` (the workgroup's live VMs
   on the device with their occupying sessions, their golden and the switch status `upgrade` the device reported with
-  the hub's `status` and `without_state`, `agent_hub.vmswitch.service.shown`, ADR-093 section 3) and `name_hint` (the
+  what the hub stored of it, `agent_hub.vmswitch.service.shown`, ADR-093 section 3) and `name_hint` (the
   hardware name its runner proposed, `agent_hub.device.name_hint`; absent while none is known); `members` the users
   with access (active members, not revoked), newest grant first. With `outdated` (LISTS-ADMIN) the answer is what a
   row of the list of workgroups shows: `outdated_total`, the workgroup's outdated VMs, `devices` only those of the first
@@ -178,12 +178,12 @@ def host_name_json(stored: str | None) -> dict[str, str]:
 def _vm_rows(
     connection: Connection, where: str, params: tuple[Any, ...], *, prepare: bool | None = None
 ) -> list[tuple[Any, ...]]:
-    """`(device_id, vm_id, wg_id, state, occupying sessions, golden_version, upgrade)` of the live VMs matching
-    `where`, ordered by VM ID; the IDs of the device and the workgroup as text, as the answers write them.
+    """`(device_id, vm_id, wg_id, state, occupying sessions, golden_version, upgrade, upgrade_shown)` of the live VMs
+    matching `where`, ordered by VM ID; the IDs of the device and the workgroup as text, as the answers write them.
     `prepare`: psycopg's (None: by its threshold)."""
     return connection.execute(
         "SELECT v.device_id::text, v.id, v.wg_id::text, v.state, (SELECT count(*) FROM hub.session s"
-        " WHERE s.vm_id = v.id AND s.state = ANY(%s)), v.golden_version, v.upgrade FROM hub.vm v"
+        " WHERE s.vm_id = v.id AND s.state = ANY(%s)), v.golden_version, v.upgrade, v.upgrade_shown FROM hub.vm v"
         f" WHERE v.state <> 'deleted' AND v.wg_id IS NOT NULL AND {where} ORDER BY v.id",
         (list(OCCUPYING), *params),
         prepare=prepare,
@@ -214,14 +214,14 @@ def workgroup(
     assert row is not None
     vms: dict[str, list[dict[str, Any]]] = {}
     where = "v.wg_id = %s" if outdated is None else "v.wg_id = %s AND v.upgrade IS NOT NULL"
-    for device, vm_id, _wg, state, sessions, golden, upgrade in _vm_rows(connection, where, (wg_id,)):
+    for device, vm_id, _wg, state, sessions, golden, upgrade, derived in _vm_rows(connection, where, (wg_id,)):
         vms.setdefault(device, []).append(
             {
                 "vm_id": vm_id,
                 "state": state,
                 "sessions": int(sessions),
                 "golden_version": golden,
-                "upgrade": shown(upgrade),
+                "upgrade": shown(upgrade, derived),
             }
         )
     devices = []
@@ -422,7 +422,7 @@ def _readable_vms(
         " JOIN hub.wg w ON w.id = a.wg_id WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL)"
     )
     vms: dict[str, list[dict[str, Any]]] = {}
-    for device, vm_id, wg, state, sessions, _golden, _upgrade in _vm_rows(
+    for device, vm_id, wg, state, sessions, *_switch in _vm_rows(
         connection, readable, (devices, org_id, user), prepare=False
     ):
         vms.setdefault(device, []).append({"vm_id": vm_id, "wg_id": wg, "state": state, "sessions": int(sessions)})

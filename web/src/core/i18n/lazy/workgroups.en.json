@@ -75,6 +75,7 @@
   "vm-switch.how": "A VM with a working session is never switched. A VM with paused sessions is deleted only once its new VM exists, which starts with their next message. Without paused sessions the next session of the workgroup makes the new VM.",
   "vm-switch.sessions": "Paused sessions that move along: {count} ({ids})",
   "vm-switch.sessions.none": "No paused session moves along.",
+  "vm-switch.sessions.unnumbered": "Paused sessions that move along: {ids}",
   "vm-switch.without": "Continue without the state of this VM (what happened there since their last save is lost):",
   "vm-switch.without.saved": "Session {session}: from its save of {time}",
   "vm-switch.without.fresh": "Session {session}: fresh – it reads the messages of its task",
