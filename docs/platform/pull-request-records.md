@@ -486,7 +486,8 @@ With `records_decide` and `pull_records_visual_review` on but `pull_records` off
 - The duplicate rule: no uniqueness per head.
   A later rejection must withdraw an earlier approval, as the newest visual review comment of a reviewed head decides today, so any number of visual records stand at a head and the newest of a head and reviewed head decides (by time, then ID).
   The same verdict of the same session and head under a new operation ID is the dedupe slot's `duplicate`, as for every verdict.
-- The hub checks: a listed coordinated core repository (else `not_core`, accepted without a record), a kept pull request (`not_kept`), exactly its head (`stale_head`), a link of the session's task (`not_reviewer`), a head that is not known to change no file (`no_change_yet`), and the facts (`visual_facts`: another head as the reviewed head, an approval exactly without a defect, at most 50 defects, 1 to 100 baselines).
+- The hub checks: a listed coordinated core repository (else `not_core`, accepted without a record), a kept pull request (`not_kept`), exactly its head (`stale_head`), a link of the session's task (`not_reviewer`), and the facts (`visual_facts`: another head as the reviewed head, an approval exactly without a defect, at most 50 defects, 1 to 100 baselines).
+  It also refuses a head that is known to change no file (`no_change_yet`).
   An accepted record moves `hub.core_pull.changed_at`, so the kept facts of the head are built again.
 - While `records_decide` and `pull_records_visual_review` are on, the answer is `{accepted: true, decides: true}` and the session posts no visual review comment.
   Then a `github.comment` whose text is a visual review record names `visual_comment` and is refused with `visual_recorded` on a listed coordinated core repository.
