@@ -93,17 +93,19 @@ stays in every sum, so its cost stays beside it."""
 PRIMARY = "SELECT id FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
 PENDING = "SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND NOT " + LISTED
 _OF_OWNER = " FROM hub.credential c WHERE c.owner_id = %(owner)s AND "
-STORED = "SELECT c.id, c.created_at, c.sig" + _OF_OWNER + "c.id = %(id)s FOR KEY SHARE OF c"
+STORED = "SELECT c.id, c.created_at, c.sig" + _OF_OWNER + "c.id = %(id)s FOR NO KEY UPDATE OF c"
 STORED_PRIMARY = (
     "SELECT c.id, GREATEST(c.created_at, (SELECT i.updated_at FROM hub.subscription_transfer_item i"
     " WHERE i.credential_id = c.id AND i.state = 'done' ORDER BY i.done_seq DESC LIMIT 1)), c.sig"
     + _OF_OWNER
-    + "c.kind = %(kind)s AND c.is_primary FOR KEY SHARE OF c"
+    + "c.kind = %(kind)s AND c.is_primary FOR NO KEY UPDATE OF c"
 )
 """The record a report is about, and when it was stored: the owner's primary one since its last move, if it was moved to
 the owner, because a report without an ID from before that is of the owner's record before it. The move is one entry of
-the unique index `subscription_transfer_item_credential_last`. The lock keeps the record from being removed and stored
-again before the report is kept."""
+the unique index `subscription_transfer_item_credential_last`. The lock keeps the record from being moved, or
+removed and stored again, before the report is kept, and lets the next report of it wait (`of_former`)."""
+UNSTORED = "SELECT pg_advisory_xact_lock(hashtextextended('subscription_reading:' || %(owner)s::text, 0))"
+"""Held by the reports of an owner who holds no record they could be about."""
 KEPT_COPY = (
     "WITH kept AS MATERIALIZED (SELECT h.changed_at FROM hub.row_history h WHERE h.table_name = 'credential'"
     " AND h.old_values ->> 'sig' IS NOT NULL AND h.old_values ->> 'sig' = %(sig)s AND h.row_key ->> 'id' = %(id)s)"
@@ -251,7 +253,12 @@ def of_former(
     former one: it is dropped, and the next measurement counts.
 
     With no record stored a report is about the one that is gone. No row is locked then, so a login stored right after
-    must find nothing of it. An owner who never held one keeps what is reported without an ID."""
+    must find nothing of it. An owner who never held one keeps what is reported without an ID.
+
+    A report that counts holds the stored record until its transaction ends, so the reports of one subscription are
+    kept one after the other, whichever devices send them, and each reads what the one before it left
+    (`agent_hub.subscriptions.order`); a move, a renewal or a removal of the record waits as well. An owner without
+    a record has the transaction lock `UNSTORED` in its place."""
     names: dict[str, Any] = {"owner": owner, "kind": kind, "id": record}
     when = STORED_PRIMARY if record is None else STORED
     stored = connection.execute(when, names).fetchone()
@@ -259,7 +266,10 @@ def of_former(
         stored = connection.execute(when, names).fetchone()
     if stored is None:
         names["stored"] = str(NONE)
-        return record is not None or connection.execute(FORMER_PRIMARY, names).fetchone() is not None
+        if record is not None or connection.execute(FORMER_PRIMARY, names).fetchone() is not None:
+            return True
+        connection.execute(UNSTORED, names)
+        return False
     told = None if read is None else _former_copy(connection, UUID(str(stored[0])), bytes(stored[2]), read)
     if told is not None:
         return told
