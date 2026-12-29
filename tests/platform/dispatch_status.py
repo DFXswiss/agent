@@ -352,10 +352,10 @@ def replace_step(contexts: str, condition: str, *, head_input: bool = False, wor
 
 def heavy_replace(name: str, job_name: str, *, workdir: bool = False) -> list[dict[str, Any]]:
     """The step of the job `job_name` of the heavy suite file `name`, after its step `BRANCH_STEP` or, in a job that
-    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. The aggregator
-    also runs after a refused start, which posts no result, so there the step leaves the earlier one (`not_refused`). A
-    suite that platform-runner.yml calls also takes off the result of that suite, whose own first job a repeat may leave
-    out."""
+    waits for others, first and only when the run is repeated (`AGAIN`); the job `CANCELLED_JOB` has none. The
+    aggregator also runs after a refused start, which posts no result, so there the step leaves the earlier one
+    (`not_refused`). A suite that platform-runner.yml calls also takes off the result of that suite, whose own first job
+    a repeat may leave out."""
     if job_name == CANCELLED_JOB:
         return []
     context = HEAVY_STEPS[name][job_name][0]
