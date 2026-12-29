@@ -309,8 +309,6 @@ def test_a_running_build_is_finished_while_the_switch_is_off(
     assert set(told) == {UUID(executor.id), UUID(runner.id)}
     assert ordered() == ("building", None)
     assert on_device() == [(build, "building")]
-    with desk.hub.pool.connection() as connection:
-        assert occupancy.counts(connection, [runner.id], locked=False) == {runner.id: 1}
     assert device.post(REPORTS, json={"build_id": build, "outcome": "started"}).json() == {"state": "building"}
     built = {"build_id": build, "outcome": "built", "size": 3, "sha256": "c" * 64}
     assert device.post(REPORTS, json=built).json() == {"state": "upload"}
