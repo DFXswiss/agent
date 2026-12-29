@@ -1637,6 +1637,12 @@ def _monitors(connection: Any, task: TaskRow, now: datetime, effects: Effects) -
     assert monitor_placement.place(connection, task.id, now, online_seconds=60, effects=effects)
 
 
+def _notices(connection: Any, task: TaskRow, now: datetime, effects: Effects) -> None:
+    """The monitor sweep places a hosted orchestrator for a waiting notice (`monitorops.orchestrator.place`)."""
+    owner = task.owner_id
+    assert notice_placement.place(connection, owner, task.id, now, online_seconds=60, effects=effects) is not None
+
+
 STARTS = pytest.mark.parametrize(
     "start", [_reports, _fixes, _guards, _monitors], ids=["report", "auto-fix", "guard", "monitor"]
 )
@@ -2294,7 +2300,7 @@ def test_the_renewed_choice_keeps_the_gate_of_a_logged_out_own_subscription(
     keys: Keys, kind: str, crossing: bool, login: str, hosted: bool
 ) -> None:
     """The organization got its DFX key and the owner logged in and out since the start failed. A hosted orchestrator
-    of the first program is pinned only beside a logged-out one of the second, which its walk does not read."""
+    of the first program gets no pin: its walk keeps the gate itself, beside a logged-out one of either program."""
     task, first = _waits(keys, hosted)
     _finds_nothing(keys, first)
     [(org,)] = keys.rows("SELECT org_id::text FROM hub.task WHERE id = %s", task)
@@ -2307,15 +2313,14 @@ def test_the_renewed_choice_keeps_the_gate_of_a_logged_out_own_subscription(
         assert row is not None
         rechoice.choose_again(connection, row, keys.hub.clock())
     pinned = [(PROGRAM[FIRST], "platform" if crossing else "subscription", True)]
-    gated = kind == SECOND and not crossing
-    assert _combinations(keys, task) == (pinned if gated or not hosted else [])
+    assert _combinations(keys, task) == ([] if hosted else pinned)
     _logs_in_again(keys, ended, kind, login)
     if crossing and not hosted:  # it runs on DFX access, which no login replaces
         assert _mains(keys, task) == [first]
         return
     [_failed, second] = _mains(keys, task)
     chosen = [(PROGRAM[login], "subscription", True)]
-    assert _combinations(keys, task) == (chosen if gated or not hosted or login == SECOND else [])
+    assert _combinations(keys, task) == ([] if hosted and login == FIRST else chosen)
     assert _order(keys, second)[:2] == ("subscription", "own")
 
 
@@ -2325,13 +2330,12 @@ def test_a_new_hosted_orchestrator_beside_a_logged_out_own_subscription_takes_no
     keys: Keys, kind: str, crossing: bool
 ) -> None:
     """No organization serves it, so it walks its owner's accesses. Red before: beside a logged-out subscription of the
-    second program it had no pin, and its walk, which reads the first program's records, went on to DFX access."""
+    second program its walk, which reads the first program's records, went on to DFX access."""
     task, first = _orchestrator(keys)
     _settings(keys, own_to_dfx=crossing)
     _logged_out(keys, _own(keys, kind, 10))
     _created(keys, task)
-    gated = kind == SECOND and not crossing
-    assert _combinations(keys, task) == ([(PROGRAM[FIRST], "subscription", True)] if gated else [])
+    assert _combinations(keys, task) == []
     _decided_again(keys, first)
     assert _order(keys, first)[0] == ("platform" if crossing else None)
 
@@ -2415,10 +2419,11 @@ def test_a_new_hosted_orchestrator_beside_a_logged_out_own_subscription_goes_on_
 @both
 @OWN_KEY
 def test_a_logout_after_the_start_leads_a_hosted_orchestrator_to_an_own_api_key(
-    keys: Keys, kind: str, key: str
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, key: str
 ) -> None:
     """The walk of the first program without a pin takes the key of its own program at once. Any other session finds
     none and never worked, so its next attempt chooses again and takes the key. Never DFX access."""
+    monkeypatch.setattr(notice_placement, "waiting", lambda _connection, _owner: True)
     task, first = _orchestrator(keys)
     ended = _own(keys, kind, 10)
     _record(keys, keys.bill.scene.writer.id, KEYS[key])
@@ -2433,9 +2438,141 @@ def test_a_logout_after_the_start_leads_a_hosted_orchestrator_to_an_own_api_key(
         assert _combinations(keys, task) == []
     else:
         _finds_nothing(keys, first)
+        if kind == SECOND:  # a pinned one kept its order (`access._holds`), which names no missing credential
+            _started(keys, task, _notices)
         assert len(_mains(keys, task)) == 2
         assert _combinations(keys, task) == [(PROGRAM[key], "api_key", True)]
     assert not _paid(keys, task)
+
+
+def _continued(keys: Keys, session: str, ended: str, kind: str, login: str) -> None:
+    """The hosted orchestrator's `session` finds no access and nothing starts by itself; a login of either program
+    continues the task on it. No session of it ever got DFX access."""
+    [(task,)] = keys.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)
+    before = _mains(keys, task)
+    _finds_nothing(keys, session)
+    assert _mains(keys, task) == before
+    _logs_in_again(keys, ended, kind, login)
+    [*earlier, after] = _mains(keys, task)
+    assert earlier == before
+    assert _order(keys, after)[:2] == ("subscription", "own")
+    assert not _paid(keys, task)
+
+
+@both
+@CROSSES
+@LOGIN
+@pytest.mark.parametrize("ran", [False, True])
+def test_a_deleted_api_key_opens_no_paid_access_beside_a_logged_out_own_subscription(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str, ran: bool
+) -> None:
+    """The key goes before the first session is placed, or after that one ran on it: then it stays with its provider
+    family, and the task's next session walks anew. Red before: beside a logged-out subscription of the second program
+    the walk went on to DFX access without the crossing."""
+    monkeypatch.setattr(notice_placement, "waiting", lambda _connection, _owner: True)
+    task, session = _orchestrator(keys)
+    _settings(keys, own_to_dfx=crossing)
+    ended = _own(keys, kind, 10)
+    _logged_out(keys, ended)
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, KEYS[FIRST])
+    _created(keys, task)
+    assert _combinations(keys, task) == []
+    if ran:
+        _decided_again(keys, session)
+        assert _order(keys, session)[:2] == ("api_key", "own")
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = %s", writer, KEYS[FIRST])
+    _decided_again(keys, session)
+    if ran:
+        assert _order(keys, session)[0] is None
+        _finds_nothing(keys, session)
+        session = _started(keys, task, _notices)
+    assert _order(keys, session)[0] == ("platform" if crossing else None)
+    if not crossing:
+        _continued(keys, session, ended, kind, login)
+
+
+@both
+@CROSSES
+@LOGIN
+def test_a_logout_after_the_start_opens_no_paid_access(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, kind: str, crossing: bool, login: str
+) -> None:
+    """The session that ran on the subscription keeps its provider family, and the task's next one walks anew. With the
+    crossing the first program goes on to DFX access; the second one is pinned and has none."""
+    monkeypatch.setattr(notice_placement, "waiting", lambda _connection, _owner: True)
+    task, first = _orchestrator(keys)
+    _settings(keys, own_to_dfx=crossing)
+    ended = _own(keys, kind, 10)
+    _created(keys, task)
+    _decided_again(keys, first)
+    assert _order(keys, first)[:2] == ("subscription", "own")
+    _logged_out(keys, ended)
+    _decided_again(keys, first)
+    assert not _paid(keys, task)
+    _finds_nothing(keys, first)
+    second = _started(keys, task, _notices)
+    assert _order(keys, second)[0] == ("platform" if crossing and kind == FIRST else None)
+    if not crossing:
+        _continued(keys, second, ended, kind, login)
+
+
+@both
+@CROSSES
+@pytest.mark.parametrize("path", ["further", "released"])
+def test_a_logout_of_the_organization_after_the_start_opens_no_paid_access(
+    keys: Keys, kind: str, crossing: bool, path: str
+) -> None:
+    """The orchestrator was created without a pin, before the organization had the subscription. One of the first
+    program serves it also without a login, whatever the crossing says. Red before: beside one of the second program it
+    went on to DFX access without the crossing."""
+    task, first = _orchestrator(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _created(keys, task)
+    assert _combinations(keys, task) == []
+    _logged_out(keys, _serves(keys, kind, path))
+    _decided_again(keys, first)
+    assert _order(keys, first)[0] == ("platform" if crossing and kind == SECOND else None)
+
+
+@CROSSES
+@pytest.mark.parametrize("given", ["subscription", "api_key", "further", "released"])
+def test_a_later_access_of_the_second_program_opens_no_paid_access_to_the_first(
+    keys: Keys, crossing: bool, given: str
+) -> None:
+    """A hosted orchestrator without a pin has it all the same: its next attempt chooses the program again. Red before:
+    its walk reads no record of the second program and went on to DFX access without the crossing."""
+    task, first = _orchestrator(keys)
+    _settings(keys, own_to_dfx=crossing)
+    _created(keys, task)
+    assert _combinations(keys, task) == []
+    if given in {"subscription", "api_key"}:
+        _holds(keys, SECOND, given)
+    else:
+        _serves(keys, SECOND, given)
+    _decided_again(keys, first)
+    assert _order(keys, first)[0] == ("platform" if crossing else None)
+
+
+@both
+@CROSSES
+def test_the_model_picker_bars_paid_access_beside_a_logged_out_own_subscription(
+    keys: Keys, kind: str, crossing: bool
+) -> None:
+    """As the walk does, of whichever program the subscription is."""
+    _dfx_key(keys, keys.org)
+    _settings(keys, own_to_dfx=crossing)
+
+    def platform() -> set[tuple[bool, str | None]]:
+        response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
+        assert response.status_code == 200, response.text
+        listed = [entry for model in response.json()["models"] for entry in model["access"]]
+        found = {(entry["available"], entry["reason"]) for entry in listed if entry["kind"] == "platform"}
+        return found - {(False, "not_offered")}
+
+    assert platform() == {(True, None)}
+    _logged_out(keys, _own(keys, kind, 10))
+    assert platform() == {(True, None) if crossing else (False, "dfx_setting")}
 
 
 @both
@@ -2458,8 +2595,7 @@ def test_a_stored_api_key_continues_a_hosted_orchestrator_beside_a_logged_out_ow
     assert _mains(keys, task) == [first]
     assert _connected(keys, key, "api_key") == 0
     [_failed, second] = _mains(keys, task)
-    pinned = kind == SECOND or key == SECOND
-    assert _combinations(keys, task) == ([(PROGRAM[key], "api_key", True)] if pinned else [])
+    assert _combinations(keys, task) == ([(PROGRAM[key], "api_key", True)] if key == SECOND else [])
     assert _order(keys, second)[:2] == ("api_key", "own")
     assert not _paid(keys, task)
 
@@ -2755,12 +2891,7 @@ def test_the_notices_of_a_hosted_orchestrator_start_it_with_the_program_chosen_a
     _finds_nothing(keys, first)
     record = org_further(keys, keys.bill.scene.admin, 10, kind)
     monkeypatch.setattr(notice_placement, "waiting", lambda _connection, _owner: True)
-
-    def notices(connection: Any, row: TaskRow, now: datetime, effects: Effects) -> None:
-        owner = row.owner_id
-        assert notice_placement.place(connection, owner, row.id, now, online_seconds=60, effects=effects) is not None
-
-    second = _started(keys, task, notices)
+    second = _started(keys, task, _notices)
     assert _combinations(keys, task) == [(PROGRAM[kind], "subscription", True)]
     assert _runs(keys, second)[2] == keys.device.id
     assert _order(keys, second)[:3] == ("subscription", SHARED, record)

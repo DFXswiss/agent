@@ -243,15 +243,6 @@ class Facts:
         """The creator's own records of `kinds` (`SUBSCRIPTIONS`, `API_KEYS`), by program."""
         return {program: UUID(self.records[kind]) for program, kind in kinds.items() if kind in self.records}
 
-    def gates(self, program: str) -> bool:
-        """The access walk of `program` would reach DFX access without the creator's crossing, past an own subscription
-        of the other program they logged out of: it reads only the records of its own program (`Combination.gated`). An
-        own record of its own program bars DFX access there itself (`access.walk`): a subscription also without a login,
-        an API key also where the device cannot use it. Only `auto` goes on to DFX access past the own accesses."""
-        if self.preference != "auto" or self.crossing or not self.ended:
-            return False
-        return program not in {*self.ended, *self.own(SUBSCRIPTIONS), *self.own(API_KEYS)}
-
 
 @dataclass(frozen=True)
 class Device:
@@ -386,7 +377,7 @@ class Choice:
     """The devices a session on the access that won can run on, also while it is not free."""
     ended: bool = False
     """A login of the second program that serves the task's sessions is one its owner logged out of: the access walk of
-    the first program does not read it, so only a pin keeps that one from paid access (`Combination.gated`)."""
+    the first program takes no session onto it, so a pin keeps that one from paid access (`Combination.gated`)."""
 
 
 def programs_for(model: str | None, allowed: frozenset[str] | None) -> frozenset[str]:
@@ -407,7 +398,7 @@ def decide(connection: Connection, asked: Asked, among: frozenset[str]) -> Combi
     if among == combinations.FULL_PROGRAMS:
         ahead = _ahead(connection, asked)
         kind, choice = _chosen(connection, asked, ahead, asked.kind or ahead.facts.preference)
-        gated = kind == combinations.SUBSCRIPTION and (choice.ended or ahead.facts.gates(choice.program))
+        gated = kind == combinations.SUBSCRIPTION and choice.ended
         return replace(_of(choice.program, kind), by_hub=True, access=choice.key, gated=gated)
     facts = _facts(connection.execute(FACTS, _asking(asked)))
     preference = asked.kind or facts.preference

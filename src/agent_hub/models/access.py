@@ -89,7 +89,9 @@ free access:
   names it as the excluded candidate `own` (`Reader.logged`). This is asked before the device is: a dead record the
   session's device cannot open, or whose order the device's runner refused, bars the organization's subscriptions no
   more than on a device that opens it - with nothing else free the session waits there for the next try, as for every
-  own record its device cannot use (`Step.shut`);
+  own record its device cannot use (`Step.shut`). An own subscription of the other agent program its owner logged out
+  of bars the paid DFX access in the same way for a session without a pin, though its walk reads no record of that
+  program; for a hosted orchestrator so does every access of the second program (`Reader.ended`);
 - the hosted orchestrator (ADR-320) walks only the subscriptions of an organization of its owner (`pool_org`,
   `pooled`, the same for both programs): never an own access and never DFX access;
 - a session of an admin's private organization (ADR-1907, while the switch `admin_private_accesses` is on) finds
@@ -262,7 +264,7 @@ from agent_hub.scheduler import settings as bound
 from agent_hub.sessions import rows as session_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
-from agent_hub.subscription_kinds import BY_FAMILY
+from agent_hub.subscription_kinds import BY_FAMILY, SUBSCRIPTION_KINDS
 from agent_hub.subscriptions import opening, summary
 from agent_hub.subscriptions import shared as shared_rule
 from agent_hub.subscriptions import verdict as verdict_rule
@@ -505,6 +507,11 @@ def _take(out: Outcome, step: str, found: Step) -> bool:
     return found.state == USED_UP
 
 
+def _never(_step: str) -> bool:
+    """`walk` without a look at the records of the other agent program."""
+    return False
+
+
 def walk(
     preference: str,
     settings: Settings,
@@ -514,6 +521,7 @@ def walk(
     duplicate: bool = False,
     family: str | None = None,
     logs: bool = False,
+    ended: Callable[[str], bool] = _never,
 ) -> Outcome:
     """The steps of the preference in order until one has a free access (module docstring). `serves(step)`: the
     step's catalog allows the session's model; `look(step)`: its access; `duplicate`: the owner's own subscription
@@ -527,7 +535,8 @@ def walk(
     like a missing record - puts the owner into no class `own`: it never bars a free subscription of the
     organization. The paid DFX access (`platform`) stays barred for such an owner without the setting
     `fallback_own_to_dfx` or the task's consent (`barred` with `refused`): the owner's order of 2026-12-16 opened the
-    free subscriptions, no paid access."""
+    free subscriptions, no paid access. `ended(step)`: an access whose record no step here reads bars the step in the
+    same way (`Reader.ended`); asked only for a step no own access bars already."""
     out = Outcome()
     own = pool_used_up = refused = False
     for step in plan(preference, family):
@@ -556,7 +565,9 @@ def walk(
                     out.found = out.found if better is None else (OPERATOR, better)
         elif not serves(step):
             continue
-        elif step in barred(settings, own=own, pool_used_up=pool_used_up, refused=refused):
+        elif step in barred(
+            settings, own=own, pool_used_up=pool_used_up, refused=(refused := refused or (not own and ended(step)))
+        ):
             # barred by the owner's own access, also a refused one: the session may be offered the choice of a DFX
             # access - the consent the paid access needs
             if (own or refused) and not settings.crossing and look(step).offered:
@@ -1989,6 +2000,25 @@ def own_refusal(connection: Connection, owner: UUID, held: Iterable[limits.Limit
     return TOKEN if connection.execute(OWN_NEEDS_LOGIN, (owner, kind)).fetchone() is not None else None
 
 
+OWN_LOGGED_OUT = (
+    "SELECT 1 FROM hub.credential c WHERE c.owner_id = %s AND c.kind = ANY(%s) AND c.is_primary"
+    f" AND NOT ({LOGGED_IN}) LIMIT 1"
+)
+"""The owner logged out of an own subscription of any agent program: at most one probe of the unique index
+`credential_owner_primary` for each program."""
+
+
+def logged_out(connection: Connection, owner: UUID, kept: dict[Any, Any] | None = None) -> bool:
+    """The owner logged out of an own subscription, of whichever agent program (`OWN_LOGGED_OUT`): without the crossing
+    it bars the paid DFX access (`Reader.ended`, the model picker `agent_hub.models.choice` and
+    `agent_hub.scheduler.reach.paid_barred`). `kept`: as for `has_record`, read once per owner."""
+
+    def read() -> bool:
+        return connection.execute(OWN_LOGGED_OUT, (owner, sorted(SUBSCRIPTION_KINDS))).fetchone() is not None
+
+    return bool(_kept({} if kept is None else kept, ("logged_out", owner), read))
+
+
 def platform_step(connection: Connection, facts: Facts) -> Step:
     """DFX access on the session's device: the platform key of a platform device, or a live per-device DFX key of the
     organization on an org device (ADR-081 section 7) - used up while the hub keeps a limit for that key (its `402`,
@@ -2112,6 +2142,20 @@ def _logins(connection: Connection, facts: Facts, records: frozenset[UUID]) -> s
     return found
 
 
+def _second_access(connection: Connection, facts: Facts) -> bool:
+    """A hosted orchestrator of the first agent program has an access of the second one, with a login or without: its
+    owner's own record, or subscriptions an organization would serve it with there (`pool_org` for that program). The
+    hub chooses its program among the accesses of both (`agent_hub.agents.hosted_choice`), and its next attempt
+    chooses again. False for every other session."""
+    if facts.depth != 0 or not _orchestrator(connection, facts):
+        return False
+    kept = None if facts.verified is None else facts.verified.shared
+    kinds = [record_kind(step, pinning.SECOND.family) for step in OWN_STEPS]
+    if any(has_record(connection, facts.owner, kind, kept) for kind in kinds):
+        return True
+    return pool_org(connection, replace(facts, pinned=pinning.SECOND)) is not None
+
+
 def admin_served(connection: Connection, facts: Facts) -> tuple[UUID, ...]:
     """The organizations whose subscriptions serve a session of an admin's private organization besides its own
     (ADR-1907): the one rule `agent_hub.subscriptions.shared.admin_orgs` for the session's organization and owner,
@@ -2185,6 +2229,21 @@ class Reader:
         if step not in self.seen:
             self.seen[step] = self._read(step)
         return self.seen[step]
+
+    def ended(self, step: str) -> bool:
+        """An access whose record the walk reads in no step bars the paid DFX access `step` without the crossing
+        (`walk`): an own subscription of either agent program its owner logged out of (`logged_out`), and for a hosted
+        orchestrator every access of the second program (`_second_access`). Judged at every decision, so no later
+        write - an API key deleted, a logout, a release taken back - opens DFX access. Only a walk that passes the
+        subscriptions on its way to DFX access asks, so only one without a pin, and only where there is such an access:
+        an owner who prefers DFX access and a session bound to its family keep it."""
+        facts = self.facts
+        if step != "platform" or facts.settings.crossing or "subscription" not in plan(facts.preference, facts.family):
+            return False
+        if self.look(step).state == MISSING:
+            return False
+        kept = None if facts.verified is None else facts.verified.shared
+        return logged_out(self.connection, facts.owner, kept) or _second_access(self.connection, facts)
 
     def _read(self, step: str) -> Step:
         if step in OWN_STEPS:
@@ -2978,6 +3037,7 @@ def _walked(
             duplicate=duplicate,
             family=facts.family,
             logs=facts.logs,
+            ended=reader.ended,
         )
     exhausted = out.choice and credit.exhausted(connection, facts.org, now=facts.now)
     # an unbound session's order with an access for a runner that obeys binds it (`bind`, `applies`)
@@ -3126,6 +3186,7 @@ def _staying(reader: Reader, current: Sequence[Any] | None, duplicate: bool) -> 
         duplicate=duplicate,
         family=facts.family,
         logs=facts.logs,
+        ended=reader.ended,
     )
     if out.found is None or out.found[0] != step or (crossed and out.found[1].key != current[2]):
         return None

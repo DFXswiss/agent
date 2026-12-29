@@ -438,13 +438,16 @@ def paid_barred(
     provider refused or that needs a login, which bars nothing else. One that gives way to an organization's
     subscription of its account wherever a session of `org` could run on it is none the owner has
     (`agent_hub.subscriptions.opening.yields_in`, asked with the verified state `platform` reads and
-    the switch `admin_private_accesses`, `private`)."""
+    the switch `admin_private_accesses`, `private`). One the owner logged out of bars it whatever its agent program
+    (`agent_hub.models.access.logged_out`)."""
+    from agent_hub.models import access  # noqa: PLC0415 - the models area imports the scheduler
     from agent_hub.subscriptions import opening  # noqa: PLC0415 - its imports reach the scheduler
 
-    if connection.execute(_OWN, (owner, [walk.own_kind])).fetchone() is None:
-        return False
+    person = UUID(str(owner))
     family = None if walk.program is None else walk.program.family
-    if opening.yields_in(connection, UUID(str(owner)), family, org, platform, private=private).everywhere:
+    held = connection.execute(_OWN, (owner, [walk.own_kind])).fetchone() is not None
+    held = held and not opening.yields_in(connection, person, family, org, platform, private=private).everywhere
+    if not held and not access.logged_out(connection, person):
         return False
     return not _crosses(connection, owner, task=None, session=None)
 

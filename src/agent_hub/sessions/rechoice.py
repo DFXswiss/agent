@@ -28,8 +28,8 @@ hosted orchestrator (`agent_hub.monitorops.orchestrator.place`) and the next ses
 - A hosted orchestrator (ADR-320) is chosen again by its own rule (`agent_hub.agents.hosted_choice`): the subscriptions
   of its owner's organizations, whatever its owner prefers, and the owner's own accesses only while none of those has
   one. The hub gives it no combination for the first program (`agent_hub.agents.pinning`), so one without a combination
-  is open as well; it gets one once the second program wins or paid access has to stay barred (`Combination.gated`),
-  and one that has a combination keeps having one.
+  is open as well; it gets one once the second program wins or an organization's logged-out subscription of that one
+  has to keep it from paid access (`Combination.gated`), and one that has a combination keeps having one.
 - No choice here takes the lock of the choices of new tasks (`choice.CHOICE_LOCK`, so `choice.Asked.starts` stays
   false). Every caller holds the lock of the task and with it the global audit lock (`agent_hub.sessions.taskstate`),
   and a creation takes the audit lock while it holds the lock of the choices: taken here, the two could wait for each
