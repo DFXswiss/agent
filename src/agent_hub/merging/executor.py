@@ -491,7 +491,7 @@ def _still_pending(connection: Connection, row: tuple[Any, ...], now: datetime) 
     ).fetchone()
     if found is None or found[0] is not True:
         return False
-    fresh = hubfacts.decidable(tuple(found[1:11]), now, records=review_columns.records())
+    fresh = hubfacts.decidable(tuple(found[1:11]), now, records=review_columns.records(), repo=str(row[REPO]))
     if row[REASON] == policy.REVIEW_PENDING:
         review = release_review.of_merge(connection, row[ID])
         return not _review_moved(row, review, found[5] if fresh else None)

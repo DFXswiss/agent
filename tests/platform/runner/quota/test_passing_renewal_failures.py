@@ -155,6 +155,8 @@ class Scene:
     """The hub names this device for the owner in `quota_poll_owners`."""
     claims: bool = False
     """The hub gives the claims of the renewals and takes the records a device could not open."""
+    addresses: bool = False
+    """The hub takes the need `address_unknown`, so a login waits for the address round (`need.waits`)."""
     first: SubscriptionPoller = field(init=False)
     further: FurtherPoller = field(init=False)
     renewing: program_renewal.ProgramRenewer = field(init=False)
@@ -207,6 +209,8 @@ class Scene:
         section: dict[str, object] = {"api": self.api, **({"primary_renewal": True} if self.takes else {})}
         if self.claims:
             section["renewal_claims"] = True
+        if self.addresses:
+            section["addresses"] = True
         desired = {"quota_poll_owners": [self.owner] if self.named else [], "subscriptions": section}
         if self.kind == PRIMARY:
             await self.first.tick(desired, at)
@@ -1409,27 +1413,48 @@ def test_an_older_hub_gets_no_report(store_dsn: str, kind: str, owner: str) -> N
     run(store_dsn, kind, owner, body)
 
 
-@pytest.mark.parametrize("version", [2, 3])
-def test_the_first_failure_counts_per_version(version: int) -> None:
-    """A device the duty comes back to says at its first try that the same version still does not open; another version
-    gets its time again."""
+@pytest.mark.parametrize(("version", "sig"), [(2, "sig"), (3, "newer"), (2, "stored-again")])
+def test_the_first_failure_counts_per_login(version: int, sig: str) -> None:
+    """A device the duty comes back to says at its first try that the same login still does not open; another version,
+    or another record stored under the same ID and version, gets its time again."""
 
     class Context:
         identity = None
 
     context = Context()
-    unopened._failing(context)["r"] = unopened.Failing(2, NOW)
+    unopened._failing(context)["r"] = unopened.Failing((2, "sig"), NOW)
 
     async def failed() -> float:
-        await unopened.failed(context, None, owner="o", record_id="r", version=version, now=NOW + 5000)
+        await unopened.failed(context, None, owner="o", login=("r", version, sig), now=NOW + 5000)
         return unopened._failing(context)["r"].since
 
-    assert asyncio.run(failed()) == (NOW if version == 2 else NOW + 5000)
-    asyncio.run(unopened.failed(context, None, owner="o", record_id="r", version=1, now=NOW + 6000))
-    unopened.opened(context, "r", 1)  # the older version this device still caches says nothing about the newer one
-    assert unopened._failing(context)["r"].version == version
-    unopened.opened(context, "r", version)
+    assert asyncio.run(failed()) == (NOW if (version, sig) == (2, "sig") else NOW + 5000)
+    lower = ("r", 1, "stored-again-later")  # the record was removed and stored again: its versions begin at 1
+    asyncio.run(unopened.failed(context, None, owner="o", login=lower, now=NOW + 6000))
+    assert unopened._failing(context) == {"r": unopened.Failing((1, "stored-again-later"), NOW + 6000)}
+    unopened._failing(context)["r"] = unopened.Failing((version, sig), NOW)
+    unopened.opened(context, lower)
     assert unopened._failing(context) == {}
+
+
+@pytest.mark.parametrize("version", [1, 2, 3], ids=["older", "same", "newer"])
+@pytest.mark.parametrize("sig", ["sig", None], ids=["signed", "unsigned"])
+def test_what_is_cached_says_nothing_about_another_login_the_hub_answered_and_this_device_refused(
+    version: int, sig: str | None
+) -> None:
+    """The record was removed and stored again, so the refused login may have any version, also none that is later. The
+    cached login neither ends its failures by opening nor takes their place by failing."""
+    context, cached = type("Context", (), {"identity": None})(), ("r", 2, "former")
+    refusal = cache.Refusal(ALICE, "r", version, sig=sig)
+    cache.refused(context)["r", KIND] = refusal
+    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, now=NOW - 1))
+    assert unopened._failing(context) == {}
+    asyncio.run(unopened.refused(context, None, {ALICE}, NOW))
+    unopened.opened(context, cached)
+    asyncio.run(unopened.failed(context, None, owner=ALICE, login=cached, now=NOW + 1))
+    refusal.counted = False
+    asyncio.run(unopened.refused(context, None, {ALICE}, NOW + 900))
+    assert unopened._failing(context) == {"r": unopened.Failing((version, sig), NOW)}
 
 
 def refuse(scene: Scene, reason: str) -> None:
@@ -1478,6 +1503,40 @@ def test_a_record_refused_while_it_is_fetched_is_named_as_one_that_stays_closed(
         assert provider.reads[-1] == "access-new"
         assert len(await reported(scene)) == 1
         assert (cache.refused(context), unopened._failing(context)) == ({}, {})
+
+    run(store_dsn, kind, owner, body)
+
+
+@EVERY_LOGIN
+def test_a_refused_record_stored_again_under_the_same_version_is_named_although_the_former_one_opens(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, kind: str, owner: str
+) -> None:
+    """Only the signature tells it from the login this device still caches and reads, and from the one stored after it,
+    which has not failed yet and is named after a time of its own."""
+
+    async def refreshed(_poller: SubscriptionPoller) -> bool:
+        return True
+
+    monkeypatch.setattr(SubscriptionPoller, "_refresh_logs", refreshed)
+
+    async def body(scene: Scene, provider: Provider) -> None:
+        provider.refused = set()
+        scene.claims = True
+        await scene.notice()
+        scene.store_login(login_of(kind, "new"), 1)
+        refuse(scene, "signature_invalid")
+        with pytest.raises(cache.RecordRefused):
+            await scene.notice()
+        await rounds(scene, NOW, NOW + 2 * POLL_S)
+        assert [(item["subscription_id"], item["unopened"]) for item in await reported(scene)] == [(scene.id, 1)]
+        scene.store_login(login_of(kind, "newest"), 1)
+        refuse(scene, "signature_invalid")
+        own = NOW + 2 * POLL_S + unopened.AFTER_S
+        await rounds(scene, NOW + 2 * POLL_S, own)
+        assert len(await reported(scene)) == 1
+        await rounds(scene, own, NOW + 4 * POLL_S)
+        assert len(await reported(scene)) == 2
+        assert set(provider.reads) == {"access-0"}
 
     run(store_dsn, kind, owner, body)
 

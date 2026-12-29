@@ -236,8 +236,8 @@ class FurtherPoller(OwnLogins):
                     self.reseal_after[item.id] = now + POLL_S
                 if await self.renew_due(item, now):
                     continue  # measured at the next tick, with the new token
-                if need.waits(self.context, desired, (owner, item.id, item.version)):
-                    continue  # measured once the address round judged this version
+                if need.waits(self.context, desired, owner, item.login):
+                    continue  # measured once the address round judged this login
                 stands = await self.attend(item, now) if need.api(desired) else item
                 await self.due(stands, now)
         self.forget(seen)
@@ -333,8 +333,7 @@ class FurtherPoller(OwnLogins):
         found = await self.facts_of(item)
         if found is None:
             return wanted
-        record = (item.owner, item.id, item.version)
-        return need.with_address(self.context, self.desired, record, wanted, found=found)
+        return need.with_address(self.context, self.desired, item.owner, item.login, wanted, found=found)
 
     async def attend(self, item: subscriptions.Subscription, now: float) -> subscriptions.Subscription:
         """Start the platform's own login when it is due and possible, and report a record without token that must
@@ -370,6 +369,8 @@ class FurtherPoller(OwnLogins):
         return item
 
     async def due(self, item: subscriptions.Subscription, now: float) -> None:
+        if need.waits(self.context, self.desired, item.owner, item.login):
+            return  # the hub held another login (`stored_again`), which the address round has not judged yet
         state = self.records.setdefault(item.id, OwnerState())
         changed = self.polled.get(item.id) != item.version
         at_once = changed and now >= self.limited.get(item.id, float("-inf"))  # a new version
@@ -390,11 +391,9 @@ class FurtherPoller(OwnLogins):
                 self.line(f"subscription_unusable id={item.id} reason={exc.reason}")
                 await self.gave_none(item, outcome.UNOPENED, now)
             self.unopened[item.id] = told
-            await unopened.failed(
-                self.context, self.desired, owner=item.owner, record_id=item.id, version=item.version, now=now
-            )
+            await unopened.failed(self.context, self.desired, owner=item.owner, login=item.login, now=now)
             return None
-        unopened.opened(self.context, item.id, item.version)
+        unopened.opened(self.context, item.login)
         self.polled[item.id] = item.version
         if not isinstance(token, str) or not token:
             self.over(item)  # settled: a record without token is not read

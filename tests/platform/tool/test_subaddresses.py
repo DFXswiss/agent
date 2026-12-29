@@ -84,6 +84,8 @@ class Account:
         """Records whose write the hub refuses as stale (`409 version_conflict`)."""
         self.held: dict[str, int] = {}
         """The version the hub holds of a record: a write naming another one is refused as stale."""
+        self.signed: dict[str, str] = {}
+        """The signature the hub holds of a record: a write naming another one is refused as stale."""
         self.refusals: dict[str, PlatformError] = {}
         """Other refusals of the hub, by the path of the write."""
         self.later: dict[str, PlatformError] = {}
@@ -122,7 +124,8 @@ class Account:
             raise self.later[path]
         if method == "PUT":
             record, version = path.split("/")[3], body["version"]  # type: ignore[index]
-            if record in self.stale or self.held.get(record, version) != version:
+            other = self.signed.get(record, body["sig"]) != body["sig"]  # type: ignore[index]
+            if other or record in self.stale or self.held.get(record, version) != version:
                 raise PlatformError("hub_refused", hub_error="version_conflict")
             if path in self.refusals:
                 raise self.refusals[path]
@@ -618,6 +621,32 @@ def test_a_record_due_in_many_organizations_is_written_in_requests_of_at_most_fi
     assert [item["org_id"] for _path, body in puts(account) for item in body["addresses"]] == sorted(orgs)
 
 
+def test_a_refused_address_stops_the_change_before_it_and_not_the_write_it_follows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Before a record is replaced every refusal is raised; after a write only one that is not another write's newer
+    record, which has its own addresses."""
+    monkeypatch.setattr(subaddresses, "MAX_WRITE", 1)
+    account = Account()
+    account.stale.add(REC)
+    email, own = "own@example.com", {"epoch": CRED_EPOCH, "sealed": "x"}
+    with pytest.raises(PlatformError) as moved:
+        subaddresses.store_sealed(account, REC, (3, SIG), email, own)
+    assert moved.value.fields == {"hub_error": "version_conflict"}
+    named: dict[str, Any] = {"address": own, "addresses": [{"org_id": OTHER_ORG}]}
+    subaddresses.store_beyond(account, REC, (4, SIG), email, named)
+    assert [(body["version"], len(body["addresses"])) for _path, body in puts(account)] == [(3, 1), (4, 1)]
+    # a write without the owner's address ended none, and one below the limit named every organization
+    subaddresses.store_beyond(account, REC, (4, SIG), email, {"addresses": named["addresses"]})
+    subaddresses.store_beyond(account, REC, (4, SIG), email, {"address": own})
+    assert len(puts(account)) == 2
+    account.stale.clear()
+    account.refusals[f"/v1/subscriptions/{REC}/addresses"] = PlatformError("hub_refused", hub_error="forbidden")
+    with pytest.raises(PlatformError) as refused:
+        subaddresses.store_beyond(account, REC, (4, SIG), email, named)
+    assert refused.value.fields == {"reason": "addresses_incomplete", "cause": "forbidden"}
+
+
 @pytest.mark.parametrize(
     ("refusal", "reason", "fields"),
     [
@@ -859,6 +888,34 @@ def test_the_stored_address_of_another_version_is_never_taken_for_the_opened_one
     found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
     assert (found["written"], found["skipped"]) == ([], [skip(REC, "stale")])
     assert puts(account) == []
+
+
+@pytest.mark.parametrize("case", ["named", "nameless", "after_the_read", "gone"])
+def test_the_address_of_a_deleted_record_is_never_stored_for_the_one_created_again(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Between the list and the read of the record it is deleted and created again under its ID at the same version, for
+    another account: only the address the hub keeps for the new record counts. One created again after the read has
+    another signature than the opened one, so the hub refuses the write."""
+    due: dict[str, Any] = {"address": None, "owner_due": True}
+    former = {**entry(REC, sealed=[sealed("former@example.com")], due=[]), **due}
+    seals = [] if case == "nameless" else [sealed("new@example.com")]
+    account = Account({"/v1/me/subscriptions": {"own_addresses": [former]}})
+    read = overview({"subscriptions": [{"id": REC, "email": None}]})
+
+    def opened(*args: Any, **options: Any) -> dict[str, Any]:
+        entries = [] if case == "gone" else [{**entry(REC, sealed=seals, due=[]), **due}]
+        account.answers["/v1/me/subscriptions"] = {"own_addresses": entries}
+        account.signed = {REC: "B" * 86 if case == "after_the_read" else SIG}
+        return dict(read(*args, **options))
+
+    monkeypatch.setattr(subscriptions, "overview", opened)
+    found = subaddresses.store(account, type("Args", (), {"org": None})(), None)
+    written = [{**row(REC), "orgs": [], "own": True}] if case == "named" else []
+    skipped = {"nameless": [skip(REC, "needs_login")], "after_the_read": [skip(REC, "stale", orgs=[])]}
+    assert (found["written"], found["skipped"]) == (written, skipped.get(case, []))
+    sent = [own_address(body["address"]) for _path, body in puts(account)]
+    assert sent == (["new@example.com"] if case in ("named", "after_the_read") else [])
 
 
 def test_an_admin_stores_the_organizations_addresses_from_one_answer(monkeypatch: pytest.MonkeyPatch) -> None:
