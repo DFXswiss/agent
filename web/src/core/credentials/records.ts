@@ -769,20 +769,20 @@ export interface Opened {
   readonly summary: Summary;
 }
 
-/** Verifies the author and the signature of a record of `kind`: its header and the author's key. */
+/** Verifies the author and the signature of a record of `kind`: its owner, its header and the author's key. */
 async function verified(
   context: RequestsContext,
   kind: CredentialKind,
   record: unknown,
   authors?: AuthorKeys,
-): Promise<{ readonly header: Fields; readonly sigKey: Uint8Array }> {
+): Promise<{ readonly owner: string; readonly header: Fields; readonly sigKey: Uint8Array }> {
   const { userId, identity } = context.store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const header = isRecord(record) && isRecord(record.header) ? (record.header as Fields) : {};
   if (header.owner !== userId || header.kind !== kind) refuse('header_invalid');
   const resolve: AuthorKeys = authors ?? ((author) => authorKey(context.store, userId, identity, author));
   const sigKey = resolve(header.author, header) ?? refuse('author_not_writer');
-  return { header: await verifyCredential(record, sigKey), sigKey };
+  return { owner: userId, header: await verifyCredential(record, sigKey), sigKey };
 }
 
 /** Verifies and opens a record of `kind` (module comment); `keys` are the user's own `CK`s by epoch. */
@@ -793,11 +793,11 @@ export async function openRecord(
   keys: readonly OwnKey[],
   authors?: AuthorKeys,
 ): Promise<Opened> {
-  const { header: checked, sigKey } = await verified(context, kind, record, authors);
+  const { owner, header: checked, sigKey } = await verified(context, kind, record, authors);
   const key = keys.find((item) => item.epoch === checked.epoch)?.key ?? refuse('epoch_stale');
   const body = parseJson(await openCredential(key, record, sigKey));
   if (!validBody(kind, body)) refuse('params_invalid');
-  return { header: checked, body, summary: summarize(kind, body, userId) };
+  return { header: checked, body, summary: summarize(kind, body, owner) };
 }
 
 /** An item of `GET /v1/me/credentials`. */
