@@ -6,6 +6,10 @@ An answer names every window of a subscription that stands, so these lists have 
 - `api/me-quotas.response.json`: `quotas` (100 before)
 - `api/org-quotas.response.json`: `own.windows` (100 before)
 - `api/subscriptions-summary.response.json` `subscription`: `factors` (66 before) and `uncounted` (64 before)
+- `api/subscriptions-summary.response.json` `preview`, for `preview` and `ahead` alike: `x` and the `values` of each line (4200 before)
+
+The points of a preview are now, its end and every moment between them at which a line changes.
+Every reset of a counted window can be such a moment, so no number bounds them either: 400 subscriptions with 12 weeks of Fable each, which all reset at another time, give 4802.
 
 One `quota` item of a device names at most 16 windows (`outbox/objects.json`, unchanged), and a runner cuts the rest.
 A report with 16 windows is therefore no complete reading: a window an earlier report named and this one does not stays.

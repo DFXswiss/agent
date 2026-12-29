@@ -12,8 +12,9 @@ from uuid import UUID
 import pytest
 from annotated_types import MaxLen
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.outbox.bodies import QuotaBody
-from agent_hub.subscriptions import order
+from agent_hub.subscriptions import order, summary
 from agent_runner.quota import parsers
 from tests.platform.contracts.harness import CONTRACTS, Contracts, load_json
 
@@ -78,6 +79,39 @@ def test_an_answer_names_every_window_that_stands(answer: str, fixture: str, lis
     found = _with_windows(base, names)
     assert str(found).count(f"'{names[-1]}'") >= lists
     contracts.validate(f"api/{answer}.response.json", found)
+
+
+def test_a_preview_names_every_moment_a_window_resets_at() -> None:
+    """The hub's own figures of 400 subscriptions with 12 weeks of Fable each. Every week resets at another time, the
+    fullest of a subscription first, so every reset changes the line."""
+    now, subscriptions, weeks = summary.ms_of(AT), 400, 12
+    usable = summary.Usage("usable", None, None)
+    rows = [
+        summary.Row(
+            key=str(UUID(int=place + 1)),
+            source="record",
+            category=summary.WORKSPACE,
+            verdict=summary.VERIFIED,
+            reading=summary.Reading(
+                now,
+                False,
+                tuple(
+                    summary.Window(f"weekly:Fable{week:02}", 95.0 - 5 * week, now + week * 3_600_000 + place + 1)
+                    for week in range(weeks)
+                ),
+            ),
+            usage=usable,
+            fable_usage=usable,
+        )
+        for place in range(subscriptions)
+    ]
+    found = summary.variant(rows, True, now, None, 2 * summary.PREVIEW_MS)
+    for part in (found["preview"], found["ahead"]):
+        [line] = part["lines"]
+        assert len(part["x"]) == len(line["values"]) == subscriptions * weeks + 2
+    Contracts.load().validate(
+        "api/subscriptions-summary.response.json", {"at": format_time(AT), "general": None, "fable": found}
+    )
 
 
 @pytest.mark.parametrize(

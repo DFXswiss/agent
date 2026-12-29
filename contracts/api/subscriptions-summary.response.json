@@ -868,8 +868,7 @@
           "items": {
             "$ref": "../common.json#/$defs/time"
           },
-          "minItems": 2,
-          "maxItems": 4200
+          "minItems": 2
         },
         "lines": {
           "type": "array",
@@ -886,8 +885,7 @@
                 "type": "array",
                 "items": {
                   "$ref": "#/$defs/percent_or_null"
-                },
-                "maxItems": 4200
+                }
               },
               "milestones": {
                 "anyOf": [
