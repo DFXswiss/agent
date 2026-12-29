@@ -2215,6 +2215,13 @@ def _github_merge(repo: str, base_ref: str, pull: Mapping[str, Any]) -> dict[str
     }
 
 
+def _without_change(pull: Mapping[str, Any]) -> dict[str, Any]:
+    """The fact `holds.NO_CHANGE_YET` of a pull request that changes no file; nothing for every other one, nor while
+    GitHub has not computed the merge state yet, when it counts 0 as well."""
+    empty = pull.get("changed_files") == 0 and isinstance(pull.get("mergeable"), bool)
+    return {holds.NO_CHANGE_YET: True} if empty else {}
+
+
 def _apps(facts: Mapping[str, Any]) -> frozenset[str]:
     """The Apps whose approval counts: the platform's App for its own release alone (ADR-1821 section 7), never for the
     `staging` of a fork."""
@@ -2346,10 +2353,8 @@ async def build(
         # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
         TEXT_CHECK: TEXT_VERSION,  # what judges `wording` and `summary_both` below
+        **_without_change(pull),
     }
-    if pull.get("changed_files") == 0 and isinstance(pull.get("mergeable"), bool):
-        # nothing to review or to merge; GitHub counts 0 as well while it has not computed the merge state yet
-        facts[holds.NO_CHANGE_YET] = True
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
     # the guard's reader counts a Review 2 of any model while the policy does not load (`rules.guard._model`): the
