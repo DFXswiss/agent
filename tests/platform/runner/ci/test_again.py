@@ -1459,7 +1459,7 @@ def test_a_newer_failure_stays_beside_an_older_success_when_the_waiting_one_goes
 @pytest.mark.parametrize("ending", ["expired", "closed"])
 def test_a_newer_failure_of_a_closed_pull_request_stays_when_the_waiting_one_goes(tmp_path: Path, ending: str) -> None:
     """Review 2 of #4148 (security): 8 passed and the `failure` of 7 waits. GitHub takes a newer `failure` of 9, and 9
-    closes. When the `failure` of 7 has `expired` or 7 closes too, 8 does not post its older `success` over that of 9."""
+    closes. When the `failure` of 7 `expired` or 7 closes too, 8 does not post its older `success` over that of 9."""
     control, link, github, clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"))
     link.finish(checks[8])
     _tick(control, poll=False)
