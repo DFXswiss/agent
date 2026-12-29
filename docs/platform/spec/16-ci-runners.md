@@ -2346,8 +2346,8 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    request by that result while the check is heavy.
    Until GitHub took it, the other pull requests post on that context only what is new, of which only a `success`
    replaces it, or a `failure` GitHub had refused, and every other last word is held.
-   Once GitHub took a `failure` of a check, no older `success` of another pull request is posted there again, also when a
-   `pending` or an `error` followed it.
+   Once GitHub took a `failure` of a check, no older `success` is posted there once more or as a last word, also when a
+   `pending` or an `error` followed it; only a followed pull request whose `success` GitHub had refused still posts it.
    It gives way to a newer `success` of another pull request on that context.
    It also goes once its pull request left the commit to another open one that reports the context there or has a last
    word held behind it.

@@ -802,7 +802,8 @@ definition of the base with `error` "superseded by a changed .agent/ci.json on t
 Where the pull request is followed again and already reports one of these statuses under the new definition, for example
 because the check runs again, that status stays and gets no such `error`.
 Where another pull request has the same commit, the statuses it reports get no such `error` either: it posts its own
-again.
+again, but no `success` older than a `failure` GitHub took on that check, and nothing older while the `failure` of a
+heavy check still waits for GitHub after a changed definition.
 A light check the command names runs also on a draft without the label `ci`, also
 one that waits there already (queued, or stopped when the pull request became such a draft).
 

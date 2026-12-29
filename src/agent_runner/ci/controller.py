@@ -2990,10 +2990,10 @@ class Controller:
     def _gone(self, item: Leftover, number: int, *, bare: bool = False) -> None:
         """The `failure` `item` of the pull request `number`, which stayed (`Leftover.stays`), is not posted any more.
         While no other one stays on the context, a status that ends it is owed again: the one of another followed pull
-        request (`_ask_again`), else the last words held meanwhile, but no `success` older than a `failure` GitHub took
-        there (`settled`), else an `error`, since the last status GitHub took may
-        be the `pending` of `number` - no `error` when it goes `bare`: GitHub refused the `failure` for good, or the
-        list is full and the `error` would cost another last word its place."""
+        request (`_ask_again`), else the last words held meanwhile, else an `error`, since the last status GitHub took
+        may be the `pending` of `number` - no `error` when it goes `bare`: GitHub refused the `failure` for good, or the
+        list is full and the `error` would cost another last word its place. While another `failure` GitHub took is the
+        newest status there (`settled`), only a held `success` newer than that is owed."""
         if self._held(item):
             return
         held = [other for other in self.leftovers if other.beside(item)]
@@ -3001,11 +3001,10 @@ class Controller:
         if self._ask_again(item, number):
             return
         failed = self.settled.get(item.place)
-        if failed is not None:
-            held = [other for other in held if other.state != "success" or other.order > failed[0]]
-        if not held and not bare:
-            description = f"{item.description.split(' ', 1)[0]} {NEW_DEFINITION}"
-            held = [replace(item, state="error", description=description, stays=None)]
+        if failed is not None and failed[1]:
+            held = [other for other in held if other.state == "success" and other.order > failed[0]]
+        elif not held and not bare:
+            held = [self._as_error(item)]
         self.leftovers += [replace(other, since=self.clock()) for other in held]
 
     async def _accept(
@@ -3897,18 +3896,21 @@ class Controller:
         reports the context on the same commit. That one posts its status there once more on the next tick (`_post`),
         since the last one GitHub took may be of `number`; an old last word would replace it, and nothing would post it
         again. While a `failure` that stays waits there, nobody posts again and `item` is held instead (`_held`). Beside
-        a `failure` GitHub took (`settled`) `item` gives way to it as well, but for a newer `success`."""
+        a `failure` GitHub took (`settled`) `item` gives way to it as well while that is the newest status, but for a
+        newer `success` that nothing of another pull request followed."""
         if self._held(item):
             return False
         failed = self.settled.get(item.place)
         if failed is not None and item.state == "success" and item.order > failed[0]:
-            return False
-        return self._ask_again(item, number) or (failed is not None and item.state == "success")
+            others = [run for _head, run in self._reporters(item, number) if run is not None]
+            if all(run.order < item.order for run in others):
+                return False
+        return self._ask_again(item, number) or (failed is not None and failed[1])
 
     def _ask_again(self, item: Leftover, number: int) -> bool:
-        """Let the other followed pull requests post their status on the context of `item` once more; whether one does,
-        or a `failure` GitHub took stands there as the newest status (`settled`). No `success` older than such a
-        `failure` is asked for, also when a `pending` or an `error` followed it."""
+        """Let the other followed pull requests post their status on the context of `item` once more; whether one does.
+        No `success` older than a `failure` GitHub took there (`settled`) is asked for, also when a `pending` or an
+        `error` followed it, and while that `failure` is the newest status only results are."""
         failed, newest = self.settled.get(item.place, (0, False))
         asked = False
         for head, run in self._reporters(item, number):
@@ -3921,7 +3923,22 @@ class Controller:
                 run.withheld = run.withheld or run.posted == run.want  # a repeat: not owed after a newer result
                 run.posted = None
             asked = True
-        return asked or newest
+        return asked
+
+    def _outlived(self, item: Leftover) -> Leftover | None:
+        """`item`, a last word about to be posted (`_flush`) - but a `success` older than a `failure` GitHub took there
+        (`settled`) never follows it: None while that is the newest status, else an `error`, so the check does not stay
+        `pending`."""
+        failed = self.settled.get(item.place)
+        if failed is None or item.state != "success" or item.order > failed[0]:
+            return item
+        return None if failed[1] else self._as_error(item)
+
+    @staticmethod
+    def _as_error(item: Leftover) -> Leftover:
+        """The `error` posted in place of a last word that is not posted, under the same definition."""
+        description = f"{item.description.split(' ', 1)[0]} {NEW_DEFINITION}"
+        return replace(item, state="error", description=description, stays=None, order=0)
 
     def _drop(self, item: Leftover, reason: str) -> None:
         """Give a leftover up; in place of one that stayed (`Leftover.stays`) another status is owed (`_gone`)."""
@@ -3935,7 +3952,8 @@ class Controller:
         good (`PERMANENT`) or `LEFTOVER_KEEP_S` passed. Beside a `failure` that stays the others are held (`_held`) and
         go with it once GitHub took it: it is the newer result."""
         now = self.clock()
-        for item in list(self.leftovers) if only is None else [only]:
+        for waiting in list(self.leftovers) if only is None else [only]:
+            item = waiting
             if item not in self.leftovers:
                 continue  # it went, or was renewed (`_gone`), with the one before
             if now - item.since >= LEFTOVER_KEEP_S:
@@ -3943,6 +3961,13 @@ class Controller:
                 continue
             if item.stays is None and self._held(item):
                 continue
+            word = self._outlived(item)
+            if word is None:
+                self.leftovers.remove(item)
+                continue
+            if word is not item:
+                self.leftovers[self.leftovers.index(item)] = word
+                item = word
             try:
                 await self.github.status(
                     item.repository,

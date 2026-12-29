@@ -1476,6 +1476,87 @@ def test_a_held_success_does_not_follow_a_failure_taken_before_the_wait(tmp_path
     assert _results(github) == ["success", "failure"]
 
 
+def test_a_released_success_is_not_posted_after_a_newer_failure_went(tmp_path: Path) -> None:
+    """Review 2 of #4148 (security): behind the `failure` of 7 wait the old `success` of 9 and a newer `failure` of 8,
+    which got a newer head. 7 closes and releases both; GitHub refuses the `success` once and takes the `failure`. The
+    `success` is not posted after that."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "develop", Pull(8, SHA, "main"))
+    link.finish(checks[9])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7], checks[8]])
+    asyncio.run(control.poll())
+    github.open = [Pull(8, NEW, "main"), Pull(9, SHA, "develop", draft=True)]
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("success", None), ("failure", None)]
+    refused = [item.state for item in control.leftovers].index("success") + 1  # up to the `success`, not the `failure`
+    for count in (refused, 0):
+        github.fail["status"] = ["server_error"] * count
+        asyncio.run(control._flush())
+    assert _waiting(control) == []
+    assert _results(github) == ["success", "failure"]
+
+
+def test_a_held_success_newer_than_the_failure_github_took_is_posted(tmp_path: Path) -> None:
+    """GitHub took the `failure` of 8 and refused the later `success` of 9, held behind the `failure` of 7. 8 and 7
+    close: the `success` of 9 is the newest result of an open pull request and is posted."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "develop", Pull(8, SHA, "main"))
+    link.finish(checks[8], "failed")
+    _tick(control, poll=False)
+    github.fail["status"] = ["server_error"] * 100
+    link.finish(checks[9])
+    _tick(control, poll=False)
+    _refused_failures(control, link, github, [checks[7]])
+    asyncio.run(control.poll())
+    assert _waiting(control) == [("failure", 7), ("success", None)]
+    for number in (8, 7):
+        github.open = [pull for pull in github.open if pull.number != number]
+        asyncio.run(control.poll())
+    github.fail["status"] = []
+    for _ in range(2):
+        _tick(control, poll=False)
+    assert control.leftovers == []
+    assert _results(github) == ["failure", "success"]
+
+
+def test_an_older_success_as_the_last_word_never_leaves_the_check_pending(tmp_path: Path) -> None:
+    """Review 2 of #4148: GitHub refused the `success` of 7, took a newer `failure` of 9 and then the `pending` of 10.
+    9 and 10 close in the poll that ends the turn of 7: an `error` ends the `pending`, not the older `success`."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other")
+    for number, state in ((7, "passed"), (9, "failed")):
+        link.finish(checks[number], state)
+        github.fail["status"] = ["server_error"]  # the `success` of 7, which posts first
+        _tick(control, poll=False)
+    link.pulls[10] = PR_OWNER
+    github.open = [*github.open, Pull(10, SHA, "main")]
+    asyncio.run(control.poll())
+    assert _of(github, SHA, "agent/unit")[-1][0] == "pending"
+    github.open = github.open[:1]
+    github.files["develop"] = ONE_HEAVY + b"\n"
+    asyncio.run(control.poll())
+    assert control.leftovers == []
+    assert _results(github) == ["failure", "error"]
+
+
+def test_a_newer_success_gives_way_to_a_still_newer_error(tmp_path: Path) -> None:
+    """Review 1 of #4148: GitHub took the `failure` of 7, refused the `success` of 9 and took the later `error` of 8. 9
+    gets a newer head: its `success` is not posted over the `error`; 8 and 7 post theirs once more."""
+    control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other", Pull(8, SHA, "main"), first=True)
+    link.finish(checks[7], "failed")
+    _tick(control, poll=False)
+    link.finish(checks[9])
+    github.fail["status"] = ["server_error"]
+    _tick(control, poll=False)
+    link.finish(checks[8], "error", reason="vm_lost", duration_ms=0, summary=None)
+    github.fail["status"] = ["server_error"]  # the `success` of 9, which posts first
+    _tick(control, poll=False)
+    assert _results(github) == ["failure", "error"]
+    github.open = [Pull(9, NEW, "other", draft=True), *github.open[1:]]
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    assert _results(github) == ["failure", "error", "error", "failure"]
+
+
 def test_a_repeat_is_not_posted_over_a_newer_failure(tmp_path: Path) -> None:
     """Review 2 of #4148 (security): 8 passed, the `failure` of 7 waits and 7 closes, so 8 and 9 are to post once more.
     In that tick the check of 9, accepted before 8, fails: 8 does not post its older `success` after that."""
