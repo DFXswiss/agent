@@ -1410,6 +1410,46 @@ def test_a_pull_request_that_moves_on_leaves_the_commit_the_status_of_the_other_
     assert again == [(context, state) for context in contexts]
 
 
+@pytest.mark.parametrize("statuses", ["checks", "aggregate"])
+def test_of_several_pull_requests_on_a_commit_one_without_a_success_posts_again(tmp_path: Path, statuses: str) -> None:
+    """Pull requests 7, 8 and 9 share a commit, 8 passed and 9 failed. When 7 moves on, only 9 posts its `failure`
+    again: a `success` of 8 after it would hide it."""
+    control, link, github, _clock, _logs = _mode_controller(tmp_path, statuses)
+    link.pulls[9] = OTHER_OWNER
+    github.open = [Pull(number, SHA, "develop") for number in (7, 8, 9)]
+    _tick(control)
+    for number, state in ((9, "failed"), (8, "passed")):
+        for run in control.heads[(REPO, number)].runs:
+            link.finish(str(run.check_id), state)
+    _tick(control, poll=False)
+    before = len(github.statuses)
+    github.open = [Pull(7, NEW, "develop"), Pull(8, SHA, "develop"), Pull(9, SHA, "develop")]
+    _tick(control)
+    contexts = ["agent/unit", "agent/lint"] if statuses == "checks" else ["agent/ci"]
+    again = [(context, state) for sha, context, state, _text, _url in github.statuses[before:] if sha == SHA]
+    assert again == [(context, "failure") for context in contexts]
+
+
+@pytest.mark.usefixtures("tick_order")
+def test_a_pull_request_that_moves_on_leaves_the_reason_of_an_invalid_definition(tmp_path: Path) -> None:
+    """The base of 8 has an invalid definition: when 7 leaves the commit both share, 8 names the reason on `agent/ci`
+    again, and no last word of 7 replaces it."""
+    control, _link, github, _clock, _logs = _controller(tmp_path)
+    github.files["main"] = b'{"checks": [{"name": "Bad", "command": "x", "cpus": 4}]}'
+    github.open = [Pull(8, SHA, "main"), Pull(7, SHA, "develop")]
+    _tick(control)
+    [reason] = [text for state, text in _statuses(github, "agent/ci") if state == "error"]
+    github.open = [Pull(8, SHA, "main"), Pull(7, NEW, "develop")]
+    for _ in range(2):
+        _tick(control)
+    assert control.leftovers == []
+    words = [
+        (state, text) for sha, context, state, text, _url in github.statuses if (sha, context) == (SHA, "agent/ci")
+    ]
+    assert words[-1][0] == "error"
+    assert words[-1][1].endswith(reason)
+
+
 def test_two_pull_requests_that_leave_a_commit_together_end_its_statuses(tmp_path: Path) -> None:
     """Pull requests 7 and 8 leave their shared commit in one poll: the last word of the one that ends first gives way
     to the other, which still ends the statuses of the commit, so none stays `pending`."""
