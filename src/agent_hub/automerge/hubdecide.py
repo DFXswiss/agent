@@ -183,9 +183,10 @@ class Waiting(NamedTuple):
        removed its entry (rule 2) and the marks of an entry `_bounded` dropped. Whoever enters it next - `_enter` or
        `_settle`, the only two that make an entry - starts it with those marks, so rules 2 and 7 hold for it as for an
        entry, whatever order the passes take: a pass with a lower mark enters it due now, without skipped links, and
-       its next pass decides it again. At most `WAITING_MAX` pull requests keep marks of their own; past that the
-       oldest are forgotten into one floor for all (`_GONE_FLOOR`), so a pass below it decides again and never
-       skips."""
+       its next pass decides it again; a pass with a mark not below them settles it as one without an entry, with its
+       own mark, so no older pass lets one it did not reach wait. At most `WAITING_MAX` pull requests keep marks of
+       their own; past that the oldest are forgotten into one floor for all (`_GONE_FLOOR`), so a pass below it
+       decides again and never skips."""
 
     built: datetime
     """The build of its facts it was found or decided on."""
@@ -660,6 +661,16 @@ def _marks_of(pull: Pull) -> int:
     return max(_GONE.pop(pull, 0), _GONE_FLOOR[0])
 
 
+def _entry_of(pull: Pull, built: datetime, stamp: int) -> Waiting | None:
+    """The entry a pass with the mark `stamp` settles (`_settle`); the caller holds `_WAITING_LOCK` and writes one.
+    A pull request without an entry whose kept marks are above `stamp` is entered due now with them, which rule 2
+    then keeps; marks not above it leave it to `_settle` without an entry, settled with `stamp` (`Waiting` rule 8)."""
+    entry = WAITING.get(pull)
+    if entry is None and (kept := _marks_of(pull)) > stamp:
+        return Waiting(built, next(_TURNS), settled=kept, seen=kept)
+    return entry
+
+
 def _due(entry: Waiting, now: datetime) -> bool:
     """Whether the entry is due: no live attempt, and never decided, woken or not finished, or its time came."""
     return not entry.live and (entry.until is None or entry.until <= now)
@@ -1094,10 +1105,7 @@ def _settle(
                 del WAITING[pull]  # rule 2: never one a newer read found finished, a live attempt included
                 _keep_marks(pull, stamp)  # rule 8: no older pass enters it again as if it were the newest read
         for pull, built in read.pulled.items():
-            entry = WAITING.get(pull)
-            if entry is None and (gone := _marks_of(pull)):
-                # rule 8: entered due now with the marks it kept, which the rules below compare with this pass's mark
-                entry = Waiting(built, next(_TURNS), settled=gone, seen=gone)
+            entry = _entry_of(pull, built, stamp)
             keys = read.examined.get(pull)
             gone = frozenset(through.get(pull, ()))
             of = frozenset(wgs.get(pull, set()) | {key[0] for key in keys or ()})

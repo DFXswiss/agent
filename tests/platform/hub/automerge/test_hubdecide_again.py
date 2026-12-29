@@ -559,8 +559,10 @@ def test_a_pass_takes_at_most_scan_limit_due_ones_in_their_place(monkeypatch: py
 def test_a_wake_keeps_the_order_in_which_the_woken_ones_were_due(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 2 of #4209 at 75dffb98, merge blocker 1: a write (`again`) makes the pull requests it concerns due now in
     the order they were due before - the longest due first -, behind one never decided, so it never puts a woken one
-    behind one that stood after it."""
+    behind one that stood after it. The turns of the process start after those written here, as when the test is the
+    first of its worker."""
     monkeypatch.setattr(hubdecide, "wake", lambda _job: None)
+    monkeypatch.setattr(hubdecide, "_TURNS", itertools.count(5))
     now = parse_time("2026-12-28T10:00:00.000Z")
     second = timedelta(seconds=1)
     never, waiting, longer, due_again = ((uuid4(), number) for number in range(4))
@@ -1209,10 +1211,10 @@ def interleaved(
     stale = False
     for (read, decided, ordered, ended), mark in passes:
         extra: dict[str, Any] = {"ended": ended} if with_ended else {}
-        cached = getattr(hubdecide.WAITING.get(pull), "decided", frozenset())
+        cached: frozenset[Any] = getattr(hubdecide.WAITING.get(pull), "decided", frozenset())
         hubdecide._settle(read, decided, ordered, NOW, generation, mark=mark, **extra)
-        now = getattr(hubdecide.WAITING.get(pull), "decided", frozenset())
-        stale = stale or (bool(now) and now != cached and any(mark < carry for carry in carries))
+        written: frozenset[Any] = getattr(hubdecide.WAITING.get(pull), "decided", frozenset())
+        stale = stale or (bool(written) and written != cached and any(mark < carry for carry in carries))
     return before, hubdecide.WAITING.get(pull), stale
 
 
@@ -1483,14 +1485,14 @@ def test_the_marks_of_pull_requests_without_an_entry_are_bounded_and_never_let_a
     first, second = (uuid4(), 1), (uuid4(), 2)
     generation, older = hubdecide._generation(), hubdecide._mark()
     carried = hubdecide._mark([first, second])
-    assert (hubdecide._GONE, hubdecide._GONE_FLOOR) == ({second: carried}, [carried])
+    assert ({second: carried}, [carried]) == (hubdecide._GONE, hubdecide._GONE_FLOOR)
     hubdecide._settle(split(first), {FIRST}, set(), NOW, generation, mark=older)
     entry = hubdecide.WAITING[first]
     assert (kind(entry), entry.decided, entry.settled) == ("due now", frozenset(), carried)
     monkeypatch.setattr(hubdecide, "WAITING_MAX", 2)  # room for both entries
     hubdecide._settle(split(second), {FIRST}, set(), NOW, generation, mark=hubdecide._mark())
     assert hubdecide.WAITING[second].decided == frozenset({FIRST})  # a newer pass caches as before
-    assert hubdecide._GONE == {}
+    assert not hubdecide._GONE
 
 
 class _Keys:
