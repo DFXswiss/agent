@@ -276,3 +276,72 @@ def test_a_session_reports_the_version_of_the_program_it_runs(
         assert {item.get("agent_version") for item in bodies[2:]} == {wanted}
 
     run(rig, body)
+
+
+def default_model(program: str, **fields: Any) -> Any:
+    """A session of `program` on the owner's own API key that the hub lists without a model: the program's default."""
+    if program == "claude-code":
+        return desired(1, model_access_pref="api_key", **fields)
+    decided = Program(None, DECIDED.models_allowed, (), ())
+    return desired(1, model_access_pref="api_key", agent_program=program, program=decided, **fields)
+
+
+def told(env: Any, *, resets: bool) -> None:
+    """The device state of a hub that takes null in a `session_transition`, or of an older one that names nothing."""
+    env.sync.take({"transition_resets": True} if resets else {})
+
+
+@each_kind()
+@pytest.mark.parametrize("resets", [True, False], ids=["a hub that takes null", "an older hub"])
+def test_a_start_on_the_default_model_reports_null_only_to_a_hub_that_takes_it(
+    rig: Rig, own_access: None, subscription_kind: str, *, resets: bool
+) -> None:
+    """The transitions before the model step name neither the model nor the version: not known yet, so unchanged. After
+    it the runner knows that there is no model, and no version of a program the golden image names none for."""
+    program = BY_KIND[subscription_kind].program
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        told(env, resets=resets)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET program_versions = %s", (Jsonb({}),))
+        assert (await Starter(found.session_env).start(default_model(program))).started
+        bodies = await found.of_kind("session_transition")
+        assert all(not {"model_id", "agent_version"} & set(item) for item in bodies[:2])
+        version = {"agent_version": CLAUDE} if program == "claude-code" else {"agent_version": None} if resets else {}
+        wanted = {**version, **({"model_id": None} if resets else {})}
+        assert len(bodies) > 2
+        for item in bodies[2:]:
+            assert {name: item[name] for name in ("agent_version", "model_id") if name in item} == wanted
+
+    run(rig, body)
+
+
+@each_kind()
+@pytest.mark.parametrize("resets", [True, False], ids=["a hub that takes null", "an older hub"])
+def test_a_resume_to_the_default_model_takes_the_former_model_back_at_the_hub(
+    rig: Rig, own_access: None, monkeypatch: pytest.MonkeyPatch, subscription_kind: str, *, resets: bool
+) -> None:
+    """A suspended session whose model its provider retired resumes on its program's default: the hub is told that the
+    session has no model any more; an older hub, which refuses null, gets no field and keeps the former model."""
+    program = BY_KIND[subscription_kind].program
+
+    async def present(*_args: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(access, "record_present", present)
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        assert (await pk.session(sid)).model_id is not None
+        senv = pk.kit.session_env
+        senv.desired = {**(senv.desired or {}), "sessions": [wire(default_model(program, state="suspended"))]}
+        told(env, resets=resets)
+        assert await Resumer(senv).resume(await pk.session(sid)) == "resumed"
+        assert (await pk.session(sid)).model_id is None
+        await pk.journal(sid, state="idle")
+        last = (await pk.kit.of_kind("session_transition"))[-1]
+        assert (last["model_access"], last.get("model_id", "left out")) == ("api_key", None if resets else "left out")
+
+    run_prompts(rig, body)

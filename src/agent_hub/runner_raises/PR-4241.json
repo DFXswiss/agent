@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner starts a child that waited for a device on the model its request named although its provider retired it and the hub lists another one or none, and never tells the hub that a session has no model or no program version any more"}

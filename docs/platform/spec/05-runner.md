@@ -636,6 +636,8 @@ Steps (each idempotent):
   `session_transition` the runner reports the session's full current state from `runner.session` as a
   `session_transition` with `resync:true` (`sync.resync`; not after a refused report, not for an ended or unknown
   session), which the hub takes from every state that has not begun to end.
+  Like every transition it names null for `model_id` and `agent_version` only to a hub that takes it
+  (`transition_resets`, §6), so the report after an older hub's refusal of a null leaves the two fields out.
   Hub and runner allow the same
   transitions (`contracts/enums/session-states.json`).
 - Retention (task `retention`, KOR-03): acknowledged outbox items older than 1 h are deleted (a prefix only; the item
@@ -3517,6 +3519,13 @@ What stays on the runner is execution, its own check, measurement and reporting:
   whose catalog does not serve it is refused by the check (`model_not_served`).
   Access kind and model are reported
   in `session_transition`.
+  A field left out there means "unchanged".
+  Once the model step ran, a session on its program's default model reports `model_id: null`, and one whose golden image
+  names no version of its program `agent_version: null`: "none any more", so the hub drops the model or version it
+  kept (`sessions.records.transition_body`).
+  The runner sends null only while the newest device state says `transition_resets: true`
+  (`SyncRuntime.take`); an older hub refuses a transition with a null as a whole (`request_invalid`), so it gets the
+  field left out and keeps the former value.
 - **A removed own record** (§2.6): when the owner removed the record a session runs on, the runner withdraws its
   token from the gateway at once, before any order of the hub arrives.
   This is a security property of the device and
@@ -6497,8 +6506,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   A resumed child that requested a model keeps the model its start took as a required model (HOT-31): the start
   keeps it with the child's first instruction (`subagents.instructions.requested_model`), so a resume, a stalled start
   set up again and a new order of its gateway never go back to a requested model the hub replaced; a child placed
-  here for a parent on another device takes the required model its entry lists, the hub's decision, over its
-  request's (`remote.decided_model`).
+  here takes the model its entry lists, the hub's decision, over its request's (`remote.decided_model`), also one that
+  is not required or none, the program's default, in place of a model its provider retired meanwhile.
   One without a requested model takes the model of its entry (the task's as a required model, or the model of its
   binding).
   Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
@@ -6610,12 +6619,14 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   same ping ID, as for a local child, and pings again each turn of a live remote child that ended within the last hour
   (a turn is closed before its ping, so a daemon that stopped between the two sent none).
   The child's device starts a child listed with `parent_elsewhere` from its listed
-  request: for a request that named a `model_id`, the model the hub decided for it, required - towards a hub that
-  decides the model access (`subscriptions.api` 6) the required model its entry lists (`session.requested_model`:
-  the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23), else the request's own
-  (`subagents.remote.decided_model`); a listed `binding`, also one to that model, is dropped, as a
-  local child with a model of its own takes none, `prompts.resume.requested`; the hub binds the child to that
-  model's family with its first order, ADR-818 §11 -, else the task's model
+  request: for a request that named a `model_id`, the model the hub decided for it (`subagents.remote.decided_model`) -
+  towards a hub that decides the model access (`subscriptions.api` 6) what its entry lists: a required model
+  (`session.requested_model`: the request's, or the one the hub put in its place, ADR-1882 amendment of 2026-12-23),
+  for which a listed `binding`, also one to that model, is dropped, as a
+  local child with a model of its own takes none, `prompts.resume.requested`, and the hub binds the child to that
+  model's family with its first order, ADR-818 §11; or a model that is not required, or none (the program's default),
+  in place of one its provider retired while the child waited for a device; only towards an older hub the request's
+  own, required -, else the task's model
   (its entry's `model_id_pref` with `model_required`), else its parent's binding (ADR-791 §2), which the hub lists as
   its `binding` (the parent's own, else that of the session the parent continues), with the model the parent's device
   reported for the parent as its `model_id_pref` (`agent_hub.sessions.device_state`) - the hub binds a local child

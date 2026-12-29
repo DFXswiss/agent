@@ -12,7 +12,9 @@ stuck. The runner therefore reports the session's **full current state** once mo
   full state itself, for example because it ends the session), and for a session that has ended here (`stopped`,
   `failed`): its final transition is in the outbox already and the hub takes it from every state that has not ended;
 - the refused body itself with `resync` when it still names the session's current state (its reason, wait and model
-  fields stay as reported); otherwise the current state with the device time now and no reason.
+  fields stay as reported); otherwise the current state with the device time now and no reason;
+- null for the model and the agent version only to a hub that takes it (`RESETS`), as in every other transition
+  (`sessions.records.transition_body`).
 
 Several refusals of one session in a push give one report (`Pusher` keeps the sessions of the push).
 """
@@ -27,7 +29,11 @@ from psycopg import AsyncConnection
 
 SESSION_TRANSITION = "session_transition"
 FINAL = frozenset({"stopped", "failed"})
-MODEL_FIELDS = ("model_access", "model_id")
+RESETS = "transition_resets"
+"""The field of the device state with which a hub says (`true`) that null for one of `RESET_FIELDS` of a
+`session_transition` means "none any more"; a field left out always means "unchanged". A hub that does not send it
+refuses such a transition (`request_invalid`), so the runner leaves the fields out for it."""
+RESET_FIELDS = ("agent_version", "model_id")
 
 
 def time_text(seconds: float) -> str:
@@ -36,9 +42,11 @@ def time_text(seconds: float) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
 
 
-async def body(conn: AsyncConnection[Any], refused: Mapping[str, Any], wall: float) -> dict[str, Any] | None:
+async def body(
+    conn: AsyncConnection[Any], refused: Mapping[str, Any], wall: float, resets: bool = False
+) -> dict[str, Any] | None:
     """The `session_transition` body that reports the session's full current state, None when there is nothing to
-    report (module docstring)."""
+    report (module docstring). `resets`: the hub takes null for `RESET_FIELDS` (`RESETS`)."""
     session_id = refused.get("session_id")
     if refused.get("resync") is True or not isinstance(session_id, str):
         return None
@@ -54,13 +62,14 @@ async def body(conn: AsyncConnection[Any], refused: Mapping[str, Any], wall: flo
         found = dict(refused)
     else:
         found = {"session_id": session_id, "state": state, "reason": None, "at": time_text(wall)}
-        for name, value in zip(MODEL_FIELDS, (model_access, model_id), strict=True):
-            if value is not None:
-                found[name] = value
+        if model_access is not None:
+            found |= {"model_access": model_access, "model_id": model_id}
         if has_claude:
             found["claude_session_id_present"] = True
         if "agent_version" in refused:
             found["agent_version"] = refused["agent_version"]
+    if not resets:
+        found = {name: value for name, value in found.items() if value is not None or name not in RESET_FIELDS}
     if vm_id is not None:
         found["vm_id"] = vm_id
     found["resync"] = True

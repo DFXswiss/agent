@@ -175,6 +175,32 @@ def test_states_in_log_lines_come_from_the_closed_list() -> None:
     assert push._state(None) == "unknown"
 
 
+@pytest.mark.parametrize("moved", [False, True], ids=["the same state", "moved on"])
+def test_the_full_state_names_null_only_to_a_hub_that_takes_it(harness: Harness, *, moved: bool) -> None:
+    """A session on its program's default model: a hub that sends `transition_resets` gets null for the model and the
+    version, an older hub - it refused the null - gets the report without the two fields."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            session_id = await add_session(env, "idle", model_access="api_key", model_id=None)
+            nulls = {"model_id": None, "agent_version": None}
+            state = "suspended" if moved else "idle"
+            refused = transition(session_id, state, model_access="api_key", **nulls)
+            async with env.pool.connection() as conn:
+                taken = await resync.body(conn, refused, env.wall(), True)
+                older = await resync.body(conn, refused, env.wall())
+                unknown = await resync.body(conn, transition(session_id, "working"), env.wall(), True)
+            assert taken is not None
+            assert older is not None
+            assert unknown is not None
+            assert taken == {**older, **nulls}
+            assert not set(nulls) & set(older)
+            assert (older["state"], older["model_access"], older["resync"]) == ("idle", "api_key", True)
+            assert "agent_version" not in unknown  # the refused transition did not know it
+
+    run(body)
+
+
 def test_a_refused_body_without_a_session_id_has_nothing_to_report() -> None:
     async def body() -> None:
         assert await resync.body(None, {"state": "idle"}, 0.0) is None  # type: ignore[arg-type]

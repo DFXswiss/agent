@@ -200,6 +200,8 @@ class Pusher:
         self.wall = wall
         # items the hub acknowledged as `rejected` since the daemon started (metric and alert, HOT-44)
         self.rejected = 0
+        # whether the hub takes a null model and version of a session transition (`SyncRuntime.take`)
+        self.transition_resets = False
         # the starts that wait until the hub took their `vm_ready` (ADR-2928)
         self.confirmations = Confirmations(lambda: client.request("GET", STATE_TARGET))
         self._answer_times: deque[float] = deque(maxlen=HEDGE_WINDOW)
@@ -627,7 +629,7 @@ class Pusher:
         for session_id, body in refused.items():
             try:
                 async with self.pool.connection() as conn, conn.transaction():
-                    found = await resync.body(conn, body, self.wall())
+                    found = await resync.body(conn, body, self.wall(), self.transition_resets)
                     if found is not None:
                         await outbox.enqueue(conn, self.storage_key, resync.SESSION_TRANSITION, found)
             except (psycopg.Error, ValueError) as error:

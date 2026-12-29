@@ -126,6 +126,24 @@ def test_a_hub_with_the_fields_gets_the_wait_in_the_transition(store_dsn: str, t
     case(store_dsn, tmp_path, body)
 
 
+def test_a_suspension_of_the_default_model_names_null_only_to_a_hub_that_takes_it(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        sid = await started(found, 1, on_entry("a"))
+        async with found.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET model_id = NULL WHERE id = %s", (sid,))
+        for said in ({}, {"transition_resets": True}):
+            found.env.sync.take(said)
+            await found.state(sid, "working")
+            await fallback.suspend(env, sid, fallback.SWITCH_REASON, {})
+            last = (await transitions(found, sid))[-1]
+            assert (last["state"], last.get("model_id", "left out")) == ("suspended", None if said else "left out")
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_a_guest_that_cannot_be_reached_is_asked_again_by_the_next_run(store_dsn: str, tmp_path: Path) -> None:
     async def body(found: FKit) -> None:
         store_record(found.env, "anthropic_api_key", api_key_body())
