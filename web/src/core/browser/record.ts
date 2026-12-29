@@ -233,6 +233,9 @@ export class ActionRecord {
       },
       () => void this.pull(),
     );
+    // a failed one stays owed: a read of an older page that comes before its retry cancels the timer, and is followed
+    // by it, else the actions missed would stay missing until the next (re)connect
+    if (this.#state.error !== null) this.#again = true;
   }
 
   /** Reads the next older page, if there is one and no read is under way. */

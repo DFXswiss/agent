@@ -1,7 +1,7 @@
 // U-WEB-task-sessions-page (06-web.md section 5.3; calm pages C4): the full list of the sessions of a task - read page
 // by page behind the hub's cursor, the session the reader came from marked, the sheet of a row, a failed further page
 // said above the list and read again, a failed first read instead of the list.
-import { fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
@@ -67,6 +67,28 @@ describe('the full list of the sessions of a task', () => {
       'limit=100&before=c1',
       'limit=100&before=c1',
     ]);
+  });
+
+  it('keeps the rows beside a failed read after a reconnect and reads the list again from its start', async () => {
+    const t = await world();
+    let fail = false;
+    t.client.on(SESSIONS, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return { sessions: [listed(t, 2), listed(t, 1)], next_before: 'c1', total: 12 };
+    });
+    show(t);
+    await waitFor(() => expect(nodes()).toHaveLength(2));
+    fail = true;
+    // every (re)connect of the live channel counts the round up
+    act(() => t.store.update('operations', (operations) => ({ ...operations, round: operations.round + 1 })));
+    const failed = await screen.findByTestId('task.sessions.page.more-failed');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(nodes()).toHaveLength(2);
+    fail = false;
+    const asked = t.client.of(SESSIONS).length;
+    fireEvent.click(within(failed).getByTestId('task.sessions.page.more-failed.retry'));
+    await waitFor(() => expect(screen.queryByTestId('task.sessions.page.more-failed')).toBeNull());
+    expect(t.client.of(SESSIONS)[asked]!.target.split('?')[1]).toBe('limit=100');
   });
 
   it('marks the session the reader came from and opens the sheet of a row', async () => {

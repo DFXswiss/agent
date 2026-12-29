@@ -39,8 +39,8 @@ async function world() {
   return t;
 }
 
-const show = (t: Awaited<ReturnType<typeof world>>) =>
-  mountPath(t, '/o/:org/t/:task/links', <LinksScreen />, `/o/${t.org}/t/${TASK}/links`);
+const show = (t: Awaited<ReturnType<typeof world>>, query = '') =>
+  mountPath(t, '/o/:org/t/:task/links', <LinksScreen />, `/o/${t.org}/t/${TASK}/links${query}`);
 const items = () => screen.getAllByTestId('task.links.item');
 
 describe('the full list of the links of a task', () => {
@@ -91,6 +91,39 @@ describe('the full list of the links of a task', () => {
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
     await waitFor(() => expect(items()).toHaveLength(1));
     expect(items()[0]).toHaveAttribute('data-task', other(1));
+  });
+
+  it('says a refused removal above the links and reads them again', async () => {
+    const t = await world();
+    t.client.on(LINKS, () => ({ links: [link('a', OTHER), link('b', other(1))], next_before: null, total: 2 }));
+    t.client.on(`DELETE /v1/tasks/${TASK}/links/a`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    show(t);
+    await waitFor(() => expect(items()).toHaveLength(2));
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'invoices' } });
+    await waitFor(() => expect(items().map((item) => item.dataset.task)).toEqual([OTHER]));
+    fireEvent.click(screen.getByTestId('task.links.remove'));
+    const refused = await screen.findByTestId('task.links.remove-error');
+    expect(refused).toHaveAttribute('data-code', 'forbidden');
+    expect(refused).toHaveTextContent('No access');
+    // still there; the search still knows which link matches
+    await waitFor(() => expect(t.client.of(LINKS)).toHaveLength(2));
+    await waitFor(() => expect(screen.getByTestId('task.links.remove')).toBeEnabled());
+    expect(items().map((item) => item.dataset.task)).toEqual([OTHER]);
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } });
+    await waitFor(() => expect(items()).toHaveLength(2));
+  });
+
+  it('orders the links by the name of the other task on demand', async () => {
+    const t = await world();
+    putTasks(t.store, [taskRow(t, { task_id: other(1), number: 13 }) as TaskRow]);
+    meta(t, 12, other(1), { title: 'Beta payroll' });
+    const links = [link('a', other(1)), link('b', other(2)), link('c', OTHER)];
+    t.client.on(LINKS, () => ({ links, next_before: null, total: 3 }));
+    show(t, '?sort=name');
+    // the task this reader may not read has no name and stands last
+    await waitFor(() => expect(items().map((item) => item.dataset.task)).toEqual([OTHER, other(1), other(2)]));
   });
 
   it('keeps a link in the search while its task cannot be read, says so and reads it again', async () => {
@@ -146,21 +179,44 @@ describe('the full list of the links of a task', () => {
 
   /** A world whose title of the second link is not read yet; the title pages come from `answer`, by their `before`. */
   async function untitled(
-    answer: (before: number, read: number, t: Awaited<ReturnType<typeof world>>) => number | null,
+    answer: (
+      before: number,
+      read: number,
+      t: Awaited<ReturnType<typeof world>>,
+    ) => number | null | Promise<number | null>,
+    query = '',
   ) {
     const t = await world();
     putTasks(t.store, [taskRow(t, { task_id: other(1), number: 13 }) as TaskRow]);
     let reads = 0;
-    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) => {
-      const next = answer(Number(new URLSearchParams(target.split('?')[1]).get('before')), (reads += 1), t);
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, async (_body, target) => {
+      const next = await answer(Number(new URLSearchParams(target.split('?')[1]).get('before')), (reads += 1), t);
       if (next === null) meta(t, 12, other(1), { title: 'Beta payroll' });
       return { events: [], next_before: next, head: 5000 };
     });
     t.client.on(LINKS, () => ({ links: [link('a', OTHER), link('b', other(1))], next_before: null, total: 2 }));
-    show(t);
+    const { view } = show(t, query);
     await waitFor(() => expect(items()).toHaveLength(2));
-    return { t, reads: () => reads };
+    return { t, view, reads: () => reads };
   }
+
+  it('reads no title pages after the pull under way once the page is left', async () => {
+    let release: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // the order by name needs every title, as a search does: a pull that gets further is followed by the next one
+    const { view, reads } = await untitled(async (_before, read) => {
+      if (read === 1) await held;
+      return 5000 - read * 100;
+    }, '?sort=name');
+    await waitFor(() => expect(reads()).toBe(1), { timeout: 5000 });
+    view.unmount();
+    release();
+    await waitFor(() => expect(reads()).toBe(10), { timeout: 5000 });
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(reads()).toBe(10);
+  }, 20_000);
 
   it('reads the title pages on while a search misses a title, past what one pull reads', async () => {
     const { reads } = await untitled((_before, read) => (read < 25 ? 5000 - read * 100 : null));

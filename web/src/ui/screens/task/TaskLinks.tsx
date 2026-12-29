@@ -401,7 +401,9 @@ export function useLinkTitles(links: readonly TaskLink[], attempt = 0, onward = 
         const state = app.store.getState();
         left = wanted.filter((row) => !stopped.has(row.wg_id) && titleUnread(state, row));
         for (const [wg, org] of new Map(left.map((row) => [row.wg_id, row.org_id]))) {
-          const at = state.pages[pagesKey(titleList(org, wg))]?.before ?? Infinity;
+          // a title is unread only while the pages of its workgroup are not at their end (`titleUnread`), so there is a
+          // place; without one the pull got no further, as nothing is below nothing
+          const at = state.pages[pagesKey(titleList(org, wg))]?.before as number;
           if (at < (reached.get(wg) ?? Infinity)) reached.set(wg, at);
           else stopped.set(wg, 'unavailable');
         }
