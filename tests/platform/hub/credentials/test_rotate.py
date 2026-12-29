@@ -130,6 +130,29 @@ def test_rotation_replaces_epoch_wraps_and_records(desk: Desk, published: Memory
     assert desk.put(writer, later, 1).json() == {"error": "epoch_stale"}
 
 
+def test_a_record_stored_again_is_not_replaced(desk: Desk) -> None:
+    """A record deleted and created again has the same ID and version: a rotation that names the signature it opened is
+    refused as a whole, one that names the stored signature passes."""
+    writer = desk.scene.writer
+    opened = desk.record(writer, "github")
+    assert desk.put(writer, opened, 0).status_code == 200
+    assert writer.browser.delete("/v1/me/credentials/github").status_code == 200
+    again = desk.record(writer, "github", record_id=opened["header"]["id"])
+    assert desk.put(writer, again, 0).status_code == 200
+    assert (again["header"]["id"], again["header"]["version"]) == (opened["header"]["id"], opened["header"]["version"])
+    assert again["sig"] != opened["sig"]
+    body = {"epoch": 2, "wraps": _wraps(desk, writer), "records": _rotated(desk, writer, {"github": opened})}
+    path, before = "/v1/me/credentials/rotate", _snapshot(desk, writer)
+
+    def named(record: Json) -> Json:
+        return {**body, "replaced": [{"id": record["header"]["id"], "sig": record["sig"]}]}
+
+    refused = writer.browser.post(path, json=named(opened))
+    assert (refused.status_code, refused.json()) == (409, {"error": "version_conflict"})
+    assert _snapshot(desk, writer) == before
+    assert writer.browser.post(path, json=named(again)).status_code == 200
+
+
 def test_a_rotation_without_records(desk: Desk) -> None:
     reader = desk.scene.reader
     response = _rotate(reader, 2, [desk.wrap(reader, reader, 2, reader)], [])
@@ -185,6 +208,7 @@ def test_the_contract_bounds_the_records_like_the_hub() -> None:
     rotate = json.loads((api / "me-credentials-rotate.request.json").read_text(encoding="utf-8"))
     listed = json.loads((api / "me-credentials-list.response.json").read_text(encoding="utf-8"))
     assert rotate["properties"]["records"]["maxItems"] == routes.ROTATION_RECORDS == len(records.KINDS)
+    assert rotate["properties"]["replaced"]["maxItems"] == routes.ROTATION_RECORDS
     assert listed["properties"]["credentials"]["maxItems"] == routes.ROTATION_RECORDS
 
 
