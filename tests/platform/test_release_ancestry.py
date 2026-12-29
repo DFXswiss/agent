@@ -61,6 +61,11 @@ def test_the_release_source_check_runs_the_script_after_the_check_of_the_facts()
     assert ancestry["env"]["BASE_REF"] == "${{ steps.source.outputs.base }}"
     assert checkout["fetch-depth"] == 0
     assert checkout["persist-credentials"] is False
+    # commits only, and of the head's files only the script: the whole tree with its blobs took 27 s of the job's
+    # 60 s and once more than 58 s, which cancelled the dispatched run and left the release head red (run 52532924054)
+    assert checkout["filter"] == "tree:0"
+    assert checkout["sparse-checkout"] == "scripts/release-ancestry.sh"
+    assert checkout["sparse-checkout-cone-mode"] is False
     run = ancestry["run"]
     assert 'git fetch --quiet origin "+refs/heads/${BASE_REF}:refs/remotes/origin/${BASE_REF}"' in run
     assert SCRIPT_CALL in run
