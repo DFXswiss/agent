@@ -491,10 +491,12 @@ class DfxAppProvider:
         self._verified: Verified | None = None
         self._refusal: str | None = None
         self._confirmed: dict[int, tuple[int, dict[str, str]]] = {}
-        """The newest permissions GitHub confirmed per installation (`_confirm`), with the number of the question that
-        brought them (`_asked`): the bound of every token handed out (`_within`), whatever failed after the answer."""
-        self._questions = 0
-        """The count of questions to GitHub for an installation's permissions (`_asked`), in their order."""
+        """The permissions GitHub confirmed per installation as `_confirm` combined its answers, with the number of the
+        newest answer that arrived (`_arrived`): the bound of every token handed out (`_within`), whatever failed after
+        the answer."""
+        self._arrived = 0
+        """The count of GitHub's answers about an installation's permissions that arrived (`_confirm`), in the order
+        they arrived; a question notes it when it is sent (`_asked`)."""
         self.key_fingerprint = fingerprint(credentials.key)
 
     def __repr__(self) -> str:
@@ -814,29 +816,43 @@ class DfxAppProvider:
             return verified
 
     def _asked(self) -> int:
-        """The number of a question to GitHub for an installation's permissions, taken before it is sent
-        (`_confirm`)."""
+        """Taken right before a question to GitHub for an installation's permissions is sent: the count of answers
+        that had arrived by then (`_arrived`), so `_confirm` knows which answers the question overlapped."""
         with self._lock:
-            self._questions += 1
-            return self._questions
+            return self._arrived
 
     def _confirm(self, installation_id: int, permissions: Mapping[str, str], asked: int) -> None:
-        """Under the lock: GitHub confirmed `permissions` for `installation_id` in its answer to the question `asked`
-        (`_asked`). They take effect at once, whatever fails afterwards in the same verification (a listing of the
-        repositories that times out, a check after it): every kept token of the installation above them is dropped,
-        and every token handed out from now on lies within them (`_within`). An answer to a question asked before the
-        one whose answer is kept never replaces it, so a late, older answer never widens a confirmed downgrade."""
+        """Under the lock: GitHub's answer `permissions` for `installation_id` to a question sent when `asked` answers
+        had arrived (`_asked`) arrived now. What is kept takes effect at once, whatever fails afterwards in the same
+        verification (a listing of the repositories that times out, a check after it): every kept token of the
+        installation above it is dropped, and every token handed out from now on lies within it (`_within`).
+
+        The order in which questions are sent says nothing about the order in which GitHub evaluates them: two checks
+        of one installation at once (the job's `verify_further` and the merge scope's `reach`) may be evaluated by
+        GitHub in either order around a change of the grant. So, per permission:
+        - a narrower answer takes effect at once, whatever its question's place;
+        - an answer widens a permission only when its question was sent after the newest kept answer of the
+          installation had arrived (`asked >=` its number), so GitHub evaluated it after everything that answer
+          confirmed; an answer that overlapped the kept one never widens anything, it keeps the lower level of the two.
+        This is safe: the hub never holds a scope above one an arrived answer confirmed narrower unless GitHub
+        evaluated a later question that confirmed it wider. Its price is that a real grant whose answer overlapped
+        another answer is seen only at the installation's next check, which no other check overlaps."""
         with self._lock:
+            self._arrived += 1
             kept = self._confirmed.get(installation_id)
-            if kept is not None and kept[0] > asked:
-                return
-            self._confirmed[installation_id] = (asked, dict(permissions))
+            if kept is None or asked >= kept[0]:
+                combined = dict(permissions)
+            else:
+                combined = {
+                    name: _lower(level, permissions[name]) for name, level in kept[1].items() if name in permissions
+                }
+            self._confirmed[installation_id] = (self._arrived, combined)
             for key in [key for key in self._tokens if key.installation_id == installation_id]:
-                if not _covers(permissions, key.permissions):
+                if not _covers(combined, key.permissions):
                     del self._tokens[key]
 
     def _granted_now(self, installation_id: int) -> Mapping[str, str] | None:
-        """Under the lock: the newest permissions GitHub confirmed for `installation_id` (`_confirm`); without such an
+        """Under the lock: the permissions `_confirm` keeps for `installation_id` from GitHub's answers; without such an
         answer in this process, those of the verification kept for it (the provider's own, a further one or the head
         read installation); None when nothing of it is verified."""
         kept = self._confirmed.get(installation_id)
@@ -853,10 +869,10 @@ class DfxAppProvider:
     def _within(self, key: TokenKey) -> None:
         """Under the lock, at the one place that keeps and hands out a token (`_token`), on every path - kept, newly
         minted, refreshed, of a client made before, of the provider's own installation, a further one or the head read
-        installation: the token's permissions must lie within the newest permissions GitHub confirmed for its
-        installation (`_granted_now`); otherwise the kept token is dropped and the token refused (`permission_missing`),
-        so a confirmed downgrade is never answered from a token minted, kept or asked for before it (Review 2 of
-        #4187)."""
+        installation: the token's permissions must lie within the permissions `_confirm` keeps for its installation
+        from GitHub's answers (`_granted_now`); otherwise the kept token is dropped and the token refused
+        (`permission_missing`), so a confirmed downgrade is never answered from a token minted, kept or asked for
+        before it (Review 2 of #4187)."""
         granted = self._granted_now(key.installation_id)
         if granted is None or not _covers(granted, key.permissions):
             self._tokens.pop(key, None)
@@ -960,7 +976,7 @@ class DfxAppProvider:
         """The token of `key`, kept or minted: the one place a token is kept and handed out. Every use passes here, also
         of a client made before: while the binding is refused nothing is answered, a stale binding is verified again
         before a new token is minted, and before a kept token is handed out, after that refresh and before a minted one
-        is kept, its permissions must lie within what GitHub confirmed last for its installation (`_within`)."""
+        is kept, its permissions must lie within what `_confirm` keeps for its installation (`_within`)."""
         with self._lock:
             if self._refusal is not None:
                 raise DfxAppError(self._refusal)
@@ -1017,7 +1033,7 @@ class DfxAppProvider:
             now = self._clock()
             if until is None or until - RENEW_MARGIN_SECONDS <= now:
                 raise DfxAppError("invalid_answer", status)
-            # GitHub minted what was asked; it is kept and handed out only within what GitHub confirmed last
+            # GitHub minted what was asked; it is kept and handed out only within what `_confirm` keeps
             self._within(key)
             self._tokens[key] = _Token(token, until - RENEW_MARGIN_SECONDS)
             return token
@@ -1197,11 +1213,20 @@ class DfxAppProvider:
         """The level of `permission` per account (its login in lower case) of every installation whose verification is
         kept, the provider's own (`verify`) and the further ones (`verify_further`), from memory, without the provider's
         lock and without a call to GitHub (KONZEPT E-93): the job `dfx_app.verify` compares it before and after its
-        pass, so a new grant decides again exactly the refusals that depend on it (`automerge.granted`)."""
-        account, verified = self._account, self._verified
-        found = {item.account.login.lower(): item.permissions.get(permission) for item in self._further.values()}
+        pass, so a new grant decides again exactly the refusals that depend on it (`automerge.granted`). Where GitHub's
+        answers were combined (`_confirm`), the combined level counts, the one every token is bound to (`_within`), so a
+        wide answer that overlapped a narrower one is no grant here either."""
+        account, verified, confirmed = self._account, self._verified, self._confirmed
+
+        def level(installation_id: int, permissions: Mapping[str, str]) -> str | None:
+            kept = confirmed.get(installation_id)
+            return (permissions if kept is None else kept[1]).get(permission)
+
+        found = {
+            item.account.login.lower(): level(item.installation_id, item.permissions) for item in self._further.values()
+        }
         if account is not None and verified is not None:
-            found[account.login.lower()] = verified.permissions.get(permission)
+            found[account.login.lower()] = level(self._app.installation_id, verified.permissions)
         return found
 
     def further_pending(self) -> bool:
@@ -1508,6 +1533,12 @@ class DfxAppProvider:
 def _covers(granted: Mapping[str, str], held: Iterable[tuple[str, str]]) -> bool:
     """Whether every permission of `held` (name, level) lies within `granted` (GitHub's levels, `LEVELS`)."""
     return all(LEVELS.get(granted.get(name, ""), 0) >= LEVELS.get(level, 0) for name, level in held)
+
+
+def _lower(kept: str, answered: str) -> str:
+    """The lower of two of GitHub's levels of one permission (`LEVELS`; a level it does not know counts as none, so it
+    never covers an operation): the answered one when it is not above the kept one."""
+    return answered if LEVELS.get(answered, 0) <= LEVELS.get(kept, 0) else kept
 
 
 def _expires(value: object) -> float | None:

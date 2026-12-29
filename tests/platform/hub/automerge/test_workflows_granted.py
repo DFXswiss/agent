@@ -567,12 +567,17 @@ def test_the_statement_names_the_reason_of_its_partial_index() -> None:
 def test_the_grant_levels_come_from_the_kept_verifications_in_memory() -> None:
     """`DfxAppProvider.granted_levels` names the level of a permission for the provider's own installation and for each
     further one by its account in lower case, from memory: no request and no statement (KONZEPT E-93, ADR-1191)."""
-    further = SimpleNamespace(account=Account(2, "Other"), permissions={"workflows": "read"})
+    further = SimpleNamespace(installation_id=9, account=Account(2, "Other"), permissions={"workflows": "read"})
     provider: Any = SimpleNamespace(
         _account=Account(1, "DFXswiss"),
         _verified=Verified(0.0, {"workflows": "write", "contents": "write"}),
         _further={9: further},
+        _app=SimpleNamespace(installation_id=1),
+        _confirmed={},
     )
     assert DfxAppProvider.granted_levels(provider, "workflows") == {"dfxswiss": "write", "other": "read"}
+    # a wide answer that overlapped a narrower one was combined to the lower level (`_confirm`): no grant here either
+    provider._confirmed = {1: (2, {"workflows": "read", "contents": "write"})}
+    assert DfxAppProvider.granted_levels(provider, "workflows") == {"dfxswiss": "read", "other": "read"}
     provider._verified = None  # refused: nothing of the own installation is kept
     assert DfxAppProvider.granted_levels(provider, "workflows") == {"other": "read"}

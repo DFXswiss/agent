@@ -13,11 +13,13 @@ repository of the double's selection.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import logging
 import threading
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import httpx
 import pytest
@@ -36,6 +38,7 @@ from agent_hub.dfx_app.provider import (
     DfxAppError,
     DfxAppProvider,
     TokenKey,
+    Verified,
 )
 from tests.platform.hub.dfx_app.support import (
     ACCOUNT_ID,
@@ -876,18 +879,128 @@ def test_a_verification_that_confirms_a_downgrade_during_a_mint_keeps_no_wider_t
 
 
 def test_an_older_answer_that_arrives_late_never_widens_a_confirmed_downgrade(made: DfxAppProvider) -> None:
-    """An unclear order never widens anything: GitHub's answer to a question asked before the one whose answer is kept
-    (two checks at once) does not replace it, whichever arrives last."""
+    """An unclear order never widens anything: of two checks at once, the wider answer that arrives after the narrower
+    one overlapped it and keeps the lower level; a check sent after both arrived brings a real grant back."""
     made.verify()
     made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
     older, newer = made._asked(), made._asked()
     made._confirm(INSTALLATION, {**FULL, "workflows": "read"}, newer)
-    made._confirm(INSTALLATION, dict(FULL), older)  # the wider answer of the earlier question comes last
+    made._confirm(INSTALLATION, dict(FULL), older)  # the wider answer of the other check comes last
     with pytest.raises(DfxAppError) as raised:
         made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
     assert raised.value.code == "permission_missing"
-    made._confirm(INSTALLATION, dict(FULL), made._asked())  # a newer confirmation of the grant brings it back
+    made._confirm(INSTALLATION, dict(FULL), made._asked())  # a check sent after both arrived brings it back
     made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+
+
+NARROW = {**FULL, "workflows": "read"}
+"""The installation's permissions without `workflows: write`; `FULL` grants it."""
+
+
+def overlapping_orders() -> list[tuple[str, ...]]:
+    """Every order of two checks of one installation, `A` and `B`, each sent (`S`), evaluated by GitHub (`E`) and
+    arrived (`R`) in that order, with one change of the grant (`C`) anywhere: the 20 interleavings of the two checks
+    with the change at each of their 7 gaps, generated, so overlapping and consecutive checks alike."""
+    orders: list[tuple[str, ...]] = []
+    for mine in itertools.combinations(range(6), 3):
+        steps: list[str] = []
+        taken = {"A": 0, "B": 0}
+        for index in range(6):
+            check = "A" if index in mine else "B"
+            steps.append(check + "SER"[taken[check]])
+            taken[check] += 1
+        orders.extend((*steps[:gap], "C", *steps[gap:]) for gap in range(7))
+    return orders
+
+
+ORDERS = overlapping_orders()
+
+
+def _handed(made: DfxAppProvider) -> bool:
+    """Whether the merge writer gets the token of `merge.workflows` now (minted when none is kept)."""
+    try:
+        made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    except DfxAppError as refused:
+        code = refused.code
+    else:
+        return True
+    assert code == "permission_missing", code
+    return False
+
+
+def _used(client: Any) -> bool:
+    """Whether the client made before the change still sends a request with its token."""
+    if client is None:
+        return False
+    try:
+        client.request("GET", "/repos/DFXswiss/agent/pulls/7")
+    except DfxAppError:
+        return False
+    return True
+
+
+def _violations(github: GitHub, made: DfxAppProvider, order: tuple[str, ...], change: str) -> list[str]:
+    """Run one order of `overlapping_orders` with the change `revoke` or `grant`; every step at which the hub handed
+    out, used or kept a scope wider than an arrived answer allowed, and a missing real grant after the next check.
+
+    The hub may hold `workflows: write` only while some arrived answer that names it was evaluated by GitHub after
+    every arrived answer that does not (the verification before the order counts as an answer evaluated first)."""
+    before, after = (dict(FULL), dict(NARROW)) if change == "revoke" else (dict(NARROW), dict(FULL))
+    github.installation["permissions"] = dict(before)
+    made.verify()
+    operation = identity_file.load().operations["merge.workflows"]
+    client: Any = None
+    if change == "revoke":
+        assert _handed(made)  # a kept token of the wide scope
+        role = made.role(operation.role)
+        client = role.client("merge.workflows", "DFXswiss/agent", tenant=TENANT, authorization=_merge())
+    now = dict(before)
+    sent: dict[str, int] = {}
+    answers: dict[str, tuple[int, dict[str, str]]] = {}
+    arrived: list[tuple[int, bool]] = [(-1, before.get("workflows") == "write")]  # (evaluated at, wide)
+    found: list[str] = []
+    for place, event in enumerate(order):
+        if event == "C":
+            now = dict(after)
+            github.installation["permissions"] = dict(after)
+        elif event[1] == "S":
+            sent[event[0]] = made._asked()
+        elif event[1] == "E":
+            answers[event[0]] = (place, dict(now))
+        else:
+            evaluated, answer = answers[event[0]]
+            made._confirm(INSTALLATION, answer, sent[event[0]])
+            made._verified = Verified(made._clock(), answer)  # as `verify` keeps its own answer after `_confirm`
+            arrived.append((evaluated, answer.get("workflows") == "write"))
+        narrowest = max((at for at, wide in arrived if not wide), default=-2)
+        allowed = any(wide and at > narrowest for at, wide in arrived)
+        wide_kept = any(("workflows", "write") in key.permissions for key in made.kept_keys())
+        handed, used = _handed(made), _used(client)
+        if not allowed and (handed or used or wide_kept):
+            found.append(f"{' '.join(order)}: after {event} handed={handed} used={used} kept={wide_kept}")
+    made.verify()  # the next check, which no other check overlaps
+    if _handed(made) != (after.get("workflows") == "write"):
+        found.append(f"{' '.join(order)}: after the next check the scope is not GitHub's")
+    return found
+
+
+@pytest.mark.parametrize("change", ["revoke", "grant"])
+def test_no_order_of_two_overlapping_checks_hands_out_a_scope_github_confirmed_narrower(
+    key: rsa.RSAPrivateKey, change: str
+) -> None:
+    """Security (Review 1 of #4187 at af5cdc00): two checks of one installation at once (the job's `verify_further` and
+    the merge scope's `reach`) are evaluated by GitHub in any order around one revocation or one grant of `workflows`.
+    Over every order of sending, GitHub's evaluation, arrival and the change (`overlapping_orders`), with a kept token,
+    a mint at every step and, for the revocation, a client made before it: the hub never hands out, uses or keeps a
+    scope wider than an arrived answer confirmed narrower, unless GitHub evaluated a wider answer after it; and after
+    the next check that nothing overlaps, a real grant is there and a revocation holds. Red at af5cdc00: the answer to
+    the later-numbered question was kept although GitHub evaluated it first, so its wide scope went on being handed
+    out after a narrower answer arrived."""
+    found: list[str] = []
+    for order in ORDERS:
+        fresh = GitHub()
+        found += _violations(fresh, provider(fresh, key), order, change)
+    assert not found, f"{len(found)} violations in {len(ORDERS)} orders:\n" + "\n".join(found[:20])
 
 
 def test_a_refusal_ends_ready_until_a_verification_passes_again(made: DfxAppProvider, github: GitHub) -> None:
