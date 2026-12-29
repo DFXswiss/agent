@@ -93,8 +93,8 @@ newest of a name.
 A failed write is tried again after `RETRY_FIRST`, doubled up to `RETRY_MAX`, with the entry of that time, also when it
 is the last one posted: the failed one may have reached GitHub. One sent without a usable answer (`unclear:<code>`) is
 kept as posted when it is the first of its head or links a run that did not end, so the entry GitHub may show is
-followed like any other; its check run is found by its name in the mirror (`checkrun.ORPHAN`). The first check run of a head is noted
-as such before it is sent (`SENDING`), so one a stopped hub had sent is found the same way. GitHub's rate limit holds
+followed like any other; its check run is found by its name in the mirror (`checkrun.ORPHAN`). The first check run
+of a head is noted as such before it is sent (`SENDING`), so one a stopped hub had sent is found the same way. GitHub's rate limit holds
 the budget and ends the pass. It is no failure of the head, so it uses up no try
 and lengthens no wait. That head and every one the pass had no room for are only noted (`_noted`), so their entry still
 comes when the pull request ends before their turn (`_ENDED`).
@@ -705,8 +705,8 @@ def _over(head: Head, now: datetime) -> bool:
 def of_runs(head: Head, runs: Sequence[Run], *, over: bool = False) -> Entry | None:
     """The entry the runs of the head give (module docstring); None without a run. The run that decides is linked: the
     first failed one, else the first without a result, else one that goes, else a queued one, else the newest. A
-    workflow whose run is in doubt counts as one without a run. `over`: no further start brings a workflow without a run one
-    (`_over`)."""
+    workflow whose run is in doubt counts as one without a run. `over`: no further start brings a workflow without a
+    run one (`_over`)."""
     judged = _judged(head, runs)
     if not judged:
         return None

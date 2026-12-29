@@ -439,8 +439,8 @@ def _consumer(writer: psycopg.Connection[Any], repository_id: int, sha: str, lab
 
 
 def _displays_plans(writer: psycopg.Connection[Any]) -> dict[str, dict[str, Any]]:
-    """`displays.HEAD`, which the answer of one pull request reads (ADR-3794), by its indexes on the middle and the worst
-    commit; the parameters of each. On the worst it reads its bound of runs and of statuses."""
+    """`displays.HEAD`, which the answer of one pull request reads (ADR-3794), by its indexes on the middle and the
+    worst commit; the parameters of each. On the worst it reads its bound of runs and of statuses."""
     asked = {}
     for label, repository_id, sha in (("middle", MIDDLE_REPO, MIDDLE_SHA), ("worst", 1, f"{WORST:040x}")):
         named = "SELECT full_name FROM hub.gh_repo WHERE id = %s AND owner = %s"

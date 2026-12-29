@@ -151,9 +151,11 @@ _OPEN = (
     " w.created_at, w.as_of, NULL, " + _KEPT + ","
     " EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = d.repo_id AND p.head_sha = d.head_sha"
     "   AND p.state = 'open')"
-    " FROM hub.core_run_check d JOIN hub.core_repo r ON r.id = d.repo_id" + _MIRRORED + _NEWEST + ""
-    " WHERE d.state = 'in_progress' AND d.repo_id = ANY(%(repos)s::uuid[]) AND (w.status = 'completed' OR d.check_run_id IS NULL"
-    "   OR GREATEST(d.posted_at, w.as_of) <= %(silent)s)"
+    " FROM hub.core_run_check d JOIN hub.core_repo r ON r.id = d.repo_id"
+    + _MIRRORED
+    + _NEWEST
+    + " WHERE d.state = 'in_progress' AND d.repo_id = ANY(%(repos)s::uuid[])"
+    " AND (w.status = 'completed' OR d.check_run_id IS NULL OR GREATEST(d.posted_at, w.as_of) <= %(silent)s)"
     " AND (d.next_at IS NULL OR d.next_at <= %(now)s) ORDER BY d.posted_at LIMIT %(limit)s"
 )
 """The check runs that say their run goes (the partial index `core_run_check_open`) and have something to do: the run
@@ -168,9 +170,12 @@ _LATE = (
     "WITH d AS MATERIALIZED (SELECT x.* FROM hub.core_run_check x WHERE (x.repo_id, x.run_id) > (%(repo)s, %(run)s)"
     " ORDER BY x.repo_id, x.run_id LIMIT %(limit)s)"
     " SELECT d.org_id, d.repo_id, NULL, r.full_name, d.head_sha, m.id, m.owner, d.run_id, w.attempt, w.status,"
-    " w.conclusion, NULL, NULL, w.created_at, w.as_of, NULL, " + _KEPT + ""
-    " FROM d JOIN hub.core_repo r ON r.id = d.repo_id" + _MIRRORED + _NEWEST + ""
-    " WHERE d.state = 'completed' AND d.failure IS NOT NULL AND w.status = 'completed'"
+    " w.conclusion, NULL, NULL, w.created_at, w.as_of, NULL, "
+    + _KEPT
+    + " FROM d JOIN hub.core_repo r ON r.id = d.repo_id"
+    + _MIRRORED
+    + _NEWEST
+    + " WHERE d.state = 'completed' AND d.failure IS NOT NULL AND w.status = 'completed'"
     " AND (d.failure = 'no_end' OR d.attempt >= w.attempt) AND (d.next_at IS NULL OR d.next_at <= %(now)s)"
 )
 """The check runs of that window closed without an end (`ENDLESS`) whose run ended after all, whatever the time of that
@@ -299,7 +304,7 @@ class Shown:
 
 
 def _shown(row: Sequence[Any]) -> Shown:
-    """A row of `_NEW`, `_OPEN` or `_LATE` up to `failure`. A run whose check run says that it goes keeps the name it has."""
+    """A row of `_NEW`, `_OPEN` or `_LATE` up to `failure`. A run whose check run says that it goes keeps its name."""
     required = [name for names in row[15].values() for name in names] if isinstance(row[15], Mapping) else []
     attempt, runs = int(row[8]), row[19] == RUNNING
     workflow = row[11] or str(row[12] or "workflow").rsplit("/", 1)[-1].rsplit(".", 1)[0]

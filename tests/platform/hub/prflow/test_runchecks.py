@@ -392,8 +392,8 @@ def test_an_end_that_arrives_after_the_bound_still_shows(
 def test_a_late_end_shows_with_its_old_time_and_on_a_commit_left_behind(
     hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID, moved: str | None
 ) -> None:
-    """ADR-3794 point 3. Red before: only an end younger than a day on an open head was seen, and a delivery GitHub sends
-    again carries the time of the event."""
+    """ADR-3794 point 3. Red before: only an end younger than a day on an open head was seen, and a delivery GitHub
+    sends again carries the time of the event."""
     begun, writer = clock(), Writing()
     _run(owner, 901, "in_progress", begun)
     _pass(hub_pool, begun, writer)

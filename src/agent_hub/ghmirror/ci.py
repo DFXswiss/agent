@@ -1,7 +1,7 @@
 """The checks of a commit as a consumer on the hub reads them from the mirror (ADR-2032 S4, rules E-93 and E-94).
 
-`head_checks(connection, repository_id, owner, head_sha, now, enabled=...)` answers one `HeadChecks` in seven statements,
-each by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file
+`head_checks(connection, repository_id, owner, head_sha, now, enabled=...)` answers one `HeadChecks` in seven
+statements, each by a primary key or an index: the projector's state (`POSITION`), the commit's check runs with the workflow file
 of each run's check suite (`RUNS`) and, bounded apart, the displays of the hub's App (`DISPLAYS`), its statuses
 (`STATUSES`), whether a reason that holds names the commit (`UNHELD`), its workflow runs, each at its newest attempt
 (`WORKFLOW_RUNS`), and the rebuild state and the projector's position once more (`AGAIN`); each list newest first.
@@ -112,7 +112,7 @@ is invisible, `seq` reads the same and the answer is of that one state, without 
 Only the projector's steps write the mirror's tables of S4 (`agent_hub.ghmirror.projector`, `.checkstore`,
 `.rebuild`); on the projector's row of `gh_position` the operator's request of a rebuild (`rebuild.REQUEST`) only sets
 the marker that `POSITION` and `AGAIN` read as `rebuilding`. The projector's steps alone also write
-`gh_sync_reason`, which `RUNS`, `STATUSES` and `UNHELD` read: every statement that writes it is in
+`gh_sync_reason`, which `RUNS`, `DISPLAYS`, `STATUSES` and `UNHELD` read: every statement that writes it is in
 `agent_hub.ghmirror.store` (`OPEN`, `CLOSE`, `REPAIR`, `REPAIR_OWN`, `REPLAY_CLOSE`, `SUPERSEDE`, `RECORD`), called
 through `store.apply`, `note_reason` and `record_reason` by a delivery's step of `agent_hub.ghmirror.projector` and
 `.checkstore`, in the transaction that moves `seq`; a rebuild's start and clearing do not write it. Every step outside
@@ -146,8 +146,8 @@ no number of displays takes a check's place. Beyond `MAX_ROWS` the older ones ar
 nothing."""
 RUNS = _RUNS + "NOT TRUE ORDER BY r.id DESC LIMIT %s"
 """The commit's runs of the owner without the displays; the last column is the workflow file of the run's suite in a
-workflow run of the same owner, `''` for a held workflow run without a file and NULL when the mirror holds no workflow run of the suite
-for that owner; for a GitHub Actions run both leave the commit `unknown` (`head_checks`).
+workflow run of the same owner, `''` for a held workflow run without a file and NULL when the mirror holds no workflow
+run of the suite for that owner; for a GitHub Actions run both leave the commit `unknown` (`head_checks`).
 The mirror keeps a row per attempt of a workflow run (`gh_workflow_run`), so the suite of every attempt
 is found, whether GitHub keeps the suite across a re-run's attempts or gives each attempt a new one; a suite belongs to
 one commit, so the lookup reads the index `gh_workflow_run_suite` (`repository_id`, `check_suite_id`, `owner`, `id`,
