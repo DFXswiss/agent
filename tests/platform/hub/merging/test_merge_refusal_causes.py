@@ -83,7 +83,8 @@ def test_the_class_of_an_enqueue_answer_is_its_first_error() -> None:
     forbidden = {"type": "FORBIDDEN", "message": "Nope"}
     assert enqueue_cause({"errors": [unmergeable]}) == "not_mergeable"
     assert enqueue_cause({"errors": [forbidden, {"message": QUEUE_TEXT}]}) == "forbidden"
-    for done in ({}, {"errors": None}, {"errors": []}, {"errors": ["text"]}, {"data": None}):
+    answers: tuple[dict[str, Any], ...] = ({}, {"errors": None}, {"errors": []}, {"errors": ["text"]}, {"data": None})
+    for done in answers:
         assert enqueue_cause(done) == "silent"
 
 
