@@ -4207,7 +4207,9 @@ it; as `agent_hub.automerge.hubdecide.NO_JIT` and `agent_hub.contexts.store.NO_J
 values of the largest report (100 links) the estimate of `_KEPT_MANY_RECORDED`, with its subplans of the review
 columns per link, passed `jit_above_cost`, and compiling took about 310 ms on each of the first calls of a connection,
 until the generic plan with its smaller estimate took over (`test_holds_timing.py`, the measuring run of #4209, where
-every call is timed); the read itself takes about 10 ms."""
+every call is timed); the read itself takes about 10 ms. Since the probes of `owners.HEAD_OWN` in `holds.FACTS`
+(ADR-695, addendum of 2026-12-29) the estimate of `_KEPT_MANY` without the review columns passes it as well, and
+compiling took 330 to 365 ms of each call planned with its values (the measuring run of #4172)."""
 
 
 def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:
