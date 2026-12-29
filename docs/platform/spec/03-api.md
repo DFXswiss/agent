@@ -5392,11 +5392,14 @@ judges only the newest of each device, the one with the highest `seq`.
     A renewal of an `openai_subscription` record is handed over the same way (ADR-1882 amendment of 2026-12-29), but only to a central executor that announced `central.program_renewal`: while none of the owner's did, `handed` is `false`, and an executor without it is listed no such row.
     Otherwise every item for a central executor of the owner whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, record, replaced version, executor and the executor's valid certification `seq` (`hub.renewal_handover.executor_seq`;
     The body may name the `generation` of the renewal, the digest of the signature of the record it replaces (64 hexadecimal digits), and then every item carries `generation_sig`, the sender's signature over it (04-crypto.md §4.15c); one without the other is `400 params_invalid`.
+    That refusal has the pointer `/generation` and is given also when no executor would get the renewal, and an explicit null of either is `400 request_invalid`.
     The generation is part of that identity: a login deleted and stored again under the same ID that reaches the same version is another hand-over, and it is never answered with the end of the former one.
     A request without a generation comes from an older runner and is kept apart from every generation (`generation` NULL).
     It is told how it ended only while no record of this ID was ever deleted; after a deletion the hub cannot tell which login it means, so it answers `confirmed: false` for good, the device keeps its row, and its updated runner names the generation.
     The row stores the subscription kind of the record at that moment, which decides later to whom it is listed.
-    It stores none when a deleted record of the same ID was of the other kind, because the renewal may be of that one.
+    A generation that is the one of the present record has that record's kind.
+    For any other renewal the row stores no kind when a deleted record of the same ID was of the other kind, because the renewal may be of that one, unless an earlier copy of the same generation names it.
+    The kind is known before anything is stored: a renewal of unknown kind goes only to an executor that announced `central.program_renewal`, and while none of the owner's did, `handed` is `false`, so `handed: true` always names a renewal an executor can be listed.
     The same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
     `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused`: the device deletes its row; while one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
     Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
@@ -5405,6 +5408,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
     `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
     Only hand-overs of the same generation are confirmed: a late confirmation of a former login ends nothing of the present one, and copies without a generation are a group of their own.
+    The confirmation names that generation in the store, which skips one that does not (02-data-model.md §2.7): a hub release from before the generations answers `{}` and ends nothing then, the row stays listed, and the executor confirms it again.
     Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
 - Method and path: `POST /v1/device/minted-handovers` **(step P4)**
   - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)

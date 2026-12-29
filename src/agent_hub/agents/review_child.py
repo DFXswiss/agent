@@ -410,7 +410,9 @@ def _access(
 
     Last count the records persons released for these organizations, by name or through the operator's pool, as the walk
     reads them (`shared.lent`), while a device of the organization opens those (`PROGRAM_PERSONAL`) - of the pool alone
-    a platform device (`shared.startable`): read only while a device opens nothing an organization holds.
+    a platform device (`shared.startable`): read only while a device opens nothing an organization holds. One of
+    the pool alone that no device can start stays among them without a device, also where the organization has no
+    platform device or none that opens it: it serves nobody, and the answer is `no_device`.
 
     `only`: the one access kind that counts, for a reviewer that runs its task's own combination; None: both.
 
@@ -649,23 +651,28 @@ def _holders(
         for served in admin:
             holder, named = UUID(served), records.get(served)
             yield holder, named, of_holder(holder, named, verified[holder]), of_org
-    if of_person is None or takes(of_person):
+    asked, platform = [str(org), *admin], _platform(connection)
+    placeable = of_person is None or takes(of_person)
+    if placeable or (platform is not None and any(platform.operator_subscribed(item) for item in asked)):
         # all of them as one: none has marks beside its own ID's, so whose they are makes no difference
         released: dict[UUID, list[UUID]] = {}
         opens: dict[UUID, frozenset[Opening]] = {}
-        asked, platform = [str(org), *admin], _platform(connection)
         if everywhere:  # `shared.lent` tells the records of a further program apart alone
             bounded = str(org) if admin else None
             offered = shared.released_in(connection, asked, platform, kinds=(kind,), private=bounded)
             lent = [item for item in offered if str(item.owner) not in asked]
         else:
             lent = shared.lent(connection, asked, platform, kind, private=org)
-        for item in shared.startable(connection, org, lent):
+        # one of the pool alone stays without a device that takes it: the placement gives it none, and the request
+        # learns that a device is missing (`no_device`), not that nobody holds a record (`credential`)
+        started = {item.id for item in shared.startable(connection, org, lent)} if placeable else set()
+        for item in lent:
+            if item.id not in started and not item.only_pooled():
+                continue
             released.setdefault(item.owner, []).append(item.id)
             opens[item.id] = opening.Opening.of(item)
         pooled = {record for record, ways in opens.items() if all(way.pooled for way in ways)}
-        # one of the pool alone counts also where no platform device runs the program: then no device takes it
-        # (`no_device`), which is another answer than that nobody holds a record (`credential`)
+        # one of the pool alone is judged as on a platform device also where the organization has none
         verified = _verified(connection, released, kind, (lambda: {*kinds(), True}) if pooled else kinds, pooled)
         usable = {record: on for records in verified.values() for record, on in records.items()}
         found = {record: frozenset(replace(way, where=on) for way in opens[record]) for record, on in usable.items()}

@@ -4327,6 +4327,7 @@ another entry not yet confirmed, is taken after that one ended.
 A refusal closes only this executor's copy at the hub.
 An entry with a generation is taken only when its second signature verifies and the opened base record yields that generation; one without comes from an older runner and is taken as before.
 A kind that is no text of a known subscription kind is refused, and an entry that fails in any other way is logged by the name of its error, stays at the hub and never stops the entries after it (`take_failed`).
+A hand-over it confirmed that a later state still lists is confirmed again with the same outcome and never taken again: the hub skips a confirmation that does not name the generation, as a hub release of before sends it to the store.
 Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `take_failed`, `confirm_failed`.
 
 **A runner device hands its minted GitHub tokens over** (step P4, `central.minted.hand_all`, reconcile step

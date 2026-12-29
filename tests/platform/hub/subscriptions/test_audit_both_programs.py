@@ -543,7 +543,7 @@ def login_picture(stage: Stage) -> None:
     stage.check(answer, _guard("<device>", PICTURE, ("id", "<request>")))
 
 
-# --- the path the second program does not take yet ------------------------------------------------------------------
+# --- the hand-over to a central executor -----------------------------------------------------------------------------
 
 
 def renewal_hand_over(stage: Stage) -> None:
