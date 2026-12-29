@@ -13,7 +13,8 @@ and after a restart, by `test_the_placement_after_the_answer_at_a_thousand_candi
 
 Three series per request (`STATES`): warm; right after a restart, before the job `access.candidate_rows` has run (the
 hub's process caches emptied and the pool's connections replaced by new ones, `_restart`, as #1942's timing test
-defines the restart: the stored rows are what a restarted hub finds); and right after a restart once that job has run.
+defines the restart: the stored rows are what a restarted hub finds; then the signature checks made again, as the hub
+makes them before it serves, `_started`); and right after a restart once that job has run.
 The rows are built before the first timed request by the job (`candidate_rows.rebuild`), as a running hub has them.
 
 **The verdict.** Every request of every series fails the test when the hub or the client measures it at 100 ms or more
@@ -184,6 +185,15 @@ def _new_connections(keys: Keys) -> None:
         pool.putconn(connection)
 
 
+def _started(keys: Keys) -> None:
+    """`_restart` with what a start of the hub does before it serves its first request: the bindings, and the signature
+    checks of the stored records (`subscriptions.warm_signatures`, a job `at_start`, `verdict.warm`). The placement
+    judges the released records by these kept checks (`agent_hub.scheduler.reach._verified`, ADR-1963 section 1b)."""
+    _restart(keys)
+    settings.bind(keys.hub.config)
+    assert verdict.warm(lambda: transaction(keys.hub.pool), keys.hub.config.platform_root_key) >= CANDIDATES
+
+
 def _decided(keys: Keys) -> int:
     """How many decisions the log holds that looked at every candidate."""
     return int(
@@ -289,16 +299,15 @@ def _requests(
     jobs_ms: list[float] = []
 
     def restarted() -> None:
-        _restart(keys)
-        settings.bind(keys.hub.config)
+        _started(keys)
         begun = time.perf_counter()
         assert _build(keys) >= 1
         jobs_ms.append((time.perf_counter() - begun) * 1000)
         _new_connections(keys)  # the job used the new connections: the request gets new ones again
 
     def cold() -> None:
-        _restart(keys)
-        settings.bind(keys.hub.config)
+        _started(keys)
+        _new_connections(keys)  # as after the job: the pass of the start used the new connections
 
     routes = (("POST /v1/tasks", main_session), ("POST /v1/device/operations", child_session))
     figures: dict[tuple[str, str], list[tuple[float, float]]] = {}

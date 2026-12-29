@@ -18,6 +18,7 @@ import pytest
 from agent_doubles.login_cli import codes
 from agent_doubles.login_cli.authpage import AuthPageDouble, Scenario
 from agent_runner.credentials import subscriptions
+from agent_runner.login.full_login import MAX_SCOPES
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import need, renewal
 from agent_runner.quota.further import FurtherPoller
@@ -600,6 +601,9 @@ def test_answers_of_the_token_endpoint_out_of_form_are_refused() -> None:
         "scopes": ["user:inference", "user:profile"],
     }
     assert "scopes" not in renewal._fields({**good, "scope": 7}, 0.0)  # type: ignore[operator]
+    many = ["scope:" + "a" * n for n in range(1, MAX_SCOPES + 2)]
+    assert "scopes" not in renewal._fields({**good, "scope": " ".join(many)}, 0.0)  # type: ignore[operator]
+    assert renewal._fields({**good, "scope": " ".join(many[1:])}, 0.0)["scopes"] == many[1:]  # type: ignore[index]
     assert renewal.expires({**login(), "expires_at": "x"}) is None
     assert renewal.expires({"kind": "setup_token"}) is None
 

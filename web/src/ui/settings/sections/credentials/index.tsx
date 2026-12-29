@@ -73,18 +73,30 @@ export function CredentialsSection() {
   const [kasRound, setKasRound] = useState(0);
   // every read of the records, numbered as it begins: whichever succeeds first after a login names its address
   const reads = useRef(0);
-  const read = useCallback(async () => {
-    reads.current += 1;
-    const at = reads.current;
-    const found = await loadCredentials(app.tasks);
-    setConnected((current) => named(current, found, at));
-  }, [app]);
-  const load = useCallback(() => {
-    read().then(
-      () => setLoadError(null),
-      (error: unknown) => setLoadError(requestErrorCode(error)),
-    );
-  }, [read]);
+  // the read begun last of those that succeeded: what one begun before it still brings, records or a failure, is
+  // overtaken and changes nothing here, as nothing in the store (`setCredentials`)
+  const succeeded = useRef(0);
+  const read = useCallback(
+    (failed: (code: string) => void) => {
+      reads.current += 1;
+      const at = reads.current;
+      loadCredentials(app.tasks).then(
+        (found) => {
+          if (at < succeeded.current) return;
+          succeeded.current = at;
+          setConnected((current) => named(current, found, at));
+          // an answer ends every failure shown, of the first read and of a later one
+          setLoadError(null);
+          setRefreshError(null);
+        },
+        (error: unknown) => {
+          if (at > succeeded.current) failed(requestErrorCode(error));
+        },
+      );
+    },
+    [app],
+  );
+  const load = useCallback(() => read(setLoadError), [read]);
   useEffect(load, [load]);
   const reload = () => {
     setLoadError(null);
@@ -94,16 +106,7 @@ export function CredentialsSection() {
   // list reads the user's records. A failed re-read says so above the section and clears with the next answer; it
   // never closes a login, the key field or the mailbox the user is working in, nor what the page says of a subscription
   // whose token was just saved
-  const reread = useCallback(() => {
-    read().then(
-      // an answer ends every failure shown, also one of the first read
-      () => {
-        setRefreshError(null);
-        setLoadError(null);
-      },
-      (error: unknown) => setRefreshError(requestErrorCode(error)),
-    );
-  }, [read]);
+  const reread = useCallback(() => read(setRefreshError), [read]);
   const refresh = useCallback(() => {
     // the organizations' KAS logins join the same refresh: each shown card reads its record again (`OrgKas.tsx`)
     setKasRound((value) => value + 1);

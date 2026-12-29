@@ -161,6 +161,9 @@ DECISIONS_RAISE = "ADR-820.json"
 KEPT_DISK_RAISE = "PR-4329.json"
 """The raise file of `runner_version.KEPT_DISK_VERSION` (ML-18): since #4329 a target takes a placed VM in the hub's
 size, also the test VM of a `test.run` above one core; before it `PR-3683.json`, the disk a target keeps."""
+KEPT_DISK_NUMBER = 179
+"""The number of `KEPT_DISK_RAISE` in develop's merge order, the one literal of it in the tests: it holds also where the
+checkout lacks develop's history, and every other test of it uses `runner_version.KEPT_DISK_VERSION`."""
 
 
 def _merge_order() -> list[str] | None:
@@ -214,6 +217,7 @@ def test_the_kept_disk_version_is_the_number_of_its_raise() -> None:
     directory = REPO_ROOT / "src" / "agent_hub" / runner_version.RAISES_DIR
     assert runner_version.read_raise(directory / KEPT_DISK_RAISE).kind == runner_version.RULE
     assert runner_version.MINIMUM < runner_version.KEPT_DISK_VERSION <= runner_version.RELEASE_VERSION
+    assert runner_version.KEPT_DISK_VERSION == KEPT_DISK_NUMBER
     order = _merge_order()
     if order is None:
         return
@@ -225,11 +229,18 @@ def test_the_kept_disk_version_is_the_number_of_its_raise() -> None:
 
 @pytest.mark.parametrize(
     ("version", "takes_part"),
-    [(None, False), (140, False), (141, False), (177, False), (178, True), (179, True)],
+    [
+        (None, False),
+        (140, False),
+        (141, False),
+        (runner_version.KEPT_DISK_VERSION - 1, False),
+        (runner_version.KEPT_DISK_VERSION, True),
+        (runner_version.KEPT_DISK_VERSION + 1, True),
+    ],
 )
 def test_a_runner_takes_part_in_placed_work_vms_from_its_version_on(version: int | None, takes_part: bool) -> None:
-    """From 178 (#4329) on: a runner of 141 to 177 keeps the disks, but its target refuses a placed VM above one core
-    while the one-core rule is on, also the test VM of a `test.run`."""
+    """From `KEPT_DISK_VERSION` (#4329) on: a runner from 141 up to it keeps the disks, but its target refuses a placed
+    VM above one core while the one-core rule is on, also the test VM of a `test.run`."""
     assert runner_version.keeps_disks(version) is takes_part
 
 

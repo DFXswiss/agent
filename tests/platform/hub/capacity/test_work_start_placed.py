@@ -76,7 +76,7 @@ ROOMY = {**ROOM, disk.ROOM: 150 * GIB, disk.RECLAIM: 0, disk.MAX: 188 * GIB}
 CAPPED = "capped"
 """The parameter of `switches` for the state #4319 brings to `stg` and `prd`: `work_vm_anywhere` and both switches of
 the one-core rule on."""
-BEFORE_REPAIR = 177
+BEFORE_REPAIR = KEPT_DISK_VERSION - 1
 """A runner of before #4329, whose target refused every placed VM above one core as a session's ordinary one: below
 `KEPT_DISK_VERSION`, so the hub places nothing on it or for it."""
 

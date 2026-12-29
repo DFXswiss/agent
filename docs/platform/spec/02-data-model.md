@@ -1087,9 +1087,14 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     a newer outcome that report takes itself of the same or a higher rank drops it, and it keeps the link assigned only while its task is open);
     CHECK `attempt` exactly while `merging`, then with both keys; CHECK `restarted` only while `merging`; CHECK `auto_merge_state_method` `method IS NULL OR method IN ('merge', 'squash')` - its values only, not the state, so the previous hub code may still write a row out of `merging` that kept its method after a rollback
   - Notes: the hub's decision of auto-merge of a link (ADR-695 §10 points 4 and 6, `agent_hub.automerge.store.decide`, on `POST /v1/device/pr-watch`): the first missing condition while `waiting`, the ordered `attempt` while `merging`, `merged` after the merge, `stopped` after three refusals of one head (`refusals` counts those of `head_key`, a new head resets them);
+    a refusal of the hub's executor for the missing permission `workflows` counts nothing (`store.Outcome.lacking`);
     `head_key` and `facts_key` are the hub's own keys since ADR-1316 P5 (`hubfacts.head_key`: the repository, the number and the head SHA hashed; `hubfacts.facts_key`: the hash of the facts it decided on), before it the device's opaque keys under the workgroup key (`04-crypto.md` §4.11);
-    `facts_key` names the facts of the last ordered attempt (cleared when it was `outdated`) so the hub orders again only on new facts.
-    It is cleared as well when the GitHub App's installation grants the permission `workflows` and the row waits `refused` after its `ordered` attempt was refused for the missing permission before that grant (`agent_hub.automerge.granted`, ADR-1759 §3).
+    `facts_key` names the facts of the last ordered attempt (cleared when it was `outdated`) so the hub orders again only on new facts;
+    after a refusal for the missing permission `workflows` it holds `store.LACKING_FACTS` instead, a key no facts ever have, so no facts of the same head order the row again, only a new head (Review 1 of #4187 at f012c1f7).
+    It is cleared as well when the row waits with the key of its `ordered` attempt refused for the missing permission `workflows` before a kept verification that shows the GitHub App's installation granting `workflows: write`, whatever `reason` it shows (`agent_hub.automerge.granted`, ADR-1759 §3).
+    The job `dfx_app.verify` does so at every pass, each account counted from the time of its own kept verification (`DfxAppProvider.granted_at`), with no memory of earlier passes: at most once per verification, since a cleared row no longer matches and its next attempt's refusal ends after that verification.
+    That time is the moment before GitHub was asked for the installation's permissions, and such a refusal never stops the row, so it waits for a newer verification instead.
+    A row still `merging` on such a request is cleared at the first pass after the hub took the refusal over.
     Index `auto_merge_state_ordered` (`wg_id`, `textcat('auto-', ordered::text)`) WHERE `ordered IS NOT NULL`: the link of an attempt by the key of the hub's request; it names no column a decision changes except `ordered`, so the decision's other writes stay HOT updates (`20261228225500_auto_merge_state_refused`).
     Written only when a value changes; a person's setting starts a `stopped` link afresh, and keeps the attempt of a `merging` link for the report only (`restarted`: never ordered again; its `merged` is taken, a refusal or an outdated attempt then starts the link afresh).
     An attempt no row is `merging` with any more is one the hub no longer awaits (`POST /v1/device/auto-merge-attempts`, `agent_hub.automerge.store.settled`)
@@ -2951,8 +2956,16 @@ The backup exports none of them: a restored hub projects its audit again.
     The reasons `session_ended`, `task_closed` and `request_failed` exist since `20261225070813_mac_booking_holder_end_reasons`, with the partial indexes `mac_booking_holder_open_session` and `mac_booking_holder_open_task` of the open rows.
 - Table: `quota_snapshot`
   - Columns: (`owner_id`,`window`) PK, `used_percent` real, `resets_at`, `severity` NULL, `fetched_at`, `device_id`
-  - Notes: windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched at or before it (KOR-05)
+  - Notes: windows `five_hour`, `seven_day`, `weekly:<model>`; an `unavailable` report of the polling device deletes the owner's rows fetched before it (KOR-05)
     A new primary record of the program whose readings are kept here deletes the rows of the one before, those of `quota_unreadable` as well (ADR-1892 §6d)
+- Table: `quota_unreadable` (KOR-40, hub migration `0016_quota_unreadable`)
+  - Columns: `owner_id` PK, `since`, `device_id`, `refused_at` timestamptz NULL (hub migration `20261229080600_quota_unreadable_refused_at`)
+  - Notes: the refusal of a reading that is kept in `quota_snapshot`: `since` is its start, `refused_at` its newest refused reading (null: that of `since`, in a row the hub before the column wrote), `device_id` the device of that one
+  - Notes: the reports of a subscription follow one rule in whatever order they arrive, here and in `subscription_quota` (`agent_hub.subscriptions.order`).
+    The newest observation says whether the subscription is readable; at the same time a reading that worked goes before a refusal.
+    A further refusal keeps the start, and a reading that worked, not older than the newest refusal, ends the refusal.
+    A late reading that worked, from the start of the refusal or after it but before the newest one, moves the start to the newest refusal: the only refusal known to follow it.
+    Every other late report changes neither.
 - Table: `subscription_use`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `pool` bool, `orgs` jsonb (array of organization IDs), `set_at`
   - Keys: GIN index (`orgs`) (`subscription_use_orgs`, hub migration 0034); index (`credential_id`) WHERE `pool` (`subscription_use_pool`, hub migration `20261223182610_subscription_use_pool`), the indexed path of the volume bound's pool branch (ADR-1907 section 7a)
@@ -3024,8 +3037,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `subscription_quota`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`, `unreadable_since` timestamptz NULL
   - Notes: the newest reading of each subscription record whose reading is kept with the record: every record of a further program, the primary one included, and every further record of the first program (KOR-69, hub migration 0033, ADR-090 §4; the primary record of the first program keeps `quota_snapshot`)
-  - Notes: `unreadable_since` (hub migration `20261229030002_subscription_quota_unreadable_since`) is the first refused reading in a row; a further refusal keeps it and a reading that worked clears it.
-    A record that moves between its owner and an organization keeps it in both directions (`quota_unreadable.since` while its owner keeps the reading).
+  - Notes: `unreadable_since` (hub migration `20261229030002_subscription_quota_unreadable_since`) is the start of the refusal and `fetched_at` its newest refused reading, by the rule named at `quota_unreadable`.
+    A record that moves between its owner and an organization keeps both times in both directions (`quota_unreadable.since` and `refused_at` while its owner keeps the reading).
     A refused row from before the column has null there, and its `fetched_at` counts as the start.
     The hub before the column does not write it: when that hub, after a rollback, stores a good reading and then a refusal, the older start stays and the refusal counts from it until the next good reading.
   - Notes: also the newest reading of each ChatGPT subscription, the primary one included (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
@@ -3039,7 +3052,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - ADR-1892 §6e: a record with `login_incomplete` for its stored version is no subscription: it is in no list from the report on, notifies nobody, and the job `subscriptions.unfinished` removes the record once that version is 30 minutes old by the hub's time (`agent_hub.subscriptions.unfinished.LOGIN`).
     The row is written only by a report later than the record's `updated_at`, and never for a record a reading of which worked or whose ID was removed before (`row_history`); the job needs `fetched_at` more than 120 s after `updated_at`.
     A reading that worked ends the row whatever its time, and each pass of the job ends the rows that count no more.
-  - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the first refusal, and the first reading that works ends the row.
+  - ADR-1892 §6f: `unreadable` is the hub's own cause, with the blocker `manual`, for a reading the provider refused without a need of the device; `since` is the start of the refusal, and the first reading that works ends the row.
+    It follows the rule named at `quota_unreadable`: a late reading that worked, from `since` or after it but before `fetched_at`, sets `since` to `fetched_at`, the only change of `since` in a row that stays.
 - Table: `renewal_claim`
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `device_id`) PK, `version`, `claimed_at`, `claim_id` uuid NULL (hub migration `20261228224638_renewal_claim_id`)
   - Notes: the newest claim of a device on the renewal of a subscription login at the provider (ADR-092 §2, hub migration `20261228114003_renewal_claim`; `POST /v1/device/renewal-claims`).
@@ -3483,7 +3497,7 @@ The triggers of `task`, `work_start` and `run_placement` fire only on `UPDATE`, 
 `scope_epoch` is kept for `scope = 'cred'` only.
 
 The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) columns where there are any: `quota_snapshot`
-(w `used_percent`, `resets_at`, `severity`), `quota_unreadable`, `quota_limit` (w `until`, `readable`),
+(w `used_percent`, `resets_at`, `severity`), `quota_unreadable` (bump column `refused_at`), `quota_limit` (w `until`, `readable`),
 `operator_quota` (w `snapshot`), `subscription_quota` (w `windows`, `unreadable`), `subscription_use`,
 `subscription_account` (w `account_ref`, `source`), `subscription_need` (w `cause`, `blocker`, `device_id`),
 `subscription_usage` (w `owner_id`, `org_id`: an update only adds to the counters), `subscription_sample`,

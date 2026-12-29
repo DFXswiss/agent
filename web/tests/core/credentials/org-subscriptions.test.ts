@@ -30,6 +30,8 @@ import {
 import { validRequestBody } from '../../../src/core/requests/bodies';
 import { prepareRequest } from '../../../src/core/requests/client';
 import { adminOrgIds, loadOrgSubscriptions, orgWaiting } from '../../../src/core/subscriptions/orgs';
+import { sealed } from '../github/identity-hub';
+import { FORMS_ADDRESS, FORMS_SECRETS, MAILBOX_FORMS } from './mailbox-forms';
 import { D, ORG_MAILBOX as MAILBOX, orgDevices, orgPrograms, orgWorld } from './org-hub';
 import { A, B, C } from './sub-hub';
 import type { CredWorld } from './world';
@@ -101,6 +103,20 @@ describe("an organization's subscriptions in an admin's browser", () => {
     const blockers = found.rows.map((row) => row.need?.blocker).sort();
     expect(blockers).toEqual(['human_check', 'manual', 'manual', 'manual']);
     expect(JSON.stringify(found.rows)).not.toContain('org-program-token-not-real');
+  });
+
+  it.each(['claude_subscription', 'openai_subscription'])('opens a waiting %s with any own mailbox', async (kind) => {
+    const { t, hub, key } = await orgWorld();
+    const login = kind === 'claude_subscription' ? { kind: 'setup_token' } : {};
+    for (const { mailbox, signsIn } of MAILBOX_FORMS) {
+      const body = { token: 'org-token-not-real', email: 'team@example.com', ...login, mailbox };
+      hub.rows.set(A, { ...hub.rows.get(A)!, record: await sealed(t, { id: A, owner: t.org, kind, body, key }) });
+      const { rows } = await loadOrgSubscriptions(t.context, t.org);
+      const row = rows.find((item) => item.key === A);
+      expect(row).toMatchObject({ mailbox: FORMS_ADDRESS, token: true, code: null });
+      expect('mailboxShut' in row!).toBe(!signsIn);
+      expect(JSON.stringify(row)).not.toMatch(FORMS_SECRETS);
+    }
   });
 
   it('reads an older answer, an empty list and refuses a malformed one', async () => {
