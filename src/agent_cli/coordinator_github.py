@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import re
-from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import timedelta
@@ -1338,19 +1337,18 @@ def _check_name(check: dict[str, Any]) -> str:
     return str(check.get("name") or check.get("context") or "check")
 
 
-def _without_displays(rollup: list[Any], displays: Mapping[str, int]) -> list[Any]:
-    """The rollup without the entries the hub names as displays (ADR-3794, `git_act.known_displays`).
+def _proves_a_run(check: object, known: git_act.Known) -> bool:
+    """Whether a passed entry of the rollup is evidence of its own beside the inventory of the runs.
 
-    The rollup names no App. So an entry goes only when it belongs to no workflow and the hub knows
-    every entry of its name; one more of that name is a check, and then all of them stay.
+    A display only repeats a run, so an entry that may be one proves nothing (ADR-3794 point 4): a check
+    run without a workflow counts only when the hub keeps its name as a check. The one status that is a
+    display is ``LIGHT_STATUS``.
     """
-    named = Counter(_check_name(check) for check in rollup if isinstance(check, dict))
-    return [
-        check for check in rollup
-        if not isinstance(check, dict)
-        or check.get("workflowName")
-        or named[_check_name(check)] > displays.get(_check_name(check), 0)
-    ]
+    if not isinstance(check, dict) or _check_name(check) == LIGHT_STATUS:
+        return False
+    if check.get("workflowName") or git_act.kind_of(check) == "status":
+        return True
+    return ("check_run", _check_name(check)) in known.checks
 
 
 def _classify_rollup_and_inventory(
@@ -1358,14 +1356,14 @@ def _classify_rollup_and_inventory(
     latest: dict[str, dict[str, Any]],
     *,
     passed_a38: frozenset[str] = frozenset(),
-    displays: Mapping[str, int] | None = None,
+    known: git_act.Known = git_act.Known(),
 ) -> _CiObservation:
     """Classify fetched rollup+inventory facts. Never guesses from log text.
 
-    ``displays`` are the entries of the hub that only repeat what the inventory says, by name and
-    number; they are no checks. An entry it does not name is one, whatever its name or link says.
+    ``known.displays`` are the entries of the hub that only repeat what the inventory says, by kind, name
+    and time; they are no checks. An entry it does not name is one, whatever its name or link says.
     """
-    rollup = _without_displays(rollup, displays or {})
+    rollup = git_act.without_displays(rollup, known.displays)
     pending = False
     failures: list[str] = []
     action_required: list[str] = []
@@ -1442,8 +1440,7 @@ def _classify_rollup_and_inventory(
             latest=latest,
         )
     rollup_ok = any(
-        isinstance(check, dict)
-        and _check_name(check) != LIGHT_STATUS  # it only repeats the runs, so it never proves one
+        _proves_a_run(check, known)
         and (
             _rollup_state(check) in CI_SUCCESS
             or _a38_accepts_actual_check(
@@ -1524,22 +1521,21 @@ def _observe_exact_head_ci(
         # Defensive: any other typed command failure stays transport, not reply-gated.
         return _CiObservation("transport", "inventory temporarily unavailable")
     latest = _latest_run_attempts(runs, head)
-    displays: Mapping[str, int] = {}
-    unknown = ""
+    known = git_act.Known()
     checks = [check for check in rollup if isinstance(check, dict)]
     loose = [check for check in checks if not check.get("workflowName")]
     proven = any(check.get("workflowName") and _rollup_state(check) in CI_SUCCESS for check in checks)
     # Asked only where a display could change the answer: one that has not passed, or the only one that has.
     if loose and (not proven or any(_rollup_state(check) not in CI_SUCCESS for check in loose)):
-        displays, unknown = git_act.known_displays(target, number, head)
+        known = git_act.known_displays(target, number, head)
     observed = _classify_rollup_and_inventory(
         rollup,
         latest,
         passed_a38=passed_a38,
-        displays=displays,
+        known=known,
     )
-    if unknown and observed.kind in ("pending", "failed"):
-        return replace(observed, detail=f"{observed.detail}; displays unknown: {unknown}")
+    if known.unknown and observed.kind in ("pending", "failed"):
+        return replace(observed, detail=f"{observed.detail}; displays unknown: {known.unknown}")
     return observed
 
 

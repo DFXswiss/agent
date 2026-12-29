@@ -705,7 +705,7 @@
       }
     },
     "displays": {
-      "description": "the entries of the head that only show something and are no checks (ADR-3794 point 4): the check runs of the App app_id that show a dispatched run or the light checks and, on a head from before ADR-3794, the App's commit status agent/light-checks, each with GitHub's ID; an entry whose name any other check of the head carries as well is left out. null while the hub's mirror of GitHub cannot say it for the whole head: every entry is then a check. Absent from a hub without the mirror and from an older one",
+      "description": "the entries of the head that only show something and are no checks (ADR-3794 point 4): the check runs of the App app_id that show a dispatched run or the light checks and, on a head from before ADR-3794, the App's commit status agent/light-checks, each with GitHub's ID and its time at (the end of a check run that ended, else its start; the time of a status), by which a client that GitHub's command line gives no ID matches an entry; an entry whose name any other check of the head carries as well is left out. null while the hub's mirror of GitHub cannot say it for the whole head: every entry is then a check. Absent from a hub without the mirror and from an older one",
       "anyOf": [
         {
           "type": "object",
@@ -733,12 +733,16 @@
                   "github_id": {
                     "type": "integer",
                     "minimum": 1
+                  },
+                  "at": {
+                    "$ref": "../common.json#/$defs/time"
                   }
                 },
                 "required": [
                   "kind",
                   "name",
-                  "github_id"
+                  "github_id",
+                  "at"
                 ],
                 "additionalProperties": false
               }

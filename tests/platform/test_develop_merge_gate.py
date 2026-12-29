@@ -86,8 +86,8 @@ def release_gate_workflows(tables: tuple[str, ...] = GATE_TABLES) -> dict[str, s
 def job_names(workflow: str) -> list[str]:
     """The check-run names of the jobs of `workflow` that no other job of it needs: a job's `name`, else its key. A
     needed job is a part of the job that needs it, which fails when the part did not pass (in platform-pr-check the
-    parts `platform tests` and `web checks and release build` of the job `check`, ADR-1998, amendment on runners of
-    their own)."""
+    parts `platform tests` and `web checks and release build` and the first job `earlier results` of the job `check`,
+    ADR-1998, amendment on runners of their own)."""
     jobs = _workflow(workflow)["jobs"]
     needed: set[str] = set()
     for job in jobs.values():
@@ -347,12 +347,12 @@ def ran(workflow: str, event: str, ref: str, tmp_path: Path) -> set[str]:
 @pytest.mark.parametrize(
     ("event", "ref", "runs"),
     [
-        ("push", "refs/heads/develop", {"platform", "web"}),
-        ("push", "refs/heads/staging", {"platform", "web"}),
-        ("workflow_dispatch", "refs/heads/staging", {"platform", "web"}),
-        ("workflow_dispatch", "refs/heads/main", {"platform", "web"}),
-        ("workflow_dispatch", "refs/heads/feature", {"platform", "web"}),
-        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", {"platform", "web"}),
+        ("push", "refs/heads/develop", {"begin", "platform", "web"}),
+        ("push", "refs/heads/staging", {"begin", "platform", "web"}),
+        ("workflow_dispatch", "refs/heads/staging", {"begin", "platform", "web"}),
+        ("workflow_dispatch", "refs/heads/main", {"begin", "platform", "web"}),
+        ("workflow_dispatch", "refs/heads/feature", {"begin", "platform", "web"}),
+        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", {"begin", "platform", "web"}),
         ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc", set()),
         ("push", "refs/heads/feature", set()),
     ],

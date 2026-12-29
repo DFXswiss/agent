@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.ghmirror import displays
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
@@ -80,6 +81,18 @@ def test_only_the_app_and_its_naming_rule_make_a_display(desk: Desk, seed: Seed)
     ]
 
 
+def test_each_display_has_the_time_the_mirror_keeps(desk: Desk, seed: Seed) -> None:
+    """GitHub's end or start of the check run, by which a client without its ID knows it."""
+    run(seed, 1, "due tests", as_of=seed.now - timedelta(minutes=5))
+    status(seed, 2, "agent/light-checks", "dfx-agent[bot]")
+    answer = desk.scene.reader.browser.get(f"/v1/orgs/{desk.scene.org}/pulls/{REPO}/1").json()
+    times = {entry["name"]: entry["at"] for entry in answer["displays"]["entries"]}
+    assert times == {
+        "due tests": format_time(seed.now - timedelta(minutes=5)),
+        "agent/light-checks": format_time(seed.now),
+    }
+
+
 def test_a_name_another_check_carries_is_no_display(desk: Desk, seed: Seed) -> None:
     run(seed, 1, "due tests")
     run(seed, 2, "due tests", OTHER)
@@ -87,6 +100,21 @@ def test_a_name_another_check_carries_is_no_display(desk: Desk, seed: Seed) -> N
     status(seed, 4, "scan", "someone")
     run(seed, 5, "kept")
     assert shown(desk) == [("check_run", "kept", 5)]
+
+
+@pytest.mark.parametrize("kind", ["check_run", "status"])
+def test_a_name_only_a_stored_check_carries_is_no_display(desk: Desk, seed: Seed, kind: str) -> None:
+    """The mirror holds only the App's own entries here: the stored checks of the head alone name the other check."""
+    run(seed, 1, "due tests")
+    run(seed, 2, "kept")
+    assert shown(desk) == [("check_run", "due tests", 1), ("check_run", "kept", 2)]
+    seed.run(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
+        " github_id, read_at) SELECT %(id)s, org_id, id, %(sha)s, %(kind)s, '', 'due tests', 'completed', 'failure', 3,"
+        " %(now)s FROM hub.core_repo WHERE full_name = %(name)s",
+        {"id": seed.id(), "sha": SHA_A, "kind": kind, "now": seed.now, "name": REPO},
+    )
+    assert shown(desk) == [("check_run", "kept", 2)]
 
 
 def test_the_light_status_is_a_display_only_from_the_apps_own_account(desk: Desk, seed: Seed) -> None:

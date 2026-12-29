@@ -53,6 +53,7 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 LIGHT_JOBS = frozenset(
     {
         ("platform-static.yml", "static"),
+        ("platform-pr-check.yml", "begin"),
         ("platform-pr-check.yml", "platform"),
         ("platform-pr-check.yml", "web"),
         ("platform-pr-check.yml", "check"),
@@ -60,8 +61,8 @@ LIGHT_JOBS = frozenset(
 )
 """Light jobs: format, lint, types, build, unit tests without services, each on its own runner, all automatic jobs of
 an event within the default CI budget of 10 runner-minutes in total (tests/platform/test_ci_budget.py). The parts
-`platform` and `web` of platform-pr-check and its required job `check` after them (ADR-1998, amendment on runners of
-their own)."""
+`platform` and `web` of platform-pr-check, its first job `begin` beside them and its required job `check` after them
+(ADR-1998, amendment on runners of their own)."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
 """The heavy suites a person starts by hand on a branch; a newer commit of a feature branch cancels them as well, a
@@ -237,9 +238,9 @@ GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
 """Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
 paste a comment's body, a title or a branch name into the code (script injection)."""
-LIGHT_NEEDS: dict[str, Any] = {"platform-pr-check.yml/check": ["platform", "web"]}
+LIGHT_NEEDS: dict[str, Any] = {"platform-pr-check.yml/check": ["begin", "platform", "web"]}
 """The exact `needs` of each light job (`<file>/<job>` -> value): only the required job `check` of platform-pr-check
-waits for its two parts, every other light job has none, so any other `needs` is refused."""
+waits for the jobs before it, every other light job has none, so any other `needs` is refused."""
 LIGHT_RUNS_ON = "ubuntu-latest"
 """The exact `runs-on` of each light job (a string, not a list of labels or a group)."""
 CONTROL_USES = {
@@ -1516,14 +1517,15 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
     # no later step runs after a failed first step: no always(), failure() or !cancelled() in its condition. The one
     # step that must run is pinned here exactly: the last step, which posts a dispatched run's result as its commit
     # status (ADR-2111) and runs no code of the head; any other text, key or place of it is a breach. The job `check`
-    # has one more, pinned the same way: the light result of a head of develop, before the budget step (ADR-957)
+    # has more, each pinned in its one place: the light result of a head of develop, before the budget step (ADR-957),
+    # before it the result of the static checks (ADR-2775) and before that the verdicts on the two lists (ADR-2559)
     steps = job.get("steps") or []
     final = _light_final(where)
     for index, step in enumerate(steps[1:], start=1):
         if index == len(steps) - 1 and final is not None and step == final:
             continue
-        develop = where == "/".join(dispatch_status.DEVELOP_RESULT) and index == len(steps) - 3
-        if develop and step == dispatch_status.develop_result():
+        pinned = {3: dispatch_status.develop_result(), 4: dispatch_status.static_result()}.get(len(steps) - index)
+        if where == "/".join(dispatch_status.DEVELOP_RESULT) and step == pinned:
             continue
         if _lists_step(where, steps, index):
             continue
@@ -1533,14 +1535,18 @@ def _light_job_breaches(where: str, job: dict[str, Any], condition: str) -> list
 
 
 def _lists_step(where: str, steps: list[dict[str, Any]], index: int) -> bool:
-    """Whether this is one of the two steps of the two lists (ADR-2559, amendment of 2026-12-27), the one that judges
-    or the one that posts, in its one place, with exactly their condition. That condition needs the static checks to
-    have passed, and they have no condition of their own, so none of this runs after a failed head check."""
+    """Whether this is one of the two steps of the two lists (ADR-2559, amendment of 2026-12-27), the one of the part
+    `platform` that judges or the one of the job `check` that posts, in its one place, with exactly its condition. That
+    condition needs the static checks to have passed, and they have no condition of their own, so none of this runs
+    after a failed head check of the part."""
     step, static = steps[index], [step for step in steps[:index] if step.get("id") == "static"]
+    if where == "platform-pr-check.yml/check":
+        named = step.get("name") == dispatch_status.LISTS_POST_STEP and len(steps) - index == 5
+        return named and step.get("if") == dispatch_status.LISTS_POST_CONDITION
     return (
         where == "platform-pr-check.yml/platform"
-        and {4: dispatch_status.LISTS_STEP, 3: dispatch_status.LISTS_POST_STEP}.get(len(steps) - index, "")
-        == step.get("name")
+        and step.get("name") == dispatch_status.LISTS_STEP
+        and len(steps) - index == 2
         and step.get("if") == dispatch_status.LISTS_CONDITION
         and [set(checks) for checks in static] == [{"name", "id", "run"}]
     )
@@ -1573,31 +1579,31 @@ def _of(steps: list[dict[str, Any]], key: str, value: str) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    "edit",
+    ("job", "edit"),
     [
-        lambda steps: steps[-4].update({"if": "${{ !cancelled() }}"}),
-        lambda steps: steps[-4].update({"name": "other"}),
-        lambda steps: steps.insert(1, steps.pop(-4)),
-        lambda steps: steps[-3].update({"if": "${{ !cancelled() }}"}),
-        lambda steps: steps.insert(1, steps.pop(-3)),
-        lambda steps: _of(steps, "id", "static").update({"if": "always()"}),
-        lambda steps: _of(steps, "id", "static").update({"continue-on-error": True}),
-        lambda steps: steps.insert(1, {"id": "static", "run": "true"}),
+        ("platform", lambda steps: steps[-2].update({"if": "${{ !cancelled() }}"})),
+        ("platform", lambda steps: steps[-2].update({"name": "other"})),
+        ("platform", lambda steps: steps.insert(1, steps.pop(-2))),
+        ("check", lambda steps: steps[-5].update({"if": "${{ !cancelled() }}"})),
+        ("check", lambda steps: steps.insert(1, steps.pop(-5))),
+        ("platform", lambda steps: _of(steps, "id", "static").update({"if": "always()"})),
+        ("platform", lambda steps: _of(steps, "id", "static").update({"continue-on-error": True})),
+        ("platform", lambda steps: steps.insert(1, {"id": "static", "run": "true"})),
     ],
     ids=[
         *("any-failure", "other-step", "before-the-checks", "post-any-failure", "post-before-the-checks"),
         *("static-always", "static-may-fail", "two-static"),
     ],
 )
-def test_the_step_of_the_two_lists_runs_after_a_failed_test_only_exactly_as_pinned(edit: Any) -> None:
-    workflows = committed()
-    where = "platform-pr-check.yml/platform"
-    job = workflows["platform-pr-check.yml"]["jobs"]["platform"]
-    names = [step["name"] for step in job["steps"][-4:-2]]
-    assert names == [dispatch_status.LISTS_STEP, dispatch_status.LISTS_POST_STEP]
-    assert _light_job_breaches(where, job, light_condition(where)) == []
-    edit(job["steps"])
-    assert any("runs after a failure" in line for line in _light_job_breaches(where, job, light_condition(where)))
+def test_the_steps_of_the_two_lists_run_after_a_failed_test_only_exactly_as_pinned(job: str, edit: Any) -> None:
+    jobs = committed()["platform-pr-check.yml"]["jobs"]
+    assert jobs["platform"]["steps"][-2]["name"] == dispatch_status.LISTS_STEP
+    assert jobs["check"]["steps"][-5]["name"] == dispatch_status.LISTS_POST_STEP
+    where = f"platform-pr-check.yml/{job}"
+    assert _light_job_breaches(where, jobs[job], light_condition(where)) == []
+    edit(jobs[job]["steps"])
+    found = _light_job_breaches(where, jobs[job], light_condition(where))
+    assert any("runs after a failure" in line for line in found)
 
 
 @pytest.mark.parametrize(("name", "job"), sorted(LIGHT_JOBS & set(dispatch_status.LIGHT_CONTEXTS)))
@@ -1620,10 +1626,17 @@ def test_the_status_step_after_a_failure_is_allowed_only_exactly_as_pinned(
         lambda steps: steps[-3].update({"if": "always()"}),
         lambda steps: steps[-3]["env"].update({"CONTEXT": "check"}),
         lambda steps: steps.insert(1, steps.pop(-3)),
+        lambda steps: steps[-4].update({"run": steps[-4]["run"] + "make platform-web-check\n"}),
+        lambda steps: steps[-4].update({"if": "always()"}),
+        lambda steps: steps[-4]["env"].update({"RESULT": "success"}),
+        lambda steps: steps.insert(1, steps.pop(-4)),
     ],
-    ids=["runs-code", "any-ref", "other-context", "before-the-checks"],
+    ids=[
+        *("runs-code", "any-ref", "other-context", "before-the-checks"),
+        *("static-runs-code", "static-any-event", "static-always-green", "static-before-the-checks"),
+    ],
 )
-def test_the_develop_result_after_a_failure_is_allowed_only_exactly_as_pinned(edit: Any) -> None:
+def test_the_other_results_after_a_failure_are_allowed_only_exactly_as_pinned(edit: Any) -> None:
     workflows = committed()
     name, job = dispatch_status.DEVELOP_RESULT
     edit(workflows[name]["jobs"][job]["steps"])
@@ -2125,6 +2138,8 @@ LIGHT_ACTIONS: dict[str, frozenset[str]] = {
         {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION, CACHE_RESTORE_ACTION}
     ),
     "platform-pr-check.yml/check": frozenset(),
+    # it holds a token that writes, so it checks out nothing and uses no action
+    "platform-pr-check.yml/begin": frozenset(),
 }
 """The only actions each light job may use, by exact name and commit: the ones it uses today. None has a `pre`
 hook (their `runs` are `main` and `post`); any other `uses:` - another action or ref, a local `./` action, a
@@ -4345,8 +4360,9 @@ def _without_report(name: str) -> str:
         for line in text.splitlines(keepends=True)
         if not line.strip().startswith("CONTEXT: ") or line.strip() == develop
     ]
-    contexts = [job for file, job in dispatch_status.LIGHT_CONTEXTS if file == name]
-    assert len(kept) == len(text.splitlines(keepends=True)) - len(contexts)
+    # platform-pr-check posts the result of the run and that of its static checks
+    posted = 2 if name == "platform-pr-check.yml" else 0
+    assert len(kept) == len(text.splitlines(keepends=True)) - posted
     return "".join(kept)
 
 
@@ -7429,13 +7445,13 @@ def test_the_required_light_check_runs_the_release_build_checks_of_the_web_clien
     guard = json.loads((ROOT / ".github" / "pr-guard.json").read_text(encoding="utf-8"))
     assert ".github/workflows/platform-pr-check.yml" in guard["lifecycle"]["required_workflows"]
     jobs = committed()["platform-pr-check.yml"]["jobs"]
-    assert list(jobs) == [*PARTS_JOBS, "check"]
+    assert list(jobs) == [dispatch_status.BEGIN, *PARTS_JOBS, "check"]
     for name, title in PARTS_JOBS.items():
         assert jobs[name]["name"] == title
         assert jobs[name]["timeout-minutes"] == 10
     assert normal(jobs["web"]["if"]) == normal(LIGHT_GATE)
-    assert jobs["web"]["permissions"] == dispatch_status.WEB_PERMISSIONS
-    assert jobs["check"]["needs"] == list(PARTS_JOBS)
+    assert jobs["web"]["permissions"] == dispatch_status.PART_PERMISSIONS
+    assert jobs["check"]["needs"] == [dispatch_status.BEGIN, *PARTS_JOBS]
     steps = _pr_check_steps()
     step = _web_check_step()
     index = steps.index(step)
@@ -7605,13 +7621,10 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     start = lines.index(ALONE_RULE[0])
     assert lines[start : start + len(ALONE_RULE)] == ALONE_RULE
     assert need["run"].count("alone=") == 3
-    # the two steps for a repeated run ask besides whether it is one (ADR-3794)
-    assert steps[2:4] == dispatch_status.light_replace("web")
-    assert all(item["if"].startswith(f"{NEED_CONDITION} && ") for item in steps[2:4])
-    assert all(item.get("if") == NEED_CONDITION for item in steps[4:])
+    assert all(item.get("if") == NEED_CONDITION for item in steps[2:])
     verdict = _named_step(None, "check", "Every part that had to run passed")
     assert "alone" not in verdict["run"]
-    assert set(verdict["env"]) == {"PLATFORM", "WEB"}
+    assert set(verdict["env"]) == {"PLATFORM", "WEB", "BEGIN"}
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
     install = {"if": NEED_CONDITION, "run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
@@ -7637,8 +7650,8 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
 
 def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> None:
     """ADR-2775: the static checks run in the part `platform`, right after its install and before its consistency tests;
-    its last step posts their result as the commit status of a dispatched run (ADR-2111), after the saves of the two
-    caches and the time of the part. platform-static runs its head check and one shell step."""
+    the job `check` posts their result as the commit status of a dispatched run (ADR-2111). platform-static runs its
+    head check and one shell step."""
     platform = _pr_check_steps(job="platform")
     checks = {
         "name": "Static checks for this branch",
@@ -7651,10 +7664,9 @@ def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> 
     assert [step.get("uses") for step in platform[at + 2 : at + 4]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
     # after the saves, so that an old row on develop costs no later run its cache
     assert platform[at + 4]["name"] == dispatch_status.LISTS_STEP
-    assert platform[at + 5]["name"] == dispatch_status.LISTS_POST_STEP
-    assert at + 6 == len(platform) - 2
-    assert platform[-2]["name"] == "The time of this part"
-    assert platform[-1] == dispatch_status.light_final("platform-pr-check.yml", "platform")
+    assert at + 5 == len(platform) - 1
+    assert platform[-1]["name"] == "The time of this part"
+    assert dispatch_status.static_result() in _pr_check_steps(job="check")
     assert [step for step in platform if "uses" in step and step["uses"] == SETUP_NODE_ACTION] == []
     runs = [str(step.get("run") or "") for step in platform]
     assert not any("npm" in run or "platform-static-web" in run for run in runs)

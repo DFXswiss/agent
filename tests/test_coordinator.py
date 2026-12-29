@@ -9,6 +9,8 @@ from __future__ import annotations
 import copy
 import json
 import threading
+from collections import Counter
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +48,13 @@ from test_coordinator_support import (
 )
 
 
+class EveryName(frozenset):
+    """The hub keeps every name as a check: what a test that is not about displays asks for."""
+
+    def __contains__(self, _name: object) -> bool:
+        return True
+
+
 @pytest.fixture(autouse=True)
 def _recorded_slots() -> None:
     """``write_accounts`` writes the placeholder drivers.json; read it as a store would."""
@@ -57,7 +66,7 @@ def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test asks the hub of the computer it runs on."""
     from agent_cli import git_act
 
-    monkeypatch.setattr(git_act, "known_displays", lambda *_asked: ({}, ""))
+    monkeypatch.setattr(git_act, "known_displays", lambda *_asked: git_act.Known(checks=EveryName()))
 
 
 def seed_task(store, worker, tid, data):
@@ -2018,17 +2027,24 @@ def test_a38_report_keeps_failed_cancelled_and_pending_strict(
 
 
 RUN_URL = "https://github.com/DFXswiss/agent/actions/runs/9"
-BUILD = {"name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS", "workflowName": "ci",
-         "detailsUrl": RUN_URL + "/job/1"}
-SHOWN_RUN = {"name": "test", "workflowName": "", "detailsUrl": RUN_URL}
-LIGHT_ENTRY = {"name": "agent/light-checks", "workflowName": "", "detailsUrl": "https://agent.dfx.swiss/github"}
-RUNNING = {"status": "IN_PROGRESS", "conclusion": ""}
-FAILED = {"status": "COMPLETED", "conclusion": "FAILURE"}
-PASSED = {"status": "COMPLETED", "conclusion": "SUCCESS"}
+STARTED, ENDED = "2026-12-29T15:00:00Z", "2026-12-29T15:04:00Z"
+BUILD = {"__typename": "CheckRun", "name": "tests", "status": "COMPLETED", "conclusion": "SUCCESS", "workflowName": "ci",
+         "startedAt": STARTED, "completedAt": ENDED, "detailsUrl": RUN_URL + "/job/1"}
+RUNNING = {"status": "IN_PROGRESS", "conclusion": "", "startedAt": STARTED, "completedAt": "0001-01-01T00:00:00Z"}
+FAILED = {"status": "COMPLETED", "conclusion": "FAILURE", "startedAt": STARTED, "completedAt": ENDED}
+PASSED = {**FAILED, "conclusion": "SUCCESS"}
+SHOWN_RUN = {"__typename": "CheckRun", "name": "test", "workflowName": "", "detailsUrl": RUN_URL}
+LIGHT_ENTRY = {**SHOWN_RUN, "name": "agent/light-checks", "detailsUrl": "https://agent.dfx.swiss/github"}
+STATUS = {"__typename": "StatusContext", "context": "test", "startedAt": ENDED, "targetUrl": RUN_URL}
+
+
+def shows(*entries: tuple[str, str], kind: str = "check_run") -> dict:
+    """The displays the hub knows, each by its name and time."""
+    return dict(Counter((kind, name, datetime.fromisoformat(at)) for name, at in entries))
 
 
 def observe_ci(
-    monkeypatch: pytest.MonkeyPatch, rollup: list, displays: dict[str, int] | None = None, unknown: str = ""
+    monkeypatch: pytest.MonkeyPatch, rollup: list, displays: dict | None = None, unknown: str = "", checks: tuple = ()
 ) -> tuple[str, str, int]:
     """Kind and detail of the observed head with a passed build run, and how often the hub was asked."""
     from agent_cli import coordinator_github, git_act
@@ -2038,7 +2054,7 @@ def observe_ci(
 
     def known(*args):
         asked.append(args)
-        return displays or {}, unknown
+        return git_act.Known(displays or {}, frozenset(("check_run", name) for name in checks), unknown)
 
     run = {"id": 9, "path": ".github/workflows/ci.yml", "event": "pull_request", "head_sha": fake.head,
            "status": "completed", "conclusion": "success", "run_attempt": 1}
@@ -2051,26 +2067,55 @@ def observe_ci(
     return found.kind, found.detail, len(asked)
 
 
-@pytest.mark.parametrize("state", [RUNNING, FAILED])
-def test_the_displays_the_hub_names_are_no_checks(monkeypatch: pytest.MonkeyPatch, state: dict) -> None:
+@pytest.mark.parametrize(("state", "at"), [(RUNNING, STARTED), (FAILED, ENDED)])
+def test_the_displays_the_hub_names_are_no_checks(monkeypatch: pytest.MonkeyPatch, state: dict, at: str) -> None:
     rollup = [BUILD, {**SHOWN_RUN, **state}, {**LIGHT_ENTRY, **state}]
-    known = {"test": 1, "agent/light-checks": 1}
+    known = shows(("test", at), ("agent/light-checks", at))
     assert observe_ci(monkeypatch, rollup, known) == ("green", "CI green", 1)
-    status = {"context": "agent/light-checks", "state": "PENDING"}  # of a head from before ADR-3794
+    status = {**STATUS, "context": "agent/light-checks", "state": "PENDING"}  # of a head from before ADR-3794
+    known = shows(("agent/light-checks", ENDED), kind="status")
     assert observe_ci(monkeypatch, [BUILD, status], known) == ("green", "CI green", 1)
     assert observe_ci(monkeypatch, [BUILD, {**SHOWN_RUN, **PASSED}]) == ("green", "CI green", 0)
 
 
 def test_a_failed_check_of_another_app_with_a_link_to_a_run_is_no_display(monkeypatch: pytest.MonkeyPatch) -> None:
     """Neither the link of a run, nor the missing workflow, nor the name proves the App (Review 2 of #3794)."""
-    scan = {"name": "scan", "workflowName": "", "detailsUrl": RUN_URL, **FAILED}
-    assert observe_ci(monkeypatch, [BUILD, scan], {"test": 1})[:2] == ("failed", "CI failed")
+    scan = {**SHOWN_RUN, "name": "scan", **FAILED}
+    assert observe_ci(monkeypatch, [BUILD, scan], shows(("test", ENDED)))[:2] == ("failed", "CI failed")
     assert observe_ci(monkeypatch, [BUILD, {**LIGHT_ENTRY, **FAILED}])[0] == "failed"
-    # a check of the same name as a display: gh tells them apart by nothing
+    # a check of the same name and time as a display: gh tells them apart by nothing
     twice = [BUILD, {**SHOWN_RUN, **PASSED}, {**SHOWN_RUN, **FAILED}]
-    assert observe_ci(monkeypatch, twice, {"test": 1})[0] == "failed"
+    assert observe_ci(monkeypatch, twice, shows(("test", ENDED)))[0] == "failed"
     # a job of a workflow is a check, whatever the hub names
-    assert observe_ci(monkeypatch, [{**BUILD, **FAILED}], {"tests": 1})[0] == "failed"
+    assert observe_ci(monkeypatch, [{**BUILD, **FAILED}], shows(("tests", ENDED)))[0] == "failed"
+
+
+@pytest.mark.parametrize(
+    "late",
+    [
+        {**STATUS, "state": "FAILURE"},  # another kind
+        {**SHOWN_RUN, **FAILED, "completedAt": "2026-12-29T15:05:00Z"},  # another time
+        {**STATUS, "state": "ERROR", "startedAt": None},
+    ],
+)
+def test_a_red_check_whose_delivery_is_late_never_hides_behind_displays(
+    monkeypatch: pytest.MonkeyPatch, late: dict
+) -> None:
+    """After two dispatches of one name the hub knows two displays and GitHub lists the newer one alone, beside a red
+    check of that name the hub has not read yet. Red before: two entries and two known displays, so both were left out
+    and the passed build made the head green."""
+    rollup = [BUILD, {**SHOWN_RUN, **FAILED}, late]
+    known = shows(("test", "2026-12-29T14:00:00Z"), ("test", ENDED))
+    assert observe_ci(monkeypatch, rollup[:2], known)[0] == "green"
+    assert observe_ci(monkeypatch, rollup, known)[:2] == ("failed", "CI failed")
+
+
+def test_a_display_the_hub_knows_at_another_time_still_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The run began again, and the hub has only read its first start."""
+    rollup = [BUILD, {**SHOWN_RUN, **RUNNING}]
+    assert observe_ci(monkeypatch, rollup, shows(("test", ENDED)))[0] == "pending"
+    without_kind = {key: value for key, value in rollup[1].items() if key != "__typename"}
+    assert observe_ci(monkeypatch, [BUILD, without_kind], shows(("test", STARTED)))[0] == "pending"
 
 
 def test_without_the_hub_every_entry_is_a_check_and_the_reason_is_named(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2079,12 +2124,33 @@ def test_without_the_hub_every_entry_is_a_check_and_the_reason_is_named(monkeypa
         "pending", "checks pending; displays unknown: the hub was not asked: no_login")
 
 
+NO_LOGIN = "the hub was not asked: no_login"
+
+
 def test_a_passed_display_is_no_evidence_for_green(monkeypatch: pytest.MonkeyPatch) -> None:
-    rollup = [{**SHOWN_RUN, **PASSED}, {**LIGHT_ENTRY, **PASSED}]
-    known = {"test": 1, "agent/light-checks": 1}
-    assert observe_ci(monkeypatch, rollup, known)[::2] == ("pending", 1)
+    shown = {**SHOWN_RUN, **PASSED}
+    known = shows(("test", ENDED), ("agent/light-checks", ENDED))
+    assert observe_ci(monkeypatch, [shown, {**LIGHT_ENTRY, **PASSED}], known)[::2] == ("pending", 1)
     assert observe_ci(monkeypatch, [{**LIGHT_ENTRY, **PASSED}])[0] == "pending"
-    assert observe_ci(monkeypatch, [{**SHOWN_RUN, "name": "scan", **PASSED}], known)[0] == "green"
+    scan = {**shown, "name": "scan"}
+    assert observe_ci(monkeypatch, [scan], known, checks=("scan",))[0] == "green"
+    # the hub has not read this entry yet, so it may be a display
+    assert observe_ci(monkeypatch, [scan], known)[0] == "pending"
+
+
+def test_a_passed_display_alone_proves_nothing_while_the_hub_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: without a login, or with `displays` null, the passed display alone made the head green."""
+    shown = {**SHOWN_RUN, **PASSED}
+    incomplete = f"incomplete rollup/inventory success evidence; displays unknown: {NO_LOGIN}"
+    assert observe_ci(monkeypatch, [shown], {}, NO_LOGIN) == ("pending", incomplete, 1)
+    light = {**STATUS, "context": "agent/light-checks", "state": "SUCCESS"}
+    assert observe_ci(monkeypatch, [shown, light], {}, NO_LOGIN)[0] == "pending"
+    # a status another account posted is no display, and a job of a workflow is none: both prove the run
+    posted = {**STATUS, "context": "test (workflow_dispatch)", "state": "SUCCESS"}
+    assert observe_ci(monkeypatch, [shown, posted], {}, NO_LOGIN)[0] == "green"
+    assert observe_ci(monkeypatch, [shown, BUILD], {}, NO_LOGIN)[0] == "green"
+    # and a failure counts as before
+    assert observe_ci(monkeypatch, [shown, {**SHOWN_RUN, "name": "scan", **FAILED}], {}, NO_LOGIN)[0] == "failed"
 
 
 def test_failed_workflow_log_redacts_token_crossing_output_cut() -> None:

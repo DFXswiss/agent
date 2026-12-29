@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
+from datetime import datetime
 
 import pytest
 
@@ -16,7 +18,7 @@ pytestmark = pytest.mark.no_pg
 @pytest.fixture(autouse=True)
 def _no_hub(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test asks the hub of the computer it runs on."""
-    monkeypatch.setattr(git_act, "known_displays", lambda *_asked: ({}, ""))
+    monkeypatch.setattr(git_act, "known_displays", lambda *_asked: git_act.Known())
 
 
 CWD = "/tmp/repo"
@@ -24,6 +26,7 @@ SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 ORIGIN = "https://github.com/owner/repo.git"
 REPO = "owner/repo"
 BRANCH = "feat-x"
+VIEW_FIELDS = "mergeable,state,url,number,headRefOid,statusCheckRollup"
 FORCE_FLAGS = ("--force", "--force-with-lease", "-f")
 PUSH_ARGV = ["git", "-C", CWD, "push", "--", "origin", "HEAD:refs/heads/feat-x"]
 
@@ -270,7 +273,7 @@ def test_mergeable_open_empty_checks() -> None:
         origin = _origin_resolution(argv)
         if origin is not None:
             return origin
-        if argv == [*_mergeable_view_argv(), "--json", "mergeable,state,url,number,headRefOid"]:
+        if argv == [*_mergeable_view_argv(), "--json", VIEW_FIELDS]:
             assert argv[argv.index("--repo") + 1] == REPO
             return Completed(
                 0,
@@ -281,6 +284,7 @@ def test_mergeable_open_empty_checks() -> None:
                         "url": "https://example.invalid/p/1",
                         "number": 1,
                         "headRefOid": SHA,
+                        "statusCheckRollup": [],
                     }
                 ),
                 "",
@@ -301,7 +305,7 @@ def test_mergeable_all_success() -> None:
         origin = _origin_resolution(argv)
         if origin is not None:
             return origin
-        if argv == [*_mergeable_view_argv(), "--json", "mergeable,state,url,number,headRefOid"]:
+        if argv == [*_mergeable_view_argv(), "--json", VIEW_FIELDS]:
             return Completed(
                 0,
                 json.dumps(
@@ -311,6 +315,7 @@ def test_mergeable_all_success() -> None:
                         "url": "https://example.invalid/p/2",
                         "number": 2,
                         "headRefOid": SHA,
+                        "statusCheckRollup": [],
                     }
                 ),
                 "",
@@ -338,7 +343,7 @@ def test_mergeable_conflicting() -> None:
         origin = _origin_resolution(argv)
         if origin is not None:
             return origin
-        if argv == [*_mergeable_view_argv(), "--json", "mergeable,state,url,number,headRefOid"]:
+        if argv == [*_mergeable_view_argv(), "--json", VIEW_FIELDS]:
             return Completed(
                 0,
                 json.dumps(
@@ -348,6 +353,7 @@ def test_mergeable_conflicting() -> None:
                         "url": "https://example.invalid/p/3",
                         "number": 3,
                         "headRefOid": SHA,
+                        "statusCheckRollup": [],
                     }
                 ),
                 "",
@@ -363,7 +369,7 @@ def test_mergeable_check_failure() -> None:
         origin = _origin_resolution(argv)
         if origin is not None:
             return origin
-        if argv == [*_mergeable_view_argv(), "--json", "mergeable,state,url,number,headRefOid"]:
+        if argv == [*_mergeable_view_argv(), "--json", VIEW_FIELDS]:
             return Completed(
                 0,
                 json.dumps(
@@ -373,6 +379,7 @@ def test_mergeable_check_failure() -> None:
                         "url": "https://example.invalid/p/4",
                         "number": 4,
                         "headRefOid": SHA,
+                        "statusCheckRollup": [],
                     }
                 ),
                 "",
@@ -394,7 +401,7 @@ def test_mergeable_check_pending() -> None:
         origin = _origin_resolution(argv)
         if origin is not None:
             return origin
-        if argv == [*_mergeable_view_argv(), "--json", "mergeable,state,url,number,headRefOid"]:
+        if argv == [*_mergeable_view_argv(), "--json", VIEW_FIELDS]:
             return Completed(
                 0,
                 json.dumps(
@@ -404,6 +411,7 @@ def test_mergeable_check_pending() -> None:
                         "url": "https://example.invalid/p/5",
                         "number": 5,
                         "headRefOid": SHA,
+                        "statusCheckRollup": [],
                     }
                 ),
                 "",
@@ -425,7 +433,7 @@ def test_mergeable_check_skipped() -> None:
         origin = _origin_resolution(argv)
         if origin is not None:
             return origin
-        if argv == [*_mergeable_view_argv(), "--json", "mergeable,state,url,number,headRefOid"]:
+        if argv == [*_mergeable_view_argv(), "--json", VIEW_FIELDS]:
             return Completed(
                 0,
                 json.dumps(
@@ -435,6 +443,7 @@ def test_mergeable_check_skipped() -> None:
                         "url": "https://example.invalid/p/6",
                         "number": 6,
                         "headRefOid": SHA,
+                        "statusCheckRollup": [],
                     }
                 ),
                 "",
@@ -456,7 +465,7 @@ def test_mergeable_head_mismatch() -> None:
         origin = _origin_resolution(argv)
         if origin is not None:
             return origin
-        if argv == [*_mergeable_view_argv(), "--json", "mergeable,state,url,number,headRefOid"]:
+        if argv == [*_mergeable_view_argv(), "--json", VIEW_FIELDS]:
             return Completed(
                 0,
                 json.dumps(
@@ -466,6 +475,7 @@ def test_mergeable_head_mismatch() -> None:
                         "url": "https://example.invalid/p/8",
                         "number": 8,
                         "headRefOid": SHA,
+                        "statusCheckRollup": [],
                     }
                 ),
                 "",
@@ -481,7 +491,7 @@ def test_mergeable_missing_number() -> None:
         origin = _origin_resolution(argv)
         if origin is not None:
             return origin
-        if argv == [*_mergeable_view_argv(), "--json", "mergeable,state,url,number,headRefOid"]:
+        if argv == [*_mergeable_view_argv(), "--json", VIEW_FIELDS]:
             return Completed(
                 0,
                 json.dumps(
@@ -537,6 +547,7 @@ def test_mergeable_passes_explicit_repo_and_branch_for_container_context() -> No
                             "url": "https://example.invalid/p/9",
                             "number": 9,
                             "headRefOid": SHA,
+                            "statusCheckRollup": [],
                         }
                     ),
                     "",
@@ -577,6 +588,7 @@ def test_mergeable_uses_explicit_task_pr_without_git() -> None:
                             "url": "https://example.invalid/p/42",
                             "number": 42,
                             "headRefOid": SHA,
+                            "statusCheckRollup": [],
                         }
                     ),
                     "",
@@ -600,42 +612,85 @@ def test_mergeable_uses_explicit_task_pr_without_git() -> None:
 
 
 RUN_URL = "https://github.com/owner/repo/actions/runs/901"
-SHOWN = {"name": "due tests", "state": "IN_PROGRESS", "workflow": "", "link": RUN_URL}
-LIGHT = {"name": "agent/light-checks", "state": "QUEUED", "workflow": "", "link": "https://agent.example/pulls/9"}
-PASSED = {"name": "test", "state": "SUCCESS", "workflow": "ci", "link": RUN_URL + "/job/1"}
+AT, LATER = "2026-12-29T15:00:00Z", "2026-12-29T15:04:00Z"
+SHOWN = {"name": "due tests", "state": "IN_PROGRESS", "workflow": "", "link": RUN_URL, "at": AT}
+LIGHT = {"name": "agent/light-checks", "state": "QUEUED", "workflow": "", "link": "https://agent.example/pulls/9", "at": AT}
+PASSED = {"name": "test", "state": "SUCCESS", "workflow": "ci", "link": RUN_URL + "/job/1", "at": AT}
+
+
+def _gh_checks(entries: list[dict]) -> list[dict]:
+    """What ``gh pr checks`` lists of ``entries``, oldest first: of a name, workflow and event only the newest one."""
+    newest = {(entry["name"], entry["workflow"], entry.get("event", "")): entry for entry in entries}
+    return [{key: entry[key] for key in ("name", "state", "workflow", "link")} for entry in newest.values()]
+
+
+def _gh_rollup(entries: list[dict]) -> list[dict]:
+    """What ``gh pr view --json statusCheckRollup`` lists of them: every entry, a check run that goes without an end."""
+    ended = {"SUCCESS", "FAILURE", "SKIPPED", "NEUTRAL", "CANCELLED"}
+    unset = "0001-01-01T00:00:00Z"
+    return [
+        {
+            "__typename": "StatusContext",
+            "context": entry["name"],
+            "state": entry["state"],
+            "targetUrl": entry["link"],
+            "startedAt": entry["at"],
+        }
+        if entry.get("status")
+        else {
+            "__typename": "CheckRun",
+            "name": entry["name"],
+            "workflowName": entry["workflow"],
+            "status": "COMPLETED" if entry["state"] in ended else entry["state"],
+            "conclusion": entry["state"] if entry["state"] in ended else "",
+            "detailsUrl": entry["link"],
+            "startedAt": "2026-12-29T14:59:00Z" if entry["state"] in ended else entry["at"],
+            "completedAt": entry["at"] if entry["state"] in ended else unset,
+        }
+        for entry in entries
+    ]
+
+
+def _shows(*entries: dict) -> dict:
+    """The displays the hub knows, as check runs of these entries' names and times."""
+    return dict(Counter(("check_run", entry["name"], datetime.fromisoformat(entry["at"])) for entry in entries))
 
 
 def _measure(
-    monkeypatch: pytest.MonkeyPatch, checks: list[dict], displays: dict[str, int], unknown: str = ""
+    monkeypatch: pytest.MonkeyPatch, checks: list[dict], displays: dict, unknown: str = ""
 ) -> tuple[str, int]:
     """The evidence, or the error, and how often the hub was asked for its displays."""
     asked: list[tuple[str, int, str]] = []
+    reads: list[str] = []
 
-    def known(repo: str, number: int, head: str) -> tuple[dict[str, int], str]:
+    def known(repo: str, number: int, head: str) -> git_act.Known:
         asked.append((repo, number, head))
-        return displays, unknown
+        return git_act.Known(displays, unknown=unknown)
 
     def runner(argv: list[str]) -> Completed:
+        reads.append(" ".join(argv[:3]))
         if argv[:3] == ["gh", "pr", "checks"]:
             assert argv[-1] == "name,state,workflow,link"
-            return Completed(0, json.dumps(checks), "")
-        assert argv[-1] == "mergeable,state,url,number,headRefOid"  # and no other read of GitHub (E-93)
+            return Completed(0, json.dumps(_gh_checks(checks)), "")
+        assert argv[-1] == VIEW_FIELDS
         view = {"mergeable": "MERGEABLE", "state": "OPEN", "number": 9, "headRefOid": SHA}
-        return Completed(0, json.dumps(view), "")
+        return Completed(0, json.dumps(view | {"statusCheckRollup": _gh_rollup(checks)}), "")
 
     monkeypatch.setattr(git_act, "known_displays", known)
     try:
         found = measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
     except GitActError as error:
         found = str(error)
+    assert reads == ["gh pr view", "gh pr checks"]  # and no other read of GitHub (E-93)
     assert set(asked) <= {(REPO, 9, SHA)}
     return found, len(asked)
 
 
 def test_the_hub_s_displays_are_no_checks(monkeypatch: pytest.MonkeyPatch) -> None:
     """A shown run and the state of the light checks repeat what other checks say (ADR-3794 point 4)."""
-    checks = [PASSED, SHOWN, LIGHT, {**SHOWN, "state": "FAILURE"}]
-    known = {"due tests": 2, "agent/light-checks": 1}
+    ended = {**SHOWN, "state": "FAILURE", "at": LATER}
+    checks = [PASSED, SHOWN, LIGHT, ended]
+    known = _shows(SHOWN, LIGHT, ended)
     assert _measure(monkeypatch, checks, known) == ("mergeable number=9 checks=ok", 1)
     assert _measure(monkeypatch, [PASSED], {}) == ("mergeable number=9 checks=ok", 0)
 
@@ -644,23 +699,90 @@ def test_the_hub_s_displays_are_no_checks(monkeypatch: pytest.MonkeyPatch) -> No
     ("check", "known"),
     [
         # a failed check of another App with a link to a run and no workflow: the hub does not name it
-        ({**SHOWN, "name": "scan", "state": "FAILURE"}, {"due tests": 1}),
+        ({**SHOWN, "name": "scan", "state": "FAILURE"}, _shows(SHOWN)),
         ({**LIGHT, "state": "FAILURE"}, {}),
         # a job of a workflow is no display, whatever the hub names
-        ({**SHOWN, "workflow": "due-tests"}, {"due tests": 1}),
+        ({**SHOWN, "workflow": "due-tests"}, _shows(SHOWN)),
+        # the hub knows a display of this name from another time
+        ({**SHOWN, "at": LATER}, _shows(SHOWN)),
     ],
 )
 def test_a_check_that_only_looks_like_a_display_still_counts(
-    monkeypatch: pytest.MonkeyPatch, check: dict, known: dict[str, int]
+    monkeypatch: pytest.MonkeyPatch, check: dict, known: dict
 ) -> None:
     found, _asked = _measure(monkeypatch, [PASSED, check], known)
     assert found == f"check {check['name']} is {check['state']}"
 
 
 def test_one_more_entry_of_a_display_s_name_is_a_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    """``gh`` tells the two apart by nothing, so none of them passes."""
-    found, _asked = _measure(monkeypatch, [SHOWN, {**SHOWN, "state": "FAILURE"}], {"due tests": 1})
+    """Red before: ``gh pr checks`` lists only the newer one, so the second entry never showed."""
+    failed = {**SHOWN, "state": "FAILURE", "at": LATER}
+    assert len(_gh_checks([SHOWN, failed])) == 1
+    found, _asked = _measure(monkeypatch, [SHOWN, failed], _shows(SHOWN))
+    assert found == "check due tests is FAILURE"
+    assert _measure(monkeypatch, [SHOWN, failed], _shows(SHOWN, failed)) == ("mergeable number=9 checks=ok", 1)
+    # of one time ``gh`` tells the two apart by nothing, so none of them passes
+    found, _asked = _measure(monkeypatch, [SHOWN, {**failed, "at": AT}], _shows(SHOWN))
     assert found == "check due tests is IN_PROGRESS"
+
+
+def test_a_red_status_whose_delivery_is_late_never_hides_behind_displays(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub knows two displays of the name, GitHub lists the newer one and a red status the hub has not read yet.
+    Red before: two entries and two known displays."""
+    known = _shows(SHOWN, {**SHOWN, "at": LATER})
+    shown, status = {**SHOWN, "at": LATER}, {**SHOWN, "state": "FAILURE", "status": True}
+    assert _measure(monkeypatch, [PASSED, shown], known) == ("mergeable number=9 checks=ok", 1)
+    assert _measure(monkeypatch, [PASSED, shown, status], known)[0] == "check due tests is FAILURE"
+
+
+def test_an_entry_that_came_after_the_rollup_is_a_check() -> None:
+    """``gh pr checks`` is read last: what it alone has, no kind and no time prove a display."""
+
+    def runner(argv: list[str]) -> Completed:
+        rollup = _gh_rollup([PASSED])
+        view = {"mergeable": "MERGEABLE", "state": "OPEN", "number": 9, "headRefOid": SHA, "statusCheckRollup": rollup}
+        late = {**SHOWN, "state": "FAILURE"}
+        return Completed(0, json.dumps(_gh_checks([PASSED, late]) if "checks" in argv else view), "")
+
+    with pytest.raises(GitActError, match="check due tests is FAILURE"):
+        measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
+
+
+def test_a_red_check_behind_a_newer_green_one_of_its_name_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two Apps may use one name. Red before: the green entry hid the red one."""
+    red = {**SHOWN, "name": "scan", "state": "FAILURE"}
+    green = {**red, "state": "SUCCESS"}
+    assert _gh_checks([red, green])[0]["state"] == "SUCCESS"
+    found, _asked = _measure(monkeypatch, [red, green], {})
+    assert found == "check scan is FAILURE"
+    # an older run of a workflow is replaced by its newer one, as ``gh`` and GitHub's page have it
+    cut = {**PASSED, "state": "CANCELLED"}
+    assert _measure(monkeypatch, [cut, PASSED], {}) == ("mergeable number=9 checks=ok", 0)
+    found, _asked = _measure(monkeypatch, [PASSED, cut], {})
+    assert found == "check test is CANCELLED"
+
+
+@pytest.mark.parametrize(
+    ("rollup", "error"),
+    [
+        ({}, "missing statusCheckRollup"),
+        ({"statusCheckRollup": {}}, "not a JSON array"),
+        ({"statusCheckRollup": ["x"]}, "not an object"),
+        ({"statusCheckRollup": [{"status": "QUEUED"}]}, "missing name"),
+        ({"statusCheckRollup": [{"context": "deploy", "state": "ERROR"}]}, "check deploy is ERROR"),
+        ({"statusCheckRollup": None}, None),
+    ],
+)
+def test_a_rollup_that_does_not_read_is_no_pass(rollup: dict, error: str | None) -> None:
+    def runner(argv: list[str]) -> Completed:
+        view = {"mergeable": "MERGEABLE", "state": "OPEN", "number": 9, "headRefOid": SHA} | rollup
+        return Completed(0, "[]" if "checks" in argv else json.dumps(view), "")
+
+    if error is None:
+        assert "checks=ok" in measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
+        return
+    with pytest.raises(GitActError, match=error):
+        measure_mergeable(cwd=CWD, runner=runner, repo=REPO, number=9)
 
 
 def test_without_the_hub_every_entry_is_a_check_and_the_reason_is_named(monkeypatch: pytest.MonkeyPatch) -> None:

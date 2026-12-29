@@ -72,7 +72,7 @@ SUITE_CONTEXTS = {workflow: f"{CONTEXT} / {name}" for workflow, name in LIGHT.it
 ALL_CONTEXTS = {CONTEXT, HEAVY_CONTEXT, RESPONSE_CONTEXT, *SUITE_CONTEXTS.values(), *RECORD_CONTEXTS.values()}
 JOBS = {
     "platform-static.yml": ["static"],
-    "platform-pr-check.yml": ["platform tests", "web checks and release build", "check"],
+    "platform-pr-check.yml": ["earlier results", "platform tests", "web checks and release build", "check"],
 }
 """The jobs a green run of each workflow has (names as the jobs API gives them)."""
 NOT_STARTED_TEXT = "not started - start the workflow by hand on staging"
@@ -1718,8 +1718,8 @@ def test_the_jobs_of_a_light_run_are_the_jobs_of_its_workflow(workflow: str) -> 
     assert sorted(JOBS[workflow]) == sorted(str(job.get("name", key)) for key, job in jobs.items())
 
 
-PARTS = ("platform tests", "web checks and release build")
-"""The parts of platform-pr-check, which run before its job `check`."""
+PARTS = ("earlier results", "platform tests", "web checks and release build")
+"""The jobs of platform-pr-check that run before its job `check`."""
 
 
 @pytest.mark.parametrize("event", ["push", "workflow_dispatch"])
@@ -1727,7 +1727,7 @@ def test_a_staging_run_of_the_light_check_whose_parts_decided_they_are_not_neede
     tmp_path: Path, event: str
 ) -> None:
     """A push run on staging (or a dispatch on staging) of platform-pr-check: `web checks and release build` decides in
-    its second step that the run does not need its work and ends `success`, so all three jobs are `success` and the
+    its second step that the run does not need its work and ends `success`, so all four jobs are `success` and the
     gate passes the light item and the head."""
     runs, jobs = green_runs()
     run_id = runs["platform-pr-check.yml"][0]["id"]
@@ -2713,9 +2713,9 @@ def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
                     # the check of develop -> staging finds the head of that pull request and posts its verdict there
                     assert scope == dispatch_status.RESULTS_CHECK_PERMISSIONS, (name, job_name)
                     continue
-                if (name, job_name) == ("platform-pr-check.yml", "web"):
-                    # it posts no result and only takes an earlier one off when it is repeated (ADR-3794)
-                    assert scope == dispatch_status.WEB_PERMISSIONS
+                if (name, job_name) == ("platform-pr-check.yml", dispatch_status.BEGIN):
+                    # it posts no result and only takes an earlier one off when a run repeats it (ADR-3794)
+                    assert scope == dispatch_status.BEGIN_PERMISSIONS
                     continue
                 assert (name, job_name) in STATUS_JOBS, (name, job_name)
                 # a light job also reads its own run for the description of its status (ADR-2111, amendment)

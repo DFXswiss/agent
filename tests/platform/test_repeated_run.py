@@ -119,7 +119,7 @@ FIRST = [
     for job, (context, _kinds) in jobs.items()
     if job in ds.BRANCH_JOBS[name]
 ]
-FIRST += [("platform-pr-check.yml", "platform", context) for context in ds.LIGHT_CONTEXTS.values()]
+FIRST += [("platform-pr-check.yml", ds.BEGIN, context) for context in (CHECK, ds.STATIC_CONTEXT)]
 
 
 @pytest.mark.parametrize("earlier", ["failure", "error"])
@@ -153,8 +153,8 @@ def test_a_green_result_does_not_stand_for_the_repeated_run_either(tmp_path: Pat
     assert read(after) == ("pending", False, "pending", "pending")
 
 
-def test_the_part_platform_takes_both_results_off_and_on_develop_the_light_result(tmp_path: Path) -> None:
-    dispatched, develop = replacing("platform-pr-check.yml", "platform")
+def test_the_first_job_takes_both_results_off_and_on_develop_the_light_result(tmp_path: Path) -> None:
+    dispatched, develop = replacing("platform-pr-check.yml", ds.BEGIN)
     after, _calls, _out = run(tmp_path, dispatched, {CHECK: "failure", ds.STATIC_CONTEXT: "failure"})
     assert {state for state, _url in after.values()} == {"pending"}
     after, _calls, _out = run(tmp_path, develop, {ds.DEVELOP_CONTEXT: "failure", CHECK: "failure"})
@@ -169,9 +169,11 @@ def test_a_repeat_of_the_failed_jobs_alone_takes_the_result_off(tmp_path: Path) 
             assert step["if"].startswith("github.run_attempt > 1 && "), (name, job)
             after, _calls, _out = run(tmp_path, step, {jobs[job][0]: "failure"})
             assert after[jobs[job][0]] == ["pending", RUN], (name, job)
-    for step in replacing("platform-pr-check.yml", "web"):
-        assert step["if"].startswith("steps.need.outputs.needed == 'yes' && github.run_attempt > 1 && ")
-    # the job `check` alone, for example after its last step could not post the result
+    # the parts of the light checks hold no token that writes, since they run code of the branch: until the job `check`
+    # begins, which every repeat of a failed part runs again, the earlier result stays, a red one of the same run
+    for part in ("platform", "web"):
+        assert replacing("platform-pr-check.yml", part) == []
+    # the job `check`, after a failed part or alone, for example after its last step could not post the result
     dispatched, develop = replacing("platform-pr-check.yml", "check")
     for step, context in ((dispatched, CHECK), (develop, ds.DEVELOP_CONTEXT)):
         assert step["if"].startswith("github.run_attempt > 1 && ")
@@ -307,14 +309,33 @@ def test_nothing_of_a_refused_branch_is_checked_out_or_run() -> None:
             assert not holds(stop["if"], after_the_first_jobs("platform-web-e2e.yml", *asked)), asked
 
 
-def test_a_cancelled_first_job_posts_nothing_for_a_refused_branch() -> None:
-    for name in ds.AGGREGATORS:
-        jobs = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"]
-        for first in ds.BRANCH_JOBS[name]:
-            condition = jobs[first]["steps"][-1]["if"]
-            values = {"github.event_name": "workflow_dispatch"}
-            assert holds(condition, values | {"steps.branch.outcome": "success"}), (name, first)
-            assert not holds(condition, values | {"steps.branch.outcome": "failure"}), (name, first)
+@pytest.mark.parametrize("name", sorted(ds.HEAVY_STEPS))
+def test_a_first_job_posts_only_after_it_accepted_the_branch(name: str) -> None:
+    """Red before: a job cancelled before it asked posted `error`, also when every job that asked was refused, and no
+    later job takes a status back. A suite without an aggregator has the same condition."""
+    jobs = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"]
+    for first in ds.BRANCH_JOBS[name]:
+        condition = jobs[first]["steps"][-1]["if"]
+        values = {"github.event_name": "workflow_dispatch"}
+        assert holds(condition, values | {"steps.branch.outcome": "success"}), first
+        assert holds(condition, values | {"steps.branch.outcome": "skipped", "inputs.commit": HEAD}), first
+        for outcome in ("failure", "cancelled", *CUT):
+            assert not holds(condition, values | {"steps.branch.outcome": outcome}), (first, outcome)
+
+
+@pytest.mark.parametrize("name", sorted(ds.AGGREGATORS))
+def test_a_cancel_before_any_answer_is_left_to_the_last_job(name: str) -> None:
+    """One refusal and a cancel before the other jobs asked: nobody posts. No answer at all: the last job alone does."""
+    last = yaml.safe_load((WORKFLOWS / name).read_text(encoding="utf-8"))["jobs"][ds.CANCELLED_JOB]["steps"][0]
+    ended = {f"needs.{ds.AGGREGATORS[name]}.result": "skipped"}
+    count = len(ds.BRANCH_JOBS[name])
+    for cut in ("cancelled", *CUT):
+        assert holds(last["if"], after_the_first_jobs(name, *[(cut,)] * count, **ended)), cut
+        if not ds.says_accepted(name):
+            continue
+        shards = [(cut,)] * (count - 1)
+        assert not holds(last["if"], after_the_first_jobs(name, *shards, ("failure", cut), **ended)), cut
+        assert not holds(last["if"], after_the_first_jobs(name, *shards, (cut, "failure"), **ended)), cut
 
 
 @pytest.mark.parametrize(("fail", "calls"), [("read", ["read"] * 3), ("post", ["read"] + ["post"] * 3)])

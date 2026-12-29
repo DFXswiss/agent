@@ -58,12 +58,14 @@
       {
         "kind": "check_run",
         "name": "due tests",
-        "github_id": 12
+        "github_id": 12,
+        "at": "2026-12-14T12:00:00.000Z"
       },
       {
         "kind": "status",
         "name": "agent/light-checks",
-        "github_id": 13
+        "github_id": 13,
+        "at": "2026-12-14T12:00:00.000Z"
       }
     ]
   },

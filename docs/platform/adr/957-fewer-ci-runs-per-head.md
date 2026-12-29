@@ -337,7 +337,7 @@ A run cancelled while it waits lists no check on its commit, so the release pull
    A status of a light run stays on top: the step posts nothing where one is there, reads again after its post, and posts a result again that came in between.
    Such a repeated status carries `#shown-again` at the end of its link, so the step knows it as its own also when GitHub's answer to the post was lost.
    It opens the tip of `develop` in the same way, since a re-run for an older commit can replace the waiting run of the tip in the group of that workflow.
-3. The part `platform` of `platform-pr-check` posts `pending` when a run starts, and the job `check` posts the result over it: `success`, `failure`, or `error` for a cancelled part.
+3. The job `begin` of `platform-pr-check` posts `pending` when a run repeats an earlier one, and the job `check` posts the result over it: `success`, `failure`, or `error` for a cancelled part.
    Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): a part posts `pending` when a run starts only over an earlier result of the same head; the job `check` posts the result.
    The run of a push shows by its own check runs while it goes, and a run that GitHub kills without its last step leaves the `pending` or, where no result stood before, nothing.
    The status is always the last one GitHub stored.
@@ -361,7 +361,7 @@ Changed by [ADR-3794](3794-a-run-that-is-running-shows-as-running.md): a run pos
 - An older head whose release automation was replaced while it waited has no `pending` status until its light run starts; the tip of `develop` gets one from every run of that workflow on `develop`.
 - A run counts once GitHub stored its `pending` or its result.
   Until then the result of the run before it stays: for a re-run that is cancelled while it waits or force-cancelled before that, and for one whose `pending` could not be posted.
-  A re-run of the job `check` alone, or of the part `web` alone when the run needs that part, takes the earlier result off itself ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md) point 6).
+  A re-run of the job `check`, alone or after a failed part, takes the earlier result off itself when it begins ([ADR-3794](3794-a-run-that-is-running-shows-as-running.md) point 6).
 - A head whose commit message holds a skip instruction (`[skip ci]`, `skip-checks: true`) starts neither that workflow nor the light run, so it shows no status at all until a person starts the light checks on it by hand.
 - A run whose `pending` GitHub stored, and that is force-cancelled before its result or cannot post it, leaves the status `pending`.
 - A run that is cancelled after GitHub stored its result keeps that result.

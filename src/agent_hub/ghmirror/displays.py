@@ -3,8 +3,9 @@
 GitHub's command line lists the checks of a pull request without the App that wrote each, so a client cannot tell a
 display of the hub from a check of another App. `of_head` tells it from the mirror: the check runs of the App
 `dfx-agent` that the rule of `agent_hub.dfx_app.display` names as displays, and the commit status `agent/light-checks`
-of a head from before ADR-3794, which the App's own account posted. Each comes with GitHub's ID, so a client that finds
-more entries of a name than are listed knows that one of them is not known.
+of a head from before ADR-3794, which the App's own account posted. Each comes with GitHub's ID and time (the end of a
+check run that ended, else its start; the time of a status): the command line prints no ID, so a client knows an entry
+by its kind, its name and that time, and takes one it cannot match for a check.
 
 A name that any other check of the head carries as well is left out, whoever wrote it: the client sees only names.
 
@@ -19,6 +20,7 @@ from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta
 from typing import Any
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.dfx_app import display
 from agent_hub.ghmirror import ci
 from agent_hub.pulls import derive
@@ -32,10 +34,10 @@ HEAD = (
     " m.id IS NULL OR EXISTS (SELECT 1 FROM hub.gh_sync_reason s WHERE s.repository_id = m.id"
     "   AND s.head_sha = %(sha)s AND s.head_sha IS NOT NULL AND (s.closed_at IS NULL OR s.kind = 'delivery')"
     "   AND (s.owner = m.owner OR s.owner IS NULL)),"
-    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.id, c.app_id, c.app_slug, c.name)), '[]'::jsonb)"
+    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(c.id, c.app_id, c.app_slug, c.name, c.as_of)), '[]'::jsonb)"
     "   FROM (SELECT * FROM hub.gh_check_run x WHERE x.repository_id = m.id AND x.head_sha = %(sha)s"
     "     AND x.owner = m.owner ORDER BY x.id DESC LIMIT %(limit)s) c),"
-    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(t.id, t.creator_login, t.context)), '[]'::jsonb)"
+    " (SELECT COALESCE(jsonb_agg(jsonb_build_array(t.id, t.creator_login, t.context, t.as_of)), '[]'::jsonb)"
     "   FROM (SELECT * FROM hub.gh_status x WHERE x.repository_id = m.id AND x.sha = %(sha)s"
     "     AND x.owner = m.owner ORDER BY x.id DESC LIMIT %(limit)s) t)"
     " FROM hub.gh_position p LEFT JOIN LATERAL (SELECT g.id, g.owner FROM hub.gh_repo g WHERE g.full_name = %(name)s"
@@ -59,16 +61,18 @@ def of_head(
     if stale or unsettled or behind or max(len(runs), len(statuses)) > MAX_ROWS:
         return None
     app_id, slug = display.app()
-    found = [("check_run", int(ident), str(name), display.shown(app, by, name)) for ident, app, by, name in runs]
-    found += [
-        ("status", int(ident), str(name), name == derive.LIGHT_STATUS and str(login).lower() == f"{slug}[bot]")
-        for ident, login, name in statuses
+    found = [
+        ("check_run", int(ident), str(name), at, display.shown(app, by, name)) for ident, app, by, name, at in runs
     ]
-    taken = {name for _, _, name, shown in found if not shown}
+    found += [
+        ("status", int(ident), str(name), at, name == derive.LIGHT_STATUS and str(login).lower() == f"{slug}[bot]")
+        for ident, login, name, at in statuses
+    ]
+    taken = {name for _, _, name, _, shown in found if not shown}
     taken |= {str(check["name"]) for check in checks if derive.counts_as_check(check["kind"], check["name"])}
     entries = [
-        {"kind": kind, "name": name, "github_id": ident}
-        for kind, ident, name, shown in found
+        {"kind": kind, "name": name, "github_id": ident, "at": format_time(datetime.fromisoformat(at))}
+        for kind, ident, name, at, shown in found
         if shown and name not in taken
     ]
     return {"app_id": app_id, "entries": entries}
