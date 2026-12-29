@@ -4263,11 +4263,15 @@ An entry under `models` opens no access: Codex's models are listed there with th
   No read of the record that began before the device learnt of the deletion, by its ID or by its owner, enters a cache any more (`cache.dropped`).
   A list of the owner's records that no longer names a record says the same as a `404`: its copy by the ID goes, the copy under the owner goes as above, and an answer to a read that began before the list is refused, also of a record this device did not hold yet (`cache.unlisted`).
   What each list left out counts for every read that began before it came, also when an older list that still names the record arrives later (`cache.Lists`).
-  When the list comes while such an answer is being stored, the copy is purged right after, and the sessions that hold it lose it (`cache.left_out`).
+  When the list comes while such an answer is being stored, the login leaves right after, and the sessions that hold it lose it (`cache.left_out`).
+  So does a login whose deletion the device learns while its own write of it is under way, and any such login when the read or the write is cancelled at whatever place (`cache.storing`).
+  Exactly that login leaves both places, told by its signature, never one that was stored meanwhile (`cache.recall`).
+  The first version of an own write stays until the owner is read with the next reconcile, because the deletion may be the one of the record before it, stored again under its ID.
   An empty list of the second program counts only once the hub says that it serves that kind: until then it refuses such an answer and purges nothing.
   A copy this device wrote after it asked for the list, by the ID or under the owner, is maybe newer than the list: it is read again once every copy the list proves gone has left and the other records of the list are up to date, and only an answer to that read removes it.
   Each of the two copies has its own time of writing (`cache.wrote`): a later login under the owner keeps no old copy by the ID, and the other way round.
   While that read brings no answer the copy stays, and the owner is read with the next reconcile.
+  A copy under the owner whose record the hub still answers there, also in a former version, counts as newer than the list from then on (`subscriptions._gone_at_owner`).
   When any of these reads is cancelled after the deletion is proven, the copies leave and the sessions hear of it before the cancellation goes on (`cache.finished`), and the owner is read with the next reconcile.
   An entry of the pool whose login is no longer the present one leaves the pool before the record is read again, and one whose newer login is held here already gives way once that one is opened, or leaves when the opening fails or is cancelled (`model.operator._shared_entry`).
   Before an opened login serves, and before an entry of the pool is kept on, the device asks once more whether a cache still holds this very login and none newer is known (`cache.serves`).
