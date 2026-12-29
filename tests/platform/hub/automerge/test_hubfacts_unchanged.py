@@ -420,7 +420,7 @@ MEASURED: dict[str, dict[str, tuple[int, int]]] = {
         "again": (0, 0),
         "check runs": (5, 2),
         "check ended": (5, 3),
-        "comment": (13, 2),
+        "comment": (13, 1),
         "base pushed": (5, 4),
         "base settled": (2, 0),
         "re-read": (0, 0),
