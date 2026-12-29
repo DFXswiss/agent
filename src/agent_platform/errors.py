@@ -828,6 +828,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The device's version does not support this yet (`agent-platform device list`): run the command again once the "
         "platform updated the device."
     ),
+    ("no_device", "own_words_device_outdated"): (
+        "Nothing was changed: a device of yours (`devices`) runs an older version that takes your own login for a "
+        "shared one as soon as it has a name or a note, so your sessions there would find no access. Run the command "
+        "again once the platform updated the device (`agent-platform device list`)."
+    ),
     ("no_device", "login_cli_missing"): (
         "No device can take this now: the login program (Claude Code at the version the golden pins) is missing on "
         "the device that would take it, and such a device takes neither a subscription login nor the mailbox check of "

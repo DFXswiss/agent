@@ -1049,6 +1049,23 @@ const OWNERS_WORDS: readonly string[] = ['name', 'note', 'use', 'mailbox'];
 const loginOf = (body: Readonly<Record<string, unknown>>): string =>
   JSON.stringify(Object.entries(body).filter(([name]) => !OWNERS_WORDS.includes(name)));
 
+/** The runner takes a named primary record of the first provider for the login of the own sessions, and keeps its name,
+ *  note, use and mailbox at a login (`agent_runner.sync.ws.FEATURES`). */
+const OWN_WORDS = 'subscriptions.own_words';
+
+/** The first name or note of the user's primary record of the first provider waits until every device of the user knows
+ *  it: an older runner takes a record with a name, note or use for a further one, so the own sessions would find no
+ *  access there. The twin of `agent_platform.subscriptions._own_words`. */
+async function checkOwnWords(
+  context: RequestsContext,
+  before: Readonly<Record<string, unknown>>,
+  body: Readonly<Record<string, unknown>>,
+): Promise<void> {
+  if ('name' in before || 'note' in before || 'use' in before || !('name' in body || 'note' in body)) return;
+  const devices = await eligibleDevices(context);
+  if (devices.some(({ features }) => features?.includes(OWN_WORDS) !== true)) refuse('own_words_device_outdated');
+}
+
 const compared = (only: Only | undefined): Pick<Only, 'compared'> =>
   only?.compared === undefined ? {} : { compared: only.compared };
 
@@ -1081,6 +1098,7 @@ async function changeOnce(
   edit(body, provider, primary);
   // an edit the provider's contract does not allow is never sealed
   if (!isBodyOf(provider, body)) refuse('invalid_argument');
+  if (org === undefined && primary && provider === 'claude') await checkOwnWords(context, opened.body, body);
   const use = isUse(body.use) ? body.use : { pool: false, orgs: [] };
   const before = isUse(opened.body.use) ? opened.body.use.orgs : [];
   // the account stays, and with it the stored addresses: the organizations this write releases it to read the address

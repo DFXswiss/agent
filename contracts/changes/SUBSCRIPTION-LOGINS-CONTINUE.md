@@ -7,7 +7,9 @@ ADR-027 section 2: no schema changes; the same requests do more, on top of [PR-4
 
 - `PUT /v1/subscriptions/{id}` and `PUT /v1/device/subscriptions/{id}` with a login of a person's record mark the owner's tasks that failed for want of access, as the write by kind does.
 - `PUT /v1/device/credentials/{owner}/{kind}` with `renewal` and an `address`, a login the platform made itself, continues the owner's waiting tasks like a login by request.
-- `PUT /v1/subscriptions/{id}` with `same_login` continues no task: only the name, note, mailbox or use changed.
+- `PUT /v1/subscriptions/{id}` is a login when it names the account's `address`; a new name, note or mailbox (`same_login`) and a logout continue no task.
+- The same request with a `use` that releases the record to the pool, an organization or its person for the first time continues the tasks it then serves, also with `same_login`.
+- A runner announces `subscriptions.own_words`: the owner's primary `claude_subscription` record stays the login of the own sessions with a name or a note, and a `claude.login` without `subscription_id` keeps the stored name, note, use and mailbox.
 - A runner sends that same write for the primary record of the first program too, after its own login, as for the second program's.
   Its `quota.need` of such a record names the blockers of every other record (`mailbox_missing`, `human_check`, `login_failed`) instead of always `manual`.
 - `POST /v1/orgs/{org}/subscription-transfers` and its item take the caller's primary `claude_subscription` record as they take the `openai_subscription` one.
@@ -20,5 +22,6 @@ ADR-027 section 2: no schema changes; the same requests do more, on top of [PR-4
 - A runner sends its own login of the first program's primary record only to a hub that announces `subscriptions.primary_renewal`; towards an older one the need stays `manual`.
 - An older runner reports `manual` as before, and the hub takes both.
 - An older hub answers the move of the primary `claude_subscription` record with `400 request_invalid` at `/subscriptions`; nothing moves, and the clients say so.
+- The clients give that primary record its first name or note only while every active device of the owner announced `subscriptions.own_words`, and `claude login` goes only to a device that did: an older runner takes a named record for a further one, and stores a login without the kept fields.
 - An older client offers no such move; for it only `in_use` is new, which it knows from the other kind.
 - Requests and answers keep their fields.

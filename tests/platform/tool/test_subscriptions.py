@@ -920,6 +920,32 @@ def test_only_a_command_that_shows_the_need_waits_for_the_figures(
 
 
 @pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("words", [("rename", "--name", "Seat"), ("note", "--note", "reviews")])
+def test_the_first_name_of_the_own_login_waits_for_every_device_that_would_misread_it(
+    tool: Tool, hub: HubFake, account: User, *, words: tuple[str, ...], kind: str
+) -> None:
+    """Review 1 of #4174: an older runner takes the first provider's primary record with a name or a note for a further
+    one, and the own sessions there find no access. Nothing is written while such a device is there; it never misread
+    the second provider's, whose record takes them as before."""
+    _org, _wg, device = assign_device(tool, hub, account)
+    state_of(hub).old_words.add(device)
+    rid = own_login(hub, account, kind)
+    before = held(hub, account, kind)
+    code, found = tool.run("subscriptions", words[0], "--id", rid, *words[1:])
+    if kind != KIND:
+        assert (code, found["version"]) == (0, 2)
+        return
+    assert (code, found["error"], found["reason"]) == (1, "no_device", "own_words_device_outdated")
+    assert found["devices"] == [device]
+    assert "Nothing was changed" in found["next"]
+    assert (held(hub, account, kind), state_of(hub).kind_puts) == (before, [])
+    # a logout gives it no name, and is never held up
+    assert tool.run("subscriptions", "logout", "--id", rid)[1]["status"] == "not_logged_in"
+    state_of(hub).old_words.clear()
+    assert tool.run("subscriptions", words[0], "--id", rid, *words[1:])[1]["version"] == 3
+
+
+@pytest.mark.parametrize("kind", KINDS)
 @pytest.mark.parametrize("form", onelist.FORMS)
 def test_the_own_login_of_either_provider_is_managed_by_its_id(
     tool: Tool, hub: HubFake, account: User, *, form: str, kind: str

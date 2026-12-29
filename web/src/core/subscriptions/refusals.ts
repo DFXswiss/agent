@@ -36,6 +36,9 @@ export const REFUSALS = [
   ADDRESS_KEY_MISSING,
   /** A hub before the one list would remove whatever login of the second provider is there (`onelist.ts`). */
   'removal_hub_outdated',
+  /** The first name or note of the own login, while a device of the person has a runner that would then take it for a
+   *  further one (`checkOwnWords`). */
+  'own_words_device_outdated',
   /** "Only measure" was chosen while another device released the subscription further (`setSubscriptionUse`). */
   'use_changed',
 ] as const;

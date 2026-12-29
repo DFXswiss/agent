@@ -1299,7 +1299,8 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
 2. **The agent tool changes it by its ID**: `mailbox`, `rename`, `note`, `logout` and `login` take the primary record of either program.
    The write goes to the endpoint of its kind, and an edit that leaves the login alone says so (`same_login`).
 3. **A login without an ID takes the record's own mailbox and address**, for both programs by one rule, and keeps its name, note, use and mailbox.
-   `claude login` therefore goes only to a device of `subscription_parallel`, as `program login` goes to one of `program_parallel`, and its automatic login waits for the person at a check for humans.
+   `claude login` therefore goes only to a device of `subscription_parallel` that also announced `subscriptions.own_words`, as `program login` goes to one of `program_parallel`, and its automatic login waits for the person at a check for humans.
+   The purpose alone does not keep an older runner out: that one announces it as well, and stores the login without the name, note, use and mailbox of the record.
 4. **`subscriptions login --id` of the first program's primary record names the ID.**
    An older runner refuses that ID, while without it it would store the login without the record's mailbox.
    For the second program the device feature `login.program_options` already leaves such runners out, so its login of a record without own words stays without the ID.
@@ -1307,9 +1308,14 @@ This replaces the exceptions for that record in point 1 of "No login of the plat
    The agent tool and the web admitted for it only the form of a pasted token; a name or a mailbox would have made it unverifiable there and held up the rotation of the owner's credential key.
    `credentials list` shows the address, the origin and the expiry of either program's login, as the web does; of the second one's it named the expiry alone.
 
+6. **The first name or note waits for the devices.**
+   An older runner takes the first program's primary record with a name, a note or a use for a further one, so the own sessions there would find no access.
+   The agent tool and the web therefore refuse the first name or note of that record while an active device of the owner, online or not, lacks `subscriptions.own_words` (`own_words_device_outdated`); nothing is written.
+   No runner misread the second program's record, so it is not asked for that one; the refusal ends by itself once the devices are updated.
+
 What stays different follows from the provider alone: a pasted setup token names no account, so the login without an ID needs `--email` for it.
 
-No table, contract or feature token changes.
+The feature token `subscriptions.own_words` is new; no table and no schema changes.
 
 ### The login of the own sessions moves for both programs (2026-12-29)
 

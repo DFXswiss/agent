@@ -64,6 +64,7 @@ from agent_hub.credentials.records import (
     IDENTITY_COLUMNS,
     SUBSCRIPTION,
     SUBSCRIPTION_KINDS,
+    USER,
     Identity,
     identity_of,
     load_identity,
@@ -533,6 +534,17 @@ def family_records(connection: Connection, owner: UUID) -> list[FamilyRecord]:
         family = KIND_FAMILIES[identity.kind]
         found.append(FamilyRecord(family, identity, reading, failure=failure, need=wanted))
     return found
+
+
+def releases_further(connection: Connection, found: Identity, *, pool: bool, orgs: Sequence[str]) -> bool:
+    """Whether a use releases the record `found` to someone the stored mirror does not name: the pool, an organization
+    or the person. A person's primary record serves the person already. Read before `set_use` replaces the mirror."""
+    stored = "SELECT pool, orgs FROM hub.subscription_use WHERE credential_id = %s"
+    row = connection.execute(stored, (found.id,)).fetchone()
+    pooled, before = (False, set[str]()) if row is None else (bool(row[0]), {str(org) for org in row[1]})
+    if found.primary and found.owner.kind == USER:
+        before.add(str(found.owner.id))
+    return (pool and not pooled) or not before.issuperset(orgs)
 
 
 def set_use(

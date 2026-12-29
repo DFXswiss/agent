@@ -62,13 +62,14 @@
 - `claude login` and `program login` log the owner's primary record of the first and of the second agent program in;
   every other subscription of either program, and every option, is `subscriptions add | login`
   (`agent_platform.subscriptions`), whose `login --request` also follows the two.
-- `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in
-  the user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
+- `claude login`: the relay of the web (`claude.login {mode}`): the device answers the authorization link (opened in the
+  user's browser), the code the user receives goes back as a follow-up request (stdin), the device stores the
   subscription record itself, with the name, note, use and mailbox the record holds. The device is one that runs the
-  login with the options (the purpose `subscription_parallel`; `devicereq.serving_device`): a device whose login
-  program is missing is never chosen, and without another one the answer is `no_device` with `login_cli_missing`.
-  `--mode automatic` signs in through the record's own mailbox, else the user's, with `--email` or that mailbox's
-  address, and a check for humans waits for a person.
+  login with the options (the purpose `subscription_parallel`; `devicereq.serving_device`) and keeps those fields
+  (`devicereq.OWN_WORDS`; an older runner drops them, `device_outdated`): a device whose login program is missing is
+  never chosen, and without another one the answer is `no_device` with `login_cli_missing`. `--mode automatic` signs in
+  through the record's own mailbox, else the user's, with `--email` or that mailbox's address, and a check for humans
+  waits for a person.
 - `program login [--org <org>]`: the second agent program's subscription login (`program.login {kind:
   "openai_subscription"}`, the owner decision of 2026-12-14), to a device that runs it with the options (the purpose
   `program_parallel`, as the web chooses it; without one `no_device`, with `device_outdated` when no device can): the
@@ -112,6 +113,7 @@ from agent_platform.devicereq import (
     GITHUB_OAUTH_APP,
     GITHUB_SIGN_IN,
     LOGIN_KINDS,
+    OWN_WORDS,
     PROGRAM_LOGIN,
     PROGRAM_PARALLEL,
     REQUEST,
@@ -647,9 +649,9 @@ def claude_login(account: Account, args: Any, context: Context) -> dict[str, Any
         # nothing names the account of the token this login makes, and none is stored without its address
         # (ADR-1892 section 6e); the automatic login signs in with an address it knows
         raise PlatformError("invalid_argument", reason="email_required")
-    # only a device whose login program is there and that takes the options, never any device: one from before the own
-    # mailboxes stores the login without the record's mailbox, as in `run_program_login`
-    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_PARALLEL, assign=True)
+    # only a device whose login program is there and whose runner keeps the stored record's name, note, use and mailbox:
+    # an older one takes the options too (`SUBSCRIPTION_PARALLEL`), but stores the login without them
+    device, keys, _can = serving_device(account, args.device, SUBSCRIPTION_PARALLEL, assign=True, feature=OWN_WORDS)
     prepared = submit(account, (device, keys), "claude.login", body)
     found = wait(account, prepared, args.wait, frozenset({"authorize", "verify", "done", "failed"}))
     if found["step"] == "authorize":

@@ -566,6 +566,34 @@ describe('changes', () => {
     expect(new Set(writes)).toEqual(new Set([`/v1/me/credentials/${kind}`]));
   });
 
+  it.each(KINDS)('of the $kind of the own sessions get a first name once every device knows it', async (one) => {
+    const { t, hub } = await world();
+    const { kind } = one;
+    await hub.add(A, one.login({}), { kind, primary: true });
+    const row = { device_id: t.device.id, kind: 'platform', org_id: t.org, wg_ids: [t.wg], online: false };
+    const listed = (features?: string[]) =>
+      t.client.on('GET /v1/me/devices', () => ({
+        devices: [{ ...row, last_seen_at: null, can: [], ...(features && { features }) }],
+      }));
+    // an older runner takes the first provider's record with a name or a note for a further one; the second's never
+    for (const features of [undefined, ['subscriptions.parallel']]) {
+      listed(features);
+      for (const labels of [{ name: 'Mine' }, { note: 'for reviews' }]) {
+        if (kind !== 'claude_subscription') continue;
+        const saved = labelSubscription(t.context, A, labels);
+        await expect(saved).rejects.toMatchObject({ code: 'own_words_device_outdated' });
+      }
+    }
+    expect(hub.puts).toEqual([]);
+    if (kind === 'claude_subscription') listed(['subscriptions.own_words']);
+    await labelSubscription(t.context, A, { name: 'Mine' });
+    expect((await hub.opened(A)).name).toBe('Mine');
+    // a record that has a name already loses nothing by a further word
+    listed([]);
+    await labelSubscription(t.context, A, { note: 'for reviews' });
+    expect((await hub.opened(A)).note).toBe('for reviews');
+  });
+
   it("seals no change the contract of the record's program refuses", async () => {
     const { t, hub } = await world();
     await hub.add(A, programBody({ email: 'team@example.com' }), { kind: 'openai_subscription' });

@@ -76,11 +76,13 @@ for (`claude_subscription` without one) up to the time it read (it shows every r
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target: the kind of the record). A stored or removed further
 subscription keeps, in its transaction, the open decision of the sessions it concerns, which the hub makes right after
-the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A new version of a subscription by a
-browser, by a device's login or by a login the platform made itself (it names the account's `address` without a
-request) continues the tasks it serves that wait for an access (`_continue_tasks`, `agent_hub.sessions.model_retry`,
-ADR-079): of an organization's the hosted orchestrators of its members, of a person's the owner's tasks. A write that
-left the login alone (`same_login`), a device's renewal and a re-seal continue none.
+the answer (`_decide_again`, `agent_hub.models.pending`, ADR-1191 section 4). A login - by a browser or by the
+platform itself it names the account's `address`, by a device it answers a request - continues the tasks it serves that
+wait for an access (`_continue_tasks`, `agent_hub.sessions.model_retry`, ADR-079): of an organization's subscription
+the hosted orchestrators of its members, of a person's the owner's tasks. So does a write whose `use` releases the
+record to the pool, an organization or its person for the first time (`store.releases_further`), also when the login
+stayed. A new name, note or mailbox, a use that releases it no further, a logout, a device's renewal and a re-seal
+continue none.
 """
 
 from __future__ import annotations
@@ -1041,9 +1043,9 @@ def _released(
 
 
 def _continue_tasks(connection: Any, effects: Effects, owner: records.Owner, kind: str, now: datetime) -> None:
-    """A login of the owner's subscription was stored by its ID: the tasks it serves that wait for an access continue
-    right after the answer (`agent_hub.sessions.model_retry`), a person's own ones or the hosted orchestrators of the
-    organization's members."""
+    """A login of the owner's subscription was stored by its ID, or its use releases it further: the tasks it serves
+    that wait for an access continue right after the answer (`agent_hub.sessions.model_retry`), a person's own ones or
+    the hosted orchestrators of the organization's members."""
     if owner.kind == records.ORG:
         model_retry.after_org_credential(connection, owner.id, kind, now, effects)
     else:
@@ -1096,14 +1098,17 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
                 replace=named,
                 required=(owner.id,) if org and named else used,
             )
+        further = False
         if body.use is not None:
             found = records.load_subscription(connection, record_id)
             assert found is not None  # stored above, under the owner's lock
+            further = store.releases_further(connection, found, pool=body.use.pool, orgs=body.use.orgs)
             change = _released(connection, found, change, now, context.config.platform_root_key)
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
-        if change.stored and body.same_login is None:
+        # a login names its account; a write that names none left it alone or logged it out
+        if further or (change.stored and body.address is not None):
             _continue_tasks(connection, effects, owner, kind, now)
         return change, account, owner.id, effects
 

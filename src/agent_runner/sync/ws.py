@@ -210,6 +210,7 @@ FEATURES = (
     "child.program",
     "work.placed",
     "login.program_options",
+    "subscriptions.own_words",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -325,7 +326,11 @@ device;
 `work.placed` - as a session's device it takes the answer `placed` of a work start and sends the VM's calls over the
 device sockets (`workvm.placed_source`), as the VM's device it carries out `work_placements` of its desired state
 (`workvm.placed_target`; ML-18, contracts/changes/ML-18-ANNOUNCED.md), so the hub places a work VM only from and to
-devices that announced it."""
+devices that announced it;
+`subscriptions.own_words` - the owner's primary subscription of the first program stays the login of the own sessions
+with a name or a note, and a login without an ID keeps the name, note, use and mailbox of the stored one
+(`model.provision`, `login.requests`, ADR-1882 as amended on 2026-12-29), so the clients give that record its first
+name or note only while every device of the owner announced it, and send that login only to such a device."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

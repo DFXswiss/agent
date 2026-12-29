@@ -6,11 +6,12 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from agent_platform import devicereq
+from agent_platform.errors import PlatformError
 from agent_runner.crypto.credential import new_header, seal_credential
 from agent_runner.crypto.encoding import body_json
 from agent_runner.crypto.ids import uuid7
@@ -19,7 +20,7 @@ from agent_runner.crypto.log.entries import entry_hash
 from .conftest import Tool, make_tool, pair_user, wait_for
 from .fakes.relay import opened, relay, respond
 from .fakes.subscriptions import state_of
-from .hubfake import HubFake, User, now_ms_text
+from .hubfake import HubFake, Json, User, now_ms_text
 from .seeding import assign_device, default_wg, private_org
 
 DEVICE_CODE = {
@@ -201,7 +202,36 @@ def test_claude_login_goes_only_to_a_device_with_its_login_program(tool: Tool, h
         assert (outdated["error"], outdated["reason"]) == ("no_device", "device_outdated"), argv
     assert not relay(hub).requests
     state_of(hub).parallel.add(device)
+    # a runner that takes the options and still drops the stored name, note, use and mailbox (Review 1 of #4174)
+    state_of(hub).old_words.add(device)
+    for argv in ((), ("--device", device)):
+        older = tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5", *argv)[1]
+        assert (older["error"], older["reason"]) == ("no_device", "device_outdated"), argv
+    assert not relay(hub).requests
+    state_of(hub).old_words.clear()
     assert tool.run("claude", "login", *LOGIN_EMAIL, "--wait", "5")[1]["step"] == "done"
+
+
+def test_a_login_that_needs_a_feature_goes_to_the_first_online_device_with_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The device the hub prefers for the purpose is passed over while it does not announce the feature."""
+    first, second, third = uuid7(), uuid7(), uuid7()
+    rows: list[Json] = [
+        {"device_id": first, "online": True, "can": ["request", "x"], "features": []},
+        {"device_id": second, "online": False, "can": ["x"], "features": ["new"]},
+        {"device_id": third, "online": True, "can": ["x"], "features": ["new"]},
+    ]
+    keys = (b"k" * 32, b"s" * 32)
+    monkeypatch.setattr(devicereq, "home_wg", lambda _account: None)
+    monkeypatch.setattr(devicereq, "for_purpose", lambda *_args, **_scope: (rows, first))
+    monkeypatch.setattr(devicereq, "device_keys", lambda _account, _device: keys)
+    account = cast(Any, None)
+    assert devicereq.serving_device(account, None, "x")[0] == first
+    assert devicereq.serving_device(account, None, "x", feature="new") == (third, keys, ["x"])
+    assert devicereq.serving_device(account, second, "x", feature="new")[0] == second  # named, it is still asked
+    rows[2]["online"] = False
+    with pytest.raises(PlatformError) as offline:
+        devicereq.serving_device(account, None, "x", feature="new")
+    assert offline.value.fields["reason"] == "device_offline"
 
 
 def test_a_manual_claude_login_names_its_address_before_anything_is_sent(

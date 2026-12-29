@@ -935,7 +935,7 @@ commands and options as `agent-platform <group> --help` lists them):
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
     it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
     `--email` is the address of the automatic login (`invalid_argument` `email` for the manual one), and the login goes only to a device of the purpose `program_parallel`, because an older runner stores it without a mailbox the record holds;
-    `claude login` goes the same way to a device of `subscription_parallel`, and either one's automatic login waits for the person at a check for humans (ADR-1882 as amended on 2026-12-29);
+    `claude login` goes the same way to a device of `subscription_parallel` whose runner keeps the stored name, note, use and mailbox (`subscriptions.own_words`), and either one's automatic login waits for the person at a check for humans (ADR-1882 as amended on 2026-12-29);
     `program login --org <org_id>` (admins of the organization, ADR-1882 as amended on 2026-12-21 and 2026-12-23) is the organization's subscription of the program: the request names the organization and goes to a device that holds the organization's credential key, as `claude login` of the organization, which stores the record under that key for every session of the organization;
     its renewal and the reading of its quota are the elected key holder's, as for the organization's first-program subscriptions;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;
@@ -980,7 +980,7 @@ commands and options as `agent-platform <group> --help` lists them):
     whose `authorize` address is opened in the browser with the code to confirm there, and the device stores the record under `CK` itself;
     it is the login of the person's own primary record, and `--request` an alias of `subscriptions login --request`;
     `--email` is the address of the automatic login (`invalid_argument` `email` for the manual one), and the login goes only to a device of the purpose `program_parallel`, because an older runner stores it without a mailbox the record holds;
-    `claude login` goes the same way to a device of `subscription_parallel`, and either one's automatic login waits for the person at a check for humans (ADR-1882 as amended on 2026-12-29);
+    `claude login` goes the same way to a device of `subscription_parallel` whose runner keeps the stored name, note, use and mailbox (`subscriptions.own_words`), and either one's automatic login waits for the person at a check for humans (ADR-1882 as amended on 2026-12-29);
     `program login --org <org_id>` (admins of the organization, ADR-1882 as amended on 2026-12-21 and 2026-12-23) is the organization's subscription of the program: the request names the organization and goes to a device that holds the organization's credential key, as `claude login` of the organization, which stores the record under that key for every session of the organization;
     its renewal and the reading of its quota are the elected key holder's, as for the organization's first-program subscriptions;
     only on a hub with `multi_agent` on (`features.multi_agent` of `GET /v1/config`), else `hub_refused` `multi_agent_off` before anything is sent;

@@ -530,7 +530,11 @@ and `ready.hub`, only of a fully configured central executor.
 Since `github.person_act` (ADR-3726) `agent_runner.sync.ws.FEATURES` holds 51, so the largest valid announcement is 68
 tokens and 72 leaves room for four. The token sorts early and stays; a hub of 64, 60, 56, 52 or 48 cuts one more token
 for it, `vm.cpus`, `telegram`, `subscriptions`, `run.placed` and `prompt.withdraw`, only of a fully configured central
-executor."""
+executor.
+
+Since `subscriptions.own_words` (ADR-1882 as amended on 2026-12-29) `agent_runner.sync.ws.FEATURES` holds 52, so the
+largest valid announcement is 69 tokens and 72 leaves room for three. The token sorts late: a hub of 64, 60 or 56 cuts
+it as well of a fully configured central executor, and the clients then treat that device as an older runner."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

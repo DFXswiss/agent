@@ -247,6 +247,7 @@
     "subscription-login.refusal.not_moved_by_you": "error",
     "subscription-login.refusal.org_key_missing": "error",
     "subscription-login.refusal.org_readers_unknown": "error",
+    "subscription-login.refusal.own_words_device_outdated": "error",
     "subscription-login.refusal.program_device_outdated": "error",
     "subscription-login.refusal.program_exists": "error",
     "subscription-login.refusal.program_further_off": "error",

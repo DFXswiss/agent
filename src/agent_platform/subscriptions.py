@@ -1691,6 +1691,22 @@ def _new_login(account: Account, header: dict[str, Any], email: str | None, keys
     return subaddresses.address_fields(account, sealed_for, email, further=subaddresses.own_orgs(account))
 
 
+WORDS = frozenset({"name", "note"})
+OWN_WORDS_OUTDATED = "own_words_device_outdated"
+
+
+def _own_words(account: Account, before: set[str], body: dict[str, Any]) -> None:
+    """The first name or note of the user's primary record of the first program needs every device's runner to know it
+    (`devicereq.OWN_WORDS`): an older one takes a record with a name, note or use for a further one, so the own sessions
+    would find no access there. `no_device` with the devices that must update first; nothing is written. The fields the
+    record had `before` decide: one that has a name, note or use already gains nothing by the refusal."""
+    if before & {*WORDS, "use"} or not WORDS & set(body):
+        return
+    lacking = devicereq.without_feature(account, devicereq.OWN_WORDS)
+    if lacking:
+        raise PlatformError("no_device", reason=OWN_WORDS_OUTDATED, devices=lacking)
+
+
 def change(
     account: Account,
     record_id: str,
@@ -1728,13 +1744,15 @@ def change(
             header, body = open_own(account, record_id, answer, keys, resigner, org=org, kind=kind)
         except Unverifiable as error:
             raise unverified(error.code) from None
-        before, login_before = _used_orgs(body), _login_of(body)
+        before, login_before, fields = _used_orgs(body), _login_of(body), set(body)
         email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
         (edit if kind == KIND or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
         version = int(str(header["version"]))
         try:
+            if primary and org is None and kind == KIND:
+                _own_words(account, fields, body)
             named = _released(account, header, body, before, org)
             if primary and org is None and not same:
                 named = _new_login(account, header, email, keys)

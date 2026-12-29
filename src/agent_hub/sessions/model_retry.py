@@ -27,13 +27,13 @@ by itself; nobody repeats the instruction.
   after a growing back-off, at most `MAX_RETRIES` times per write. A write that leaves nothing marks an open row of the
   owner done.
 - `after_org_credential(connection, org, kind, now, effects)` runs in the transaction that stores a login of an
-  organization's own subscription: the hosted orchestrators of its members run on those (`model_kinds.pooled`), so it
-  marks every active member who has one that failed for want of an access and creates no attempt itself; the worker
-  continues them right after the answer as the rest of a member's own write. The mark names the kind as the
-  organization's (`ORG_KIND`), so the login continues no other task of the member.
+  organization's own subscription, or a use that releases it further: the hosted orchestrators of its members run on
+  those (`model_kinds.pooled`), so it marks every active member who has one that failed for want of an access and
+  creates no attempt itself; the worker continues them right after the answer as the rest of a member's own write. The
+  mark names the kind as the organization's (`ORG_KIND`), so the login continues no other task of the member.
 - `after_further_credential(connection, owner, kind, now, effects)` does the same for a login of a person's further
-  subscription, written by its ID: it marks its owner while a task of the owner waits for an access, and the worker
-  continues those the record serves (`model_kinds.released`).
+  subscription, written by its ID, or a use that releases it further: it marks its owner while a task of the owner waits
+  for an access, and the worker continues those the record serves (`model_kinds.released`).
 - `catch_up(context)`, run by the job `scheduler.reschedule` every 15 s, makes that rest durable: the worker's queue
   lives in memory, so a hub process that ends before it ran, or a task that failed there, would leave the task
   `failed`. The job reads at most `CATCH_UP_BATCH` open marks and continues each owner as the worker does. Only a

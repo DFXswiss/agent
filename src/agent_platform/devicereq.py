@@ -95,6 +95,9 @@ PROGRAM_PARALLEL, PROGRAM_SCREEN = "program_parallel", "program_screen"
 """That login with the options of the first program's one (automatic, a mailbox, a registration; the device announced
 `login.program_options`), and with the screen of its sandbox as well (`vnc`)."""
 PROGRAM_PURPOSES = frozenset({PROGRAM_LOGIN_PURPOSE, PROGRAM_PARALLEL, PROGRAM_SCREEN})
+OWN_WORDS = "subscriptions.own_words"
+"""The feature of a runner that keeps the name, note, use and mailbox of the user's primary record of the first program
+at a login without an ID, and takes a named one for the login of the own sessions (`agent_runner.sync.ws.FEATURES`)."""
 LOGIN_CLI_MISSING = "login.cli_missing"
 """The feature of a device whose login program is missing (`agent_runner.sync.ws.LOGIN_CLI_MISSING`)."""
 SIGNING_OUTCOMES = ("registered", "scope_missing", "refused")
@@ -460,18 +463,26 @@ def choose_device(account: Account, device: str | None, purpose: str = REQUEST) 
 
 
 def serving_device(
-    account: Account, device: str | None, purpose: str, *, assign: bool = False
+    account: Account, device: str | None, purpose: str, *, assign: bool = False, feature: str | None = None
 ) -> tuple[str, Keys, list[str]]:
     """The named device when it can serve `purpose`, else the one the hub prefers for it (the default workgroup
     first, online only), with its keys from the verified logs and the purposes it `can` serve. With `assign` and
-    without any device one is assigned to the default workgroup first (as `choose_device`). Without one: `no_device`
-    with `reason` (`serving_reason`)."""
+    without any device one is assigned to the default workgroup first (as `choose_device`). With `feature` only a device
+    that announced it serves the purpose, and without a named one the first such device online in the hub's order is
+    taken. Without one: `no_device` with `reason` (`serving_reason`)."""
     home = home_wg(account)
     rows, preferred = for_purpose(account, purpose, wg=home)
     if assign and device is None and not rows and home is not None:
         print("agent-platform: no device yet; assigning one to the default workgroup", file=sys.stderr)
         device_assign(account, home)
         rows, preferred = for_purpose(account, purpose, wg=home)
+    if feature is not None:
+        rows = [
+            row if feature in _features(row) else {**row, "can": [name for name in row["can"] if name != purpose]}
+            for row in rows
+        ]
+        serving = [str(row.get("device_id")) for row in rows if purpose in row["can"] and row.get("online") is True]
+        preferred = preferred if preferred in serving else next(iter(serving), None)
     able = {str(row.get("device_id")): row["can"] for row in rows}  # a list of texts (`for_purpose`)
     chosen = preferred if device is None else uuid_argument(device)
     serves = chosen is not None and purpose in able.get(chosen, [])
@@ -503,6 +514,12 @@ def serving_reason(
 def _features(row: dict[str, Any]) -> list[str]:
     found = row.get("features")
     return [name for name in found if isinstance(name, str)] if isinstance(found, list) else []
+
+
+def without_feature(account: Account, feature: str) -> list[str]:
+    """The user's active devices, online or not, that did not announce `feature`, sorted (`GET /v1/me/devices`)."""
+    rows = rows_of(account.call("GET", "/v1/me/devices"), "devices")
+    return sorted({str(row.get("device_id")) for row in rows if feature not in _features(row)})
 
 
 # --- requests ---

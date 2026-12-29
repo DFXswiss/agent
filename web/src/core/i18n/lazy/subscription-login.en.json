@@ -164,6 +164,7 @@
   "refusal.in_use": "A login of this subscription is running. Try again once it has ended.",
   "refusal.not_moved_by_you": "Only the person who moved this subscription to the organization can move it back.",
   "refusal.removal_hub_outdated": "The hub must be updated first: before that it could remove another login than this one. Nothing was removed. Until then you can log the subscription out.",
+  "refusal.own_words_device_outdated": "Nothing was saved: one of your devices still runs an older version, on which your sessions would no longer find this login once it has a name or a note. Try again after the next release of the devices.",
   "refusal.use_changed": "The use was changed elsewhere meanwhile and releases the subscription further than you saw. Nothing was saved. Check the current use and choose again.",
   "refusal.org_key_missing": "This browser does not have the organization's current key yet. An admin who has it opens the page or rotates the key.",
   "refusal.org_readers_unknown": "The organization's log is not loaded completely. Try again shortly.",

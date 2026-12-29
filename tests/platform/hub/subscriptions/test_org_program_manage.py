@@ -1672,7 +1672,7 @@ def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_t
     desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """Written by its ID, by the owner or by the platform's own login (`model_retry.after_further_credential`); a new
-    name or note, a device's renewal and a repeat of the stored bytes mark nobody."""
+    name or note, a logout, a device's renewal and a repeat of the stored bytes mark nobody."""
     studio = _studio(desk)
     monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
     writer, device, record_id = studio.scene.writer, studio.scene.device, str(uuid7())
@@ -1699,8 +1699,86 @@ def test_every_login_of_a_persons_further_subscription_marks_its_owner_while_a_t
     )
     assert after(_put(writer, first, 0), 1) == []
     # `writes` counts those after the first
-    assert after(_put(writer, sealed(writer, 2), 1), 2) == [(writer.id, 0, [kind])]
+    assert after(_put(writer, sealed(writer, 2), 1, address=own_address()), 2) == [(writer.id, 0, [kind])]
     assert after(_put(writer, sealed(writer, 3), 2, same_login=True), 3) == [(writer.id, 0, [kind])]
     _online(studio, device)
     assert after(by_device(4), 4) == [(writer.id, 0, [kind])]
     assert after(by_device(5, address=own_address()), 5) == [(writer.id, 1, [kind])]
+    # a logout names no account and says nothing of a login that stayed
+    assert after(_put(writer, sealed(writer, 6), 5), 6) == [(writer.id, 1, [kind])]
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+@pytest.mark.parametrize("owner", ["organization", "person"])
+def test_a_use_that_releases_a_subscription_further_marks_the_waiting_ones(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, owner: str, kind: str
+) -> None:
+    """Review 1 of #4174: a subscription that was measured only serves nobody, so its release continues what waits, also
+    while its login stayed (`store.releases_further`). The same use again, a use that takes something away and a logout
+    continue nothing."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    org, record_id = owner == "organization", str(uuid7())
+    author = studio.scene.admin if org else studio.scene.writer
+    marks = "SELECT owner_id::text, writes FROM hub.model_retry_due"
+    login = PROGRAM_LOGIN if kind == KIND else first_program._body()
+
+    def sealed(version: int) -> Json:
+        if not org:
+            return dict(studio.desk.record(author, kind, record_id=record_id, version=version, body=login))
+        if kind == KIND:
+            return _sealed(studio, author, record_id, version)
+        return first_program._org_record(studio, record_id, version, author)
+
+    def used(version: int, orgs: list[str], *, pool: bool = False, **said: Any) -> list[tuple[Any, ...]]:
+        answer = _put(author, sealed(version), version - 1, use={"pool": pool, "orgs": orgs}, **said)
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        scheduler_signals.wait()
+        return studio.rows(marks)
+
+    nobody: Json = {"pool": False, "orgs": []}
+    created = _put(author, sealed(1), 0, use=nobody, **({"org_id": studio.org} if org else {}))
+    assert created.status_code == 200, created.text
+    task, _session = studio.scene.start_session()
+    studio.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable' WHERE id = %s", task
+    )
+    if org:
+        profile = Jsonb(BUILTIN[ORCHESTRATOR].as_json())
+        studio.execute("UPDATE hub.task SET agent_profile = %s WHERE id = %s", profile, task)
+    waiting = studio.scene.writer.id
+    assert used(2, [], same_login=True) == []
+    assert used(3, [studio.org], same_login=True) == [(waiting, 0)]  # `writes` counts those after the first
+    assert used(4, [studio.org], same_login=True) == [(waiting, 0)]
+    assert used(5, [studio.org]) == [(waiting, 0)]  # a logout names its use again
+    assert used(6, [], same_login=True) == [(waiting, 0)]
+    if org:
+        return
+    # the pool and the person's own sessions are releases as well
+    assert used(7, [], pool=True, same_login=True) == [(waiting, 1)]
+    assert used(8, [author.id], addresses=[], same_login=True) == [(waiting, 2)]
+
+
+@pytest.mark.parametrize("kind", [first_program.KIND, KIND])
+def test_the_use_of_a_primary_record_marks_its_owner_only_for_whom_it_did_not_serve(
+    desk: Any, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The primary record serves its owner's sessions already, so a use that names the owner alone is no release."""
+    studio = _studio(desk)
+    monkeypatch.setattr(model_retry, "continue_later", lambda _context, _owner: 0)  # the mark stays as written
+    writer, login = studio.scene.writer, PROGRAM_LOGIN if kind == KIND else first_program._body()
+    primary = studio.desk.record(writer, kind, body=login)
+    assert studio.desk.put(writer, primary, 0).status_code == 200
+    task, _session = studio.scene.start_session()
+    studio.execute(
+        "UPDATE hub.task SET state = 'failed', state_reason = 'model_access_unavailable' WHERE id = %s", task
+    )
+    for version, orgs, marked in ((2, [writer.id], []), (3, [writer.id, studio.org], [(writer.id, 0)])):
+        own = str(primary["header"]["id"])
+        record = studio.desk.record(writer, kind, record_id=own, version=version, body=login)
+        use = {"pool": False, "orgs": orgs}
+        named = [org_address(org) for org in orgs if org != writer.id]
+        answer = _put(writer, record, version - 1, use=use, addresses=named, same_login=True)
+        assert (answer.status_code, answer.json()) == (200, {"version": version}), answer.text
+        scheduler_signals.wait()
+        assert studio.rows("SELECT owner_id::text, writes FROM hub.model_retry_due") == marked
