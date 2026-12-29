@@ -451,3 +451,5 @@ Until now a check that failed or passed never ran again on its head: only an `er
 9. A check a start or a command names may have ended without the controller having seen it yet.
    So the controller asks the runner for the state of every running check it names before it judges the order, for a plain start and the comment command as for a rerun.
    Without an answer the order stays pending and is asked again on the next poll, so none is shown as `taken` and then lost.
+   It is then judged by the end the runner answers, so a heavy check that fails in that time runs once more.
+   An order of the hub's own stays one for light checks alone, so a check the base makes heavy meanwhile does not start.

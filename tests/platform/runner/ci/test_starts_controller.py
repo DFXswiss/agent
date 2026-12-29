@@ -22,7 +22,15 @@ import pytest
 
 from agent_runner.ci import controller as controller_module
 from agent_runner.ci.attribution import RELEASE_BASIS
-from agent_runner.ci.controller import ALL_HEAVY, ALL_LIGHT, LEDGER, Controller, StartIntent, start_intent_of
+from agent_runner.ci.controller import (
+    ALL_HEAVY,
+    ALL_LIGHT,
+    LEDGER,
+    Controller,
+    StartIntent,
+    command_of,
+    start_intent_of,
+)
 from agent_runner.ci.github import Commands, Order, Pull
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.ci.repos import Repository
@@ -940,6 +948,59 @@ def test_a_plain_start_leaves_a_running_check_alone(tmp_path: Path, answers: boo
     assert not control.pending
 
 
+@pytest.mark.parametrize(
+    ("definition", "own", "state"),
+    [(HEAVY_DEFINITION, False, "failed"), (DEFINITION, True, "cancelled")],
+    ids=["every heavy check", "every light check"],
+)
+def test_an_order_without_names_waits_for_a_runner_that_does_not_answer(
+    tmp_path: Path, definition: bytes, own: bool, state: str
+) -> None:
+    """The check that ended unseen runs again once, and the other one runs once."""
+    made = own_start if own else start
+    control, link, github, clock, _logs = _setup(tmp_path, definition=definition)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.hub.starts[START] = made(START)
+    _ticks(control, clock, 3)
+    first = _started(link)[0][2]
+    link.finish("ck-000000000001", state)
+    link.fail["result"] = [LinkDown("x")] * 50
+    link.hub.starts[THIRD] = made(THIRD)
+    _ticks(control, clock, 3)
+    assert link.hub.ended[THIRD][0] == "taken"
+    del link.fail["result"]
+    for number in range(2, 5):
+        _ticks(control, clock, 2)
+        if len(_started(link)) >= number:
+            link.finish(f"ck-{number:012d}")
+    _ticks(control, clock, 2)
+    assert sorted(name for _number, _sha, name in _started(link)) == sorted([first, "lint", "unit"])
+
+
+def test_an_unanswered_order_of_the_hub_s_own_starts_no_check_made_heavy_meanwhile(tmp_path: Path) -> None:
+    """ADR-3419: such an order starts light checks alone, also when it waits for the runner's answer."""
+    control, link, github, clock, _logs = _setup(tmp_path, definition=DEFINITION)
+    github.open = [Pull(7, SHA, "develop", draft=True)]
+    link.hub.starts[START] = own_start()
+    _ticks(control, clock, 3)
+    if _lints(link) == 0:
+        link.finish("ck-000000000001")
+        _ticks(control, clock, 2)
+    assert _lints(link) == 1
+    link.fail["result"] = [LinkDown("x")] * 50
+    link.hub.starts[THIRD] = own_start(THIRD)
+    _ticks(control, clock, 2)
+    assert link.hub.ended[THIRD][0] == "taken"
+    (_sha, names) = control.pending[(REPO.lower(), 7)]
+    assert ALL_LIGHT + "lint" in names
+    github.files["develop"] = MIXED
+    _ticks(control, clock, 2)
+    del link.fail["result"]
+    _ticks(control, clock, 4)
+    assert _lints(link) == 1
+    assert not control.pending
+
+
 @pytest.mark.parametrize("definition", [HEAVY_DEFINITION, DEFINITION])
 @pytest.mark.parametrize("state", ["failed", "timed_out", "passed"])
 def test_a_rerun_runs_an_ended_check_again_whatever_its_end(tmp_path: Path, state: str, definition: bytes) -> None:
@@ -1127,6 +1188,14 @@ def test_a_rerun_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path
     link.hub.starts[FOURTH] = rerun(FOURTH, wg=head.attribution.owner.wg_id)
     _ticks(control, clock, 3)
     assert (link.hub.ended[FOURTH][0], _lints(link)) == ("taken", 2)
+
+
+def test_the_ledger_keeps_a_pending_name_with_its_mark() -> None:
+    entry = {"repo": REPO, "number": 7, "sha": SHA}
+    for name in ("lint", "!lint", "+lint", ALL_LIGHT, ALL_HEAVY):
+        assert command_of({**entry, "names": [name]}) == (REPO.lower(), 7, SHA, (name,))
+    for name in ("!", "!!lint", "++", "++lint", "!+lint", "+!lint", "*lint"):
+        assert command_of({**entry, "names": [name]}) is None
 
 
 def test_the_ledger_keeps_a_rerun_and_drops_one_that_does_not_fit() -> None:

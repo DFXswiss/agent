@@ -475,7 +475,8 @@ ALL_HEAVY = "*"
 ALL_LIGHT = "+"
 """In `Head.orders`: a start the hub ordered itself (ADR-3419), so every light check of the definition starts and no
 heavy one. No check has this name, and it is resolved only against the definition the head is followed with
-(`orders_check`), also after a restart, so a check the base made heavy meanwhile does not start."""
+(`orders_check`), also after a restart, so a check the base made heavy meanwhile does not start. In front of a name it
+orders that check alone, and only while it is light (`pending_name`)."""
 AGAIN = "!"
 """In front of a check name in `Head.orders`: a member's rerun, which runs the check again whatever its end was
 (ADR-889, amendment of 2026-12-29). No check name begins with it."""
@@ -800,7 +801,7 @@ class Head:
     """Check names a person's manual command ordered that have no run yet (`ALL_HEAVY`: every heavy check; `AGAIN` in
     front of one that runs again whatever its end was)."""
     unanswered: set[str] = field(default_factory=set)
-    """The running checks `orders` names whose state the runner did not answer, a rerun's with `AGAIN` (`_handled`)."""
+    """The running checks `orders` names whose state the runner did not answer (`pending_name`, `_handled`)."""
     started: bool = False
     """The head got its first run: it was audited `accepted` and counted."""
     release_heavy: bool = False
@@ -1110,15 +1111,17 @@ the end) and, while that decision waits for the hub's schedule, when the end cam
 
 Command = tuple[str, int, str, tuple[str, ...]]
 """A manual command of the ledger (`Controller.handled`, `Controller.pending`): repository key, pull request number,
-head SHA and the check names (`ALL_HEAVY` for every heavy check, `ALL_LIGHT` for every light one, `AGAIN` in front of a
-name that runs again; none in a handled command that named no check)."""
+head SHA and the check names (`ALL_HEAVY` for every heavy check, `ALL_LIGHT` for every light one or in front of a name
+that runs only while it is light, `AGAIN` in front of a name that runs again; none in a handled command that named no
+check)."""
 
 
 def _named(name: object) -> bool:
     """Whether `name` fits as a name of a `Command`."""
     if not isinstance(name, str):
         return False
-    return name in (ALL_HEAVY, ALL_LIGHT) or NAME.fullmatch(name.removeprefix(AGAIN)) is not None
+    bare = name[1:] if name.startswith((AGAIN, ALL_LIGHT)) else name
+    return name in (ALL_HEAVY, ALL_LIGHT) or NAME.fullmatch(bare) is not None
 
 
 def command_of(value: object) -> Command | None:
@@ -1145,7 +1148,17 @@ def orders_check(check: Check, orders: set[str] | frozenset[str]) -> bool:
     names, light or heavy, and every heavy check when it named none (ADR-889 section 2 point 5); a start the hub ordered
     itself (`ALL_LIGHT`, ADR-3419) orders every light check and never a heavy one. The one rule of the comment command
     (`_grow_runs`) and of the hub's starts (`_start_end`). A rerun orders the checks it names (`runs_again`)."""
+    if not check.heavy and ALL_LIGHT + check.name in orders:
+        return True
     return check.name in orders or (ALL_HEAVY if check.heavy else ALL_LIGHT) in orders or runs_again(check, orders)
+
+
+def pending_name(check: Check, orders: set[str] | frozenset[str]) -> str:
+    """How the order of `check` stays pending on its own (`Head.unanswered`): with `AGAIN` for a rerun, with `ALL_LIGHT`
+    when only a start of the hub's own ordered it, so a check the base makes heavy meanwhile does not start."""
+    if runs_again(check, orders):
+        return AGAIN + check.name
+    return check.name if check.heavy or check.name in orders else ALL_LIGHT + check.name
 
 
 def runs_again(check: Check, orders: set[str] | frozenset[str]) -> bool:
@@ -3240,8 +3253,7 @@ class Controller:
             named = orders_check(run.check, head.orders)
             # it may have ended since the last tick; without an answer the order is asked again on the next poll
             if named and run.state == "running" and not await self._follow(head, run):
-                again = AGAIN if runs_again(run.check, head.orders) else ""
-                head.unanswered.add(again + run.check.name)
+                head.unanswered.add(pending_name(run.check, head.orders))
             shown = STATUS_OF.get(run.state)  # None while the run is open
             red = shown == "error" or (shown == "failure" and run.check.heavy)
             if named and shown is not None and (red or run.restored or runs_again(run.check, head.orders)):
