@@ -733,6 +733,8 @@ def test_a_refused_address_does_not_stop_a_move_back(
     fields = refused.value.fields
     assert fields["addresses_incomplete"] == [{"id": first, "orgs": [other], "cause": "forbidden"}]
     assert not {"orgs", "cause", "failed"} & set(fields)
+    named = [(item["id"], item["state"]) for item in cast(Any, fields["moved"])]
+    assert named == [(record_id, "done") for record_id in ([first] if stopped else [first, second])]
     assert _own_ids(account) == ({first} if stopped else {first, second})
     assert [rid for rid, _body in account.hub.address_puts] == ([] if stopped else [second])
     if stopped:
@@ -790,9 +792,67 @@ def test_a_move_back_names_every_incomplete_record_with_its_cause_and_the_failed
     ]
     assert named["failed"] == [{"id": gone, "provider": None, "state": "failed", "reason": "subscription_replaced"}]
     assert not {"orgs", "cause"} & set(named)
+    done = [forbidden, stale, *([] if ending == "stopped" else [last])]
+    assert [item["id"] for item in cast(Any, named["moved"])] == done
     assert named.get("reason") == (None if ending == "stopped" else "addresses_incomplete")
     assert (hub.records[gone], hub.owners[gone]) == (again, account.org)
     assert _own_ids(account) == {forbidden, stale, *([] if ending == "stopped" else [last])}
+
+
+@pytest.mark.parametrize("kind", [KIND, PROGRAM])
+@pytest.mark.parametrize("failing", ["organizations", "addresses", "job"])
+def test_a_failure_after_a_stored_move_never_hides_that_it_is_stored(
+    account: Account, monkeypatch: pytest.MonkeyPatch, *, kind: str, failing: str
+) -> None:
+    """Review 2 of #4258: the organizations are read before the item is stored and not asked for again. A request that
+    fails afterwards names the record that moved, and one whose address misses two organizations for two causes names
+    each organization with its own."""
+    if account.hub.older and kind == PROGRAM:
+        return  # it holds no further record of the second program
+    other = _beyond(account, monkeypatch)
+    keyless = "0193002d-0000-7000-8000-0000000000d3"
+    hub, held = account.hub, account.member_key
+    _with_key(account)
+    hub.own_program = _own_program(account, _login())
+    rid = account.own("seat@example.com", kind)
+    orgsubs.transfer(account, _one_args(account, rid), None)  # type: ignore[arg-type]
+    call = hub.call
+
+    def moved_back() -> bool:
+        return [item["state"] for item in list(hub.jobs.values())[-1]["items"]] == ["done"] and len(hub.jobs) == 2
+
+    def organizations(_account: Any) -> list[str]:
+        if moved_back():
+            raise PlatformError("hub_unreachable")
+        return [account.org, other, keyless] if failing == "addresses" else [account.org, other]
+
+    def refusing(method: str, path: str, body: Any = None) -> Json:
+        if failing == "addresses" and path == f"/v1/subscriptions/{rid}/addresses":
+            raise PlatformError("hub_refused", hub_error="forbidden")
+        if failing == "job" and method == "GET" and "/subscription-transfers/" in path and moved_back():
+            raise PlatformError("hub_unreachable")
+        return call(method, path, body)
+
+    monkeypatch.setattr(subaddresses, "own_orgs", organizations)
+    monkeypatch.setattr(subaddresses.Opener, "key", lambda _opener, org, _epoch: None if org == keyless else held)
+    monkeypatch.setattr(hub, "call", refusing)
+    if failing == "organizations":
+        back = orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+        assert [(item["id"], item["state"]) for item in back["moved"]] == [(rid, "done")]
+        assert [[item["org_id"] for item in sent["addresses"]] for _id, sent in hub.address_puts] == [[other]]
+    else:
+        with pytest.raises(PlatformError) as refused:
+            orgsubs.transfer(account, _one_args(account, rid, back=True), None)  # type: ignore[arg-type]
+        fields = refused.value.fields
+        assert [(item["id"], item["state"]) for item in cast(Any, fields["moved"])] == [(rid, "done")]
+        assert fields["transfer_id"] == list(hub.jobs)[-1]
+        due = [
+            {"id": rid, "orgs": [other], "cause": "forbidden"},
+            {"id": rid, "orgs": [keyless], "cause": "no_key"},
+        ]
+        expected = ("addresses_incomplete", due) if failing == "addresses" else (None, None)
+        assert (fields.get("reason"), fields.get("addresses_incomplete")) == expected
+    assert rid in _own_ids(account)
 
 
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])

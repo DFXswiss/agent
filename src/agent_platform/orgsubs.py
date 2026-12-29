@@ -110,7 +110,7 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 from agent_platform import relay, subaddresses, sublist, subscriptions, subsummary
 from agent_platform.account import Account, unverified
@@ -865,12 +865,13 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
         finally:
             body.pop("mailbox", {}).clear()
             body.clear()
+        further = [] if target is None else subaddresses.own_orgs(account)
         named = subaddresses.address_fields(
             account,
             subaddresses.SealedFor(record_id, owner, epoch, key),
             email,
             required=[org] if target is None else [],
-            further=[] if target is None else subaddresses.own_orgs(account),
+            further=further,
         )
         try:
             item = {"record": record, "expected_version": version, "expected_sig": sig, **used, **named}
@@ -881,9 +882,10 @@ def _move(account: Account, org: str, job: str, record_id: str, target: str | No
                 continue
             subscriptions.explain(error)
             raise
-        if target is not None:  # the person's organizations this write did not name
-            subaddresses.store_beyond(account, record_id, (version + 1, str(record["sig"])), email, named)
-        return {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+        stored = {"id": record_id, "state": answer.get("state"), "version": answer.get("version")}
+        opened = (version + 1, str(record["sig"]))
+        # back at the person: the organizations of the person this write did not name
+        return subaddresses.store_beyond(account, record_id, opened, email, orgs=further, named=named, result=stored)
 
 
 def _seal_use(body: dict[str, Any], org: str, person: str, kind: str, *, back: bool) -> None:
@@ -1061,8 +1063,8 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
     """Move every pending item of the job, one request each; the job's status afterwards. Every entry of `items` names
     its `provider` as `moved` does (`_stored`), null when an older hub sends none. A record that moved but whose address
     did not reach every organization of the person (`subaddresses.INCOMPLETE`) does not stop the others: the refusal is
-    raised once every item had its turn. It, and any other one that ends the loop before, names these records and the
-    items that failed (`_unfinished`)."""
+    raised once every item had its turn. It, and any other one that ends the command before its answer, names these
+    records, the ones that moved and the items that failed (`_unfinished`)."""
     view = _job(account, org, job)
     direction = view["transfer"].get("direction")
     target = None if direction == "to_org" else account.user_id
@@ -1078,14 +1080,19 @@ def _resume(account: Account, org: str, job: str) -> dict[str, Any]:
             moved.append(_move(account, org, job, record_id, target))
         except PlatformError as error:
             if error.fields.get("reason") == subaddresses.INCOMPLETE:
-                due.append({"id": record_id, "orgs": error.fields["orgs"], "cause": error.fields["cause"]})
+                moved.append({name: error.fields[name] for name in ("id", "state", "version")})
+                due += cast(list[dict[str, Any]], error.fields[subaddresses.INCOMPLETE])
                 continue
             error.fields.update(_unfinished(account, org, job, moved, due))
             raise
     if due:
         named = _unfinished(account, org, job, moved, due)
         raise PlatformError("hub_refused", reason=subaddresses.INCOMPLETE, **named)
-    final = _job(account, org, job)
+    try:
+        final = _job(account, org, job)
+    except PlatformError as error:
+        error.fields.update(_unfinished(account, org, job, moved, due))
+        raise
     items = [{"provider": None, **item} if isinstance(item, dict) else item for item in final["items"]]
     return {"org_id": org, "transfer": final["transfer"], "moved": _stored(moved, items), "items": items}
 
@@ -1094,18 +1101,21 @@ def _unfinished(
     account: Account, org: str, job: str, moved: list[dict[str, Any]], due: list[dict[str, Any]]
 ) -> dict[str, Any]:
     """What a refusal of `_resume` says beside its reason, each field only with an entry: in `addresses_incomplete`
-    every record that moved while its address is still due, with its own `orgs` and `cause`, and in `failed` the items
-    that ended failed, as `moved` names them. The hub's stored reason counts (`_stored`); when the job cannot be read
-    now, the one this command met, since the refusal itself must not be lost."""
+    every record that moved while its address is still due, an entry with its own `orgs` for each `cause`; in `moved`
+    the records this command moved, those included, and in `failed` the items that ended failed, both as the answer of a
+    finished job names them. The hub's stored reason counts (`_stored`); when the job cannot be read now, the one this
+    command met, since the refusal itself must not be lost."""
     named: dict[str, Any] = {subaddresses.INCOMPLETE: due} if due else {}
-    failed = [entry for entry in moved if entry.get("state") == "failed"]
-    if failed:
-        try:
-            items = _job(account, org, job)["items"]
-        except PlatformError:
-            items = []
-        named["failed"] = _stored(failed, items)
-    return named
+    if not moved:
+        return named
+    try:
+        items = _job(account, org, job)["items"]
+    except PlatformError:
+        items = []
+    entries = _stored(moved, items)
+    failed = [entry for entry in entries if entry.get("state") == "failed"]
+    done = [entry for entry in entries if entry.get("state") != "failed"]
+    return {**named, **({"moved": done} if done else {}), **({"failed": failed} if failed else {})}
 
 
 def _stored(moved: list[dict[str, Any]], items: list[Any]) -> list[dict[str, Any]]:

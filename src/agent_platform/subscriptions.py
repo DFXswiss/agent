@@ -1788,9 +1788,17 @@ def _released(
     return subaddresses.org_fields(account, str(header["id"]), email, [item for item in new if item in members], new)
 
 
-def _new_login(
-    account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]
-) -> tuple[str, dict[str, Any]]:
+class Addressed(NamedTuple):
+    """What a write says of its record's account: the address `email` (None: nobody names it, or it is not asked for),
+    the fields the write brings of it (`named`), and the organizations of the user that address still has to reach once
+    the write is stored, read before it (`orgs`; `subaddresses.store_beyond`)."""
+
+    email: str | None
+    named: dict[str, Any]
+    orgs: list[str]
+
+
+def _new_login(account: Account, header: dict[str, Any], email: str | None, keys: dict[int, bytes]) -> Addressed:
     """The account of a write that changes the login of the user's own primary record of either provider - a logout -,
     and its `address` and `addresses`: the hub takes the write for a new login (`sublist.store`), which it stores only
     with its account's address (ADR-1892 section 6e). `email` is the one the record named before the change or names
@@ -1801,7 +1809,8 @@ def _new_login(
         raise PlatformError("invalid_argument", reason=subaddresses.UNKNOWN, subscription_id=record_id)
     latest = max(keys)
     sealed_for = subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest])
-    return email, subaddresses.address_fields(account, sealed_for, email, further=subaddresses.own_orgs(account))
+    further = subaddresses.own_orgs(account)
+    return Addressed(email, subaddresses.address_fields(account, sealed_for, email, further=further), further)
 
 
 def _own_addresses(
@@ -1814,7 +1823,7 @@ def _own_addresses(
     email: str | None,
     named: dict[str, Any],
     new_login: bool,
-) -> tuple[str | None, dict[str, Any]]:
+) -> Addressed:
     """The account a write of the user's own record names and the address fields it brings, from `named`, those of its
     release (`_released`). `email` is the address the record named before the edit; `new_login`: the hub takes the write
     for a new login (`_new_login`).
@@ -1822,14 +1831,15 @@ def _own_addresses(
     An edit that gives an address to a record that named none ends no stored one before the write is committed (ADR-1892
     section 6e). When the hub already keeps this address beside the opened record (`sig`), only the missing ones are
     stored before the write, which then names none, so the hub keeps every stored one; a refusal is raised and nothing
-    is replaced. When it keeps another address or none, nothing is written before: the write brings the address itself,
+    is replaced. The organizations that step had to leave out are the ones the address still has to reach after the
+    write. When the hub keeps another address or none, nothing is written before: the write brings the address itself,
     and the hub ends the earlier ones together with the login they belong to."""
     record_id, version = str(header["id"]), int(str(header["version"]))
     given = None if email is not None else subaddresses.body_address(str(header["kind"]), body)
     if new_login:
         return _new_login(account, header, email or given, keys)
     if given is None:
-        return email, named
+        return Addressed(email, named, [])
     latest, owner = max(keys), subaddresses.Owner(account.user_id, keys)
     sealed_for = subaddresses.SealedFor(record_id, account.user_id, latest, keys[latest])
     entry = subaddresses.stored_entries(sublist.mine(account), "own_addresses").get(record_id)
@@ -1837,9 +1847,9 @@ def _own_addresses(
     if entry is None or stored is None or stored.lower() != given.lower():
         released = [str(item["org_id"]) for item in named.get("addresses", [])]
         further = subaddresses.own_orgs(account)
-        return given, subaddresses.address_fields(account, sealed_for, given, released, further)
-    subaddresses.store_missing(account, sealed_for, (version, sig), stored, entry)
-    return None, named
+        return Addressed(given, subaddresses.address_fields(account, sealed_for, given, released, further), further)
+    left = subaddresses.store_missing(account, sealed_for, (version, sig), stored, entry)
+    return Addressed(stored, named, left)
 
 
 REPLACED = "subscription_replaced"
@@ -1985,13 +1995,13 @@ def change(
         try:
             if primary and org is None:
                 _first_words(account, kind, fields, body)
-            named = _released(account, header, body, before, org)
+            said = Addressed(email, _released(account, header, body, before, org), [])
             if org is None:
                 new_login = primary and not same
-                email, named = _own_addresses(
-                    account, header, body, keys, sig=sig, email=email, named=named, new_login=new_login
+                said = _own_addresses(
+                    account, header, body, keys, sig=sig, email=email, named=said.named, new_login=new_login
                 )
-            named = {**named, "expected_sig": sig, **_comparing(compared)}
+            named = {**said.named, "expected_sig": sig, **_comparing(compared)}
             stored = _seal_put(
                 account,
                 record_id,
@@ -2012,8 +2022,10 @@ def change(
         finally:
             body.pop("mailbox", {}).clear()
             body.clear()
-        subaddresses.store_beyond(account, record_id, (version + 1, stored["sig"]), email, named)
-        return {"subscription_id": record_id, "version": stored.get("version")}
+        result, after = {"subscription_id": record_id, "version": stored.get("version")}, (version + 1, stored["sig"])
+        return subaddresses.store_beyond(
+            account, record_id, after, said.email, orgs=said.orgs, named=said.named, result=result
+        )
     raise PlatformError("hub_refused", hub_error="version_conflict")
 
 
@@ -2063,9 +2075,8 @@ def logout(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     try:
         result = change(account, uuid_argument(args.id), edit, program_edit=program_edit)
     except PlatformError as error:
-        if error.fields.get("reason") == subaddresses.INCOMPLETE:
-            # the logout is stored: where its login is revoked is said all the same
-            error.fields.update(status="not_logged_in", revoke_at=revoke_at[0], **fallback)
+        # the logout is stored when only addresses are due: where its login is revoked is said all the same
+        subaddresses.add_stored(error, status="not_logged_in", revoke_at=revoke_at[0], **fallback)
         raise
     return {**result, "status": "not_logged_in", "revoke_at": revoke_at[0], **fallback}
 
