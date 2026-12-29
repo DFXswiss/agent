@@ -155,6 +155,23 @@ describe('bodies', () => {
       expect(valid({ relogin: 'logged_out', ...wrong })).toBe(false);
   });
 
+  it.each([
+    ['claude_subscription', { ...SUBSCRIPTION, kind: 'oauth_login', refresh_token: 'refresh-not-real' }],
+    ['openai_subscription', { token: 'program-token', kind: 'oauth_login', refresh_token: 'refresh-not-real' }],
+  ] as const)('accepts a full login with its own name, note, use and mailbox (%s)', async (kind, login) => {
+    // the primary record of either provider: a refusal here would keep the rotation of the credential key from it
+    const body = { ...login, name: 'Mine', note: 'n', use: { pool: false, orgs: [] }, mailbox: MAILBOX };
+    expect(validBody(kind, body)).toBe(true);
+    expect(validBody(kind, { ...body, extra: 1 })).toBe(false);
+    expect(validBody(kind, { ...body, mailbox: { ...MAILBOX, imap_port: 0 } })).toBe(false);
+    const t = await credWorld();
+    const keys = await ownKeys(t.context, t.me.id, t.me.identity);
+    const opened = await openRecord(t.context, kind, await storedRecord(t, kind, body), keys);
+    expect(opened.body).toEqual(body);
+    expect(opened.summary).toMatchObject({ kind, origin: 'oauth_login', mailbox: true });
+    expect(JSON.stringify(opened.summary)).not.toContain('refresh-not-real');
+  });
+
   it('summarizes without any secret', () => {
     expect(summarize('github', GITHUB)).toEqual({ kind: 'github', login: 'octo-cat' });
     expect(summarize('anthropic_api_key', API_KEY)).toEqual({ kind: 'anthropic_api_key' });

@@ -70,20 +70,20 @@ import { newHeader, openCredential, sealCredential, verifyCredential } from '../
 import type { Fields } from '../crypto/fields';
 import type { Identity } from '../crypto/keys';
 import {
-  isHeaderTime,
   isOwnMailbox,
   isProgramSubscriptionBody,
+  isSubscriptionBody,
   listOwnKeys,
   type OwnKey,
   ownKeys,
   sealingKey,
 } from './records';
 import { type OrgKey, orgAuthorKey, orgDeviceKeys, orgKeys } from './orgkeys';
-import { isContractUse, MAX_ORGS, type SubscriptionUse } from './use';
+import { MAX_ORGS, type SubscriptionUse } from './use';
 import { authorKey, connectDevices, type DeviceChoice } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { type Consent, EMAIL_RE, isLabel } from '../requests/bodies';
+import { type Consent, isLabel } from '../requests/bodies';
 import {
   type Capability,
   devicesFor,
@@ -145,11 +145,6 @@ export const PROGRAM_SCREEN: Capability = 'program_screen';
 export const REVOKE_URL = 'https://claude.ai/settings';
 const CONCURRENT = new Set(['version_conflict', 'epoch_stale']);
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const TOKEN_RE = /^[!-~]{1,4096}$/;
-const KINDS = ['setup_token', 'login_token', 'oauth_login'];
-const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
-const SCOPE_RE = /^[a-z_:]{1,64}$/;
-const MAX_SCOPES = 32;
 
 /** The subscription's own mailbox (`contracts/credentials/mailbox.json`, KOR-73). */
 export interface Mailbox {
@@ -245,53 +240,8 @@ export const isUse = (value: unknown): value is SubscriptionUse =>
   value.orgs.every((org) => typeof org === 'string' && UUID_RE.test(org)) &&
   new Set(value.orgs).size === value.orgs.length;
 
-/** The length of a text as JSON Schema counts it (code points). */
-const chars = (value: string): number => [...value].length;
-const matches =
-  (pattern: RegExp) =>
-  (value: unknown): boolean =>
-    typeof value === 'string' && pattern.test(value);
-const isAddress = (value: unknown): boolean => typeof value === 'string' && value.length <= 254 && EMAIL_RE.test(value);
-const isText =
-  (least: number, most: number) =>
-  (value: unknown): boolean =>
-    typeof value === 'string' && chars(value) >= least && chars(value) <= most;
-const isContractLabel =
-  (most: number) =>
-  (value: unknown): boolean =>
-    // eslint-disable-next-line no-control-regex
-    isText(1, most)(value) && !/[\u0000-\u001f]/.test(value as string);
-
-/** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
- *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
-const CONTRACT: Readonly<Record<string, (value: unknown) => boolean>> = {
-  token: matches(TOKEN_RE),
-  email: (value) => value === null || isAddress(value),
-  kind: (value) => typeof value === 'string' && KINDS.includes(value),
-  expires_at: isHeaderTime,
-  refresh_token: matches(TOKEN_RE),
-  scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
-  subscription_type: matches(PLAN_RE),
-  rate_limit_tier: matches(PLAN_RE),
-  relogin: (value) => value === 'renewal_refused',
-  name: isContractLabel(64),
-  note: isContractLabel(500),
-  use: isContractUse,
-  mailbox: isOwnMailbox,
-};
-const REQUIRED = ['email', 'kind'];
-
-/** A body of `contracts/credentials/claude_subscription.json` (also of a further subscription), every constraint of
- *  it: an object with the required fields, no field the contract does not name and each field as `CONTRACT` checks it
- *  (`expires_at` in the time form of a signed header, `isHeaderTime`). The one check of the contract in this client:
- *  the writers of the addresses admit only such a body. */
-export function isSubscriptionRecord(value: unknown): value is Record<string, unknown> {
-  return (
-    isRecord(value) &&
-    REQUIRED.every((key) => Object.hasOwn(value, key)) &&
-    Object.entries(value).every(([key, found]) => Object.hasOwn(CONTRACT, key) && CONTRACT[key]!(found))
-  );
-}
+/** A body of the first provider's contract, every constraint of it (`isSubscriptionBody`, the one check of it). */
+export const isSubscriptionRecord = (value: unknown): boolean => isSubscriptionBody(value);
 
 // --- the list ---
 

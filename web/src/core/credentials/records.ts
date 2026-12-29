@@ -166,15 +166,27 @@ export interface MailboxBody {
 }
 
 /** `setup_token`: a long-lived token of `claude setup-token`; `login_token`: the access token of the local Claude Code
- *  login, transferred by the user's agent tool, with its expiry (ADR-056 section 7). */
-export const SUBSCRIPTION_ORIGINS = ['setup_token', 'login_token'] as const;
+ *  login, transferred by the user's agent tool, with its expiry (ADR-056 section 7); `oauth_login`: the full login a
+ *  device made (ADR-092). */
+export const SUBSCRIPTION_ORIGINS = ['setup_token', 'login_token', 'oauth_login'] as const;
 export type SubscriptionOrigin = (typeof SUBSCRIPTION_ORIGINS)[number];
 
+/** The subscription of the first provider: its login (none once a renewal was refused) and its owner's words for it. */
 export interface SubscriptionBody {
-  readonly token: string;
+  readonly token?: string;
   readonly email: string | null;
   readonly kind: SubscriptionOrigin;
   readonly expires_at?: string;
+  readonly refresh_token?: string;
+  readonly scopes?: readonly string[];
+  readonly subscription_type?: string;
+  readonly rate_limit_tier?: string;
+  readonly relogin?: 'renewal_refused';
+  readonly name?: string;
+  readonly note?: string;
+  readonly use?: SubscriptionUse;
+  /** The subscription's own mailbox for the automatic login (`isOwnMailbox`). */
+  readonly mailbox?: unknown;
 }
 
 /** The user's personal harness rules (ADR-344): Markdown loaded into every new session of the user. */
@@ -338,15 +350,42 @@ export function programSubscriptionBody(token: string, expiresAt: string): Progr
   return isProgramSubscriptionBody(body) ? body : null;
 }
 
+const PLAN_RE = /^[A-Za-z0-9_.-]{1,64}$/;
+const SCOPE_RE = /^[a-z_:]{1,64}$/;
+const MAX_SCOPES = 32;
+const matches =
+  (pattern: RegExp) =>
+  (value: unknown): boolean =>
+    typeof value === 'string' && pattern.test(value);
+
+/** The check of each field of `contracts/credentials/claude_subscription.json`: its type, pattern, lengths (code
+ *  points), enum (never coerced), bounds and, for `use` and `mailbox`, their own fields. */
+const SUBSCRIPTION_FIELDS: Readonly<Record<string, (value: unknown) => boolean>> = {
+  token: matches(PRINTABLE_RE),
+  email: (value) => value === null || isEmail(value),
+  kind: (value) => (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value),
+  expires_at: isHeaderTime,
+  refresh_token: matches(PRINTABLE_RE),
+  scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
+  subscription_type: matches(PLAN_RE),
+  rate_limit_tier: matches(PLAN_RE),
+  relogin: (value) => value === 'renewal_refused',
+  name: isLabelText(64),
+  note: isLabelText(500),
+  use: isContractUse,
+  mailbox: isOwnMailbox,
+};
+
+/** A body of `contracts/credentials/claude_subscription.json`, of the primary record and of a further one alike, every
+ *  constraint of it: an object with the required fields, no field the contract does not name and each field as
+ *  `SUBSCRIPTION_FIELDS` checks it (`expires_at` in the time form of a signed header, `isHeaderTime`). The one check of
+ *  the contract in this client: the writers of the addresses admit only such a body. */
 export const isSubscriptionBody = (value: unknown): value is SubscriptionBody =>
   isRecord(value) &&
-  (Object.hasOwn(value, 'expires_at')
-    ? keysAre(value, ['token', 'email', 'kind', 'expires_at']) && isHeaderTime(value.expires_at)
-    : keysAre(value, ['token', 'email', 'kind'])) &&
-  typeof value.token === 'string' &&
-  PRINTABLE_RE.test(value.token) &&
-  (value.email === null || isEmail(value.email)) &&
-  (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value.kind);
+  ['email', 'kind'].every((key) => Object.hasOwn(value, key)) &&
+  Object.entries(value).every(
+    ([key, found]) => Object.hasOwn(SUBSCRIPTION_FIELDS, key) && SUBSCRIPTION_FIELDS[key]!(found),
+  );
 
 /** The DFX debug sign-in (ADR-110 section 2): wallet address, signature, API URL and the release to workgroups. */
 export interface DfxDebugBody {

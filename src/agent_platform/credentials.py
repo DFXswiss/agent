@@ -83,7 +83,6 @@ MAX_PURPOSE = 500
 MAX_RELEASES = 50
 SEED_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
 SSH_PUBLIC_RE = re.compile(r"ssh-ed25519 [A-Za-z0-9+/]{68}( [!-~]{1,64})?")
-ORIGINS = ("setup_token", "login_token")
 SOURCES = ("device_flow", "token", "operator")
 """How a GitHub connection was made: the GitHub App's device flow, an existing token (KOR-25) or the operator's token
 stored as an organization's account (KOR-47); records written before carry no `source` and came from the device
@@ -377,14 +376,12 @@ def valid_cloudflare_pages(body: dict[str, Any]) -> bool:
 
 
 def _subscription(body: dict[str, Any]) -> bool:
-    keys = {"token", "email", "kind", *(("expires_at",) if "expires_at" in body else ())}
-    return (
-        set(body) == keys
-        and ("expires_at" not in body or _time(body["expires_at"]))
-        and _text(body["token"], PRINTABLE_RE)
-        and (body["email"] is None or is_email(body["email"]))
-        and body["kind"] in ORIGINS
-    )
+    """A body of `contracts/credentials/claude_subscription.json`, the primary record's like a further one's: a full
+    login, the owner's words for it and its own mailbox are as valid there as in the second program's record, so none
+    of them keeps `credentials list` or the rotation of `CK` from opening it."""
+    from agent_platform.subscriptions import contract_body  # noqa: PLC0415 - subscriptions imports this module
+
+    return contract_body(body)
 
 
 def valid_rules(value: object) -> bool:

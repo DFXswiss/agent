@@ -72,9 +72,9 @@ def seal(
 
 
 def primary_body(kind: str) -> dict[str, Any]:
-    """A body the tool accepts for the user's primary record of `kind`: that of `claude_subscription` holds a pasted
-    token (`ORIGINS`, 04-crypto.md), never the login a further record has."""
-    body = {"claude_subscription": SUBSCRIPTION}.get(kind) or body_of(kind)
+    """A login of the provider with its own mailbox, a name and a note, as the user's primary record of either kind may
+    hold them."""
+    body = {**body_of(kind), **body_of(kind, "own-mailbox"), "name": "Mine", "note": "for my sessions"}
     assert credentials.valid_body(kind, body)
     return body
 
@@ -131,6 +131,12 @@ def holders(hub: HubFake, epoch: int, devices: list[str]) -> None:
         ("claude_subscription", {**SUBSCRIPTION, "kind": "other"}, False),
         ("claude_subscription", {**SUBSCRIPTION, "email": "x"}, False),
         ("claude_subscription", {"token": "t", "kind": "setup_token"}, False),
+        ("claude_subscription", {**SUBSCRIPTION, "extra": 1}, False),
+        # a full login of a device, its record after a refused renewal, and the owner's words for it
+        ("claude_subscription", {**SUBSCRIPTION, "kind": "oauth_login", "refresh_token": "r"}, True),
+        ("claude_subscription", {"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}, True),
+        ("claude_subscription", {**SUBSCRIPTION, "name": "Mine", "note": "n", "mailbox": MAILBOX}, True),
+        ("claude_subscription", {**SUBSCRIPTION, "mailbox": {**MAILBOX, "imap_port": 0}}, False),
         # the second agent program's records under `CK` (the owner decision of 2026-12-14)
         ("openai_api_key", API_KEY, True),
         ("openai_api_key", {"key": "has space"}, False),
