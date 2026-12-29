@@ -212,7 +212,7 @@ describe('platform invitations', () => {
     cleanup();
     const empty = await orgWorld();
     inviter(empty, true);
-    empty.client.on('GET /v1/platform/invites', () => ({ invites: [] }));
+    empty.client.on('GET /v1/platform/invites', () => ({ invites: [], next_before: null, total: 0 }));
     mount(empty, all, '/platform/invites/all');
     expect(await screen.findByTestId('platform-invites.list.empty')).toBeVisible();
     expect(screen.queryByTestId('platform-invites.list.error')).toBeNull();

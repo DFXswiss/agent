@@ -307,24 +307,46 @@ describe('a hub list read page by page', () => {
     expect(result.current.paging).toMatchObject({ hasMore: true, failed: false, loading: false });
   });
 
-  it.each(['answered', 'failed'])('changes nothing by a further page %s after the page was left', async (end) => {
-    let settle: () => void = () => undefined;
+  it.each([
+    ['first', 'answered'],
+    ['first', 'failed'],
+    ['further', 'answered'],
+    ['further', 'failed'],
+  ])('sets no state by a %s page that %s after the page was left', async (page, end) => {
+    // The late answer comes once the test environment has no window, as in passkeys.test.tsx: a state update then reads
+    // `window.event` in React and fails outside of the test, so a missing guard is seen; the last render never shows it.
+    const waiting: (() => void)[] = [];
     const read = (before: string | null): Promise<ListPage<string>> =>
-      before === null
+      before === null && page === 'further'
         ? Promise.resolve({ rows: ['first'], nextBefore: 'second', truncated: false })
         : new Promise((resolve, reject) => {
-            settle = () =>
+            waiting.push(() =>
               end === 'answered'
-                ? resolve({ rows: ['second'], nextBefore: null, truncated: false })
-                : reject(new HubError('unavailable', 503));
+                ? resolve({ rows: ['late'], nextBefore: null, truncated: false })
+                : reject(new HubError('unavailable', 503)),
+            );
           });
     const { result, unmount } = renderHook(() => usePagedList(read, id, 0));
-    await waitFor(() => expect(result.current.rows).toEqual(['first']));
-    act(() => result.current.paging.loadMore());
-    expect(result.current.paging.loading).toBe(true);
+    if (page === 'further') {
+      await waitFor(() => expect(result.current.rows).toEqual(['first']));
+      act(() => result.current.paging.loadMore());
+    }
+    expect(waiting).toHaveLength(1);
     unmount();
-    await act(async () => settle());
-    expect(result.current).toMatchObject({ rows: ['first'], code: null });
-    expect(result.current.paging).toMatchObject({ hasMore: true, failed: false, loading: true });
+    const tick = globalThis.setTimeout;
+    const thrown: unknown[] = [];
+    const record = (reason: unknown) => thrown.push(reason);
+    process.on('unhandledRejection', record);
+    vi.stubGlobal('window', undefined);
+    try {
+      waiting[0]!();
+      // every step after the answer, then one more turn in which a rejection nobody handles is reported
+      await new Promise((resolve) => tick(resolve, 0));
+      await new Promise((resolve) => tick(resolve, 0));
+    } finally {
+      vi.unstubAllGlobals();
+      process.off('unhandledRejection', record);
+    }
+    expect(thrown).toEqual([]);
   });
 });
