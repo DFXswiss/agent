@@ -1544,9 +1544,9 @@ def test_an_older_success_as_the_last_word_never_leaves_the_check_pending(tmp_pa
     assert _of(github, SHA, "agent/unit")[-1] == ("error", reason)
 
 
-def test_a_pending_a_closed_pull_request_leaves_is_ended_by_another_one(tmp_path: Path) -> None:
-    """Review 2 of #4148: GitHub refused the `error` of 9, then took the `failure` of 7 that waited. 10 starts and
-    closes while its check runs. Its `pending` does not stay: 9 posts its `error`."""
+def test_an_error_the_waiting_failure_stopped_ends_a_later_pending(tmp_path: Path) -> None:
+    """Reviews 2 of #4148: GitHub refused the `error` of 9, then took the `failure` of 7 that waited. The `error` is
+    still owed, as on `develop`: refused until 10 posted its `pending` and closed, it ends that `pending`."""
     control, link, github, _clock, checks = _beside_a_ninth(tmp_path, "other")
     link.finish(checks[9], "error", reason="vm_lost", duration_ms=0, summary=None)
     github.fail["status"] = ["server_error"] * 100
@@ -1554,7 +1554,6 @@ def test_a_pending_a_closed_pull_request_leaves_is_ended_by_another_one(tmp_path
     _refused_failures(control, link, github, [checks[7]])
     github.fail["status"] = []
     asyncio.run(control.poll())
-    _tick(control, poll=False)
     assert _results(github) == ["failure"]
     link.pulls[10] = PR_OWNER
     github.open = [*github.open, Pull(10, SHA, "main")]
@@ -1564,6 +1563,7 @@ def test_a_pending_a_closed_pull_request_leaves_is_ended_by_another_one(tmp_path
     for _ in range(2):
         _tick(control)
     assert control.leftovers == []
+    assert _results(github) == ["failure", "error"]
     assert _of(github, SHA, "agent/unit")[-1] == ("error", "error (vm_lost)")
 
 

@@ -2356,8 +2356,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    When it goes that way or is dropped, the status of the other followed pull request is posted again, else the held last
    words, else `error` "superseded by a changed .agent/ci.json on the base" (not after a refusal for good or
    when it is the oldest beyond 200).
-   A pull request that closes posts no last word; where it leaves a `pending`, another followed pull request on the same
-   commit posts its own status of that context again, by the same rules.
+   An `error` of a followed pull request that the wait stopped is posted once GitHub took the `failure`.
    The link of a last word is the head's page, as for
    every status of a check.
    A check may not be named `ci` (`definition.RESERVED`).
