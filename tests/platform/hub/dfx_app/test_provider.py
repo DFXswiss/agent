@@ -798,6 +798,98 @@ def test_a_permission_taken_back_between_the_check_and_the_token_never_gives_the
     assert len(github.mints()) == minted  # the token within the grant is kept as before
 
 
+STATUS = f"/repos/DFXswiss/agent/statuses/{HEAD}"
+HUB_STATUS = {"state": "success", "context": "agent/hub"}
+
+
+@pytest.mark.parametrize("kept", [True, False])
+def test_a_client_made_before_a_revocation_never_gets_the_wider_token_again(
+    made: DfxAppProvider, github: GitHub, kept: bool
+) -> None:
+    """Security (Review 2 of #4187, finding 2): a client made while the installation granted `statuses: write` asks for
+    its token at every request (`ScopedClient._sent`). Once a verification confirmed that the organization took it
+    back, the client gets no token: neither the kept one (dropped by the verification) nor a new one, although GitHub's
+    exchange still answers with the old scope - nothing is minted and nothing is sent. Red at f3c694c5: the client
+    minted again and the provider kept and used the token without comparing it with the verified grant."""
+    client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    client.request("POST", STATUS, json=HUB_STATUS)
+    if not kept:
+        github.clock[0] += 3600  # the kept token is due for renewal, the verification is stale
+    github.installation["permissions"] = {**FULL, "statuses": "read"}  # the organization takes `statuses` back
+    made.verify()
+    minted, sent = len(github.mints()), len(github.requests())
+    with pytest.raises(DfxAppError) as raised:
+        client.request("POST", STATUS, json=HUB_STATUS)
+    assert (raised.value.code, raised.value.message) == ("permission_missing", "statuses")
+    assert (len(github.mints()), len(github.requests())) == (minted, sent)
+    assert not made.kept_keys()
+
+
+def test_a_refresh_inside_the_token_that_finds_a_downgrade_hands_out_nothing(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    """Security (Review 2 of #4187, finding 2): the client's grant was checked when it was made; at its next request
+    both its token and the verification are stale, and the refresh inside `_token` finds that the organization took
+    `statuses` back. No token is minted on the old check. Red at f3c694c5: the refresh dropped nothing to compare with
+    and the new token of the old scope was minted, kept and used."""
+    client = made.role("coordinator").client("status.hub", "DFXswiss/agent", tenant=TENANT)
+    github.clock[0] += VERIFY_SECONDS + 3600
+    github.installation["permissions"] = {**FULL, "statuses": "read"}
+    minted = len(github.mints())
+    with pytest.raises(DfxAppError) as raised:
+        client.request("POST", STATUS, json=HUB_STATUS)
+    assert raised.value.code == "permission_missing"
+    assert len(github.mints()) == minted
+    assert not github.requests()
+    assert made.status()["dfx_app"] == "verified"  # the refresh passed; only the token is refused
+
+
+def test_a_verification_that_confirms_a_downgrade_during_a_mint_keeps_no_wider_token(
+    made: DfxAppProvider, github: GitHub
+) -> None:
+    """Every order of minting and verification: a verification on another thread that confirms the downgrade while
+    GitHub mints waits for the mint (the provider's lock), then drops what was minted; the token minted before the
+    downgrade was confirmed is the last one handed out, and nothing of the wider scope is kept or minted again."""
+    made.verify()
+    revoking: list[threading.Thread] = []
+
+    def mint(body: dict[str, object], token: str) -> tuple[int, dict[str, object]]:
+        github.installation["permissions"] = {**FULL, "workflows": "read"}
+        revoking.append(threading.Thread(target=made.verify))
+        revoking[0].start()
+        github.mint = None
+        return github._token(body)
+
+    github.mint = mint
+    try:
+        made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    finally:
+        for thread in revoking:
+            thread.join(10)
+    assert not [key for key in made.kept_keys() if ("workflows", "write") in key.permissions]
+    minted = len(github.mints())
+    with pytest.raises(DfxAppError) as raised:
+        made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    assert raised.value.code == "permission_missing"
+    assert len(github.mints()) == minted
+    made.writer_token("merge", "DFXswiss/agent", tenant=TENANT)  # within the grant: handed out
+
+
+def test_an_older_answer_that_arrives_late_never_widens_a_confirmed_downgrade(made: DfxAppProvider) -> None:
+    """An unclear order never widens anything: GitHub's answer to a question asked before the one whose answer is kept
+    (two checks at once) does not replace it, whichever arrives last."""
+    made.verify()
+    made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    older, newer = made._asked(), made._asked()
+    made._confirm(INSTALLATION, {**FULL, "workflows": "read"}, newer)
+    made._confirm(INSTALLATION, dict(FULL), older)  # the wider answer of the earlier question comes last
+    with pytest.raises(DfxAppError) as raised:
+        made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+    assert raised.value.code == "permission_missing"
+    made._confirm(INSTALLATION, dict(FULL), made._asked())  # a newer confirmation of the grant brings it back
+    made.writer_token("merge.workflows", "DFXswiss/agent", tenant=TENANT)
+
+
 def test_a_refusal_ends_ready_until_a_verification_passes_again(made: DfxAppProvider, github: GitHub) -> None:
     assert not made.ready()
     made.verify()

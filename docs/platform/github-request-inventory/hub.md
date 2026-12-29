@@ -361,6 +361,7 @@ Notes:
     H-66 changes no file and always asks for WRITE.
     The hourly formulas (section 5) count calls: a call answered `401` drops its token and sends once more (`github_writer._call`), so every call is at most 2 sends.
     Each look of an enqueued request, at most once per `RECHECK_SECONDS` 60, sends H-62 once and then H-63 at most once (`executor._look`), so up to 120 calls of the two per hour for one enqueued request.
+    A merge attempt that is a retry reads up to four times: H-62 before the retry (`merged_at`), H-63 before its enqueue (`_enqueue`) and to settle it (`_settled`), and H-62 after a refusal; a first attempt reads at least once.
     A dequeue GitHub does not confirm keeps the request in the queue and is tried again at its next look, at most once per `RECHECK_SECONDS` 60; each attempt sends H-63 once, H-66 once, H-63 once more after an error, and H-62 after a confirmed one, so at most 3 reads of H-62 and H-63.
     `AppWriter` has no rate guard and only maps GitHub's rate-limit answers to `unclear` or `rate_limited`.
 11. Since #2801 (2026-12-26) the hub's start sets `live.WRITER` to the full writer `prflow.full_writer` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the one App of DFX Agent is configured.
@@ -556,7 +557,7 @@ Amended on 2026-12-26 (#3054): also the files of its pull are no longer read aga
 | H-42 | Once per new baseline blob SHA |
 | H-57 to H-60 | ≤ 120 passes per hour × ≤ 5 tasks × (2 per run head + 1; 3 for the scope) |
 | H-61 | 120 per hour × open release pulls |
-| H-62, H-63 | 120 per hour × enqueued requests + 1 to 3 per merge attempt + ≤ 3 per dequeue attempt, × ≤ 2 sends (note 10) |
+| H-62, H-63 | 120 per hour × enqueued requests + 1 to 4 per merge attempt + ≤ 3 per dequeue attempt, × ≤ 2 sends (note 10) |
 | H-64, H-65 | ≤ 3 attempts per merge request × ≤ 2 each (one more after a refusal naming `workflows`) × ≤ 2 sends (note 10) |
 | H-66 | One per dequeue attempt, ≤ 60 per hour per stopped enqueued request until it is out of the queue, × ≤ 2 sends (note 10) |
 | H-71, H-73, H-75 to H-77, H-82 | One per intent, workflow file or run; ≤ 100 intents per pass of 30 s (note 11) |

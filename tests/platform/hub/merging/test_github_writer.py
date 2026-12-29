@@ -15,7 +15,15 @@ import pytest
 
 from agent_hub.config import ConfigError, load_config
 from agent_hub.github_budgets import hub_meter
-from agent_hub.merging.github_writer import READ, WORKFLOWS, WRITE, AppWriter, WriterError, workflows_refusal
+from agent_hub.merging.github_writer import (
+    READ,
+    WORKFLOWS,
+    WRITE,
+    AppWriter,
+    WriterError,
+    enqueue_refused_for_workflows,
+    workflows_refusal,
+)
 from agent_hub.merging.policy import WORKFLOWS_REFUSED, Pinned, TokenUnavailable
 from tests.platform.hub.conftest import hub_environ
 
@@ -844,6 +852,8 @@ def test_a_quoted_or_embedded_refusal_never_asks_for_the_larger_token(message: s
 
 
 REFUSAL_ITEM = {"type": "FORBIDDEN", "path": ["enqueuePullRequest"], "message": WORKFLOW_WORDS}
+MALFORMED: tuple[Any, ...] = ({}, False, 0, [], "")
+"""Values of `enqueuePullRequest` that are neither absent nor null: malformed enqueue data (Review 2 of #4187)."""
 
 
 @pytest.mark.parametrize(
@@ -855,6 +865,8 @@ REFUSAL_ITEM = {"type": "FORBIDDEN", "path": ["enqueuePullRequest"], "message": 
         ({"data": {"enqueuePullRequest": {"mergeQueueEntry": None}}, "errors": [REFUSAL_ITEM]}, False),
         ({"data": {"enqueuePullRequest": None, "other": {"id": "x"}}, "errors": [REFUSAL_ITEM]}, False),
         ({"data": "enqueued", "errors": [REFUSAL_ITEM]}, False),
+        # malformed enqueue data (Review 2 of #4187, finding 1): only an absent field or null is no enqueue data
+        *(({"data": {"enqueuePullRequest": value}, "errors": [REFUSAL_ITEM]}, False) for value in MALFORMED),
         # partial: the refusal and another error
         ({"errors": [REFUSAL_ITEM, {"type": "UNPROCESSABLE", "message": "Pull request is in clean status"}]}, False),
         # malformed: an item that is no object, or a message that is no string
@@ -879,6 +891,27 @@ def test_an_enqueue_answer_that_is_no_unambiguous_refusal_is_never_written_again
     assert len(enqueues(github)) == 1
     assert reads(github) == 2
     assert dict(WORKFLOWS) not in [scope for _repo, scope in tokens.asked]
+
+
+@pytest.mark.parametrize(
+    ("data", "refused"),
+    [
+        ({"absent": True}, True),
+        (None, True),
+        ({}, True),
+        ({"enqueuePullRequest": None}, True),
+        *(({"enqueuePullRequest": value}, False) for value in (*MALFORMED, {"mergeQueueEntry": None})),
+    ],
+)
+def test_only_an_absent_or_null_enqueue_field_is_no_enqueue_data(data: Any, refused: bool) -> None:
+    """Security (Review 2 of #4187, finding 1): beside GitHub's exact refusal, only an absent `data`, a null one, an
+    absent `enqueuePullRequest` or a null one is no enqueue data; every other value of the field is malformed data,
+    so the answer is unclear and never leads to `merge.workflows`. Red at f3c694c5 for `{}`, `false`, `0`, `[]`, `""`:
+    the truthiness check took them for no data."""
+    answer: dict[str, Any] = {"errors": [REFUSAL_ITEM]}
+    if data != {"absent": True}:
+        answer["data"] = data
+    assert enqueue_refused_for_workflows(answer) is refused
 
 
 class WithoutWorkflows(Tokens):

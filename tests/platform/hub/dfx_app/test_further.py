@@ -57,6 +57,7 @@ QUERY = (
     " { rateLimit { remaining resetAt } repository(owner: $owner, name: $name) { id } }"
 )
 READ = {"metadata": "read"}
+HUB_STATUS = {"state": "success", "context": "agent/hub"}
 
 
 def _account(chosen: Binding, login: str, mark: str, *repos: str) -> Second:
@@ -80,7 +81,8 @@ class World:
     third: Second = field(default_factory=lambda: _account(THIRD, "third-org", "ghs_third", "site"))
     named: tuple[Binding, ...] = (GIFTS,)
     failing: list[str] = field(default_factory=list)
-    """`database`: the list cannot be read; `gifts`: GitHub does not answer for the further installation."""
+    """`database`: the list cannot be read; `gifts`: GitHub does not answer for the further installation; `listing`: the
+    listing of its repositories times out, after GitHub answered for the installation itself."""
 
     def further(self, org_id: str, app_id: int) -> tuple[Binding, ...]:
         if "database" in self.failing:
@@ -94,6 +96,9 @@ class World:
             if of_app or double.mark in authorization:
                 if double is self.gifts and "gifts" in self.failing:
                     raise httpx.ConnectError("down")
+                listing = request.url.path == "/installation/repositories"
+                if double is self.gifts and listing and "listing" in self.failing:
+                    raise httpx.ReadTimeout("slow")
                 return double.handler(request)
         return self.own.handler(request)
 
@@ -547,6 +552,37 @@ def test_no_answer_keeps_it_until_its_verification_is_stale(world: World, key: r
     world.failing.clear()
     made.verify_further()
     assert _rest(reader, GIFT).data == {}
+
+
+@pytest.mark.parametrize("made_before", [False, True])
+def test_a_downgrade_github_confirmed_holds_when_the_listing_then_times_out(
+    world: World, key: rsa.RSAPrivateKey, made_before: bool
+) -> None:
+    """Security (Review 2 of #4187, finding 3): GitHub confirms that the further installation no longer grants
+    `contents: write`, then the listing of its repositories times out. The check has no definite result, so the last
+    verification of the installation stays (`TRANSIENT`), but the downgrade GitHub confirmed takes effect at once: the
+    kept wider token is dropped, neither the merge writer nor a client made before gets one, nothing is minted, and
+    every token within the grant is still handed out. Red at f3c694c5: the transient path threw the downgrade away and
+    the wider kept token went on being handed out, and the client made before minted one of the old scope."""
+    made = _verified(world, key)
+    made.writer_token("merge", GIFT, tenant=TENANT)
+    client = made.role("coordinator").client("status.hub", GIFT, tenant=TENANT)
+    world.gifts.installation["permissions"].update(contents="read", statuses="read")
+    world.failing.append("listing")
+    assert made.verify_further() == {GIFTS.installation_id: "timeout"}
+    wider = [found for found in made.kept_keys() if ("contents", "write") in found.permissions]
+    assert not wider
+    minted = len(world.gifts.mints())
+    with pytest.raises(DfxAppError) as raised:
+        made.writer_token("merge", GIFT, tenant=TENANT)
+    assert (raised.value.code, raised.value.message) == ("permission_missing", "contents")
+    if made_before:  # a client of `statuses: write` made before the downgrade
+        with pytest.raises(DfxAppError) as raised:
+            client.request("POST", f"/repos/{GIFT}/statuses/{'a' * 40}", json=HUB_STATUS)
+        assert (raised.value.code, raised.value.message) == ("permission_missing", "statuses")
+    assert len(world.gifts.mints()) == minted
+    assert _rest(_reader(world, made), GIFT).data == {}  # `pulls.read` lies within the grant
+    _own_works(world, made)
 
 
 @pytest.mark.parametrize("failing", ["gifts", "database", "repositories"])

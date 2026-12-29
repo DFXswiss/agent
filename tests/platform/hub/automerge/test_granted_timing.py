@@ -4,11 +4,13 @@ also the first cold one after the seed, on a real PostgreSQL, over the volume of
 test (`test_hubdecide_timing.py`: 50 repositories with 1,000 open pull requests each and about 303,000 task links), with
 an auto-merge state for every link, every 50th of them waiting `refused` (about 6,000, far more than ever wait at once),
 the hub's refused request of each, half of them for the missing permission, 100,000 merged requests of the past, and
-20,000 refusals for the missing permission decided before (no link waits with their facts) between them, and 5,000 of
-an account with none waiting: sparse pages (Review 2 of #4101, finding 5).
+20,000 refusals for the missing permission decided before (no link waits with their facts), and 5,000 of an account
+with none waiting: sparse pages (Review 2 of #4101, finding 5). The seed is the same at every run: the decided
+refusals have fixed keys after every waiting one in the order of the index (`AFTER_WAITING`, Review 2 of #4187).
 
-Timed around the hub's own call: the statement that changes `PER_STATEMENT` states, rolled back each time so every call
-finds as many; the statement for an account without a refusal; the statement of a page of decided refusals; and then
+Timed around the hub's own call: the statement that changes exactly `PER_STATEMENT` states, rolled back each time so
+every call finds as many; the statement for an account without a refusal; the statement of a page of refusals of
+another account; the statement of a page of decided refusals; and then
 the job's real runs (`granted.decide_again`), each statement of them timed until no refusal is left: of the seed's
 account and of the account with only decided refusals, each statement reading at most `PER_STATEMENT` rows of the
 partial index, whatever account they belong to. No
@@ -51,21 +53,27 @@ with their facts any more), between the waiting ones of the account in the order
 SPARSE = 5_000
 """Such decided refusals of an account without one that still waits (`sparse/...`): every page of its run is sparse,
 the last one too (Review 2 of #4101, finding 5)."""
+AFTER_WAITING = "auto-zz-"
+"""The start of the keys of the decided refusals: after every key of a waiting one (`auto-` and a UUID in lower-case
+hexadecimal) in the order of the partial index, in any collation, so the seed is the same at every run and the first
+page of the index is `PER_STATEMENT` waiting refusals of the seed's account, each changed by the one statement (Review 2
+of #4187)."""
 DECIDED_STATES = f"""
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
   state, reason, created_at, updated_at, ended_at)
 SELECT gen_random_uuid(), %(org)s, %(wg)s, 'dfxswiss/repo-' || (g %% 50), 2000000 + g, 'develop', repeat('a', 40),
-  'hub', 'auto_merge', 'auto-' || gen_random_uuid()::text, 'refused', %(reason)s, %(earlier)s, %(earlier)s,
-  %(earlier)s
+  'hub', 'auto_merge', '{AFTER_WAITING}decided-' || lpad(g::text, 6, '0'), 'refused', %(reason)s, %(earlier)s,
+  %(earlier)s, %(earlier)s
 FROM generate_series(1, {DECIDED}) g;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
   state, reason, created_at, updated_at, ended_at)
 SELECT gen_random_uuid(), %(org)s, %(wg)s, 'sparse/repo-' || (g %% 50), 3000000 + g, 'develop', repeat('a', 40),
-  'hub', 'auto_merge', 'auto-' || gen_random_uuid()::text, 'refused', %(reason)s, %(earlier)s, %(earlier)s,
-  %(earlier)s
+  'hub', 'auto_merge', '{AFTER_WAITING}sparse-' || lpad(g::text, 6, '0'), 'refused', %(reason)s, %(earlier)s,
+  %(earlier)s, %(earlier)s
 FROM generate_series(1, {SPARSE}) g
 """
-"""The decided refusals: of the seed's account between its waiting ones, and of an account with none waiting."""
+"""The decided refusals, of the seed's account and of an account with none waiting, with fixed keys that come after
+every waiting one in the order of the index (`AFTER_WAITING`)."""
 STATES = f"""
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, idempotency_key,
   state, merge_sha, created_at, updated_at, ended_at)
@@ -172,19 +180,25 @@ def test_the_statement_of_a_new_grant_stays_below_100_ms(
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
 
-        def changed(accounts: list[str]) -> int:
+        def changed(accounts: list[str], after: dict[str, Any] | None = None) -> int:
             with connection.transaction(force_rollback=True):
-                return granted.step(connection, {**asked, "accounts": accounts}, None).changed
+                return granted.step(connection, {**asked, "accounts": accounts}, after).changed
 
+        decided = {"after_wg": wg, "after_key": AFTER_WAITING}  # the pages of the refusals decided before
         started = time.perf_counter()
-        assert 0 < changed(["dfxswiss"]) <= granted.PER_STATEMENT  # the first, cold call
+        # the first, cold call: the first page holds only waiting refusals, so it changes `PER_STATEMENT` states
+        assert changed(["dfxswiss"]) == granted.PER_STATEMENT
         measured["the first call after the seed"] = [time.perf_counter() - started]
-        page = f"the first page of {lacking:,} waiting and {DECIDED:,} decided refusals"
+        page = f"{granted.PER_STATEMENT} states changed in one statement, of {lacking:,} waiting refusals"
         measured[page] = timed(lambda: changed(["dfxswiss"]))
         assert changed(["nobody"]) == 0
         measured["an account without a refusal"] = timed(lambda: changed(["nobody"]))
         assert changed(["sparse"]) == 0
-        measured[f"a page of {granted.PER_STATEMENT} refusals decided before"] = timed(lambda: changed(["sparse"]))
+        measured[f"a page of {granted.PER_STATEMENT} refusals of another account"] = timed(lambda: changed(["sparse"]))
+        assert changed(["dfxswiss"], decided) == 0
+        measured[f"a page of {granted.PER_STATEMENT} refusals decided before"] = timed(
+            lambda: changed(["dfxswiss"], decided)
+        )
         run, total, probed = run_of(connection, asked, ["dfxswiss"])
         measured[f"the job's run, {len(run)} statements"] = run
         # every refusal for the missing permission probed once: the decided ones and those of other accounts too

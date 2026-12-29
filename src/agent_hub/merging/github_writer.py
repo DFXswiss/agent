@@ -541,16 +541,20 @@ def workflows_refusal(message: object) -> bool:
 def enqueue_refused_for_workflows(done: Mapping[str, Any]) -> bool:
     """Whether GitHub's answer to the enqueue mutation is unambiguously its refusal for the missing permission
     `workflows` (`AppWriter._send`): a non-empty list of errors each of which is such a refusal
-    (`workflows_refusal`), and no enqueue data beside them (`data` absent, null or `enqueuePullRequest` null). An answer
-    that mixes this refusal with another error, an item that is no object, or one that also carries a queue entry or
-    any other data is unclear: it never leads to the one write more with `WORKFLOWS`."""
+    (`workflows_refusal`), and no enqueue data beside them (`data` absent or null, or `enqueuePullRequest` absent or
+    null). An answer that mixes this refusal with another error, an item that is no object, or one that also carries a
+    queue entry, any other data or a malformed `enqueuePullRequest` (`{}`, `false`, `0`, `[]`, `""`) is unclear: it
+    never leads to the one write more with `WORKFLOWS`."""
     errors = done.get("errors")
     if not isinstance(errors, list) or not errors:
         return False
     if not all(isinstance(item, dict) and workflows_refusal(item.get("message")) for item in errors):
         return False
     data = done.get("data")
-    return data is None or (isinstance(data, dict) and set(data) <= {"enqueuePullRequest"} and not any(data.values()))
+    # only an absent field or an explicit null is no enqueue data: `{}`, `false`, `0`, `[]` or `""` is malformed data
+    if data is None:
+        return True
+    return isinstance(data, dict) and set(data) <= {"enqueuePullRequest"} and data.get("enqueuePullRequest") is None
 
 
 def _rate_limited(answer: httpx.Response) -> bool:

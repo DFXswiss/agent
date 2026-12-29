@@ -448,9 +448,9 @@ def test_a_link_merging_for_longer_than_the_hub_takes_ends_the_wait(checkpoints:
     ended(checkpoints, policy.WORKFLOWS_REFUSED, at(checkpoints, 1))  # the hub never takes it over
     limit = verify_jobs.PENDING_FOR / MINUTE
     assert verified(checkpoints, None, "write", at(checkpoints, 2)) == []
-    assert verify_jobs._PENDING == {ACCOUNT: at(checkpoints, 2)}
+    assert {ACCOUNT: at(checkpoints, 2)} == verify_jobs._PENDING
     assert verified(checkpoints, "write", "write", at(checkpoints, 1 + limit)) == []  # within the wait: kept
-    assert verify_jobs._PENDING == {ACCOUNT: at(checkpoints, 2)}
+    assert {ACCOUNT: at(checkpoints, 2)} == verify_jobs._PENDING
     assert verified(checkpoints, "write", "write", at(checkpoints, 2 + limit)) == []  # the wait ends
     assert verify_jobs._PENDING == {}
     assert state_of(checkpoints)[0] == "merging"
