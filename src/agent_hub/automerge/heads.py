@@ -35,12 +35,24 @@ A row is decided at once: after the commit the hub has auto-merge decide the pul
 (`decide_again`, `hubdecide.again`), without a person or a device.
 
 The boundaries are measured against the default branch as it was at the push, so the device also names the head of
-the default branch its walk passed over (`base_sha`). The hub keeps the line of the default branch from GitHub's push
-deliveries (`default_pushed`, table `hub.core_default_head`): a forced push, a deleted branch, a lost or late delivery
-and the first push after the default branch changed begin a new line. `hub.core_head_chain` counts a row only while
-its `base_sha` lies on the current line, so a rewind or a new default branch ends every proof measured against the old
-one, also one whose report arrives after the rewrite (the row's time decides nothing), and the owner's task's next
-push proves the head anew. A row without `base_sha` proves nothing.
+the default branch its walk passed over (`base_sha`). The hub keeps the line of the default branch (table
+`hub.core_default_head`) by one rule: a line continues only with a delivered push that starts exactly at its kept head
+while nothing puts the order in doubt (`default_pushed`); everything else ends it - a forced push, a deleted branch, a
+delivery out of order, a delayed or repeated delivery of an older push, a delivery GitHub lists and the hub never
+stored (`hub.gh_delivery_gap`), a default branch switched away and back - and a new line begins only from a head the
+hub's background read confirmed after the newest row (`confirm_default`). `hub.core_head_chain` counts a row only
+while its `base_sha` lies on the current line (`hub.core_default_line`), so a rewind or a new default branch ends every
+proof measured against the old one, also one whose report arrives after the rewrite (the row's time decides nothing),
+and the owner's task's next push proves the head anew. In doubt no proof counts: the pull request falls back to the
+workgroup's rules. A row without `base_sha` proves nothing.
+
+The doubt ends by itself: an ordinary push keeps the line at once; after a forced push or a delivery out of order the
+read the push of a listed default branch queues (`agent_hub.pulls.handoff`, seconds later) finds the delivered head and
+begins the line again; after a lost delivery and for a newly listed repository the next reads of the repository
+(`reconcile_seconds`, at most two) do. The confirmation is never older than the doubt it settles: the read keeps the ID
+of the newest row before it asks GitHub (`newest`), and confirms only while that row is still the newest under the
+repository's lock (`_LOCK`), which every delivery holds until its transaction ends; a delivery that arrives later
+continues the read's line only with a push GitHub made after the read began (`READ_MARGIN_S`).
 
 A member's modified runner can name any branch or boundaries in `written`: the row stays under that member's task,
 so naming the owner's branch only adds a write of somebody else there, which fails closed.
@@ -58,6 +70,7 @@ update), so the head they make reaches the hub with the push that publishes it.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -76,22 +89,59 @@ _HEAD = (
     " boundaries, base_sha, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
     " ON CONFLICT (operation_id) DO NOTHING"
 )
+_DEFAULT_BRANCH = "SELECT default_branch FROM hub.core_repo WHERE id = %s"
+"""The branch the hub keeps as the repository's default one (the reader's `store.write_repo`), by the primary key."""
+_LOCK = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended('core_default_head:' || %s::text, 0))"
+"""One writer of a repository's line at a time, until its transaction ends: the deliveries of one repository arrive in
+parallel, and the read's confirmation must see every delivery the hub kept before it (`confirm_default`)."""
+_NEWEST = "SELECT id, branch, sha, line, stamp FROM hub.core_default_head WHERE repo_id = %s ORDER BY id DESC LIMIT 1"
+"""The repository's newest row, by the index `core_default_head_newest`."""
 _DEFAULT_HEAD = (
-    "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)"
-    " SELECT n.id, r.org_id, r.id, %(branch)s, %(after)s,"
-    " CASE WHEN %(plain)s AND c.sha = %(before)s AND c.branch = %(branch)s THEN c.line ELSE n.id END, %(now)s"
-    " FROM hub.core_repo r LEFT JOIN LATERAL (SELECT d.branch, d.sha, d.line FROM hub.core_default_head d"
-    " WHERE d.repo_id = r.id ORDER BY d.id DESC LIMIT 1) c ON true"
-    " CROSS JOIN LATERAL (SELECT nextval('hub.core_default_head_id_seq') AS id) n"
-    " WHERE r.id = %(repo)s AND r.default_branch = %(branch)s"
-    " AND (NOT %(plain)s OR c.branch IS DISTINCT FROM %(branch)s OR c.sha IS DISTINCT FROM %(after)s)"
+    "INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, at)"
+    " SELECT n.id, r.org_id, r.id, %(branch)s, %(sha)s, CASE WHEN %(begins)s THEN n.id ELSE %(line)s END,"
+    " %(read)s, %(stamp)s, %(at)s FROM hub.core_repo r"
+    " CROSS JOIN LATERAL (SELECT nextval('hub.core_default_head_id_seq') AS id) n WHERE r.id = %(repo)s"
 )
-"""One row per delivered push to the repository's default branch (`default_pushed`, hub migration
-`20261229160000_core_default_head`): the head it left and its `line`, the ID of the row that began the run of pushes
-that were not forced and each started where the one before ended (as `hub.core_branch.linear_since` keeps it by
-time). Any other push - forced, a deleted branch, one after a lost delivery or out of order, the first one, the first
-one after GitHub's default branch changed - begins a new line with its own ID. The order is the IDs, never a clock. A
-second hook's copy of the newest push adds nothing; an ID the sequence gave a row that is not written is only a gap."""
+"""A row of the line of the repository's default branch (hub migrations `20261229160000_core_default_head` and
+`20261229214500_core_default_head_confirmed`): the head, its `line` (null: the doubt; its own ID: a read began
+it), whether the hub's read wrote it, and the newest time of a push the line knows (`stamp`). The order is the IDs,
+under `_LOCK`; an ID the sequence gave a row that is not written is only a gap."""
+_LINE = "SELECT hub.core_default_line(%s)"
+"""The current line of the repository (hub migration `20261229214500_core_default_head_confirmed`), null in doubt."""
+READ_MARGIN_S = 10
+"""How many seconds a read's time counts ahead of the hub's clock as the newest push time its line knows (`stamp`): a
+push GitHub made before the read started cannot continue the line the read began, even with GitHub's clock a little
+ahead of the hub's; an ordinary push within the margin only ends the line until the read its delivery queues."""
+
+
+@dataclass(frozen=True)
+class Newest:
+    """The repository's newest row of `hub.core_default_head` (`_NEWEST`)."""
+
+    id: int
+    branch: str
+    sha: str | None
+    line: int | None
+    stamp: int | None
+
+
+def lock(connection: Connection, repo: UUID) -> None:
+    """Take the lock of the repository's line until the transaction ends (`_LOCK`). The reader takes it first in the
+    transaction that writes its read, before the rows of the repository and its branches, in the order the hand-off of
+    a push takes them (the lock, then `hub.core_branch`), so neither waits for the other in a circle."""
+    connection.execute(_LOCK, (repo,))
+
+
+def newest(connection: Connection, repo: UUID) -> Newest | None:
+    """The repository's newest row of the default branch's line; None without one. The reader keeps its ID before it
+    asks GitHub (`confirm_default`, `mark`)."""
+    found = connection.execute(_NEWEST, (repo,)).fetchone()
+    return None if found is None else Newest(*found)
+
+
+def _later(*stamps: int | None) -> int | None:
+    kept = [stamp for stamp in stamps if stamp is not None]
+    return max(kept) if kept else None
 
 
 def before(written: Any) -> tuple[str | None, bool]:
@@ -135,15 +185,96 @@ def default_pushed(
     before: str | None,
     after: str | None,
     forced: object,
+    pushed: int | None,
     now: datetime,
 ) -> None:
     """Keep a delivered push to a branch of the listed core repository `repo` when it is the repository's default
     branch (`_DEFAULT_HEAD`; `agent_hub.pulls.handoff`, in the delivery's transaction): the line of default branch
-    heads a proof's `base_sha` must lie on (`hub.core_head_chain`). `plain` as `hub.core_branch.linear_since`: `forced`
-    exactly false and a head left."""
+    heads a proof's `base_sha` must lie on (`hub.core_head_chain`). `pushed` is GitHub's time of the push
+    (`repository.pushed_at`, epoch seconds), None when the delivery names none.
+
+    The push continues the line only when it is plain (`forced` exactly false and a head left), starts exactly at the
+    head of the newest row, that row lies on a line of the same branch, and `pushed` is not older than the newest push
+    time the line knows (`stamp`). Every other push - forced, a deleted branch, one out of order, a delayed or repeated
+    delivery of an older push, the first one after the default branch changed - adds a row in doubt (`line` null),
+    which no proof counts and no delivery continues: only the hub's read begins a line again (`confirm_default`). A
+    second hook's copy of the newest push adds nothing."""
+    found = connection.execute(_DEFAULT_BRANCH, (repo,)).fetchone()
+    if found is None or found[0] != branch:
+        return
+    connection.execute(_LOCK, (repo,))
+    kept = newest(connection, repo)
     plain = forced is False and after is not None
-    values = {"repo": repo, "branch": branch, "before": before, "after": after, "plain": plain, "now": now}
+    if plain and kept is not None and kept.branch == branch and kept.sha == after:
+        return
+    goes_on = (
+        plain
+        and kept is not None
+        and kept.line is not None
+        and kept.branch == branch
+        and kept.sha == before
+        and pushed is not None
+        and (kept.stamp is None or pushed >= kept.stamp)
+    )
+    values = {
+        "repo": repo,
+        "branch": branch,
+        "sha": after,
+        "begins": False,
+        "line": kept.line if goes_on and kept is not None else None,
+        "read": False,
+        "stamp": _later(kept.stamp if kept is not None else None, pushed),
+        "at": now,
+    }
     connection.execute(_DEFAULT_HEAD, values)
+
+
+def confirm_default(
+    connection: Connection,
+    repo: UUID,
+    *,
+    branch: str | None,
+    tip: str | None,
+    mark: int | None,
+    started: datetime,
+) -> bool:
+    """What the hub's background read of the repository found of its default branch (`agent_hub.pulls.reader`, in
+    the transaction that writes the read): `branch` the default branch GitHub named, `tip` its head when it is a listed
+    branch the read asked for (None: not asked), `mark` the ID of the repository's newest row before the read asked
+    GitHub (`newest`), `started` the time before that.
+
+    Nothing while the current line holds (`hub.core_default_line`). Otherwise, when no delivery came in after `mark`:
+    a read that found the very head the newest row names on the same branch begins a line there (two observations
+    agree, the read's one newer than every row); a read that found another head adds a row in doubt with it, which
+    the next read confirms. The read's row takes `started` plus `READ_MARGIN_S` as the newest push time its line knows,
+    so a delayed delivery of a push made before the read never continues it. A read that names another default branch
+    than the newest row always ends the line: a branch switched away and back again is in doubt. True when the read
+    began a line: the caller has auto-merge decide the repository's pull requests again after the commit
+    (`decide_again`)."""
+    if branch is None:
+        return False
+    connection.execute(_LOCK, (repo,))
+    kept = newest(connection, repo)
+    if kept is not None and kept.branch == branch:
+        line = connection.execute(_LINE, (repo,)).fetchone()
+        if line is not None and line[0] is not None:
+            return False
+    switched = kept is not None and kept.branch != branch
+    if not switched and (tip is None or (kept.id if kept is not None else None) != mark):
+        return False  # nothing asked, or a delivery came in while GitHub answered: the next read decides
+    agree = not switched and kept is not None and kept.id == mark and kept.sha == tip and tip is not None
+    values = {
+        "repo": repo,
+        "branch": branch,
+        "sha": tip,
+        "begins": agree,
+        "line": None,
+        "read": True,
+        "stamp": _later(kept.stamp if kept is not None else None, int(started.timestamp()) + READ_MARGIN_S),
+        "at": started,
+    }
+    connection.execute(_DEFAULT_HEAD, values)
+    return agree
 
 
 def decide_again(repo: UUID) -> None:

@@ -15,7 +15,8 @@ requests of the hub's own pass on 1,000 heads:
 - the setting's statements (`owners.answer` of 100 rows, and a save in a transaction that is rolled back);
 - with `PUSHES` published heads on the branch of every finished pull request, one of them its present head (`HEADS`,
   ADR-695 addendum of 2026-12-29), all of the above with `owners.HEAD_OWN` in them, and by themselves `owners.holds`,
-  `merging.requests.owner_hold` and `heads.published` (`heads_of`);
+  `merging.requests.owner_hold`, `heads.published`, and the line of the default branch: `heads.default_pushed` of a
+  push in doubt and of one that goes on, `heads.newest` and `heads.confirm_default` (Review 2 of #4414, `heads_of`);
 - the hub's own selections of finished pull requests that ask `owners.ADMIN_OR_OWNER`, `hubdecide._FINISHED_PULLS` and
   with the switch `hub_self_merge` `_REVIEWED_ONCE` under a rule for admins' pull requests, each statement by itself
   with the parameters of the hub's call `hubdecide._candidates`, also with no creating task, so `owners.HEAD_OWN` is
@@ -102,6 +103,8 @@ PUSHES = 10
 """The published heads of each finished pull request's branch (`hub.core_head_write`), one of them its current head."""
 DEFAULT_PUSHES = 1000
 """The delivered pushes of each repository's default branch on its current line (`hub.core_default_head`)."""
+STAMP = 1_700_000_000
+"""GitHub's time of the seed's first push of each default branch (`stamp`, epoch seconds); each later one a second on."""
 HEADS = f"""
 INSERT INTO hub.core_head_write (operation_id, org_id, task_id, repo_id, branch, head_sha, before_sha, created,
   boundaries, base_sha, at)
@@ -113,9 +116,10 @@ SELECT {V7}, p.org_id, (SELECT ct.task_id FROM hub.core_pull_task ct WHERE ct.re
   repeat('b', 40), %(now)s - make_interval(mins => a)
 FROM hub.core_pull p CROSS JOIN generate_series(1, {PUSHES}) a WHERE p.org_id = %(org)s AND p.number %% 4 = 0;
 UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %(org)s;
-INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, at)
-SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo), %(now)s FROM (
-  SELECT nextval('hub.core_default_head_id_seq') AS id, r.org_id AS org, r.id AS repo,
+INSERT INTO hub.core_default_head (id, org_id, repo_id, branch, sha, line, read, stamp, at)
+SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.repo),
+  s.id = min(s.id) OVER (PARTITION BY s.repo), {STAMP} + s.g, %(now)s FROM (
+  SELECT nextval('hub.core_default_head_id_seq') AS id, r.org_id AS org, r.id AS repo, g,
     CASE WHEN g = 1 THEN repeat('b', 40) ELSE md5(r.id::text || '-' || g) || repeat('0', 8) END AS sha
   FROM hub.core_repo r CROSS JOIN generate_series(1, {DEFAULT_PUSHES}) g WHERE r.org_id = %(org)s
 ) s
@@ -123,7 +127,8 @@ SELECT s.id, s.org, s.repo, 'develop', s.sha, min(s.id) OVER (PARTITION BY s.rep
 """The heads the owners' tasks published (ADR-695, addendum of 2026-12-29): `PUSHES` on the branch of every finished
 pull request, the first of them created the branch, each further one names the head before it, the last is its present
 head, which the way back proves to be the owner's (`owners.HEAD_OWN`, `hub.core_head_chain`); each measured against a
-head of its repository's default branch `develop`, whose current line holds `DEFAULT_PUSHES` delivered pushes."""
+head of its repository's default branch `develop`, whose current line, begun by the hub's read (Review 2 of #4414),
+holds `DEFAULT_PUSHES` delivered pushes."""
 OWNED_TABLES = (
     "hub.org_merge_owner",
     "hub.org_member",
@@ -148,6 +153,8 @@ WORKS = (
     ("requests.owner_hold", "merge_owners.owner_hold"),
     ("heads.published", "merge_owners.heads_published"),
     ("heads.default_pushed", "merge_owners.default_pushed"),
+    ("heads.newest", "merge_owners.default_pushed"),
+    ("heads.confirm_default", "merge_owners.default_pushed"),
     ("hubdecide._FINISHED_PULLS", "merge_owners.finished_pulls"),
     ("hubdecide._REVIEWED_ONCE", "merge_owners.reviewed_once"),
     ("decide.row_statement", "merge_owners.decide_row"),
@@ -234,11 +241,36 @@ def heads_of(
 
     measured["heads.published, a head rolled back"] = every_call(published)
 
-    def default_pushed() -> None:
-        with connection.transaction(force_rollback=True):
-            heads.default_pushed(connection, one[0], "develop", before="b" * 40, after="c" * 40, forced=False, now=now)
+    repo = one[0]
+    kept = heads.newest(connection, repo)
+    assert kept is not None
+    assert connection.execute("SELECT hub.core_default_line(%s)", (repo,)).fetchone() == (kept.line,)
+    tip, later = kept.sha, STAMP + DEFAULT_PUSHES + 1
 
-    measured["heads.default_pushed, a push of the default branch rolled back"] = every_call(default_pushed)
+    def default_pushed(before: str) -> None:
+        with connection.transaction(force_rollback=True):
+            values: dict[str, Any] = {"after": "c" * 40, "forced": False, "pushed": later, "now": now}
+            heads.default_pushed(connection, repo, "develop", before=before, **values)
+
+    measured["heads.default_pushed, a push in doubt rolled back"] = every_call(lambda: default_pushed("b" * 40))
+    measured["heads.default_pushed, a push that goes on rolled back"] = every_call(lambda: default_pushed(tip))
+    measured["heads.newest (reader.reconcile)"] = every_call(lambda: heads.newest(connection, repo))
+
+    def confirmed(doubt: bool) -> None:
+        with connection.transaction(force_rollback=True):
+            if doubt:  # a forced push put the line in doubt; the read finds the head it left and begins a line
+                values: dict[str, Any] = {"after": "c" * 40, "forced": True, "pushed": later, "now": now}
+                heads.default_pushed(connection, repo, "develop", before=tip, **values)
+            mark = heads.newest(connection, repo)
+            assert mark is not None
+            found = "c" * 40 if doubt else tip
+            began = heads.confirm_default(connection, repo, branch="develop", tip=found, mark=mark.id, started=now)
+            assert began is doubt
+
+    measured["heads.confirm_default, a read of the current line"] = every_call(lambda: confirmed(False))
+    measured["heads.confirm_default, a forced push and the read that begins a line, rolled back"] = every_call(
+        lambda: confirmed(True)
+    )
 
 
 def candidates(
