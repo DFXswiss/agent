@@ -48,8 +48,9 @@ subscriptions, the own mailbox included; the other `subscriptions` commands (`lo
   renewal stored before the item's write is opened and sealed again (`version_conflict`, `_move`). `--job <id>` goes
   on with it, `--back --job <id>` moves it back to the caller.
 - `subscriptions transfer --org <org> --id <subscription> [--dry-run]` (ADR-1882 amendment of 2026-12-25): exactly this
-  one of the caller's own subscriptions moves, of either program - a further one of the first program by the job above,
-  the own login or a further one of the second one as `--program` moves it. `--back --id <subscription>` moves one of
+  one of the caller's own subscriptions moves, of either program, the one of the own sessions too (ADR-1882, "Built:
+  every action for every record") - one of the first program by the job above, one of the second as `--program` moves
+  it; `--domain` leaves the one of the own sessions out. `--back --id <subscription>` moves one of
   the organization's back that the caller moved there, whatever job or client moved it (`not_moved_by_you` for any
   other).
 - `subscriptions transfer --org <org> --back --job <id>`: the rollback - the records the caller moved with that job go
@@ -1009,11 +1010,9 @@ def _by_id(account: Account, org: str, record_id: str, args: Any) -> dict[str, A
 def _transfer_one(
     account: Account, org: str, record_id: str, answer: dict[str, Any], *, dry_run: bool
 ) -> dict[str, Any]:
-    """`subscriptions transfer --id` of the own further subscription `answer` of the first provider (module docstring).
-    The primary one is `primary`, one that does not open names its code, and one of an account the organization already
-    holds is `same_account`, as for the second provider (`_compared`); each before any job."""
-    if answer.get("primary") is True:
-        raise PlatformError("invalid_argument", reason="primary")
+    """`subscriptions transfer --id` of the own subscription `answer` of the first provider, the primary one too (module
+    docstring). One that does not open names its code, and one of an account the organization already holds is
+    `same_account`, as for the second provider (`_compared`); each before any job."""
     try:
         _header_of, body = subscriptions.open_own(account, record_id, answer, account.cred_keys())
     except subscriptions.Unverifiable as error:

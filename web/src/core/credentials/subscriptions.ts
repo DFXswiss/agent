@@ -31,10 +31,12 @@
 //   its kind (`PUT /v1/me/credentials/{kind}`), the one route the hub takes it on, which knows no use, and says there
 //   when the edit left the login alone (`same_login`), so a new name or note never counts as a new login.
 //   `labelSubscription`, `logoutSubscription` (drops the token) and `setSubscriptionUse` (only
-//   what the person changed, onto the use the record holds then) build on it. Of the first provider's primary record
-//   the use alone is changed here (else `invalid_argument`). A primary record of either provider whose use is set is
-//   written by its ID with that use, and the hub ends its mark: it is a subscription like any other from then on
-//   (ADR-1882, amendment of 2026-12-28).
+//   what the person changed, onto the use the record holds then) build on it. A primary record of either provider whose
+//   use is set is written by its ID with that use, and the hub ends its mark: it is a subscription like any other from
+//   then on (ADR-1882, amendment of 2026-12-28). Every other change of the first provider's primary record is written
+//   the same way, with the use its mark stands for, the own sessions ("Built: every action for every record"): a runner
+//   reads the name, the note and the mailbox of a record by its ID alone. While a device of the user would lose the own
+//   sessions by it, the hub refuses the write (`own_sessions_device`) and nothing changes.
 // - No record is stored without its account's address (ADR-1892 section 6e, `address.ts`) and none is created here: a
 //   new one is stored by the device that ran its complete login, with the address the account itself names, never a
 //   typed one. A new use brings the address sealed for the organizations it is released to; a changed login of the
@@ -1120,8 +1122,12 @@ async function changeOnce(
   const keys = await changeKeys(context, userId, identity, org);
   const opened = await openSubscription(context, id, answer, keys.opening, org);
   const { provider } = opened;
-  const primary = (answer as Record<string, unknown>).primary !== false && !released;
-  if (provider === 'claude' && primary) refuse('invalid_argument');
+  const mark = (answer as Record<string, unknown>).primary;
+  // the write that ends the mark of the user's primary record names a use (module comment)
+  const first = provider === 'claude';
+  const ends = org === undefined && mark === true && (released || first);
+  const primary = mark !== false && !released && !ends;
+  if (first && primary) refuse('invalid_argument');
   const latest = keys.latest;
   const version = opened.header.version as number;
   const owner = org ?? userId;
@@ -1132,10 +1138,8 @@ async function changeOnce(
     refuse(ADDRESS_REQUIRED);
   const body: Record<string, unknown> = { ...opened.body, email };
   const login = loginOf(body);
-  // a write of the use ends the mark of the own sessions, so the record first gets the use the mark stands for:
-  // the edit changes that one, and the own sessions end only by it
-  if (released && org === undefined && (answer as Record<string, unknown>).primary === true)
-    body.use = { pool: false, orgs: [userId] };
+  // the record first gets the use the mark stands for: the edit changes that one, and the own sessions end only by it
+  if (ends) body.use = { pool: false, orgs: [userId] };
   edit(body, provider, primary);
   // an edit the provider's contract does not allow is never sealed
   if (!isBodyOf(provider, body)) refuse('invalid_argument');

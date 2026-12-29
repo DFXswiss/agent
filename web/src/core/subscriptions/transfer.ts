@@ -2,8 +2,8 @@
 // section 4, ADR-1882 as amended on 2026-12-25 and 2026-12-27; the twin of `agent-platform subscriptions transfer`, one
 // subscription at a time):
 //
-// - `moveToOrg`: a subscription of the user of either provider - of the first one a further one - moves
-//   to an organization the user is an active admin of. `moveBack`: one of the organization's subscriptions the user
+// - `moveToOrg`: a subscription of the user of either provider, the one of the own sessions too, moves to an
+//   organization the user is an active admin of. `moveBack`: one of the organization's subscriptions the user
 //   moved there moves back to the user (the hub refuses any other one, `not_moved_by_you`).
 // - The browser opens the record with its present owner's key before anything is sent - a record that does not open
 //   starts no job -, records the job (`POST /v1/orgs/{org}/subscription-transfers`), seals the record for the new owner

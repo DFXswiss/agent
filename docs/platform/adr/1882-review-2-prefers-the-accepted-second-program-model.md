@@ -24,6 +24,7 @@ Amended a third time on 2026-12-27 by the owner's order of equal rights (section
 Amended on 2026-12-28 by the owner's decision that no subscription is a primary one (section "Built: every subscription of a person takes a use (2026-12-28)"): the owner chooses the use of every own subscription, and the record stored first loses its mark with that choice.
 Amended on 2026-12-28 by the same decision (section "Built: the clients name the own sessions in a use (2026-12-28)"): a use that names the person itself is the one for the own sessions, and no client shows it as an organization or loses it.
 Amended on 2026-12-28 by the same decision (section "Built: the own sessions as a use (2026-12-28)"): any number of a person's records can serve the own sessions, beside the organizations and the pool.
+Amended on 2026-12-29 by the same decision (section "Built: every action for every record (2026-12-29)"): the name, the note, the mailbox, the logout and the move of the first program's primary record work like those of every other one.
 Amended on 2026-12-28 by the same order (section "Amendment of 2026-12-28: one account, one record for both programs"): the check after a login and the marks of a second login of one account hold for both programs.
 Amended on 2026-12-27 (section "Amendment of 2026-12-27: Review 2 of a task of the second program"): such a task's reviewer runs the model it names and falls back to the base's model for the same reasons.
 Amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) decision 3 (the model of Review 2) and, for one narrow case, [ADR-1027](1027-agent-programs-provider-families-and-access-kinds.md) section 6 (the pin of a task's sessions);
@@ -975,14 +976,14 @@ Two people with one subscription each could therefore not lend it, while a secon
    Instead the device's renewal follows the record: its write without an ID finds no primary record, the owner's list names the record as a further one, and the renewal is written by the ID, only over the login it was made of (`agent_runner.quota.renewal`, step 8).
    A runner from before this does not do so: a renewal under way on it at that moment is lost, and the owner logs in again.
    As with every edit of which the hub cannot tell whether the login stayed, the claim ends with this write; only when the hub elects another device before the renewal is written, that device may ask the provider after 15 minutes, and the owner may have to log in again.
-5. A write of the primary record without `use` stays `403 forbidden` there, and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
+5. A write of the primary record without `use` stays `403 forbidden` there (every client therefore names one, section "Built: every action for every record"), and the endpoints without an ID (`/v1/me/credentials/{kind}`, a login without an ID) work as before.
    After the change they find no record, and a login through them stores a new one.
    The sync service of the agent tool is such a login: where it runs, it stores the local login of the first program as a new record for the own sessions.
 6. Beside point 4 no runner changes: it reads `primary` false and handles the record like a further one it knows since [ADR-090](090-every-subscription-logged-in-centrally.md).
    A web client or a tool from before offers no use for the record and keeps working; a new one at a hub from before gets `403 forbidden` and nothing changes.
 
 The login of the sync service does not find its record by its ID yet.
-Still open of the decision, each to be built on its own: the name, the note, the mailbox and the logout by ID of the first program's primary record; the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
+Still open of the decision, each to be built on its own: the limits, readings and needs kept by the owner instead of the record; the primary record of an organization's second program; the word "primary" in the interfaces.
 
 ### Built: the clients name the own sessions in a use (2026-12-28)
 
@@ -1048,6 +1049,38 @@ Order of deployment: an older runner, or a relay with an older executor, is neve
 An older hub refuses `use.own` and changes nothing.
 An older client never sends the field, and a write of it that carries the use along (a new name, a new note) keeps it.
 Only a client older than those of the section above shows the person as an organization without a name, and a new use with such a tool ends this use.
+
+### Built: every action for every record (2026-12-29)
+
+Defect: the first program's primary record took a use and nothing else.
+The web offered no name, note, mailbox, logout, move or removal for it, the agent tool refused them with `primary`, and the hub refused its move to an organization, while the second program's primary record took all of them.
+
+1. Every such change of the first program's primary record is written by its ID with the use its mark stands for, the own sessions (`agent_platform.subscriptions.change`, `changeOnce` of `web/src/core/credentials/subscriptions.ts`).
+   The hub ends the mark with it, as with every use, and the reading and the used-up limits go along (`agent_hub.subscriptions.store.carry`).
+   The own sessions keep the subscription, now by its use.
+2. This way, because a runner refuses an order without an ID whose record holds a name, a note or a use (`agent_runner.model.provision`), and that refusal stays.
+   A record without the mark is ordered by its ID, so its words harm nothing.
+   Its address and its own mailbox are then read by its ID too, so the platform logs it in again by itself like every other one.
+3. The second program's primary record keeps the write by its kind (`same_login`) and its mark for these changes.
+   That write works on every device and ends nothing, so there is nothing to hold back; a use ends its mark as before.
+4. A device that does not announce `subscriptions.own` runs the own sessions on the marked record alone.
+   The hub therefore refuses a write that would end the mark and keep the own sessions while such a device of the person runs sessions: `409 conflict` with `detail.reason` `own_sessions_device`, and nothing is stored (`agent_hub.subscriptions.shared.lacks_own`).
+   It counts the active devices that may read the person's credentials, meet the minimum runner version and are no central executor, and leaves out the ones the choice orders such a record to (`shared.TAKES_OWN`).
+   The refusal comes from the hub alone and holds for the two programs and for `use` with the own sessions as well; the clients say what to do.
+   A use without the own sessions, a removal and a move are the person's own choice to end them there, and nothing holds them back.
+5. A primary record of either program moves to an organization (`agent_hub.subscriptions.orgowned`).
+   Its reading and its used-up limits go with it; there it is held like every other one of its program, and it comes back as any record that was moved.
+   `transfer --domain` still leaves a primary record out: it moves many at once, and the own sessions end only for a record the person named.
+6. `subscriptions mailbox --from-kas` takes a primary record like every other one ([ADR-418](418-subscription-mailboxes-from-kas.md)).
+   The record is written once as it is before the provider's password changes, which ends the mark where a change does, so a refusal of the hub changes no password.
+7. The login of the first program's primary record stays the one of "Model access" and of `agent-platform claude login`, because a runner stores no login by the ID of a record with the mark.
+   The web leads there from the record's own action, and `subscriptions login --id` names it (`primary`).
+   After any change of point 1 the record logs in by its ID.
+
+Order of deployment: the hub first.
+A hub from before takes no `use.own`, or ends the mark without the check of point 4; towards the first one a change is refused and nothing is stored.
+The runner does not change.
+
 
 ### Built: one list and one shape
 

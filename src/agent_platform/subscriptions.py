@@ -83,7 +83,7 @@ measure only). The token is created on the device and never printed here.
 - Once a login of an organization's subscription of either provider is done, its account is compared with the
   organization's other ones of that provider (`creds.ended`, `same_account_login`).
 - `login`, `rename`, `note`, `mailbox`, `logout` and `remove` do the same with the ID of a subscription of the second
-  provider, the user's or an organization's, the primary one included (`managed`); `logout` keeps its name, note,
+  provider, the user's or an organization's, the primary one included; `logout` keeps its name, note,
   address, mailbox and use and says why there is no login (`relogin` `logged_out`).
 - `use` takes a further subscription of either provider, a person's and an organization's alike (ADR-1882, amendment of
   2026-12-27), a person's primary one too: with its first use it is no primary one any more (amendment of 2026-12-28).
@@ -99,9 +99,13 @@ measure only). The token is created on the device and never printed here.
 - `subscriptions rename --id --name`, `note --id (--note | --clear)`, `logout --id`: the record is opened in memory,
   changed (`logout` drops the access and the refresh token, so the device renews nothing) and sealed again under
   the user's newest `CK` (version + 1, author the actor),
-  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. Only the use of the first provider's
-  primary record is changed here (else `invalid_argument`, `reason: primary`); the user's own of the second provider is
-  written where the hub takes it (`sublist.store`), a new use of either by its ID. The provider offers no revocation of
+  `PUT /v1/subscriptions/{id}`; one retry after `version_conflict`/`epoch_stale`. The user's primary record takes each
+  of them too (ADR-1882, "Built: every action for every record"). A new use of either provider's is written by its ID
+  with that use, and so is every other change of the first provider's: with the use its mark stands for, the own
+  sessions, since a runner reads the name, the note and the mailbox of a record by its ID alone. The hub ends the mark
+  with it, but not while a device of the user would lose the own sessions by it (`hub_refused`,
+  `own_sessions_device`, nothing changed). Another change of the second provider's leaves the mark (`sublist.store`).
+  The provider offers no revocation of
   a setup token: `logout` answers `revoke_at` (where the user revokes it).
 - `subscriptions use --id (--measure | [--own | --no-own] [--pool] [--org <org_id>]...)`: which sessions may use the
   subscription (ADR-090 section 3): the sealed `use` of the record and, in the same `PUT`, its plaintext mirror
@@ -1437,8 +1441,8 @@ def login(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def managed(answer: dict[str, Any]) -> bool:
-    """Whether the record is managed by its ID: every one but a person's primary record of the first provider, which is
-    the one of `claude login`."""
+    """Whether the record is logged in by its ID: every one but a person's primary record of the first provider, whose
+    login is the one of `claude login` (a runner stores no login by the ID of that one)."""
     return answer.get("primary") is False or sublist.kind_of(answer) == PROGRAM_KIND
 
 
@@ -1740,6 +1744,10 @@ def _gives_own(account: Account, body: dict[str, Any], before: list[str], org: s
     return own
 
 
+HELD_BACK = {"in_use": "renewal_running", "own_sessions_device": "own_sessions_device"}
+"""The hub's reasons for a `conflict` of a change, as an answer names them (`agent_platform.errors`)."""
+
+
 def change(
     account: Account,
     record_id: str,
@@ -1756,21 +1764,20 @@ def change(
     `resigner` (only `resign_replaced`) a record of a replaced agent of the user opens as well. `owner` pins the owner
     the caller expects - an organization's ID, or None for the user's own - in every attempt: a record that changed
     owner meanwhile (a transfer) is `hub_refused` with `owner_changed` and nothing is written (`kas_mailbox`).
-    `program_edit` is the edit of a subscription of the second provider where it differs. A person's primary record of
-    the first provider is not changed here (`primary`); one of the second is managed by its ID like a further one
-    (`managed`). `released`: the edit names whom the record serves, which the owner chooses for every record: the
-    primary one of either provider is written by its ID with that use, and the hub ends its mark; the edit finds in it
-    the use the mark stands for, the own sessions. Every write names the signature of the record it opened, so one
-    deleted and created again meanwhile is `version_conflict` like a newer version. `only`: the change is made to the
-    record in this state alone, in every attempt; `compared`: and only while that other record is in its state
-    (`sublist.Compared`)."""
+    `program_edit` is the edit of a subscription of the second provider where it differs. `released`: the edit names
+    whom the record serves, which the owner chooses for every record: the primary one of either provider is written by
+    its ID with that use, and the hub ends its mark; the edit finds in it the use the mark stands for, the own sessions.
+    Every other edit of the first provider's primary record is written the same way (module docstring), and one of the
+    second provider's keeps its mark. While a device of the user cannot run the own sessions on a record without the
+    mark, such a write is `hub_refused` (`own_sessions_device`). Every write names the signature of the record it
+    opened, so one deleted and created again meanwhile is `version_conflict` like a newer version. `only`: the change is
+    made to the record in this state alone, in every attempt; `compared`: and only while that other record is in its
+    state (`sublist.Compared`)."""
     for _attempt in range(2):
         answer = fetch(account, record_id)
         if answer is None:
             raise PlatformError("not_found")
         kind = sublist.kind_of(answer)
-        if not (managed(answer) or (released and answer.get("owner_id") == account.user_id)):
-            raise PlatformError("invalid_argument", reason="primary")
         # the pinned owner is compared before any key of the record's owner is read
         if owner is not PINNED_ANY and answer.get("owner_id") != (account.user_id if owner is None else owner):
             raise PlatformError("hub_refused", reason="owner_changed")
@@ -1782,9 +1789,12 @@ def change(
         except Unverifiable as error:
             raise unverified(error.code) from None
         before, login_before = _used_orgs(body), _login_of(body)
-        email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not released
-        _mark_as_use(account, body, marked=released and org is None and answer.get("primary") is True)
-        (edit if kind == KIND or program_edit is None else program_edit)(body)
+        # the write that ends the mark of the user's primary record names the use the mark stands for
+        first = kind == KIND
+        ends = org is None and answer.get("primary") is True and (released or first)
+        email, primary = subaddresses.body_address(kind, body), answer.get("primary") is True and not (released or ends)
+        _mark_as_use(account, body, marked=ends)
+        (edit if first or program_edit is None else program_edit)(body)
         same = _login_of(body) == login_before
         login_before.clear()
         version = int(str(header["version"]))
@@ -1813,8 +1823,8 @@ def change(
             if error.fields.get("hub_error") in CONCURRENT:
                 continue
             subaddresses.explain_required(error)
-            if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "in_use":
-                error.fields["reason"] = "renewal_running"
+            if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") in HELD_BACK:
+                error.fields["reason"] = HELD_BACK[str(error.detail["reason"])]
             raise
         finally:
             body.pop("mailbox", {}).clear()

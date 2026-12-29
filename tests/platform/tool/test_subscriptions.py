@@ -1235,12 +1235,6 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
         ("rename", "--id", record_id, "--name", ""),
     ):
         assert tool.run("subscriptions", *argv)[1]["error"] == "invalid_argument", argv
-    primary = sealed(hub, account, login_of(kind), kind=kind)
-    hub.credentials[(account.id, kind)] = {"record": primary, "version": 1}
-    # the second program's primary login is renamed and logged out by its ID
-    changes: list[tuple[str, ...]] = [("logout",), ("rename", "--name", "x")] if kind == KIND else []
-    for change in changes:
-        assert tool.run("subscriptions", *change, "--id", primary["header"]["id"])[1]["reason"] == "primary", change
     assert tool.run("subscriptions", "logout", "--id", uuid7())[1]["error"] == "not_found"
     broken = add(hub, account.id, sealed(hub, account, login_of(kind), key=b"w" * 32, kind=kind))
     assert tool.run("subscriptions", "rename", "--id", broken, "--name", "x")[1]["reason"] == "decrypt_failed"
@@ -1254,6 +1248,74 @@ def test_rename_note_logout_and_remove_seal_the_record_again(
     assert tool.run("subscriptions", "remove", "--id", record_id)[1]["status"] == "removed"
     state_of(hub).refuse_delete = True
     assert tool.run("subscriptions", "remove", "--id", broken)[1]["hub_error"] == "forbidden"
+
+
+OWN_CHANGES: dict[str, tuple[tuple[str, ...], str, Json]] = {
+    "rename": (("--name", "Renamed"), "", {"name": "Renamed"}),
+    "note": (("--note", "for the reviews"), "", {"note": "for the reviews"}),
+    "mailbox": (
+        ("--mailbox-host", "imap.example.com", "--mailbox-user", "team", "--mailbox-email", "team@example.com")
+        + ("--mailbox-password-stdin",),
+        "another-password",
+        {"mailbox": {**OWN_BOX, "imap_password": "another-password"}},
+    ),
+    "logout": ((), "", {}),
+}
+"""Every change of a subscription beside its use: its options, its input and what the record holds after it."""
+
+
+@pytest.mark.parametrize("change", OWN_CHANGES)
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_record_of_the_own_sessions_takes_every_change(
+    tool: Tool, hub: HubFake, account: User, *, kind: str, change: str
+) -> None:
+    """ADR-1882, "Built: every action for every record": the first provider's is written by its ID with the use its
+    mark stands for and is one like any other after it; the second one's keeps its mark. The own sessions keep
+    either."""
+    options, stdin, changed = OWN_CHANGES[change]
+    login = login_of(kind, name="New", mailbox=OWN_BOX)
+    record = sealed(hub, account, login, kind=kind)
+    record_id = record["header"]["id"]
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    code, done = tool.run("subscriptions", change, "--id", record_id, *options, stdin=stdin)
+    assert (code, done.get("version", 2)) == (0, 2), done
+    left = LOGGED_OUT[kind][0] if change == "logout" else {**login, **changed}
+    if kind == PROGRAM_KIND:
+        assert _held(hub, account) == left
+        assert (len(state_of(hub).kind_puts), state_of(hub).puts) == (1, [])
+        return
+    own = {"pool": False, "orgs": [account.id]}
+    assert stored(hub, account, record_id) == {**left, "use": own}
+    assert [put["use"] for put in state_of(hub).puts] == [{**own, "own": True}]
+    assert state_of(hub).kind_puts == []
+    assert (account.id, kind) not in hub.credentials
+
+
+@pytest.mark.parametrize("change", OWN_CHANGES)
+def test_a_change_that_would_end_the_own_sessions_on_a_device_changes_nothing(
+    tool: Tool, hub: HubFake, account: User, change: str
+) -> None:
+    options, stdin, _changed = OWN_CHANGES[change]
+    record = sealed(hub, account, login_of(KIND, name="New", mailbox=OWN_BOX))
+    hub.credentials[(account.id, KIND)] = {"record": record, "version": 1}
+    state_of(hub).own_sessions_device = True
+    argv = ("subscriptions", change, "--id", record["header"]["id"], *options)
+    code, refused = tool.run(*argv, stdin=stdin)
+    assert (code, refused["hub_error"], refused["reason"]) == (1, "conflict", "own_sessions_device")
+    assert refused["next"] == NEXT_FOR_REASON[("hub_refused", "own_sessions_device")]
+    assert hub.credentials[(account.id, KIND)]["record"] == record
+    assert state_of(hub).records == {}
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_record_of_the_own_sessions_is_removed_by_its_id(
+    tool: Tool, hub: HubFake, account: User, kind: str
+) -> None:
+    record = sealed(hub, account, login_of(kind), kind=kind)
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    code, removed = tool.run("subscriptions", "remove", "--id", record["header"]["id"])
+    assert (code, removed["status"]) == (0, "removed"), removed
+    assert (account.id, kind) not in hub.credentials
 
 
 def test_the_primary_subscription_of_the_first_provider_is_not_logged_in_by_its_id(

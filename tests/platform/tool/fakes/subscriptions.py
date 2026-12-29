@@ -11,7 +11,8 @@
   `same_login`, which it does not know, and points at the body (`400 request_invalid`, `pointers: [""]`);
 - `GET /v1/subscriptions/{id}`: an own record, else `404`;
 - `PUT /v1/subscriptions/{id}`: an own record (the primary one only with its `use`, which ends its mark; `403 forbidden`
-  without it) signed by the caller under the current `CK` epoch (`409 epoch_stale`), at the stored version
+  without it, `409 conflict` with the own sessions in it while `own_sessions_device`) signed by the caller under the
+  current `CK` epoch (`409 epoch_stale`), at the stored version
   (`409 version_conflict`), a new one only with its `address` (`400 request_invalid`, reason `address_required`;
   ADR-1892 section 6e);
 - `DELETE /v1/subscriptions/{id}`: an own record (also the primary one), else `404`;
@@ -87,6 +88,9 @@ class Subscriptions:
     """Every PUT is answered `403 forbidden`."""
     renewal_running: bool = False
     """A PUT of a user's primary record with its `use` is answered `409 conflict` (`in_use`)."""
+    own_sessions_device: bool = False
+    """A device of the user runs the own sessions on the primary record alone: a PUT of that one whose `use` names the
+    user is answered `409 conflict` (`own_sessions_device`)."""
     usage: Json | None = None
     """The answer of `GET /v1/me/subscriptions/usage` (ADR-103), sent as it is; None answers no subscription."""
     usage_queries: list[dict[str, str]] = field(default_factory=list)
@@ -287,6 +291,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 403, {"error": "forbidden"}
         if row is not None and row["primary"] and found.renewal_running:
             return 409, {"error": "conflict", "detail": {"reason": "in_use"}}
+        if row is not None and row["primary"] and found.own_sessions_device and user.id in body["use"]["orgs"]:
+            return 409, {"error": "conflict", "detail": {"reason": "own_sessions_device"}}
         record = body["record"]
         header = record["header"]
         key = user.identity.sig_public() if header["author"] == user.id else hub.agents[header["author"]].sig

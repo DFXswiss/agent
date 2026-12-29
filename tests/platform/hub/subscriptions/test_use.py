@@ -213,8 +213,10 @@ def test_any_number_of_a_persons_records_serves_the_own_sessions(desk: Desk, kin
     both = _put(desk, writer, kind, pool=False, orgs=[org, writer.id], own=True)
     seen(desk.hub)  # the list names a record only with an outcome
     assert _row(writer, first_id)["primary"] is True  # it goes on serving the own sessions by its mark
+    _announce(desk, OWN_RECORDS)
     _put(desk, writer, kind, version=2, record_id=first_id, pool=False, orgs=[writer.id], own=True)
     assert _row(writer, first_id)["primary"] is False
+    desk.world.rows("UPDATE hub.device SET features = array_remove(features, %s) RETURNING id", OWN_RECORDS)
     _put(desk, writer, kind, version=2, record_id=alone, pool=False, orgs=[writer.id])
     assert _mirror(desk, alone) == [(False, [writer.id])]
     seen(desk.hub)
@@ -233,6 +235,56 @@ def test_any_number_of_a_persons_records_serves_the_own_sessions(desk: Desk, kin
     own = ([writer.id], kind)
     assert told == {first_id: own, alone: own, both: (sorted([org, writer.id]), kind)}
     assert _shared(desk, desk.stranger_device()) == []
+
+
+def _announce(desk: Any, *features: str) -> None:
+    """Every device announced `features`."""
+    desk.world.rows("UPDATE hub.device SET features = features || %s::text[] RETURNING id", list(features))
+
+
+@both_programs
+def test_an_edit_of_the_first_record_never_costs_the_own_sessions(desk: Desk, kind: str) -> None:
+    """ADR-1882, "Built: every action for every record": a new name, a note, a mailbox or a logout of the marked record
+    is written by its ID with the use its mark stands for. While a device of the person runs the own sessions on the
+    marked record alone, nothing is stored; a use without them is the person's choice and held back by no device."""
+    writer, org = desk.scene.writer, desk.scene.org
+    stored = "SELECT version, is_primary FROM hub.credential WHERE id = %s"
+
+    def marked() -> str:
+        first = desk.record(writer, kind)
+        assert desk.put(writer, first, 0).status_code == 200
+        return str(first["header"]["id"])
+
+    def edit(record_id: str, *orgs: str, own: bool = True) -> Any:
+        use: Json = {"pool": False, "orgs": list(orgs), **({"own": True} if own else {})}
+        record = desk.record(writer, kind, record_id=record_id, version=2)
+        body = {"record": record, "expected_version": 1, "use": use}
+        return writer.browser.put(f"/v1/subscriptions/{record_id}", json=body)
+
+    record_id = marked()
+    _measured(desk, writer, kind, record_id)
+    held = {"error": "conflict", "detail": {"reason": "own_sessions_device"}}
+    # also beside an organization, and whatever the client says of it (`own`)
+    for answer in (edit(record_id, writer.id), edit(record_id, writer.id, org), edit(record_id, writer.id, own=False)):
+        assert (answer.status_code, answer.json()) == (409, held)
+    assert desk.world.rows(stored, record_id) == [(1, True)]
+    assert _mirror(desk, record_id) == []
+    _announce(desk, OWN_RECORDS)
+    answer = edit(record_id, writer.id)
+    assert (answer.status_code, answer.json()) == (200, {"version": 2})
+    assert desk.world.rows(stored, record_id) == [(2, False)]
+    assert _mirror(desk, record_id) == [(False, [writer.id])]
+    marks = "SELECT kind FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL"
+    assert desk.world.rows(marks, record_id) == [("exhausted",)]
+    assert desk.world.rows("SELECT unreadable FROM hub.subscription_quota WHERE credential_id = %s", record_id) == [
+        (False,)
+    ]
+    # the person ends the own sessions: no device holds that back
+    desk.world.rows("UPDATE hub.device SET features = array_remove(features, %s) RETURNING id", OWN_RECORDS)
+    assert edit(marked(), org, own=False).status_code == 200
+    # a device that gets no work at all, below the minimum runner version, holds nothing back either
+    desk.world.rows("UPDATE hub.device SET runner_version = NULL RETURNING id")
+    assert edit(marked(), writer.id).status_code == 200
 
 
 @both_programs
@@ -319,6 +371,31 @@ def test_an_older_client_moves_a_record_to_an_organization(desk: Any, kind: str)
     record_id = _created(studio, kind)
     _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2)
     assert _moved_mirror(studio, record_id) == ([] if kind == KIND else [(studio.org, False, [studio.org])])
+
+
+@both_programs
+def test_the_first_record_moves_to_an_organization_with_all_it_has(desk: Any, kind: str) -> None:
+    """ADR-1882, "Built: every action for every record": the marked record of either program moves like every other one.
+    The reading and the used-up quota the hub kept by the person go with it, and back at the person it is there under
+    its ID again."""
+    studio = second_program._studio(desk)
+    admin, record_id = studio.scene.admin, str(uuid7())
+    assert desk.put(admin, _own(studio, kind, record_id), 0).status_code == 200
+    _measured(desk, admin, kind, record_id)
+    _move(studio, "to_org", _orgs(studio, kind, record_id, 2), 2, {"pool": False, "orgs": [studio.org]})
+    held = "SELECT owner_id::text, is_primary, version FROM hub.credential WHERE id = %s"
+    # the organization's first one of the second program is its primary record; the first program knows none there
+    assert studio.rows(held, record_id) == [(studio.org, kind == SECOND, 2)]
+    reading = "SELECT owner_id::text, unreadable, windows->0->>'used_percent' FROM hub.subscription_quota"
+    [(owner, unreadable, used)] = studio.rows(reading + " WHERE credential_id = %s", record_id)
+    assert (owner, unreadable, float(used)) == (studio.org, False, 100.0)
+    marks = "SELECT kind FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL"
+    assert studio.rows(marks, record_id) == [("exhausted",)]
+    assert _moved_mirror(studio, record_id) == [(studio.org, False, [studio.org])]
+    assert admin.browser.get(f"/v1/me/credentials/{kind}").status_code == 404
+    _move(studio, "to_user", _own(studio, kind, record_id, 3), 3)
+    assert studio.rows(held, record_id) == [(admin.id, kind == SECOND, 3)]
+    assert admin.browser.get(f"/v1/subscriptions/{record_id}").status_code == 200
 
 
 def _login(studio: Studio, record_id: str) -> str:

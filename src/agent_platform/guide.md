@@ -2830,8 +2830,10 @@ So do the subscriptions of `subscriptions summary` (`accounts`, `not_recovering`
 The counts in `summary` are per category of the page and hold more than one list of the answer; `summary_counts` says what they count.
 An admin sees the same per organization with `subscriptions org --org <org_id>`.
 Both commands hold the subscriptions of both providers in one list with the same fields for each, and `login`, `rename`, `note`, `logout`, `remove` and `limits` take any of them by its `--id`.
-`use` takes any further one the same way and refuses only your user's primary ones (`primary`).
-`mailbox` takes a subscription of either provider by its `--id`, except your user's primary Claude one (`primary`).
+`use`, `mailbox` and `transfer --org <org_id> --id` take any of your user's the same way, the primary ones too.
+Only the login of the primary Claude one is `claude login`; `subscriptions login --id` of it is refused (`primary`).
+A change of that one keeps your user's own sessions as its use, and it is one like any other after it.
+It is refused while a computer of your user would lose the own sessions by it (`own_sessions_device`, nothing changed): update that computer first.
 The primary one (`own sessions`, written by `claude login` and `claude
 connect`) serves your user's own sessions.
 `status` per subscription: `logged_in`, `not_logged_in` (then `next` names the login command),

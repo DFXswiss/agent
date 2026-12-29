@@ -391,7 +391,7 @@ describe('SubscriptionCard', () => {
     expect(await screen.findByTestId('submanage.empty')).toBeVisible();
   });
 
-  it('shows the primary and an unverifiable subscription without actions', async () => {
+  it('offers every action for the primary subscription, and only the removal of an unverifiable one', async () => {
     const other = '0190f000-0000-7000-8000-0000000000c7';
     await page({
       seed: async (hub) => {
@@ -403,11 +403,17 @@ describe('SubscriptionCard', () => {
     // titled with the address of its account (owner order of 2026-12-23), "own sessions" its second line
     expect(within(primary).getByTestId('subcard.title')).toHaveTextContent(/^team@example\.com$/);
     expect(within(primary).getByTestId('subcard.detail')).toHaveTextContent(/^own sessions$/);
-    expect(within(primary).queryByTestId('subcard.login')).toBeNull();
-    // its use is the one change here, everything else is changed on "Model access", where the card leads
+    // the same actions as every other one, and the way to "Model access"
     fireEvent.click(within(primary).getByTestId('subcard.actions.more'));
     const offered = within(primary).getAllByRole('menuitem');
-    expect(offered.map((item) => item.textContent)).toEqual(['Use']);
+    expect(offered.map((item) => item.textContent)).toEqual([
+      'Log in again',
+      'Name and note',
+      'Use',
+      'Mailbox',
+      'Log out',
+      'Remove',
+    ]);
     expect(within(primary).getByTestId('subcard.access')).toHaveAttribute(
       'href',
       '/subscriptions/access#settings-credentials',

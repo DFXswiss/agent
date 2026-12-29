@@ -586,6 +586,24 @@ def test_one_subscription_moves_by_its_id_and_back(account: Account) -> None:
     assert account.hub.program == {}
 
 
+def test_the_first_programs_record_of_the_own_sessions_moves_by_its_id(
+    account: Account, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1882, "Built: every action for every record": the mark keeps no subscription back that its owner names."""
+    one = account.own("one@example.com")
+    call = account.hub.call
+
+    def primary(method: str, path: str, body: Any = None) -> Json:
+        answer = call(method, path, body)
+        return {**answer, "primary": True} if path == f"/v1/subscriptions/{one}" else answer
+
+    monkeypatch.setattr(account.hub, "call", primary)
+    moved = orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
+    assert [(item["id"], item["state"]) for item in moved["moved"]] == [(one, "done")]
+    assert account.hub.owners == {one: account.org}
+    assert _opened(account, one, account.ok[1])["mailbox"]["imap_password"] == "p"
+
+
 @pytest.mark.parametrize("kind", [KIND, PROGRAM])
 def test_one_subscription_of_an_account_the_organization_holds_is_refused_by_its_id(
     account: Account, kind: str
@@ -797,15 +815,6 @@ def test_a_refused_move_of_one_subscription_says_why(account: Account, monkeypat
         orgsubs.transfer(account, _one_args(account, uuid7()), None)  # type: ignore[arg-type]
     assert gone.value.code == "not_found"
     call = account.hub.call
-
-    def primary(method: str, path: str, body: Any = None) -> Json:
-        answer = call(method, path, body)
-        return {**answer, "primary": True} if path == f"/v1/subscriptions/{one}" else answer
-
-    monkeypatch.setattr(account.hub, "call", primary)
-    with pytest.raises(PlatformError) as own:
-        orgsubs.transfer(account, _one_args(account, one), None)  # type: ignore[arg-type]
-    assert own.value.fields["reason"] == "primary"
 
     def refusing(method: str, path: str, body: Any = None) -> Json:
         if method != "POST":

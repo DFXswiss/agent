@@ -217,19 +217,15 @@ const ownSessions = (provider: string, refused: boolean) => async (hub: SubHub) 
 };
 
 describe.each([
-  { provider: 'claude', shown: 'Claude', renew: '1' },
-  { provider: 'openai', shown: 'ChatGPT', renew: 'openai' },
-])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown, renew }) => {
+  { provider: 'claude', shown: 'Claude' },
+  { provider: 'openai', shown: 'ChatGPT' },
+])('Manage subscriptions: the $shown subscription of the own sessions', ({ provider, shown }) => {
   it.each([
-    { refused: false, state: 'Logged in', link: 'Model access', to: '/subscriptions/access#settings-credentials' },
-    {
-      refused: true,
-      state: 'Login needed',
-      link: 'Log in now',
-      to: `/subscriptions/access?renew=${renew}#settings-credentials`,
-    },
-  ])('is a counted row with its provider: $state', async ({ refused, state, link, to }) => {
-    await page('/subscriptions/manage', ownSessions(provider, refused));
+    { refused: false, state: 'Logged in', login: 'Log in again' },
+    { refused: true, state: 'Login needed', login: 'Log in now' },
+  ])('is a counted row with its provider and every action: $state', async ({ refused, state, login }) => {
+    const access = { path: '/subscriptions/access', element: <p /> };
+    const { router } = await page('/subscriptions/manage', ownSessions(provider, refused), [...PAGES, access]);
     const own = within(await screen.findByTestId(`subcard.${id(0)}`));
     await counted(2);
     expect(figure('waiting')).toHaveTextContent(refused ? /1$/ : /0$/);
@@ -237,23 +233,35 @@ describe.each([
     expect(own.getByTestId('subcard.program')).toHaveTextContent(shown);
     expect(own.getByTestId('subcard.use-kind')).toHaveTextContent('own sessions');
     expect(own.getByTestId('subcard.state')).toHaveTextContent(state);
-    // the link to "Model access"; of the first provider's the use alone is changed here
-    const actions = provider === 'openai';
-    expect(own.getByTestId('subcard.access')).toHaveTextContent(actions ? 'Model access' : link);
-    expect(own.getByTestId('subcard.access')).toHaveAttribute(
-      'href',
-      actions ? '/subscriptions/access#settings-credentials' : to,
-    );
+    // the link to "Model access" beside the actions every subscription has (ADR-1882, "every action for every record")
+    expect(own.getByTestId('subcard.access')).toHaveTextContent('Model access');
+    expect(own.getByTestId('subcard.access')).toHaveAttribute('href', '/subscriptions/access#settings-credentials');
     fireEvent.click(own.getByTestId('subcard.actions.more'));
-    expect(own.getByTestId('subcard.use')).toBeVisible();
-    expect(own.queryByTestId('subcard.edit') !== null).toBe(actions);
-    expect(own.queryByTestId('subcard.remove') !== null).toBe(actions);
-    if (actions && refused) expect(own.getByTestId('subcard.login')).toHaveTextContent('Log in now');
+    for (const name of ['edit', 'use', 'mailbox.open', 'logout', 'remove'])
+      expect(own.getByTestId(`subcard.${name}`)).toBeVisible();
+    expect(own.getByTestId('subcard.login')).toHaveTextContent(login);
     expect(document.body.innerHTML).not.toContain('not-real');
     // a further one is changed here
     const further = within(screen.getByTestId(`subcard.${id(1)}`));
     expect(further.queryByTestId('subcard.access')).toBeNull();
     expect(further.getByTestId('subcard.actions')).toBeVisible();
+    // the first provider's logs in where its login is, which opens at once; the second one's in its card
+    fireEvent.click(own.getByTestId('subcard.login'));
+    expect(address(router)).toBe(
+      provider === 'claude' ? '/subscriptions/access?renew=1#settings-credentials' : '/subscriptions/manage',
+    );
+  });
+
+  it('warns before it is removed that the own sessions lose it', async () => {
+    const { hub } = await page('/subscriptions/manage', ownSessions(provider, false));
+    await counted(2);
+    const own = within(screen.getByTestId(`subcard.${id(0)}`));
+    fireEvent.click(own.getByTestId('subcard.actions.more'));
+    fireEvent.click(own.getByTestId('subcard.remove'));
+    expect(own.getByTestId('subcard.confirm')).toHaveTextContent('Your own sessions use it now and lose this login.');
+    fireEvent.click(own.getByTestId('subcard.remove.yes'));
+    await counted(1);
+    expect(hub.rows.has(id(0))).toBe(false);
   });
 
   it('gets its use here, and is a subscription like any other after it', async () => {
@@ -370,6 +378,27 @@ describe.each([
     fireEvent.click(screen.getByTestId('calm.filter.more'));
     fireEvent.change(screen.getByLabelText('Use'), { target: { value: 'own' } });
     expect(cards('submanage.all.rows')).toEqual([id(0)]);
+  });
+});
+
+describe("Manage subscriptions: a change of the first provider's subscription of the own sessions", () => {
+  it('is refused with what to do while a computer would lose it, and keeps the own sessions after', async () => {
+    const { t, hub } = await page('/subscriptions/manage', ownSessions('claude', false));
+    await counted(2);
+    const own = () => within(screen.getByTestId(`subcard.${id(0)}`));
+    fireEvent.click(own().getByTestId('subcard.actions.more'));
+    fireEvent.click(own().getByTestId('subcard.edit'));
+    fireEvent.change(own().getByTestId('subcard.name'), { target: { value: 'Mine' } });
+    hub.failPut.push(new HubError('conflict', 409, { reason: 'own_sessions_device' }));
+    fireEvent.click(own().getByTestId('subcard.save'));
+    const failed = await own().findByTestId('subcard.failed');
+    expect(failed).toHaveAttribute('data-code', 'own_sessions_device');
+    expect(failed).toHaveTextContent('Try again once every computer is updated');
+    expect(hub.rows.get(id(0))).toMatchObject({ primary: true, version: 1 });
+    fireEvent.click(own().getByTestId('subcard.save'));
+    await waitFor(() => expect(hub.rows.get(id(0))).toMatchObject({ primary: false, version: 2 }));
+    expect(await hub.opened(id(0))).toMatchObject({ name: 'Mine', use: { pool: false, orgs: [t.me.id] } });
+    await waitFor(() => expect(own().getByTestId('subcard.use-kind')).toHaveTextContent('own sessions'));
   });
 });
 

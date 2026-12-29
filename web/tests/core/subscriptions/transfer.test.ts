@@ -44,6 +44,15 @@ async function filled(options: Parameters<typeof manageWorld>[0] = {}) {
 }
 
 describe('a move to an organization', () => {
+  it("moves the first provider's subscription of the own sessions like every other one", async () => {
+    const w = await manageWorld();
+    await w.put(SEAT, body({ email: 'own@example.com', name: 'Own' }), { own: true, primary: true });
+    const before = await w.opened(SEAT);
+    expect(await moveToOrg(w.t.context, w.t.org, { provider: 'claude', id: SEAT })).toEqual([]);
+    expect(w.owner(SEAT)).toBe('org');
+    expect(await w.opened(SEAT)).toEqual({ ...before, use: { pool: false, orgs: [w.t.org] } });
+  });
+
   it('moves a further subscription of the first provider with everything its record holds', async () => {
     const w = await filled();
     const before = await w.opened(SEAT);

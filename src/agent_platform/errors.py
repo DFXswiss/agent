@@ -405,6 +405,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "A device renews the login of this subscription right now, and a change of its use would lose the new login. "
         "Nothing was changed: run the command again in 15 minutes at the latest, or as soon as the renewal is done."
     ),
+    ("hub_refused", "own_sessions_device"): (
+        "This subscription serves your user's own sessions, and a computer that runs them has an older version that "
+        "would lose the subscription with this change. Nothing was changed: run the command again once every computer "
+        "is updated. A use without the own sessions (`agent-platform subscriptions use --id <subscription_id> "
+        "--no-own --org <org_id>`, or `--measure`) goes through at once."
+    ),
     ("hub_refused", "address_key_missing"): (
         "The current member key of the organization `org_id` is not here, or its log does not verify, so the "
         "subscription's e-mail address cannot be sealed for its members, and no subscription is stored without it. "

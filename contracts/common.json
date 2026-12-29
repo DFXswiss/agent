@@ -1971,6 +1971,7 @@
                 "transition",
                 "condition",
                 "in_use",
+                "own_sessions_device",
                 "archived",
                 "moving",
                 "running",

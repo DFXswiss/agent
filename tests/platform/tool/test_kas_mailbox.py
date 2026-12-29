@@ -25,12 +25,13 @@ from .fakes.kas import LOGIN, PASSWORD, TOKEN, KasFake
 from .fakes.kas import account as mail_account
 from .fakes.mailboxes import add as add_box
 from .fakes.relay import opened, relay
-from .fakes.subscriptions import KIND, add, state_of
+from .fakes.subscriptions import KIND, KINDS, add, state_of
 from .hubfake import HubFake, User
 from .seeding import assign_device
 from .test_mailboxes import body as box_body
 from .test_mailboxes import sealed as sealed_box
-from .test_subscriptions import body, reading, sealed, stored
+from .test_subscriptions import _held as held
+from .test_subscriptions import body, login_of, reading, sealed, stored
 
 ORG = "01930001-0000-7000-8000-0000000000aa"
 TAKE = ("subscriptions", "mailbox", "--from-kas")
@@ -200,7 +201,8 @@ def test_the_dry_run_lists_every_match_and_changes_nothing(
         },
     )
     none = subscription(hub, account, None, name="None")
-    hub.credentials[(account.id, KIND)] = {"record": sealed(hub, account, body()), "version": 1}
+    primary = sealed(hub, account, body())
+    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
     puts = len(state_of(hub).puts)
     code, answer = tool.run(*TAKE, "--all-missing", "--dry-run")
     assert code == 0, answer
@@ -220,7 +222,8 @@ def test_the_dry_run_lists_every_match_and_changes_nothing(
     assert (rows[twice]["result"], rows[twice]["reason"]) == ("unchanged", "ambiguous")
     assert (rows[boxed]["result"], rows[boxed]["reason"]) == ("unchanged", "mailbox_present")
     assert (rows[none]["result"], rows[none]["reason"]) == ("unchanged", "no_email")
-    assert len(rows) == 6  # the primary subscription is not a candidate of --all-missing
+    # the subscription of the own sessions is one of --all-missing like every other one
+    assert (len(rows), rows[primary["header"]["id"]]["reason"]) == (7, "no_match")
     assert "unverifiable" not in answer
     assert kas_api.actions() == ["KasAuth", "get_mailaccounts"]
     assert kas_api.passwords == {}
@@ -313,11 +316,35 @@ def test_one_subscription_by_id_and_a_clean_run(tool: Tool, hub: HubFake, accoun
     assert again["subscriptions"][0]["reason"] == "mailbox_present"
     assert set(kas_api.passwords) == {"m0000001"}
     assert tool.run(*TAKE, "--id", str(uuid7()))[1]["error"] == "not_found"
-    # the primary subscription is never a candidate, also when named
-    primary = sealed(hub, account, body())
-    hub.credentials[(account.id, KIND)] = {"record": primary, "version": 1}
-    code, named = tool.run(*TAKE, "--id", primary["header"]["id"])
-    assert (code, named["subscriptions"][0]["reason"]) == (0, "primary")
+
+
+@pytest.mark.parametrize("held_back", [False, True])
+@pytest.mark.parametrize("kind", KINDS)
+def test_the_subscription_of_the_own_sessions_takes_its_mailbox_over(
+    tool: Tool, hub: HubFake, account: User, kas_api: KasFake, *, kind: str, held_back: bool
+) -> None:
+    """ADR-1882, "Built: every action for every record": the record is written before the provider's password changes.
+    Where the hub refuses that write (`held_back`: the first provider's, whose mark ends with it), the mail account
+    keeps its password. The second provider's keeps its mark, so nothing holds it back."""
+    device_for(tool, hub, account)
+    store_kas(tool)
+    kas_api.accounts = [mail_account("m0000001", "team@example.com")]
+    record = sealed(hub, account, login_of(kind), kind=kind)
+    record_id = record["header"]["id"]
+    hub.credentials[(account.id, kind)] = {"record": record, "version": 1}
+    state_of(hub).own_sessions_device = held_back
+    relay(hub).script["mailbox.check"] = [[(DONE, True)]]
+    [row] = tool.run(*TAKE, "--all-missing", "--wait", "5")[1]["subscriptions"]
+    if held_back and kind == KIND:
+        assert (row["result"], row["reason"], row["password_replaced"]) == ("failed", "store_failed", False)
+        assert (row["error"], row["error_reason"]) == ("hub_refused", "own_sessions_device")
+        assert kas_api.passwords == {}
+        assert hub.credentials[(account.id, kind)]["record"] == record
+        return
+    assert (row["subscription_id"], row["result"]) == (record_id, "set_checked")
+    found = stored(hub, account, record_id) if kind == KIND else held(hub, account)
+    assert found["mailbox"]["imap_password"] == kas_api.passwords["m0000001"]
+    assert found.get("use") == ({"pool": False, "orgs": [account.id]} if kind == KIND else None)
 
 
 def test_a_mail_account_in_use_or_matched_twice_is_never_changed(

@@ -28,6 +28,8 @@ export const REFUSALS = [
   'transfer_pending',
   /** A login of the subscription runs now. */
   'in_use',
+  /** A device of the person runs the own sessions on the marked subscription alone, so an edit would end them there. */
+  'own_sessions_device',
   /** Only the person whose move brought it to the organization moves it back. */
   'not_moved_by_you',
   /** No subscription is stored without its account's address (ADR-1892 section 6e): the hub's reason and this client's. */
@@ -58,7 +60,7 @@ function refusal(error: unknown): Refusal | null {
   if (error.code === 'size_exceeded' && (reason === 'first_program_full' || reason === 'second_program_full'))
     return reason;
   if (error.code === 'request_invalid' && reason === ADDRESS_REQUIRED) return ADDRESS_REQUIRED;
-  if (error.code === 'conflict' && reason === 'in_use') return 'in_use';
+  if (error.code === 'conflict' && (reason === 'in_use' || reason === 'own_sessions_device')) return reason;
   if (error.code === 'conflict' && reason === 'duplicate') return 'transfer_pending';
   return null;
 }

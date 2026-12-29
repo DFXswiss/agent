@@ -385,17 +385,20 @@ def store_reading(
     )
 
 
-def carry(connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime) -> None:
-    """A person's record of `kind` is no primary one any more (`records.unmark`): what is kept by its owner is kept with
+def carry(
+    connection: Connection, record_id: UUID, owner: UUID, kind: str, now: datetime, *, holder: UUID | None = None
+) -> None:
+    """A person's record of `kind` is no primary one any more (`records.unmark`), or moved to an organization, its
+    `holder` now (`orgowned.put_item`): what is kept by its owner is kept with
     the record from now on, so its lists show the same figures and no session is placed on a used-up quota: the marks
-    that hold (`limits.carry`) and, where the owner keeps the reading (`by_owner`), the newest reading."""
+    that hold (`limits.carry`) and, where the person `owner` keeps the reading (`by_owner`), the newest reading."""
     limits.carry(connection, limits.own_key(owner, KIND_FAMILIES.get(kind)), record_id, now)
     reading = _primary_reading(connection, owner) if by_owner(kind, True) else None
     if reading is not None:
         store_reading(
             connection,
             subscription=record_id,
-            owner=owner,
+            owner=owner if holder is None else holder,
             windows=None if reading["unreadable"] else reading["windows"],
             fetched_at=datetime.fromisoformat(reading["fetched_at"]),
             device=UUID(reading["device_id"]),

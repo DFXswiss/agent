@@ -38,8 +38,10 @@ under the caller's current `CK` epoch (`agent_hub.credentials.records.put_identi
 new record is never primary. `use` (optional) replaces the plaintext mirror of the record's sealed use
 (`store.set_use`; ADR-090 section 3); without it the mirror stays. A write of a person's primary record names `use`:
 its owner chooses whom it serves, as for every other subscription, and the record loses its mark in the same
-transaction (`_released`, ADR-1882 as amended on 2026-12-28). Without `use` it stays `403 forbidden` (its other content
-is written through `PUT /v1/me/credentials/{kind}`, whose body form the deployed clients know). Reads and
+transaction (`_released`, ADR-1882 as amended on 2026-12-28). So a new name, note or mailbox and a logout of it by its
+ID name the use its mark stands for, the own sessions. Such a write is `409 conflict` with the reason
+`own_sessions_device` while a device of the person cannot run them on a record without the mark, and nothing is stored.
+Without `use` it stays `403 forbidden` (`PUT /v1/me/credentials/{kind}` takes it from older clients). Reads and
 deletes of a record that is not the caller's are `404 not_found`.
 
 The routes by ID and the lists serve the subscriptions of both providers with the same rights and forms (ADR-1882,
@@ -97,7 +99,7 @@ from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
 from agent_hub.central.store import measuring
 from agent_hub.credentials import claims, notices, orgkas, records, renewal
-from agent_hub.credentials.eligibility import holds, is_org, writes_for
+from agent_hub.credentials.eligibility import eligible_device_ids, holds, is_org, writes_for
 from agent_hub.credentials.given import Addresses, OwnerAddressBody, given
 from agent_hub.credentials.routes import Signature, sig_bytes, user_author
 from agent_hub.crypto.encoding import b64u_decode, format_time
@@ -134,6 +136,7 @@ from agent_hub.subscriptions import (
     orders,
     orgowned,
     refusals,
+    shared,
     store,
     summary,
     tokens,
@@ -1003,7 +1006,7 @@ def _write_owner(
 
 
 def _released(
-    connection: Any, found: records.Identity, change: records.Change, now: datetime, root_key: bytes
+    connection: Any, found: records.Identity, change: records.Change, now: datetime, root_key: bytes, *, own: bool
 ) -> records.Change:
     """The owner chose the use of the record (`use`), so it is no primary one any more: it serves whom its use names -
     the owner's own sessions there among them - and is measured, limited and renewed under its ID like
@@ -1014,11 +1017,18 @@ def _released(
     its ID (`agent_runner.quota.renewal`, step 8).
 
     `409 version_conflict` for a repeat of the stored bytes while the record has the mark: `put_identity` answers it
-    before it compares what the client expects, and it stores no version that seals the use."""
+    before it compares what the client expects, and it stores no version that seals the use.
+
+    `own`: the use keeps the owner's own sessions. A device whose runner does not know that use runs them on the marked
+    record alone, so while one of the owner's devices is such a one (`shared.lacks_own`) the write is `409 conflict`
+    (`own_sessions_device`) and nothing is stored: nobody loses the own sessions there by an edit. A use without them is
+    the owner's choice and ends the mark whatever the devices know."""
     if not found.primary or found.owner.kind != records.USER:
         return change
     if not change.stored:
         raise HubError("version_conflict", detail={"expected": change.version})
+    if own and shared.lacks_own(connection, eligible_device_ids(connection, found.owner.id)):
+        raise HubError("conflict", detail={"reason": "own_sessions_device"})
     devices = records.unmark(connection, found, now=now, root_key=root_key)
     store.carry(connection, found.id, found.owner.id, found.kind, now)
     return replace(change, devices=tuple(sorted({*change.devices, *devices})))
@@ -1070,7 +1080,8 @@ async def put_subscription(context: Context, principal: CurrentPrincipal, id: st
         if body.use is not None:
             found = records.load_subscription(connection, record_id)
             assert found is not None  # stored above, under the owner's lock
-            change = _released(connection, found, change, now, context.config.platform_root_key)
+            own = str(owner.id) in body.use.orgs
+            change = _released(connection, found, change, now, context.config.platform_root_key, own=own)
             store.set_use(connection, record_id, owner.id, pool=body.use.pool, orgs=list(body.use.orgs), now=now)
         account = account_change(connection, user, "credential_changed", now, target=kind)
         _decide_again(connection, effects, owner.id, record_id, now, kind=kind)
@@ -1721,6 +1732,7 @@ async def put_subscription_transfer_item(
                 )
             )
             return None, None
+        before = records.load_subscription(connection, record_id)
         change = orgowned.put_item(
             connection,
             org=found,
@@ -1746,6 +1758,10 @@ async def put_subscription_transfer_item(
             # become the person's primary record, which serves the person's own sessions: they are decided again as
             # after any change of an own record (the job's starter is that person, `orgowned.put_item`)
             pending.credential(connection, effects, user, owner.kind, now)
+        elif change.stored and before is not None and before.primary:
+            # the person's marked record of the first program left: the sessions on it are decided again as after its
+            # removal
+            pending.credential(connection, effects, user, owner.kind, now, removed=True)
         return change, owner.owner.id
 
     change, owner_id = await _in_transaction(context, work)

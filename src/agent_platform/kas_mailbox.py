@@ -1,4 +1,4 @@
-"""`subscriptions mailbox --from-kas`: further subscriptions without an own mailbox take it over from the KAS account
+"""`subscriptions mailbox --from-kas`: subscriptions without an own mailbox take it over from the KAS account
 of the mail provider (ADR-418; 11-agent-access.md section 8.4; ADR-100 section 1).
 
 Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the
@@ -23,10 +23,14 @@ this command reads the switch after checking its arguments, so a failure of that
 next call to the hub failed (point 3 there). Everything else of its path with the switch off is as before, a
 `store_failed` row of the user's own login included (no `error_reason`, which only the organization's path names).
 
-1. The subscriptions: `--id` names one, `--all-missing` takes every further subscription of `subscriptions list`.
-   A subscription is a candidate when it is not the primary one, opens, has an address to sign in with (`email`) and
-   no own mailbox yet; any other is `unchanged` with its reason (`primary`, `unverifiable`, `no_email`,
-   `mailbox_present`).
+1. The subscriptions: `--id` names one, `--all-missing` takes every subscription of `subscriptions list`, the primary
+   ones too (ADR-1882, "Built: every action for every record").
+   A subscription is a candidate when it opens, has an address to sign in with (`email`) and no own mailbox yet; any
+   other is `unchanged` with its reason (`unverifiable`, `no_email`, `mailbox_present`).
+   The mailbox of the first provider's primary one ends its mark (`subscriptions.change`), which the hub refuses while a
+   device of the user would lose the own sessions by it. So a primary one is written once as it is before the
+   provider's password changes: a refusal is `failed` `store_failed` with `password_replaced` false, and nothing changed
+   (`_take_over`).
 2. The mail accounts: `get_mailaccounts` of the KAS account. A candidate's address is matched exactly, ignoring case,
    against every address of every mail account; no match is `unchanged` (`no_match`), more than one mail account with
    that address is `unchanged` (`ambiguous`). A mail account that already carries the address of a stored own mailbox
@@ -297,7 +301,7 @@ def _selected(
     entries = own if org is None else _org_entries(account, org)
     every = own if org is None else [*entries, *own]
     if args.id is None:
-        return every, entries, [entry for entry in entries if not entry["primary"]]
+        return every, entries, entries
     wanted = uuid_argument(args.id)
     chosen = [entry for entry in entries if entry["id"] == wanted]
     if not chosen and org is not None and any(entry["id"] == wanted for entry in own):
@@ -335,8 +339,6 @@ def _closed(entries: list[dict[str, Any]], unknown: list[str]) -> dict[str, Any]
 
 def _skip(entry: dict[str, Any]) -> str | None:
     """Why a subscription is not a candidate (module docstring point 1), None for a candidate."""
-    if entry["primary"]:
-        return "primary"
     if entry["status"] == "unverifiable":
         return "unverifiable"
     if entry["email"] is None:
@@ -404,7 +406,7 @@ def _still_candidate(account: Account, entry: dict[str, Any], org: str | None) -
         answer = subscriptions.fetch(account, record_id)
     except PlatformError as error:
         return {"result": "failed", "reason": "reread_failed", "error": error.code, "password_replaced": False}
-    if answer is None or not subscriptions.managed(answer):
+    if answer is None:
         return changed
     if answer.get("owner_id") != (account.user_id if org is None else org):
         return changed  # compared before any key of the record's owner is read
@@ -418,6 +420,10 @@ def _still_candidate(account: Account, entry: dict[str, Any], org: str | None) -
     body.pop("mailbox", {}).clear()
     body.clear()
     return None if still else changed
+
+
+def _as_it_is(_body: dict[str, Any]) -> None:
+    """The edit that changes nothing: its write shows whether the hub takes one of a primary record (`_take_over`)."""
 
 
 def _take_over(
@@ -438,11 +444,19 @@ def _take_over(
     The second check and every attempt of the write also compare the record's address with the matched one, ignoring
     case: a login that replaced it meanwhile is `candidate_changed` before the provider's password changes and
     `store_failed` (`address_changed`, `password_replaced` true) after it. Without `org` (the switch off) the
-    takeover is the one of before: no second check, no pinned owner, no comparison of the address."""
+    takeover is the one of before: no second check, no pinned owner, no comparison of the address. A primary
+    subscription is written once as it is before the provider's password changes (module docstring point 1)."""
     if org is not None:
         stopped = _still_candidate(account, entry, org)
         if stopped is not None:
             return stopped
+    elif entry["primary"]:
+        try:
+            subscriptions.change(account, entry["id"], _as_it_is, owner=None)
+        except PlatformError as error:
+            why = error.fields.get("reason")
+            refused = {"error": error.code, **({"error_reason": why} if isinstance(why, str) else {})}
+            return {"result": "failed", "reason": "store_failed", **refused, "password_replaced": False}
     password = new_password()
     try:
         kas.set_password(mail, password)

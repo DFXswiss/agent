@@ -666,7 +666,7 @@ describe('changes', () => {
     expect(after.scopes).toEqual(['user:profile']);
   });
 
-  it('refuses bad input, the primary record and gone records, and retries one concurrent write', async () => {
+  it('refuses bad input, a record without its mark and gone records, and retries one concurrent write', async () => {
     const { t, hub } = await world();
     await hub.add(A, body());
     await hub.add(B, body(), { primary: true });
@@ -674,8 +674,12 @@ describe('changes', () => {
     expect(() => labelSubscription(t.context, A, { note: 'n'.repeat(501) })).toThrow();
     const bad = setSubscriptionUse(t.context, A, NOBODY, { pool: false, orgs: ['x'] });
     await expect(bad).rejects.toMatchObject({ code: 'invalid_argument' });
-    await expect(labelSubscription(t.context, B, { name: 'x' })).rejects.toMatchObject({ code: 'invalid_argument' });
-    hub.rows.get(A)!.primary = undefined as never; // an answer without the mark is refused like the primary record
+    // the primary one is written by its ID with the use its mark stands for, and is one like any other after it
+    await labelSubscription(t.context, B, { name: 'x' });
+    const own = { pool: false, orgs: [t.me.id] };
+    expect(hub.puts.at(-1)!.body.use).toEqual({ ...own, own: true });
+    expect([await hub.opened(B), hub.rows.get(B)!.primary]).toEqual([{ ...body({ name: 'x' }), use: own }, false]);
+    hub.rows.get(A)!.primary = undefined as never; // an answer that does not say whether it is the primary one
     await expect(labelSubscription(t.context, A, { name: 'x' })).rejects.toMatchObject({ code: 'invalid_argument' });
     hub.rows.get(A)!.primary = false;
     await expect(labelSubscription(t.context, C, { name: 'x' })).rejects.toMatchObject({ code: 'not_found' });

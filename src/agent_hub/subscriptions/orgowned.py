@@ -13,15 +13,17 @@ another user's record.
 - `org_records(connection, org)`: the organization's subscription records of either program, the primary one first, then
   newest change first; `program_rows` the rows of its subscriptions of the second program.
 - Transfer (section 4): `start_transfer`, `put_item`, `transfer_view`, `transfers_of`. A job moves the caller's own
-  further subscriptions to the organization (`to_org`) or, as the rollback, the organization's subscriptions the caller
-  moved there back to the caller (`to_user`). The hub moves no key: the caller's client seals each record again under
-  the new owner's current epoch and stores it item by item (`put_item`), each in one short transaction; the record
-  keeps its ID, so its readings, limits, usage and history stay attached, and the mirrors that name the owner
-  (`MIRRORS`) follow it. A job also moves the caller's one primary subscription login of the second agent program's
-  family (`PROGRAM_KINDS`, ADR-1882 amendment of 2026-12-23) to the organization and back, by the same steps: the
-  organization's primary record of the kind while it holds none, else a further one (amendment of 2026-12-25, only with
-  the switch `org_program_subscriptions`); back at the person it is the primary one again, whichever it was. The record
-  is updated in place, so there is never a second live copy of the login, and a renewal stored meanwhile is a newer
+  subscriptions of either program to the organization (`to_org`) or, as the rollback, the organization's subscriptions
+  the caller moved there back to the caller (`to_user`). The hub moves no key: the caller's client seals each record
+  again under the new owner's current epoch and stores it item by item (`put_item`), each in one short transaction; the
+  record keeps its ID, so its readings, limits, usage and history stay attached, and the mirrors that name the owner
+  (`MIRRORS`) follow it. The caller's marked record of either program moves by the same steps (ADR-1882, "Built: every
+  action for every record"): what the hub kept by its owner - the reading, a used-up quota - goes with it
+  (`store.carry`). One of the first program is a further one of the organization, and one like any other back at the
+  person. One of the second program's family (`PROGRAM_KINDS`, amendment of 2026-12-23) becomes the organization's
+  primary record of the kind while it holds none, else a further one (amendment of 2026-12-25, only with the switch
+  `org_program_subscriptions`); back at the person it is the primary one while the person holds none. The record is
+  updated in place, so there is never a second live copy of the login, and a renewal stored meanwhile is a newer
   version the item's write refuses (`version_conflict`) until the client sealed it.
 - `rotate_org(...)`: a new epoch of the organization's credential key with its wraps for every reader (devices,
   admins, their agents) and every record of the organization sealed again under it, all or nothing - its KAS login
@@ -52,7 +54,7 @@ from agent_hub.events import ordered
 from agent_hub.orgs import rights
 from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import addresses, choice
-from agent_hub.subscriptions.store import IS_SUBSCRIPTION, provider_of
+from agent_hub.subscriptions.store import IS_SUBSCRIPTION, carry, provider_of
 from agent_hub.wraps.rules import cred_epoch, org_cred_readers, store_wraps
 
 Connection = psycopg.Connection[Any]
@@ -240,13 +242,12 @@ the unique partial index `subscription_transfer_item_credential_last` (the migra
 `20261223200001_transfer_login_replay_order`), and that item's job by its primary key - so a long finished history of a
 record is never read."""
 PROGRAM_KINDS = records.ORG_PRIMARY_KINDS
-"""The kinds of a primary record a job moves as well (ADR-1882 amendment of 2026-12-23): the subscription login of the
-second agent program's family, which a person and an organization hold as their primary record of the kind or as a
-further one (`records.ORG_PRIMARY_KINDS`), moved without a new login like the further subscriptions of the first program
-- one record, so never two live copies of one login."""
+"""The kinds whose moved record may be the new owner's primary one (ADR-1882 amendment of 2026-12-23): the subscription
+login of the second agent program's family, which a person and an organization hold as their primary record of the kind
+or as a further one (`records.ORG_PRIMARY_KINDS`). A moved record of the first program is always a further one."""
 MOVABLE = (KIND, *sorted(PROGRAM_KINDS))
 _OWNERS = (
-    "SELECT id, owner_id, owner_kind, is_primary, kind FROM hub.credential WHERE id = ANY(%s::uuid[])"
+    "SELECT id, owner_id, owner_kind, kind FROM hub.credential WHERE id = ANY(%s::uuid[])"
     " AND kind = ANY(%s::text[])"
 )
 _PRIMARY_HELD = "SELECT kind FROM hub.credential WHERE owner_id = %s AND kind = ANY(%s::text[]) AND is_primary"
@@ -262,12 +263,6 @@ class Moved:
     kind: str
     source: UUID
     target: UUID
-
-
-def movable(kind: str, primary: bool) -> bool:
-    """A record a job moves (module docstring): a further subscription of the first program (never a primary one), or a
-    subscription login of the second program's family (`PROGRAM_KINDS`), primary or further."""
-    return kind in PROGRAM_KINDS or (kind == KIND and not primary)
 
 
 def _becomes_further(held: bool, direction: str, create_further: bool) -> bool:
@@ -287,7 +282,7 @@ def _item_owners(
     direction, `409 conflict` with the reason `exists` when an organization takes no other login of a moved kind of
     `PROGRAM_KINDS` (`_becomes_further`)."""
     found = {
-        UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), bool(row[3]), str(row[4]))
+        UUID(str(row[0])): (records.Owner(UUID(str(row[1])), str(row[2])), str(row[3]))
         for row in connection.execute(_OWNERS, ([str(item) for item in wanted], list(MOVABLE)))
     }
     moved: set[UUID] = set()
@@ -298,8 +293,8 @@ def _item_owners(
     source, target = (user, org) if direction == TO_ORG else (org, user)
     kinds: list[tuple[UUID, str]] = []
     for record_id in wanted:
-        owner, primary, kind = found.get(record_id, (None, True, KIND))
-        if not movable(kind, primary) or owner != expected or (direction != TO_ORG and record_id not in moved):
+        owner, kind = found.get(record_id, (None, KIND))
+        if owner != expected or (direction != TO_ORG and record_id not in moved):
             raise HubError("request_invalid", detail={"pointers": ["/subscriptions"]})
         kinds.append((record_id, kind))
     programs = sorted({kind for _record_id, kind in kinds if kind in PROGRAM_KINDS})
@@ -704,6 +699,9 @@ def put_item(
         replace=True,
         required=(target,) if to_org else (),
     )
+    if stored.primary and stored.owner.kind == records.USER:
+        # what the hub kept by the person is kept by the record's ID from now on, at its new owner
+        carry(connection, record_id, source, kind, now, holder=target)
     _move_mirrors(connection, record_id, target)
     _mark_done(connection, transfer_id, record_id, now)
     connection.execute(

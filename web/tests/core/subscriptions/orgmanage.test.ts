@@ -18,6 +18,7 @@ import {
   PROGRAM_REVOKE_URL,
   refuseSameAccount,
   labelManaged,
+  mailboxManaged,
   revokeUrl,
   sameAccount,
 } from '../../../src/core/subscriptions/orgmanage';
@@ -739,6 +740,42 @@ describe.each(BOTH)('a login that ended ($provider)', ({ provider, login, place,
   });
 });
 
+describe('the subscription of the own sessions', () => {
+  const mailbox = {
+    imap_host: 'imap.example.com',
+    imap_port: 993,
+    imap_user: 'box',
+    imap_password: 'not-real',
+    email: 'box@example.com',
+  };
+
+  it.each(BOTH)('of $provider takes every change and stays the one of the own sessions', async (one) => {
+    const id = one.provider === 'claude' ? SEAT : MINE;
+    const login = one.login({ email: 'own@example.com', name: 'Old', mailbox });
+    const changes: [(w: Awaited<ReturnType<typeof manageWorld>>) => Promise<void>, Record<string, unknown>][] = [
+      [(w) => labelManaged(w.t.context, { id }, { name: 'New' }), { ...login, name: 'New' }],
+      [(w) => labelManaged(w.t.context, { id }, { note: 'for reviews' }), { ...login, note: 'for reviews' }],
+      [
+        (w) => mailboxManaged(w.t.context, { id }, { ...mailbox, imap_port: 143 }),
+        { ...login, mailbox: { ...mailbox, imap_port: 143 } },
+      ],
+      [(w) => logoutManaged(w.t.context, { id }), { email: 'own@example.com', name: 'Old', mailbox, ...one.out }],
+    ];
+    for (const [change, left] of changes) {
+      const w = await manageWorld();
+      await w.put(id, login, { ...one.place, own: true, primary: true });
+      await change(w);
+      expect(w.hub.puts).toHaveLength(1);
+      // the first provider's by its ID with the use its mark stands for, the second one's by its kind with its mark
+      const marked = one.provider === 'openai';
+      const use = { pool: false, orgs: [w.t.me.id] };
+      expect(w.hub.puts[0]!.body.use).toEqual(marked ? undefined : { ...use, own: true });
+      expect(await w.opened(id)).toEqual(marked ? left : { ...left, use });
+      expect([w.owner(id), w.hub.rows.get(id)!.primary]).toEqual(['me', marked]);
+    }
+  });
+});
+
 describe('the refusals with words of their own', () => {
   const code = (error: unknown) => (error as { code: string }).code;
 
@@ -748,6 +785,7 @@ describe('the refusals with words of their own', () => {
       [new HubError('size_exceeded', 413, { reason: 'second_program_full' }), 'second_program_full'],
       [new HubError('size_exceeded', 413), 'size_exceeded'],
       [new HubError('conflict', 409, { reason: 'in_use' }), 'in_use'],
+      [new HubError('conflict', 409, { reason: 'own_sessions_device' }), 'own_sessions_device'],
       [new HubError('conflict', 409, { reason: 'duplicate' }), 'transfer_pending'],
       [new HubError('conflict', 409, { reason: 'other' }), 'conflict'],
       // only the start of a move back has words for this one

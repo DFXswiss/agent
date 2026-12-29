@@ -5,6 +5,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 Amended 2026-12-23 by the owner's decision on the KAS login (section "Amendment of 2026-12-23" below, with [ADR-1892](1892-subscriptions-owned-by-an-organization.md)): the `kas` record belongs to the organization; a user's record stays only until it is moved.
 Amended 2026-12-27 by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (section "Built: one list and one shape"): with `list=one` the organization's list names the KAS login in its own field `kas`, null for an agent paired to a session; where this record says `program_records`, that is the form for older clients.
 Amended a second time on 2026-12-27 by ADR-1882 (section "Amendment of 2026-12-27: one login for both programs"): `subscriptions mailbox --from-kas` takes the subscriptions of both providers.
+Amended 2026-12-29 by ADR-1882 (section "Built: every action for every record (2026-12-29)"): it takes the primary ones too, and the reason `primary` is gone.
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
@@ -50,10 +51,10 @@ Builds on [ADR-100](100-parallel-subscription-logins.md) §1 (an own mailbox per
 ### 2. `subscriptions mailbox --from-kas`
 
 - Only the user's own identity runs it (`account.user_identity_only`, reason `owner_only`): it replaces passwords at the provider.
-- Targets: `--id <subscription_id>` or `--all-missing` (every further subscription); a candidate is a further
+- Targets: `--id <subscription_id>` or `--all-missing` (every subscription); a candidate is a
   subscription that opens, has an address to sign in with and no own mailbox.
   Every other one is `unchanged` with its
-  reason (`primary`, `unverifiable`, `no_email`, `mailbox_present`).
+  reason (`unverifiable`, `no_email`, `mailbox_present`).
 - `get_mailaccounts` once; a candidate's address is compared with every address of every mail account, exactly and
   ignoring case.
   No match is `unchanged` `no_match`, two mail accounts with the address are `unchanged` `ambiguous`.

@@ -5222,8 +5222,9 @@ Its actions are one group: one primary button "Log in now" where a login is need
 and note", "Use" and "Mailbox" in a quiet menu ("Actions for <name>"); "Log out" and "Remove" as the menu's last
 group, below a divider and in red.
 The line of the subscription of the person's own sessions, of either provider, has the link "Model access" to the page where it is logged in.
-Of the Claude one the use alone is changed here, so its link reads "Log in now" and opens the login at once when a login is needed; the ChatGPT one has its actions on its line as well.
-"Remove" asks for confirmation as before.
+It has every action of the other ones on its line as well (ADR-1882 as amended on 2026-12-29); the login of the Claude one opens on "Model access" at once, the ChatGPT one's below its line.
+A change that an older computer of the person would answer with the loss of its own sessions is refused by the hub (`own_sessions_device`), and the row says so and what to do.
+"Remove" asks for confirmation as before, and says of the one of the own sessions that they lose this login.
 Every form opens below the line and works
 as before; while one is open the actions are away.
 A subscription with an open form stays among the rows of the landing page until the form is closed, also when others come before it meanwhile; the last row without an open form makes way.

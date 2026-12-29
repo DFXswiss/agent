@@ -986,6 +986,25 @@ def takes_own(connection: Connection, devices: Iterable[UUID | str]) -> set[str]
     return {str(row[0]) for row in rows}
 
 
+WITHOUT_OWN = (
+    "SELECT 1 FROM hub.device dv WHERE dv.id = ANY(%s::uuid[]) AND dv.state = 'active' AND "
+    + runner_version.meets_sql("dv")
+    + RUNS_SESSIONS
+    + " AND NOT "
+    + TAKES_OWN.format(dv="dv")
+    + " LIMIT 1"
+)
+"""One of some devices that runs sessions, but none on a record of its owner's own sessions (`lacks_own`): active, no
+central executor and not below the minimum runner version, under which a device gets no work at all."""
+
+
+def lacks_own(connection: Connection, devices: Iterable[UUID | str]) -> bool:
+    """Whether a device among `devices` runs sessions, but none on a record of its owner's own sessions (`TAKES_OWN`):
+    there the person's marked record alone serves them, so its mark does not end yet."""
+    wanted = sorted({str(device) for device in devices})
+    return connection.execute(WITHOUT_OWN, (wanted,)).fetchone() is not None
+
+
 def taking_own(connection: Connection, orgs: Iterable[UUID | str]) -> set[str]:
     """Those of `orgs` a device of which that runs their sessions takes the records of the own sessions
     (`OWN_DEVICE_IN`): what the views that know no device count them by, as `taking_further` does for the others. One
