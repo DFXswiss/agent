@@ -1,6 +1,6 @@
 # ADR-3800: Re-run of workflow runs in every repository
 
-Status: Accepted (2026-12-28), amended 2026-12-29 (section 3: the release branches are a setting of the organization, and every webhook the ledger takes up must have been compared)
+Status: Accepted (2026-12-28), amended 2026-12-29 (section 3: the release branches are a setting of the organization)
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-76](../KONZEPT.md#e-76), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -109,14 +109,13 @@ A push run is `unknown` when such a gap lies in the time above and names a push 
 
 - a push refused for its size, its signature or its owner has a gap;
 - a push that came only with a redelivery after the ledger had compared it keeps its gap, closed `stored`, however late it came;
-- a push the ledger could not see yet has none, so the list of every webhook must have been compared once more 65 seconds after GitHub made the run, and from before the pushes on without a pause longer than GitHub keeps its list.
-  A webhook the ledger took up and never compared proves nothing, however fresh the others are; only one it has not taken up for a day does not count.
+- a push the ledger could not see yet has none, so the list must have been compared once more 65 seconds after GitHub made the run, and from before the pushes on without a pause longer than GitHub keeps its list.
   A session therefore re-runs a push run at the earliest one to two minutes after it was made.
 
 What remains is a push that no gap in that time names although the list was compared:
 
 - GitHub never listed it, listed it more than 10 minutes after it was sent, or listed it in a form the hub does not read;
-- it went to a webhook the ledger never took up, or has not taken up for a day while it took up another one;
+- it went to a webhook whose list the hub never compared, or stopped comparing a day before the others;
 - somebody redelivered it by hand before the ledger first compared it: it was stored more than 5 minutes after the run and so has no gap, or it failed again and its gap has the time of that later attempt;
 - GitHub sent it for the first time only after that comparison: the hub sees it once it is stored or has a gap, but only when it was sent within 5 minutes of the run;
 - GitHub listed it only after that comparison, though within the 10 minutes, until a later comparison finds it;

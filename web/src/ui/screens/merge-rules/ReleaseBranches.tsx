@@ -1,6 +1,7 @@
 // The release branches of an organization on the page of when the hub merges (ADR-3800, amendment of 2026-12-29): the
 // card reads them with every visit (`GET /v1/orgs/{org}/release-branches`); an admin saves the whole list from one line
-// of names (`PUT`), a member reads it. Without a stored setting the card says that every branch counts as one.
+// of names (`PUT`), a member reads it. Without a stored setting the card says that every branch counts as one. An empty
+// list is saved only with its own check mark, as the command asks for `--none`.
 import { useCallback, useEffect, useId, useState } from 'react';
 import '../../../core/i18n/lazy/repos';
 import { loadReleaseBranches, type ReleaseBranches, saveReleaseBranches } from '../../../core/repos/releaseBranches';
@@ -40,14 +41,19 @@ function BranchesForm({ org, value, put }: FormProps) {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
+  const [none, setNone] = useState(false);
+  const names = namesOf(line);
+  const unsaid = names.length === 0 && !none;
   const save = async () => {
+    if (unsaid) return;
     setBusy(true);
     setFailed(null);
     setSaved(false);
     try {
-      const stored = await saveReleaseBranches(app.tasks, org, namesOf(line));
+      const stored = await saveReleaseBranches(app.tasks, org, names);
       put(stored);
       setLine(joined(stored));
+      setNone(false);
       setSaved(true);
     } catch (error) {
       setFailed(requestErrorCode(error));
@@ -75,13 +81,27 @@ function BranchesForm({ org, value, put }: FormProps) {
           spellCheck={false}
           onChange={(event) => {
             setLine(event.target.value);
+            setNone(false);
             setSaved(false);
           }}
           data-testid="release-branches.names"
         />
       </div>
+      {names.length === 0 && (
+        <label className="flex min-h-11 items-center gap-2 text-sm">
+          <input
+            type="checkbox"
+            className="h-5 w-5"
+            checked={none}
+            disabled={busy}
+            onChange={(event) => setNone(event.target.checked)}
+            data-testid="release-branches.empty"
+          />
+          <span>{t('repos.releases.empty')}</span>
+        </label>
+      )}
       <div className="flex flex-wrap gap-2">
-        <button type="submit" className={PRIMARY} disabled={busy} data-testid="release-branches.save">
+        <button type="submit" className={PRIMARY} disabled={busy || unsaid} data-testid="release-branches.save">
           {t('repos.setting.save')}
         </button>
       </div>

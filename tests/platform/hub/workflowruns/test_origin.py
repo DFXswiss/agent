@@ -143,7 +143,7 @@ def test_the_ledger_must_have_looked_at_the_time_of_the_push(estate: Estate) -> 
     assert kind(estate, run) is None  # no webhook was compared
     compared(estate)
     assert kind(estate, run) == "branch"
-    compared(estate, "app:2", ago=2 * 86_400, floor=3 * 86_400, taken=2 * 86_400)  # a former webhook
+    compared(estate, "app:2", ago=2 * 86_400, floor=3 * 86_400)  # a former webhook
     assert kind(estate, run) == "branch"
     before, seen = 300 + origin.BEFORE.total_seconds(), 300 - origin.LISTED.total_seconds()
     for number, (looked, found) in enumerate(
@@ -158,23 +158,7 @@ def test_the_ledger_must_have_looked_at_the_time_of_the_push(estate: Estate) -> 
         hook = f"app:{number + 3}"
         compared(estate, hook, **looked)
         assert kind(estate, run) == found, looked
-        compared(estate, hook, ago=2 * 86_400, taken=2 * 86_400)  # a former webhook from here on
-
-
-@pytest.mark.parametrize("look", [{"ago": None}, {"ago": 2 * 86_400, "floor": 3 * 86_400}, {"ago": 299}])
-def test_every_webhook_the_ledger_takes_up_must_have_looked(mirrored: Estate, look: dict[str, Any]) -> None:
-    """The push of the tag may have gone to the webhook nobody compared. Red on the old state for the first two: a
-    webhook never compared, or compared a day before the others, was left out, so the fresh one alone proved the
-    branch."""
-    pushed(mirrored, HEADS)
-    run = ran(mirrored)
-    assert kind(mirrored, run) == "branch"
-    compared(mirrored, "app:2", **look)
-    assert kind(mirrored, run) is None
-    compared(mirrored, "app:2")
-    assert kind(mirrored, run) == "branch"
-    compared(mirrored, "app:2", **look, taken=2 * 86_400)  # a former webhook, which no pass took up for a day
-    assert kind(mirrored, run) == "branch"
+        estate.desk.execute("UPDATE hub.gh_hook_health SET compared_at = NULL WHERE hook = %s", hook)
 
 
 def test_a_push_counts_as_lost_before_its_list_is_taken_for_compared() -> None:

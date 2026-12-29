@@ -30,6 +30,7 @@ const RULE = {
 };
 const ANSWER = { rules: [RULE], total: 1, repos: ['example-org/agent', 'example-org/app'] };
 const RELEASES = { branches: ['main', 'master', 'staging'], set_by: null, set_at: '2026-12-29T12:00:00.000Z' };
+const MISSING = { branches: null, set_by: null, set_at: null };
 
 interface Options {
   readonly member?: boolean;
@@ -361,10 +362,17 @@ describe('the release branches', () => {
     expect(part('stored')).toHaveTextContent('main, trunk, staging');
   });
 
-  it('saves an empty list and says what still counts', async () => {
+  it('saves an empty list only once it is confirmed and says what still counts', async () => {
     const { t } = await page({ landing: true });
     await screen.findByTestId('release-branches.form');
+    expect(screen.queryByTestId('release-branches.empty')).toBeNull();
+    fireEvent.change(part('names'), { target: { value: ' , ' } });
+    expect(part('save')).toBeDisabled();
+    fireEvent.click(part('empty'));
+    // another line asks again
     fireEvent.change(part('names'), { target: { value: '' } });
+    expect(part('empty')).not.toBeChecked();
+    fireEvent.click(part('empty'));
     fireEvent.click(part('save'));
     expect(await screen.findByTestId('release-branches.none')).toBeInTheDocument();
     expect(sent(t)).toEqual([{ branches: [] }]);
@@ -390,10 +398,18 @@ describe('the release branches', () => {
     expect(screen.queryByTestId('release-branches.form')).toBeNull();
   });
 
-  it('says that every branch counts while the organization has no setting', async () => {
-    await page({ landing: true, releases: () => ({ branches: null, set_by: null, set_at: null }) });
+  it('says that every branch counts without a setting, and stores no empty list with one click', async () => {
+    const { t } = await page({ landing: true, releases: () => MISSING });
     expect(await screen.findByTestId('release-branches.missing')).toBeInTheDocument();
     expect(part('names')).toHaveValue('');
+    expect(part('save')).toBeDisabled();
+    fireEvent.submit(part('form'));
+    expect(part('missing')).toBeInTheDocument();
+    expect(sent(t)).toEqual([]);
+    fireEvent.click(part('empty'));
+    fireEvent.click(part('save'));
+    expect(await screen.findByTestId('release-branches.none')).toBeInTheDocument();
+    expect(sent(t)).toEqual([{ branches: [] }]);
   });
 
   it('says a failed read and reads again', async () => {
@@ -407,6 +423,8 @@ describe('the release branches', () => {
       },
     });
     expect(await screen.findByTestId('release-branches.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    // what is stored is not known: there is nothing to save
+    expect(screen.queryByTestId('release-branches.form')).toBeNull();
     fireEvent.click(part('reload'));
     expect(await screen.findByTestId('release-branches.stored')).toBeInTheDocument();
   });

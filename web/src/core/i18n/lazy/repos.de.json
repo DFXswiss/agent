@@ -166,6 +166,7 @@
   "releases.title": "Release-Branches",
   "releases.intro": "Workflow-Läufe auf diesen Branches wiederholt eine Sitzung nie, ausser der Lauf gehört zu einem Pull Request ihrer eigenen Aufgabe. Ein Branch, dessen Name deploy, release, prd, prod oder publish enthält, zählt immer dazu. Eine Änderung gilt ab der nächsten Wiederholung.",
   "releases.field": "Branches, getrennt durch Kommas (höchstens 10)",
+  "releases.empty": "Leere Liste speichern: Danach zählen nur Namen mit deploy, release, prd, prod oder publish.",
   "releases.none": "Kein Branch eingetragen: Nur Namen mit deploy, release, prd, prod oder publish zählen.",
   "releases.missing": "Keine Einstellung gespeichert: Jeder Branch zählt als Release-Branch, bis ein Admin die Liste speichert.",
   "releases.saved": "Gespeichert. Die Liste gilt ab der nächsten Wiederholung.",

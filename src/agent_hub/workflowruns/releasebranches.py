@@ -51,9 +51,7 @@ _MISSING: LiteralString = (
     "INSERT INTO hub.org_release_branches (org_id, branches, set_by, set_at) VALUES (%s, %s, %s, %s)"
     " ON CONFLICT (org_id) DO NOTHING RETURNING org_id"
 )
-_CHANGE: LiteralString = (
-    "UPDATE hub.org_release_branches SET branches = %s, set_by = %s, set_at = %s WHERE org_id = %s"
-)
+_CHANGE: LiteralString = "UPDATE hub.org_release_branches SET branches = %s, set_by = %s, set_at = %s WHERE org_id = %s"
 
 
 def held(connection: Connection, org: object, branch: str) -> bool:

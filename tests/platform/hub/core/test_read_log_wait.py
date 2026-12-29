@@ -959,9 +959,7 @@ def write_row(
     )
 
 
-@pytest.mark.parametrize(
-    "route", [readwait.ROUTE[1], readwait.MERGE_RULE_ROUTE[1], readwait.RELEASE_BRANCHES_ROUTE[1]]
-)
+@pytest.mark.parametrize("route", [readwait.ROUTE[1], readwait.MERGE_RULE_ROUTE[1], readwait.RELEASE_BRANCHES_ROUTE[1]])
 @pytest.mark.parametrize("action", ["request.write", "request.refused"])
 def test_the_write_log_rows_of_the_overview_save_wait_durably_and_are_counted_and_chained(
     hub_pool: Pool, action: str, route: str

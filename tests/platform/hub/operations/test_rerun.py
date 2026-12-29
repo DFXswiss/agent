@@ -233,21 +233,6 @@ def test_the_list_of_another_organization_holds_nothing_here(ops: Ops) -> None:
     assert answer == {"state": "accepted"}
 
 
-def test_a_webhook_never_compared_refuses_the_run_and_its_repetition(ops: Ops) -> None:
-    """The ledger took a second webhook up and has not compared it yet. Red on the old state: accepted."""
-    seed(ops)
-    delivered(ops)
-    ops.desk.execute(
-        "INSERT INTO hub.gh_hook_health (hook, kind, created_at, updated_at) VALUES ('app:2', 'app', %s, %s)",
-        ops.hub.clock(),
-        ops.hub.clock(),
-    )
-    body, answer = decide(ops, facts())
-    refused = {"state": "rejected", "error_code": rerun.CODE, "rerun_target": {"refused": "unknown"}}
-    assert answer == refused
-    assert ops.register(body).json() == {**refused, "replayed": True}
-
-
 def test_every_reason_is_one_of_the_contract() -> None:
     assert {reason for _named, reason in REFUSED} == set(rerun.REASONS)
 
