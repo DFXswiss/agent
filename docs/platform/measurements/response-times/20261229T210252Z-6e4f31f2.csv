@@ -1,0 +1,7 @@
+6e4f31f2,2026-12-29T21:00:48.914Z,11.9,,GET /v1/orgs/{org}/devices
+6e4f31f2,2026-12-29T20:57:58.571Z,5.7,,GET /v1/platform/fleet
+6e4f31f2,2026-12-29T21:00:02.450Z,6.0,,GET /v1/workgroups/{wg}
+6e4f31f2,2026-12-29T21:00:15.949Z,30.5,,GET /v1/workgroups/{wg}/device-candidates
+6e4f31f2,2026-12-29T20:59:18.253Z,10.6,,POST /v1/platform/devices/{device}/retire
+6e4f31f2,2026-12-29T20:58:32.879Z,40.0,,PUT /v1/platform/devices/{device}/pause
+6e4f31f2,2026-12-29T20:59:10.637Z,6.1,,PUT /v1/platform/devices/{device}/vm-class

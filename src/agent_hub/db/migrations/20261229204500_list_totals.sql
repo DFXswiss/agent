@@ -153,6 +153,6 @@ ALTER TABLE hub.org ENABLE ALWAYS TRIGGER org_list_totals;
 ALTER TABLE hub.wg ENABLE ALWAYS TRIGGER wg_list_totals_new;
 
 INSERT INTO hub.list_total_due (list, scope_id)
-  SELECT l.list, NULL FROM unnest(ARRAY['outdated_vms', 'device_candidates']) AS l(list)
+  SELECT l.list, NULL::uuid FROM unnest(ARRAY['outdated_vms', 'device_candidates']) AS l(list)
     WHERE EXISTS (SELECT 1 FROM hub.wg)
-  UNION ALL SELECT 'org_devices', NULL WHERE EXISTS (SELECT 1 FROM hub.org);
+  UNION ALL SELECT 'org_devices', NULL::uuid WHERE EXISTS (SELECT 1 FROM hub.org);
