@@ -777,7 +777,7 @@ async def sync_listed(
         counts = counts or await _empty_counts(context, owner, kind, order, proof=proof)
         if not counts:
             return None
-        await _bring_up(context, owner, kind, (listed, primary), asked, proof=proof)
+        await _bring_up(context, owner, kind, (listed, primary), asked, first=first, proof=proof)
     except BaseException:  # also a cancelled read: the notice of the hub is cleared, so this device asks again
         cache.unread(context).add(owner)
         if counts:
@@ -806,10 +806,12 @@ async def _bring_up(
     found: tuple[dict[str, int], frozenset[str]],
     asked: cache.Asked,
     *,
+    first: bool,
     proof: bool,
 ) -> None:
-    """Bring this device up to the owner's list (`found`, `asked` for then): `sync_owner` once the list counts."""
-    first, (listed, primary) = kind == KIND, found
+    """Bring this device up to the owner's list (`found`, `asked` for then): `sync_owner` once the list counts.
+    `first`: the kind is the first program's."""
+    listed, primary = found
     copies, under = await _copies(context, owner, kind)
     held = {one.id: one.login for one in copies.values()}
     own = under if first else None
