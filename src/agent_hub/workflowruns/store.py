@@ -32,7 +32,7 @@ permitted workflows of a repository and its newest kept runs. Neither writes any
 
 from __future__ import annotations
 
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -416,15 +416,7 @@ def _listed(row: tuple[Any, ...], found: target.Mirrored, listed: Sequence[catal
 
 
 def overview(
-    connection: Connection,
-    user: UUID,
-    org: UUID,
-    *,
-    repo: str,
-    branch: str | None,
-    now: datetime,
-    mirror: bool,
-    hooks: Collection[str],
+    connection: Connection, user: UUID, org: UUID, *, repo: str, branch: str | None, now: datetime, mirror: bool
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/workflow-runs?repo=[&branch=]`: the permitted workflows with the places they may be started
     and re-run at, and the newest `SHOWN` kept runs of the repository or of `branch`; `current` is false while the hub's
@@ -432,8 +424,7 @@ def overview(
     coordinate (`outside` true) an admin of the organization reads the runs the mirror holds; none of its workflows is
     listed, and `current` is false while the mirror does not know the repository or the ledger does not prove that no
     delivery of its runs is missing (`outside.whole`): since the oldest shown run when older ones were left out, else
-    ever, because any missing one would be shown then. `hooks` are the webhooks the hub should compare
-    (`agent_hub.deliveryledger.ledger.expected_hooks`)."""
+    ever, because any missing one would be shown then."""
     member(connection, user, org)
     kept = target.kept(connection, org, repo.lower())
     found: target.Mirrored = outside.repository(connection, user, org, repo.lower()) if kept is None else kept
@@ -443,8 +434,7 @@ def overview(
     cut = len(rows) > SHOWN
     current = slots.known(connection, found, now, enabled=mirror, branch=branch)
     if current and kept is None:
-        since = rows[SHOWN - 1][7] if cut else outside.EVER
-        current = outside.whole(connection, found, since=since, now=now, hooks=hooks)
+        current = outside.whole(connection, found, since=rows[SHOWN - 1][7] if cut else outside.EVER, now=now)
     return {
         "repo": found.name,
         "workflows": [

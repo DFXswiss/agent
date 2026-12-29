@@ -24,7 +24,6 @@ from uuid import UUID
 from fastapi import Query, Request
 
 from agent_hub.auth.keys import Principal
-from agent_hub.deliveryledger import ledger
 from agent_hub.errors import HubError
 from agent_hub.features import RECORDS_DECIDE
 from agent_hub.ghmirror import ci
@@ -96,11 +95,9 @@ async def get_workflow_run_request(
 
 
 def _overview(context: HubContext, user: UUID, org: UUID, repo: str, branch: str | None) -> dict[str, Any]:
-    mirror, hooks = ci.enabled_in(context.config.features), ledger.expected_hooks(context.config)
+    mirror = ci.enabled_in(context.config.features)
     with context.pool.connection() as connection:
-        return store.overview(
-            connection, user, org, repo=repo, branch=branch, now=context.clock(), mirror=mirror, hooks=hooks
-        )
+        return store.overview(connection, user, org, repo=repo, branch=branch, now=context.clock(), mirror=mirror)
 
 
 @router.get(RUNS, auth="browser", right="org:member", read_resource="org.workflow_runs")

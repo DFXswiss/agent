@@ -28,9 +28,9 @@ OUTSIDE = "dfxswiss/example"
 IDS = {**GITHUB, OUTSIDE: 4713}
 FORK = 9999
 LEAD = "d" * 40
-HOOK = "app:1"
-"""The webhook the hub should compare (`conftest.estate`)."""
 """The head of develop, staging and main."""
+HOOK = "app:1"
+"""The webhook the hub should compare."""
 SUITE = "platform-web.yml"
 ON = store.Switches(records=True, mirror=True)
 _runs = itertools.count(1000)

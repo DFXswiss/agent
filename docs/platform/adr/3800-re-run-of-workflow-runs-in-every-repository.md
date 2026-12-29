@@ -1,6 +1,6 @@
 # ADR-3800: Re-run of workflow runs in every repository
 
-Status: Accepted (2026-12-28), amended 2026-12-29 (the release branches are a setting of the organization, section 3)
+Status: Accepted (2026-12-28), amended 2026-12-29 (section 3: the release branches are a setting of the organization, and every webhook the hub should compare must have been compared)
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-76](../KONZEPT.md#e-76), [E-93](../KONZEPT.md#e-93), [E-87](../KONZEPT.md#e-87)
 - Deviates from DESIGN.md: no
@@ -50,14 +50,12 @@ The reason is section 4: a hub rolled back to the code before this decision must
 `GET /v1/orgs/{org}/workflow-runs` answers what the hub's mirror holds of the repository from GitHub's deliveries (`hub.gh_workflow_run`), with `outside` true and no permitted workflow.
 `current` is true only while the ledger of [ADR-2032](2032-webhook-deliveries-replace-github-reads.md) proves that the hub missed no delivery of a run:
 
-- every webhook the hub should compare was compared with GitHub's list within the last 90 seconds: one never compared, or without a row yet, proves nothing, however fresh the others are, and one the hub no longer compares counts for another day;
+- every webhook was compared with GitHub's list within the last 90 seconds;
 - no gap names a run's delivery, or no event, of this repository or of none, that is not stored since;
 - there was no pause longer than GitHub keeps its list.
 
 It asks for the time since the oldest shown run when older ones were left out, else for all the time the ledger covers, because any missing run would be shown then.
 A delivery lost after the last comparison shows in the next one, about 30 seconds later.
-What remains is a delivery GitHub itself lists late, never or unreadably: until the hub finds it in the list, `current` can be true although its run is missing.
-One listed more than a minute after it was sent shows only with the next walk that reaches further back, up to about five minutes later; one GitHub never lists, or lists in a form the hub cannot read, never shows.
 What GitHub sent before the ledger began, or while the hub did not serve the owner, no gap tells: such a run is one of the older ones that may be missing.
 The hub reads nothing at GitHub for it: rule [E-93](../KONZEPT.md#e-93) leaves reads to the background synchronizer, and the mirror takes the deliveries of every repository the App sends.
 An older run may therefore be missing; the tool says so, and a re-run takes the ID all the same.
