@@ -4303,6 +4303,8 @@ Every runner of this release announces the features `central.requests` and
 `central.measurement`, and that it takes a handed-over renewal of a ChatGPT login too, `central.program_renewal` (`sync.ws.CENTRAL_FEATURES`), and an installation that can serve the relay (`RELAY_URL` and
 `RELAY_LISTEN`, `relay.tasks.configured`) also `central.relay` and `central.secrets` (`sync.ws.RELAY_FEATURES`); the hub uses them only for a device a valid certificate names.
 Since step P4 `sync.ws.CENTRAL_FEATURES` also holds `central.revocation`, under the same rule.
+It also holds `central.renewal_freshness`: before a pending renewal of either kind is written into a record that changed meanwhile, the runner checks that the record holds no newer access token of the same refresh token (`quota.renewal.outdated`), and such a renewal ends as `superseded`.
+The hub gives a renewal it opened again only to an executor that announced it.
 The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
 `quota_poll_owners` names, with the code of §10.6.
 
