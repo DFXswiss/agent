@@ -24,7 +24,7 @@
       }
     },
     "total": {
-      "description": "only for a page (`before` or `limit`) of the rows `pr.merge_request` of one `target`, filtered by nothing else than `wg`, `from` and `to`: every such row the reader may read; counted in the statement of the rows and bounded: 1001 means more than 1000; absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 such rows; it does not depend on the cursor, but may change between two requests; also for the first page of a task when the request asks for it with `total=true`: every such row of the task the reader may read, 201 means more than 200, and absent when the task has 250 or more rows and its newest 250 hold fewer than 201 such rows",
+      "description": "only for a page (`before` or `limit`) of the rows `pr.merge_request` of one `target`, filtered by nothing else than `wg`, `from` and `to`: every such row the reader may read; bounded: 1001 means more than 1000; absent when the history has more than 5000 rows and the newest 5000 hold fewer than 1001 such rows, for a member counted among the rows of the target this member may read alone; for a member of more than 100 workgroups the rows are counted by workgroup, at most 5000 together, and it is also absent when the request has no time left to count them; it does not depend on the cursor, but may change between two requests; also for the first page of a task when the request asks for it with `total=true`: every such row of the task the reader may read, 201 means more than 200, and absent when the task has 250 or more rows and its newest 250 hold fewer than 201 such rows",
       "type": "integer",
       "minimum": 0,
       "maximum": 1001
