@@ -318,8 +318,11 @@ def tied(
 
 
 def merge_account(checkpoints: HasOutbox) -> None:
-    """A merge account of the organization the workgroup may use, and the workgroup's auto-merge switched on."""
+    """A merge account of the organization the workgroup may use, and the workgroup's auto-merge switched on; nothing
+    where a test switched it before."""
     desk, scene, account = checkpoints.outbox.desk, checkpoints.outbox.scene, uuid7()
+    if desk.rows("SELECT 1 FROM hub.auto_merge_release WHERE wg_id = %s", scene.wg):
+        return
     desk.execute(
         "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at, created_at,"
         " is_primary, owner_kind) VALUES (%s, %s, 'github', 1, 1, '{}', %s, %s, now(), now(), false, 'org')",

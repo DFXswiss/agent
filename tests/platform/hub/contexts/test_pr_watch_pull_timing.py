@@ -147,8 +147,8 @@ became a conflict nobody was told of, past the bound (its stored state kept, rep
 is `untold` with the hub's reason `reader` and its `read` (`watch._reader`)."""
 UNTIE = """
 UPDATE hub.pr_link_watch SET state = 'conflict', conflict_key = repeat('A', 43), conflict_since = now()
-  WHERE wg_id = %(wg)s AND ascii(right(tag, 1)) %% 3 = 0;
-UPDATE hub.pr_link_watch SET number = number + 1000000 WHERE wg_id = %(wg)s AND ascii(right(tag, 1)) %% 2 = 0
+  WHERE wg_id = %(wg)s AND ascii(substr(tag, 2, 1)) %% 3 = 0;
+UPDATE hub.pr_link_watch SET number = number + 1000000 WHERE wg_id = %(wg)s AND ascii(substr(tag, 2, 1)) %% 2 = 0
 """
 """D2 and D3 of the post-merge Review 1 of #1968: about every second link names a pull request of its repository that
 the hub's records do not tie to the link's task (`hub.core_pull_task` is append-only, so the link's kept number moves

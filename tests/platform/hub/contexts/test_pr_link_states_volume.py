@@ -12,9 +12,12 @@ from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
 from agent_hub.contexts.linkstates import LinkStates
+from tests.platform.hub import statement_budget
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_links_timing import LINKS, OPEN_EVERY, seed
+from tests.platform.hub.contexts.test_pr_links_timing import LINKS, OPEN_EVERY, TASKS, seed
 from tests.platform.hub.measured import measured
 
 
@@ -46,15 +49,24 @@ class Pool:
             yield Timed(connection, self.taken)
 
 
-def test_the_statements_of_a_pass_over_a_large_workgroup(checkpoints: Checkpoints) -> None:
-    opened = seed(checkpoints)
-    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
-    # as the migration leaves the rows: no state known and no figure
-    desk.execute(
-        "UPDATE hub.pr_link_state SET state = 'unknown', reason = 'not_tied', counted = false, kept = NULL,"
-        " untold = false, auto = NULL"
-    )
-    desk.execute("UPDATE hub.pr_link_figure SET links = 0")
+@pytest.fixture
+def large(checkpoints: Checkpoints) -> int:
+    """`seed` as marked fixture setup, then its rows as the migration leaves them: no state known and no figure; the
+    number of open links."""
+    tasks = [checkpoints.outbox.session()[0] for _ in range(TASKS)]  # requests: never inside the marker
+    desk = checkpoints.outbox.desk
+    with statement_budget.fixture_setup("large"):
+        opened = seed(checkpoints, tasks)
+        desk.execute(
+            "UPDATE hub.pr_link_state SET state = 'unknown', reason = 'not_tied', counted = false, kept = NULL,"
+            " untold = false, auto = NULL"
+        )
+        desk.execute("UPDATE hub.pr_link_figure SET links = 0")
+    return opened
+
+
+def test_the_statements_of_a_pass_over_a_large_workgroup(checkpoints: Checkpoints, large: int) -> None:
+    opened, hub, desk = large, checkpoints.outbox.hub, checkpoints.outbox.desk
     job, now = LinkStates(), datetime.now(UTC)  # the seed's links are made at the database's time
 
     def a_pass(what: str, hours: int = 0) -> int:

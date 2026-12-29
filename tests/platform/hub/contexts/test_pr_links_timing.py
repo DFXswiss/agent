@@ -27,6 +27,8 @@ from tests.platform.hub.quiet import quiet
 
 LINKS = 6000
 """Every link the workgroup ever had."""
+CHUNK = 1000
+"""Links the seed writes with one statement."""
 OPEN_EVERY = 15
 """One link in `OPEN_EVERY` is open: 400 of 6000, like the open pull requests of the largest organization."""
 TASKS = 40
@@ -58,26 +60,29 @@ def seed(checkpoints: Checkpoints, tasks: list[str] | None = None) -> int:
     (`merged` or `closed`, watched alike)."""
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     tasks = tasks or [checkpoints.outbox.session()[0] for _ in range(TASKS)]
-    desk.execute(
-        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, created_at, outcome, outcome_at,"
-        " outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A',"
-        " (%s::uuid[])[1 + i %% %s], CASE WHEN i %% %s = 1 THEN NULL ELSE %s::uuid END,"
-        " CASE WHEN i %% %s = 1 THEN %s::uuid END, now() - make_interval(secs => i),"
-        " CASE WHEN i %% %s IN (0, 1) THEN NULL WHEN i %% 2 = 0 THEN 'merged' ELSE 'closed' END,"
-        " CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END, CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END"
-        " FROM generate_series(1, %s) i",
-        scene.wg,
-        tasks,
-        TASKS,
-        OPEN_EVERY,
-        uuid7(),
-        OPEN_EVERY,
-        scene.writer.id,
-        OPEN_EVERY,
-        OPEN_EVERY,
-        OPEN_EVERY,
-        LINKS,
-    )
+    session = uuid7()
+    for start in range(1, LINKS + 1, CHUNK):  # each link gets its stored state by a trigger: no statement over 100 ms
+        desk.execute(
+            "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, linked_by, created_at, outcome,"
+            " outcome_at, outcome_seen_at) SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A',"
+            " (%s::uuid[])[1 + i %% %s], CASE WHEN i %% %s = 1 THEN NULL ELSE %s::uuid END,"
+            " CASE WHEN i %% %s = 1 THEN %s::uuid END, now() - make_interval(secs => i),"
+            " CASE WHEN i %% %s IN (0, 1) THEN NULL WHEN i %% 2 = 0 THEN 'merged' ELSE 'closed' END,"
+            " CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END,"
+            " CASE WHEN i %% %s IN (0, 1) THEN NULL ELSE now() END FROM generate_series(%s::int, %s::int) i",
+            scene.wg,
+            tasks,
+            TASKS,
+            OPEN_EVERY,
+            session,
+            OPEN_EVERY,
+            scene.writer.id,
+            OPEN_EVERY,
+            OPEN_EVERY,
+            OPEN_EVERY,
+            start,
+            min(start + CHUNK - 1, LINKS),
+        )
     desk.execute(
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since)"
         " SELECT wg_id, epoch, tag, s.state, CASE WHEN s.state = 'conflict' THEN repeat('A', 43) END, now(), now(),"

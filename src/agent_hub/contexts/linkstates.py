@@ -195,8 +195,7 @@ def _facts_sql() -> str:
         f" AND ws.setting IS DISTINCT FROM '{automerge.OFF}' AND NOT {automerge.PULL_OFF} THEN wa.state END,"
         " EXISTS (SELECT 1 FROM hub.merge_obligation_open o WHERE o.wg_id = l.wg_id AND o.epoch = l.epoch"
         " AND o.tag = l.tag)"
-        " FROM (SELECT * FROM hub.pr_link WHERE wg_id = %(wg)s AND (epoch, tag) IN"
-        " (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[])) OFFSET 0) l"
+        f" FROM {_LINKS} l"
         " LEFT JOIN LATERAL (SELECT w.state, w.checked_at, w.repo_id, w.number FROM hub.pr_link_watch w"
         " WHERE w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag LIMIT 1) k ON true"
         " LEFT JOIN LATERAL (SELECT q.org_id, q.repo, q.number, q.state, q.read_at, q.read_error"
@@ -347,12 +346,14 @@ _NEXT = (
     " OR (wg_id, epoch, tag) > (%(after)s::uuid, %(epoch)s::int, %(tag)s::text)"
     " ORDER BY wg_id, epoch, tag LIMIT %(most)s"
 )
-_UNTOLD = (
-    "SELECT l.epoch, l.tag"
-    + watch._UNTOLD_COUNT.removeprefix("SELECT count(*)")
-    + " AND (l.epoch, l.tag) IN (SELECT * FROM unnest(%(epochs)s::int[], %(tags)s::text[]))"
+_LINKS = (
+    "(SELECT p.* FROM unnest(%(epochs)s::int[], %(tags)s::text[]) g(epoch, tag)"
+    " JOIN hub.pr_link p ON p.epoch = g.epoch AND p.tag = g.tag WHERE p.wg_id = %(wg)s OFFSET 0)"
 )
-"""The links of the keys past the bound of ADR-608, by the watch's own rule."""
+"""The links of the keys (each key once), read before anything is joined to them. `OFFSET 0` keeps the planner from
+moving the keys behind the joins: without statistics of a new workgroup it looked for the involvement rows of every
+open link of the workgroup first and passed 100 ms. A join and no lookup per key: without those statistics a lookup
+read every link of the workgroup for each key (docs/platform/hub-call-inventory/V36.PR4393.md)."""
 _KEEP = (
     f"UPDATE hub.pr_link_state s SET {', '.join(f'{name} = n.{name}' for name in _VALUES)}"
     f" FROM unnest({', '.join(f'%({name})s::{kind}[]' for name, kind in COLUMNS.items())}) AS n({', '.join(COLUMNS)})"
@@ -429,10 +430,9 @@ def _work_out(connection: Connection, wg: UUID, keys: Sequence[Key], now: dateti
     for found in connection.execute(_facts_sql(), params, prepare=False).fetchall():
         fact = _fact(found)
         groups.setdefault(fact.root, []).append(fact)
-    bound = now - timedelta(seconds=watch.BOUND_S)
-    untold = {
-        (row[0], row[1]) for row in connection.execute(_UNTOLD, {**params, "bound": bound}, prepare=False).fetchall()
-    }
+    params["bound"] = now - timedelta(seconds=watch.BOUND_S)
+    past = connection.execute(watch.UNTOLD_OF.format(links=_LINKS), params, prepare=False).fetchall()
+    untold = {(row[0], row[1]) for row in past}
     rows: list[Row] = []
     ends: dict[Key, str] = {}
     for links in groups.values():

@@ -39,7 +39,7 @@ from agent_hub.contexts import store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import timing
 from tests.platform.hub.conftest import HubDatabase
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, held_open, link_pass, merge_account
 from tests.platform.hub.contexts.test_merge_obligations_timing import LINKS, OPEN_EVERY
 from tests.platform.hub.contexts.test_merge_obligations_timing import SEEDED as OBLIGATIONS_SEEDED
 from tests.platform.hub.contexts.test_merge_obligations_timing import seed as obligations_seed
@@ -89,10 +89,11 @@ def facts(owner: psycopg.Connection[Any], checkpoints: Checkpoints) -> None:
     )
     owner.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, refusals, updated_at)"
-        " SELECT %s, epoch, tag, CASE WHEN n %% 2 = 0 THEN 'waiting' ELSE 'stopped' END, NULL, 0, now()"
-        " FROM open_link WHERE n %% 3 = 0",
+        " SELECT %s, epoch, tag, CASE WHEN n %% 2 = 0 THEN 'waiting' ELSE 'stopped' END,"
+        " CASE WHEN n %% 2 = 0 THEN 'checks' END, 0, now() FROM open_link WHERE n %% 3 = 0",
         (scene.wg,),
     )
+    merge_account(checkpoints)  # so the hub can act on what waits, and the figure `waiting` holds it
     owner.execute("ANALYZE hub.pr_link_watch, hub.auto_merge_state")
 
 

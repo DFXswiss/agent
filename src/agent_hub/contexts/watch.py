@@ -2444,21 +2444,22 @@ it current again (`READER_HOLDS`: its state is the reader's, an older failed rea
 a hold of the budget kept it): shown with `untold` as a core link whose reader does not keep its repository current is
 (`reason` `reader`, `read` its cause, `_reader`), since `_SINCE`; audited and framed by the bound's pass
 (`untold_scan`, `untold_link`) as a core link is."""
-_UNTOLD_COUNT = (
-    f"SELECT count(*) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
-    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
+UNTOLD_OF = (
+    f"SELECT l.epoch, l.tag FROM {{links}} l JOIN hub.task t ON t.id = l.task_id"
+    " LEFT JOIN LATERAL (SELECT k.* FROM hub.pr_link_watch k WHERE k.wg_id = l.wg_id AND k.epoch = l.epoch"
+    f" AND k.tag = l.tag LIMIT 1) w ON true{_WATCHER}"
     " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
-    " WHERE l.wg_id = %(wg)s AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
+    " WHERE l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged'"
     f" AND w.state IS DISTINCT FROM 'closed' AND {_SINCE} <= %(bound)s AND ((({_OPEN})"
     f" AND NOT (w.state IS NOT DISTINCT FROM 'conflict' AND {_TOLD} IS NOT DISTINCT FROM w.conflict_key))"
     f" OR (NOT ({_OPEN}) AND {_UNREAD_EXISTS}))"
 )
-"""The number of the links of a workgroup `untold` shows: the rows of `_UNTOLD` for the whole workgroup with its two
-decisions (a told conflict is none; `since` past the bound) in SQL, without the newest main session and the device's
+"""Those of `{links}` (a relation in the columns of `hub.pr_link`) that `untold` shows: the rows of `_UNTOLD` with its
+two decisions (a told conflict is none; `since` past the bound) in SQL, without the newest main session and the device's
 presence, which decide only the reason - and the closed task's links of `_UNREAD`.
-The job `contexts.link_states` (`agent_hub.contexts.linkstates`) takes its links instead of their number and stores
-`untold` of each counted open link, so a pull request whose links of a closed task are marked same counts once in the
-open list's `counts` as well, by the link the list shows."""
+The job `contexts.link_states` (`agent_hub.contexts.linkstates`) asks it for the links it works out and stores `untold`
+of each counted open link, so a pull request whose links of a closed task are marked same counts once in the open list's
+`counts` as well, by the link the list shows."""
 
 
 TASKS_SCOPE = (
