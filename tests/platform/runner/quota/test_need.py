@@ -802,11 +802,11 @@ def test_only_a_login_that_never_completed_is_incomplete() -> None:
         pass
 
     context = Context()
-    record = (ALICE, "r", 1)
+    login = ("r", 1, "own")
     empty = need.facts(EMPTY, {"header": {"version": 1}})
 
     def wanted(token: Need | None, found: Facts, *, state: Any = ADDRESSES) -> Need | None:
-        return need.with_address(context, state, record, token, found=found)
+        return need.with_address(context, state, ALICE, login, token, found=found)
 
     incomplete = Need("login_incomplete", "manual", 1)
     assert incomplete.body() == INCOMPLETE  # the hub removes this version alone
@@ -819,11 +819,13 @@ def test_only_a_login_that_never_completed_is_incomplete() -> None:
         (Need("token_refused", "manual"), need.facts({"token": "t", "kind": "setup_token"})),
         (Need("renewal_failed", "manual"), need.facts(REFUSED)),
     ]
-    for unnamed in ({}, {"r": 1}, {"r": 2}):
-        need.unnamed(context)[ALICE] = unnamed
+    unnamed: tuple[records.State | None, ...] = (None, (1, "own"), (1, None), (2, "own"), (1, "former"))
+    for state in unnamed:
+        need.unnamed(context)[ALICE] = {} if state is None else {"r": state}
+        unknown = Need("address_unknown", "manual") if state in ((1, "own"), (1, None)) else None
         for token, found in completed:
             assert wanted(token, found) == token
-            assert wanted(None, found) == (Need("address_unknown", "manual") if unnamed == {"r": 1} else None)
+            assert wanted(None, found) == unknown
 
 
 def test_a_need_is_told_once_per_version_and_an_unfinished_login_again() -> None:
@@ -879,7 +881,7 @@ def test_an_ended_login_nobody_names_keeps_the_need_of_its_token(
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         extra = {"mailbox": MAILBOX} if mailbox else {}
         record = hub.add(login_token(NOW - 60, **extra), owner=ALICE)
-        need.unnamed(env.context)[ALICE] = {record: 1}
+        need.unnamed(env.context)[ALICE] = {record: (1, None)}
         polls = poller(env, double, Logins(unattended.RENEWED))
         if status != 200:
             double.queue(USAGE_PATH, status, {})
@@ -893,7 +895,7 @@ def test_an_ended_login_nobody_names_keeps_the_need_of_its_token(
 def test_a_refused_renewal_nobody_names_keeps_its_need(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add({"email": None, "kind": "oauth_login", "relogin": "renewal_refused"}, owner=ALICE)
-        need.unnamed(env.context)[ALICE] = {record: 1}
+        need.unnamed(env.context)[ALICE] = {record: (1, None)}
         assert await records.sync_owner(env.context, ALICE)
         polls = poller(env, double, Logins())
         polls.desired = ADDRESSES
@@ -908,14 +910,14 @@ def test_a_refused_renewal_nobody_names_keeps_its_need(store_dsn: str) -> None:
 def test_only_an_incomplete_login_names_a_version() -> None:
     """The hub removes a record by it, so no other cause carries one."""
     context, desired = type("Context", (), {})(), ADDRESSES
-    need.unnamed(context)[ALICE] = {"r": 7}
+    need.unnamed(context)[ALICE] = {"r": (7, "sig")}
     empty = need.facts(EMPTY, {"header": {"version": 1}})
     fine = need.facts(login_token(NOW + 86_400))
     cases: list[tuple[Need | None, Facts]] = [(None, fine), (None, empty)]
     cases += [(Need(cause, None), fine) for cause in need.CAUSES[:4]]
     bodies: list[dict[str, Any]] = []
     for token, found in cases:
-        wanted = need.with_address(context, desired, (ALICE, "r", 7), token, found=found)
+        wanted = need.with_address(context, desired, ALICE, ("r", 7, "sig"), token, found=found)
         assert wanted is not None
         bodies.append(wanted.body())
     assert bodies[:2] == [UNKNOWN, {**INCOMPLETE, "version": 7}]
@@ -1105,20 +1107,21 @@ def test_a_version_the_address_round_has_not_judged_is_read_after_it(store_dsn: 
 
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(login_token(NOW + 86_400), owner=ALICE)
-        need.judged(env.context)[ALICE] = {record: 1}
-        need.unnamed(env.context)[ALICE] = {record: 1}
+        need.judged(env.context)[ALICE] = {record: (1, None)}
+        need.unnamed(env.context)[ALICE] = {record: (1, None)}
         polls = poller(env, double, Logins())
         await polls.tick(ADDRESSES, NOW)
         hub.add(login_token(NOW + 86_400), owner=ALICE, version=2, record_id=record)
         polls.listed.clear()
         await polls.tick(ADDRESSES, NOW + 30)
         assert (needs(await quota_items(env)), usage_reads(double)) == ([("windows", UNKNOWN)], 1)
-        need.judged(env.context)[ALICE] = {record: 2}
-        need.unnamed(env.context)[ALICE] = {record: 2}
+        need.judged(env.context)[ALICE] = {record: (2, None)}
+        need.unnamed(env.context)[ALICE] = {record: (2, None)}
         await polls.tick(ADDRESSES, NOW + 60)
         assert needs(await quota_items(env)) == [("windows", UNKNOWN), ("windows", UNKNOWN)]
-        assert not need.waits(env.context, DESIRED, (ALICE, record, 3))  # an older hub: read at once, as before
-        assert not need.waits(env.context, ADDRESSES, ("another-owner", record, 3))
+        unjudged = (record, 3, None)
+        assert not need.waits(env.context, DESIRED, ALICE, unjudged)  # an older hub: read at once, as before
+        assert not need.waits(env.context, ADDRESSES, "another-owner", unjudged)
 
     run(store_dsn, body)
 
@@ -1138,8 +1141,8 @@ def test_a_primary_record_without_a_completed_or_living_login_is_reported(
         at = NOW + 30
         await primary.tick(ADDRESSES, at)  # waits for the address round
         assert (await quota_items(env), primary.owners[ALICE].polled_version) == ([], None)
-        need.judged(env.context)[ALICE] = {record: 1}
-        need.unnamed(env.context)[ALICE] = {record: 1}
+        need.judged(env.context)[ALICE] = {record: (1, None)}
+        need.unnamed(env.context)[ALICE] = {record: (1, None)}
         await primary.tick(DESIRED, at)
         assert await quota_items(env) == []
         await primary.tick(ADDRESSES, at + POLL_S)
@@ -1160,7 +1163,7 @@ def test_a_primary_record_the_provider_refused_to_renew_is_told_with_its_need_in
         store_record(env, "claude_subscription", REFUSED)
         await cache.fetch(env.context, ALICE, "claude_subscription")
         record = env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]
-        need.unnamed(env.context)[ALICE] = {record: 1}
+        need.unnamed(env.context)[ALICE] = {record: (1, None)}
         primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
         state = {**DESIRED, "subscriptions": {"api": need.API, "addresses": True, "outcomes": True}}
         for at in (NOW, NOW + 30, NOW + POLL_S):
@@ -1198,7 +1201,7 @@ def test_an_unknown_address_is_a_need_of_every_reading_and_yields_to_the_token(s
 
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(login_token(NOW + 86_400, mailbox=MAILBOX), owner=ALICE)
-        need.unnamed(env.context)[ALICE] = {record: 1}
+        need.unnamed(env.context)[ALICE] = {record: (1, None)}
         logins = Logins()
         polls = poller(env, double, logins)
         await polls.tick(DESIRED, NOW)
@@ -1226,7 +1229,7 @@ def test_an_unknown_address_is_a_need_of_every_reading_and_yields_to_the_token(s
 def test_a_logged_out_record_with_an_unknown_address_is_reported_and_never_watched(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
         record = hub.add(EMPTY | {"relogin": "logged_out"}, owner=ALICE)
-        need.unnamed(env.context)[ALICE] = {record: 1}
+        need.unnamed(env.context)[ALICE] = {record: (1, None)}
         logins = Logins()
         polls = poller(env, double, logins)
         await polls.tick(ADDRESSES, NOW)
@@ -1245,7 +1248,7 @@ def test_the_primary_record_with_an_unknown_address_needs_a_login(store_dsn: str
         store_record(env, "claude_subscription", fields)
         await cache.fetch(env.context, ALICE, "claude_subscription")
         record = env.hub.records[(ALICE, "claude_subscription")]["header"]["id"]
-        need.unnamed(env.context)[ALICE] = {record: 1}
+        need.unnamed(env.context)[ALICE] = {record: (1, None)}
         primary = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
         for at in (NOW, NOW + POLL_S):
             await primary.tick(ADDRESSES, at)

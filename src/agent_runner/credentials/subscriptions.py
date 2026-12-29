@@ -12,8 +12,8 @@ are created by this device's logins (`store_login`) and by the owner's clients.
   (`runner.inbound_rejected`, source `credential`, target the record ID); other refusals and transport errors
   propagate.
 - `sync_owner(context, owner)`: `GET /v1/device/subscriptions?owner_id=` lists the owner's records; records the list
-  names in a newer version than cached are fetched, cached ones it no longer names are purged. The list is a hint only
-  (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
+  names in a newer version than cached are fetched, and those whose last answer was refused here (`cache.refused`);
+  cached ones it no longer names are purged. The list is a hint only (IDs and versions); an entry of another owner or out of form makes the whole answer unusable. No list (a refusal, a
   transport error, a malformed answer) purges nothing (False). A list or a listed record that could not be read now is
   read again with the next reconcile (`cache.read_failed`). **The marks of the list decide which record is the owner's
   primary one**, by one rule for both programs (`_primary_replaced`): when it marks another record than the one cached
@@ -444,7 +444,9 @@ async def sync_listed(
             if record_id in held:
                 await _delete(context, record_id, kind)  # no purge: the record exists, as the primary one
             continue
-        if held.get(record_id, 0) >= version:
+        # one whose last answer this device refused is asked for again, like an owner's primary record: the cached login
+        # may be a former one of the same version, which the list does not tell
+        if held.get(record_id, 0) >= version and (record_id, kind) not in cache.refused(context):
             continue
         try:
             await fetch(context, record_id, kind)

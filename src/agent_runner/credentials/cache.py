@@ -506,6 +506,9 @@ class Refusal:
     version: int
     counted: bool = False
     """`quota.unopened.refused` counted this try."""
+    sig: str | None = None
+    """The signature the record carries (`signature`), None when it carries none. It is not proven - the record may have
+    been refused for it -, so it only says whether two answers of the hub are the same record."""
 
 
 def refused(context: Any) -> dict[tuple[str, str], Refusal]:
@@ -519,8 +522,8 @@ def refused(context: Any) -> dict[tuple[str, str], Refusal]:
 
 
 def note_refused(context: Any, key: str, owner: object, kind: str, record: object, *, code: str) -> None:
-    """Keep the refused record under `key` (`refused`) with the ID and the version its header names. Not one that is
-    older than the cached one (`version_conflict`): that verifies, and this device holds a newer one."""
+    """Keep the refused record under `key` (`refused`) with the ID and the version its header names and its signature.
+    Not one that is older than the cached one (`version_conflict`): that verifies, and this device holds a newer one."""
     if code == "version_conflict":
         return
     try:
@@ -528,7 +531,8 @@ def note_refused(context: Any, key: str, owner: object, kind: str, record: objec
     except CryptoError:
         return
     if (header["owner"], header["kind"]) == (owner, kind):
-        refused(context)[key, kind] = Refusal(str(owner), str(header["id"]), cast(int, header["version"]))
+        version = cast(int, header["version"])
+        refused(context)[key, kind] = Refusal(str(owner), str(header["id"]), version, sig=signature(record))
 
 
 async def again(context: Any, owner: str, kind: str) -> tuple[int, dict[str, Any]] | None:
