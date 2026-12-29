@@ -412,6 +412,11 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    Pull requests whose links the hub leaves alone on their build come after all others in the scan (`_TRIED_PULL`), so more than `SCAN_LIMIT` of them never hide a ready one.
    Since Review 2 of #3843 a pull request comes last only once a pass examined it in full on that build (`TRIED_PULLS`): every link of it to decide was decided without an order, or it had none.
    So one remembered link never puts back a ready link of the same pull request, and finished pull requests with only stopped, merging or ended links never fill the scan.
+   Since #4209 each statement of the sweep reads a window instead of all finished pull requests: the next `FINISHED_WINDOW_LIMIT` keys of its partial index after its cursor (`_FINISHED_AFTER`), whether they qualify or not, so thousands without a task link or fresh facts cost a window no more than any other, and every call stays within 100 ms (ADR-1191).
+   The cursor passes every pull request the pass went through in full and every one it put back; it stops before one of the hub's it did not go through, and a short window ends the round.
+   What must be decided before the cursor comes round again is due (`_DUE`) and read by name in the next pass, at most `DUE_LIMIT` per pass: the pull requests of the links a write woke (`again`), those whose time left alone ended, and those whose live attempt ended.
+   A pull request whose link holds a live attempt is put back and asked in every pass whether the attempt ended (`_LIVE`, at most `LIVE_LIMIT` per pass), so such pull requests never fill the scan before a ready one; a write that concerns every link begins the windows at the start, and a pass that a write overtook moves no cursor.
+   A pull request that has just become finished is decided at once by the build that found it, as before; one never remembered (after a restart) is decided within one round, at most the keys before it divided by the window.
 
 Without a merge account, with the workgroup switch off, or with any fact unread, nothing merges (fail closed); what the
 owner must do to set it up - since 2026-12-14 the merge account, as the switch is on by default - is in

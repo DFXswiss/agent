@@ -53,21 +53,24 @@ Now the hub also decides a link whose pull request may be finished by its own re
   freeze ended, a person's setting of a link (also the end of a wait for a person), the workgroup switch, a merge
   order made or ended, a merge rule saved, and an earlier pull request of the repository that is no longer open
   (`agent_hub.pulls.handoff`) - drops the links it concerns from `TRIED` after its commit and wakes the job
-  `automerge.hub_decide` (`JOB`, wakeable), so the next sweep decides them at once instead of after `TRIED_SECONDS`.
+  `automerge.hub_decide` (`JOB`, wakeable), so the next sweep decides them at once instead of after `TRIED_SECONDS`:
+  their pull requests are due (`_DUE`) and read by name, wherever the cursor stands, and `every` begins the windows
+  at the start again, for pull requests no pass remembered (a member's that a new merge order covers).
   The hub runs as one process (runbooks/hub-operation.md), so the writer and the job share `TRIED` and the wake
   (`agent_hub.jobs.wake`); the sweep's period stays the safety net.
 - **Bounds**: each statement of the pull requests - one while the switch `hub_self_merge` is off, three while it is on
-  (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`) - reads a window of at most `FINISHED_WINDOW_LIMIT` pull
-  requests with a task link after its cursor, in the order of the keys, which never passes one of the hub's the pass
-  did not go through in full (`_FINISHED_AFTER`); of the hub's pull requests of the windows the pass takes at most
-  `SCAN_LIMIT`, those a pass examined in full on the same build without an order after all others (`TRIED_PULLS`,
-  `_TRIED_PULL`: every link of it to decide was decided without one, or it had none), so ones that wait or have
-  nothing to decide never hide one that is ready, and a pull request with a link not decided yet or with a live
-  attempt (`_LIVE_OF`) is never put back -, then at most `SCAN_LIMIT` links of them - of each pull request its
-  `ROWS_PER_PULL` newest task links - and `DECIDE_PER_PASS`
-  decided per pass, the newest build first, and
-  at most `HAND_OVERS_PER_PASS` hand-overs are tried per pass (the hub's own bound in place of a report's
-  `store.HAND_OVERS_PER_REPORT`). Each link's transaction holds the audit lock only for its own decision, and takes it
+  (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`, `_REVIEWED_ONCE`) - walks at most `FINISHED_WINDOW_LIMIT` keys of its partial
+  index after its cursor (`_FINISHED_AFTER`), whatever of them qualifies; before them a pass reads by name at most
+  `DUE_LIMIT` pull requests that are due (`_DUE`: woken by `again`, their time left alone ended, or their live attempt
+  ended, `_LIVE`). Of the hub's pull requests the pass takes at most `SCAN_LIMIT`: the due ones first, then those of
+  the windows, those a pass examined in full on the same build without an order after all others (`TRIED_PULLS`,
+  `_TRIED_PULL`: every link of it to decide was decided without one, it had none, or its links hold live attempts),
+  so ones that wait or have nothing to decide never hide one that is ready; a pull request with a link not decided yet
+  is never put back -, then at most `SCAN_LIMIT` links of them - of each pull request its `ROWS_PER_PULL` newest task
+  links - and `DECIDE_PER_PASS` decided per pass, the newest build first, and at most `HAND_OVERS_PER_PASS` hand-overs
+  are tried per pass (the hub's own bound in place of a report's `store.HAND_OVERS_PER_REPORT`). The cursor passes
+  every pull request the pass went through and every one put back, whose return `_DUE` holds, so it never stands
+  still (Review 2 of #4209). Each link's transaction holds the audit lock only for its own decision, and takes it
   without waiting: while another transaction holds it the pass ends and the next one goes on (`AuditHeld`).
 - **Audit**: the rows `pr.auto_merge` of such a decision name the actor `hub`, no device and no session.
 - **Without a link** (the owner's decision of 2026-12-28, `agent_hub.automerge.unlinked`): after the links, each pass
@@ -169,17 +172,19 @@ _TRIED_PULL = (
 pull requests come after all others, so more than `SCAN_LIMIT` newer ones that wait never hide one that is ready. One
 hashed look-up per row of at most `TRIED_PULLS_MAX` pull requests; empty for a build's own pull requests (`pulls`)."""
 FINISHED_WINDOW_LIMIT = 100
-"""The most pull requests one statement of the link path reads in a pass (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`,
-`_REVIEWED_ONCE`, their window): the next ones after the statement's cursor in the order of their keys
-(`_FINISHED_AFTER`). Read from all fresh finished pull requests at once and sorted by their build, the statements took
-110.1 to 142.3 ms in the measuring run of #4109 (tr-39fb5ca24523, 12,500 finished pull requests, cause cpu): the read,
-the sort and `BY_ADMIN` grew with every finished pull request, whatever `SCAN_LIMIT` said. Written into the statement as
-a number (`{window}`), so a plan PostgreSQL keeps for the prepared statement knows it as well."""
+"""The most keys one statement of the link path walks in a pass (`_FINISHED_PULLS`, `_FINISHED_DRAFTS`,
+`_REVIEWED_ONCE`, their window, `_walk`): the next ones of its partial index after the statement's cursor in the order
+of the keys (`_FINISHED_AFTER`), whether they have a task link and fresh facts or not, so thousands without either
+after the cursor cost a window no more than any other (Review 1 of #4209). Read from all fresh finished pull requests
+at once and sorted by their build, the statements took 110.1 to 142.3 ms in the measuring run of #4109
+(tr-39fb5ca24523, 12,500 finished pull requests, cause cpu): the read, the sort and `BY_ADMIN` grew with every finished
+pull request, whatever `SCAN_LIMIT` said. Written into the statement as a number (`{window}`), so a plan PostgreSQL
+keeps for the prepared statement knows it as well."""
 _FINISHED_FACTS = (
-    " CROSS JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
+    " LEFT JOIN LATERAL (SELECT f.built_at FROM hub.core_pull_facts f"
     " WHERE f.repo_id = p.repo_id AND f.number = p.number"
     " AND f.head_sha = p.head_sha AND f.failure IS NULL AND f.built_at + interval '0' >= %(fresh)s"
-    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at) OFFSET 0) f"
+    " AND (p.changed_at IS NULL OR p.changed_at <= f.source_read_at) OFFSET 0) f ON true"
 )
 """The kept facts of a pull request of the window, read by their key, one probe per pull request. `OFFSET 0` keeps the
 planner from joining the other way round: as a plain join it walked the fresh facts from the newest build on and read
@@ -190,48 +195,62 @@ _WITH_TASK = " AND EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.repo_id 
 """The pull request has a task link (`core_pull_task_pull`): only such a one can have a link to decide (`_LINKS_OF`
 reads the links through them). A person's pull request without a task is decided by `agent_hub.automerge.unlinked`;
 here it took the places of the linked pull requests of others before."""
-_FINISHED_WINDOW_LIMIT = (
-    " AND (p.repo_id, p.number) > (%(after_repo)s::uuid, %(after_number)s::int){pulls}"
-    " ORDER BY p.repo_id, p.number LIMIT {window}) p ORDER BY p.repo_id, p.number"
-)
+
+
+def _walk(where: LiteralString) -> LiteralString:
+    """The window of a statement of the link path (`FINISHED_WINDOW_LIMIT`): the next keys of the partial index of
+    `where` after the cursor (`after_*`), or of the pull requests a build or `_DUE` names (`{pulls}`), and their
+    repository; what qualifies is asked of those keys alone (`ok`)."""
+    return (
+        " FROM (SELECT p.repo_id, p.number, p.org_id, p.base, p.head_sha, p.changed_at FROM hub.core_pull p WHERE "
+        + where
+        + " AND (p.repo_id, p.number) > (%(after_repo)s::uuid, %(after_number)s::int){pulls}"
+        " ORDER BY p.repo_id, p.number LIMIT {window}) p JOIN hub.core_repo r ON r.id = p.repo_id"
+    )
+
+
+_OK = "f.built_at IS NOT NULL AND r.unlisted_at IS NULL AND r.coordinated" + _WITH_TASK
+"""A key of the window qualifies: fresh facts of its head (`_FINISHED_FACTS`), a listed coordinated repository and a
+task link (`_WITH_TASK`)."""
 _FINISHED_PULLS = (
-    "SELECT p.repo_id, p.number, p.built_at, p.left_alone, " + BY_ADMIN + " AS mine FROM ("
+    "SELECT p.repo_id, p.number, p.built_at, p.left_alone, p.ok AND " + BY_ADMIN + " AS mine FROM ("
     "SELECT p.repo_id, p.number, f.built_at, p.org_id, p.base, r.full_name,"
-    f" {_TRIED_PULL} AS left_alone FROM hub.core_pull p"
-    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    f" {_TRIED_PULL} AS left_alone, ({_OK}) AS ok"
+    + _walk("p.state = 'open' AND NOT p.draft AND " + hubfacts.FINISHED)
     + _FINISHED_FACTS
-    + f" WHERE p.state = 'open' AND NOT p.draft AND {hubfacts.FINISHED}"
-    " AND r.unlisted_at IS NULL AND r.coordinated" + _WITH_TASK + _FINISHED_WINDOW_LIMIT
+    + ") p ORDER BY p.repo_id, p.number"
 )
 """The pull requests that may be finished by the hub's own records (module docstring, "Which links"): a window of at
-most `FINISHED_WINDOW_LIMIT` after the statement's cursor in the order of their keys, through the partial index
+most `FINISHED_WINDOW_LIMIT` keys after the statement's cursor in the order of their keys, through the partial index
 `core_pull_finished`, the facts of each by their key (`_FINISHED_FACTS`), each with whether a pass examined it in full
-on the same build (`_TRIED_PULL`) and whether the hub may merge it by itself (`BY_ADMIN`). `_candidates` keeps the
-hub's, at most `SCAN_LIMIT`, those examined in full last and the newest build first, so those of a member, which wait
-for a person, take no place of an admin's. No statement reads more than its window, however many pull requests are
-finished; `_FINISHED_AFTER` says why none is hidden behind the others, and a pull request that has just become finished
-is decided at once by the build that found it (`decide_finished` with `pulls`)."""
+on the same build (`_TRIED_PULL`) and whether it qualifies and the hub may merge it by itself (`_OK`, `BY_ADMIN`; the
+`AND` asks `BY_ADMIN` only of one that qualifies). Every key of the window is answered, so the cursor passes those that
+do not qualify. `_candidates` keeps the hub's, at most `SCAN_LIMIT`, those examined in full last and the newest build
+first, so those of a member, which wait for a person, take no place of an admin's. No statement reads more than its
+window, however many pull requests are finished; `_FINISHED_AFTER` says after how many sweeps each is read, and a
+pull request that has just become finished is decided at once by the build that found it (`decide_finished` with
+`pulls`)."""
 _FINISHED_DRAFTS = _FINISHED_PULLS.replace("NOT p.draft", "p.draft", 1)
 """The same for the drafts, read only while the switch `hub_self_merge` is on, through the partial index
 `core_pull_finished_draft`."""
 _REVIEWED_ONCE = (
     "SELECT p.repo_id, p.number, p.built_at, p.left_alone,"
-    f" ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND {_ORDERED})) AS mine FROM ("
+    f" p.ok AND ({owners.ADMIN_OR_OWNER} OR (p.pulls = 'all' AND {_ORDERED})) AS mine FROM ("
     "SELECT p.org_id, p.repo_id, p.number, p.base, r.full_name, f.built_at, mr.pulls,"
-    f" {_TRIED_PULL} AS left_alone FROM hub.core_pull p"
-    " JOIN hub.core_repo r ON r.id = p.repo_id"
-    " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = p.base"
-    + _FINISHED_FACTS
-    + " WHERE p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
-    " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
-    " AND mr.merge_after = 'review1' AND r.unlisted_at IS NULL AND r.coordinated" + _WITH_TASK + _FINISHED_WINDOW_LIMIT
+    f" {_TRIED_PULL} AS left_alone, (mr.org_id IS NOT NULL AND {_OK}) AS ok"
+    + _walk(
+        "p.state = 'open' AND p.review1_on_head AND p.review1_result = 'no_defect' AND p.ci <> 'failure'"
+        " AND (p.review2_on_head AND p.review2_result = 'defects') IS NOT TRUE"
+    )
+    + " LEFT JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name)"
+    " AND mr.base = p.base AND mr.merge_after = 'review1'" + _FINISHED_FACTS + ") p ORDER BY p.repo_id, p.number"
 )
 """The same for the pull requests, drafts or not, whose Review 2 follows the merge by the setting of their repository
-and base (`agent_hub.automerge.mergerules`): a clean Review 1 is enough, but for a head whose Review 2 has defects: the
-decision holds it, so it takes no place of another one. Whose they are is asked as above (`BY_ADMIN`; under a rule for
-`admins` a merge order does not stand in for it), of its window alone. Read only while the switch `hub_self_merge` is
-on, through the partial index `core_pull_review1_clean`. Before its window it asked the 1,000 newest of all fresh ones
-and so hid an older one until its facts were renewed."""
+and base (`agent_hub.automerge.mergerules`; without such a rule a key does not qualify): a clean Review 1 is enough,
+but for a head whose Review 2 has defects: the decision holds it, so it takes no place of another one. Whose they are
+is asked as above (`BY_ADMIN`; under a rule for `admins` a merge order does not stand in for it), of its window alone.
+Read only while the switch `hub_self_merge` is on, through the partial index `core_pull_review1_clean`. Before its
+window it asked the 1,000 newest of all fresh ones and so hid an older one until its facts were renewed."""
 FINISHED_STATEMENTS = {"pulls": _FINISHED_PULLS, "drafts": _FINISHED_DRAFTS, "reviewed": _REVIEWED_ONCE}
 """The statements of the link path by the name of their cursor (`_FINISHED_AFTER`); the last two only while the switch
 `hub_self_merge` is on."""
@@ -239,14 +258,50 @@ FINISHED_START = (UUID(int=0), 0)
 """The cursor before every key: a window from the start."""
 _FINISHED_AFTER: dict[str, tuple[UUID, int]] = {}
 """The cursor of each statement of `_candidates` in this process, as `_UNLINKED_AFTER` for the pass over the pull
-requests without a link: the key after which its next window begins. After a pass it moves past every pull request of
-the window, but never past one of the hub's that the pass did not examine in full (`_advance_finished`): that one heads
-the next window. A window shorter than `FINISHED_WINDOW_LIMIT` ends the round, and the next one begins at the start
-(`FINISHED_START`). So within one round, at most the number of finished pull requests divided by the window plus one
-sweeps, every finished pull request is read. A build's own pull requests (`pulls`) are read from the start and move no
-cursor. Memory only, read and changed under `_TRIED_LOCK`; a restart begins at the start."""
-FinishedWindow = tuple[str, list[Pull], set[Pull]]
-"""One statement's window of a sweep: the cursor's name, the keys it read in their order and those of the hub."""
+requests without a link: the key after which its next window begins. After a pass it moves past every key of the
+window, but never past one of the hub's that the pass neither went through in full nor put back (`_advance_finished`):
+that one heads the next window. One put back (`TRIED_PULLS`) it passes, because its return is due without the cursor
+(`_DUE`: when its time left alone ends, when a write wakes it, when its live attempt ends). A window shorter than
+`FINISHED_WINDOW_LIMIT` keys ends the round, and the next one begins at the start (`FINISHED_START`); `again` with
+`every` begins it at the start at once. A pass that a write overtook (`_GENERATION`) moves no cursor. A build's own
+pull requests (`pulls`) and the due ones are read by name and move no cursor. Memory only, read and changed under
+`_TRIED_LOCK`; a restart begins at the start.
+
+So each finished pull request of the hub is read again after at most this many sweeps (Review 2 of #4209; develop
+before #4209 read all of them in every sweep, ordered by build, the first `SCAN_LIMIT` taken):
+- ready, never decided (after a restart, or no build named it): within one round, the windows from the cursor to it,
+  each sweep going on past every key it went through - at most the keys before it divided by `FINISHED_WINDOW_LIMIT`,
+  plus one sweep for each `SCAN_LIMIT - DUE_LIMIT` of the hub's of one window that are neither decided nor put back;
+- just finished: at once, by the build that found it (`decide_finished` with `pulls`), as before;
+- waiting (decided without an order, `TRIED`) or put back (`TRIED_PULLS`): in the first sweep after `TRIED_SECONDS`,
+  read by name, as develop did;
+- with a live attempt: put back, and in the sweep that sees the end of its attempt (`_LIVE`, every sweep for up to
+  `LIVE_LIMIT` of them) read by name, so it never fills `SCAN_LIMIT` before a ready one (develop: after
+  `TRIED_SECONDS`);
+- woken by `again` (a remembered link of its scope): in the next sweep, read by name, as develop did; `every` begins
+  the windows at the start for those no pass remembered (develop: the next sweep);
+- a write during a sweep: that sweep remembers nothing and moves no cursor, and what the write woke is due;
+- not the hub's (a member's) or without a task link: never taken; the window passes it at the cost of one key;
+- restart: as ready, within one round."""
+FinishedWindow = tuple[str, list[Pull], set[Pull], set[Pull]]
+"""One statement's window of a sweep: the cursor's name, the keys it walked in their order, those of the hub and those
+of the hub put back (`TRIED_PULLS`)."""
+DUE_LIMIT = 20
+"""The most due pull requests (`_DUE`) a pass reads by name before the windows: half of `SCAN_LIMIT`, so the windows
+always keep the other half and the cursor goes on however many are due."""
+_DUE: dict[Pull, None] = {}
+"""The pull requests to read by name in the next passes, oldest first, whatever the cursor (`_FINISHED_AFTER`): their
+links were woken by `again`, their time left alone ended (`_left_alone`, `_pulls_left_alone`) or their live attempt
+ended (`_LIVE`). A pass takes at most `DUE_LIMIT` of them, and puts back those it did not go through in full. Memory
+only, at most `TRIED_MAX` (the oldest dropped first, read again within a round); read and changed under
+`_TRIED_LOCK`."""
+LIVE_LIMIT = 100
+"""The most pull requests with a live attempt (`_LIVE`) one pass asks whether it ended (`_LIVE_OF`), the longest
+asked first: a statement of the size `test_hubdecide_timing.py` measures."""
+_LIVE: dict[Pull, None] = {}
+"""The pull requests a pass put back for a link whose attempt is live (`_LIVE_OF`, `_examined_in_full`): no write wakes
+the sweep when the executor ends it, so each pass asks for up to `LIVE_LIMIT` of them, and one whose attempt ended is
+due (`_DUE`) and no longer put back. Memory only, at most `TRIED_MAX`; read and changed under `_TRIED_LOCK`."""
 UNLINKED_ASKED_LIMIT = 25
 """The most pull requests one statement of `agent_hub.automerge.unlinked` reads and asks whose they are (`_UNLINKED_*`,
 its window): the next ones after the statement's cursor in the order of their keys (`_UNLINKED_AFTER`). Read from all
@@ -372,8 +427,9 @@ _LIVE_OF = (
 )
 """The pull requests a pass examined in full with a link whose attempt is live (`merging`, its request not ended,
 `_ENDED_ATTEMPT`): `_LINKS_OF` leaves such a link out, and no write wakes the sweep when its request ends, so such a
-pull request is never read after the others (`_examined_in_full`, Review 2 of #4109, finding B). Read only for the pull
-requests of `_LINKS_OF` (at most `SCAN_LIMIT`), by the same probes by key, `ROWS_PER_PULL` task links each."""
+pull request is put back and asked in every pass whether its attempt ended (`_LIVE`, `_ended`; Review 2 of #4109,
+finding B, and of #4209). Read for the pull requests of `_LINKS_OF` (at most `SCAN_LIMIT`) and for up to `LIVE_LIMIT`
+of `_LIVE`, by the same probes by key, `ROWS_PER_PULL` task links each."""
 _PULLS = " AND (p.repo_id, p.number) IN (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]) u(repo, number))"
 """Only the pull requests a facts build found finished (`decide_finished` with `pulls`)."""
 _KEY_SHARE = "SELECT 1 FROM hub.pr_link WHERE wg_id = %s AND epoch = %s AND tag = %s FOR KEY SHARE NOWAIT"
@@ -495,6 +551,7 @@ def _remember(
         if generation is not None and generation != _GENERATION[0]:
             return
         if len(TRIED) >= TRIED_MAX and key not in TRIED:
+            _due_locked([each for _built, _until, each in TRIED.values()])  # decided again, wherever the cursor stands
             TRIED.clear()
         TRIED[key] = (built, now + timedelta(seconds=TRIED_SECONDS), pull)
 
@@ -509,6 +566,7 @@ def _remember_pull(
         if generation is not None and generation != _GENERATION[0]:
             return
         if len(TRIED_PULLS) >= TRIED_MAX and pull not in TRIED_PULLS:
+            _due_locked(list(TRIED_PULLS))  # read again, wherever the cursor stands
             TRIED_PULLS.clear()
         TRIED_PULLS[pull] = (built, now + timedelta(seconds=TRIED_SECONDS), frozenset(wgs))
 
@@ -518,21 +576,37 @@ def _forget(key: Key) -> None:
         TRIED.pop(key, None)
 
 
+def _due_locked(pulls: Collection[Pull | None]) -> None:
+    """Make `pulls` due (`_DUE`); the caller holds `_TRIED_LOCK`. At `TRIED_MAX` the oldest are dropped."""
+    for pull in pulls:
+        if pull is not None:
+            _DUE.pop(pull, None)
+            _DUE[pull] = None
+    while len(_DUE) > TRIED_MAX:
+        del _DUE[next(iter(_DUE))]
+
+
 def _left_alone(now: datetime) -> list[tuple[Key, datetime]]:
-    """The links the hub leaves alone now (`TRIED`) with the build they were decided on; the expired ones are dropped,
-    so at most the links decided in the last `TRIED_SECONDS` remain."""
+    """The links the hub leaves alone now (`TRIED`) with the build they were decided on; the expired ones are dropped
+    and their pull requests are due (`_DUE`), so at most the links decided in the last `TRIED_SECONDS` remain and each
+    expired one is decided again in the next pass, wherever the cursor stands."""
     with _TRIED_LOCK:
-        for key in [key for key, (_built, until, _pull) in TRIED.items() if until <= now]:
+        expired = [key for key, (_built, until, _pull) in TRIED.items() if until <= now]
+        _due_locked([TRIED[key][2] for key in expired])
+        for key in expired:
             del TRIED[key]
         return [(key, built) for key, (built, _until, _pull) in TRIED.items()]
 
 
 def _pulls_left_alone(now: datetime) -> list[tuple[UUID, int, datetime]]:
     """The pull requests with the build a pass examined in full without an order (`TRIED_PULLS`, `_TRIED_PULL`), each
-    once; the expired ones are dropped. At most `TRIED_PULLS_MAX` of them, those of the newest builds, so the
-    statement's arrays stay within the bound its timing test covers whatever `TRIED_PULLS` holds (up to `TRIED_MAX`)."""
+    once; the expired ones are dropped and due (`_DUE`). At most `TRIED_PULLS_MAX` of them, those of the newest builds,
+    so the statement's arrays stay within the bound its timing test covers whatever `TRIED_PULLS` holds (up to
+    `TRIED_MAX`)."""
     with _TRIED_LOCK:
-        for pull in [pull for pull, (_built, until, _wgs) in TRIED_PULLS.items() if until <= now]:
+        expired = [pull for pull, (_built, until, _wgs) in TRIED_PULLS.items() if until <= now]
+        _due_locked(expired)
+        for pull in expired:
             del TRIED_PULLS[pull]
         found = {(pull[0], pull[1], built) for pull, (built, _until, _wgs) in TRIED_PULLS.items()}
     newest = sorted(found, key=lambda each: (each[2], str(each[0]), each[1]), reverse=True)[:TRIED_PULLS_MAX]
@@ -542,24 +616,32 @@ def _pulls_left_alone(now: datetime) -> list[tuple[UUID, int, datetime]]:
 def again(*, wg: UUID | str | None = None, repo: UUID | None = None, every: bool = False) -> None:
     """After the commit of a write that may let a waiting link pass without a new build of its facts (module docstring,
     "Decided again at once"): the links it concerns - of the workgroup `wg`, of the pull requests of the repository
-    `repo`, or `every` link - are no longer left alone (`TRIED`), and the next pass of the sweep begins at once (`JOB`).
-    Memory only, no statement: called by a route after its transaction, it costs the route nothing (ADR-1191)."""
+    `repo`, or `every` link - are no longer left alone (`TRIED`), their pull requests are due (`_DUE`), so the next
+    pass reads them by name wherever the cursor stands, and the next pass of the sweep begins at once (`JOB`). `every`
+    also begins the windows at the start (`_FINISHED_AFTER`): it may concern pull requests no pass remembered, such as a
+    member's that a new merge order covers. Memory only, no statement: called by a route after its transaction, it costs
+    the route nothing (ADR-1191)."""
     wanted = None if wg is None else str(wg)
     with _TRIED_LOCK:
         _GENERATION[0] += 1  # a pass that read its candidates before this write remembers nothing of them
         if every:
+            _due_locked([pull for _built, _until, pull in TRIED.values()])
+            _due_locked(list(TRIED_PULLS))
             TRIED.clear()
             TRIED_PULLS.clear()
+            _FINISHED_AFTER.clear()
         else:
             for key, (_built, _until, pull) in list(TRIED.items()):
                 of_repo = repo is not None and pull is not None and pull[0] == repo
                 if of_repo or (wanted is not None and key[0] == wanted):
+                    _due_locked([pull])
                     del TRIED[key]
             # a pull request of the repository, one with a link of the workgroup, and one without a link to decide
-            # (the write may have made one of its links decidable) come in their order again
+            # (the write may have made one of its links decidable) are read again
             for pull, (_built, _until, wgs) in list(TRIED_PULLS.items()):
                 of_repo = repo is not None and pull[0] == repo
                 if of_repo or (wanted is not None and (wanted in wgs or not wgs)):
+                    _due_locked([pull])
                     del TRIED_PULLS[pull]
     # the pull requests of `unlinked` are decided in the organization's default workgroup, whichever `wg` is named
     unlinked.forget(repo if wg is None and not every else None)
@@ -571,6 +653,101 @@ Examined = dict[Pull, tuple[datetime, set[Key]]]
 `decide_finished`)."""
 
 
+def _take_due() -> list[Pull]:
+    """The oldest due pull requests (`_DUE`), at most `DUE_LIMIT`, taken out: a pass that does not go through one in
+    full makes it due again (`decide_finished`)."""
+    with _TRIED_LOCK:
+        taken = list(_DUE)[:DUE_LIMIT]
+        for pull in taken:
+            del _DUE[pull]
+    return taken
+
+
+def _ended(connection: Connection) -> None:
+    """Ask whether the live attempts of the pull requests put back for them (`_LIVE`) ended: of up to `LIVE_LIMIT`, the
+    longest asked first, those `_LIVE_OF` no longer names are due (`_DUE`) and no longer put back (`TRIED_PULLS`), the
+    others are asked again after the rest."""
+    with _TRIED_LOCK:
+        asked = list(_LIVE)[:LIVE_LIMIT]
+    if not asked:
+        return
+    named = {"repos": [repo for repo, _number in asked], "numbers": [number for _repo, number in asked]}
+    still = {(repo, int(number)) for repo, number in connection.execute(_LIVE_OF, named).fetchall()}
+    with _TRIED_LOCK:
+        for pull in asked:
+            _LIVE.pop(pull, None)
+            if pull in still:
+                _LIVE[pull] = None
+            else:
+                TRIED_PULLS.pop(pull, None)
+                _due_locked([pull])
+
+
+def _put_live(pulls: Collection[Pull]) -> None:
+    """Ask in the next passes whether the live attempts of `pulls` ended (`_LIVE`); at `TRIED_MAX` the oldest are
+    dropped (their pull requests come back when their time put back ends)."""
+    with _TRIED_LOCK:
+        for pull in pulls:
+            _LIVE.setdefault(pull, None)
+        while len(_LIVE) > TRIED_MAX:
+            del _LIVE[next(iter(_LIVE))]
+
+
+def _named(
+    connection: Connection, name: str, params: dict[str, Any], pulls: Collection[Pull]
+) -> list[tuple[UUID, int, datetime]]:
+    """The hub's pull requests of `pulls` the statement `name` finds (`_PULLS`, a build's or the due ones), with their
+    build: read by name, whatever was examined in full before and wherever the cursor stands."""
+    wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
+    values = {
+        **params,
+        "tried_repos": [],
+        "tried_numbers": [],
+        "tried_builts": [],
+        "repos": [repo for repo, _number in wanted],
+        "numbers": [number for _repo, number in wanted],
+        "after_repo": FINISHED_START[0],
+        "after_number": FINISHED_START[1],
+    }
+    text = FINISHED_STATEMENTS[name].replace("{pulls}", _PULLS).replace("{window}", str(FINISHED_WINDOW_LIMIT))
+    rows = connection.execute(text, values).fetchall()
+    return [(repo, int(number), built) for repo, number, built, _left, hub in rows if hub is True]
+
+
+def _window(
+    connection: Connection, name: str, params: dict[str, Any], windows: list[FinishedWindow] | None
+) -> list[tuple[int, datetime, UUID, int]]:
+    """The hub's pull requests of the window of the statement `name` after its cursor (`_FINISHED_AFTER`), ranked 2 when
+    put back (`TRIED_PULLS`), else 1, with their build; the window goes into `windows` for `_advance_finished`."""
+    with _TRIED_LOCK:
+        after = _FINISHED_AFTER.get(name, FINISHED_START)
+    text = FINISHED_STATEMENTS[name].replace("{pulls}", "").replace("{window}", str(FINISHED_WINDOW_LIMIT))
+    rows = connection.execute(text, {**params, "after_repo": after[0], "after_number": after[1]}).fetchall()
+    ours = {(repo, int(number)) for repo, number, _built, _left, hub in rows if hub is True}
+    put_back = {(repo, int(number)) for repo, number, _built, back, hub in rows if hub is True and back}
+    if windows is not None:
+        windows.append((name, [(repo, int(number)) for repo, number, *_rest in rows], ours, put_back))
+    return [
+        (2 if (repo, int(number)) in put_back else 1, built, repo, int(number))
+        for repo, number, built, _left, hub in rows
+        if hub is True
+    ]
+
+
+def _examine(
+    pulled: list[tuple[UUID, int, datetime]], found: list[tuple[Key, datetime, Pull]], examined: Examined
+) -> None:
+    """Put into `examined` the pull requests of which `_LINKS_OF` read every link to decide, with those links: all of
+    `pulled` while it stopped short of its limit, else those of a build newer than its last link."""
+    last = None if len(found) < SCAN_LIMIT else found[-1][1]
+    for repo, number, built in pulled:
+        if last is None or built > last:
+            examined.setdefault((repo, int(number)), (built, set()))
+    for key, _built, pull in found:
+        if pull in examined:
+            examined[pull][1].add(key)
+
+
 def _candidates(
     connection: Connection,
     now: datetime,
@@ -579,19 +756,27 @@ def _candidates(
     examined: Examined | None = None,
     windows: list[FinishedWindow] | None = None,
     live: set[Pull] | None = None,
+    due: set[Pull] | None = None,
 ) -> list[tuple[Key, datetime, Pull]]:
     """The links to decide (`_FINISHED_PULLS`, `_LINKS_OF`) with the build and the pull request they are decided on,
     without `pulls` also without those decided without an order on the same build (`TRIED`), and the pull requests
-    a pass examined in full (`TRIED_PULLS`) last (`_TRIED_PULL`). Without `pulls` each statement reads its window after
-    its cursor (`_FINISHED_AFTER`), which goes into `windows` for `_advance_finished`; of the hub's pull requests of all
-    windows at most `SCAN_LIMIT`, those examined in full last and the newest build first. In the caller's transaction,
-    without JIT compilation and with plans of their own values (`NO_JIT`). Into `examined` go the pull requests of which
-    `_LINKS_OF` read every link to decide (possibly none): all it was asked for while it stopped short of its limit,
-    else those of a build newer than its last link (it reads the newest build first). A link of two of the pull
-    requests is named once, with the newer one (`_LINKS_OF`), so the other reads as one without it. Into `live` go
-    those of `examined` with a link whose attempt is live (`_LIVE_OF`)."""
+    a pass examined in full (`TRIED_PULLS`) last (`_TRIED_PULL`). Without `pulls` a pass first asks whether the live
+    attempts of up to `LIVE_LIMIT` pull requests ended (`_ended`), then reads up to `DUE_LIMIT` due ones by name
+    (`_DUE`, into `due`), and each statement walks its window after its cursor (`_FINISHED_AFTER`), which goes into
+    `windows` for `_advance_finished`; of the hub's pull requests at most `SCAN_LIMIT`, the due ones first, those
+    examined in full last and the newest build first. In the caller's transaction, without JIT compilation and with
+    plans of their own values (`NO_JIT`). Into `examined` go the pull requests of which `_LINKS_OF` read every link to
+    decide (possibly none): all it was asked for while it stopped short of its limit, else those of a build newer than
+    its last link (it reads the newest build first). A link of two of the pull requests is named once, with the newer
+    one (`_LINKS_OF`), so the other reads as one without it. Into `live` go those of `examined` with a link whose
+    attempt is live (`_LIVE_OF`)."""
     if examined is None:
         examined = {}
+    connection.execute(NO_JIT)
+    if pulls is None:
+        _ended(connection)
+    # before the due ones are taken: a link or pull request whose time left alone ended is due in this pass
+    left = _left_alone(now) if pulls is None else []
     tried = _pulls_left_alone(now) if pulls is None else []
     params: dict[str, Any] = {
         "fresh": now - timedelta(seconds=hubfacts.MAX_AGE_S),
@@ -599,24 +784,19 @@ def _candidates(
         "tried_numbers": [number for _repo, number, _built in tried],
         "tried_builts": [built for _repo, _number, built in tried],
     }
-    if pulls is not None:
-        wanted = sorted(set(pulls), key=lambda pull: (str(pull[0]), pull[1]))
-        params["repos"] = [repo for repo, _number in wanted]
-        params["numbers"] = [number for _repo, number in wanted]
-    named = "" if pulls is None else _PULLS
-    connection.execute(NO_JIT)
+    by_name: list[Pull] = list(pulls) if pulls is not None else _take_due()
     statements = ("pulls", "drafts", "reviewed") if selfmerge.on() else ("pulls",)
-    mine: list[tuple[bool, datetime, UUID, int]] = []
+    mine: list[tuple[int, datetime, UUID, int]] = []
     for name in statements:
-        with _TRIED_LOCK:
-            after = _FINISHED_AFTER.get(name, FINISHED_START) if pulls is None else FINISHED_START
-        text = FINISHED_STATEMENTS[name].replace("{pulls}", named).replace("{window}", str(FINISHED_WINDOW_LIMIT))
-        rows = connection.execute(text, {**params, "after_repo": after[0], "after_number": after[1]}).fetchall()
-        ours = {(repo, int(number)) for repo, number, _built, _left, hub in rows if hub is True}
-        mine += [(bool(left), built, repo, int(number)) for repo, number, built, left, hub in rows if hub is True]
-        if pulls is None and windows is not None:
-            windows.append((name, [(repo, int(number)) for repo, number, *_rest in rows], ours))
-    # those examined in full last, the newest build first; a pull request two statements name is read once
+        if by_name:
+            named = _named(connection, name, params, by_name)
+            mine += [(0, built, repo, number) for repo, number, built in named]
+            if due is not None and pulls is None:  # the hub's due ones, which the pass takes first
+                due.update((repo, number) for repo, number, _built in named)
+        if pulls is None:
+            mine += _window(connection, name, params, windows)
+    # the due ones first, those examined in full last, the newest build first; a pull request two statements name is
+    # read once
     mine.sort(key=lambda row: (row[0], -row[1].timestamp(), str(row[2]), row[3]))
     pulled: list[tuple[UUID, int, datetime]] = []
     named_once: set[Pull] = set()
@@ -626,7 +806,6 @@ def _candidates(
             pulled.append((repo, number, built))
     if not pulled:
         return []
-    left = _left_alone(now) if pulls is None else []
     of = {
         "repos": [row[0] for row in pulled],
         "numbers": [row[1] for row in pulled],
@@ -641,14 +820,7 @@ def _candidates(
     found = [
         ((str(wg), int(epoch), str(tag)), built, (repo, int(number))) for wg, epoch, tag, built, repo, number in rows
     ]
-    whole = len(rows) < SCAN_LIMIT
-    last = None if whole else found[-1][1]
-    for repo, number, built in pulled:
-        if last is None or built > last:
-            examined.setdefault((repo, int(number)), (built, set()))
-    for key, _built, pull in found:
-        if pull in examined:
-            examined[pull][1].add(key)
+    _examine(pulled, found, examined)
     if examined and live is not None:
         wanted = sorted(examined, key=lambda pull: (str(pull[0]), pull[1]))
         named_live = {"repos": [repo for repo, _number in wanted], "numbers": [number for _repo, number in wanted]}
@@ -710,13 +882,20 @@ def _advance(windows: list[Window], seen: Collection[tuple[UUID, int]]) -> None:
                 _UNLINKED_AFTER.pop(name, None)
 
 
-def _advance_finished(windows: list[FinishedWindow], done: Collection[Pull]) -> None:
+def _advance_finished(windows: list[FinishedWindow], done: Collection[Pull], generation: int | None = None) -> None:
     """Move each statement's cursor of the link path after a sweep (`_FINISHED_AFTER`): to the key before the first of
-    the hub's pull requests the pass did not go through in full (`done`: every link of it to decide was decided, or it
-    had none), else to the end of a full window, else, after a short one, back to the start for the next round."""
+    the hub's pull requests the pass neither went through in full (`done`: every link of it to decide was decided, or
+    it had none) nor found put back (`TRIED_PULLS`, whose return `_DUE` holds), else to the end of a full window, else,
+    after a short one, back to the start for the next round. Nothing when `again` ran since the pass read `generation`
+    (`_GENERATION`): the pass read its windows before the write, so it moves no cursor past what the write woke."""
     with _TRIED_LOCK:
-        for name, keys, ours in windows:
-            waiting = next((index for index, key in enumerate(keys) if key in ours and key not in done), None)
+        if generation is not None and generation != _GENERATION[0]:
+            return
+        for name, keys, ours, put_back in windows:
+            waiting = next(
+                (index for index, key in enumerate(keys) if key in ours and key not in done and key not in put_back),
+                None,
+            )
             if waiting is not None:
                 if waiting:
                     _FINISHED_AFTER[name] = keys[waiting - 1]
@@ -803,13 +982,26 @@ def _examined_in_full(
     examined: Examined, remembered: set[Key], now: datetime, generation: int, live: Collection[Pull] = ()
 ) -> None:
     """Read after the others on its build each pull request of which the pass read every link to decide and decided
-    each without an order (`remembered`), or which had none to decide (stopped, ended or left alone), so neither takes a
-    place of `SCAN_LIMIT` before a ready one; never one with a link the pass did not decide, and never one with a link
-    whose attempt is live (`live`, `_LIVE_OF`): no write wakes the sweep when its request ends, so the end of the
-    attempt is taken at the pull request's place (Review 2 of #4109, finding B)."""
+    each without an order (`remembered`), or which had none to decide (stopped, ended, left alone or with a live
+    attempt), so none of them takes a place of `SCAN_LIMIT` before a ready one; never one with a link the pass did not
+    decide. One with a link whose attempt is live (`live`, `_LIVE_OF`) is asked in the next passes whether the attempt
+    ended (`_LIVE`, `_ended`): no write wakes the sweep when its request ends, so its end makes it due at once (Review 2
+    of #4109, finding B; Review 2 of #4209: 40 of them never put back filled every scan before a ready one)."""
+    _put_live([pull for pull in live if pull in examined])
     for pull, (built, keys) in examined.items():
-        if pull not in live and keys <= remembered:
+        if keys <= remembered:
             _remember_pull(pull, built, now, {key[0] for key in keys}, generation)
+
+
+def _gone_through(
+    examined: Examined, decided: set[Key], due: set[Pull], windows: list[FinishedWindow], generation: int
+) -> None:
+    """After the pass's decisions: a due pull request it did not go through in full (every link of it to decide decided,
+    or none) stays due for the next pass, and each cursor moves past what it went through (`_advance_finished`)."""
+    done = {pull for pull, (_built, keys) in examined.items() if keys <= decided}
+    with _TRIED_LOCK:
+        _due_locked([pull for pull in due if pull not in done])
+    _advance_finished(windows, done, generation)
 
 
 def decide_finished(
@@ -828,9 +1020,10 @@ def decide_finished(
     generation = _generation()  # before the candidates: a write after this read is never lost (`_remember`)
     finished: list[FinishedWindow] = []
     live: set[Pull] = set()
+    due: set[Pull] = set()
     with transaction(pool) as connection:
         examined: Examined = {}
-        found = _candidates(connection, now, pulls, examined=examined, windows=finished, live=live)
+        found = _candidates(connection, now, pulls, examined=examined, windows=finished, live=live, due=due)
     if pulls is not None:
         for key, _built, _pull in found:  # one another transaction's lock keeps from this pass is the next sweep's
             _forget(key)
@@ -865,9 +1058,10 @@ def decide_finished(
                 wake(READY_JOB)
             continue
         _forget(key)
+        _put_live([pull])  # its attempt is live now: its end is asked for in the next passes (`_ended`)
         handed += 1  # kept with `ordered` only when the order reached the executor (`_unhanded_order`)
     _examined_in_full(examined, remembered, now, generation, live)
-    _advance_finished(finished, {pull for pull, (_built, keys) in examined.items() if keys <= decided})
+    _gone_through(examined, decided, due, finished, generation)
     with transaction(pool) as connection:
         owned, windows = _unlinked(connection, now, pulls)
     seen: list[tuple[UUID, int]] = []

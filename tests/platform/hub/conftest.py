@@ -205,12 +205,17 @@ def echo_of_own_writes() -> Iterator[None]:
 def owners_cursor_at_the_start() -> Iterator[None]:
     """The cursors of the hub's own passes over the finished pull requests (`hubdecide._FINISHED_AFTER`) and over the
     pull requests of its merge owners (`hubdecide._UNLINKED_AFTER`) are memory of the process: every test starts and
-    ends with them at the start, so no window of one test hides a pull request of another."""
+    ends with them at the start, so no window of one test hides a pull request of another. The pull requests due by
+    name (`hubdecide._DUE`) and the live attempts the hub watches (`hubdecide._LIVE`) are such memory too."""
     hubdecide._FINISHED_AFTER.clear()
     hubdecide._UNLINKED_AFTER.clear()
+    hubdecide._DUE.clear()
+    hubdecide._LIVE.clear()
     yield
     hubdecide._FINISHED_AFTER.clear()
     hubdecide._UNLINKED_AFTER.clear()
+    hubdecide._DUE.clear()
+    hubdecide._LIVE.clear()
 
 
 @pytest.fixture(autouse=True)

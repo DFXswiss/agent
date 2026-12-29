@@ -16,7 +16,10 @@ migration `20261222215219_core_pull_finished`), and with the switch `hub_self_me
 (`hubdecide._FINISHED_DRAFTS`, `core_pull_finished_draft`) and the pull requests whose Review 2 follows the merge
 (`hubdecide._REVIEWED_ONCE`, `core_pull_review1_clean`) - is timed around the hub's own
 call (`hubdecide._candidates` as a pass calls it, `swept`: its statements of the pull requests, `_LINKS_OF` and
-`_LIVE_OF`) and asserted below 100 ms, and every hub statement of the test, the
+`_LIVE_OF`) and asserted below 100 ms - also with `hubdecide.LIVE_LIMIT` live attempts asked and `DUE_LIMIT` due pull
+requests read by name in the same call, and every call of two rounds of the cursor past thousands of finished pull
+requests without fresh facts or without a task link (`unqualified_ahead`, Review 1 of #4209) -, and every hub statement
+of the test, the
 first cold one included, is held to 100 ms by `tests/platform/hub/statement_budget.py`; the maximum, 99th percentile and
 median
 are printed only as an aid for reports. The rest of the decision is the report's own (`store.prefetch`, `store.decide`),
@@ -137,11 +140,27 @@ def left_alone(
         hubdecide.TRIED_PULLS.clear()
     owner.execute(MERGING, {"org": str(scene_.org)})
     quiet(database, "hub.auto_merge_state")
+    live = [(repo, number) for repo, number, _built in newest[: hubdecide.LIVE_LIMIT]]
+    due = [(repo, number) for repo, number, _built in newest[-hubdecide.DUE_LIMIT :]]
+
+    def most() -> list[Any]:
+        """A pass with the most it reads besides its windows: `LIVE_LIMIT` live attempts asked whether they ended
+        (`_ended`) and `DUE_LIMIT` due pull requests read by name (`_DUE`)."""
+        with hubdecide._TRIED_LOCK:
+            hubdecide._due_locked(due)
+        return swept(connection, now, None)
+
     try:
         with hub.pool.connection() as connection:
             assert swept(connection, now, None) == []
             measured["every link of a finished pull request merging"] = timed(lambda: swept(connection, now, None))
+            hubdecide._put_live(live)
+            assert most() == []
+            assert list(hubdecide._LIVE) == live  # all still live: asked again in the next pass
+            measured[f"{hubdecide.LIVE_LIMIT} live attempts asked and {hubdecide.DUE_LIMIT} due by name"] = timed(most)
     finally:
+        hubdecide._LIVE.clear()
+        hubdecide._DUE.clear()
         owner.execute("DELETE FROM hub.auto_merge_state WHERE wg_id = %s", (str(scene_.wg),))
         quiet(database, "hub.auto_merge_state")
 
@@ -383,6 +402,101 @@ def under_old_statistics(
         measured["2,500 clean Review 1 under old statistics"] = timed(lambda: swept(connection, now, None))
 
 
+FACTS_OF_ONE = """
+INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
+  source_read_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, 'develop', '{"heavy_rows": "success"}'::jsonb, true, %(now)s,
+  GREATEST(p.read_at, p.changed_at)
+FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number > %(above)s
+"""
+"""Fresh facts for the pull requests of one repository above a number."""
+LINKLESS = 5_000
+"""Finished pull requests with fresh facts and without a task link, numbered after the seed's in its first
+repository (`unqualified_ahead`)."""
+LINKLESS_PULLS = f"""
+INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, labels, state, base, head, head_sha,
+  created_at, updated_at, mergeable, mergeable_head_sha, ci, class, counted, merge_ready, release, read_at, written_by,
+  review1_on_head, review1_result, review2_on_head, review2_result)
+SELECT {V7}, p.org_id, p.repo_id, 1000 + n, p.title, p.author, false, p.labels, 'open', p.base, p.head || '-' || n,
+  p.head_sha, p.created_at, p.updated_at, p.mergeable, p.mergeable_head_sha, 'success', p.class, p.counted,
+  p.merge_ready, p.release, p.read_at, p.written_by, true, 'no_defect', true, 'no_defect'
+FROM hub.core_pull p CROSS JOIN generate_series(1, {LINKLESS}) n WHERE p.repo_id = %(repo)s AND p.number = 4
+"""
+
+
+def walked(hub: Any, now: datetime, measured: dict[str, list[float]], name: str, ahead: int) -> None:
+    """A round of sweeps from where the cursors stand until one finds links to decide, each call of `_candidates`
+    timed: it is the sweep after the `ahead` keys that do not qualify, divided by the window
+    (`hubdecide.FINISHED_WINDOW_LIMIT`), and every sweep before it finds nothing."""
+    durations: list[float] = []
+    found: list[Any] = []
+    with hub.pool.connection() as connection:
+        while not found and len(durations) <= ahead // hubdecide.FINISHED_WINDOW_LIMIT:
+            windows: list[hubdecide.FinishedWindow] = []
+            started = time.perf_counter()
+            found = hubdecide._candidates(connection, now, None, examined={}, windows=windows, live=set())
+            durations.append(time.perf_counter() - started)
+            hubdecide._advance_finished(windows, set())
+    assert found
+    assert len(durations) == ahead // hubdecide.FINISHED_WINDOW_LIMIT + 1
+    print("sweeps of the round", name, len(durations))
+    measured[name] = durations
+
+
+def unqualified_ahead(
+    owner: psycopg.Connection[Any],
+    hub: Any,
+    now: datetime,
+    scene_: Any,
+    *,
+    database: HubDatabase,
+    measured: dict[str, list[float]],
+) -> None:
+    """Review 1 of #4209 (c): thousands of finished pull requests ahead of the cursor that do not qualify - 12,250
+    without fresh facts, then besides them 5,000 without a task link - and the hub's ready ones behind them, in the last
+    repository by key. A window walks `FINISHED_WINDOW_LIMIT` keys of its partial index whatever qualifies, so every
+    call of the round is timed within the bound, and the round reaches the ready ones in the sweep after the keys before
+    them divided by the window (`hubdecide._FINISHED_AFTER`). Before, a window read on until it had that many that
+    qualify, so one call read all keys that did not."""
+    org = str(scene_.org)
+    role(owner, scene_, "admin")
+    owner.execute(
+        "UPDATE hub.core_pull SET review1_on_head = number %% 4 = 0, review1_result = 'no_defect',"
+        " review2_on_head = number %% 4 = 0, review2_result = 'no_defect', ci = 'success', base = 'develop',"
+        " draft = false WHERE org_id = %s",
+        (org,),
+    )
+    [(first,), *_middle, (last,)] = owner.execute(
+        "SELECT id FROM hub.core_repo WHERE org_id = %s ORDER BY id", (org,)
+    ).fetchall()
+    with database.admin() as admin:
+        admin.execute("DELETE FROM hub.core_pull_facts WHERE org_id = %s AND repo_id <> %s", (org, last))
+    owner.execute(FACTS_OF_ONE, {"repo": last, "now": now, "above": 50})
+    quiet(database, "hub.core_pull", "hub.core_pull_facts", "hub.org_member")
+    ahead = owner.execute(
+        "SELECT count(*) FROM hub.core_pull WHERE org_id = %s AND repo_id <> %s AND number %% 4 = 0", (org, last)
+    ).fetchone()
+    assert ahead == (12_250,)
+    hubdecide._FINISHED_AFTER.clear()
+    walked(hub, now, measured, "a round past 12,250 finished pull requests without fresh facts", 12_250)
+    owner.execute(LINKLESS_PULLS, {"repo": first})
+    owner.execute(FACTS_OF_ONE, {"repo": first, "now": now, "above": 1000})
+    quiet(database, "hub.core_pull", "hub.core_pull_facts")
+    values = {**values_of(now), "after_repo": first, "after_number": 1000}
+    for statement, index in (
+        (hubdecide._FINISHED_PULLS, "core_pull_finished"),
+        (hubdecide._REVIEWED_ONCE, "core_pull_review1_clean"),
+    ):
+        plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + text_of(statement), values).fetchall())
+        assert index in plan, plan  # the walk of the partial index from the cursor
+        assert "Seq Scan on core_pull " not in plan, plan
+    with hubdecide._TRIED_LOCK:
+        for name in hubdecide.FINISHED_STATEMENTS:
+            hubdecide._FINISHED_AFTER[name] = (first, 1000)  # before the ones without a task link
+    # the 5,000 without a task link, then the 48 repositories between without fresh facts
+    walked(hub, now, measured, "a round past 5,000 without a task link and 12,000 without facts", LINKLESS + 12_000)
+
+
 @pytest.mark.timing
 def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     checkpoints: Checkpoints,
@@ -460,6 +574,7 @@ def test_the_statement_of_the_hubs_decision_stays_below_100_ms(
     assert "core_pull_finished_draft" in "\n".join(row[0] for row in plan)
     reviewed_once(owner, hub, now, scene_, database=migrated_db, measured=measured)
     under_old_statistics(owner, hub, now, scene_, database=migrated_db, measured=measured)
+    unqualified_ahead(owner, hub, now, scene_, database=migrated_db, measured=measured)
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {
