@@ -163,8 +163,9 @@ ESTIMATES: dict[tuple[str, tuple[str, str]], int] = {
 }
 """Every estimate of `INVENTORY` by event and job, with its figure; no other figure is an estimate. Besides the new job
 `begin` only the pushes to develop, staging and main keep estimates: no push has run since ADR-2775, and the first push
-run of each measures and replaces them. The pull request update is measured cold (`COLD_UPDATE`) and warm (`WARM_UPDATE`, the run of the next
-head of the branch of ADR-2775; docs/ci-runner-budget.md, "Warm pull request update")."""
+run of each measures and replaces them. The pull request update is measured cold (`COLD_UPDATE`) and warm
+(`WARM_UPDATE`, the run of the next head of the branch of ADR-2775; docs/ci-runner-budget.md,
+"Warm pull request update")."""
 SKIPPED = "skipped"
 """A run whose job its condition skips (or a canceller, whose job takes no runner): 0 s."""
 INVENTORY: dict[str, dict[tuple[str, str], tuple[int, str]]] = {
@@ -303,8 +304,8 @@ def test_the_parts_run_on_runners_of_their_own_and_the_last_job_decides(files: d
 
 
 def test_each_part_says_its_time_and_warns_over_seven_minutes(files: dict[str, Any]) -> None:
-    """Each part notes its start right after the checkout and says its time last; over `WARN_SECONDS` it warns. The part `web` runs both steps only where
-    the run needs its work (its deciding step `need`)."""
+    """Each part notes its start right after the checkout and says its time last; over `WARN_SECONDS` it warns.
+    The part `web` runs both steps only where the run needs its work (its deciding step `need`)."""
     for job_name, name in PARTS.items():
         steps = files[CHECK]["jobs"][job_name]["steps"]
         start = {"name": "The start of this part", "run": 'echo "PART_START=$(date -u +%s)" >> "$GITHUB_ENV"'}
@@ -493,7 +494,7 @@ def basis_cell(run: str) -> str:
 
 
 def job_cell(job: str) -> str:
-    return f"`{ {BEGIN: BEGIN_NAME, **PARTS}.get(job, job)}`"
+    return f"`{ {BEGIN: BEGIN_NAME, **PARTS}.get(job, job) }`"
 
 
 def documented() -> list[tuple[str, tuple[str, ...], Rows]]:

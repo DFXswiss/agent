@@ -143,7 +143,7 @@ and the pull request through the API, check out no code of it and build or test 
    The other is the last step of each light job ([ADR-2111](2111-dispatched-runs-report-a-commit-status.md)): it posts the result of a dispatched run as a commit status with `if: always() && github.event_name == 'workflow_dispatch'`, runs no code of the head, and is allowed only compared whole and as the last step.
    The second step, before the checkout, posts that status `pending` for a dispatched run; it names no status function, so it runs only after the first step passed.
    Since ADR-2775 platform-pr-check also posts the status of the static checks of its part `platform`, and platform-static posts none.
-   Its job `check` posts that result, the light result of a head of develop and the verdicts on the two lists before its last step, each pinned in its one place; the parts run code of the branch, so they post nothing and their token only reads ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md#amendment-of-2026-12-27-both-lists-are-judged-early) point 3).
+   Its job `check` posts that result, the light result of a head of develop and the verdicts on the two lists before its last step, each pinned in its one place; the parts run code of the branch, so they post nothing and their token only reads ([ADR-2559](2559-releases-need-fresh-results-of-the-heavy-tests.md), "both lists are judged early", point 3).
 
    GitHub compares expressions and concurrency group names without case.
    So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked,

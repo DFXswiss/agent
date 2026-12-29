@@ -180,7 +180,8 @@ PLATFORM_OUTPUTS = {
 
 QUIET_LIGHT = ("platform-static.yml", "static")
 """The light workflow that posts no status (ADR-2775): its checks run in the part `platform` of platform-pr-check, whose
-job `check` posts their context; its one job keeps its triggers and name for the readers of its run and ends within seconds."""
+job `check` posts their context; its one job keeps its triggers and name for the readers of its run and ends
+within seconds."""
 
 DISPATCH = "github.event_name == 'workflow_dispatch'"
 STEPS = {
@@ -518,8 +519,8 @@ LISTS_POST_STEP = "Post the verdicts on the two lists of the release gate"
 statuses of their own, on a push to develop as well. A verdict is not the result of a run, so it is none of `STEPS`."""
 
 LISTS_CONDITION = "${{ !cancelled() && steps.static.outcome == 'success' }}"
-"""The condition of the first one: also after a failed consistency test, and never unless the static checks passed, which
-run only after the fail-closed head check (ADR-902)."""
+"""The condition of the first one: also after a failed consistency test, and never unless the static checks passed,
+which run only after the fail-closed head check (ADR-902)."""
 
 LISTS_POST_CONDITION = (
     "${{ !cancelled() && needs.platform.result != 'cancelled' && needs.platform.outputs.static == 'success' }}"
@@ -668,8 +669,8 @@ def light_final(name: str, job_name: str) -> dict[str, Any]:
 
 
 def static_result() -> dict[str, Any]:
-    """The step of the job `check` that posts the result of the static checks of a dispatched run, also after a failed or
-    cancelled part. `OWN_JOB` is the check run of the part, whose failed step the description names."""
+    """The step of the job `check` that posts the result of the static checks of a dispatched run, also after a failed
+    or cancelled part. `OWN_JOB` is the check run of the part, whose failed step the description names."""
     step = _light("final", *DEVELOP_RESULT)
     step["name"] = STATIC_STEP
     step["env"] |= {"CONTEXT": STATIC_CONTEXT, "RESULT": STATIC_RESULT, "FAILED_PART": ""}

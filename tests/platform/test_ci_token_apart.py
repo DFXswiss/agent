@@ -26,10 +26,12 @@ JOB_KEYS = {"name", "needs", "if", "runs-on", "permissions", "timeout-minutes", 
 """The only keys of a job with a token: no container, service, environment, default shell or output."""
 COMMAND = re.compile(
     r"(?:^|[;&|(]|\b(?:then|do|else|if|while|!))\s*(?:\w+=\S*\s+)*"
-    r"(?:git|npm|npx|node|pip3?|python3?|uv|make|curl|wget|docker|source|eval|exec|sudo|apt(?:-get)?|chmod|\.)(?=\s)",
+    r"(?:git|npm|npx|node|pip3?|python3?|uv|make|curl|wget|docker|source|eval|exec|sudo|apt(?:-get)?|chmod|bash|sh)(?=\s)"
+    r"|(?:^|;|&&|\|\|)\s*\.(?=\s)",
     re.MULTILINE,
 )
-"""A command that fetches, installs or runs something, where a command may stand."""
+"""A command that fetches, installs or runs something, where a command may stand. A single dot is one only at the start
+of a line or after `;`, `&&` or `||`: elsewhere it is jq's."""
 FILES = re.compile(r"\./|\.\./|scripts/|GITHUB_PATH|GITHUB_WORKSPACE|BASH_ENV")
 TOKEN = re.compile(r"github\.token|secrets|GH_TOKEN|GITHUB_TOKEN|ACTIONS_RUNTIME_TOKEN")
 
@@ -60,9 +62,10 @@ def breaches(name: str, data: dict[Any, Any]) -> list[str]:
                 named = step.get("name") or step.get("uses") or step.get("run")
                 if TOKEN.search(json.dumps({key: value for key, value in step.items() if key != "run"})):
                     found.append(f"{job_name}: the step {named} is handed a token")
-                if str(step.get("uses")).startswith("actions/checkout@") and (step.get("with") or {}).get(
-                    "persist-credentials"
-                ) is not False:
+                if (
+                    str(step.get("uses")).startswith("actions/checkout@")
+                    and (step.get("with") or {}).get("persist-credentials") is not False
+                ):
                     found.append(f"{job_name}: the checkout keeps its token")
             continue
         if set(job) - JOB_KEYS:
@@ -112,6 +115,7 @@ CHECKOUT = {"uses": "actions/checkout@v7", "with": {"persist-credentials": False
         ("begin", lambda job: job["steps"].append({"run": "pip install -q -e ."}), "posts and runs pip"),
         ("check", lambda job: job["steps"].append({"run": "if true; then python3 x.py; fi"}), "posts and runs"),
         ("check", lambda job: job["steps"].append({"run": "bash scripts/x.sh"}), "posts and runs scripts/"),
+        ("check", lambda job: job["steps"].append({"run": "true && . x.sh"}), "posts and runs && ."),
         ("begin", lambda job: job.update({"container": "node:22"}), "has ['container']"),
     ],
 )

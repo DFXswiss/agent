@@ -616,9 +616,7 @@ def test_a_repeat_that_did_not_judge_again_leaves_a_verdict_that_stands(tmp_path
     """A repeat of other jobs alone gives `check` what the part judged before, and another run of the commit may have
     judged since. A verdict that never got its status is posted."""
     stands = "heavy results check\ncheck\nheavy test rows\n"
-    done, calls = run_step(
-        tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES, ROWS], attempt="2", standing=stands
-    )
+    done, calls = run_step(tmp_path, "refs/heads/feature", 0, entries=[*ENTRIES, ROWS], attempt="2", standing=stands)
     assert done.returncode == 0, done.stderr
     [_judge, read, post] = calls
     assert read.startswith(f"api --paginate repos/o/r/commits/{'a' * 40}/status?per_page=100 --jq ")
