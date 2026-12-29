@@ -334,9 +334,9 @@ def test_a_hosted_orchestrator_beyond_the_request_leaves_a_mark_only_for_a_login
     others = [_failed(desk, case)[0]] if behind == "another task" else []
     asked: list[bool] = []
 
-    def pooled(_connection: Any, failed: Any, **_options: Any) -> dict[UUID, bool]:
+    def pooled(_connection: Any, failed: Any, **_options: Any) -> dict[UUID, model_kinds.Served]:
         asked.append(UUID(session) in failed)
-        return {UUID(session): serves} if asked[-1] else {}
+        return {UUID(session): model_kinds.Served(serves)} if asked[-1] else {}
 
     monkeypatch.setattr(model_kinds, "pooled", pooled)
     assert _store(desk, desk.scene.writer.id, case.kind) == model_retry.IN_REQUEST
@@ -355,11 +355,28 @@ def test_a_hosted_orchestrator_beyond_the_request_leaves_a_mark_only_for_a_login
 def test_a_login_continues_a_hosted_orchestrator_only_with_a_subscription_that_serves_it(
     desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case, in_request: int
 ) -> None:
-    """While an organization serves it (`model_kinds.pooled`) its owner's own login starts nothing."""
+    """While an organization serves it on every device (`model_kinds.pooled`) its owner's own login starts nothing."""
     task, first = _failed(desk, case)
     monkeypatch.setattr(model_retry, "IN_REQUEST", in_request)
     for serves, sessions in ((False, 1), (True, 2)):
-        monkeypatch.setattr(model_kinds, "pooled", lambda *_a, serves=serves, **_k: {UUID(first): serves})
+        found = {UUID(first): model_kinds.Served(serves)}
+        monkeypatch.setattr(model_kinds, "pooled", lambda *_a, found=found, **_k: found)
+        _store(desk, desk.scene.writer.id, case.kind)
+        assert len(mains(desk, task)) == sessions
+
+
+@pytest.mark.parametrize("in_request", [2, 0], ids=["in the write", "after the answer"])
+@both_programs
+def test_an_own_login_continues_a_hosted_orchestrator_only_with_a_kind_a_device_uses(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch, case: Case, in_request: int
+) -> None:
+    """Where some device uses the owner's own access (`model_kinds.Served.own`), the kind that was stored decides."""
+    task, first = _failed(desk, case)
+    other = SECOND if case is FIRST else FIRST
+    monkeypatch.setattr(model_retry, "IN_REQUEST", in_request)
+    for kind, sessions in ((other.kind, 1), (case.kind, 2)):
+        found = {UUID(first): model_kinds.Served(False, frozenset({kind}))}
+        monkeypatch.setattr(model_kinds, "pooled", lambda *_a, found=found, **_k: found)
         _store(desk, desk.scene.writer.id, case.kind)
         assert len(mains(desk, task)) == sessions
 
@@ -373,7 +390,8 @@ def test_a_login_that_does_not_serve_a_hosted_orchestrator_leaves_the_mark_of_th
     writer, now = desk.scene.writer.id, desk.hub.clock.advance(1)
     named = model_retry.ORG_KIND + case.kind
     desk.execute(model_retry.MARK_SQL, writer, now, named, now)
-    monkeypatch.setattr(model_kinds, "pooled", lambda *_args, **_options: {UUID(first): False})
+    found = {UUID(first): model_kinds.Served(False)}
+    monkeypatch.setattr(model_kinds, "pooled", lambda *_args, **_options: found)
     assert _store(desk, writer, case.kind) == 0
     assert desk.rows("SELECT done_at IS NULL FROM hub.model_retry_due") == [(True,)]
     assert (_kinds(desk), len(mains(desk, task))) == ([named], 1)
@@ -401,8 +419,8 @@ def test_a_login_of_an_organization_continues_the_hosted_orchestrators_of_its_me
         scheduler_signals.wait()
         return [(owner, set(kinds)) for owner, kinds in found]
 
-    def pooled(_connection: Any, failed: Any, **_options: Any) -> dict[UUID, bool]:
-        return {session: True for session, facts in failed.items() if facts["hosted"]}
+    def pooled(_connection: Any, failed: Any, **_options: Any) -> dict[UUID, model_kinds.Served]:
+        return {session: model_kinds.Served(True) for session, facts in failed.items() if facts["hosted"]}
 
     monkeypatch.setattr(model_kinds, "pooled", pooled)
     assert login(desk.org, case.kind) == []  # no hosted orchestrator waits

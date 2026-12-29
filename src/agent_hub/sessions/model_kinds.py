@@ -35,13 +35,13 @@ well, every other device judges without it and takes the releases by name alone.
 The hosted orchestrator (ADR-320) runs on the subscriptions of the organization of its owner that serves it
 (`agent_hub.models.access.pool_org`), whoever stored them and whatever access its owner prefers, and never on the
 owner's own access then: exactly those count for it (`pooled`), on every device its task may run on, not only on the one
-where it failed. While no organization serves it, it walks as every session. One whose program the hub chose and that
-never worked counts those of both programs, also without a pin (`CHOSEN_AGAIN`): a hosted orchestrator the hub gave the
-first program has none."""
+where it failed. On a device where no organization serves it, it walks as every session, so there its owner's own access
+counts as well, of a program that device runs. One whose program the hub chose and that never worked counts those of
+both programs, also without a pin (`CHOSEN_AGAIN`): a hosted orchestrator the hub gave the first program has none."""
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -178,13 +178,8 @@ def facts_of(connection: Connection, session_id: UUID, reason: str | None) -> Ma
     return {**row[0], "reason": reason}
 
 
-def of_session(connection: Connection, session_id: UUID, reason: str | None) -> frozenset[str]:
-    """`serving` of a session that fails with `reason` (`facts_of`)."""
-    return serving(facts_of(connection, session_id, reason))
-
-
-_STORED = f"SELECT max(c.updated_at) FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND {records.LOGGED_IN}"
-"""When the newest of some records that hold a login was stored, NULL when none holds one."""
+_STORED = f"SELECT c.id::text, c.updated_at FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND {records.LOGGED_IN}"
+"""Those of some records that hold a login, each with when it was stored."""
 
 
 _HOSTED = (
@@ -202,15 +197,13 @@ class _Pool:
         self._connection = connection
         self._platform = platform_state(connection, root_key)
         self._served: dict[tuple[object, ...], dict[str, frozenset[str]]] = {}
-        self._own: dict[tuple[UUID, tuple[str, ...]], bool] = {}
-        self._stored: dict[frozenset[str], datetime | None] = {}
+        self._own: dict[tuple[UUID, tuple[str, ...]], frozenset[str]] = {}
+        self._stored: dict[frozenset[str], dict[str, datetime]] = {}
 
-    def stored(self, found: frozenset[str]) -> datetime | None:
-        """When the newest of the records `found` that hold a login was stored (`_STORED`), None when none does."""
+    def stored(self, found: frozenset[str]) -> dict[str, datetime]:
+        """Those of the records `found` that hold a login, each with when it was stored (`_STORED`)."""
         if found not in self._stored:
-            row = self._connection.execute(_STORED, (sorted(found),)).fetchone()
-            assert row is not None  # an aggregate always answers one row
-            self._stored[found] = row[0]
+            self._stored[found] = dict(self._connection.execute(_STORED, (sorted(found),)).fetchall())
         return self._stored[found]
 
     def served(
@@ -232,21 +225,64 @@ class _Pool:
             self._served[key] = {device: found.get(device, frozenset()) for device in runs}
         return self._served[key]
 
-    def own(self, owner: UUID, devices: Iterable[str]) -> bool:
-        """One of `devices` opens the owner's own records."""
+    def own(self, owner: UUID, devices: Iterable[str]) -> frozenset[str]:
+        """Those of `devices` that open the owner's own records."""
         asked = tuple(sorted(devices))
+        if not asked:
+            return frozenset()
         key = (owner, asked)
         if key not in self._own:
-            self._own[key] = bool(owners_by_device(self._connection, asked, [owner]))
+            self._own[key] = frozenset(owners_by_device(self._connection, asked, [owner]))
         return self._own[key]
+
+
+@dataclass(frozen=True)
+class Served:
+    """What `pooled` finds for a hosted orchestrator an organization of its owner serves."""
+
+    counts: bool
+    """A subscription of an organization counts for it."""
+    own: frozenset[str] = NO_KINDS
+    """While none does, the kinds of its owner's own access that serve it on a device where no organization does."""
+
+
+def own_kinds(facts: Mapping[str, Any], found: Served | None) -> frozenset[str]:
+    """The kinds of its owner's own access that serve the session of `facts`, which `pooled` answered with `found`:
+    only those of a device that uses them, for every session it left out (None) all of `serving`. A caller judges the
+    credential that was written, and each stored one, by these kinds."""
+    return serving(facts) if found is None else found.own
+
+
+def _kinds_of(program: combinations.Combination | None) -> frozenset[str]:
+    """The credential kinds of the program a walk is pinned to (`reach.Walk.program`), None: of the first one."""
+    if program is None:
+        return frozenset(FIRST_KINDS)
+    return frozenset(
+        item.credential_kind for item in combinations.ALLOWED if item.further and item.program == program.program
+    )
+
+
+def _own_left(
+    pool: _Pool, owner: UUID, by_walk: Sequence[tuple[reach.Walk, dict[str, frozenset[str]]]], logins: Collection[str]
+) -> frozenset[str]:
+    """The kinds of the owner's own access a hosted orchestrator can use beside what organizations serve (`by_walk`:
+    for each program that counts for it, the records by device that runs it): of each program the kinds count while a
+    device that runs it, where no organization serves that program, opens the owner's records. A device where an
+    organization serves another program with a record that holds a login (`logins`) is none of them: the choice of the
+    program takes that one there. One statement for the devices of all programs."""
+    busy = {device for _walk, on in by_walk for device, ids in on.items() if not ids.isdisjoint(logins)}
+    free = [(walk, {device for device, ids in on.items() if not ids} - busy) for walk, on in by_walk]
+    opening = pool.own(owner, set[str]().union(*(devices for _walk, devices in free)))
+    return NO_KINDS.union(*(_kinds_of(walk.program) for walk, devices in free if not devices.isdisjoint(opening)))
 
 
 def pooled(
     connection: Connection, failed: Mapping[UUID, Mapping[str, Any]], *, since_start: bool = False
-) -> dict[UUID, bool]:
+) -> dict[UUID, Served]:
     """Of the sessions `failed` with their facts (`FACTS`) each hosted orchestrator an organization of its owner serves,
     and whether a subscription of that organization counts for it: any that holds a login (`records.LOGGED_IN`), with
-    `since_start` one stored after the session was created. A session left out is judged as every other one.
+    `since_start` one stored after the session was created. A session left out is judged as every other one
+    (`own_kinds`).
 
     The next attempt may run on another device than the failed one, so every device the task may run on is judged
     (`load.structural_devices`; for a task an operator tied to one device, `load.task_pin`, that one alone), for either
@@ -254,8 +290,9 @@ def pooled(
     with its own organizations, features and platform state, and only for records it opens itself. For a session whose
     program the hub chooses again the subscriptions of both programs count, each as for an orchestrator of that program.
     Where no organization serves on one of the devices, a session walks its owner's own accesses there
-    (`access.pool_org`): while such a device opens the owner's records and no subscription of an organization counts,
-    the session is left out as well, so the owner's own login continues it.
+    (`access.pool_org`): while no subscription of an organization counts, an own login continues it when its kind is one
+    of a program such a device runs and opens the owner's records for (`Served.own`, `_own_left`), never one of a
+    program that only other devices run.
 
     It reads nothing without a hosted orchestrator, else a few statements for each however many devices there are; what
     serves an owner in one organization, for one program and the same devices, is read once for all of them. It writes
@@ -269,7 +306,7 @@ def pooled(
     tied = load.pinned_tasks(connection, {row[3] for row in rows if row[5] is not None})
     by_wg = load.structural_devices(connection, {row[4] for row in rows})
     pool = _Pool(connection, known.root_key)
-    found: dict[UUID, bool] = {}
+    found: dict[UUID, Served] = {}
     for session, org, owner, task, wg, chosen, created in rows:
         walk = reach.walked(connection, task, owner, session)
         if not walk.hosted:
@@ -277,18 +314,16 @@ def pooled(
         devices = {device: has for device, has in by_wg[wg].items() if task not in tied or device == chosen}
         # one of the first program is judged without a pin, as the hub leaves it (`agent_hub.agents.pinning`)
         either = [replace(walk, pinned=pin) for pin in (None, pinning.SECOND)] if _open(failed[session]) else [walk]
-        served: dict[str, frozenset[str]] = {}
-        for asked in either:
-            for device, ids in pool.served(org, owner, asked, devices).items():
-                served[device] = served.get(device, frozenset()) | ids
-        serving_here = frozenset[str]().union(*served.values())
+        by_walk = [(asked, pool.served(org, owner, asked, devices)) for asked in either]
+        serving_here = frozenset[str]().union(*(ids for _walk, on in by_walk for ids in on.values()))
         if not serving_here:
             continue
-        stored = pool.stored(serving_here)
-        if stored is not None and (not since_start or stored > created):
-            found[session] = True
-        elif not pool.own(owner, [device for device, ids in served.items() if not ids]):
-            found[session] = False
+        logins = pool.stored(serving_here)
+        if any(not since_start or stored > created for stored in logins.values()):
+            found[session] = Served(True)
+        else:
+            own = serving(failed[session])
+            found[session] = Served(False, own & _own_left(pool, owner, by_walk, logins) if own else NO_KINDS)
     return found
 
 
@@ -385,7 +420,6 @@ def released(connection: Connection, waiting: Mapping[UUID, Waiting], *, since_s
     return found
 
 
-def released_to(connection: Connection, task: TaskRow, session_id: UUID, reason: str | None) -> bool:
-    """`released` for the session of the task that fails with `reason`."""
-    waiting = Waiting(task.org_id, task.owner_id, of_session(connection, session_id, reason))
-    return bool(released(connection, {session_id: waiting}))
+def released_to(connection: Connection, task: TaskRow, session_id: UUID, kinds: frozenset[str]) -> bool:
+    """`released` for the session of the task that `kinds` serve (`own_kinds`)."""
+    return bool(released(connection, {session_id: Waiting(task.org_id, task.owner_id, kinds)}))

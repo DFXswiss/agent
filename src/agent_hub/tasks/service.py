@@ -1132,6 +1132,7 @@ def _follow_up_placement(
     now: datetime,
     *,
     plan: room.Plan | None,
+    chosen_again: bool,
 ) -> tuple[prompts.Released | None, Decision]:
     """Where a follow-up's new main session goes: left for the scheduler's worker right after the answer
     (`scheduler.core.AFTER_ANSWER`, ADR-2431 decision 9 as amended), which places it by the rule of every waiting
@@ -1139,10 +1140,12 @@ def _follow_up_placement(
     request before), except within `prompts.MOVE_COOLDOWN` after the end of a session a move released that created no
     next session (ADR-631 section 4, `prompts.pending_move`): then it is placed like that end would have placed it (the
     stored target first, `prompts.moved_to` with the room `plan` computed before the locks), and the task page shows the
-    move with the device it was placed on (`prompts.follow_up`), which only that placement knows."""
+    move with the device it was placed on (`prompts.follow_up`), which only that placement knows. `chosen_again`: the
+    hub just chose the task's program again (`rechoice.after_failure`), so the stored target and the room `plan`, found
+    for the program before, are void and the scheduler places it, as at that end (`prompts.carry_over`)."""
     move = None if main is None or task.state == "closed" else prompts.pending_move(connection, main.id, now)
     if move is not None:
-        return move, prompts.moved_to(connection, task, move, now, plan=plan)
+        return move, prompts.moved_to(connection, task, move, now, plan=plan, chosen_again=chosen_again)
     return None, AFTER_ANSWER
 
 
@@ -1292,11 +1295,11 @@ def add_prompt(
                 first=main is None,
                 catalog=context.config.model_catalog,
             )
-            if main is not None and main.state == "failed":
-                # after a start without a model access, also of a task closed since, the hub chooses the program it
-                # chose itself again
-                rechoice.after_failure(connection, task, now, any_device=True)
-            move, decision = _follow_up_placement(connection, task, main, now, plan=planned)
+            # after a start without a model access, also of a task closed since, the hub chooses the program it chose
+            # itself again
+            failed = main is not None and main.state == "failed"
+            chosen_again = failed and rechoice.after_failure(connection, task, now, any_device=True)
+            move, decision = _follow_up_placement(connection, task, main, now, plan=planned, chosen_again=chosen_again)
             new_id = new_session_id(now)
             create_main_session(
                 connection,

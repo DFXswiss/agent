@@ -12,7 +12,8 @@ the watch and auto-fix (`agent_hub.contexts.watch._start`), the guard of open pu
 hosted orchestrator (`agent_hub.monitorops.orchestrator.place`) and the next session of one a move released
 (`agent_hub.sessions.prompts.carry_over`).
 
-- It is the choice of a new task of the owner at that moment: the same rules, among the accesses there are now.
+- It is the choice of a new task of the owner at that moment: the same rules, among the accesses there are now. A record
+  its owner logged out of is none, as at the creation (`agent_hub.credentials.records.LOGGED_IN`).
 - It holds only for a task whose program the hub chose (`by_hub`), that never worked and that has a main session which
   failed for want of an access. The trigger `task_combination_fixed` refuses every other change of a combination. What a
   person, an admin or a named model decided stays, and so does the program of a task with a conversation.

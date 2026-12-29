@@ -75,15 +75,17 @@ def of(connection: Connection, wg: UUID) -> tuple[Combination | None, str | None
 def _pooled(
     connection: Connection, org: UUID, user: UUID, root_key: bytes, *, admin_on: bool, wg: UUID | None = None
 ) -> bool:
-    """The organization's subscriptions serve its sessions now: the one rule releases one for it whose record the hub's
-    verdict verifies, as the access decision asks (`agent_hub.subscriptions.verdict.of_records`), the operator's pool
-    included while the verified platform log grants it (ADR-818 section 3, the candidates of
-    `agent_hub.models.access`) and a platform device, with `wg` one of that workgroup, is there to run the session
-    (`shared.startable`). A platform device judges the record with the platform state and every other one without it, so
-    it counts only with a device of the kind it verifies for, as `verdict.where` tells them apart, and without any
-    device by name. For an admin's private organization the subscriptions count also through the organizations its owner
-    `user` is an active admin of (ADR-1907, `shared.serving`), as the decision places its sessions; `admin_on`: the
-    switch `admin_private_accesses` of the caller's configuration."""
+    """The organization's subscriptions serve its sessions now: the one rule releases one for it whose record holds a
+    login (`agent_hub.credentials.records.with_login`) and the hub's verdict verifies, as the access decision asks
+    (`agent_hub.subscriptions.verdict.of_records`), the operator's pool included while the verified platform log grants
+    it (ADR-818 section 3, the candidates of `agent_hub.models.access`) and a platform device, with `wg` one of that
+    workgroup, is there to run the session (`shared.startable`). A platform device judges the record with the platform
+    state and every other one without it, so it counts only with a device of the kind it verifies for, as
+    `verdict.where` tells them apart, and without any device by name. For an admin's private organization the
+    subscriptions count also through the organizations its owner `user` is an active admin of (ADR-1907,
+    `shared.serving`), as the decision places its sessions; `admin_on`: the switch `admin_private_accesses` of the
+    caller's configuration."""
+    from agent_hub.credentials import records  # noqa: PLC0415 - its imports reach this module
     from agent_hub.subscriptions import verdict  # noqa: PLC0415 - the records it reads import this module
 
     platform = platform_state(connection, root_key)
@@ -93,8 +95,10 @@ def _pooled(
 
     def serves(state: PlatformState | None, there: bool | None) -> bool:
         releases = released_in(connection, served, state, kinds=walk_kinds(), private=private)
-        records = [(item.id, item.owner) for item in startable(connection, org, releases, wg=wg, platform=there)]
-        return bool(records) and verdict.VERIFIED in verdict.of_records(connection, records, state).values()
+        given = [(item.id, item.owner) for item in startable(connection, org, releases, wg=wg, platform=there)]
+        held = records.with_login(connection, [record for record, _owner in given])
+        given = [(record, owner) for record, owner in given if record in held]
+        return bool(given) and verdict.VERIFIED in verdict.of_records(connection, given, state).values()
 
     if platform is None:
         return serves(None, None)

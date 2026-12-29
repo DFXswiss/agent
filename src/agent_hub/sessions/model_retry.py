@@ -157,12 +157,13 @@ def planned(
     """The attempt (its creation time and the author of the first prompt it takes over) after `session_id` of the
     locked task failed with `reason` for want of an access, None when no credential that serves the session
     (`model_kinds.serving`; the owner's own access or a subscription released to the task's organization, for a hosted
-    orchestrator one of the organization that serves it, `model_kinds.pooled`) arrived after it was created or the
-    capacity rules give none."""
+    orchestrator one of the organization that serves it, `model_kinds.pooled`, or an own access of a program that a
+    device without such an organization runs, `model_kinds.own_kinds`) arrived after it was created or the capacity
+    rules give none."""
     facts = model_kinds.facts_of(connection, session_id, reason)
-    arrived = model_kinds.pooled(connection, {session_id: facts}, since_start=True).get(session_id)
-    if arrived is None:
-        arrived = _arrived(connection, task, session_id, model_kinds.serving(facts))
+    pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True).get(session_id)
+    arrived = pool is not None and pool.counts
+    arrived = arrived or _arrived(connection, task, session_id, model_kinds.own_kinds(facts, pool))
     return retry.planned(connection, task, session_id, now) if arrived else None
 
 
@@ -317,22 +318,25 @@ def _due(facts: dict[str, Any], created: datetime, written: dict[str, datetime])
     return frozenset(kind for kind in kinds if kind in written and created < written[kind])
 
 
-def _takes(facts: dict[str, Any], kinds: frozenset[str], pool: bool | None) -> bool:
+def _takes(facts: dict[str, Any], kinds: frozenset[str], pool: model_kinds.Served | None) -> bool:
     """A login of `kinds` (of `_due`) serves the session: `pool` is what `model_kinds.pooled` says of a hosted
-    orchestrator an organization serves - only a subscription of that organization stored after the session was created
-    counts, so its owner's own login starts no useless attempt -; for every other session (None) a kind of
-    `model_kinds.serving`, read from `facts` alone, never a login of an organization."""
-    return not kinds.isdisjoint(model_kinds.serving(facts)) if pool is None else pool
+    orchestrator an organization serves - a subscription of that organization stored after the session was created
+    counts, and its owner's own login only where a device uses one of its kind, so no other starts a useless attempt -;
+    for every other session (None) a kind of `model_kinds.serving`, read from `facts` alone, never a login of an
+    organization."""
+    return (pool is not None and pool.counts) or not kinds.isdisjoint(model_kinds.own_kinds(facts, pool))
 
 
 def _served(
     connection: Connection, task: TaskRow, *, session_id: UUID, facts: dict[str, Any], kinds: frozenset[str]
 ) -> bool:
     """A login of `kinds` (of `_due`) serves the one session still, judged after the write's answer: as `_takes`, with
-    its own read of `model_kinds.pooled`, and for every other session only while a credential of those kinds is stored
-    (`_arrived`) - its owner may have removed the login since the mark."""
+    its own read of `model_kinds.pooled`, and an own login only while a credential of those kinds is stored (`_arrived`)
+    - its owner may have removed the login since the mark."""
     pool = model_kinds.pooled(connection, {session_id: facts}, since_start=True).get(session_id)
-    return _arrived(connection, task, session_id, model_kinds.serving(facts) & kinds) if pool is None else pool
+    if pool is not None and pool.counts:
+        return True
+    return _arrived(connection, task, session_id, model_kinds.own_kinds(facts, pool) & kinds)
 
 
 def _continue(

@@ -787,7 +787,7 @@ def pending_move(connection: Connection, session_id: UUID | str, now: datetime) 
     target (`release_target`, kept after the mark was cleared); None for every other session - also for a next session
     a move created that ended normally, whatever its first transition's reason -, and for one that ended earlier (its
     follow-up is placed by the scheduler as today and writes no `task.moved`). The next follow-up places its new main
-    session like the end would have (`moved_to`)."""
+    session like the end would have (`moved_to`), by the scheduler alone when the hub chose the program again for it."""
     row = connection.execute(
         "SELECT s.device_id, s.release_target FROM hub.session s WHERE s.id = %s AND s.state IN ('stopped', 'failed')"
         f" AND s.ended_at > %s AND {RELEASED_SQL}"
@@ -862,19 +862,27 @@ def moved_row(
 
 
 def moved_to(
-    connection: Connection, task: TaskRow, move: Released, now: datetime, *, plan: room.Plan | None = None
+    connection: Connection,
+    task: TaskRow,
+    move: Released,
+    now: datetime,
+    *,
+    plan: room.Plan | None = None,
+    chosen_again: bool = False,
 ) -> Decision:
     """Where the next session of a moved task goes: the stored target after checking its room again (as `sweep.move`
     places a successor on the device `target` chose), else the next device with room (`agent_hub.capacity.room`), else
     the scheduler as today. `plan` is the room computed before the locks (`move_plan`); under them only the bookings
     are read again (`room.pick`). Without a plan of this task and device (a caller with none, such as a test that
-    applies a transition directly) the room is computed here."""
+    applies a transition directly) the room is computed here. `chosen_again`: the hub chose the task's program again
+    since the target and the room were found, so the scheduler alone decides."""
     online = binding.online_window()
-    if plan is None or plan.task_id != str(task.id) or plan.source != move.device_id:
-        plan = room.plan(connection, task, room.device(connection, move.device_id, now), now, online)
-    found = room.pick(connection, plan, now, prefer=move.target)
-    if found is not None:
-        return found
+    if not chosen_again:
+        if plan is None or plan.task_id != str(task.id) or plan.source != move.device_id:
+            plan = room.plan(connection, task, room.device(connection, move.device_id, now), now, online)
+        found = room.pick(connection, plan, now, prefer=move.target)
+        if found is not None:
+            return found
     return load.decide(
         connection,
         task.wg_id,

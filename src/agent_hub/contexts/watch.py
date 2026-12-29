@@ -1360,19 +1360,23 @@ def _startable(
     with suppress(_Probed), connection.transaction():  # a savepoint `_Probed` rolls back: the probe keeps no lock
         facts = {cast(UUID, row[0]): row for row in connection.execute(start_facts(), params).fetchall()}
         raise _Probed
+    # a hosted orchestrator an organization serves runs on that organization's subscriptions, and on an own access only
+    # where a device uses one of its kind
+    asked = {session: row[18] for session, row in facts.items() if row[18] is not None}
+    pool = model_kinds.pooled(connection, asked)
+    kinds = {session: model_kinds.own_kinds(found, pool.get(session)) for session, found in asked.items()}
+    counted = {session for session, found in pool.items() if found.counts}
     # whose owner has no own access that serves the session, but a subscription released to the task's organization, as
     # `recovery._applies` counts it: read at once for the whole report
-    kinds = {session: model_kinds.serving(row[18]) for session, row in facts.items() if row[18] is not None}
     released = model_kinds.released(
         connection,
         {
             session: model_kinds.Waiting(facts[session][2], facts[session][4], served)
             for session, served in kinds.items()
-            if served.isdisjoint(facts[session][14])
+            if session not in counted and served.isdisjoint(facts[session][14])
         },
     )
-    # a hosted orchestrator an organization serves runs on that organization's subscriptions alone
-    pool = model_kinds.pooled(connection, {session: facts[session][18] for session in kinds})
+    counted |= released
     chosen: list[UUID] = []
     for task_id, session in candidates.items():
         row = facts.get(session)
@@ -1385,7 +1389,7 @@ def _startable(
             return bool(row[12]) and recovery.applies_on(
                 cause,
                 device=lambda: bool(row[13]),
-                credential=lambda: pool.get(session, session in released or not kinds[session].isdisjoint(row[14])),
+                credential=lambda: session in counted or not kinds[session].isdisjoint(row[14]),
             )
 
         attempts = None if row[17] is None else int(row[17])

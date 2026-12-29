@@ -918,7 +918,9 @@ Decided by the pull request, each with its reason:
    Before the next main session is created, the hub makes the choice of a new task (section 5) and stores the combination that wins, and with it the role model of the task's handling (`agent_hub.sessions.rechoice`).
    That holds for the attempt after a login, for the platform's own attempt and for a person's follow-up, also one that opens a task closed since.
    It holds as well for every other start of the hub after such a failure: a report on a pull request, auto-fix, the guard of open pull requests, the coordinator's wake, a monitor's run, the notices of a hosted orchestrator and the next session of one a move released (`rechoice.after_failure`).
+   When the program changed, the scheduler places the next session of one a move released, the one a person's follow-up creates as well: the stored target and the room were found for the program before.
    When only its device kept the session from its access, the platform's own starts keep the program and try another device first.
+   A record its owner logged out of takes no part in the choice, at the creation as here: own, released and organization records of both programs alike (`agent_hub.credentials.records.with_login`).
    Reason: a login that continues a task which then starts on the other program would end in the same failure.
 3. **What somebody decided stays.**
    A combination a person named, an admin-set default, a program a named model decided and a model a person chose are never chosen again.
@@ -934,6 +936,7 @@ Decided by the pull request, each with its reason:
    Without a pin, without a named model and without work it now continues with a subscription of either program of an organization of its owner, and the hub makes the choice of section 13 again before the attempt.
    The second program chosen like this is pinned with `by_hub`, so it is as open as the first one.
    What counts is judged on every device its task may run on, each alone, and not only on the one it failed on (`agent_hub.sessions.model_kinds.pooled`): the next attempt may go to another device, and a login judged on the failed one alone was used up.
+   Where an organization serves it on some devices only, its owner's own login continues it when a device without such an organization runs the program of that login and opens it (`model_kinds.own_kinds`).
    A second program pinned before this release carries no `by_hub` and stays: the stored row does not tell the hub's choice from a person's.
 7. **While no organization of its owner has a subscription, the owner's own accesses choose the program of a hosted orchestrator.**
    It walks those then as every session does, but it got the first program whatever its owner held.

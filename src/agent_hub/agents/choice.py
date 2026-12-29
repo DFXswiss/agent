@@ -25,7 +25,8 @@ which subscription a session runs on is the access decision's, made anew for eve
   the organization's logins of the second program whose use names it (`shared.org_held`) and those a person released for
   it, by name or through the operator's pool (`shared.lent`, while a device opens those), each also of the organizations
   an admin's private organization is served for (ADR-1907): the records the walk of the access decision reads, no other
-  one. A token file of a device is no subscription (ADR-538).
+  one. A token file of a device is no subscription (ADR-538), and a record its owner logged out of takes no part, an own
+  one as little as one of the organization (`records.LOGGED_IN`): the choice is made as if there were none.
   One counts only on the devices for whose kind the hub's verdict verifies its record, for either program, as in the
   walk: with the verified platform state on a platform device, without it on every other one (`_where`,
   `verdict.where`).
@@ -98,6 +99,7 @@ import psycopg
 from agent_hub import subscription_kinds
 from agent_hub.agents import combinations, defaults, programs
 from agent_hub.agents.combinations import Combination
+from agent_hub.credentials import records
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
@@ -139,12 +141,12 @@ WAITS = (limits.EXHAUSTED, limits.DEFERRED, limits.REFUSES_MODEL)
 FACTS = (
     "SELECT COALESCE(u.model_access, 'auto'), COALESCE(u.fallback_own_to_dfx, false), u.model_id,"
     " COALESCE((SELECT jsonb_object_agg(c.kind, c.id) FROM hub.credential c WHERE c.owner_id = %(user)s"
-    " AND c.kind = ANY(%(kinds)s::text[]) AND c.is_primary), '{}'::jsonb),"
+    f" AND c.kind = ANY(%(kinds)s::text[]) AND c.is_primary AND {records.LOGGED_IN}), '{{}}'::jsonb),"
     " EXISTS (SELECT 1 FROM hub.dfx_key k WHERE k.org_id = %(org)s AND k.revoked_at IS NULL)"
     " FROM (SELECT 1) one LEFT JOIN hub.user_settings u ON u.user_id = %(user)s"
 )
-"""The creator's preference, crossing rule and default model, their own records by kind, and whether the organization
-holds a live DFX key."""
+"""The creator's preference, crossing rule and default model, their own records that hold a login by kind, and whether
+the organization holds a live DFX key."""
 OWN_LIVE = (
     "SELECT "
     + limits.LIMIT_KEY.format(key="a.key", order="a")
@@ -665,13 +667,17 @@ def _released(item: shared.Release, reading: Mapping[str, Any] | None = None) ->
 
 
 def _where(
-    verified: Callable[[PlatformState | None], list[Access]], devices: Sequence[Device], platform: PlatformState | None
+    connection: Connection,
+    verified: Callable[[PlatformState | None], list[Access]],
+    devices: Sequence[Device],
+    platform: PlatformState | None,
 ) -> list[Access]:
-    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`), each with where it verifies;
-    without a device as for one that is no platform device."""
+    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`) that hold a login
+    (`records.with_login`), each with where it verifies; without a device as for one that is no platform device."""
     kinds = {device.platform for device in devices} or {False}
     found = verdict.where(lambda state: {item.key: item for item in verified(state)}, platform, kinds)
-    return [replace(item, where=on) for item, on in found.values()]
+    held = records.with_login(connection, [item.record for item, _on in found.values()])
+    return [replace(item, where=on) for item, on in found.values() if item.record in held]
 
 
 def _verified(connection: Connection, asked: Asked, logins: list[Access], devices: Sequence[Device]) -> list[Access]:
@@ -686,7 +692,7 @@ def _verified(connection: Connection, asked: Asked, logins: list[Access], device
         judged = verdict.of_records(connection, [(item.record, item.owner) for item in given], state, kinds=LOGINS)
         return [item for item in given if judged[item.record] == VERIFIED]
 
-    return _where(verified, devices, platform_state(connection, asked.root_key))
+    return _where(connection, verified, devices, platform_state(connection, asked.root_key))
 
 
 def _login(record: UUID, org: UUID, kind: str, primary: bool) -> Access:
@@ -836,7 +842,7 @@ def _organization(
             if judged == VERIFIED and asked.only in (None, subscription_kinds.BY_KIND[release.kind].program)
         ]
 
-    released = _where(verified, devices, platform)
+    released = _where(connection, verified, devices, platform)
     readings = readings_of(connection, [item.record for item in logins])
     items = [*released, *(replace(item, reading=readings.get(item.record)) for item in logins)]
     opened = owners_by_device(connection, [device.id for device in devices], {item.owner for item in items})

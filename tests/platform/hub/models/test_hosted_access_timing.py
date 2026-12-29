@@ -115,9 +115,12 @@ def test_the_reads_about_hosted_orchestrators_without_an_access_stay_within_100_
             ),
             "the write": (
                 lambda: model_kinds.pooled(connection, some, since_start=True),
-                dict.fromkeys(some, True),
+                dict.fromkeys(some, model_kinds.Served(True)),
             ),
-            "the report": (lambda: model_kinds.pooled(connection, failed), dict.fromkeys(failed, True)),
+            "the report": (
+                lambda: model_kinds.pooled(connection, failed),
+                dict.fromkeys(failed, model_kinds.Served(True)),
+            ),
         }
         for name, (call, wanted) in calls.items():
             for _try in range(TRIES):

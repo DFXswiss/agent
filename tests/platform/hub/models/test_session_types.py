@@ -464,6 +464,22 @@ def test_a_subscription_the_hub_did_not_verify_never_brings_its_program(keys: Ke
 
 
 @EITHER
+def test_a_logged_out_subscription_never_brings_its_program(keys: Keys, bound: None, second: bool) -> None:
+    """A record its owner logged out of (`records.LOGGED_IN`) is no candidate for a new hosted orchestrator, of either
+    program: the fuller one with a login wins, and with none left it is as if there were none, so the owner's own login
+    decides."""
+    free, other = _subscription(keys, second, 0), _subscription(keys, not second, 60)
+    assert _hosted(keys) == CHOSEN[second]
+    logout = "UPDATE hub.credential SET ended_version = version WHERE id = %s"
+    keys.execute(logout, free)
+    assert _hosted(keys) == CHOSEN[not second]
+    keys.execute(logout, other)
+    assert _hosted(keys) == (None, None)
+    _record(keys, keys.bill.scene.writer.id, "openai_subscription" if second else "claude_subscription")
+    assert _hosted(keys) == CHOSEN[second]
+
+
+@EITHER
 @pytest.mark.parametrize("there", [True, False], ids=["with-the-platform-state", "without-it"])
 def test_a_subscription_brings_its_program_only_for_a_device_whose_verdict_verifies_it(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, second: bool, there: bool
@@ -616,9 +632,10 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     access_cases.lacking(_desk(keys), case, session)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS)  # only a device that runs its program counts
     failed, attempt = UUID(session), object()
+    serves = {failed: model_kinds.Served(True)}
     monkeypatch.setattr(retry, "planned", lambda *_args: attempt)
 
-    def judged() -> tuple[dict[UUID, bool], bool, bool, bool]:
+    def judged() -> tuple[dict[UUID, model_kinds.Served], bool, bool, bool]:
         """`model_kinds.pooled`, the platform's own attempt, the one after the failure and the one after a login."""
         with keys.hub.pool.connection() as connection, connection.transaction():
             row = lock_task(connection, task)
@@ -643,7 +660,7 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     record = _org_record(keys) if second else _further(keys, writer, 20)
     _holds_key(keys)
     stored(record, -1)
-    assert judged() == ({failed: True}, True, False, False)
+    assert judged() == (serves, True, False, False)
     # a newer one a stranger signed serves nothing, though the device opens it (`access.pool_org`)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS)
     stranger = (
@@ -652,10 +669,10 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
         else _further(keys, writer, 20, forged=True)
     )
     stored(stranger, 1)
-    assert judged() == ({failed: True}, True, False, False)
+    assert judged() == (serves, True, False, False)
     keys.execute("DELETE FROM hub.credential WHERE id = ANY(%s::uuid[])", [stranger, own])
     stored(record, 1)
-    assert judged() == ({failed: True}, True, True, True)
+    assert judged() == (serves, True, True, True)
     # a record whose use names the organization no more serves it no more, whoever owns it (`shared.SERVES_OWNER`)
     keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", record)
     assert judged() == ({}, False, False, False)
@@ -663,9 +680,9 @@ def test_a_hosted_orchestrator_without_an_access_counts_the_subscriptions_that_s
     lent = _further(keys, writer, 20, kind=case.kind)
     stored(lent, 1)
     _obeying(keys, AGENT_CODEX, PROGRAM_SESSIONS, PROGRAM_RECORDS, PROGRAM_PERSONAL)
-    assert judged() == ({failed: True}, True, True, True)
+    assert judged() == (serves, True, True, True)
     stored(lent, -1)
-    assert judged() == ({failed: True}, True, False, False)
+    assert judged() == (serves, True, False, False)
 
 
 @BOTH

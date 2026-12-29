@@ -11,7 +11,7 @@ task, the same for both:
   and every other one without it (`verdict.where`): the walk places no session on another one, of either program. While
   no device can run one of either program, the first organization that holds any counts, so the task waits for a device
   with the program it has a subscription for. One the operator's pool alone releases counts, for either program, only
-  with a platform device, as the walk takes it.
+  with a platform device, as the walk takes it. A record its owner logged out of takes no part (`records.LOGGED_IN`).
 - The free subscription with the highest selection figure wins (`access.choose`: the figure, then the fewest placements,
   then the smallest ID). One that is used up, deferred, refused by its provider or in need of a login does not count.
 - While none is free, the one released first wins; an unknown release comes after every known one, and one that waits
@@ -37,6 +37,7 @@ import psycopg
 
 from agent_hub.agents import choice, combinations
 from agent_hub.agents.combinations import Combination
+from agent_hub.credentials import records
 from agent_hub.credentials.eligibility import owners_by_device
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.device import runner_version
@@ -215,14 +216,18 @@ def _pool(connection: Connection, pools: Iterable[tuple[Sequence[Device], Pool]]
 
 
 def _where(
-    verified: Callable[[PlatformState | None], list[Access]], devices: Sequence[Device], platform: PlatformState | None
+    connection: Connection,
+    verified: Callable[[PlatformState | None], list[Access]],
+    devices: Sequence[Device],
+    platform: PlatformState | None,
 ) -> list[Access]:
-    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`), each with where it verifies.
-    Without a device they are judged as for one that is no platform device: what the operator's pool alone releases
-    takes no part then, for either program."""
+    """The subscriptions `verified` finds for the kinds of `devices` (`verdict.where`) that hold a login
+    (`records.with_login`), each with where it verifies. Without a device they are judged as for one that is no platform
+    device: what the operator's pool alone releases takes no part then, for either program."""
     kinds = {device.platform for device in devices} or {False}
     found = verdict.where(lambda state: {item.record: item for item in verified(state)}, platform, kinds)
-    return [replace(item, where=on) for item, on in found.values()]
+    held = records.with_login(connection, found)
+    return [replace(item, where=on) for record, (item, on) in found.items() if record in held]
 
 
 def _first(connection: Connection, org: UUID, devices: Sequence[Device], platform: PlatformState | None) -> Pool:
@@ -237,7 +242,7 @@ def _first(connection: Connection, org: UUID, devices: Sequence[Device], platfor
             if judged == VERIFIED
         ]
 
-    return Pool(_where(verified, devices, platform))
+    return Pool(_where(connection, verified, devices, platform))
 
 
 def _second(connection: Connection, org: UUID, devices: Sequence[Device], platform: PlatformState | None) -> Pool:
@@ -258,7 +263,7 @@ def _second(connection: Connection, org: UUID, devices: Sequence[Device], platfo
         judged = verdict.of_records(connection, ((i.record, i.owner) for i in asked), state, kinds=(entry.kind,))
         return [item for item in asked if judged[item.record] == VERIFIED]
 
-    items = _where(verified, devices, platform)
+    items = _where(connection, verified, devices, platform)
     readings = readings_of(connection, [item.record for item in items])
     return Pool([replace(item, reading=readings.get(item.record)) for item in items])
 

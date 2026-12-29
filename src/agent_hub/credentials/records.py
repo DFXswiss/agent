@@ -80,7 +80,7 @@ write appends `credential.put` / `credential.delete` / `credential.rotate` to th
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal, cast
@@ -532,6 +532,17 @@ _ENDED = {
     "kept": STILL_ENDED.format(c="credential", version="%(version)s"),
     "ended": "ended_version = %(version)s",
 }
+
+
+def with_login(connection: Connection, found: Iterable[UUID]) -> set[UUID]:
+    """Those of the records `found` that hold a login (`LOGGED_IN`), in one statement, none without a record."""
+    asked = list(set(found))
+    if not asked:
+        return set()
+    rows = connection.execute(
+        f"SELECT c.id FROM hub.credential c WHERE c.id = ANY(%s::uuid[]) AND {LOGGED_IN}", (asked,)
+    )
+    return {row[0] for row in rows.fetchall()}
 
 
 def _update(
