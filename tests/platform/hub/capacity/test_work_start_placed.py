@@ -494,7 +494,7 @@ def test_a_scope_belongs_to_a_work_start_only(scene: Moves) -> None:
     """`scope` names what a work VM is for; on another kind it is no valid request."""
     _, session = scene.task(state="working")
     body = {**sized(session, 1, 1, kind="ci"), "scope": "run"}
-    response = scene.fleet.client(scene.short).post(PATH, json=body)
+    response = scene.fleet.client(scene.short).post(PATH, json=body, extensions={"contract": False})
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
 
 
