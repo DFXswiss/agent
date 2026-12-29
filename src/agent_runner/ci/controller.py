@@ -136,7 +136,7 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    (`AGAIN`): each named check that ended runs again under a new key whatever its end was, also a light one that failed
    or passed, a light one that never started starts, and an open one goes on. It counts only from the workgroup that
    bears the head's run (`StartIntent.wg`), and only when every heavy check it names ran on the head under its
-   definition before (`_known_run`), as the controller knows from its runs and its ledger, never from a status of the
+   definition before (`_ever_ran`), as the controller knows from its runs and its ledger, never from a status of the
    head: a rerun never starts a heavy suite for the first time. Else the start ends `unknown_check` (`_start_judged`).
 3. **Definition**: `.agent/ci.json` on the base branch of the pull request (`definition.parse`): the checks and their
    commands are those the base defines, so a change of the file in a pull request takes effect after its merge.
@@ -491,7 +491,8 @@ MARKS = (AGAIN, ALL_HEAVY, ALL_LIGHT)
 SERVED = "-"
 """In front of a check name in `Controller.pending` and `Head.orders`: a run of the check that began since these orders
 came fulfils them (`Controller._fulfilled`), so they start no other one while the head keeps its definition. A newer
-order of the check takes the mark away (`Controller._add_pending`). No check name begins with it."""
+order of the check takes the mark away (`Controller._add_pending`). In front of `AGAIN` and a name it says so of the
+rerun alone, beside an open plain order (`open_names`). No check name begins with it."""
 BY_RELEASE, BY_RECORD, BY_COMMENT = "release", "record", "comment"
 """What counts a head's Review 1 now (`Controller._review1`, `Head.reviewed_by`): its release rule, the hub's fresh
 clean Review 1 record while the review records decide (docs/platform/pull-request-records.md, switch `records_decide`),
@@ -1137,7 +1138,10 @@ def _named(name: object) -> bool:
     """Whether `name` fits as a name of a `Command`."""
     if not isinstance(name, str):
         return False
-    bare = name[1:] if name.startswith((*MARKS, SERVED)) else name
+    if name.startswith(SERVED):
+        bare = name.removeprefix(SERVED).removeprefix(AGAIN)
+    else:
+        bare = name[1:] if name.startswith(MARKS) else name
     return name in (ALL_HEAVY, ALL_LIGHT) or NAME.fullmatch(bare) is not None
 
 
@@ -1177,11 +1181,19 @@ def _of_kind(check: Check, orders: set[str] | frozenset[str]) -> bool:
 def pending_names(check: Check, orders: set[str] | frozenset[str]) -> set[str]:
     """How the orders of `check` stay pending on their own (`Head.unanswered`), each with what it allows: a plain name,
     a rerun with `AGAIN`, and an order without names with the mark of its kind, so a check whose kind the base changes
-    meanwhile does not start by it."""
-    found = {name for name in (check.name, AGAIN + check.name) if name in orders}
+    meanwhile does not start by it. A rerun a run fulfilled keeps its mark."""
+    found = {name for name in (check.name, AGAIN + check.name, SERVED + AGAIN + check.name) if name in orders}
     if _of_kind(check, orders):
         found.add((ALL_HEAVY if check.heavy else ALL_LIGHT) + check.name)
     return found
+
+
+def open_names(name: str, orders: set[str]) -> set[str]:
+    """The orders as far as no run of the check `name` fulfilled them: none once one did (`SERVED`), all but its rerun
+    when a run fulfilled that alone (`SERVED` and `AGAIN`)."""
+    if SERVED + name in orders:
+        return set()
+    return orders - {AGAIN + name} if SERVED + AGAIN + name in orders else orders
 
 
 def runs_again(check: Check, orders: set[str] | frozenset[str]) -> bool:
@@ -1202,8 +1214,8 @@ class StartIntent:
     start the hub ordered itself), and the end asked of the hub - `taken`, or `unknown_check` - once the head is
     followed under its definition (None until then). `member`: the hub listed the named start as a member's own; a
     ledger from before the list `automatic` does not say it. `wg`: the workgroup of a member's rerun, whose names all
-    begin with `AGAIN`; None for every other start. `served`: the checks it orders that began since `taken` was asked
-    (`Controller._fulfilled`), so once the hub confirms the end it starts them no second time."""
+    begin with `AGAIN`; None for every other start. `served`: the checks it orders that began afresh since `taken` was
+    asked (`Controller._fulfilled`), so once the hub confirms the end it starts them no second time."""
 
     repo: str
     number: int
@@ -2699,28 +2711,37 @@ class Controller:
         """A manual start of `sha` - a comment's command (`_orders`) or a hub's start the hub confirmed taken
         (`_start_end`) - as a pending command: its names (none: every heavy check, `ALL_HEAVY`) join those pending for
         the same head; a pending command of another head is replaced, since a command names exactly one head. A check it
-        orders is asked for anew: what a run fulfilled of the older orders (`SERVED`) goes with its mark. An order
-        without names asks only for the checks of its kind, so the mark of any other check stays. A check of `served`
-        began after this start came (`StartIntent.served`), so it is fulfilled from the first. An order still open came
-        after that run: it stays open as it is, and the fulfilled names add nothing to it."""
-        found, merged = self.pending.get(key, (sha, set()))
-        if found != sha:
-            merged = set()
+        orders is asked for anew, so the mark of a run that fulfilled the older orders (`SERVED`) goes. An order without
+        names asks only for the checks of its kind, so the mark of any other check stays. A check of `served` began
+        after this start came (`StartIntent.served`), so it is fulfilled from the first, unless an order still open came
+        after that run. Every name stays, since each counts again under a changed definition of the base; a rerun a run
+        fulfilled is marked alone (`SERVED` and `AGAIN`) where a plain order of the check is open."""
+        found, old = self.pending.get(key, (sha, set()))
+        merged = set(old) if found == sha else set()
         new, marks = set(names) or {ALL_HEAVY}, set[str]()
         head = self.heads.get(key)
         kinds = {} if head is None or head.sha != sha else {check.name: check.heavy for check in head.checks}
-        for check in {name.removeprefix(SERVED) for name in merged if name.startswith(SERVED)} | set(served):
-            mark, own = SERVED + check, {check, *(before + check for before in MARKS)}
+        marked = {name.removeprefix(SERVED).removeprefix(AGAIN) for name in merged if name.startswith(SERVED)}
+        for check in marked | set(served):
+            mark, again = SERVED + check, AGAIN + check
+            own = {check, *(before + check for before in MARKS)}
             # a check of a head not followed may be of either kind
             bare = {ALL_HEAVY if kinds[check] else ALL_LIGHT} if check in kinds else {ALL_HEAVY, ALL_LIGHT}
             if not new & (own | bare):
                 continue
-            if check not in served:
-                merged = merged - own - {mark}
-            elif not merged & (own | bare):
-                marks.add(mark)
-            elif mark not in merged:
-                new = new - own
+            if check in served:
+                if not merged & (own | bare):
+                    marks.add(mark)
+                elif mark not in merged and again in new - merged:
+                    marks.add(SERVED + again)
+            elif check not in kinds and not new & own:
+                merged -= own | {mark, SERVED + again}  # whether the new order means the check, its kind says later
+            else:
+                if again in new:
+                    merged.discard(SERVED + again)
+                elif mark in merged and again in merged:
+                    marks.add(SERVED + again)
+                merged.discard(mark)
         self.pending[key] = (sha, merged | new | marks)
 
     def _reconcile(self, repository: Repository, read: Commands) -> bool:
@@ -2906,9 +2927,9 @@ class Controller:
         return key in self.left_runs or self._known_run(head, name)
 
     def _open_orders(self, head: Head, check: Check) -> set[str]:
-        """The orders of the head as far as they still ask for `check`: none once a run of it fulfilled them (`SERVED`),
-        while the head has that run (under another definition of the base it has none)."""
-        return set() if SERVED + check.name in head.orders and self._known_run(head, check.name) else head.orders
+        """The orders of the head as far as they still ask for `check` (`open_names`): a run of it fulfils them while
+        the head has that run (under another definition of the base it has none, so every order counts)."""
+        return open_names(check.name, head.orders) if self._known_run(head, check.name) else head.orders
 
     def _known_run(self, head: Head, name: str) -> bool:
         """Whether the check has or had a run on the head under its definition: one of this start of the controller, or
@@ -3018,7 +3039,7 @@ class Controller:
         if sha == head.sha and orders_check(run.check, names):
             run.ordered = True
             if SERVED + name not in names:
-                self._renew_key(head, run, names)
+                self._renew_key(head, run, open_names(name, names))
                 names.add(SERVED + name)
         for intent in self._taken_starts(head):
             orders = set(intent.names) or {ALL_HEAVY}
@@ -3445,7 +3466,7 @@ class Controller:
             if named and (
                 (run.state == "queued" and run.unsure) or (run.state == "running" and not await self._follow(head, run))
             ):
-                head.unanswered |= pending_names(run.check, orders)
+                head.unanswered |= pending_names(run.check, head.orders)
             shown = STATUS_OF.get(run.state)  # None while the run is open
             red = shown == "error" or (shown == "failure" and run.check.heavy)
             if named and shown is not None and (red or run.restored or runs_again(run.check, orders)):

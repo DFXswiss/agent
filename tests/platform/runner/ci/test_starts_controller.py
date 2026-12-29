@@ -1348,6 +1348,34 @@ def test_a_start_whose_confirmation_was_lost_is_fulfilled_by_the_check_that_begi
     assert not control.pending
 
 
+@pytest.mark.parametrize("changed", [False, True], ids=["same definition", "changed definition"])
+def test_a_fulfilled_plain_start_beside_a_rerun_still_counts_under_a_changed_definition(
+    tmp_path: Path, changed: bool
+) -> None:
+    """Review 2 of #4325: the plain start was taken, its confirmation was lost, and its check ran and failed. Then comes
+    a rerun, and the base changes before the next poll: the rerun alone starts no heavy check there, the start does."""
+    control, link, github, clock, _logs = _setup(tmp_path)
+    link.fits = dict(NO_ROOM)
+    link.hub.starts[START] = start(checks=("lint",))
+    _ticks(control, clock, 3)
+    link.hub.starts[THIRD] = start(THIRD, checks=("lint",))
+    link.lose = 1
+    _ticks(control, clock, 1)
+    link.fits = {}
+    _tick(control, poll=False)
+    _end_lint(link, "failed")
+    clock[0] += 10.0
+    _tick(control, poll=False)
+    assert control.start_intents[THIRD].served == ("lint",)
+    link.hub.starts[OTHER] = rerun()
+    if changed:
+        github.files["develop"] = HEAVY_DEFINITION.replace(b'"unit"', b'"unit-new"')
+    _ticks(control, clock, 5)
+    assert (link.hub.ended[THIRD][0], link.hub.ended[OTHER][0]) == ("taken", "taken")
+    assert len(set(_lint_keys(link))) == len(_lint_keys(link)) == 2
+    assert not control.pending
+
+
 @pytest.mark.parametrize("ours", [False, True], ids=["another controller's", "this controller's"])
 def test_an_unconfirmed_rerun_never_changes_the_key_of_a_check(tmp_path: Path, ours: bool) -> None:
     """Review 2 of #4325: after a restart the light check waits under its first key, whose failure the runner keeps, and
@@ -1398,15 +1426,19 @@ def test_a_rerun_knows_the_heavy_run_from_before_the_pull_request_was_closed(tmp
         ({ALL_HEAVY, "-lint"}, (ALL_LIGHT,), (), {ALL_HEAVY, "-lint", ALL_LIGHT}),
         ({ALL_LIGHT, "-unit"}, (), (), {ALL_LIGHT, "-unit", ALL_HEAVY}),
         ({ALL_HEAVY, "-lint"}, (), (), {ALL_HEAVY}),
-        ({"lint", "!lint", "-lint"}, ("lint",), (), {"lint"}),
+        ({"lint", "!lint", "-lint"}, ("lint",), (), {"lint", "!lint", "-!lint"}),
+        ({"lint", "-lint"}, ("!lint",), (), {"lint", "!lint"}),
+        ({"lint", "!lint", "-!lint"}, ("!lint",), (), {"lint", "!lint"}),
+        ({"lint", "!lint", "-!lint"}, (), (), {"lint", "!lint", "-!lint", ALL_HEAVY}),
+        ({"!lint"}, ("lint",), ("lint",), {"lint", "!lint"}),
         ({"lint", "-lint"}, ("unit",), (), {"lint", "-lint", "unit"}),
         ({"gone", "-gone"}, (), (), {ALL_HEAVY}),
         ({"lint", "-lint"}, ("!lint",), ("lint",), {"lint", "!lint", "-lint"}),
         ({"unit"}, ("lint",), ("lint",), {"unit", "lint", "-lint"}),
         ({"lint"}, ("lint",), ("lint",), {"lint"}),
-        ({"lint"}, ("!lint",), ("lint",), {"lint"}),
-        ({"lint"}, ("!lint", "!unit"), ("lint",), {"lint", "!unit"}),
-        ({ALL_HEAVY}, ("!lint",), ("lint",), {ALL_HEAVY}),
+        ({"lint"}, ("!lint",), ("lint",), {"lint", "!lint", "-!lint"}),
+        ({"lint"}, ("!lint", "!unit"), ("lint",), {"lint", "!lint", "-!lint", "!unit"}),
+        ({ALL_HEAVY}, ("!lint",), ("lint",), {ALL_HEAVY, "!lint", "-!lint"}),
         ({"unit"}, ("unit",), ("lint",), {"unit"}),
     ],
 )
@@ -1677,9 +1709,9 @@ def test_a_rerun_counts_only_for_the_workgroup_that_bears_the_run(tmp_path: Path
 
 def test_the_ledger_keeps_a_pending_name_with_its_mark() -> None:
     entry = {"repo": REPO, "number": 7, "sha": SHA}
-    for name in ("lint", "!lint", "+lint", "*lint", "-lint", ALL_LIGHT, ALL_HEAVY):
+    for name in ("lint", "!lint", "+lint", "*lint", "-lint", "-!lint", ALL_LIGHT, ALL_HEAVY):
         assert command_of({**entry, "names": [name]}) == (REPO.lower(), 7, SHA, (name,))
-    for name in ("!", "!!lint", "++", "++lint", "!+lint", "+!lint", "**lint", "-", "--lint"):
+    for name in ("!", "!!lint", "++", "++lint", "!+lint", "+!lint", "**lint", "-", "--lint", "-+lint", "-!"):
         assert command_of({**entry, "names": [name]}) is None
 
 

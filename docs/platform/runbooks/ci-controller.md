@@ -467,7 +467,7 @@ Who may read the task reads the page; nobody else.
   answer) and every cancel the runner has not taken yet.
   `left` keeps for two hours the last run of each check of a head or definition the controller left (key, attempt, end
   and when), so a check of a head that is pushed back goes on under the right key; `served` of an entry of `starts`
-  names the checks that began while the hub had not confirmed the start's end, so it starts them no second time.
+  names the checks that began afresh while the hub had not confirmed the start's end, so it starts them no second time.
   A
   restarted controller logs `ci.ledger_loaded heads=<n> cancels=<n> dropped=<n>`, sends the cancels again and decides on
   each head of the ledger with the next complete list of its repository's open pull requests: a newer head cancels its
