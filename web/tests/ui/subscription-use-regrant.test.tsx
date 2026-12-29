@@ -16,6 +16,7 @@ import {
   SEAT,
 } from '../core/credentials/manage-hub';
 import { body } from '../core/credentials/sub-hub';
+import { putVerified } from '../core/records/fixtures';
 import { mount } from './chat-world';
 
 /** Whether the person is an operator of the platform now: only then the form offers the pool by itself. */
@@ -294,6 +295,24 @@ describe('the form "Use" after a save that failed', () => {
     close();
     open();
     expect(card.getByTestId('subuse.doubt')).toHaveTextContent(/^In doubt: Your own sessions\. An earlier save/);
+  });
+
+  it.each(FURTHER)('names each organization in doubt, in words while its name is unknown ($provider)', async (one) => {
+    const s = await scene(one, (A) => ({ pool: false, orgs: [A, B].sort() }));
+    flush(() => {
+      putVerified(s.w.t, 'org.profile', { author: s.w.t.me.id }, { name: 'Acme' }, s.A);
+    });
+    s.hub.next = 'answer lost';
+    s.hub.list = 'fails';
+    s.open();
+    s.toggle(s.A, B);
+    s.send();
+    await s.card.findByTestId('subuse.failed');
+    await settle();
+    s.close();
+    s.open();
+    // never by its ID
+    expect(s.card.getByTestId('subuse.doubt')).toHaveTextContent(/^In doubt: Acme, Organization\. An earlier save/);
   });
 
   it.each(FURTHER)('has nothing in doubt when nothing was sent ($provider)', async (one) => {

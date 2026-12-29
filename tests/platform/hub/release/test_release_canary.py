@@ -47,6 +47,7 @@ from tests.platform.hub.scheduler.test_reach import (
     by_default,
     crossing,
     features,
+    holds_key,
     limited,
     needs_login,
     own_record,
@@ -345,7 +346,7 @@ def test_the_operators_subscriptions_are_an_access_of_either_program(
     scene_release(checkpoints)
     walk = _walk(program, family, "subscription")
     by_default(desk, walk)
-    operator = desk.scene.admin.id
+    operator = desk.scene.reader.id  # the devices of the workgroup open no credentials of an admin who only inherits it
     granted: list[Any] = [granting(desk.org, operator)]
     monkeypatch.setattr(canary, "platform_state", lambda *_arguments: granted[0])
     assert _says(checkpoints)["model_access"] is False  # granted, but the pool is empty
@@ -358,6 +359,41 @@ def test_the_operators_subscriptions_are_an_access_of_either_program(
     for state in (None, granting(new_id(), operator), granting(desk.org)):  # no platform log, no grant, no operator
         granted[0] = state
         assert _says(checkpoints)["model_access"] is False
+
+
+@BOTH
+def test_a_record_of_an_excluded_writer_is_no_access_where_only_platform_devices_run(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, program: str, family: str
+) -> None:
+    """A platform device judges a record by the verified platform state, which excludes a decertified writer; every
+    other device judges it without. An organization with platform devices alone has no access by such a record, and one
+    with another device has. Red before: the page promised an access no device could use."""
+    desk = checkpoints.outbox.desk
+    scene_release(checkpoints)
+    monkeypatch.setattr(credit, "exhausted", lambda *_arguments: True)
+    walk = _walk(program, family, "subscription")
+    by_default(desk, walk)
+    monkeypatch.setattr(canary, "platform_state", lambda *_arguments: granting(desk.org))
+    devices = [desk.scene.device.id, desk.scene.other_device.id]
+    if walk.program is None:
+        released(desk, desk.org)
+    else:
+        holds_key(desk, desk.org, *devices)
+        program_record(desk, desk.org, "org")
+    excluded = [True]
+
+    def verified(_connection: Any, records: Any, _walk: Any, platform: Any) -> list[Any]:
+        return [] if excluded[0] and platform is not None else list(records)
+
+    monkeypatch.setattr(reach, "_verified", verified)
+    assert _says(checkpoints)["model_access"] is True  # the devices of the organization judge without the state
+    alone = "UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = ANY(%s::uuid[])"
+    desk.execute(alone, devices[:1])
+    assert _says(checkpoints)["model_access"] is True
+    desk.execute(alone, devices)
+    assert _says(checkpoints)["model_access"] is False
+    excluded[0] = False
+    assert _says(checkpoints)["model_access"] is True
 
 
 def test_without_the_agent_programs_the_persons_setting_decides(

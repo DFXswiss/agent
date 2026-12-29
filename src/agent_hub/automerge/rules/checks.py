@@ -223,8 +223,10 @@ def light_alone(
     return {LIGHT_ALONE: {"red": red_checks(runs, rest, verdicts), "checks": state}}
 
 
-LIGHT_UNSEEN: Mapping[str, Any] = {LIGHT_ALONE: {"red": True, "checks": "failure"}}
-"""The fact `LIGHT_ALONE` of a head whose checks did not read: nobody knows the verdict on its rows either."""
+def light_unseen() -> dict[str, Any]:
+    """The fact `LIGHT_ALONE` of a head whose checks did not read: nobody knows the verdict on its rows either. A new
+    one for each head, so no later write to the facts of one head changes those of another."""
+    return {LIGHT_ALONE: {"red": True, "checks": "failure"}}
 
 
 def rows_state(facts: Mapping[str, Any]) -> str:

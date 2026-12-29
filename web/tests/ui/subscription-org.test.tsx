@@ -19,6 +19,7 @@ import { OrgChecks } from '../../src/ui/subscriptions/OrgChecks';
 import { OrgPicker } from '../../src/ui/subscriptions/OrgPicker';
 import { SubscriptionCard } from '../../src/ui/subscriptions/SubscriptionCard';
 import { SubscriptionManager, SubscriptionManagerAll } from '../../src/ui/subscriptions/SubscriptionManager';
+import { UnlistedLogin } from '../../src/ui/subscriptions/UnlistedLogin';
 import { useSubscriptions } from '../../src/ui/subscriptions/useSubscriptions';
 import {
   fill,
@@ -1943,6 +1944,54 @@ describe("the actions of the organization's subscriptions", () => {
     expect(shown).toHaveTextContent('mine@example.com login_needed');
   });
 
+  it('adds no need of an earlier list to the rows of the list that came just before it', async () => {
+    const w = await manageWorld({ older: true });
+    await fill(w);
+    w.needs.set(MINE, { cause: 'token_refused', blocker: 'manual', since: TS });
+    const figures = w.t.client.routes.get(SUMMARY)!;
+    // the figures of each read of the list are answered when the test says so
+    const answers: (() => void)[] = [];
+    w.t.client.on(SUMMARY, async (sent, target) => {
+      await new Promise<void>((resolve) => answers.push(resolve));
+      return figures(sent, target);
+    });
+    const listed = w.t.client.routes.get('GET /v1/me/subscriptions')!;
+    let gate: Promise<void> = Promise.resolve();
+    w.t.client.on('GET /v1/me/subscriptions', async (sent, target) => {
+      await gate;
+      return listed(sent, target);
+    });
+    function Rows() {
+      const found = useSubscriptions();
+      const mine = found.rows?.find((row) => row.key === MINE);
+      return (
+        <button type="button" onClick={found.reload} data-testid="rows">
+          {`${String(mine?.email)} ${String(mine?.status)}`}
+        </button>
+      );
+    }
+    mount(w.t, [{ path: '/', element: <Rows /> }], '/');
+    const shown = await screen.findByTestId('rows');
+    await waitFor(() => expect(shown).toHaveTextContent('mine@example.com measured'));
+    await waitFor(() => expect(answers).toHaveLength(1));
+    let release: () => void = () => undefined;
+    gate = new Promise((resolve) => (release = resolve));
+    fireEvent.click(shown);
+    const wait = () => new Promise((resolve) => setTimeout(resolve, 50));
+    // the next list and then the need of the one before arrive before the page is drawn again
+    await flush(async () => {
+      release();
+      await wait();
+      answers[0]!();
+      await wait();
+    });
+    expect(shown).toHaveTextContent('mine@example.com measured');
+    // the need the newer list asked for itself is added
+    await waitFor(() => expect(answers).toHaveLength(2));
+    await flush(async () => answers[1]!());
+    await waitFor(() => expect(shown).toHaveTextContent('mine@example.com login_needed'));
+  });
+
   it('links the limits of an own subscription only where the hub serves them by its ID', async () => {
     await page({ older: true }, '/subscriptions/all', async (w) => {
       await fill(w);
@@ -2235,5 +2284,45 @@ describe('moving a subscription', () => {
     fireEvent.click(screen.getByTestId('submove.close'));
     await waitFor(() => expect(rows('submanage.list')).toEqual(left));
     expect(screen.queryByTestId('submove')).toBeNull();
+  });
+});
+
+describe('the login of a subscription no list names, opened by its ID', () => {
+  it("runs an organization's one without a name on a device of its key, headed by the action", async () => {
+    const w = await manageWorld();
+    await w.put(A, body({ email: null }));
+    manageDevices(w, KEEPING);
+    const d = device(w.t);
+    let closed = 0;
+    const login = <UnlistedLogin id={A} onDone={() => undefined} onClose={() => (closed += 1)} />;
+    mount(w.t, [{ path: '/', element: login }], '/');
+    const shown = within(await screen.findByTestId('subscriptions.login'));
+    // never by its ID
+    expect(shown.getByRole('heading', { level: 2 })).toHaveTextContent(/^Log in now$/);
+    await waitFor(() => expect(d.sent).toHaveLength(1));
+    expect(await d.opened(0)).toEqual({ mode: 'manual', subscription_id: A, extended: true, owner: w.t.org });
+    fireEvent.click(shown.getByTestId('sublogin.close'));
+    expect(closed).toBe(1);
+  });
+
+  it('leads nobody away who left before it was found', async () => {
+    const w = await manageWorld();
+    // the own login of the provider runs on "Model access", where this one would lead
+    await w.put(MINE, programBody(), { program: true, own: true, primary: true });
+    let release: () => void = () => undefined;
+    w.hub.heldGet.set(MINE, new Promise<void>((resolve) => (release = resolve)));
+    const login = <UnlistedLogin id={MINE} onDone={() => undefined} onClose={() => undefined} />;
+    const pages = [
+      { path: '/', element: login },
+      { path: '/other', element: <p data-testid="other" /> },
+    ];
+    const { router } = mount(w.t, pages, '/');
+    await flush(async () => router.navigate('/other'));
+    expect(screen.getByTestId('other')).toBeInTheDocument();
+    await flush(async () => {
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+    expect(router.state.location.pathname).toBe('/other');
   });
 });

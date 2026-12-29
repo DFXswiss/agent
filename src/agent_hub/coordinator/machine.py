@@ -2595,10 +2595,16 @@ def _red(
     heavy runs alone says so (`Order.reason` `ROWS_OPEN`), since GitHub shows nothing of open ones. While the hub leads,
     a fix job nobody works on comes again on the same head (`_rested`, ADR-3364). The job names the refused rows
     of the head (`Facts.refused`); a row refused only after that job, or for another reason, gives a new one at once,
-    and so does a database change notice that fails only after it (`Facts.notice`)."""
+    and so does a database change notice that fails only after it (`Facts.notice`). The rows of the heavy runs are
+    another cause than a failed light check, so the head gets their job once also after a job for such a check: at once
+    when that check passed without a new head and nobody works on the pull request any more (`_worked`), at the latest
+    `CHECKS_WAIT` after the job before."""
+    why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
     if _fixing(state, FIX_CHECKS, comment_id, findings=findings):
         before = cast(Order, state.order)
-        if set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice):
+        told = set(facts.refused) <= set(before.refused) and (not facts.notice or before.notice)
+        works = _worked(facts) and now - _began(state) <= CHECKS_WAIT
+        if told and (works or why in (None, before.reason)):
             return _unpushed(facts, state, now, make_id)
         review = review or before.run == 1  # the job before may not have ended Review 1 yet
     if facts.timed_out and not review and state.limited in ((), facts.timed_out):
@@ -2627,7 +2633,6 @@ def _red(
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     run, records = 1 if review else None, facts.records
-    why = ROWS_OPEN if facts.ci == ROWS_OPEN else None
     named = {"records": records, "findings": findings, "refused": facts.refused, "reason": why, "notice": facts.notice}
     fixed = _round(state, FIX_CHECKS, now, make_id, run=run, comment_id=comment_id, **named, **kept)
     return replace(fixed, running=running, running_since=since)

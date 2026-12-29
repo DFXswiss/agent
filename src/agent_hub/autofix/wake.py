@@ -18,7 +18,10 @@ before it chooses, `load.decide` counts the devices' work (`load.refreshed` -> `
 holds the pull request's rows (`detect._held`). So the wake of the sweep is the one step of the sweep that may wait for
 the audit lock; from there it holds it to its commit, and the task's prompt lock and row after it are only tried. A
 prompt of a person may start the task's session until then, so the newest main session is read again under the task's
-row: when it is no longer the same ended one, no second session starts and the next pass looks again.
+row: when it is no longer the same ended one, no second session starts and the next pass looks again. When the ended
+session found no model access and the hub now chooses another program for the task
+(`agent_hub.sessions.rechoice.after_failure`), the placement decided for the former program is dropped and the
+scheduler's worker places the new session (`watch._start`).
 """
 
 from __future__ import annotations

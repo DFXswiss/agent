@@ -269,7 +269,7 @@ def test_an_organization_serves_a_session_of_the_family_only_with_a_record_its_d
 
     def served(**changed: Any) -> bool:
         with keys.hub.pool.connection() as connection:
-            return access._served(connection, dataclasses.replace(facts, **changed), facts.org)
+            return bool(access._served(connection, dataclasses.replace(facts, **changed), facts.org))
 
     assert served()
     assert not served(device=UUID(str(new_id())))

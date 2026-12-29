@@ -132,6 +132,25 @@ def test_a_blocked_record_of_the_own_sessions_bars_nothing(keys: Keys, subscript
 
 
 @each_kind()
+def test_a_logout_of_any_own_subscription_bars_the_paid_access(keys: Keys, subscription_kind: str) -> None:
+    """Of the marked one, and of one whose use names the own sessions; one released to an organization alone bars nothing."""
+    writer = keys.bill.scene.writer.id
+
+    def barred() -> bool:
+        with keys.hub.pool.connection() as connection:
+            return access.logged_out(connection, UUID(writer))
+
+    for record in (_own(keys, subscription_kind, 0), _own_login(keys, subscription_kind, MODEL_ACCESS_ORDER)[1]):
+        assert not barred()
+        keys.execute("UPDATE hub.credential SET ended_version = version WHERE id = %s", record)
+        assert barred()
+        keys.execute("UPDATE hub.credential SET ended_version = NULL WHERE id = %s", record)
+    released = _further(keys, writer, 0, kind=subscription_kind)
+    keys.execute("UPDATE hub.credential SET ended_version = version WHERE id = %s", released)
+    assert not barred()
+
+
+@each_kind()
 def test_a_doubled_marked_record_leaves_the_own_sessions_to_the_others(keys: Keys, subscription_kind: str) -> None:
     """The marked record's account already serves an organization (HOT-39), so it is skipped; the other own record
     still comes before the organization's."""

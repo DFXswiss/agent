@@ -17,6 +17,7 @@ import { MailboxWorkgroupsScreen } from '../../src/ui/settings/sections/mailboxe
 import type { CredWorld } from '../core/credentials/world';
 import { A, B, body, type MailHub, PASSWORD, providerBody, WG2, world } from '../core/credentials/mail-hub';
 import { mount } from './chat-world';
+import { readOn } from './reach';
 
 interface Sent {
   id: string;
@@ -416,6 +417,52 @@ describe('MailboxesSection', () => {
     cleanup();
     mount(t, [{ path: '/w', element: <MailboxWorkgroupsScreen /> }], `/w?mailbox=${B}`);
     expect(await screen.findByTestId('mailboxes.failed')).toHaveAttribute('data-code', 'not_found');
+  });
+
+  it('reads the release again after a failure, names a mailbox without a name, and each workgroup once named', async () => {
+    const { t, hub } = await world();
+    await hub.add(A, body({ use: { wgs: [t.wg, WG2] } }), { use: { wgs: [t.wg, WG2] } });
+    hub.failGet = new HubError('unavailable', 503);
+    mount(t, [{ path: '/w', element: <MailboxWorkgroupsScreen /> }], `/w?mailbox=${A}`);
+    expect(await screen.findByTestId('mailboxes.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('mailboxes.workgroups.rows')).toBeNull();
+    hub.failGet = null;
+    fireEvent.click(screen.getByTestId('mailboxes.retry'));
+    const rows = await screen.findByTestId('mailboxes.workgroups.rows');
+    expect(screen.queryByTestId('mailboxes.failed')).toBeNull();
+    expect(screen.getByTestId('mailboxes.workgroups.intro')).toHaveTextContent('Mailbox without a name');
+    const shown = () => within(rows).getAllByRole('listitem');
+    // the start of the IDs until the names are read, then the names; a workgroup of no own organization stays as it is
+    expect(shown()[0]).toHaveTextContent(`${t.wg.slice(0, 8)} (${t.org.slice(0, 8)})`);
+    act(() => names(t));
+    expect(shown()[0]).toHaveTextContent('Main (Acme)');
+    expect(shown()[1]).toHaveTextContent(WG2.slice(0, 8));
+  });
+
+  it('reads a further page of the mailboxes at the end of its list page', async () => {
+    const { t, hub } = await world();
+    for (let n = 0; n < 27; n += 1)
+      await hub.add(`0190f000-0000-7000-8000-0000000002${10 + n}`, body({ name: `box-${n}` }));
+    mount(t, [{ path: '/m', element: <MailboxesScreen /> }], '/m');
+    const cards = () => screen.getAllByTestId(/^mbcard\.[0-9a-f-]{36}$/).map((card) => card.dataset.testid);
+    await waitFor(() => expect(cards()).toHaveLength(25));
+    readOn('mailboxes.all.rows');
+    await waitFor(() => expect(cards()).toHaveLength(27));
+    expect(new Set(cards()).size).toBe(27);
+  });
+
+  it('says on its list page that the mailboxes do not load, and loads them again', async () => {
+    const { t } = await world();
+    t.client.on('GET /v1/me/mailboxes', () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(t, [{ path: '/m', element: <MailboxesScreen /> }], '/m');
+    expect(await screen.findByTestId('mailboxes.failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('mailboxes.empty')).toBeNull();
+    t.client.on('GET /v1/me/mailboxes', () => ({ mailboxes: [], next_before: null, total: 0 }));
+    fireEvent.click(screen.getByTestId('mailboxes.retry'));
+    expect(await screen.findByTestId('mailboxes.empty')).toBeVisible();
+    expect(screen.queryByTestId('mailboxes.failed')).toBeNull();
   });
 
   it('reports a failed load and loads again', async () => {

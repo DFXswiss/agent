@@ -1360,19 +1360,23 @@ def _startable(
     with suppress(_Probed), connection.transaction():  # a savepoint `_Probed` rolls back: the probe keeps no lock
         facts = {cast(UUID, row[0]): row for row in connection.execute(start_facts(), params).fetchall()}
         raise _Probed
+    # a hosted orchestrator an organization serves runs on that organization's subscriptions, and on an own access only
+    # where a device uses one of its kind
+    asked = {session: row[18] for session, row in facts.items() if row[18] is not None}
+    pool = model_kinds.pooled(connection, asked)
+    kinds = {session: model_kinds.own_kinds(found, pool.get(session)) for session, found in asked.items()}
+    counted = {session for session, found in pool.items() if found.counts}
     # whose owner has no own access that serves the session, but a subscription released to the task's organization, as
     # `recovery._applies` counts it: read at once for the whole report
-    kinds = {session: model_kinds.serving(row[18]) for session, row in facts.items() if row[18] is not None}
     released = model_kinds.released(
         connection,
         {
             session: model_kinds.Waiting(facts[session][2], facts[session][4], served)
             for session, served in kinds.items()
-            if served.isdisjoint(facts[session][14])
+            if session not in counted and served.isdisjoint(facts[session][14])
         },
     )
-    # a hosted orchestrator an organization serves runs on that organization's subscriptions alone
-    pool = model_kinds.pooled(connection, {session: facts[session][18] for session in kinds})
+    counted |= released
     chosen: list[UUID] = []
     for task_id, session in candidates.items():
         row = facts.get(session)
@@ -1385,7 +1389,7 @@ def _startable(
             return bool(row[12]) and recovery.applies_on(
                 cause,
                 device=lambda: bool(row[13]),
-                credential=lambda: pool.get(session, session in released or not kinds[session].isdisjoint(row[14])),
+                credential=lambda: session in counted or not kinds[session].isdisjoint(row[14]),
             )
 
         attempts = None if row[17] is None else int(row[17])
@@ -1471,8 +1475,21 @@ def _start(
     scheduler's worker right after the answer (`scheduler.core.after_answer`, ADR-2431), since one report may start a
     session for each of its `ITEMS_MAX` items (100 placements took about 1.4 s inside the request, #2397 on `develop`,
     V17). `decided`: the placement the caller decided before it took the task's row (`placement`; the sweep of
-    auto-fix, so it holds no row while the placement reads)."""
+    auto-fix, so it holds no row while the placement reads).
+
+    After a start without a model access the hub chooses the program it chose itself again before the placement
+    (`agent_hub.sessions.rechoice.after_failure`; a report starts at most `STARTS_PER_REPORT` tasks, so it makes no more
+    choices than that). With `decided` that runs under the audit lock `placed` tries, as every choice does, and when the
+    program changed the placement decided for the former one is void: the scheduler's worker places the session, as for
+    `later`, so no placement reads under the row."""
+    from agent_hub.sessions import rechoice  # noqa: PLC0415 - its imports reach this area
+
     at = _start_at(connection, task.id, now)
+    if decided is not None and placed is not None:
+        placed()
+        placed = None
+    if rechoice.after_failure(connection, task, at) and decided is not None:
+        decided, later = None, True
     decision: Decision
     if decided is not None:
         decision = decided

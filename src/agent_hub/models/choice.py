@@ -41,9 +41,11 @@
   The crossing rules of that decision (`agent_hub.models.access.barred`, ADR-081 section 1) apply as well (`_crossing`):
   while the caller has an own access the preference walks (the own subscription record that is no duplicate, or the
   own API key), the DFX accesses (`operator`, `platform`) serve only with the setting `fallback_own_to_dfx`; after a
-  pool whose quota for the model is used up, `platform` serves only with `fallback_operator_to_platform`. Such an
-  access that would offer the model is `dfx_setting`. A task's own consent (`task.model_consent`) lifts the first rule
-  for that task; the list of the organization cannot see it.
+  pool whose quota for the model is used up, `platform` serves only with `fallback_operator_to_platform`. An own
+  subscription that is refused or needs a login bars `platform` alone in the same way, one the caller logged out of
+  also when it is of the other agent program (`access.logged_out`). Such an access that would offer the
+  model is `dfx_setting`. A task's own consent (`task.model_consent`) lifts the first rule for that task; the list of
+  the organization cannot see it.
   Per model the hub also names the result for a picker (`_summary`, KONZEPT E-58: the clients compute none of it):
   `state` - `available` when an access offers it now, else `quota_used_up` when an access has used up its quota for
   it, else `dfx_setting` when only a DFX access the caller's fallback settings bar would offer it, else
@@ -720,6 +722,11 @@ def org_models(
         "api_key": access.has_record(connection, user, "anthropic_api_key"),
         "platform": quotas.platform_available(connection, org, now, window),
     }
+    if accesses["platform"] and accesses["preference"] == "auto":
+        # a logged-out own subscription of the other program bars the paid DFX access as well (`access.Reader.ended`);
+        # read only where nothing else decides it
+        settled = refused or accesses["subscription"] or accesses["api_key"] or accesses["own_to_dfx"]
+        accesses["refused"] = refused or (not settled and access.logged_out(connection, user))
     crossing = {name: bool(accesses[name]) for name in ("own_to_dfx", "operator_to_platform")}
     return {
         "default": {

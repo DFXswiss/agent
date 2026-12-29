@@ -423,6 +423,10 @@ describe('task tab CI', () => {
 
   it('says on the page of the runs that none of them can be opened here', async () => {
     const { t } = await logWorld();
+    // the hub sends the one event of the run, and this reader has no key of it
+    const locked = { ...entry(t, body({ state: 'passed' })), status: 'locked', body: null };
+    const item = { scope_seq: locked.scopeSeq, received_at: '2026-12-06T12:00:00.000Z', event: locked.event };
+    t.context.ingest.mockImplementation(async (_org, _scope, _items, each) => each?.(locked));
     show(t, '/ci', () => ({
       runs: [
         {
@@ -430,7 +434,7 @@ describe('task tab CI', () => {
           device_id: t.devices[0]!.id,
           first_at: '2026-12-06T12:00:00.000Z',
           last_at: '2026-12-06T12:00:00.000Z',
-          events: [],
+          events: [item],
           events_total: 1,
           events_next_before: null,
         },
@@ -442,6 +446,7 @@ describe('task tab CI', () => {
       expect(screen.getByTestId('ci.empty')).toHaveTextContent('These runs of the CI checks cannot be opened here'),
     );
     expect(screen.queryByTestId('ci.run')).toBeNull();
+    expect(t.context.ingest).toHaveBeenCalledWith(t.org, t.wg, [item], expect.anything());
   });
 
   it('knows no run on the page of the checks without one in the address and leads back to the tab', async () => {
