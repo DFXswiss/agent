@@ -13,15 +13,17 @@ from __future__ import annotations
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from uuid import UUID
 
 import jsonschema
 import pytest
 from psycopg.types.json import Jsonb
 
-from agent_hub.automerge import review_columns
+from agent_hub.automerge import hubfacts, mergerules, review_columns
 from agent_hub.automerge.conditions import Conditions
+from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.crypto.ids import uuid7
-from agent_hub.mergepolicy import engine, tree
+from agent_hub.mergepolicy import constraints, engine, tree
 from agent_hub.merging import conditions, policy
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import HEAD, open_order, pull, repo_id, set_pull, switch_on
@@ -313,6 +315,56 @@ def test_the_records_are_read_only_while_they_decide(checkpoints: Checkpoints, m
     monkeypatch.setattr(review_columns, "_BOUND", [False])
     given = entry(read(checkpoints), "review1_given")
     assert (given["state"], given["link"]) == ("met", None)
+
+
+ABSENT = object()
+"""A key the kept facts lack."""
+KEPT_VALUES: list[tuple[str, tuple[object, ...]]] = [
+    (hubfacts.EVIDENCE_CHECK, (ABSENT, None, "unidentified-creator-moved-files", hubfacts.EVIDENCE_VERSION)),
+    (check_rules.ROWS, (ABSENT, None, "failure", "success")),
+    ("approvals", (ABSENT, None, 0, 2)),
+]
+"""Each key the enforcement reads of the kept facts: absent, a JSON null, an old or other value and the current one."""
+KEPT_CASES = [(key, value) for key, values in KEPT_VALUES for value in values]
+KEPT_IDS = [f"{key} {'absent' if value is ABSENT else repr(value)}" for key, value in KEPT_CASES]
+
+
+@pytest.mark.parametrize(("key", "value"), KEPT_CASES, ids=KEPT_IDS)
+def test_the_view_reads_the_kept_facts_as_the_enforcement_reads_them(
+    checkpoints: Checkpoints, key: str, value: object
+) -> None:
+    """Review 2 of #4245: the view reads each key of the kept facts exactly as the enforcement does
+    (`constraints.FACTS_BEFORE`): absent where the facts lack it, a JSON null as null. Before, the view dropped a null,
+    so facts with a mark of the judged evidence of null read as facts without one and the view showed the constraints
+    as held where the enforcement refuses the facts."""
+    pull(checkpoints, NUMBER)
+    facts(checkpoints)
+    desk = checkpoints.outbox.desk
+    kept: dict[str, Any] = {check_rules.ROWS: "success", "approvals": 2}
+    kept |= {hubfacts.EVIDENCE_CHECK: hubfacts.EVIDENCE_VERSION}
+    kept["check_details"] = {"not_started": [], "helpers": [], "time_limit": []}
+    if value is ABSENT:
+        del kept[key]
+    else:
+        kept[key] = value
+    desk.execute(
+        "UPDATE hub.core_pull_facts SET facts = %s WHERE repo_id = %s AND number = %s",
+        Jsonb(kept),
+        repo_id(checkpoints),
+        NUMBER,
+    )
+    now, repo = checkpoints.outbox.hub.clock(), "dfxswiss/agent"
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        named = {"wg": UUID(str(checkpoints.scene.wg)), "repo": repo, "number": NUMBER}
+        viewed = connection.execute(conditions.PULL, named).fetchone()
+        named = {"org": UUID(str(desk.org)), "repo": repo, "number": NUMBER}
+        enforced = connection.execute(constraints.FACTS_BEFORE, named).fetchone()
+    assert viewed is not None and enforced is not None
+    for name in (*conditions.VIEWED, mergerules.NOTICE_OWED):
+        assert (name in viewed[9], viewed[9].get(name)) == (name in enforced[2], enforced[2].get(name)), name
+    # the states as the view judges them (`conditions.source`) and as the enforcement does, asked for both constraints
+    shown = constraints.fact_states((viewed[4], *viewed[8:17], viewed[17], []), HEAD, True, 1, now, repo=repo)
+    assert shown == constraints.fact_states(enforced, HEAD, True, 1, now, repo=repo)
 
 
 def test_a_new_head_takes_every_outcome_of_the_decision_away(checkpoints: Checkpoints) -> None:
