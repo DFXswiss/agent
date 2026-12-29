@@ -586,7 +586,7 @@ def test_a_full_login_alone_of_its_account_takes_the_token(  # noqa: PLR0917 - t
     """The answer names that the login it replaced renewed itself, and whom the record serves, also when an organization
     did not get the address yet."""
     acme, key = team(tool, "Acme"), subaddresses.Opener.key
-    use = {"pool": False, "orgs": [account.id] if own else [OTHERS["orgs"][0]]}
+    use = {"pool": False, "orgs": [account.id]} if own else OTHERS
     login = {**full_login(subscription_kind), "use": use}
     if due:
         monkeypatch.setattr(
