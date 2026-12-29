@@ -416,8 +416,8 @@ def _held_one(key: str, items: dict[str, dict[str, Any]], entries: dict[str, dic
     """One subscription behind a reason of `held`: its key; its provider (`_provider`); its name by `_naming` from its
     item of `subscriptions[]`, or for a key not there (the hub sends none) as a verified record: by the tool's entry
     of it (its address, else its ID); and `next` exactly when that entry has the login command as `next`
-    (`login_command`) - the list's rule decides alone, so no entry (a shared one, an unlisted key), an entry without
-    `next` (renewed) or another command (a `duplicate` one's removal) gives none."""
+    (`login_command`) - the list's rule decides alone, so no entry (a shared one, an unlisted key) and an entry without
+    `next` (renewed) give none; a `duplicate` one has the login command like any other that needs a login."""
     item = items.get(key, {"key": key, "source": "record", "verdict": "verified"})
     found: Json = {"id": key, "provider": _provider(item, entries), **_named_fields(item, entries)}
     # only the own records of `subscriptions list` are entries: a shared one never is
