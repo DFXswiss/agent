@@ -244,6 +244,21 @@ def test_a_head_without_a_passed_aggregate_does_not_pass(
     assert held(facts) == []
 
 
+@pytest.mark.parametrize(
+    ("repo", "noticing", "marked"),
+    [(JUDGED, NOTICING, True), (JUDGED, (), True), (OTHER, NOTICING, True), (OTHER, (), False)],
+    ids=["both judged", "the aggregate judged", "the notice judged", "neither"],
+)
+def test_a_build_that_judged_the_evidence_marks_its_version(
+    rules: JudgedRules, repo: str, noticing: tuple[str, ...], marked: bool
+) -> None:
+    """Every build that judges the aggregate or the notice keeps the version of that judgement
+    (`hubfacts.EVIDENCE_CHECK`), so a later judgement can refuse facts of an earlier one; any other build keeps its
+    facts as before."""
+    facts = build(finished(repo), repo, noticing=noticing)
+    assert facts.get(hubfacts.EVIDENCE_CHECK) == (hubfacts.EVIDENCE_VERSION if marked else None)
+
+
 def test_the_aggregate_counts_only_on_the_head_itself(rules: JudgedRules) -> None:
     """`agent/ci` passed only on GitHub's merge commit is no aggregate of the head's own light checks."""
     read = with_statuses(finished(), (("agent/format", "success"), ("agent/checks", "success")))

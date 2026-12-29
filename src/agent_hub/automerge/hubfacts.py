@@ -146,8 +146,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
   webhook delivery, or a delivered GitHub review (`pulls.handoff.OUTDATED`) - after `source_read_at`; a
   reconciliation that changes nothing is none), or the build is older than `REBUILD_S` (GitHub's merge commit and the
-  workflow runs, which the reader does not follow; mostly `304`s) or names no state of the rows of the heavy runs
-  (`_UNNAMED`), as the build of an earlier release - never on every pass; a pull
+  workflow runs, which the reader does not follow; mostly `304`s) or names no state of the rows of the heavy runs or no
+  evidence of the current version (`_UNNAMED`), as the build of an earlier release - never on every pass; a pull
   request that cannot be merged as it is ages after `REBUILD_UNMERGEABLE_S` instead. The builds go by `_RANK`, the
   least recently built first within a rank: a live merge request or the release, then one that may be
   finished by the reader's own rows (both reviews clean at the head, no failed check) or was taken out of draft, a head
@@ -174,7 +174,8 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   pull request (`changed_at` not after `source_read_at`: a review that requests changes, a red check or a red guard
   written after the build's read makes the facts stale until the next build), and while the reader reads the
   repository (not throttled, no read error, no failed read but GitHub's rate limit), and never while they name no state
-  of the rows of the heavy runs (`checks.ROWS`), nor while GitHub had not
+  of the rows of the heavy runs (`checks.ROWS`), nor while their judged evidence is of another version or, for a
+  repository whose light checks the platform runs, of none (`EVIDENCE_CHECK`, `evidenced`), nor while GitHub had not
   computed the merge state (`decidable`, `MERGEABLE_UNREAD`). A Ready alone does not make the facts of its head old:
   they take the new draft and the merge state GitHub answers then (`agent_hub.automerge.readied`, `_carry`, ADR-3487);
   every other change does, also one beside the Ready. Else none - the decision then
@@ -2137,6 +2138,34 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
+EVIDENCE_VERSION = "unidentified-creator-moved-files"
+"""The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
+runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
+holds an entry of the aggregate's context whose creator does not read as unread (`_newest_own`) and moves a build whose
+moved base may have changed the files the notice was judged on (`_files_moved`). Facts of an older version, or of a hub
+before the version, may say green where this one holds the head, so no decision takes them (`fresh`) and they are due
+at once (`_UNNAMED`). A change of what that judgement accepts takes a new version."""
+EVIDENCE_CHECK = "evidence_check"
+"""The kept fact of the version (`EVIDENCE_VERSION`) of the evidence the build judged, written by every build that
+judged the aggregate or the notice. Facts with another version are never fresh; facts without one are not fresh for a
+repository whose light checks the platform runs (`evidence_owed`), as the build of a hub before the version that
+judged its aggregate. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
+
+
+def evidence_owed(repo: str | None) -> bool:
+    """Whether the kept facts of a pull request of `repo` (its full name, None where the caller does not name it) must
+    carry the current `EVIDENCE_CHECK` to be fresh: every build of a repository whose light checks the platform runs
+    judges the aggregate, so facts without the mark are of a hub before it (`light.platform_runs`)."""
+    return repo is not None and platform_light.platform_runs(repo)
+
+
+def evidenced(facts: Mapping[str, Any], repo: str | None = None) -> bool:
+    """Whether kept `facts` carry the evidence the current build would judge (`EVIDENCE_CHECK`): a mark of another
+    version never does, whatever the repository, and no mark does not where the repository owes one
+    (`evidence_owed`)."""
+    if EVIDENCE_CHECK in facts:
+        return facts[EVIDENCE_CHECK] == EVIDENCE_VERSION
+    return not evidence_owed(repo)
 GITHUB_MERGE = "github_merge"
 """The kept fact of GitHub's own two answers on the merge, `{mergeable, state}`: `mergeable` true (no conflict), false
 (a conflict) or None (not computed), and `state`, its word `mergeable_state` (`clean`, `unstable`, `blocked`, ...). Kept
@@ -2397,6 +2426,8 @@ async def build(
         # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
         TEXT_CHECK: TEXT_VERSION,  # what judges `wording` and `summary_both` below
+        # the version of the evidence where the build judges the aggregate or the notice (`fresh`, `_UNNAMED`)
+        **({EVIDENCE_CHECK: EVIDENCE_VERSION} if platform_light.platform_runs(repo) or noticing else {}),
     }
     if facts["fork"]:  # ADR-1661 step 5: what the approval of a fork's held runs needs beyond auto-merge's facts
         facts[FORK_APPROVAL] = fork_approval(config, pull, changed, base_ref=base_ref, default=default)
@@ -2485,9 +2516,9 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at", TEXT_CHECK)
-"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), and the version of
-the text check says nothing of the pull request."""
+UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK)
+"""The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), and the versions
+of the text check and of the judged evidence say nothing of the pull request."""
 
 
 def facts_key(head: str, facts: Mapping[str, Any]) -> str:
@@ -2620,9 +2651,23 @@ _AWAITED = (
 """A merge or a Ready may wait for these facts, by the hub's own rows: a live merge request, the release pull request
 (`_RELEASE`), or clean reviews (`_CLEAN`) without a failed check or a conflict, also while the checks still run. The few
 pull requests `build_told` still builds while the budget is scarce."""
-_UNNAMED = f"coalesce(NOT jsonb_exists(f.facts, '{checks.ROWS}'), false)"
-"""The kept facts are of a build that did not name the state of the rows of the heavy runs yet (`checks.ROWS`): no
-decision takes them (`fresh`), so they are due at once, as aged ones and ranked like them."""
+_OWED = (
+    "lower(r.full_name) IN (" + ", ".join(f"'{name}'" for name in sorted(platform_light.PLATFORM)) + ")"
+    if platform_light.PLATFORM
+    else "false"
+)
+"""The repository `r` owes the mark of the judged evidence (`evidence_owed`): one of the constant names of
+`light.PLATFORM`, in lower case as `platform_runs` compares them."""
+_UNMARKED = (
+    f"(f.facts IS NOT NULL AND CASE WHEN jsonb_exists(f.facts, '{EVIDENCE_CHECK}')"
+    f" THEN (f.facts ->> '{EVIDENCE_CHECK}') IS DISTINCT FROM '{EVIDENCE_VERSION}' ELSE {_OWED} END)"
+)
+"""The kept facts carry another version of the judged evidence, or none where the repository owes it (`evidenced`)."""
+_UNNAMED = f"coalesce(NOT jsonb_exists(f.facts, '{checks.ROWS}') OR {_UNMARKED}, false)"
+"""The kept facts are of a build that did not name the state of the rows of the heavy runs yet (`checks.ROWS`), or of
+one whose judged evidence is not of the current version (`_UNMARKED`, `EVIDENCE_CHECK`): no decision takes them
+(`fresh`), so they are due at once, as aged ones and ranked like them - after a deployment that changes the version,
+the facts a hub before it kept are rebuilt in the first passes instead of standing until `REBUILD_S`."""
 _RENEWABLE = f"({_CLEAN} AND (f.built_at < %(renew)s OR {_UNNAMED}))"
 """A pull request whose reviews of its current head are clean and whose facts expire soon or did (`RENEW_S`) or say
 nothing of its rows (`_UNNAMED`): both, or
@@ -3997,12 +4042,14 @@ Review 1 record of exactly the head (`review_columns.NAMED`, `Kept.reviews`), re
 `records_decide` is on."""
 
 
-def fresh(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
-    """Whether a link's kept facts may be decided on (module docstring, "Decided on"): they are `current`, and their
-    build named the state of the rows of the heavy runs (`checks.ROWS`, ADR-3478). Facts of a build before that look
-    like facts of rows found complete, so the decision waits for the next build, and `due` builds them anew at once
+def fresh(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:
+    """Whether a link's kept facts may be decided on (module docstring, "Decided on"): they are `current`, their
+    build named the state of the rows of the heavy runs (`checks.ROWS`, ADR-3478), and they carry the evidence of the
+    current version (`evidenced`, `EVIDENCE_CHECK`; `repo` the pull request's repository, None where the caller does
+    not name it). Facts of a build before either look like facts of rows found complete or of checks judged as the
+    current build judges them, so the decision waits for the next build, and `due` builds them anew at once
     (`_UNNAMED`)."""
-    return current(row, now, records=records) and checks.ROWS in row[2]
+    return current(row, now, records=records) and checks.ROWS in row[2] and evidenced(row[2], repo)
 
 
 def current(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
@@ -4029,11 +4076,12 @@ def current(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool
     return readable and read_failure in (None, "rate_limited")
 
 
-def decidable(row: Sequence[Any], now: datetime, *, records: bool = False) -> bool:
-    """Whether a merge may be decided on the kept facts of `row` (`fresh`): not while GitHub had not computed the merge
-    state (`MERGEABLE_UNREAD`), which is neither a head that may be merged nor one that may not. The coordinator and the
-    pull request orchestration read other facts of the same row, so they ask `fresh` alone."""
-    return fresh(row, now, records=records) and row[2].get(MERGEABLE_UNREAD) is not True
+def decidable(row: Sequence[Any], now: datetime, *, records: bool = False, repo: str | None = None) -> bool:
+    """Whether a merge may be decided on the kept facts of `row` (`fresh`, with the pull request's `repo`): not while
+    GitHub had not computed the merge state (`MERGEABLE_UNREAD`), which is neither a head that may be merged nor one
+    that may not. The coordinator and the pull request orchestration read other facts of the same row, so they ask
+    `fresh` alone."""
+    return fresh(row, now, records=records, repo=repo) and row[2].get(MERGEABLE_UNREAD) is not True
 
 
 def kept_many(
@@ -4060,7 +4108,8 @@ def kept_many(
     for row in rows:
         repo_id, number, pull_head, built_head, facts, checks_read = row[3:9]
         # out of scope the comments decide (`store`): there facts of a build without the switch stay fresh as before
-        if not decidable((pull_head, built_head, facts, *row[9:16]), now, records=records and bool(row[19])):
+        read = (pull_head, built_head, facts, *row[9:16])
+        if not decidable(read, now, records=records and bool(row[19]), repo=str(row[17])):
             continue
         checks = tuple((str(kind), str(name), str(state), conclusion) for kind, name, state, conclusion in row[16])
         found[(str(row[0]), int(row[1]), str(row[2]))] = Kept(
